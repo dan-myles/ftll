@@ -1,0 +1,10 @@
+{
+  "$schema": "https://raw.githubusercontent.com/open-feature/cli/v0.4.1/schema/v0/flag-manifest.json",
+  "flags": {
+    "customer-dashboard": {
+      "flagType": "boolean",
+      "defaultValue": false,
+      "description": "Show the customer dashboard and send sign-ins there instead of the waitlist."
+    }
+  }
+}

@@ -1,0 +1,18 @@
+# Every path that names an item: a `use` declaration, or a path written in a
+# type or an expression. Nested paths are skipped, so each is reported once.
+id: path
+language: rust
+rule:
+  any:
+    - kind: use_declaration
+    - kind: scoped_type_identifier
+      not:
+        inside:
+          kind: use_declaration
+    - kind: scoped_identifier
+      not:
+        inside:
+          any:
+            - kind: use_declaration
+            - kind: scoped_identifier
+            - kind: scoped_type_identifier

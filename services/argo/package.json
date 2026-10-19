@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@ftll/argo",
+  "private": true,
+  "scripts": {
+    "clean": "git clean -xdf node_modules .turbo",
+    "env:audit": "varlock audit --path .env.schema -i target -i node_modules .",
+    "env:generate": "varlock codegen --path .env.schema"
+  },
+  "devDependencies": {
+    "@varlock/aws-secrets-plugin": "catalog:",
+    "varlock": "catalog:"
+  }
+}

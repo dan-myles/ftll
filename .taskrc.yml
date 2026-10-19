@@ -1,0 +1,6 @@
+# Task lets an OS environment variable override the Taskfile's `env` unless
+# this experiment reverses the order. PATH is always set, so without it the
+# Taskfile could not put mise's shims first and tasks would run whatever tools
+# the machine has installed instead of the pinned ones.
+experiments:
+  ENV_PRECEDENCE: 1

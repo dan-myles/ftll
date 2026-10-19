@@ -1,0 +1,57 @@
+# The module dependency table in docs/MODULES.md, one rule per module: each
+# names the modules it must not use. Adding a module or changing the table
+# means changing these rules in the same change.
+id: users-dependencies
+language: rust
+severity: error
+message: Users depends on no other module; see docs/MODULES.md.
+note: Move the code, or change the dependency table in docs/MODULES.md and this rule first.
+files:
+  - src/modules/users/**/*.rs
+rule:
+  matches: path
+  regex: 'crate::modules::(\{[^}]*\b)?(auth|account|billing|signals)\b'
+---
+id: auth-dependencies
+language: rust
+severity: error
+message: Auth may use only Users and Billing; see docs/MODULES.md.
+note: Move the code, or change the dependency table in docs/MODULES.md and this rule first.
+files:
+  - src/modules/auth/**/*.rs
+rule:
+  matches: path
+  regex: 'crate::modules::(\{[^}]*\b)?(account|signals)\b'
+---
+id: account-dependencies
+language: rust
+severity: error
+message: Account may use only Users; see docs/MODULES.md.
+note: Move the code, or change the dependency table in docs/MODULES.md and this rule first.
+files:
+  - src/modules/account/**/*.rs
+rule:
+  matches: path
+  regex: 'crate::modules::(\{[^}]*\b)?(auth|billing|signals)\b'
+---
+id: billing-dependencies
+language: rust
+severity: error
+message: Billing may use only Users; see docs/MODULES.md.
+note: Move the code, or change the dependency table in docs/MODULES.md and this rule first.
+files:
+  - src/modules/billing/**/*.rs
+rule:
+  matches: path
+  regex: 'crate::modules::(\{[^}]*\b)?(auth|account|signals)\b'
+---
+id: signals-dependencies
+language: rust
+severity: error
+message: Signals depends on no other module; see docs/MODULES.md.
+note: Move the code, or change the dependency table in docs/MODULES.md and this rule first.
+files:
+  - src/modules/signals/**/*.rs
+rule:
+  matches: path
+  regex: 'crate::modules::(\{[^}]*\b)?(users|auth|account|billing)\b'

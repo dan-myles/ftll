@@ -1,0 +1,211 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "ui": "stream",
+  "agentGuidance": false,
+  "globalDependencies": ["bunfig.toml"],
+  "futureFlags": {
+    "experimentalCargoWorkspaces": true,
+    "experimentalTaskCommand": true,
+    "affectedUsingTaskInputs": true
+  },
+  "tasks": {
+    "transit": {
+      "dependsOn": ["^transit"]
+    },
+    "generate": {
+      "dependsOn": ["^generate"],
+      "outputLogs": "new-only"
+    },
+    "format": {
+      "dependsOn": ["transit"],
+      "outputLogs": "new-only"
+    },
+    "lint": {
+      "dependsOn": ["transit"],
+      "outputLogs": "new-only"
+    },
+    "typecheck": {
+      "dependsOn": ["transit", "generate", "^generate"],
+      "outputLogs": "new-only"
+    },
+    "test": {
+      "dependsOn": ["transit", "generate", "^generate"],
+      "outputLogs": "new-only"
+    },
+    "env:audit": {
+      "cache": false
+    },
+    "env:generate": {
+      "cache": false
+    },
+    "format:fix": {
+      "cache": false
+    },
+    "lint:fix": {
+      "cache": false,
+      "dependsOn": ["format:fix"]
+    },
+    "clean": {
+      "cache": false
+    },
+    "@ftll/infra#dev:backend": {
+      "cache": false,
+      "persistent": true
+    },
+    "@ftll/infra#aws:wait": {
+      "cache": false
+    },
+    "@ftll/infra#dev:frontend": {
+      "cache": false,
+      "persistent": true,
+      "with": ["@ftll/infra#dev:backend", "@ftll/infra#dev:webhooks"],
+      "dependsOn": ["@ftll/infra#aws:wait"]
+    },
+    "@ftll/infra#dev:webhooks": {
+      "cache": false,
+      "persistent": true,
+      "dependsOn": ["@ftll/infra#aws:wait"]
+    },
+    "argo#generate": {
+      "command": [
+        "cargo",
+        "run",
+        "--quiet",
+        "--package=argo",
+        "--bin=openapi",
+        "--locked",
+        "--",
+        "openapi.json"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/.cargo/config.toml",
+        "$TURBO_ROOT$/flags/manifest.json"
+      ],
+      "outputs": ["openapi.json"],
+      "outputLogs": "new-only"
+    },
+    "@ftll/client#generate": {
+      "dependsOn": ["argo#generate"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/services/argo/openapi.json"],
+      "outputs": ["src/generated/**"],
+      "outputLogs": "new-only"
+    },
+    "ftll-rust#deps": {
+      "command": ["cargo", "deny", "check", "--hide-inclusion-graph"],
+      "dependsOn": ["ftll-rust#shear"],
+      "cache": false,
+      "outputLogs": "errors-only"
+    },
+    "ftll-rust#shear": {
+      "command": ["cargo", "shear"],
+      "outputLogs": "errors-only"
+    },
+    "ftll-rust#format": {
+      "command": ["cargo", "fmt", "--all", "--check"],
+      "cache": true,
+      "outputLogs": "new-only"
+    },
+    "argo#boundaries": {
+      "command": ["ast-grep", "scan"],
+      "outputLogs": "errors-only"
+    },
+    "ftll-rust#lint": {
+      "dependsOn": ["argo#boundaries"],
+      "command": [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "outputLogs": "new-only",
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.cargo/config.toml",
+        "$TURBO_ROOT$/clippy.toml",
+        "$TURBO_ROOT$/flags/manifest.json"
+      ]
+    },
+    "ftll-rust#test": {
+      "command": ["cargo", "test", "--workspace", "--locked"],
+      "outputLogs": "new-only",
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.cargo/config.toml",
+        "$TURBO_ROOT$/flags/manifest.json"
+      ]
+    },
+    "argo#format": {
+      "command": ["cargo", "fmt", "--package=argo", "--check"],
+      "cache": true,
+      "outputLogs": "new-only"
+    },
+    "argo#format:fix": {
+      "command": ["cargo", "fmt", "--package=argo"],
+      "cache": false
+    },
+    "argo#lint": {
+      "dependsOn": ["argo#boundaries"],
+      "command": [
+        "cargo",
+        "clippy",
+        "--package=argo",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "outputLogs": "new-only",
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.cargo/config.toml",
+        "$TURBO_ROOT$/clippy.toml",
+        "$TURBO_ROOT$/flags/manifest.json"
+      ]
+    },
+    "argo#lint:fix": {
+      "command": [
+        "cargo",
+        "clippy",
+        "--package=argo",
+        "--all-targets",
+        "--fix",
+        "--allow-dirty",
+        "--allow-staged"
+      ],
+      "cache": false,
+      "dependsOn": ["format:fix"]
+    },
+    "argo#typecheck": {
+      "command": [
+        "cargo",
+        "check",
+        "--package=argo",
+        "--all-targets",
+        "--locked"
+      ],
+      "outputLogs": "new-only",
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.cargo/config.toml",
+        "$TURBO_ROOT$/flags/manifest.json"
+      ]
+    },
+    "argo#test": {
+      "command": ["cargo", "test", "--package=argo", "--locked"],
+      "outputLogs": "new-only",
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.cargo/config.toml",
+        "$TURBO_ROOT$/flags/manifest.json"
+      ]
+    }
+  }
+}

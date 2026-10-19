@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@ftll/infra",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#infra/*": "./*"
+  },
+  "scripts": {
+    "clean": "git clean -xdf dist node_modules .cache .turbo",
+    "deploy": "bun run deploy:all",
+    "deploy:all": "sh -c 'bun run deploy:backend \"$@\" && bun run deploy:frontend \"$@\"' --",
+    "deploy:backend": "alchemy deploy --config backend/index.ts",
+    "deploy:frontend": "alchemy deploy --config frontend/index.ts",
+    "destroy": "alchemy destroy",
+    "dev:backend": "alchemy dev --config backend/index.ts",
+    "aws:wait": "bun backend/ready.ts",
+    "native:env": "bun frontend/native.ts",
+    "dev:frontend": "alchemy dev --config frontend/index.ts",
+    "dev:webhooks": "bun backend/webhooks.ts",
+    "env:audit": "varlock audit --path .env.schema -i .output -i .tanstack -i .vite -i dist -i build -i coverage .",
+    "env:generate": "varlock codegen --path .env.schema",
+    "format": "bun x --bun oxfmt -c ./oxfmt.config.ts --check .",
+    "format:fix": "bun x --bun oxfmt -c ./oxfmt.config.ts --write .",
+    "lint": "bun x --bun oxlint -c ./oxlint.config.ts .",
+    "lint:fix": "bun x --bun oxlint -c ./oxlint.config.ts --fix .",
+    "typecheck": "tsc --noEmit --emitDeclarationOnly false"
+  },
+  "dependencies": {
+    "@distilled.cloud/aws": "catalog:",
+    "@effect/platform-bun": "catalog:",
+    "@ftll/web": "workspace:*",
+    "@varlock/aws-secrets-plugin": "catalog:",
+    "alchemy": "catalog:infra",
+    "effect": "catalog:",
+    "varlock": "catalog:",
+    "varlock-effect-plugin": "catalog:"
+  },
+  "devDependencies": {
+    "@ftll/oxfmt-config": "workspace:*",
+    "@ftll/oxlint-config": "workspace:*",
+    "@ftll/tsconfig": "workspace:*",
+    "@types/bun": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "typescript": "catalog:"
+  }
+}

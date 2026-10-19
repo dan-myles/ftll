@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@ftll/client",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#client/*": "./src/*"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "clean": "git clean -xdf dist node_modules .cache .turbo",
+    "format": "bun x --bun oxfmt -c ./oxfmt.config.ts --check .",
+    "format:fix": "bun x --bun oxfmt -c ./oxfmt.config.ts --write .",
+    "generate": "openapi-ts",
+    "lint": "bun x --bun oxlint -c ./oxlint.config.ts .",
+    "lint:fix": "bun x --bun oxlint -c ./oxlint.config.ts --fix .",
+    "test": "bun test",
+    "typecheck": "tsc --project tsconfig.json"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "catalog:tanstack"
+  },
+  "devDependencies": {
+    "@ftll/oxfmt-config": "workspace:*",
+    "@ftll/oxlint-config": "workspace:*",
+    "@ftll/tsconfig": "workspace:*",
+    "@hey-api/openapi-ts": "0.99.0",
+    "@types/bun": "catalog:",
+    "@types/react": "catalog:react",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "react": "catalog:react",
+    "typescript": "catalog:"
+  },
+  "peerDependencies": {
+    "react": "catalog:react"
+  }
+}

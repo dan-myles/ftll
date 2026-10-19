@@ -1,0 +1,79 @@
+# Clippy configuration for every crate in the Cargo workspace. Lint levels live
+# in the root Cargo.toml under [workspace.lints].
+
+# Argo is an application, not a published library, so lints may suggest
+# changes to public signatures.
+avoid-breaking-exported-api = false
+
+# Tests fail by panicking; the restriction lints apply to shipped code only.
+allow-dbg-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+allow-unwrap-in-tests = true
+
+# Product names that doc comments spell without backticks.
+doc-valid-idents = [
+  "AuthKit",
+  "CloudFront",
+  "FTLL",
+  "OpenAPI",
+  "OpenFeature",
+  "PlanetScale",
+  "PostHog",
+  "WorkOS",
+  "..",
+]
+
+# APIs that break a repository rule. Each error names the rule and its
+# replacement; a legitimate exception takes a reasoned #[expect] at the one
+# call site that needs it.
+disallowed-methods = [
+  # Configuration comes from the Env struct generated from .env.schema.
+  { path = "std::env::var", reason = "read configuration from the Env struct generated from .env.schema", replacement = "config::load" },
+  { path = "std::env::var_os", reason = "read configuration from the Env struct generated from .env.schema", replacement = "config::load" },
+  { path = "std::env::vars", reason = "read configuration from the Env struct generated from .env.schema", replacement = "config::load" },
+  { path = "std::env::vars_os", reason = "read configuration from the Env struct generated from .env.schema", replacement = "config::load" },
+  # Timestamps are UTC.
+  { path = "std::time::SystemTime::now", reason = "read the current time in UTC", replacement = "chrono::Utc::now" },
+  { path = "chrono::Local::now", reason = "read the current time in UTC", replacement = "chrono::Utc::now" },
+  # Every query is checked against db/schema.sql at compile time.
+  { path = "sqlx::query", reason = "unchecked SQL; `task db:prepare` checks the macro form against db/schema.sql", replacement = "sqlx::query!" },
+  { path = "sqlx::query_as", reason = "unchecked SQL; `task db:prepare` checks the macro form against db/schema.sql", replacement = "sqlx::query_as!" },
+  { path = "sqlx::query_scalar", reason = "unchecked SQL; `task db:prepare` checks the macro form against db/schema.sql", replacement = "sqlx::query_scalar!" },
+  { path = "sqlx::query_with", reason = "unchecked SQL; `task db:prepare` checks the macro form against db/schema.sql", replacement = "sqlx::query!" },
+  { path = "sqlx::query_as_with", reason = "unchecked SQL; `task db:prepare` checks the macro form against db/schema.sql", replacement = "sqlx::query_as!" },
+  { path = "sqlx::query_scalar_with", reason = "unchecked SQL; `task db:prepare` checks the macro form against db/schema.sql", replacement = "sqlx::query_scalar!" },
+  { path = "sqlx::raw_sql", reason = "unchecked SQL; `task db:prepare` checks the macro form against db/schema.sql", replacement = "sqlx::query!" },
+  # Every route appears in openapi.json and the generated TypeScript client.
+  { path = "aide::axum::ApiRouter::route", reason = "the route would be missing from openapi.json and the TypeScript client", replacement = "aide::axum::ApiRouter::api_route" },
+  { path = "aide::axum::ApiRouter::route_service", reason = "the route would be missing from openapi.json and the TypeScript client", replacement = "aide::axum::ApiRouter::api_route" },
+  { path = "aide::axum::ApiRouter::nest_service", reason = "the routes would be missing from openapi.json and the TypeScript client", replacement = "aide::axum::ApiRouter::nest" },
+  { path = "axum::Router::route", reason = "the route would be missing from openapi.json and the TypeScript client", replacement = "aide::axum::ApiRouter::api_route" },
+  { path = "axum::Router::route_service", reason = "the route would be missing from openapi.json and the TypeScript client", replacement = "aide::axum::ApiRouter::api_route" },
+  { path = "axum::Router::nest_service", reason = "the routes would be missing from openapi.json and the TypeScript client", replacement = "aide::axum::ApiRouter::nest" },
+  # Lambda freezes the sandbox once a response is sent, so work left running
+  # after it may never finish, and a blocked thread stalls the whole invocation.
+  { path = "tokio::task::spawn", reason = "Lambda freezes the sandbox after the response; finish the work before responding" },
+  { path = "tokio::task::spawn_blocking", reason = "Lambda freezes the sandbox after the response; finish the work before responding" },
+  { path = "std::thread::spawn", reason = "Lambda freezes the sandbox after the response; finish the work before responding" },
+  { path = "std::thread::sleep", reason = "blocks the async runtime", replacement = "tokio::time::sleep" },
+  # Outbound HTTP goes through one client that sets a timeout and traces each request.
+  { path = "reqwest::Client::new", reason = "a default client never times out and is not traced", replacement = "services::outbound::Http::client" },
+  { path = "reqwest::Client::builder", reason = "every call shares the one client, which sets a timeout and traces each request", replacement = "services::outbound::Http::client" },
+  { path = "reqwest::get", reason = "builds an untraced client with no timeout on every call", replacement = "services::outbound::Http::client" },
+]
+
+disallowed-types = [
+  { path = "chrono::Local", reason = "timestamps are UTC", replacement = "chrono::Utc" },
+  { path = "chrono::NaiveDateTime", reason = "timestamps carry their UTC offset, like Postgres timestamptz", replacement = "chrono::DateTime<chrono::Utc>" },
+]
+
+disallowed-macros = [
+  { path = "sqlx::query_unchecked", reason = "unchecked SQL", replacement = "sqlx::query!" },
+  { path = "sqlx::query_as_unchecked", reason = "unchecked SQL", replacement = "sqlx::query_as!" },
+  { path = "sqlx::query_scalar_unchecked", reason = "unchecked SQL", replacement = "sqlx::query_scalar!" },
+  { path = "sqlx::query_file_unchecked", reason = "unchecked SQL", replacement = "sqlx::query_file!" },
+  { path = "sqlx::query_file_as_unchecked", reason = "unchecked SQL", replacement = "sqlx::query_file_as!" },
+  { path = "sqlx::query_file_scalar_unchecked", reason = "unchecked SQL", replacement = "sqlx::query_file_scalar!" },
+]

@@ -1,0 +1,7 @@
+interface:
+  display_name: "Agent Rules Review"
+  short_description: "Check worktree, branch, and PR changes against AGENTS.md rules"
+  default_prompt: "Use $pr-review to review uncommitted, staged, branch, and PR changes against every applicable AGENTS.md rule. Build a rule matrix, check each rule with evidence, and report any violations."
+
+policy:
+  allow_implicit_invocation: true

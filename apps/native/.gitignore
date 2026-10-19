@@ -1,0 +1,5 @@
+# Expo writes these on start and prebuild; native projects are generated, never committed.
+.expo/
+expo-env.d.ts
+android/
+ios/

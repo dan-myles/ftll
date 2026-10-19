@@ -1,0 +1,7 @@
+interface:
+  display_name: "PR Create"
+  short_description: "Create a PR and merge it after checks pass"
+  default_prompt: "Use $pr-create to check, commit, push, and create or update a PR for the current work, then squash-merge it after CI passes."
+
+policy:
+  allow_implicit_invocation: true

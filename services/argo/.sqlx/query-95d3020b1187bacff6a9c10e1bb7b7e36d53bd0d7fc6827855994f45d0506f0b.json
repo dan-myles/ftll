@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users SET deleted_at = $1, updated_at = $1 WHERE workos_user_id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "95d3020b1187bacff6a9c10e1bb7b7e36d53bd0d7fc6827855994f45d0506f0b"
+}

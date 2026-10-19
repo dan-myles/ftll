@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@ftll/oxlint-config",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#oxlint/*": "./presets/*"
+  },
+  "exports": {
+    ".": "./oxlint.config.ts",
+    "./base": "./presets/base.ts",
+    "./effect": "./presets/effect.ts",
+    "./react": "./presets/react.ts",
+    "./tanstack": "./presets/tanstack.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit --emitDeclarationOnly false",
+    "format": "bun x --bun oxfmt -c ./oxfmt.config.ts --check .",
+    "format:fix": "bun x --bun oxfmt -c ./oxfmt.config.ts --write .",
+    "clean": "git clean -xdf dist node_modules .cache .turbo"
+  },
+  "dependencies": {
+    "@ftll/oxfmt-config": "workspace:*",
+    "oxlint": "catalog:",
+    "ultracite": "catalog:"
+  },
+  "devDependencies": {
+    "@ftll/tsconfig": "workspace:*",
+    "oxfmt": "catalog:",
+    "typescript": "catalog:"
+  }
+}

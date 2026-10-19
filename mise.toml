@@ -1,0 +1,38 @@
+################################################################################
+# Every tool the repository runs, pinned for laptops and CI alike.
+#
+# Task downloads mise itself and runs `mise install` from `task install`;
+# mise.lock records each tool's download and checksum for every platform, and
+# `task install FROZEN=true` refuses anything it does not list. After changing
+# a pin, run `task install:lock`. mise only installs tools here: Task stays the
+# entry point and Varlock owns environment variables, so this file declares no
+# tasks and no env.
+#
+# Two pins live where their ecosystems already read them: Bun's in
+# package.json's packageManager, which Turborepo also requires, and Rust's,
+# with its components and targets, in rust-toolchain.toml.
+################################################################################
+
+min_version = "2026.10.0"
+
+[settings]
+idiomatic_version_file_enable_tools = ["bun", "rust"]
+# The platforms Task's mise download covers.
+lockfile_platforms = ["linux-arm64", "linux-x64", "macos-arm64", "macos-x64"]
+# Build Cargo tools from source rather than third-party prebuilt binaries.
+cargo.binstall = false
+
+[tools]
+atlas = "1.3.0"
+aws-cli = "2.37.11"
+"github:oasdiff/oasdiff" = "1.33.0"
+"github:hookdeck/hookdeck-cli" = "3.1.0"
+# Matches docker/lambda.Dockerfile; its release also ships Python wheels.
+"github:cargo-lambda/cargo-lambda" = { version = "1.9.2", matching = ".tar.gz" }
+
+# Rust checks. sqlx-cli has no prebuilt release and must match the sqlx version
+# in Cargo.toml, because the query cache format follows the crate.
+ast-grep = "0.45.3"
+cargo-deny = "0.20.2"
+"github:Boshen/cargo-shear" = "1.14.0"
+"cargo:sqlx-cli" = { version = "0.9.0", default-features = false, features = "rustls,postgres" }

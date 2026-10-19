@@ -1,0 +1,60 @@
+name: Deploy Production
+
+# Deploys production only when asked: push a version tag (`git tag v1.2.3 &&
+# git push origin v1.2.3`), or run this workflow on main from the Actions tab.
+# CI's checks run first on the same commit, and a failure stops the deploy.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/CI.yml
+
+  deploy:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up project
+        uses: ./.github/actions/setup
+
+      # Every infra/.env.schema input, under its own name: public values from
+      # repository variables, credentials from repository secrets.
+      - name: Deploy production
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          APP_DOMAIN: ${{ vars.APP_DOMAIN }}
+          APP_DOMAIN_CERTIFICATE_ARN: ${{ vars.APP_DOMAIN_CERTIFICATE_ARN }}
+          CLOUDFLARE_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          PLANETSCALE_ORGANIZATION: ${{ vars.PLANETSCALE_ORGANIZATION }}
+          AXIOM_ORG_ID: ${{ vars.AXIOM_ORG_ID }}
+          AXIOM_POLYLANE_NOTIFIER_ID: ${{ vars.AXIOM_POLYLANE_NOTIFIER_ID }}
+          POSTHOG_API_HOST: ${{ vars.POSTHOG_API_HOST }}
+          POSTHOG_PROJECT_ID: ${{ vars.POSTHOG_PROJECT_ID }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_TEAM: ${{ vars.SENTRY_TEAM }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          PLANETSCALE_API_TOKEN_ID: ${{ secrets.PLANETSCALE_API_TOKEN_ID }}
+          PLANETSCALE_API_TOKEN: ${{ secrets.PLANETSCALE_API_TOKEN }}
+          AXIOM_TOKEN: ${{ secrets.AXIOM_TOKEN }}
+          POSTHOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_PERSONAL_API_KEY }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          HOOKDECK_API_KEY: ${{ secrets.HOOKDECK_API_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: task deploy STAGE=prod -- --yes
