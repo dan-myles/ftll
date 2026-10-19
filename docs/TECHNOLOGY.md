@@ -6,6 +6,7 @@
 | -------------- | ----------------------------------------------------------------------------------- |
 | Tooling        | Bun workspaces with isolated linking; a Cargo workspace; Task; Turborepo for checks |
 | Infrastructure | Alchemy on AWS, Cloudflare DNS                                                      |
+| Desktop        | Electron, electron-vite, React and TanStack Router, packaged by electron-builder    |
 | Web            | React, TanStack Start and Router                                                    |
 | Mobile         | Expo and Expo Router, Uniwind and HeroUI Native, built by EAS                       |
 | Contract       | OpenAPI, generated from Argo's routes by aide; hey-api for the TypeScript client    |

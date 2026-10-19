@@ -66,13 +66,13 @@
     "@varlock/aws-secrets-plugin": "catalog:"
   },
   "devDependencies": {
-    "@rolldown/plugin-babel": "^0.2.4",
+    "@rolldown/plugin-babel": "catalog:vite",
     "@ftll/oxfmt-config": "workspace:*",
     "@ftll/oxlint-config": "workspace:*",
     "@ftll/tsconfig": "workspace:*",
     "@tailwindcss/typography": "catalog:tailwind",
     "@tanstack/devtools-vite": "catalog:tanstack",
-    "@types/node": "^25.9.9",
+    "@types/node": "catalog:",
     "@types/react": "catalog:react",
     "@types/react-dom": "catalog:react",
     "@vitejs/plugin-react": "catalog:vite",

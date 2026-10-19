@@ -189,6 +189,28 @@ tasks:
         bun run --cwd infra --silent native:env
 
   ##############################################################################
+  # Desktop app
+  #
+  # The Electron email client runs on the host and talks to no stack, so none
+  # of these need a stage or cloud credentials. `desktop` starts it with hot
+  # reload; `desktop:package` builds an installer for this platform into
+  # apps/desktop/dist. Arguments after `--` reach electron-vite or
+  # electron-builder.
+  ##############################################################################
+
+  desktop:
+    desc: Start the desktop app with hot reload
+    deps: [tools]
+    cmds:
+      - bun run --cwd apps/desktop dev {{.CLI_ARGS}}
+
+  desktop:package:
+    desc: Build and package the desktop app for this platform into apps/desktop/dist
+    deps: [tools]
+    cmds:
+      - bun run --cwd apps/desktop package {{.CLI_ARGS}}
+
+  ##############################################################################
   # AWS
   #
   # STAGE picks the account: prod and staging have their own, and every other

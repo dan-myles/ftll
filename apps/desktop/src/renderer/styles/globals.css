@@ -1,0 +1,17 @@
+@import "@ftll/tailwind/globals.css";
+
+@source "../**/*.{ts,tsx}";
+@source "../../../../../packages/ui/**/*.{ts,tsx}";
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+/* A desktop app, not a page: text is selectable where it is content, such
+   as a message, never in the app's chrome. */
+@layer base {
+  body {
+    @apply cursor-default bg-background font-sans text-foreground antialiased select-none;
+  }
+}

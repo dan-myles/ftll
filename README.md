@@ -1,11 +1,12 @@
 # FTLL
 
-FTLL's web application, mobile app, and API, built with Bun, TypeScript, Rust,
-Expo, and Alchemy on AWS.
+FTLL's desktop email client, web application, mobile app, and API, built with
+Bun, TypeScript, Rust, Electron, Expo, and Alchemy on AWS.
 
 ## Repository
 
 ```text
+apps/desktop      Electron email client for macOS, Linux and Windows
 apps/web          TanStack Start web application
 apps/native       Expo app for iOS and Android
 services/argo     Rust HTTP API (axum on Lambda)

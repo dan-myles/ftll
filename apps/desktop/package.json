@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "@ftll/desktop",
+  "productName": "FTLL",
+  "version": "0.1.0",
+  "description": "A fast, keyboard-first email client.",
+  "private": true,
+  "type": "module",
+  "main": "./out/main/index.js",
+  "imports": {
+    "#desktop/*": "./src/*"
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "package": "electron-vite build && electron-builder --config electron-builder.config.ts",
+    "typecheck": "tsc",
+    "format": "bun x --bun oxfmt -c ./oxfmt.config.ts --check .",
+    "format:fix": "bun x --bun oxfmt -c ./oxfmt.config.ts --write .",
+    "lint": "bun x --bun oxlint -c ./oxlint.config.ts .",
+    "lint:fix": "bun x --bun oxlint -c ./oxlint.config.ts --fix .",
+    "clean": "git clean -xdf out dist node_modules .cache .turbo"
+  },
+  "devDependencies": {
+    "@ftll/oxfmt-config": "workspace:*",
+    "@ftll/oxlint-config": "workspace:*",
+    "@ftll/tailwind": "workspace:*",
+    "@ftll/tsconfig": "workspace:*",
+    "@ftll/ui": "workspace:*",
+    "@rolldown/plugin-babel": "catalog:vite",
+    "@tailwindcss/vite": "catalog:tailwind",
+    "@tanstack/react-query": "catalog:tanstack",
+    "@tanstack/react-router": "catalog:tanstack",
+    "@tanstack/router-plugin": "catalog:tanstack",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:react",
+    "@types/react-dom": "catalog:react",
+    "@vitejs/plugin-react": "catalog:vite",
+    "babel-plugin-react-compiler": "catalog:react",
+    "electron": "44.9.0",
+    "electron-builder": "26.15.3",
+    "electron-vite": "6.0.0",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "react": "catalog:react",
+    "react-dom": "catalog:react",
+    "tailwindcss": "catalog:tailwind",
+    "typescript": "catalog:",
+    "vite": "catalog:vite",
+    "zod": "catalog:"
+  }
+}
