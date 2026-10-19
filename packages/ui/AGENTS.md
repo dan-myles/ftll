@@ -4,7 +4,7 @@
 
 ## Scope
 
-- This package is consumed by `apps/web` and `apps/desktop`'s renderer.
+- This package is consumed by `apps/web`.
 
 ## React Boundary
 

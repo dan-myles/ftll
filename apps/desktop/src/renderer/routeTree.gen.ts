@@ -10,33 +10,63 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ConnectIndexRouteImport } from './routes/connect/index'
+import { Route as KeysIndexRouteImport } from './routes/keys/index'
+import { Route as ThreadIdIndexRouteImport } from './routes/thread/$id/index'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ConnectIndexRoute = ConnectIndexRouteImport.update({
+  id: '/connect/',
+  path: '/connect/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const KeysIndexRoute = KeysIndexRouteImport.update({
+  id: '/keys/',
+  path: '/keys/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ThreadIdIndexRoute = ThreadIdIndexRouteImport.update({
+  id: '/thread/$id/',
+  path: '/thread/$id/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/connect/': typeof ConnectIndexRoute
+  '/keys/': typeof KeysIndexRoute
+  '/thread/$id/': typeof ThreadIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/connect': typeof ConnectIndexRoute
+  '/keys': typeof KeysIndexRoute
+  '/thread/$id': typeof ThreadIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/connect/': typeof ConnectIndexRoute
+  '/keys/': typeof KeysIndexRoute
+  '/thread/$id/': typeof ThreadIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths: '/' | '/connect/' | '/keys/' | '/thread/$id/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to: '/' | '/connect' | '/keys' | '/thread/$id'
+  id: '__root__' | '/' | '/connect/' | '/keys/' | '/thread/$id/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ConnectIndexRoute: typeof ConnectIndexRoute
+  KeysIndexRoute: typeof KeysIndexRoute
+  ThreadIdIndexRoute: typeof ThreadIdIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -48,11 +78,35 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/connect/': {
+      id: '/connect/'
+      path: '/connect'
+      fullPath: '/connect/'
+      preLoaderRoute: typeof ConnectIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/keys/': {
+      id: '/keys/'
+      path: '/keys'
+      fullPath: '/keys/'
+      preLoaderRoute: typeof KeysIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/thread/$id/': {
+      id: '/thread/$id/'
+      path: '/thread/$id'
+      fullPath: '/thread/$id/'
+      preLoaderRoute: typeof ThreadIdIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ConnectIndexRoute: ConnectIndexRoute,
+  KeysIndexRoute: KeysIndexRoute,
+  ThreadIdIndexRoute: ThreadIdIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

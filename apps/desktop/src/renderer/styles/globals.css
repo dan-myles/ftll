@@ -1,17 +1,82 @@
-@import "@ftll/tailwind/globals.css";
+@import "tailwindcss";
 
 @source "../**/*.{ts,tsx}";
-@source "../../../../../packages/ui/**/*.{ts,tsx}";
 
+/*
+ * One character grid, lit by brightness alone. Every value is a warm neutral
+ * grey; the one accent marks only where the cursor is. The light set is the
+ * same scale turned over, switched on by `.light` on the root element.
+ */
+:root {
+  --bg: #121211;
+  --raise: #1a1a18;
+  --sel: #1e1e1b;
+  --faint: #34332f;
+  --dim: #6b6a63;
+  --fg: #a7a69e;
+  --bright: #eae8e1;
+  --accent: #d6ad6b;
+  --on-accent: #121211;
+  color-scheme: dark;
+}
+
+.light {
+  --bg: #f4f2ec;
+  --raise: #eceae3;
+  --sel: #e6e4dc;
+  --faint: #cfcdc4;
+  --dim: #8e8c84;
+  --fg: #4f4e49;
+  --bright: #17171a;
+  --accent: #9a6b1e;
+  --on-accent: #f4f2ec;
+  color-scheme: light;
+}
+
+/*
+ * The grid: Commit Mono advances 0.6em, so at 14px one cell is 8.4 × 22 px.
+ * Horizontal measures are in `ch`, vertical ones in rows of 22px (`h-row`,
+ * `top-row`, `leading-row`). The default palette and faces are dropped so
+ * nothing outside the scheme can be reached for.
+ */
 @theme {
-  --font-sans: ui-sans-serif, system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --color-*: initial;
+  --font-*: initial;
+  --text-*: initial;
+  --shadow-*: initial;
+  --radius-*: initial;
+  --color-bg: var(--bg);
+  --color-raise: var(--raise);
+  --color-sel: var(--sel);
+  --color-faint: var(--faint);
+  --color-dim: var(--dim);
+  --color-fg: var(--fg);
+  --color-bright: var(--bright);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --font-mono: "Commit Mono", ui-monospace, monospace;
+  --text-base: 14px;
+  --text-base--line-height: 22px;
+  --spacing-row: 22px;
+  --leading-row: 22px;
+}
+
+/* No scrollbars on the grid: the wheel and the keys still scroll. */
+::-webkit-scrollbar {
+  display: none;
 }
 
 /* A desktop app, not a page: text is selectable where it is content, such
-   as a message, never in the app's chrome. */
+   as a message or a draft, never in the app's chrome. */
 @layer base {
+  html {
+    font-variant-ligatures: none;
+  }
   body {
-    @apply cursor-default bg-background font-sans text-foreground antialiased select-none;
+    @apply cursor-default bg-bg font-mono text-base leading-row text-fg antialiased select-none;
+  }
+  ::selection {
+    background: var(--faint);
+    color: var(--bright);
   }
 }

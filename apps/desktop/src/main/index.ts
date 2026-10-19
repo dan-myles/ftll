@@ -7,13 +7,26 @@
  * Only one instance runs: opening the app again focuses the existing window.
  * Links never navigate the window; web links open in the default browser.
  */
-import { BrowserWindow, app, nativeTheme, shell } from "electron"
+import { BrowserWindow, app, shell } from "electron"
 import path from "node:path"
 
 import { serve } from "#desktop/main/ipc.ts"
+import {
+  account,
+  connect,
+  disconnect,
+  sample,
+  send,
+  update,
+} from "#desktop/main/mail.ts"
+import { get, list } from "#desktop/main/store.ts"
+import { state, sync, watch } from "#desktop/main/sync.ts"
 
-/** Matches the theme's background, so the window never flashes white. */
-const background = { dark: "#0a0a0a", light: "#f4f7f6" }
+/** How often sync checks the server while the app is open, besides the push IDLE gives. */
+const interval = 5 * 60_000
+
+/** The grid's ground, so the window never flashes white; the renderer repaints it if the scheme is light. */
+const background = "#121211"
 
 function open() {
   const window = new BrowserWindow({
@@ -23,9 +36,7 @@ function open() {
     minHeight: 480,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: nativeTheme.shouldUseDarkColors
-      ? background.dark
-      : background.light,
+    backgroundColor: background,
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     webPreferences: {
       preload: path.join(import.meta.dirname, "../preload/index.cjs"),
@@ -40,9 +51,14 @@ function open() {
     external(url)
     return { action: "deny" }
   })
-  window.webContents.on("will-navigate", (event, url) => {
+  // Covers the frames messages render in as well as the window. A frame
+  // loading its message (`about:srcdoc`) is the only navigation allowed.
+  window.webContents.on("will-frame-navigate", (event) => {
+    if (event.url.startsWith("about:")) {
+      return
+    }
     event.preventDefault()
-    external(url)
+    external(event.url)
   })
 
   // electron-vite's dev server announces its URL here; a built app has none
@@ -107,8 +123,26 @@ if (app.hasSingleInstanceLock()) {
         platform: process.platform,
         electron: process.versions.electron,
       }),
+      "account.get": account,
+      "account.connect": connect,
+      "account.sample": sample,
+      "account.disconnect": disconnect,
+      "sync.status": state,
+      "sync.now": sync,
+      "threads.list": list,
+      "threads.get": get,
+      "threads.update": update,
+      "messages.send": send,
     })
 
     void open()
+    void sync()
+    void watch()
+    setInterval(() => {
+      void sync()
+    }, interval)
+    app.on("browser-window-focus", () => {
+      void sync()
+    })
   })
 }
