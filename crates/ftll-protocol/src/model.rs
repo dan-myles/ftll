@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Millis;
 use crate::ids::{ApprovalId, ProjectId, RunId, ThreadId, TurnItemId};
+use crate::sidebar::{ProjectSidebar, ThreadSidebar};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
@@ -15,6 +16,9 @@ pub struct Project {
     /// Absolute path of the folder on the daemon's machine.
     pub path: String,
     pub created_at: Millis,
+    // Sidebar & thread management
+    #[serde(default)]
+    pub sidebar: ProjectSidebar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -23,6 +27,14 @@ pub enum ThreadStatus {
     #[default]
     Idle,
     Running,
+    // Sidebar & thread management: statuses the sidebar shows. The approvals unit sets the two
+    // `Needs*` while an agent waits on the user.
+    NeedsApproval,
+    NeedsInput,
+    /// The last run failed.
+    Failed,
+    /// The last run was stopped, by the user or a daemon restart. It can be resumed.
+    Interrupted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +49,9 @@ pub struct Thread {
     pub status: ThreadStatus,
     pub created_at: Millis,
     pub updated_at: Millis,
+    // Sidebar & thread management
+    #[serde(default)]
+    pub sidebar: ThreadSidebar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

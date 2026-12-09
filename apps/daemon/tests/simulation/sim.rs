@@ -15,7 +15,7 @@ use ftll_opencode::OpenCode;
 use ftll_opencode::session::{Options, Shared};
 use ftll_protocol::{
     ApprovalDecision, Command, Event, ItemStatus, Project, Reply, RequestId, RpcError, RunId, RunOutcome,
-    Seq, Thread, ThreadId, ThreadStatus, TurnItem, TurnItemBody, TurnItemId,
+    Seq, Thread, ThreadId, ThreadStatus, TitleSource, TurnItem, TurnItemBody, TurnItemId,
 };
 use tokio::sync::mpsc;
 
@@ -60,6 +60,8 @@ pub enum Action {
     FailStep(usize),
     /// OpenCode asks permission in session n on its own.
     StandaloneAsk(usize),
+    /// The user renames thread n, which makes its title theirs.
+    UserRename(usize),
     StreamDown,
     StreamUp,
     ServerDown,
@@ -119,6 +121,7 @@ fn store(threads: &[(ThreadId, SessionId)]) -> Store {
         name: "sim".into(),
         path: "/sim".into(),
         created_at: 0,
+        sidebar: Default::default(),
     };
     store
         .append(Batch {
@@ -136,6 +139,7 @@ fn store(threads: &[(ThreadId, SessionId)]) -> Store {
             status: ThreadStatus::Idle,
             created_at: 0,
             updated_at: 0,
+            sidebar: Default::default(),
         };
         store
             .append(Batch {
@@ -187,6 +191,7 @@ impl Sim {
         backend.know(sessions.iter().cloned());
         tokio::spawn(pump(Arc::downgrade(&shared), frames));
         let orchestrator = Orchestrator::new_inline(store(&threads), Some(Arc::new(backend))).unwrap();
+        tokio::spawn(orchestrator.clone().keep_titles());
         lock(&world).stream_up();
         Self {
             rng: Rng::new(seed.wrapping_mul(31).wrapping_add(7)),
@@ -399,6 +404,11 @@ impl Sim {
                 let session = self.threads[session % SESSIONS].1.0.clone();
                 lock(&self.world).standalone_ask(&session);
             }
+            Action::UserRename(thread) => {
+                let thread = self.threads[thread % SESSIONS].0.clone();
+                let title = format!("user-{}", self.counter + 1);
+                self.issue(Command::ThreadRename { thread, title });
+            }
             Action::StreamDown => lock(&self.world).stream_down(),
             Action::StreamUp => lock(&self.world).stream_up(),
             Action::ServerDown => lock(&self.world).server_down(),
@@ -406,6 +416,69 @@ impl Sim {
             Action::Hold(hold, on) => lock(&self.world).hold(hold, on),
         }
         self.observe().await;
+        self.check_titles().await;
+    }
+
+    /// Each thread's title and who owns it, as the daemon shows them.
+    async fn thread_titles(&self) -> Vec<(ThreadId, SessionId, String, TitleSource)> {
+        let threads = self.threads.clone();
+        self.orchestrator
+            .read(move |store| {
+                threads
+                    .into_iter()
+                    .map(|(thread, session)| {
+                        let shown = store.thread(&thread).unwrap().unwrap();
+                        (thread, session, shown.title, shown.sidebar.title_source)
+                    })
+                    .collect()
+            })
+            .await
+    }
+
+    /// What the user asked each thread to be called, from the client's own requests: the title of
+    /// the newest rename the daemon answered, and those of renames issued after it, not yet
+    /// answered, which may have landed already. A thread with no answered rename is absent.
+    fn user_titles(&self) -> BTreeMap<ThreadId, (String, Vec<String>)> {
+        let client = self.client.lock().unwrap();
+        let mut out: BTreeMap<ThreadId, (String, Vec<String>)> = BTreeMap::new();
+        for request in &client.requests {
+            let Command::ThreadRename { thread, title } = &request.command else {
+                continue;
+            };
+            match &request.answer {
+                Some(Ok(_)) => {
+                    out.insert(thread.clone(), (title.clone(), Vec::new()));
+                }
+                None => {
+                    if let Some((_, pending)) = out.get_mut(thread) {
+                        pending.push(title.clone());
+                    }
+                }
+                Some(Err(_)) => {}
+            }
+        }
+        out
+    }
+
+    /// Once the user titled a thread, it stays theirs and shows exactly their newest title: never
+    /// one OpenCode chose, nor an older one of theirs.
+    async fn check_titles(&mut self) {
+        let expected = self.user_titles();
+        for (thread, _, title, source) in self.thread_titles().await {
+            let Some((latest, pending)) = expected.get(&thread) else {
+                continue;
+            };
+            if source != TitleSource::User {
+                self.check.violations.push(format!(
+                    "{thread} was titled by the user but its title is {source:?}"
+                ));
+            }
+            if title != *latest && !pending.contains(&title) {
+                self.check.violations.push(format!(
+                    "{thread} shows {title:?}, but the user's newest title is {latest:?}"
+                ));
+            }
+        }
     }
 
     /// While settling: answers again, as before, any ask the daemon shows that OpenCode still
@@ -471,6 +544,7 @@ impl Sim {
             2, // rename
             1, // a step fails
             1, // an ask on its own
+            2, // user rename
         ];
         match r.weighted(&weights) {
             0 => Action::Send(r.index(SESSIONS)),
@@ -489,7 +563,8 @@ impl Sim {
             13 => Action::ServerUp,
             14 => Action::Rename(r.index(SESSIONS)),
             15 => Action::FailStep(r.index(SESSIONS)),
-            _ => Action::StandaloneAsk(r.index(SESSIONS)),
+            16 => Action::StandaloneAsk(r.index(SESSIONS)),
+            _ => Action::UserRename(r.index(SESSIONS)),
         }
     }
 
@@ -668,22 +743,87 @@ impl Sim {
         out
     }
 
-    /// A session's title reaches its thread, even when it changed while the stream was down.
+    /// Titles agree, even ones that changed while the stream was down: a thread whose title is
+    /// OpenCode's shows OpenCode's, and OpenCode comes to show the title of a thread the user
+    /// titled, written back. The writes then stop, and never storm.
     async fn title_checks(&mut self) -> Vec<String> {
         let mut out = Vec::new();
-        let titles = lock(&self.world).titles();
-        for (thread, session) in self.threads.clone() {
-            let Some(Some(title)) = titles.get(&session.0).cloned() else {
-                continue;
-            };
-            let thread_id = thread.clone();
-            let shown = self
-                .orchestrator
-                .read(move |store| store.thread_snapshot(&thread_id).unwrap().unwrap().thread.title)
-                .await;
-            if shown != title {
+        let mut left = Vec::new();
+        // Write-backs retry with backoff up to five minutes: half an hour to converge.
+        for _ in 0..1800 {
+            left.clear();
+            let titles = lock(&self.world).titles();
+            let expected = self.user_titles();
+            for (thread, session, shown, source) in self.thread_titles().await {
+                let opencode = titles.get(&session.0).cloned().flatten();
+                // Settled, every rename is answered: the user's newest title is the one.
+                if let Some((latest, _)) = expected.get(&thread)
+                    && (source != TitleSource::User || shown != *latest)
+                {
+                    left.push(format!(
+                        "thread {thread} ({source:?}) is titled {shown:?}, the user's newest is {latest:?}"
+                    ));
+                }
+                let agree = match source {
+                    TitleSource::User => opencode.as_deref() == Some(shown.as_str()),
+                    TitleSource::Auto => opencode.is_none_or(|title| title == shown),
+                };
+                if !agree {
+                    left.push(format!(
+                        "thread {thread} ({source:?}) is titled {shown:?}, OpenCode says {:?}",
+                        titles.get(&session.0).cloned().flatten()
+                    ));
+                }
+            }
+            if left.is_empty() {
+                break;
+            }
+            lock(&self.world).flush(usize::MAX);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            self.drain_all().await;
+        }
+        out.append(&mut left);
+        let writes = lock(&self.world).title_writes.clone();
+        tokio::time::sleep(Duration::from_secs(1800)).await;
+        lock(&self.world).flush(usize::MAX);
+        self.drain_all().await;
+        let later = lock(&self.world).title_writes.clone();
+        if later != writes {
+            out.push(format!(
+                "title writes went on after the titles agreed: {writes:?} then {later:?}"
+            ));
+        }
+        // Each user rename, OpenCode retitle or restart may call for a few writes; more is a storm.
+        let renames: BTreeMap<ThreadId, u64> = {
+            let client = self.client.lock().unwrap();
+            let mut renames = BTreeMap::new();
+            for request in &client.requests {
+                if let Command::ThreadRename { thread, .. } = &request.command {
+                    *renames.entry(thread.clone()).or_default() += 1 + request.replays.len() as u64;
+                }
+            }
+            renames
+        };
+        let (downs, retitles) = {
+            let w = lock(&self.world);
+            let downs = w.trace.iter().filter(|t| t.as_str() == "server down").count() as u64;
+            let mut retitles: BTreeMap<String, u64> = BTreeMap::new();
+            for line in &w.trace {
+                if let Some((session, _)) = line.split_once(" renamed ") {
+                    *retitles.entry(session.to_owned()).or_default() += 1;
+                }
+            }
+            (downs, retitles)
+        };
+        for (thread, session) in &self.threads {
+            let count = later.get(&session.0).copied().unwrap_or(0);
+            let causes = renames.get(thread).copied().unwrap_or(0)
+                + retitles.get(&session.0).copied().unwrap_or(0)
+                + downs;
+            let bound = 12 * causes + 12;
+            if count > bound {
                 out.push(format!(
-                    "thread {thread} is titled {shown:?}, OpenCode says {title:?}"
+                    "{count} title writes to {session}, more than {bound}: a storm"
                 ));
             }
         }

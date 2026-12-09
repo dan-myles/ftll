@@ -6,7 +6,7 @@ pub use state::State;
 
 use ftll_client::Connection;
 use rune::tok::type_;
-use rune::{Cx, El, col, row, text};
+use rune::{Cx, El, KeyEvent, Tx, col, row, text};
 
 use crate::theme::{self, Palette};
 use crate::{sidebar, thread};
@@ -26,6 +26,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .children(banner(s, &p))
                 .child(thread::view(s, &p)),
         )
+        // Sidebar & thread management
+        .children(sidebar::overlays(s, &p))
+}
+
+/// App-wide keys the focused control didn't use.
+pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    // Sidebar & thread management
+    sidebar::on_key(s, key, tx)
+}
+
+/// Runs at the start of every frame with the app clock in seconds. True when state changed.
+pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    // Sidebar & thread management
+    sidebar::poll(s, now, tx)
 }
 
 /// One line about the connection or the last failure, when there is something to say.

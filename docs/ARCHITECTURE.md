@@ -45,6 +45,7 @@ Dependencies point down only. Hosts depend on `ftll-ui` and pick a connection fr
 | `event` | Domain events as stored in the log, and which stream carries each |
 | `shell` | The sidebar stream's snapshot: every project and thread |
 | `thread` | One thread's snapshot: its runs and items |
+| `sidebar` | Where threads and projects sit (shelf, rank, unread; pinned, archived, scratch), the rules both sides apply to them, and search hits |
 
 A request id is chosen by the client and unique across reconnects. The daemon runs each command's
 request id once and stores its outcome, error or reply, so a command resent after a reconnect, even
@@ -68,11 +69,23 @@ whose cursors came from another log (wiped data, another machine) drops them.
 | `orchestrator` | Commands and backend events in, events out. The only writer; appends and publishes under one lock, on Tokio's blocking pool, so subscribers see log order and async workers never wait on SQLite. Backend events are applied in batches |
 | `projects`, `threads` | Domain rules: folder resolution, ids, how a run's open items close |
 | `backends` | Starting the agent backends (`opencode serve`) |
+| `manage` | Thread and project management: rename and titles, shelves, order, unread, delete, fork, search, scratch folders, and a timer that wakes snoozed threads and settles idle ones |
 
 - **Event log**: every change is an event appended with a `Seq`, and the projections it changes are
   written in the same transaction. Snapshots come from the projections; replays come from the log.
   The UI's state is a fold over the same events (`ftll_client::Store`), which gives reconnect,
   scrollback and multi-window sync.
+- **Search**: FTS5 indexes of thread titles and finished messages, kept as projections in the
+  same transaction as the events that change them. A message is indexed once, when it stops
+  streaming, so text deltas never touch it. A search scores titles plus the newest 1000 matching
+  messages, builds snippets only for the hits it returns, and runs on its own read-only
+  connection, so it never holds the store lock; a newer search on the same channel stops it.
+- **Forks**: the daemon mints the backend's id for each user message before sending it
+  (`Backend::new_message_ref`, OpenCode's ascending `msg_` format), stores it in `message_refs` in
+  the same commit as the message, and sends the prompt under it. It also records the ids a backend
+  gives a fork's copies. A fork names the messages it
+  keeps and the ones after its cut; the backend checks them against its own history and refuses
+  rather than guess.
 - **Runs**: `message.send` records the run and the user's message, then hands the text to the
   backend. Backend events become item upserts and text appends. Each backend item key is stored with
   its item (`item_keys`), so an item that arrives twice, read back after a dropped stream and then
@@ -193,7 +206,8 @@ requests, approval answers, the daemon applying queued backend events at its own
 server-side progress and faults.
 
 After every action the daemon's new log is checked (a run ends at most once, no item loses what it
-had or moves to another run). After everything settles, the outcome is checked against what the
+had or moves to another run, and a thread the user titled stays theirs, showing their newest
+title). After everything settles, the outcome is checked against what the
 server did, period by period: each accepted prompt's run ends once; a period that took a prompt is
 that prompt's run, and its reply, tools and asks land there (one that asked before taking it is
 shown as OpenCode's run, and the prompt's run joins it); a period of OpenCode's own is one run, and
@@ -201,7 +215,10 @@ no two periods share one; every run ends as its period did (completed, interrupt
 failed with its server), and a run ends interrupted only if its period was interrupted or its
 prompt was withdrawn; finished tools keep their result however their period ended; an ask shows
 once, with the answer given; an ask made on its own and still pending is shown; nothing FTLL sent
-is left in an inbox; titles match; replays answer as the original; idle tasks are evicted.
+is left in an inbox; titles
+agree (a thread whose title is OpenCode's shows OpenCode's; OpenCode comes to show a title the user
+gave, written back, also when it retitled the session in a gap; the writes then stop, at most a
+dozen per user rename, OpenCode retitle or restart); replays answer as the original; idle tasks are evicted.
 
 `cargo test -p ftll-daemon --test simulation` runs seeds 0 to 1,999 (about 30 s with 18 threads) plus the scripted
 regressions in `scenarios.rs`, one per bug found. The eighth review's probes of the session task
@@ -228,7 +245,8 @@ window: it belongs to the machine, and the next launch reuses it.
 ## UI
 
 `ftll-ui` is one folder per area: `app` (shell layout, state, every user action), `sidebar`,
-`thread` (header and transcript), `composer`, `theme`, and `scenes` for headless snapshots. Scenes
+`thread` (header and transcript), `composer`, `theme`, `widgets` (menu, toast and confirm overlays
+any area can use), and `scenes` for headless snapshots. Scenes
 build state by folding the same updates a daemon sends.
 
 ## Where a feature goes

@@ -14,6 +14,11 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
+/// A fresh prompt id, as the daemon mints them.
+fn message() -> ftll_backend::MessageRef {
+    ftll_backend::MessageRef(ftll_opencode::ids::ascending_id("msg"))
+}
+
 #[derive(Default)]
 struct Script {
     /// How long a new event stream takes to send its headers.
@@ -337,7 +342,7 @@ async fn prompts_wait_until_the_event_stream_is_live_also_after_a_reconnect() {
         .unwrap();
     let session = SessionId("ses_1".into());
     backend
-        .send(&session, &RunId::from("run_1"), "hi".into())
+        .send(&session, &RunId::from("run_1"), &message(), "hi".into())
         .await
         .unwrap();
     assert_eq!(fake.order(), ["subscribe", "subscribed", "prompt"]);
@@ -345,7 +350,12 @@ async fn prompts_wait_until_the_event_stream_is_live_also_after_a_reconnect() {
     drop(fake.next_stream().await);
     tokio::time::sleep(Duration::from_millis(100)).await;
     backend
-        .send(&SessionId("ses_2".into()), &RunId::from("run_11"), "again".into())
+        .send(
+            &SessionId("ses_2".into()),
+            &RunId::from("run_11"),
+            &message(),
+            "again".into(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -376,7 +386,12 @@ async fn a_run_that_ends_while_the_stream_is_down_keeps_its_text_and_ends() {
         .unwrap();
     let session = SessionId("ses_1".into());
     backend
-        .send(&session, &RunId::from("run_2"), "Reply with exactly: pong".into())
+        .send(
+            &session,
+            &RunId::from("run_2"),
+            &message(),
+            "Reply with exactly: pong".into(),
+        )
         .await
         .unwrap();
 
@@ -527,7 +542,7 @@ async fn a_stop_while_the_prompt_waits_for_the_stream_cancels_it() {
         let (backend, session) = (backend.clone(), session.clone());
         async move {
             backend
-                .send(&session, &RunId::from("run_3"), "please run".into())
+                .send(&session, &RunId::from("run_3"), &message(), "please run".into())
                 .await
         }
     });
@@ -567,7 +582,12 @@ async fn a_run_recovery_ended_is_not_ended_again_by_its_late_live_copy() {
         .await
         .unwrap();
     backend
-        .send(&SessionId("ses_1".into()), &RunId::from("run_12"), "hi".into())
+        .send(
+            &SessionId("ses_1".into()),
+            &RunId::from("run_12"),
+            &message(),
+            "hi".into(),
+        )
         .await
         .unwrap();
 
@@ -609,7 +629,12 @@ async fn a_failed_lookup_is_retried_while_the_stream_keeps_flowing() {
         .await
         .unwrap();
     backend
-        .send(&SessionId("ses_1".into()), &RunId::from("run_13"), "hi".into())
+        .send(
+            &SessionId("ses_1".into()),
+            &RunId::from("run_13"),
+            &message(),
+            "hi".into(),
+        )
         .await
         .unwrap();
     drop(fake.next_stream().await);
@@ -660,7 +685,12 @@ async fn a_run_still_active_at_reconnect_keeps_what_finished_meanwhile() {
         .await
         .unwrap();
     backend
-        .send(&SessionId("ses_1".into()), &RunId::from("run_14"), "hi".into())
+        .send(
+            &SessionId("ses_1".into()),
+            &RunId::from("run_14"),
+            &message(),
+            "hi".into(),
+        )
         .await
         .unwrap();
     drop(fake.next_stream().await);
@@ -718,7 +748,12 @@ async fn recovery_reads_back_page_by_page_to_the_prompt() {
         .await
         .unwrap();
     backend
-        .send(&SessionId("ses_1".into()), &RunId::from("run_15"), "go".into())
+        .send(
+            &SessionId("ses_1".into()),
+            &RunId::from("run_15"),
+            &message(),
+            "go".into(),
+        )
         .await
         .unwrap();
     drop(fake.next_stream().await);
@@ -782,7 +817,7 @@ async fn a_deferred_stop_never_reaches_the_next_run() {
         let (backend, session) = (backend.clone(), session.clone());
         async move {
             backend
-                .send(&session, &RunId::from("run_4"), "first".into())
+                .send(&session, &RunId::from("run_4"), &message(), "first".into())
                 .await
         }
     });
@@ -813,7 +848,7 @@ async fn a_deferred_stop_never_reaches_the_next_run() {
     first.await.unwrap().unwrap();
 
     backend
-        .send(&session, &RunId::from("run_5"), "second".into())
+        .send(&session, &RunId::from("run_5"), &message(), "second".into())
         .await
         .unwrap();
     fake.script().interrupt_ok = true;
@@ -846,7 +881,12 @@ async fn a_prompt_accepted_across_a_reconnect_is_read_back() {
         let backend = backend.clone();
         async move {
             backend
-                .send(&SessionId("ses_1".into()), &RunId::from("run_16"), "hi".into())
+                .send(
+                    &SessionId("ses_1".into()),
+                    &RunId::from("run_16"),
+                    &message(),
+                    "hi".into(),
+                )
                 .await
         }
     });
@@ -879,7 +919,12 @@ async fn a_live_end_on_reconnect_still_reads_back_what_the_gap_held() {
         .await
         .unwrap();
     backend
-        .send(&SessionId("ses_1".into()), &RunId::from("run_17"), "hi".into())
+        .send(
+            &SessionId("ses_1".into()),
+            &RunId::from("run_17"),
+            &message(),
+            "hi".into(),
+        )
         .await
         .unwrap();
     fake.script().connected_tail = vec![event(
@@ -914,7 +959,12 @@ async fn a_recovered_tool_keeps_its_details_when_it_finishes_live() {
         .await
         .unwrap();
     backend
-        .send(&SessionId("ses_1".into()), &RunId::from("run_18"), "hi".into())
+        .send(
+            &SessionId("ses_1".into()),
+            &RunId::from("run_18"),
+            &message(),
+            "hi".into(),
+        )
         .await
         .unwrap();
     drop(fake.next_stream().await);
@@ -959,7 +1009,7 @@ async fn an_old_recovered_end_does_not_swallow_the_next_runs_end() {
         .unwrap();
     let session = SessionId("ses_1".into());
     backend
-        .send(&session, &RunId::from("run_6"), "first".into())
+        .send(&session, &RunId::from("run_6"), &message(), "first".into())
         .await
         .unwrap();
     drop(fake.next_stream().await);
@@ -972,7 +1022,7 @@ async fn an_old_recovered_end_does_not_swallow_the_next_runs_end() {
     }
 
     backend
-        .send(&session, &RunId::from("run_7"), "second".into())
+        .send(&session, &RunId::from("run_7"), &message(), "second".into())
         .await
         .unwrap();
     {
@@ -1093,7 +1143,10 @@ async fn a_stop_for_a_run_that_ended_says_nothing_and_leaves_the_next_run_alone(
         .await
         .unwrap();
     let session = SessionId("ses_1".into());
-    backend.send(&session, &run("run_a"), "A".into()).await.unwrap();
+    backend
+        .send(&session, &run("run_a"), &message(), "A".into())
+        .await
+        .unwrap();
     let stream = fake.next_stream().await;
     finish_live(&stream).await;
     let end = tokio::time::timeout(Duration::from_secs(5), events.recv())
@@ -1103,7 +1156,10 @@ async fn a_stop_for_a_run_that_ended_says_nothing_and_leaves_the_next_run_alone(
     assert_eq!(end.run, Some(run("run_a")));
     // The daemon hasn't recorded A's end yet and stops it; then B starts.
     backend.interrupt(&session, &run("run_a")).await.unwrap();
-    backend.send(&session, &run("run_b"), "B".into()).await.unwrap();
+    backend
+        .send(&session, &run("run_b"), &message(), "B".into())
+        .await
+        .unwrap();
     let got = collect(&mut events, Duration::from_millis(1500)).await;
     assert!(ends(&got).is_empty(), "nothing ends B: {got:?}");
     assert!(
@@ -1128,7 +1184,10 @@ async fn the_next_prompt_waits_until_an_interrupt_already_sent_is_answered() {
             .unwrap(),
     );
     let session = SessionId("ses_1".into());
-    backend.send(&session, &run("run_a"), "A".into()).await.unwrap();
+    backend
+        .send(&session, &run("run_a"), &message(), "A".into())
+        .await
+        .unwrap();
     let stream = fake.next_stream().await;
     stream
         .send(event(
@@ -1151,7 +1210,11 @@ async fn the_next_prompt_waits_until_an_interrupt_already_sent_is_answered() {
     ));
     let second = tokio::spawn({
         let (backend, session) = (backend.clone(), session.clone());
-        async move { backend.send(&session, &run("run_b"), "B".into()).await }
+        async move {
+            backend
+                .send(&session, &run("run_b"), &message(), "B".into())
+                .await
+        }
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(fake.log().iter().filter(|e| *e == "prompt").count(), 1, "B waits");
@@ -1183,7 +1246,7 @@ async fn a_reply_still_being_written_at_a_read_back_completes_when_it_ends() {
         .unwrap();
     let session = SessionId("ses_1".into());
     backend
-        .send(&session, &run("run_a"), "first".into())
+        .send(&session, &run("run_a"), &message(), "first".into())
         .await
         .unwrap();
     drop(fake.next_stream().await);
@@ -1243,7 +1306,12 @@ async fn a_read_back_from_before_a_second_loss_does_not_settle_it() {
         .await
         .unwrap();
     backend
-        .send(&SessionId("ses_1".into()), &run("run_a"), "first".into())
+        .send(
+            &SessionId("ses_1".into()),
+            &run("run_a"),
+            &message(),
+            "first".into(),
+        )
         .await
         .unwrap();
     // Read-backs from here on are held until notified.
@@ -1291,7 +1359,12 @@ async fn work_opencode_started_in_an_idle_session_during_a_gap_is_found() {
         .await
         .unwrap();
     backend
-        .send(&SessionId("ses_1".into()), &run("run_a"), "first".into())
+        .send(
+            &SessionId("ses_1".into()),
+            &run("run_a"),
+            &message(),
+            "first".into(),
+        )
         .await
         .unwrap();
     let stream = fake.next_stream().await;
@@ -1329,7 +1402,7 @@ async fn a_recovered_finished_tool_keeps_its_command_when_its_success_arrives_la
         .await
         .unwrap();
     backend
-        .send(&SessionId("ses_1".into()), &run("run_a"), "hi".into())
+        .send(&SessionId("ses_1".into()), &run("run_a"), &message(), "hi".into())
         .await
         .unwrap();
     drop(fake.next_stream().await);
@@ -1414,7 +1487,10 @@ async fn review_timed_out_interrupt_still_lands_after_next_prompt() {
     });
     let backend = Arc::new(OpenCode::attach(client, sink).await.unwrap());
     let session = SessionId("ses_1".into());
-    backend.send(&session, &run("run_a"), "A".into()).await.unwrap();
+    backend
+        .send(&session, &run("run_a"), &message(), "A".into())
+        .await
+        .unwrap();
     let stream = fake.next_stream().await;
     backend.interrupt(&session, &run("run_a")).await.unwrap();
     logged(&fake, "interrupt").await;
@@ -1427,7 +1503,11 @@ async fn review_timed_out_interrupt_still_lands_after_next_prompt() {
     ));
     let second = tokio::spawn({
         let (backend, session) = (backend.clone(), session.clone());
-        async move { backend.send(&session, &run("run_b"), "B".into()).await }
+        async move {
+            backend
+                .send(&session, &run("run_b"), &message(), "B".into())
+                .await
+        }
     });
     tokio::time::sleep(Duration::from_millis(500)).await;
     let before_release = fake.log();

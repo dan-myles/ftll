@@ -289,6 +289,97 @@ impl Client {
         self.check("permission.reply", response).await.map(drop)
     }
 
+    // Sidebar & thread management
+
+    pub async fn delete_session(&self, session: &SessionId) -> Result<()> {
+        let path = format!("/api/session/{session}");
+        let response = self
+            .request(Method::DELETE, &path)
+            .send()
+            .await
+            .map_err(|e| http_error("session.remove", e))?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            // Already gone is what deleting wanted.
+            return Ok(());
+        }
+        self.check("session.remove", response).await.map(drop)
+    }
+
+    /// The ids of the session's user messages, oldest first.
+    pub async fn user_messages(&self, session: &SessionId) -> Result<Vec<String>> {
+        let path = format!("/api/session/{session}/message");
+        let mut ids = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut request = self
+                .request(Method::GET, &path)
+                .query(&[("type", "user"), ("limit", "200")]);
+            request = match &cursor {
+                Some(cursor) => request.query(&[("cursor", cursor)]),
+                None => request.query(&[("order", "asc")]),
+            };
+            let page = self.json("session.message.list", request).await?;
+            let data = page.get("data").and_then(Value::as_array);
+            ids.extend(
+                data.into_iter()
+                    .flatten()
+                    .filter_map(|message| message.get("id").and_then(Value::as_str))
+                    .map(str::to_owned),
+            );
+            match page.pointer("/cursor/next").and_then(Value::as_str) {
+                Some(next) if data.is_some_and(|d| !d.is_empty()) => cursor = Some(next.to_owned()),
+                _ => return Ok(ids),
+            }
+        }
+    }
+
+    /// A child session with the history before message `before`, or all of it.
+    pub async fn fork_session(&self, session: &SessionId, before: Option<&str>) -> Result<SessionId> {
+        let path = format!("/api/session/{session}/fork");
+        let forked = self
+            .json(
+                "session.fork",
+                self.request(Method::POST, &path)
+                    .json(&json!({ "before": before })),
+            )
+            .await?;
+        let id = forked
+            .pointer("/data/id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| BackendError::Other("opencode session.fork returned no id".into()))?;
+        Ok(SessionId(id.to_owned()))
+    }
+
+    pub async fn set_title(&self, session: &SessionId, title: &str) -> Result<()> {
+        let path = format!("/api/session/{session}");
+        let response = self
+            .request(Method::PATCH, &path)
+            .json(&json!({ "title": title }))
+            .send()
+            .await
+            .map_err(|e| http_error("session.update", e))?;
+        self.check("session.update", response).await.map(drop)
+    }
+
+    /// Text from the session's model with its context, without adding to its history.
+    pub async fn generate(&self, session: &SessionId, prompt: &str) -> Result<String> {
+        let path = format!("/api/session/{session}/generate");
+        let reply = self
+            .json(
+                "session.generate",
+                self.request(Method::POST, &path)
+                    .json(&json!({ "prompt": prompt })),
+            )
+            .await?;
+        reply
+            .pointer("/data/text")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| BackendError::Other("opencode session.generate returned no text".into()))
+    }
+
+    /// Opens the event stream. OpenCode doesn't replay it, so open it before prompting. Only
+    /// opening is bounded ([`Deadlines::subscribe`]); the stream itself runs until it ends.
     /// Opens the event stream. OpenCode doesn't replay it, so open it before prompting. Opening,
     /// including reading an error response, is bounded by [`Deadlines::subscribe`]; the stream
     /// itself runs until it ends.

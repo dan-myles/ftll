@@ -185,6 +185,8 @@ pub struct World {
     pub fixed_asks: bool,
     /// Prompts withdrawn before a period took them, by text.
     pub withdrawn: BTreeSet<String>,
+    /// Title writes FTLL made, per session.
+    pub title_writes: BTreeMap<String, u64>,
 }
 
 pub type Shared = Arc<Mutex<World>>;
@@ -220,6 +222,7 @@ impl World {
             outbox: VecDeque::new(),
             frames,
             interrupts_out: BTreeMap::new(),
+            title_writes: BTreeMap::new(),
             hold_interrupts: watch::channel(false).0,
             hold_messages: watch::channel(false).0,
             violations: Vec::new(),
@@ -389,6 +392,19 @@ impl World {
         state.title = Some(title.clone());
         self.trace.push(format!("{session} renamed {title}"));
         self.publish("session.renamed", json!({ "sessionID": session, "title": title }));
+    }
+
+    /// FTLL sets the session's title (`PATCH /session/{id}`); OpenCode publishes the change.
+    fn set_title(&mut self, session: &str, title: String) -> Result<()> {
+        let state = self
+            .sessions
+            .get_mut(session)
+            .ok_or_else(|| BackendError::Other("no such session".into()))?;
+        state.title = Some(title.clone());
+        *self.title_writes.entry(session.to_owned()).or_default() += 1;
+        self.trace.push(format!("{session} titled {title:?} by FTLL"));
+        self.publish("session.renamed", json!({ "sessionID": session, "title": title }));
+        Ok(())
     }
 
     /// Each session's title, by session id.
@@ -1151,6 +1167,10 @@ impl Api for Server {
                 .map(|s| s.inbox.iter().map(|entry| entry.id.clone()).collect())
                 .unwrap_or_default())
         })
+    }
+
+    fn set_title(&self, session: SessionId, title: String) -> Call<()> {
+        self.call("session.update", None, move |w| w.set_title(&session.0, title))
     }
 
     fn session_title(&self, session: SessionId) -> Call<Option<String>> {

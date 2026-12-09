@@ -5,8 +5,12 @@
 //! a projection ahead of or behind the log. Streamed text goes to `item_text` as one small row per
 //! append; every item read folds those rows into the item's body.
 
+mod messages;
 mod migrations;
 mod projections;
+mod search;
+
+pub use search::search;
 
 use std::path::Path;
 
@@ -65,6 +69,9 @@ pub struct Batch {
     pub receipt: Option<(RequestId, Reply)>,
     /// Backend item keys for items in `events`, as `(thread, key, item)`.
     pub keys: Vec<(ThreadId, String, TurnItemId)>,
+    // Sidebar & thread management
+    /// The backend's ids for user messages in `events`, as `(item, message)`.
+    pub messages: Vec<(TurnItemId, String)>,
 }
 
 /// Where a backend item key landed: the item, its run and place, and whether it is still open.
@@ -192,6 +199,12 @@ impl Store {
                 params![thread.as_str(), key, item.as_str()],
             )?;
         }
+        for (item, message) in batch.messages {
+            tx.execute(
+                "INSERT OR REPLACE INTO message_refs (item, backend) VALUES (?1, ?2)",
+                params![item.as_str(), message],
+            )?;
+        }
         if let Some((request, reply)) = batch.receipt {
             tx.execute(
                 "INSERT INTO receipts (request, reply) VALUES (?1, ?2)",
@@ -275,6 +288,11 @@ impl Store {
         self.one("SELECT json FROM threads WHERE id = ?1", [id.as_str()])
     }
 
+    /// Every thread, archived ones included.
+    pub fn threads(&self) -> Result<Vec<Thread>> {
+        self.list("SELECT json FROM threads ORDER BY updated_at DESC", [])
+    }
+
     pub fn item(&self, id: &TurnItemId) -> Result<Option<TurnItem>> {
         let item = self.one("SELECT json FROM items WHERE id = ?1", [id.as_str()])?;
         item.map(|item| self.with_appended(item)).transpose()
@@ -351,6 +369,16 @@ impl Store {
     pub fn sessions(&self) -> Result<Vec<(ThreadId, SessionId)>> {
         let mut statement = self.conn.prepare("SELECT thread, session FROM sessions")?;
         let rows = statement.query_map([], |row| Ok((ThreadId(row.get(0)?), SessionId(row.get(1)?))))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Threads with a backend session whose title is the user's, in id order.
+    pub fn user_titled(&self) -> Result<Vec<ThreadId>> {
+        let mut statement = self.conn.prepare(
+            "SELECT s.thread FROM sessions s JOIN threads t ON t.id = s.thread
+             WHERE json_extract(t.json, '$.sidebar.title_source') = 'user' ORDER BY s.thread",
+        )?;
+        let rows = statement.query_map([], |row| Ok(ThreadId(row.get(0)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

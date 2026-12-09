@@ -103,6 +103,31 @@ pub struct Capabilities {
     pub permissions: bool,
     pub multiple_accounts: bool,
     pub custom_mcp_tools: bool,
+    // Sidebar & thread management
+    /// [`Backend::generate_title`] works.
+    pub generate_title: bool,
+    /// [`Backend::fork_session`] works.
+    pub fork: bool,
+}
+
+/// A backend's own id for a message it was sent, which a fork cuts at.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MessageRef(pub String);
+
+/// Where a fork cuts a session, by the backend's ids for its user messages.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ForkPoint {
+    /// Messages the fork keeps, oldest first. Ones the backend never received are skipped.
+    pub keep: Vec<String>,
+    /// Messages after the cut. The first one the backend has is where the fork stops.
+    pub later: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Forked {
+    pub session: SessionId,
+    /// Each kept message's id in the source session, with its id in the fork.
+    pub messages: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,9 +148,21 @@ pub trait Backend: Send + Sync + 'static {
     fn start_session(&self, request: StartSession) -> impl Future<Output = Result<SessionId>> + Send;
 
     /// Start the agent on `text`, as the daemon's run `run`. Returns once the backend accepted it;
-    /// the work streams as events, tagged with `run`.
-    fn send(&self, session: &SessionId, run: &RunId, text: String)
-    -> impl Future<Output = Result<()>> + Send;
+    /// the work streams as events, tagged with `run`. `message` is the user message's id, from
+    /// [`Backend::new_message_ref`]: the backend sends it under that id, so the daemon knows it
+    /// before sending, and a send that arrives twice adds it once.
+    fn send(
+        &self,
+        session: &SessionId,
+        run: &RunId,
+        message: &MessageRef,
+        text: String,
+    ) -> impl Future<Output = Result<()>> + Send;
+
+    /// A fresh id for a message about to be sent, in the backend's own format.
+    fn new_message_ref(&self) -> MessageRef {
+        MessageRef(format!("msg_{}", uuid_like()))
+    }
 
     /// Stop `run`, if it is still the one going; anything else (an ended run, a later one) is left
     /// alone.
@@ -137,4 +174,57 @@ pub trait Backend: Send + Sync + 'static {
         approval: &ApprovalId,
         decision: ApprovalDecision,
     ) -> impl Future<Output = Result<()>> + Send;
+
+    // Sidebar & thread management. Every harness has sessions it can title, copy and delete, so
+    // these are methods; one that can't says so instead of pretending.
+
+    /// Delete the session and everything the backend keeps for it.
+    fn delete_session(&self, session: &SessionId) -> impl Future<Output = Result<()>> + Send {
+        let _ = session;
+        async { Err(unsupported(self.id(), "deleting sessions")) }
+    }
+
+    /// A new session with `session`'s history up to `at`. Fails rather than guess when the session
+    /// holds messages `at` doesn't name.
+    fn fork_session(
+        &self,
+        session: &SessionId,
+        at: ForkPoint,
+    ) -> impl Future<Output = Result<Forked>> + Send {
+        let _ = (session, at);
+        async { Err(unsupported(self.id(), "forking sessions")) }
+    }
+
+    /// Tell the backend the session's title, so its own titling doesn't replace the user's.
+    fn set_title(&self, session: &SessionId, title: &str) -> impl Future<Output = Result<()>> + Send {
+        let _ = (session, title);
+        async { Err(unsupported(self.id(), "session titles")) }
+    }
+
+    /// A short title for the session, written by its model from the conversation so far.
+    fn generate_title(&self, session: &SessionId) -> impl Future<Output = Result<String>> + Send {
+        let _ = session;
+        async { Err(unsupported(self.id(), "generating titles")) }
+    }
+}
+
+fn unsupported(backend: &'static str, feature: &'static str) -> BackendError {
+    BackendError::Unsupported { backend, feature }
+}
+
+/// 32 hex digits from the clock and a counter: unique within a process, for backends with no id
+/// format of their own.
+fn uuid_like() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the low bits are the ones that change"
+    )]
+    let nanos = nanos as u64;
+    format!("{nanos:016x}{:016x}", NEXT.fetch_add(1, Ordering::Relaxed))
 }

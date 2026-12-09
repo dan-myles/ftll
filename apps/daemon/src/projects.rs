@@ -40,6 +40,7 @@ pub fn new_project(path: String, now: i64) -> Project {
         name,
         path,
         created_at: now,
+        sidebar: Default::default(),
     }
 }
 

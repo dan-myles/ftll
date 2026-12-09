@@ -36,7 +36,7 @@ base64 = "0.22"
 futures-util = "0.3"
 getrandom = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "stream"] }
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.37", features = ["bundled", "hooks"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
@@ -67,3 +67,8 @@ accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e9
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# Rune's builder is generic, so most UI code is compiled in ftll-ui itself. At opt-level 0 a
+# 500-thread sidebar takes 2.2 ms to build on CI; at 1 it takes about what release does.
+[profile.dev.package.ftll-ui]
+opt-level = 1

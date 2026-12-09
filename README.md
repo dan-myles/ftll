@@ -50,7 +50,7 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it on first us
 ```sh
 cargo build --workspace                         # builds ftll and ftlld side by side
 cargo desktop                                   # open the app; it starts ftlld if none is running
-cargo desktop -- --snap ftll.png --scene streaming   # render a scene headless (empty, projects, streaming)
+cargo desktop -- --snap ftll.png --scene streaming   # render a scene headless (`--list-scenes` names them)
 cargo daemon                                    # run ftlld on 127.0.0.1:7420 with `opencode serve`
 cargo daemon -- --no-opencode                   # ...without an agent backend
 cargo test --workspace

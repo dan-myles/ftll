@@ -9,9 +9,11 @@
 //! - [`orchestrator`]: commands and backend events in, events out.
 //! - [`projects`], [`threads`]: the domain rules for each.
 //! - [`backends`]: starting the agent backends.
+//! - [`manage`]: thread and project management, search, and shelf upkeep.
 
 pub mod backends;
 pub mod config;
+pub mod manage;
 pub mod orchestrator;
 pub mod projects;
 pub mod server;
@@ -27,6 +29,9 @@ use tokio::net::TcpListener;
 pub use config::{Config, DEFAULT_PORT};
 pub use orchestrator::Orchestrator;
 pub use server::Server;
+
+/// How often snoozed threads are checked for waking and idle ones for settling.
+const SHELF_TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Serves `orchestrator` on `listener` until the listener fails.
 pub async fn serve<B: Backend>(
@@ -73,8 +78,16 @@ pub async fn run(config: Config) -> std::io::Result<()> {
         let sessions = store.sessions().map_err(std::io::Error::other)?;
         backend.know(sessions.into_iter().map(|(_, session)| session));
     }
-    let orchestrator = Orchestrator::new(store, backend).map_err(std::io::Error::other)?;
+    let options = manage::Options {
+        scratch_dir: Some(config.data_dir.join(config::SCRATCH)),
+        settle_after: config.settle_after,
+        database: Some(config.data_dir.join(config::DATABASE)),
+        title_retry: None,
+    };
+    let orchestrator = Orchestrator::with_options(store, backend, options).map_err(std::io::Error::other)?;
     tokio::spawn(orchestrator.clone().follow_backend(events));
+    tokio::spawn(orchestrator.clone().keep_shelves(SHELF_TICK));
+    tokio::spawn(orchestrator.clone().keep_titles());
     let served = serve(listener, MachineId(config.machine), orchestrator).await;
     drop(lock);
     served

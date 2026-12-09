@@ -11,6 +11,7 @@
 //! - [`thread`]: the selected thread's header and transcript.
 //! - [`composer`]: the message field with Send and Stop.
 //! - [`theme`]: colours, sizes and shared controls.
+//! - [`widgets`]: overlays any area can use: menu, toast, confirm.
 //! - [`scenes`]: named states for headless snapshots.
 
 pub mod app;
@@ -19,6 +20,7 @@ pub mod scenes;
 pub mod sidebar;
 pub mod theme;
 pub mod thread;
+pub mod widgets;
 
 use std::sync::Arc;
 
@@ -34,6 +36,8 @@ pub const APP_NAME: &str = "FTLL";
 pub fn run(config: ClientConfig) {
     let app = App::new(AppSpec {
         scenes: scenes::SCENES,
+        on_key: Some(app::on_key),
+        poll: Some(app::poll),
         ..AppSpec::new(APP_NAME, (1180.0, 760.0), State::default, view)
     });
     let handle = app.handle();

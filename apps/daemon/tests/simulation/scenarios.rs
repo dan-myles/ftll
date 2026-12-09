@@ -583,6 +583,38 @@ fn a_title_changed_in_a_gap_reaches_the_thread() {
     ));
 }
 
+/// The user titled a thread; OpenCode retitles its session while the stream is down. The
+/// recovery read-back brings OpenCode's title in, and FTLL sets it back to the user's.
+#[test]
+fn a_title_opencode_changes_in_a_gap_is_set_back_to_the_users() {
+    clean(scripted(
+        9,
+        |_| {},
+        &[
+            UserRename(1),
+            Wait(200),
+            Publish(100),
+            Drain(100),
+            // The first word from the session after a start writes the user's title once more.
+            Wait(200),
+            Publish(100),
+            Drain(100),
+            Wait(200),
+            Publish(100),
+            Drain(100),
+            StreamDown,
+            Rename(1),
+            Publish(100),
+            StreamUp,
+            Wait(200),
+            Drain(100),
+            Wait(2000),
+            Publish(100),
+            Drain(100),
+        ],
+    ));
+}
+
 /// Seed 30065: a Stop withdrew a prompt OpenCode held for its own busy period, and the
 /// `session.inbox.cancelled` saying so fell in a gap. The read-back finds the session still busy
 /// and the prompt neither pending nor taken: withdrawn, so its run ends.

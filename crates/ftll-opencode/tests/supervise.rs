@@ -18,6 +18,11 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
+/// A fresh prompt id, as the daemon mints them.
+fn message() -> ftll_backend::MessageRef {
+    ftll_backend::MessageRef(ftll_opencode::ids::ascending_id("msg"))
+}
+
 const FAKE_PORT: &str = "FTLL_FAKE_OPENCODE_PORT";
 
 /// Not a test: this test binary plays `ftlld --watchdog` when started as one.
@@ -195,7 +200,7 @@ async fn a_server_that_dies_fails_its_runs_and_is_replaced() {
         .await
         .unwrap();
     backend
-        .send(&session, &RunId::from("run_1"), "work".into())
+        .send(&session, &RunId::from("run_1"), &message(), "work".into())
         .await
         .unwrap();
 
@@ -229,7 +234,7 @@ async fn a_server_that_dies_fails_its_runs_and_is_replaced() {
     ));
 
     backend
-        .send(&session, &RunId::from("run_2"), "again".into())
+        .send(&session, &RunId::from("run_2"), &message(), "again".into())
         .await
         .expect("the restarted server takes prompts");
     let second = recorded_pid(&pidfile).expect("the restarted server is recorded");

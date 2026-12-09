@@ -126,6 +126,9 @@ impl Api for Server {
     fn session_title(&self, _: SessionId) -> Call<Option<String>> {
         self.read(|_| None)
     }
+    fn set_title(&self, _: SessionId, _: String) -> Call<()> {
+        self.read(|_| ())
+    }
 }
 struct H {
     state: Arc<Mutex<State>>,
@@ -159,6 +162,7 @@ impl H {
             .session(&SessionId("s".into()))
             .send(Input::Send {
                 run: RunId(run.into()),
+                id: ftll_opencode::ids::ascending_id("msg"),
                 text: run.into(),
                 done,
             })

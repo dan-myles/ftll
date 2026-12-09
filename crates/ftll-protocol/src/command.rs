@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{ApprovalId, ProjectId, RunId, ThreadId, TurnItemId};
 use crate::model::{ApprovalDecision, Project, Thread};
+use crate::sidebar::{Placement, SearchHit, Shelf};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command")]
@@ -36,6 +37,64 @@ pub enum Command {
         approval: ApprovalId,
         decision: ApprovalDecision,
     },
+    // Sidebar & thread management
+    #[serde(rename = "thread.rename")]
+    ThreadRename { thread: ThreadId, title: String },
+    /// Ask the backend to title the thread from its conversation.
+    #[serde(rename = "thread.regenerate_title")]
+    ThreadRegenerateTitle { thread: ThreadId },
+    /// Pin, settle, snooze or archive a thread, or put it back. Replies [`Reply::Placed`].
+    #[serde(rename = "thread.shelve")]
+    ThreadShelve { thread: ThreadId, shelf: Shelf },
+    /// Undo: put the thread back at `place`, only if nothing has placed it since the change it
+    /// reverses, whose reply gave `revision`. Send it after that reply.
+    #[serde(rename = "thread.restore")]
+    ThreadRestore {
+        thread: ThreadId,
+        place: Placement,
+        revision: u64,
+    },
+    /// Rank these threads in this order, as after a drag. Threads not listed keep their rank.
+    #[serde(rename = "thread.reorder")]
+    ThreadReorder { threads: Vec<ThreadId> },
+    /// The user saw the thread with `through` runs finished; clears unread unless more have.
+    #[serde(rename = "thread.mark_read")]
+    ThreadMarkRead { thread: ThreadId, through: u64 },
+    #[serde(rename = "thread.mark_unread")]
+    ThreadMarkUnread { thread: ThreadId },
+    /// Sends "continue" to a thread whose last run failed or was interrupted, if that run is the
+    /// one the client saw end: `after` is the thread's finished-run count then. A second click, or
+    /// a click on a run that has since stopped again, is refused.
+    #[serde(rename = "thread.resume")]
+    ThreadResume { thread: ThreadId, after: u64 },
+    /// Delete the thread and its backend session. Its events stay in the log.
+    #[serde(rename = "thread.delete")]
+    ThreadDelete { thread: ThreadId },
+    /// A new thread with this one's history up to the end of `item`'s run (all of it when `None`).
+    #[serde(rename = "thread.fork")]
+    ThreadFork {
+        thread: ThreadId,
+        item: Option<TurnItemId>,
+    },
+    /// Threads whose title or messages match `query`, best first. Archived threads are left out.
+    /// A search on a `channel` stops any earlier one on it that's still going.
+    #[serde(rename = "thread.search")]
+    ThreadSearch {
+        query: String,
+        limit: u32,
+        #[serde(default)]
+        channel: Option<String>,
+    },
+    /// A thread in a new folder the daemon makes, with no project of the user's.
+    #[serde(rename = "scratch.create")]
+    ScratchCreate { model: Option<String> },
+    /// Make a scratch folder a project of its own, in place.
+    #[serde(rename = "project.promote")]
+    ProjectPromote { project: ProjectId },
+    #[serde(rename = "project.pin")]
+    ProjectPin { project: ProjectId, pinned: bool },
+    #[serde(rename = "project.archive")]
+    ProjectArchive { project: ProjectId, archived: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -58,4 +117,15 @@ pub enum Reply {
     Accepted,
     /// A subscription started; its items arrive as [`crate::DaemonMessage::Stream`].
     Subscribed,
+    // Sidebar & thread management
+    SearchResults {
+        query: String,
+        hits: Vec<SearchHit>,
+    },
+    /// Where a thread was and is now, and its placement revision now, for undo.
+    Placed {
+        before: Placement,
+        after: Placement,
+        revision: u64,
+    },
 }

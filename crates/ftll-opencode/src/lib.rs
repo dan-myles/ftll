@@ -17,6 +17,7 @@
 pub mod api;
 pub mod coalesce;
 pub mod http;
+pub mod ids;
 pub mod mapper;
 mod pump;
 pub mod server;
@@ -30,7 +31,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use api::Api;
-use ftll_backend::{Backend, BackendError, Capabilities, EventSink, Result, SessionId, StartSession};
+use ftll_backend::{
+    Backend, BackendError, Capabilities, EventSink, ForkPoint, Forked, MessageRef, Result, SessionId,
+    StartSession,
+};
 use ftll_protocol::{ApprovalDecision, ApprovalId, RunId};
 use session::{Input, Options, Shared};
 use tokio::sync::oneshot;
@@ -58,6 +62,17 @@ impl OpenCode {
         let supervise = supervise(server, config.clone(), backend.shared.clone());
         backend.tasks.push(tokio::spawn(supervise));
         Ok(backend)
+    }
+
+    // Sidebar & thread management
+    /// The API client for the server running now, for checks against OpenCode's own state.
+    pub fn client(&self) -> Option<http::Client> {
+        self.shared.client()
+    }
+
+    /// The API client for the server running now, or an error saying none is.
+    fn running(&self) -> Result<http::Client> {
+        self.shared.client().ok_or(BackendError::NotRunning("opencode"))
     }
 
     /// Drives an OpenCode server something else runs. Returns once the event stream is live.
@@ -171,6 +186,8 @@ impl Backend for OpenCode {
             permissions: true,
             multiple_accounts: true,
             custom_mcp_tools: true,
+            generate_title: true,
+            fork: true,
         }
     }
 
@@ -183,9 +200,14 @@ impl Backend for OpenCode {
 
     /// Sends `text` once the event stream is live. A Stop while it waits cancels it: the prompt
     /// never goes out and the run ends interrupted.
-    async fn send(&self, session: &SessionId, run: &RunId, text: String) -> Result<()> {
-        let run = run.clone();
-        self.ask(session, |done| Input::Send { run, text, done }).await
+    async fn send(&self, session: &SessionId, run: &RunId, message: &MessageRef, text: String) -> Result<()> {
+        let (run, id) = (run.clone(), message.0.clone());
+        self.ask(session, |done| Input::Send { run, id, text, done })
+            .await
+    }
+
+    fn new_message_ref(&self) -> MessageRef {
+        MessageRef(ids::ascending_id("msg"))
     }
 
     /// Stops `run` if it is the one going; a Stop for an ended or other run does nothing.
@@ -204,5 +226,138 @@ impl Backend for OpenCode {
             .api()
             .reply_permission(session.clone(), approval.clone(), decision)
             .await
+    }
+
+    // Sidebar & thread management
+
+    async fn delete_session(&self, session: &SessionId) -> Result<()> {
+        self.running()?.delete_session(session).await
+    }
+
+    async fn fork_session(&self, session: &SessionId, at: ForkPoint) -> Result<Forked> {
+        let client = self.running()?;
+        let source = client.user_messages(session).await?;
+        let cut = fork_cut(&source, &at)?;
+        let forked = client.fork_session(session, cut.before.as_deref()).await?;
+        let copies = client.user_messages(&forked).await?;
+        if copies.len() != cut.kept.len() {
+            return Err(BackendError::Other(format!(
+                "opencode's fork kept {} user messages, expected {}",
+                copies.len(),
+                cut.kept.len()
+            )));
+        }
+        Ok(Forked {
+            session: forked,
+            messages: cut.kept.into_iter().zip(copies).collect(),
+        })
+    }
+
+    async fn set_title(&self, session: &SessionId, title: &str) -> Result<()> {
+        self.shared
+            .api()
+            .set_title(session.clone(), title.to_owned())
+            .await
+    }
+
+    async fn generate_title(&self, session: &SessionId) -> Result<String> {
+        let text = self.running()?.generate(session, TITLE_PROMPT).await?;
+        title_from(&text).ok_or_else(|| ftll_backend::BackendError::Other("the model gave no title".into()))
+    }
+}
+
+const TITLE_PROMPT: &str = "Write a title for this conversation so far: at most six words, sentence \
+case, no quotes, no trailing punctuation. Reply with the title only.";
+
+#[derive(Debug, PartialEq, Eq)]
+struct Cut {
+    /// The first message the fork leaves out, or `None` to keep the whole session.
+    before: Option<String>,
+    kept: Vec<String>,
+}
+
+/// Where in `source` (the session's user messages, oldest first) a fork at `at` cuts. Refuses when
+/// a message it would keep isn't one `at` keeps, since the fork would carry context FTLL doesn't
+/// show.
+fn fork_cut(source: &[String], at: &ForkPoint) -> Result<Cut> {
+    let boundary = source.iter().position(|id| at.later.contains(id));
+    let (kept, dropped) = source.split_at(boundary.unwrap_or(source.len()));
+    let unknown = kept.iter().find(|id| !at.keep.contains(id));
+    let misplaced = dropped.iter().find(|id| at.keep.contains(id));
+    if let Some(id) = unknown.or(misplaced) {
+        return Err(BackendError::Other(format!(
+            "opencode's history doesn't line up with the thread's at message {id}, so it can't be forked there"
+        )));
+    }
+    Ok(Cut {
+        before: boundary.map(|at| source[at].clone()),
+        kept: kept.to_vec(),
+    })
+}
+
+/// The first non-empty line of a model's answer, without the quotes and markup models add anyway.
+fn title_from(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let line = line
+        .trim_start_matches(['#', '*', ' '])
+        .trim_start_matches("Title:");
+    let title: String = line
+        .trim()
+        .trim_matches(['"', '\'', '`', '*', '.', ' '])
+        .chars()
+        .take(80)
+        .collect();
+    (!title.is_empty()).then_some(title)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ForkPoint, fork_cut, title_from};
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_fork_cuts_at_the_first_later_message_opencode_has() {
+        let at = ForkPoint {
+            keep: ids(&["msg_a", "msg_failed", "msg_b"]),
+            later: ids(&["msg_lost", "msg_c", "msg_d"]),
+        };
+        // A send that failed before reaching OpenCode is missing from its history.
+        let cut = fork_cut(&ids(&["msg_a", "msg_b", "msg_c", "msg_d"]), &at).unwrap();
+        assert_eq!(cut.before.as_deref(), Some("msg_c"));
+        assert_eq!(cut.kept, ids(&["msg_a", "msg_b"]));
+        let whole = fork_cut(&ids(&["msg_a", "msg_b"]), &at).unwrap();
+        assert_eq!((whole.before, whole.kept.len()), (None, 2));
+    }
+
+    #[test]
+    fn a_fork_refuses_history_it_would_carry_unseen() {
+        let at = ForkPoint {
+            keep: ids(&["msg_a"]),
+            later: ids(&["msg_c"]),
+        };
+        assert!(
+            fork_cut(&ids(&["msg_a", "msg_x", "msg_c"]), &at).is_err(),
+            "an unknown kept message"
+        );
+        assert!(
+            fork_cut(&ids(&["msg_c", "msg_a"]), &at).is_err(),
+            "a kept message after the cut"
+        );
+    }
+
+    #[test]
+    fn a_generated_title_loses_quotes_markup_and_trailing_punctuation() {
+        assert_eq!(
+            title_from("\n\"Fix the event log.\"\n").as_deref(),
+            Some("Fix the event log")
+        );
+        assert_eq!(
+            title_from("**Title:** Sidebar search").as_deref(),
+            Some("Sidebar search")
+        );
+        assert_eq!(title_from("  \n "), None);
     }
 }

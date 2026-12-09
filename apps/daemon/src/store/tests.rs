@@ -10,6 +10,7 @@ fn project() -> Project {
         name: "app".into(),
         path: "/src/app".into(),
         created_at: 1,
+        sidebar: Default::default(),
     }
 }
 
@@ -23,6 +24,7 @@ fn thread() -> Thread {
         status: ThreadStatus::Idle,
         created_at: 1,
         updated_at: 1,
+        sidebar: Default::default(),
     }
 }
 

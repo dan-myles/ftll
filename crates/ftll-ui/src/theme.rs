@@ -22,6 +22,11 @@ pub struct Palette {
     pub on_accent: Color,
     pub danger: Color,
     pub running: Color,
+    // Sidebar & thread management
+    pub warning: Color,
+    pub attention: Color,
+    pub shadow: Color,
+    pub scrim: Color,
 }
 
 pub fn palette(dark: bool) -> Palette {
@@ -48,6 +53,14 @@ pub fn palette(dark: bool) -> Palette {
             oklch(0.58, 0.19, 25.0)
         },
         running: tok::accent(4, dark),
+        warning: if dark {
+            oklch(0.80, 0.15, 75.0)
+        } else {
+            oklch(0.66, 0.16, 65.0)
+        },
+        attention: tok::accent(2, dark),
+        shadow: oklch(0.0, 0.0, 0.0).alpha(if dark { 0.45 } else { 0.16 }),
+        scrim: oklch(0.0, 0.0, 0.0).alpha(if dark { 0.45 } else { 0.25 }),
     }
 }
 

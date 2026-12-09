@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ftll_backend::{
-    Backend, BackendEvent, BackendEventKind, Capabilities, EventSink, Result, SessionId, StartSession,
+    Backend, BackendError, BackendEvent, BackendEventKind, Capabilities, EventSink, ForkPoint, Forked,
+    MessageRef, Result, SessionId, StartSession,
 };
 use ftll_daemon::Orchestrator;
 use ftll_daemon::store::Store;
@@ -24,16 +25,42 @@ use tokio::task::JoinHandle;
 
 /// Answers every message with "pong" in two deltas, unless the message says "hang" (it starts a
 /// reply and waits for an interrupt) or "fail" (the send fails). Sessions for folders named
-/// `slow*` take 300 ms to start.
+/// `slow*` take 300 ms to start. "say WORDS" answers with WORDS.
 pub struct Scripted {
     sink: EventSink,
     pub sent: Mutex<Vec<String>>,
+    /// The message id each run's prompt was sent under.
+    pub prompts: Mutex<std::collections::HashMap<RunId, String>>,
     pub sessions_started: AtomicUsize,
     pub interrupts: AtomicUsize,
+    // Sidebar & thread management
+    pub deleted: Mutex<Vec<SessionId>>,
+    pub forked: Mutex<Vec<(SessionId, ForkPoint)>>,
+    pub titles: Mutex<Vec<(SessionId, String)>>,
+    /// Deletes that remove the session and then fail, as a timed-out request does.
+    pub delete_timeouts: AtomicUsize,
+    /// When set, title generation waits here (after notifying `generating`) before answering.
+    pub hold_titles: std::sync::atomic::AtomicBool,
+    pub generating: tokio::sync::Notify,
+    pub release_title: tokio::sync::Notify,
+    /// What `capabilities` reports for titles and forks.
+    pub abilities: std::sync::atomic::AtomicBool,
+    /// Title writes that fail (after being recorded), and how long each write takes, in ms.
+    pub title_failures: AtomicUsize,
+    pub title_delay: std::sync::atomic::AtomicU64,
 }
 
 impl Scripted {
-    fn emit(&self, session: &SessionId, run: &RunId, kind: BackendEventKind) {
+    /// An event about the session as a whole, not one run of it (a rename, say).
+    pub fn emit_any(&self, session: &SessionId, kind: BackendEventKind) {
+        let _ = self.sink.send(BackendEvent {
+            session: session.clone(),
+            run: None,
+            kind,
+        });
+    }
+
+    pub fn emit(&self, session: &SessionId, run: &RunId, kind: BackendEventKind) {
         let _ = self.sink.send(BackendEvent {
             session: session.clone(),
             run: Some(run.clone()),
@@ -48,7 +75,12 @@ impl Backend for Scripted {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        let able = self.abilities.load(Ordering::SeqCst);
+        Capabilities {
+            generate_title: able,
+            fork: able,
+            ..Capabilities::default()
+        }
     }
 
     async fn start_session(&self, request: StartSession) -> Result<SessionId> {
@@ -64,8 +96,15 @@ impl Backend for Scripted {
         Ok(SessionId(format!("ses_{n}")))
     }
 
-    async fn send(&self, session: &SessionId, run: &RunId, text: String) -> Result<()> {
+    async fn send(&self, session: &SessionId, run: &RunId, message: &MessageRef, text: String) -> Result<()> {
         self.sent.lock().unwrap().push(text.clone());
+        self.prompts
+            .lock()
+            .unwrap()
+            .insert(run.clone(), message.0.clone());
+        // One key per reply, as a real backend's message ids are, so a thread's second reply
+        // isn't taken for its first.
+        let key = format!("text:{run}");
         if text.contains("fail") {
             return Err(ftll_backend::BackendError::Other(
                 "the scripted backend refused it".into(),
@@ -79,7 +118,7 @@ impl Backend for Scripted {
             session,
             run,
             BackendEventKind::Item {
-                key: "text".into(),
+                key: key.clone(),
                 status: ItemStatus::Running,
                 body: started,
             },
@@ -92,20 +131,21 @@ impl Backend for Scripted {
                 session,
                 run,
                 BackendEventKind::TextDelta {
-                    key: "text".into(),
+                    key: key.clone(),
                     text: delta.into(),
                 },
             );
         }
+        let reply = text.strip_prefix("say ").unwrap_or("pong");
         let done = TurnItemBody::AssistantMessage {
-            text: "pong".into(),
+            text: reply.into(),
             streaming: false,
         };
         self.emit(
             session,
             run,
             BackendEventKind::Item {
-                key: "text".into(),
+                key: key.clone(),
                 status: ItemStatus::Completed,
                 body: done,
             },
@@ -137,6 +177,61 @@ impl Backend for Scripted {
     async fn answer_approval(&self, _: &SessionId, _: &ApprovalId, _: ApprovalDecision) -> Result<()> {
         Ok(())
     }
+
+    // Sidebar & thread management
+
+    async fn delete_session(&self, session: &SessionId) -> Result<()> {
+        let mut deleted = self.deleted.lock().unwrap();
+        if deleted.contains(session) {
+            return Ok(());
+        }
+        deleted.push(session.clone());
+        let timeouts = self.delete_timeouts.load(Ordering::SeqCst);
+        if timeouts > 0 {
+            self.delete_timeouts.store(timeouts - 1, Ordering::SeqCst);
+            return Err(BackendError::Other("the scripted delete timed out".into()));
+        }
+        Ok(())
+    }
+
+    async fn fork_session(&self, session: &SessionId, at: ForkPoint) -> Result<Forked> {
+        let mut forked = self.forked.lock().unwrap();
+        forked.push((session.clone(), at.clone()));
+        let n = forked.len();
+        Ok(Forked {
+            session: SessionId(format!("{session}-fork{n}")),
+            messages: at
+                .keep
+                .iter()
+                .map(|id| (id.clone(), format!("{id}@fork{n}")))
+                .collect(),
+        })
+    }
+
+    async fn set_title(&self, session: &SessionId, title: &str) -> Result<()> {
+        let delay = self.title_delay.load(Ordering::SeqCst);
+        if delay > 0 {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+        }
+        self.titles
+            .lock()
+            .unwrap()
+            .push((session.clone(), title.to_owned()));
+        let failures = self.title_failures.load(Ordering::SeqCst);
+        if failures > 0 {
+            self.title_failures.store(failures - 1, Ordering::SeqCst);
+            return Err(BackendError::Other("the scripted title write failed".into()));
+        }
+        Ok(())
+    }
+
+    async fn generate_title(&self, _: &SessionId) -> Result<String> {
+        if self.hold_titles.load(Ordering::SeqCst) {
+            self.generating.notify_one();
+            self.release_title.notified().await;
+        }
+        Ok("A generated title".into())
+    }
 }
 
 pub struct Daemon {
@@ -148,18 +243,34 @@ pub struct Daemon {
 
 impl Daemon {
     pub async fn start(data: &Path) -> Self {
+        Self::start_with(data, ftll_daemon::manage::Options::default()).await
+    }
+
+    pub async fn start_with(data: &Path, options: ftll_daemon::manage::Options) -> Self {
         let store = Store::open(&data.join("ftlld.sqlite")).unwrap();
         let (sink, events) = tokio::sync::mpsc::unbounded_channel();
         let backend = Arc::new(Scripted {
             sink,
             sent: Mutex::default(),
+            prompts: Mutex::default(),
             sessions_started: AtomicUsize::new(0),
             interrupts: AtomicUsize::new(0),
+            deleted: Mutex::default(),
+            forked: Mutex::default(),
+            titles: Mutex::default(),
+            delete_timeouts: AtomicUsize::new(0),
+            hold_titles: std::sync::atomic::AtomicBool::new(false),
+            generating: tokio::sync::Notify::new(),
+            release_title: tokio::sync::Notify::new(),
+            abilities: std::sync::atomic::AtomicBool::new(true),
+            title_failures: AtomicUsize::new(0),
+            title_delay: std::sync::atomic::AtomicU64::new(0),
         });
-        let orchestrator = Orchestrator::new(store, Some(backend.clone())).unwrap();
+        let orchestrator = Orchestrator::with_options(store, Some(backend.clone()), options).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let follow = tokio::spawn(orchestrator.clone().follow_backend(events));
+        let titles = tokio::spawn(orchestrator.clone().keep_titles());
         let serving = orchestrator.clone();
         let serve = tokio::spawn(async move {
             let _ = ftll_daemon::serve(listener, "test".into(), serving).await;
@@ -168,7 +279,7 @@ impl Daemon {
             addr,
             backend,
             orchestrator,
-            tasks: vec![follow, serve],
+            tasks: vec![follow, serve, titles],
         }
     }
 

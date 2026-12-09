@@ -251,7 +251,11 @@ async fn a_restart_keeps_the_thread_and_ends_the_run_it_interrupted() {
         StreamItem::Thread(snapshot) => snapshot,
         other => panic!("expected a snapshot, got {other:?}"),
     };
-    assert_eq!(snapshot.thread.status, ThreadStatus::Idle);
+    assert_eq!(
+        snapshot.thread.status,
+        ThreadStatus::Interrupted,
+        "the thread can be resumed"
+    );
     assert_eq!(snapshot.runs[0].status, RunStatus::Interrupted);
     let bodies: Vec<_> = snapshot
         .items

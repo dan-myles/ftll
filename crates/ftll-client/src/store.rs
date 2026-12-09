@@ -109,17 +109,22 @@ impl Shell {
                 self.threads.retain(|t| t.id != thread.id);
                 self.threads.insert(0, thread.clone());
             }
-            Event::ThreadRenamed { thread, title } => {
-                self.touch(thread, record.at, |t| t.title.clone_from(title))
-            }
+            Event::ThreadRenamed { thread, title } => self.touch(thread, record.at, |t| {
+                t.title.clone_from(title);
+                // Sidebar & thread management
+                t.sidebar.title_revision += 1;
+            }),
             Event::RunStarted { run } => {
                 self.going
                     .entry(run.thread.clone())
                     .or_default()
                     .push(run.id.clone());
-                self.touch(&run.thread, record.at, |t| t.status = ThreadStatus::Running)
+                self.touch(&run.thread, record.at, |t| {
+                    t.status = ThreadStatus::Running;
+                    t.sidebar.wake();
+                })
             }
-            Event::RunFinished { thread, run, .. } => {
+            Event::RunFinished { thread, run, outcome } => {
                 let going = self.going.entry(thread.clone()).or_default();
                 going.retain(|r| r != run);
                 let idle = going.is_empty();
@@ -128,11 +133,19 @@ impl Shell {
                 }
                 self.touch(thread, record.at, |t| {
                     if idle {
-                        t.status = ThreadStatus::Idle;
+                        t.status = ThreadStatus::after(outcome);
                     }
+                    t.sidebar.run_finished(outcome);
                 })
             }
             Event::ItemUpserted { .. } | Event::ItemTextAppended { .. } => {}
+            // Sidebar & thread management
+            Event::ProjectUpdated { .. }
+            | Event::ThreadPlaced { .. }
+            | Event::ThreadTitled { .. }
+            | Event::ThreadsReordered { .. }
+            | Event::ThreadUnreadSet { .. }
+            | Event::ThreadDeleted { .. } => self.apply_sidebar(&record.event, record.at),
         }
     }
 }
@@ -199,7 +212,11 @@ impl ThreadView {
         }
         self.seq = record.seq;
         match &record.event {
-            Event::ThreadRenamed { title, .. } => self.thread.title.clone_from(title),
+            Event::ThreadRenamed { title, .. } => {
+                self.thread.title.clone_from(title);
+                // Sidebar & thread management
+                self.thread.sidebar.title_revision += 1;
+            }
             Event::ThreadCreated { thread } => self.thread = thread.clone(),
             Event::RunStarted { run } => {
                 self.runs.push(run.clone());
@@ -210,9 +227,9 @@ impl ThreadView {
                     stored.status = outcome.status();
                     stored.ended_at = Some(record.at);
                 }
-                // Idle once no run is going: a user's run can wait while the agent's own runs.
+                // Once no run is going: a user's run can wait while the agent's own runs.
                 if !self.runs.iter().any(|r| r.status == RunStatus::Running) {
-                    self.thread.status = ThreadStatus::Idle;
+                    self.thread.status = ThreadStatus::after(outcome);
                 }
             }
             Event::ItemUpserted { item } => self.upsert(item.clone()),
@@ -222,6 +239,15 @@ impl ThreadView {
                 }
             }
             Event::ProjectAdded { .. } => {}
+            // Sidebar & thread management
+            Event::ThreadPlaced { place, .. } => self.thread.sidebar.place(*place, record.at),
+            Event::ThreadTitled { title, .. } => {
+                self.thread.title.clone_from(title);
+                self.thread.sidebar.title_revision += 1;
+                self.thread.sidebar.title_source = ftll_protocol::TitleSource::User;
+            }
+            Event::ThreadUnreadSet { unread, .. } => self.thread.sidebar.unread = *unread,
+            Event::ProjectUpdated { .. } | Event::ThreadsReordered { .. } | Event::ThreadDeleted { .. } => {}
         }
     }
 }
@@ -260,7 +286,13 @@ impl Store {
     fn apply_stream(&mut self, topic: Topic, item: StreamItem) {
         match (topic, item) {
             (Topic::Shell, StreamItem::Shell(snapshot)) => self.shell.reset(snapshot),
-            (Topic::Shell, StreamItem::Event(record)) => self.shell.apply(&record),
+            (Topic::Shell, StreamItem::Event(record)) => {
+                self.shell.apply(&record);
+                // Sidebar & thread management: a thread deleted anywhere leaves no transcript here.
+                if let Event::ThreadDeleted { thread } = &record.event {
+                    self.threads.remove(thread);
+                }
+            }
             (Topic::Thread(id), StreamItem::Thread(snapshot)) => {
                 self.threads.insert(id, ThreadView::from_snapshot(snapshot));
             }
@@ -273,6 +305,8 @@ impl Store {
         }
     }
 }
+
+mod sidebar;
 
 #[cfg(test)]
 mod tests;

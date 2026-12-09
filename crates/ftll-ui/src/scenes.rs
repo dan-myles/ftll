@@ -9,6 +9,10 @@ use ftll_protocol::{
 
 use crate::app::State;
 
+// Sidebar & thread management
+mod sidebar;
+pub use sidebar::statuses as sidebar_statuses;
+
 /// A scene's name and how it changes the initial state.
 pub type Scene = (&'static str, fn(&mut State));
 
@@ -17,9 +21,18 @@ pub const SCENES: &[Scene] = &[
     ("projects", projects),
     ("streaming", streaming),
     ("demo", streaming),
+    // Sidebar & thread management
+    ("sidebar", sidebar::statuses),
+    ("sidebar-menu", sidebar::menu),
+    ("sidebar-menu-before-forks", sidebar::menu_before_forks),
+    ("sidebar-search", sidebar::search),
+    ("sidebar-archived", sidebar::archived),
+    ("sidebar-toast", sidebar::toast),
+    ("sidebar-confirm", sidebar::confirm),
+    ("sidebar-rename", sidebar::rename),
 ];
 
-fn connected(s: &mut State) {
+pub(crate) fn connected(s: &mut State) {
     s.apply(Update::Connected {
         machine: "this-mac".into(),
         log: "log_demo".into(),
@@ -44,6 +57,7 @@ fn project(id: &str, name: &str) -> Project {
         name: name.into(),
         path: format!("/Users/you/src/{name}"),
         created_at: 0,
+        sidebar: Default::default(),
     }
 }
 
@@ -57,6 +71,7 @@ fn thread(id: &str, project: &str, title: &str, status: ThreadStatus) -> Thread 
         status,
         created_at: 0,
         updated_at: 0,
+        sidebar: Default::default(),
     }
 }
 

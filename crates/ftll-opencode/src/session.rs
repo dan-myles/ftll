@@ -73,6 +73,8 @@ pub enum Input {
     /// Start the daemon's run `run` on `text`; `done` gets whether OpenCode admitted it.
     Send {
         run: RunId,
+        /// The prompt's id, OpenCode's format, chosen by the daemon.
+        id: String,
         text: String,
         done: oneshot::Sender<Result<()>>,
     },
@@ -658,7 +660,7 @@ impl Session {
 
     fn handle(&mut self, input: Input) {
         match input {
-            Input::Send { run, text, done } => self.send(run, text, done),
+            Input::Send { run, id, text, done } => self.send(run, id, text, done),
             Input::Stop { run, done } => {
                 self.stop(&run);
                 let _ = done.send(Ok(()));
@@ -703,7 +705,7 @@ impl Session {
 
     // --- prompts ----------------------------------------------------------------------------
 
-    fn send(&mut self, run: RunId, text: String, done: oneshot::Sender<Result<()>>) {
+    fn send(&mut self, run: RunId, id: String, text: String, done: oneshot::Sender<Result<()>>) {
         if self.period.is_some() || self.prompt.is_some() {
             // OpenCode would steer it into the work going; FTLL starts runs only when idle.
             let _ = done.send(Err(BackendError::Busy));
@@ -716,7 +718,7 @@ impl Session {
                 .map_or(Duration::ZERO, |shared| shared.wait_limit());
         self.prompt = Some(Prompt {
             run,
-            id: format!("msg_{}", uuid::Uuid::new_v4().simple()),
+            id,
             text,
             phase: PromptPhase::Waiting { until },
             done: Some(done),

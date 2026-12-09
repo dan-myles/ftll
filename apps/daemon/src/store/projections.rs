@@ -38,6 +38,13 @@ fn update_thread(tx: &Transaction<'_>, id: &str, at: Millis, change: impl FnOnce
     save_thread(tx, &thread)
 }
 
+/// Changes a thread without counting as activity, so it keeps its place in recency order.
+fn place_thread(tx: &Transaction<'_>, id: &str, change: impl FnOnce(&mut Thread)) -> Result<()> {
+    let mut thread: Thread = load(tx, "SELECT json FROM threads WHERE id = ?1", id)?;
+    change(&mut thread);
+    save_thread(tx, &thread)
+}
+
 fn save_item(tx: &Transaction<'_>, item: &TurnItem) -> Result<()> {
     tx.execute(
         "INSERT INTO items (id, thread, run, ordinal, status, json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -55,6 +62,7 @@ fn save_item(tx: &Transaction<'_>, item: &TurnItem) -> Result<()> {
 }
 
 pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
+    super::search::index(tx, event)?;
     match event {
         Event::ProjectAdded { project } => {
             tx.execute(
@@ -74,7 +82,11 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
             )?;
         }
         Event::ThreadRenamed { thread, title } => {
-            update_thread(tx, thread.as_str(), at, |t| t.title.clone_from(title))?;
+            update_thread(tx, thread.as_str(), at, |t| {
+                t.title.clone_from(title);
+                // Sidebar & thread management
+                t.sidebar.title_revision += 1;
+            })?;
         }
         Event::RunStarted { run } => {
             tx.execute(
@@ -86,7 +98,10 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
                     serde_json::to_string(run)?
                 ],
             )?;
-            update_thread(tx, run.thread.as_str(), at, |t| t.status = ThreadStatus::Running)?;
+            update_thread(tx, run.thread.as_str(), at, |t| {
+                t.status = ThreadStatus::Running;
+                t.sidebar.wake();
+            })?;
         }
         Event::RunFinished { thread, run, outcome } => {
             let mut stored: Run = load(tx, "SELECT json FROM runs WHERE id = ?1", run.as_str())?;
@@ -101,16 +116,19 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
                 ],
             )?;
             debug_assert_ne!(stored.status, RunStatus::Running);
-            // Idle once no run of the thread is going: one can wait while the agent's own work
-            // runs.
+            // The thread shows how its last run ended once no run of it is going: one can wait
+            // while the agent's own work runs. Every finished run counts for unread.
             let going: i64 = tx.query_row(
                 "SELECT COUNT(*) FROM runs WHERE thread = ?1 AND status = 'running'",
                 [thread.as_str()],
                 |row| row.get(0),
             )?;
-            if going == 0 {
-                update_thread(tx, thread.as_str(), at, |t| t.status = ThreadStatus::Idle)?;
-            }
+            update_thread(tx, thread.as_str(), at, |t| {
+                if going == 0 {
+                    t.status = ThreadStatus::after(outcome);
+                }
+                t.sidebar.run_finished(outcome);
+            })?;
         }
         Event::ItemUpserted { item } => {
             save_item(tx, item)?;
@@ -123,6 +141,48 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
                 "INSERT INTO item_text (item, text) VALUES (?1, ?2)",
                 params![item.as_str(), text],
             )?;
+        }
+        // Sidebar & thread management
+        Event::ProjectUpdated { project } => {
+            tx.execute(
+                "UPDATE projects SET json = ?2 WHERE id = ?1",
+                params![project.id.as_str(), serde_json::to_string(project)?],
+            )?;
+        }
+        Event::ThreadTitled { thread, title } => {
+            update_thread(tx, thread.as_str(), at, |t| {
+                t.title.clone_from(title);
+                t.sidebar.title_revision += 1;
+                t.sidebar.title_source = ftll_protocol::TitleSource::User;
+            })?;
+        }
+        Event::ThreadPlaced { thread, place } => {
+            place_thread(tx, thread.as_str(), |t| t.sidebar.place(*place, at))?;
+        }
+        Event::ThreadsReordered { threads } => {
+            for (rank, thread) in (0u32..).zip(threads) {
+                place_thread(tx, thread.as_str(), |t| t.sidebar.set_rank(rank))?;
+            }
+        }
+        Event::ThreadUnreadSet { thread, unread } => {
+            place_thread(tx, thread.as_str(), |t| t.sidebar.unread = *unread)?;
+        }
+        Event::ThreadDeleted { thread } => {
+            tx.execute(
+                "DELETE FROM item_text WHERE item IN (SELECT id FROM items WHERE thread = ?1)",
+                [thread.as_str()],
+            )?;
+            tx.execute(
+                "DELETE FROM message_refs WHERE item IN (SELECT id FROM items WHERE thread = ?1)",
+                [thread.as_str()],
+            )?;
+            for table in ["item_keys", "items", "runs", "sessions"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE thread = ?1"),
+                    [thread.as_str()],
+                )?;
+            }
+            tx.execute("DELETE FROM threads WHERE id = ?1", [thread.as_str()])?;
         }
     }
     Ok(())

@@ -39,6 +39,8 @@ pub trait Api: Send + Sync + 'static {
     fn pending_prompts(&self, session: SessionId) -> Call<Vec<String>>;
     /// The session's title.
     fn session_title(&self, session: SessionId) -> Call<Option<String>>;
+    // Sidebar & thread management
+    fn set_title(&self, session: SessionId, title: String) -> Call<()>;
 }
 
 impl Api for Client {
@@ -100,5 +102,10 @@ impl Api for Client {
     fn session_title(&self, session: SessionId) -> Call<Option<String>> {
         let client = self.clone();
         Box::pin(async move { client.session_title(&session).await })
+    }
+
+    fn set_title(&self, session: SessionId, title: String) -> Call<()> {
+        let client = self.clone();
+        Box::pin(async move { client.set_title(&session, &title).await })
     }
 }

@@ -19,6 +19,7 @@ use ftll_protocol::{
 };
 use tokio::sync::{broadcast, mpsc, oneshot};
 
+pub use crate::manage::Options;
 use crate::store::{Batch, Outcome, Slot, Store, StoreError, now};
 use crate::{projects, threads};
 
@@ -27,20 +28,23 @@ const LIVE_BUFFER: usize = 1024;
 /// Backend events applied in one transaction at most.
 const BACKEND_BATCH: usize = 256;
 
-type Live = broadcast::Sender<EventRecord>;
+pub(crate) type Live = broadcast::Sender<EventRecord>;
 
-struct Inner {
-    store: Store,
-    sessions: HashMap<SessionId, ThreadId>,
+pub(crate) struct Inner {
+    pub(crate) store: Store,
+    pub(crate) sessions: HashMap<SessionId, ThreadId>,
     /// Where backend item keys landed, for threads with a run going. The store keeps them all.
-    keys: HashMap<(ThreadId, String), Slot>,
-    active: HashMap<ThreadId, RunId>,
+    pub(crate) keys: HashMap<(ThreadId, String), Slot>,
+    pub(crate) active: HashMap<ThreadId, RunId>,
     /// The next item ordinal per thread, loaded from the store on first use.
     ordinals: HashMap<ThreadId, u64>,
     /// Runs going but not active: a user's run whose message waits while the agent does work of
     /// its own (a run the backend started meanwhile), newest last. Each ends by name; when the
     /// active run ends, the newest waiting one is active again.
-    waiting: HashMap<ThreadId, Vec<RunId>>,
+    pub(crate) waiting: HashMap<ThreadId, Vec<RunId>>,
+    // Sidebar & thread management
+    /// Threads whose backend title strayed from the user's, to be set back.
+    pub(crate) retitle: Vec<ThreadId>,
 }
 
 impl Inner {
@@ -71,7 +75,7 @@ impl Inner {
 }
 
 impl Inner {
-    fn commit(&mut self, live: &Live, batch: Batch) -> Result<Vec<EventRecord>, RpcError> {
+    pub(crate) fn commit(&mut self, live: &Live, batch: Batch) -> Result<Vec<EventRecord>, RpcError> {
         let records = self.store.append(batch).map_err(internal)?;
         for record in &records {
             // No subscribers is fine.
@@ -82,7 +86,7 @@ impl Inner {
 
     /// Reserves the next ordinal in `thread`. A reservation a failed commit never used leaves a
     /// gap, which is harmless.
-    fn next_ordinal(&mut self, thread: &ThreadId) -> Result<u64, RpcError> {
+    pub(crate) fn next_ordinal(&mut self, thread: &ThreadId) -> Result<u64, RpcError> {
         let next = match self.ordinals.get(thread) {
             Some(next) => *next,
             None => self.store.next_ordinal(thread).map_err(internal)?,
@@ -102,6 +106,9 @@ pub struct Orchestrator<B> {
     /// Store work runs on the calling task instead of the blocking pool. Deterministic, for
     /// simulations; a real daemon must not block its async workers on SQLite.
     inline: bool,
+    // Sidebar & thread management
+    pub(crate) options: Options,
+    pub(crate) sidebar: crate::manage::Locks,
 }
 
 type Waiters = Mutex<HashMap<RequestId, Vec<oneshot::Sender<Outcome>>>>;
@@ -140,12 +147,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn internal(error: StoreError) -> RpcError {
+pub(crate) fn internal(error: StoreError) -> RpcError {
     tracing::error!(%error, "store failure");
     RpcError::new(ErrorCode::Internal, error.to_string())
 }
 
-fn backend_error(error: BackendError) -> RpcError {
+pub(crate) fn backend_error(error: BackendError) -> RpcError {
     let code = match error {
         BackendError::Unsupported { .. } => ErrorCode::Unsupported,
         _ => ErrorCode::Backend,
@@ -153,7 +160,7 @@ fn backend_error(error: BackendError) -> RpcError {
     RpcError::new(code, error.to_string())
 }
 
-fn not_found(what: impl std::fmt::Display) -> RpcError {
+pub(crate) fn not_found(what: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::NotFound, format!("no such {what}"))
 }
 
@@ -200,7 +207,15 @@ fn push_merged(events: &mut Vec<Event>, event: Event) {
 impl<B: Backend> Orchestrator<B> {
     /// Opens on `store`. Runs the last daemon left going can't still be going: they end as
     /// interrupted.
-    pub fn new(mut store: Store, backend: Option<Arc<B>>) -> Result<Arc<Self>, StoreError> {
+    pub fn new(store: Store, backend: Option<Arc<B>>) -> Result<Arc<Self>, StoreError> {
+        Self::with_options(store, backend, Options::default())
+    }
+
+    pub fn with_options(
+        mut store: Store,
+        backend: Option<Arc<B>>,
+        options: Options,
+    ) -> Result<Arc<Self>, StoreError> {
         let mut events = Vec::new();
         for run in store.running_runs()? {
             let outcome = RunOutcome::Interrupted {
@@ -224,12 +239,15 @@ impl<B: Backend> Orchestrator<B> {
                 waiting: HashMap::new(),
                 active: HashMap::new(),
                 ordinals: HashMap::new(),
+                retitle: Vec::new(),
             })),
             live: broadcast::channel(LIVE_BUFFER).0,
             backend,
             log,
             inflight: Mutex::default(),
             inline: false,
+            options,
+            sidebar: crate::manage::Locks::default(),
         }))
     }
 
@@ -258,7 +276,10 @@ impl<B: Backend> Orchestrator<B> {
     }
 
     /// Runs `f` on the store, on the blocking pool.
-    async fn with<T: Send + 'static>(&self, f: impl FnOnce(&mut Inner, &Live) -> T + Send + 'static) -> T {
+    pub(crate) async fn with<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Inner, &Live) -> T + Send + 'static,
+    ) -> T {
         if self.inline {
             return f(&mut lock(&self.inner), &self.live);
         }
@@ -274,13 +295,13 @@ impl<B: Backend> Orchestrator<B> {
         self.with(move |inner, _| f(&inner.store)).await
     }
 
-    fn backend(&self) -> Result<&Arc<B>, RpcError> {
+    pub(crate) fn backend(&self) -> Result<&Arc<B>, RpcError> {
         self.backend
             .as_ref()
             .ok_or_else(|| RpcError::new(ErrorCode::Backend, "this ftlld runs without an agent backend"))
     }
 
-    async fn session(&self, thread: &ThreadId) -> Result<SessionId, RpcError> {
+    pub(crate) async fn session(&self, thread: &ThreadId) -> Result<SessionId, RpcError> {
         let thread = thread.clone();
         self.read(move |store| {
             if store.thread(&thread).map_err(internal)?.is_none() {
@@ -409,7 +430,9 @@ impl<B: Backend> Orchestrator<B> {
                     })
                     .await
                     .map_err(backend_error)?;
-                let thread = threads::new_thread(project.id, backend.id(), model, title, now());
+                let mut thread = threads::new_thread(project.id, backend.id(), model, title, now());
+                // Sidebar & thread management
+                thread.sidebar.can = crate::manage::abilities(backend.capabilities());
                 let backend_id = backend.id().to_owned();
                 self.with(move |inner, live| {
                     let reply = Reply::Thread {
@@ -456,6 +479,26 @@ impl<B: Backend> Orchestrator<B> {
                     .map_err(backend_error)?;
                 Ok(Reply::Accepted)
             }
+            // Sidebar & thread management
+            Command::ThreadResume { thread, after } => {
+                let text = crate::manage::RESUME_TEXT.to_owned();
+                self.send_message_admitted(request, thread, text, crate::manage::Admit::Resume { after })
+                    .await
+            }
+            command @ (Command::ThreadRename { .. }
+            | Command::ThreadRegenerateTitle { .. }
+            | Command::ThreadShelve { .. }
+            | Command::ThreadRestore { .. }
+            | Command::ThreadReorder { .. }
+            | Command::ThreadMarkRead { .. }
+            | Command::ThreadMarkUnread { .. }
+            | Command::ThreadDelete { .. }
+            | Command::ThreadFork { .. }
+            | Command::ThreadSearch { .. }
+            | Command::ScratchCreate { .. }
+            | Command::ProjectPromote { .. }
+            | Command::ProjectPin { .. }
+            | Command::ProjectArchive { .. }) => self.manage(request, command).await,
         }
     }
 
@@ -464,12 +507,27 @@ impl<B: Backend> Orchestrator<B> {
     /// error item, and the reply (stored before the backend call, so a retry can't send twice)
     /// stays `message_sent`.
     async fn send_message(&self, request: RequestId, thread: ThreadId, text: String) -> Outcome {
+        // Sidebar & thread management: admission also checks the thread's shelf and status.
+        self.send_message_admitted(request, thread, text, crate::manage::Admit::Message)
+            .await
+    }
+
+    async fn send_message_admitted(
+        &self,
+        request: RequestId,
+        thread: ThreadId,
+        text: String,
+        admit: crate::manage::Admit,
+    ) -> Outcome {
         if text.trim().is_empty() {
             return Err(RpcError::new(ErrorCode::BadRequest, "the message is empty"));
         }
         let session = self.session(&thread).await?;
         let backend = self.backend()?;
-        let (for_thread, for_text) = (thread.clone(), text.clone());
+        // The user message's id in the backend, known before sending: kept with the message, it is
+        // where a fork cuts.
+        let message = backend.new_message_ref();
+        let (for_thread, for_text, for_message) = (thread.clone(), text.clone(), message.0.clone());
         let (run, item) = self
             .with(move |inner, live| {
                 let thread = for_thread;
@@ -479,6 +537,9 @@ impl<B: Backend> Orchestrator<B> {
                         "this thread is already running; stop it or wait",
                     ));
                 }
+                // Sidebar & thread management: under the same lock as the commit below, so an
+                // archive can't land between the check and the run.
+                admit.check(&inner.store, &thread)?;
                 let run = threads::new_run(thread.clone(), now());
                 let item = TurnItem {
                     id: threads::new_item_id(),
@@ -498,6 +559,7 @@ impl<B: Backend> Orchestrator<B> {
                         Event::ItemUpserted { item: item.clone() },
                     ],
                     receipt: Some((request, reply)),
+                    messages: vec![(item.id.clone(), for_message)],
                     ..Batch::default()
                 };
                 inner.commit(live, batch)?;
@@ -505,7 +567,7 @@ impl<B: Backend> Orchestrator<B> {
                 Ok((run.id, item.id))
             })
             .await?;
-        if let Err(error) = backend.send(&session, &run, text).await {
+        if let Err(error) = backend.send(&session, &run, &message, text).await {
             // Cancelled or in doubt: the backend reports how the run ends itself.
             if !error.backend_ends_run() {
                 let message = backend_error(error).message;
@@ -556,6 +618,8 @@ impl<B: Backend> Orchestrator<B> {
         let result = self
             .with(move |inner, live| apply_backend(inner, live, batch))
             .await;
+        // Sidebar & thread management
+        self.queue_retitles().await;
         if let Err(error) = result {
             tracing::error!(%error, "could not record backend events");
         }
@@ -728,7 +792,20 @@ fn apply_backend(inner: &mut Inner, live: &Live, batch: Vec<BackendEvent>) -> Re
                 )?;
                 inner.active.insert(thread, run.id);
             }
-            BackendEventKind::Renamed { title } => events.push(Event::ThreadRenamed { thread, title }),
+            BackendEventKind::Renamed { title } => {
+                // The backend names a thread only while its title isn't the user's. Once it is,
+                // a different backend title, however it got there, is set back to the user's.
+                let Ok(Some(current)) = inner.store.thread(&thread) else {
+                    continue;
+                };
+                if current.title == title {
+                    continue;
+                }
+                match current.sidebar.title_source {
+                    ftll_protocol::TitleSource::Auto => events.push(Event::ThreadRenamed { thread, title }),
+                    ftll_protocol::TitleSource::User => inner.retitle.push(thread),
+                }
+            }
         }
     }
     commit_backend(inner, live, events, &mut new_keys)

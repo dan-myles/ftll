@@ -21,10 +21,14 @@ pub struct State {
     open_on_reply: Option<RequestId>,
     /// Shown when an action can't even be sent.
     pub notice: Option<String>,
+    // Sidebar & thread management
+    pub sidebar: crate::sidebar::Sidebar,
 }
 
 impl State {
     pub fn apply(&mut self, update: Update) {
+        // Sidebar & thread management
+        self.sidebar_update(&update);
         if let Update::Replied {
             request,
             reply: Reply::Thread { thread },

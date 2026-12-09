@@ -69,6 +69,56 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (thread, key)
     );
     ",
+    // 4: full-text search, titles and finished messages in separate indexes so a title always
+    // counts; the backend's ids for user messages it didn't let FTLL choose (copies in a fork); and
+    // what backends can do for threads made before threads said so: titles, but no forks, since
+    // their messages' backend ids were never recorded. A thread whose title isn't the default
+    // placeholder was named, by the user or the backend; it can't tell which, so it keeps that
+    // name: the user's. Filled from what the log has
+    // already projected.
+    "
+    CREATE TABLE search_docs (
+        id INTEGER PRIMARY KEY,
+        thread TEXT NOT NULL,
+        item TEXT NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (thread, item)
+    );
+    CREATE INDEX search_docs_by_thread ON search_docs (thread);
+    CREATE VIRTUAL TABLE search USING fts5 (
+        text,
+        tokenize = 'unicode61 remove_diacritics 2',
+        prefix = '2 3'
+    );
+    CREATE VIRTUAL TABLE search_titles USING fts5 (
+        thread UNINDEXED,
+        title,
+        tokenize = 'unicode61 remove_diacritics 2',
+        prefix = '2 3'
+    );
+    INSERT INTO search_titles (thread, title) SELECT id, json_extract(json, '$.title') FROM threads;
+    INSERT INTO search_docs (thread, item)
+        SELECT thread, id FROM items
+        WHERE status != 'running'
+          AND json_extract(json, '$.body.type') IN ('user_message', 'assistant_message')
+          AND trim(json_extract(json, '$.body.text')) != '';
+    INSERT INTO search (rowid, text)
+        SELECT d.id, json_extract(i.json, '$.body.text')
+        FROM search_docs d JOIN items i ON i.id = d.item;
+    UPDATE search_docs SET archived = 1 WHERE thread IN (
+        SELECT id FROM threads WHERE json_extract(json, '$.sidebar.shelf.shelf') = 'archived');
+    CREATE TABLE message_refs (
+        item TEXT PRIMARY KEY REFERENCES items (id) ON DELETE CASCADE,
+        backend TEXT NOT NULL
+    );
+    UPDATE threads
+        SET json = json_set(json, '$.sidebar.can', json_object(
+            'generate_title', json('true'), 'fork', json('false'), 'predates_forks', json('true')))
+        WHERE json_extract(json, '$.backend') = 'opencode';
+    UPDATE threads
+        SET json = json_set(json, '$.sidebar.title_source', 'user')
+        WHERE json_extract(json, '$.title') != 'New thread';
+    ",
 ];
 
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

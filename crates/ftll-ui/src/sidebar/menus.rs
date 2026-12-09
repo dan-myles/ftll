@@ -1,0 +1,214 @@
+//! Context menus for a thread and a project, and the delete confirmation.
+
+use ftll_protocol::{Shelf, ThreadStatus};
+use rune::{El, Tx};
+
+use super::{MenuPage, Target};
+use crate::app::State;
+use crate::theme::Palette;
+use crate::widgets::{self, Entry};
+
+fn close(s: &mut State) {
+    s.sidebar.menu = None;
+}
+
+fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Vec<Entry<State>> {
+    let Some(thread) = s.store.shell.thread(id) else {
+        return Vec::new();
+    };
+    let scratch = s
+        .store
+        .shell
+        .projects
+        .iter()
+        .find(|p| p.id == thread.project)
+        .filter(|p| p.sidebar.scratch);
+    let id = id.clone();
+    let with = |f: fn(&mut State, ftll_protocol::ThreadId)| {
+        let id = id.clone();
+        move |s: &mut State, _: &mut Tx| f(s, id.clone())
+    };
+    if page == MenuPage::Snooze {
+        let mut entries = vec![Entry::Heading("Snooze until…".into())];
+        for (key, label, hours) in [
+            ("snooze-1h", "In 1 hour", Some(1)),
+            ("snooze-3h", "In 3 hours", Some(3)),
+            ("snooze-1d", "Tomorrow", Some(24)),
+            ("snooze-1w", "Next week", Some(24 * 7)),
+            ("snooze-forever", "Until I wake it", None),
+        ] {
+            let id = id.clone();
+            entries.push(Entry::item(key, label, move |s: &mut State, _: &mut Tx| {
+                s.snooze(id.clone(), hours);
+            }));
+        }
+        return entries;
+    }
+
+    let shelf = thread.sidebar.shelf;
+    let mut entries = vec![Entry::item("menu-rename", "Rename", with(State::start_rename)).hint("F2")];
+    if thread.sidebar.can.generate_title {
+        entries.push(Entry::item(
+            "menu-regenerate",
+            "Regenerate title",
+            with(State::regenerate_title),
+        ));
+    }
+    entries.push(if thread.sidebar.unread {
+        Entry::item("menu-read", "Mark as read", with(State::mark_read))
+    } else {
+        Entry::item("menu-unread", "Mark as unread", with(State::mark_unread))
+    });
+    if matches!(thread.status, ThreadStatus::Interrupted | ThreadStatus::Failed) {
+        entries.push(Entry::item("menu-resume", "Resume", with(State::resume)));
+    }
+    entries.push(Entry::Separator);
+    entries.push(
+        Entry::item(
+            "menu-pin",
+            if shelf == Shelf::Pinned { "Unpin" } else { "Pin" },
+            with(State::toggle_pin),
+        )
+        .hint("⌘⇧P"),
+    );
+    entries.push(
+        Entry::item(
+            "menu-settle",
+            if shelf == Shelf::Settled {
+                "Unsettle"
+            } else {
+                "Settle"
+            },
+            with(State::toggle_settle),
+        )
+        .hint("⌘⇧S"),
+    );
+    entries.push(match shelf {
+        Shelf::Snoozed { .. } => Entry::item("menu-wake", "Wake", {
+            let id = id.clone();
+            move |s: &mut State, _: &mut Tx| s.shelve(id.clone(), Shelf::Active)
+        }),
+        _ => Entry::item("menu-snooze", "Snooze…", |s: &mut State, _: &mut Tx| {
+            if let Some(menu) = &mut s.sidebar.menu {
+                menu.page = MenuPage::Snooze;
+            }
+        })
+        .keep_open(),
+    });
+    if thread.sidebar.can.predates_forks {
+        entries.push(Entry::Heading(crate::sidebar::PREDATES_FORKS.into()));
+    } else if thread.sidebar.can.fork {
+        entries.push(Entry::item("menu-fork", "Fork thread", {
+            let id = id.clone();
+            move |s: &mut State, _: &mut Tx| s.fork_thread(id.clone(), None)
+        }));
+    }
+    if let Some(project) = scratch {
+        let project = project.id.clone();
+        entries.push(Entry::item(
+            "menu-promote",
+            "Turn into project",
+            move |s: &mut State, _: &mut Tx| s.promote_scratch(project.clone()),
+        ));
+    }
+    entries.push(Entry::Separator);
+    entries.push(
+        Entry::item("menu-copy-id", "Copy thread ID", {
+            let id = id.clone();
+            move |_: &mut State, tx: &mut Tx| tx.copy(id.to_string())
+        })
+        .hint("⌘⇧C"),
+    );
+    if let Some(path) = s
+        .store
+        .shell
+        .projects
+        .iter()
+        .find(|p| p.id == thread.project)
+        .map(|p| p.path.clone())
+    {
+        entries.push(Entry::item(
+            "menu-copy-path",
+            "Copy path",
+            move |_: &mut State, tx: &mut Tx| tx.copy(path.clone()),
+        ));
+    }
+    entries.push(Entry::Separator);
+    entries.push(if shelf == Shelf::Archived {
+        Entry::item("menu-unarchive", "Unarchive", {
+            let id = id.clone();
+            move |s: &mut State, _: &mut Tx| s.shelve(id.clone(), Shelf::Active)
+        })
+    } else {
+        Entry::item("menu-archive", "Archive", {
+            let id = id.clone();
+            move |s: &mut State, _: &mut Tx| s.shelve(id.clone(), Shelf::Archived)
+        })
+    });
+    entries.push(Entry::item("menu-delete", "Delete…", with(State::ask_delete)).danger());
+    entries
+}
+
+fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>> {
+    let Some(project) = s.store.shell.projects.iter().find(|p| &p.id == id) else {
+        return Vec::new();
+    };
+    let (pin, archive, path) = (id.clone(), id.clone(), project.path.clone());
+    let pinned = project.sidebar.pinned;
+    let archived = project.sidebar.archived;
+    vec![
+        Entry::item(
+            "menu-project-pin",
+            if pinned { "Unpin project" } else { "Pin project" },
+            move |s: &mut State, _: &mut Tx| s.pin_project(pin.clone(), !pinned),
+        ),
+        Entry::item(
+            "menu-project-copy-path",
+            "Copy path",
+            move |_: &mut State, tx: &mut Tx| {
+                tx.copy(path.clone());
+            },
+        ),
+        Entry::Separator,
+        Entry::item(
+            "menu-project-archive",
+            if archived {
+                "Unarchive project"
+            } else {
+                "Archive project"
+            },
+            move |s: &mut State, _: &mut Tx| s.archive_project(archive.clone(), !archived),
+        ),
+    ]
+}
+
+/// The open context menu, if any.
+pub fn view(s: &State, p: &Palette) -> Option<El> {
+    let menu = s.sidebar.menu.as_ref()?;
+    let entries = match &menu.target {
+        Target::Thread(id) => thread_entries(s, id, menu.page),
+        Target::Project(id) => project_entries(s, id),
+    };
+    if entries.is_empty() {
+        return None;
+    }
+    Some(widgets::menu(p, "context-menu", &menu.at, entries, close))
+}
+
+/// The delete question, while one is asked.
+pub fn confirm(s: &State, p: &Palette) -> Option<El> {
+    let thread = s.sidebar.confirm_delete.as_ref()?;
+    let title = s
+        .store
+        .shell
+        .thread(thread)
+        .map_or_else(|| thread.to_string(), |t| t.title.clone());
+    Some(widgets::confirm(
+        p,
+        "confirm-delete",
+        &format!("Delete “{title}”?"),
+        "The thread and its OpenCode session are deleted. This can't be undone.",
+        ("Delete", State::confirm_delete),
+        State::cancel_delete,
+    ))
+}

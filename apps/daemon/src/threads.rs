@@ -15,6 +15,13 @@ pub fn new_thread(
     now: i64,
 ) -> Thread {
     let title = title.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+    // Sidebar & thread management: a title given here is the user's; without one the backend
+    // names the thread.
+    let title_source = if title.is_some() {
+        ftll_protocol::TitleSource::User
+    } else {
+        ftll_protocol::TitleSource::Auto
+    };
     Thread {
         id: ThreadId(format!("thr_{}", uuid::Uuid::new_v4().simple())),
         project,
@@ -24,6 +31,10 @@ pub fn new_thread(
         status: ThreadStatus::Idle,
         created_at: now,
         updated_at: now,
+        sidebar: ftll_protocol::ThreadSidebar {
+            title_source,
+            ..Default::default()
+        },
     }
 }
 

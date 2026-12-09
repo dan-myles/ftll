@@ -1,0 +1,836 @@
+//! The sidebar driven like a user: keys, presses, right-clicks and drags on a headless runtime.
+
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use ftll_client::{Outbox, Topic, Update};
+use ftll_protocol::{
+    Command, Event, EventRecord, Placement, Project, Reply, RequestId, SearchHit, Seq, Shelf, ShellSnapshot,
+    StreamItem, Thread, ThreadId, ThreadStatus,
+};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+use crate::app::{self, State};
+use crate::{scenes, theme, view};
+
+#[derive(Default)]
+struct Recorder {
+    sent: Mutex<Vec<Command>>,
+}
+
+impl Outbox for Recorder {
+    fn send(&self, command: Command) -> RequestId {
+        let mut sent = self.sent.lock().unwrap();
+        sent.push(command);
+        RequestId(format!("r{}", sent.len()))
+    }
+
+    fn watch(&self, _: ThreadId) {}
+
+    fn unwatch(&self, _: ThreadId) {}
+}
+
+impl Recorder {
+    fn take(&self) -> Vec<Command> {
+        std::mem::take(&mut self.sent.lock().unwrap())
+    }
+}
+
+fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
+    let recorder = Arc::new(Recorder::default());
+    let mut state = State::default();
+    scene(&mut state);
+    state.outbox = Some(recorder.clone());
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, (1180.0, 900.0), env);
+    rt.on_key = Some(app::on_key);
+    rt.poll = Some(app::poll);
+    rt.frame(0.0);
+    recorder.take();
+    (rt, recorder)
+}
+
+fn frame(rt: &mut Runtime<State>) {
+    rt.frame(1.0 / 60.0);
+}
+
+fn press(rt: &mut Runtime<State>, key: &str) {
+    rt.click(key);
+    frame(rt);
+}
+
+fn key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    frame(rt);
+}
+
+fn command(c: char) -> (Key, Mods) {
+    (
+        Key::Command(c),
+        Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    )
+}
+
+#[test]
+fn f2_renames_the_open_thread_in_place_and_return_saves_it() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "thread-t-idle");
+    recorder.take();
+    key(&mut rt, Key::Function(2), Mods::default());
+    assert!(rt.find("rename").is_some(), "the title became a field");
+    key(&mut rt, Key::Text("Protocol modules".into()), Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadRename {
+            thread: "t-idle".into(),
+            title: "Protocol modules".into(),
+        }],
+        "typing replaced the selected title"
+    );
+    assert!(rt.find("rename").is_none());
+
+    key(&mut rt, Key::Function(2), Mods::default());
+    key(&mut rt, Key::Text("never mind".into()), Mods::default());
+    key(&mut rt, Key::Escape, Mods::default());
+    assert!(rt.find("rename").is_none());
+    assert!(recorder.take().is_empty(), "Escape keeps the old title");
+}
+
+fn placed(rt: &mut Runtime<State>, request: &str, before: Placement, after: Placement) {
+    let revision = 7;
+    let request = RequestId::from(request);
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Replied {
+            request: request.clone(),
+            reply: Reply::Placed {
+                before,
+                after,
+                revision,
+            },
+        });
+    });
+    frame(rt);
+}
+
+const ACTIVE: Placement = Placement {
+    shelf: Shelf::Active,
+    rank: Some(4),
+};
+const ARCHIVED: Placement = Placement {
+    shelf: Shelf::Archived,
+    rank: None,
+};
+
+fn restore() -> Command {
+    Command::ThreadRestore {
+        thread: "t-hero".into(),
+        place: ACTIVE,
+        revision: 7,
+    }
+}
+
+#[test]
+fn archiving_from_the_menu_shows_a_toast_whose_undo_restores_the_place_it_reported() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    let (x, y) = rt.find("thread-t-hero").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    frame(&mut rt);
+    assert!(rt.find("context-menu").is_some(), "right-click opens the menu");
+    press(&mut rt, "menu-archive");
+    assert!(rt.find("context-menu").is_none());
+    let archive = Command::ThreadShelve {
+        thread: "t-hero".into(),
+        shelf: Shelf::Archived,
+    };
+    assert_eq!(recorder.take(), std::slice::from_ref(&archive));
+    assert!(rt.find("toast").is_some());
+
+    placed(&mut rt, "r1", ACTIVE, ARCHIVED);
+    let (k, mods) = command('z');
+    key(&mut rt, k.clone(), mods);
+    assert_eq!(
+        recorder.take(),
+        [restore()],
+        "the drag rank comes back with the shelf"
+    );
+    assert!(rt.find("toast").is_none());
+    key(&mut rt, k, mods);
+    assert!(recorder.take().is_empty(), "one undo per toast");
+}
+
+#[test]
+fn an_undo_pressed_before_the_change_is_answered_waits_for_the_answer() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "thread-menu-t-hero");
+    press(&mut rt, "menu-archive");
+    recorder.take();
+    let (k, mods) = command('z');
+    key(&mut rt, k, mods);
+    assert!(
+        recorder.take().is_empty(),
+        "nothing can be undone before the archive is answered"
+    );
+    placed(&mut rt, "r1", ACTIVE, ARCHIVED);
+    assert_eq!(recorder.take(), [restore()], "it goes out once the archive is in");
+    assert!(rt.find("toast").is_none());
+}
+
+#[test]
+fn the_undo_toast_leaves_after_five_seconds() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "thread-menu-t-hero");
+    press(&mut rt, "menu-archive");
+    recorder.take();
+    for _ in 0..=(60.0 * crate::sidebar::TOAST_SECONDS) as usize {
+        frame(&mut rt);
+    }
+    assert!(rt.find("toast").is_none());
+}
+
+#[test]
+fn snooze_opens_its_presets_and_a_preset_snoozes() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "thread-menu-t-idle");
+    press(&mut rt, "menu-snooze");
+    assert!(
+        rt.find("context-menu").is_some(),
+        "the menu stays open on its presets"
+    );
+    press(&mut rt, "snooze-forever");
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadShelve {
+            thread: "t-idle".into(),
+            shelf: Shelf::Snoozed { until: None },
+        }]
+    );
+    assert!(rt.find("context-menu").is_none());
+}
+
+#[test]
+fn marking_the_open_thread_unread_keeps_it_unread_until_it_is_opened_again() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "thread-t-idle");
+    recorder.take();
+    press(&mut rt, "thread-menu-t-idle");
+    press(&mut rt, "menu-unread");
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadMarkUnread {
+            thread: "t-idle".into()
+        }]
+    );
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(500),
+                at: 500,
+                event: Event::ThreadUnreadSet {
+                    thread: "t-idle".into(),
+                    unread: true,
+                },
+            }),
+        });
+    });
+    frame(&mut rt);
+    frame(&mut rt);
+    assert!(
+        recorder.take().is_empty(),
+        "the open thread isn't marked read straight back"
+    );
+    press(&mut rt, "thread-t-copy");
+    recorder.take();
+    press(&mut rt, "thread-t-idle");
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadMarkRead {
+            thread: "t-idle".into(),
+            through: 0,
+        }],
+        "opening it again reads it"
+    );
+}
+
+#[test]
+fn a_thread_deleted_elsewhere_closes_here() {
+    let (mut rt, _) = runtime(scenes::streaming);
+    let open = rt.state.selected.clone().unwrap();
+    assert!(rt.state.thread().is_some());
+    let deleted = EventRecord {
+        seq: Seq(10_000),
+        at: 10_000,
+        event: Event::ThreadDeleted { thread: open.clone() },
+    };
+    let shell = deleted.clone();
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(shell.clone()),
+        });
+    });
+    frame(&mut rt);
+    assert_eq!(rt.state.selected, None);
+    assert!(
+        !rt.state.store.threads.contains_key(&open),
+        "its transcript is dropped"
+    );
+    assert!(rt.state.composer.text.is_empty());
+}
+
+#[test]
+fn streaming_text_into_the_open_thread_never_rebuilds_the_sidebar() {
+    let (mut rt, _) = runtime(scenes::streaming);
+    frame(&mut rt);
+    let open = rt.state.selected.clone().unwrap();
+    let reply = rt
+        .state
+        .thread()
+        .unwrap()
+        .items
+        .iter()
+        .rev()
+        .find(|i| matches!(i.body, ftll_protocol::TurnItemBody::AssistantMessage { .. }))
+        .unwrap()
+        .id
+        .clone();
+    let before = crate::sidebar::BUILDS.with(std::cell::Cell::get);
+    for n in 0..10 {
+        let (thread, item) = (open.clone(), reply.clone());
+        rt.update(move |s: &mut State, _| {
+            s.apply(Update::Stream {
+                topic: Topic::Thread(thread.clone()),
+                item: StreamItem::Event(EventRecord {
+                    seq: Seq(1_000 + n),
+                    at: 1_000,
+                    event: Event::ItemTextAppended {
+                        thread: thread.clone(),
+                        item: item.clone(),
+                        text: " more".into(),
+                    },
+                }),
+            });
+        });
+        frame(&mut rt);
+    }
+    assert_eq!(crate::sidebar::BUILDS.with(std::cell::Cell::get), before);
+    assert!(
+        matches!(&rt.state.thread().unwrap().items.iter().find(|i| i.id == reply).unwrap().body,
+            ftll_protocol::TurnItemBody::AssistantMessage { text, .. } if text.ends_with("more")),
+        "the deltas did land"
+    );
+}
+
+#[test]
+fn regenerate_and_fork_are_hidden_where_the_backend_cannot_do_them() {
+    let (mut rt, _) = runtime(|s: &mut State| {
+        scenes::sidebar_statuses(s);
+        for thread in &mut s.store.shell.threads {
+            thread.sidebar.can = ftll_protocol::Abilities::default();
+        }
+    });
+    press(&mut rt, "thread-menu-t-idle");
+    assert!(rt.find("menu-rename").is_some());
+    assert!(rt.find("menu-regenerate").is_none());
+    assert!(rt.find("menu-fork").is_none());
+}
+
+#[test]
+fn dragging_a_row_down_two_places_reorders_its_section() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    let (x, y) = rt.find("thread-t-run").unwrap();
+    let travel = 2.0 * crate::sidebar::threads::ROW_PITCH;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    for step in 1..=6 {
+        rt.pointer_move(x, y + travel * step as f32 / 6.0);
+        frame(&mut rt);
+    }
+    assert!(rt.find("drop-line").is_some(), "the landing place shows");
+    rt.pointer_up(x, y + travel);
+    frame(&mut rt);
+    let ids = |list: &[&str]| list.iter().map(|id| ThreadId::from(*id)).collect::<Vec<_>>();
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadReorder {
+            threads: ids(&[
+                "t-approve",
+                "t-input",
+                "t-run",
+                "t-fail",
+                "t-unread",
+                "t-stop",
+                "t-idle"
+            ]),
+        }]
+    );
+    assert_ne!(rt.state.selected, Some("t-run".into()), "a drag isn't a press");
+}
+
+#[test]
+fn mod_digits_jump_and_mod_shift_brackets_step_through_threads() {
+    let (mut rt, _) = runtime(scenes::sidebar_statuses);
+    let (k, mods) = command('3');
+    key(&mut rt, k, mods);
+    // Pinned "ftll" first: Release checklist, Stream replies, then the approval thread.
+    assert_eq!(rt.state.selected, Some("t-approve".into()));
+    let (k, mods) = command('9');
+    key(&mut rt, k, mods);
+    assert_eq!(
+        rt.state.selected,
+        Some("t-copy".into()),
+        "ninth row, in the next project"
+    );
+
+    let shift = Mods {
+        cmd: true,
+        shift: true,
+        ..Mods::default()
+    };
+    key(&mut rt, Key::Command('}'), shift);
+    assert_eq!(rt.state.selected, Some("t-hero".into()));
+    key(&mut rt, Key::Command('{'), shift);
+    key(&mut rt, Key::Command('{'), shift);
+    assert_eq!(rt.state.selected, Some("t-idle".into()));
+}
+
+#[test]
+fn search_sends_each_query_and_arrows_and_return_open_a_result() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "sidebar-search");
+    key(&mut rt, Key::Text("event".into()), Mods::default());
+    let sent = recorder.take();
+    assert!(
+        matches!(&sent[..], [Command::ThreadSearch { query, limit, channel: Some(_) }]
+            if query == "event" && *limit == crate::sidebar::search::RESULT_LIMIT),
+        "{sent:?}"
+    );
+    assert!(
+        rt.find("hit-t-unread").is_some(),
+        "title matches show before the daemon answers"
+    );
+    let hit = |thread: &str, title: &str| SearchHit {
+        thread: thread.into(),
+        project: "p-ftll".into(),
+        title: title.into(),
+        snippet: Some("…event…".into()),
+        item: None,
+    };
+    let hits = vec![
+        hit("t-unread", "Explain the event log"),
+        hit("t-run", "Stream replies"),
+    ];
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Replied {
+            request: "r1".into(),
+            reply: Reply::SearchResults {
+                query: "event".into(),
+                hits: hits.clone(),
+            },
+        });
+    });
+    frame(&mut rt);
+    assert!(rt.find("hit-t-run").is_some(), "content matches from the index");
+    key(&mut rt, Key::Down, Mods::default());
+    key(&mut rt, Key::Down, Mods::default());
+    key(&mut rt, Key::Up, Mods::default());
+    key(&mut rt, Key::Down, Mods::default());
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.selected, Some("t-run".into()));
+    assert!(
+        rt.state.sidebar.search.query.text.is_empty(),
+        "opening clears the search"
+    );
+    assert!(rt.find("hit-t-run").is_none());
+}
+
+#[test]
+fn deleting_asks_first_and_resume_continues_an_interrupted_run() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "thread-menu-t-fail");
+    press(&mut rt, "menu-delete");
+    assert!(recorder.take().is_empty(), "nothing is deleted before the answer");
+    press(&mut rt, "confirm-delete-cancel");
+    assert!(rt.find("confirm-delete").is_none());
+    press(&mut rt, "thread-menu-t-fail");
+    press(&mut rt, "menu-delete");
+    press(&mut rt, "confirm-delete-yes");
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadDelete {
+            thread: "t-fail".into()
+        }]
+    );
+
+    press(&mut rt, "thread-menu-t-stop");
+    press(&mut rt, "menu-resume");
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadResume {
+            thread: "t-stop".into(),
+            after: 0,
+        }]
+    );
+}
+
+#[test]
+fn opening_an_unread_thread_marks_it_read_once() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "thread-t-copy");
+    frame(&mut rt);
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadMarkRead {
+            thread: "t-copy".into(),
+            through: 1,
+        }]
+    );
+}
+
+fn big_shell(threads: usize) -> State {
+    let mut s = State::default();
+    let projects: Vec<Project> = (0..10)
+        .map(|i| Project {
+            id: format!("p{i}").as_str().into(),
+            name: format!("project-{i}"),
+            path: format!("/src/project-{i}"),
+            created_at: 0,
+            sidebar: Default::default(),
+        })
+        .collect();
+    let statuses = [
+        ThreadStatus::Idle,
+        ThreadStatus::Running,
+        ThreadStatus::NeedsApproval,
+        ThreadStatus::Failed,
+    ];
+    let threads: Vec<Thread> = (0..threads)
+        .map(|i| Thread {
+            id: format!("t{i}").as_str().into(),
+            project: format!("p{}", i % 10).as_str().into(),
+            title: format!("Thread number {i} with a reasonably long title"),
+            backend: "opencode".into(),
+            model: None,
+            status: statuses[i % statuses.len()],
+            created_at: 0,
+            updated_at: i64::try_from(i).unwrap(),
+            sidebar: ftll_protocol::ThreadSidebar {
+                shelf: if i % 7 == 0 { Shelf::Pinned } else { Shelf::Active },
+                unread: i % 3 == 0,
+                ..ftll_protocol::ThreadSidebar::default()
+            },
+        })
+        .collect();
+    s.apply(Update::Stream {
+        topic: Topic::Shell,
+        item: StreamItem::Shell(ShellSnapshot {
+            seq: Seq(1),
+            projects,
+            threads,
+        }),
+    });
+    s
+}
+
+#[test]
+fn a_sidebar_of_500_threads_builds_in_under_2_ms() {
+    let s = big_shell(500);
+    let p = theme::palette(true);
+    for _ in 0..3 {
+        drop(crate::sidebar::view(&s, &p));
+    }
+    // The fastest of several builds: what the code costs, without the scheduler's noise.
+    let each = (0..20)
+        .map(|_| {
+            let started = Instant::now();
+            drop(crate::sidebar::view(&s, &p));
+            started.elapsed()
+        })
+        .min()
+        .unwrap();
+    println!("sidebar with 500 threads builds in {each:?}");
+    assert!(each.as_secs_f64() < 0.002, "took {each:?}");
+}
+
+// Regressions from the review of bfd6358.
+
+#[test]
+fn an_undo_asked_for_in_time_still_happens_when_the_change_replies_after_the_toast_left() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "thread-menu-t-hero");
+    press(&mut rt, "menu-archive");
+    recorder.take();
+    let (k, mods) = command('z');
+    key(&mut rt, k, mods);
+    for _ in 0..=(60.0 * (crate::sidebar::TOAST_SECONDS + 1.0)) as usize {
+        frame(&mut rt);
+    }
+    assert!(rt.find("toast").is_none());
+    placed(&mut rt, "r1", ACTIVE, ARCHIVED);
+    assert_eq!(recorder.take(), [restore()]);
+}
+
+#[test]
+fn a_toast_that_left_unclicked_undoes_nothing_when_its_change_replies() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "thread-menu-t-hero");
+    press(&mut rt, "menu-archive");
+    recorder.take();
+    for _ in 0..=(60.0 * (crate::sidebar::TOAST_SECONDS + 1.0)) as usize {
+        frame(&mut rt);
+    }
+    placed(&mut rt, "r1", ACTIVE, ARCHIVED);
+    let (k, mods) = command('z');
+    key(&mut rt, k, mods);
+    assert!(recorder.take().is_empty());
+}
+
+fn unread_event(rt: &mut Runtime<State>, seq: u64, unread: bool) {
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(seq),
+                at: i64::try_from(seq).unwrap(),
+                event: Event::ThreadUnreadSet {
+                    thread: "t-idle".into(),
+                    unread,
+                },
+            }),
+        });
+    });
+    frame(rt);
+}
+
+#[test]
+fn reopening_a_thread_marked_unread_by_hand_reads_it_again() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    unread_event(&mut rt, 500, true);
+    press(&mut rt, "thread-t-idle");
+    assert!(matches!(
+        recorder.take().last(),
+        Some(Command::ThreadMarkRead { through: 0, .. })
+    ));
+    unread_event(&mut rt, 501, false);
+    rt.update(|s: &mut State, _| s.mark_unread("t-idle".into()));
+    frame(&mut rt);
+    unread_event(&mut rt, 502, true);
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadMarkUnread {
+            thread: "t-idle".into()
+        }],
+        "it stays unread while the user leaves it so"
+    );
+    rt.update(|s: &mut State, _| s.open_thread("t-idle".into()));
+    frame(&mut rt);
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadMarkRead {
+            thread: "t-idle".into(),
+            through: 0
+        }],
+        "opening it again reads it, at the same run count as before"
+    );
+}
+
+fn field_text(rt: &Runtime<State>, key: &str) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .and_then(|e| e.text)
+}
+
+#[test]
+fn ime_composition_shows_in_every_sidebar_field() {
+    let preedit = || rune::Ime::Preedit("かな".into(), Some((6, 6)), Vec::new());
+    for field in ["sidebar-search", "project-path", "rename"] {
+        let (mut rt, _) = runtime(scenes::sidebar_statuses);
+        if field == "rename" {
+            press(&mut rt, "thread-t-idle");
+            key(&mut rt, Key::Function(2), Mods::default());
+            rt.update(|s: &mut State, _| s.sidebar.rename = rune::TextEdit::default());
+            frame(&mut rt);
+        }
+        press(&mut rt, field);
+        rt.ime(preedit());
+        frame(&mut rt);
+        assert_eq!(
+            field_text(&rt, field).as_deref(),
+            Some("かな"),
+            "{field} shows what's being composed"
+        );
+    }
+}
+
+#[test]
+fn a_thread_from_before_forks_says_why_it_has_no_fork() {
+    let (mut rt, _) = runtime(|s: &mut State| {
+        scenes::sidebar_statuses(s);
+        for thread in &mut s.store.shell.threads {
+            thread.sidebar.can = ftll_protocol::Abilities {
+                generate_title: true,
+                fork: false,
+                predates_forks: true,
+            };
+        }
+    });
+    press(&mut rt, "thread-menu-t-idle");
+    assert!(rt.find("menu-fork").is_none());
+    let menu = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.text)
+        .any(|text| text == crate::sidebar::PREDATES_FORKS);
+    assert!(menu, "the menu says why");
+    assert!(!crate::sidebar::PREDATES_FORKS.contains('—'));
+}
+
+#[test]
+fn a_window_that_only_has_the_thread_selected_leaves_another_windows_unread_alone() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    unread_event(&mut rt, 500, true);
+    press(&mut rt, "thread-t-idle");
+    unread_event(&mut rt, 501, false);
+    recorder.take();
+    // Another window marks it unread while this one sits on it.
+    unread_event(&mut rt, 502, true);
+    frame(&mut rt);
+    frame(&mut rt);
+    assert!(recorder.take().is_empty(), "a passive window doesn't read it");
+    press(&mut rt, "thread-t-idle");
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadMarkRead {
+            thread: "t-idle".into(),
+            through: 0
+        }],
+        "clicking it here does"
+    );
+}
+
+#[test]
+fn past_the_limit_of_waiting_undos_a_change_offers_none_and_none_is_dropped() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    let threads = ["t-hero", "t-idle"];
+    for n in 0..crate::sidebar::UNDO_LIMIT {
+        let thread = threads[n % 2];
+        let shelf = if n % 4 < 2 { Shelf::Pinned } else { Shelf::Active };
+        rt.update(move |s: &mut State, _| {
+            s.store
+                .shell
+                .threads
+                .iter_mut()
+                .find(|t| t.id.as_str() == thread)
+                .unwrap()
+                .sidebar
+                .shelf = Shelf::Settled;
+            s.shelve(thread.into(), shelf);
+            assert!(s.undo(), "the click is accepted");
+        });
+        frame(&mut rt);
+    }
+    rt.update(|s: &mut State, _| {
+        s.store
+            .shell
+            .threads
+            .iter_mut()
+            .find(|t| t.id.as_str() == "t-hero")
+            .unwrap()
+            .sidebar
+            .shelf = Shelf::Settled;
+        s.shelve("t-hero".into(), Shelf::Archived);
+    });
+    frame(&mut rt);
+    assert!(rt.find("toast").is_some());
+    assert!(
+        rt.find("toast-undo").is_none(),
+        "no Undo is offered while 32 wait"
+    );
+    let message = rt.state.sidebar.toast.as_ref().unwrap().message.clone();
+    assert_eq!(
+        message,
+        "Archived. Undo is unavailable while earlier changes finish."
+    );
+    assert_eq!(
+        rt.state.sidebar.undos.len(),
+        crate::sidebar::UNDO_LIMIT,
+        "every accepted click is kept"
+    );
+    recorder.take();
+}
+
+#[test]
+fn a_window_that_opened_a_read_thread_leaves_another_windows_unread_alone() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    unread_event(&mut rt, 500, false);
+    rt.update(|s: &mut State, _| s.open_thread("t-idle".into()));
+    frame(&mut rt);
+    recorder.take();
+    // Another window marks it unread while this one sits on it, already read.
+    unread_event(&mut rt, 501, true);
+    frame(&mut rt);
+    frame(&mut rt);
+    assert!(
+        recorder.take().is_empty(),
+        "a passive window keeps another window's unread"
+    );
+}
+
+#[test]
+fn renaming_to_a_title_the_backend_just_gave_still_sends_the_rename() {
+    let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "thread-t-idle");
+    key(&mut rt, Key::Function(2), Mods::default());
+    key(&mut rt, Key::Text("Chosen".into()), Mods::default());
+    // The backend's own title arrives while the field is still open, with the same text.
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(600),
+                at: 600,
+                event: Event::ThreadRenamed {
+                    thread: "t-idle".into(),
+                    title: "Chosen".into(),
+                },
+            }),
+        });
+    });
+    frame(&mut rt);
+    recorder.take();
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(
+        recorder.take(),
+        [Command::ThreadRename {
+            thread: "t-idle".into(),
+            title: "Chosen".into(),
+        }],
+        "the rename goes out, so the title becomes the user's"
+    );
+    let titled = EventRecord {
+        seq: Seq(601),
+        at: 601,
+        event: Event::ThreadTitled {
+            thread: "t-idle".into(),
+            title: "Chosen".into(),
+        },
+    };
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(titled.clone()),
+        });
+    });
+    frame(&mut rt);
+    let thread = rt.state.store.shell.thread(&"t-idle".into()).unwrap();
+    assert_eq!(thread.sidebar.title_source, ftll_protocol::TitleSource::User);
+}
