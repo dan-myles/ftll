@@ -199,7 +199,11 @@ async fn doctor_recognizes_ftll_on_a_busy_port() {
     .unwrap();
     let (passed, report) = report;
     assert!(passed, "a port held by FTLL is a note, not a failure: {report}");
-    assert!(report.contains("is in use by FTLL (ftll "), "{report}");
+    assert!(report.contains("is held by FTLL (pid "), "{report}");
+    assert!(
+        report.contains("started by the app or a terminal): ftll "),
+        "{report}"
+    );
     assert!(report.contains("on machine sat-0"), "{report}");
     fleet.stop().unwrap();
 }

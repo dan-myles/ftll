@@ -8,7 +8,8 @@
 //! ftll pair [--role satellite|client] [--scopes …] [--ttl 15m] [--host H] [--port N] [--data-dir D]
 //! ftll join <ftll://link | host:port> [--role satellite|client] [--name N] [--data-dir D]
 //! ftll devices [list | approve ID | revoke ID] [--port N] [--data-dir D]
-//! ftll doctor [--port N] [--data-dir D] [--opencode-bin P]
+//! ftll service install [--role up|commander|satellite] [--label L] [--data-dir D] [-- FLAGS…] | uninstall | status | logs
+//! ftll doctor [--port N] [--data-dir D] [--opencode-bin P] [--label L] [--app P]
 //! ftll --version
 //! ```
 //!
@@ -19,6 +20,8 @@
 //! same binary that only a satellite starts.
 
 mod doctor;
+mod service;
+mod shell_path;
 mod trust;
 mod up;
 
@@ -39,6 +42,7 @@ commands:
   pair        print a one-time link (and QR code) that pairs another machine or app with this commander
   join        pair this machine with a commander, from the link `ftll pair` printed there
   devices     list, approve or revoke the machines and apps paired with this commander
+  service     run up, a commander or a satellite as a launchd or systemd user service
   doctor      check that this machine can run FTLL
   --version   print the version
 
@@ -48,7 +52,8 @@ ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [-
 ftll join <ftll://link | host:port> [--role satellite|client] [--name NAME] [--data-dir PATH]
 ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--port N] [--data-dir PATH]
 ftll up [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH]
-ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH]";
+ftll service install [--role up|commander|satellite] [--label LABEL] [--data-dir PATH] [-- ROLE FLAGS…] | uninstall | status | logs [-f]
+ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [--app PATH]";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -74,6 +79,7 @@ fn main() -> ExitCode {
         "join" => trust::join(rest),
         "devices" => trust::devices(rest),
         "doctor" => doctor::run(rest),
+        "service" => service::run(rest),
         other => {
             eprintln!("ftll: unknown command {other}\n{USAGE}");
             ExitCode::from(2)
@@ -82,7 +88,7 @@ fn main() -> ExitCode {
 }
 
 fn up_role(args: Vec<String>) -> ExitCode {
-    let config = match up::config(args) {
+    let mut config = match up::config(args) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("ftll: {error}");
@@ -91,6 +97,7 @@ fn up_role(args: Vec<String>) -> ExitCode {
     };
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
     tracing_subscriber::fmt().with_env_filter(filter).init();
+    shell_path::find_opencode(&mut config.satellite.opencode);
     match run_up(config) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -122,7 +129,7 @@ async fn run_up(config: up::Up) -> std::io::Result<()> {
 }
 
 fn satellite_role(args: Vec<String>) -> ExitCode {
-    let config = match ftll_satellite::Config::from_args(args) {
+    let mut config = match ftll_satellite::Config::from_args(args) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("ftll: {error}");
@@ -140,6 +147,7 @@ fn satellite_role(args: Vec<String>) -> ExitCode {
     } else {
         tracing_subscriber::fmt().with_env_filter(filter).init();
     }
+    shell_path::find_opencode(&mut config.opencode);
     match satellite(config) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

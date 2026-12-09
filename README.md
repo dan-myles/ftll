@@ -37,7 +37,7 @@ a commander alone, for satellites started with `--commander ADDR` or paired with
 
 ```text
 apps/desktop          ftll-desktop: the macOS, Windows and Linux app (a thin Rune host)
-apps/cli              ftll: the headless binary (up, satellite, commander, pair, join, devices, doctor)
+apps/cli              ftll: the headless binary (up, satellite, commander, pair, join, devices, service, doctor)
 apps/web              the app on WebGPU, connecting to a commander (planned)
 apps/mobile           iOS and Android hosts (planned)
 apps/www              the website (planned)
@@ -73,7 +73,10 @@ cargo ftll commander --listen lan               # take other machines' links ove
 cargo ftll pair                                 # on the commander: a one-time link and QR for a satellite
 cargo ftll join 'ftll://…'                      # on the other machine: pair it, then `ftll satellite`
 cargo ftll devices                              # list, approve or revoke paired machines and apps
-cargo ftll doctor                               # check OpenCode, the data folder and the port
+cargo ftll doctor                               # check OpenCode, the service, the port, the data folder and FTLL.app
+ftll service install                            # run `ftll up` from login as a launchd agent or systemd user unit
+ftll service status | logs -f | uninstall       # ...and look after it (`--role commander|satellite`, `--label`)
+scripts/bundle-macos.sh --check                 # build target/bundle/FTLL.app and check it starts its own `ftll up`
 cargo test --workspace
 cargo lint
 scripts/e2e-first-session.sh                    # a real session through `ftll up`, against `opencode` 2.x on PATH

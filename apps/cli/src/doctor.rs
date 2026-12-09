@@ -1,5 +1,11 @@
-//! `ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH]`: checks that this machine can
-//! run FTLL and says what it found in plain sentences, one per check. Exits 1 if any check fails.
+//! `ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [--app PATH]`:
+//! checks that this machine can run FTLL and says what it found in plain sentences, one per check.
+//! Exits 1 if any check fails.
+//!
+//! It checks OpenCode's version (on `PATH`, and on the `PATH` an installed service runs with), the
+//! data folder and who can read it, the commander's local token (mode 0600), the launchd or
+//! systemd service (`dev.ftll.<role>`, or `--label`), what holds the port and whether it is the
+//! service, and on macOS that `FTLL.app`'s embedded `ftll` is the version the bundle says.
 
 use std::io::Write;
 use std::net::{SocketAddr, TcpListener};
@@ -11,6 +17,10 @@ use ftll_link::transport::tcp::TcpDialer;
 use ftll_link::{Dialer, Link, LinkConfig, LinkError};
 use ftll_opencode::http::OPENCODE_VERSION;
 use ftll_protocol::link::Role;
+use ftll_protocol::machine::Credential;
+
+use crate::service::{self, output_within};
+use crate::shell_path::find_on;
 
 /// How long `opencode --version` and a handshake on the port may take.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -23,6 +33,7 @@ enum Verdict {
     Fail,
 }
 
+#[derive(Debug, Clone)]
 struct Finding {
     verdict: Verdict,
     sentence: String,
@@ -49,12 +60,20 @@ fn fail(sentence: String) -> Finding {
     }
 }
 
-const USAGE: &str = "usage: ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH]";
+const USAGE: &str =
+    "usage: ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [--app PATH]";
+
+/// This binary's version, as `ftll --version` prints it.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 struct Options {
     port: u16,
     data_dir: PathBuf,
     opencode: Option<PathBuf>,
+    /// The service to check; `None` checks every role's default label.
+    label: Option<String>,
+    /// An `FTLL.app` to check besides the usual places.
+    app: Option<PathBuf>,
 }
 
 fn options(args: Vec<String>) -> Result<Options, String> {
@@ -67,6 +86,8 @@ fn options(args: Vec<String>) -> Result<Options, String> {
         },
         data_dir: defaults.data_dir,
         opencode: None,
+        label: None,
+        app: None,
     };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -81,6 +102,12 @@ fn options(args: Vec<String>) -> Result<Options, String> {
             "--opencode-bin" => {
                 options.opencode = Some(args.next().ok_or("--opencode-bin needs a path")?.into())
             }
+            "--label" => {
+                let label = args.next().ok_or("--label needs a label")?;
+                service::check_label(&label)?;
+                options.label = Some(label);
+            }
+            "--app" => options.app = Some(args.next().ok_or("--app needs a path")?.into()),
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -95,11 +122,13 @@ pub fn run(args: Vec<String>) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let findings = [
-        opencode(options.opencode.as_deref()),
-        data_dir(&options.data_dir),
-        port(options.port),
-    ];
+    let services = services(options.label.as_deref());
+    let mut findings = vec![opencode(options.opencode.as_deref())];
+    findings.extend(services.findings.iter().map(Finding::clone));
+    findings.push(data_dir(&options.data_dir));
+    findings.extend(privacy(&options.data_dir));
+    findings.push(port_held(options.port, &options.data_dir, &services.running));
+    findings.extend(bundles(options.app.as_deref()));
     let mut failed = false;
     for finding in &findings {
         let mark = match finding.verdict {
@@ -119,10 +148,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
 
 /// `opencode` on `PATH`, as a satellite would find it.
 fn on_path(name: &str) -> Option<PathBuf> {
-    let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|dir| dir.join(&name))
-        .find(|path| path.is_file())
+    find_on(name, &std::env::var_os("PATH")?)
 }
 
 /// The version in `opencode --version` output such as `opencode v2.4.6` or `2.4.6`.
@@ -228,22 +254,103 @@ fn writable(dir: &Path) -> bool {
     made.is_ok()
 }
 
+#[cfg(test)]
 fn port(port: u16) -> Finding {
+    port_held(port, Path::new("/nonexistent"), &[])
+}
+
+/// Who holds `port`: free, the service, an FTLL started some other way, or something else.
+/// `services` are the installed services that are running. A commander takes only links that
+/// carry its local token, which is in `data_dir` when it is this machine's.
+fn port_held(port: u16, data_dir: &Path, services: &[service::Status]) -> Finding {
     if TcpListener::bind(("127.0.0.1", port)).is_ok() {
-        return ok(format!("Port {port} is free."));
+        return match services.first() {
+            Some(service) => note(format!(
+                "Port {port} is free, though the service {} is running; it may still be starting, or listen elsewhere.",
+                service.label
+            )),
+            None => ok(format!("Port {port} is free.")),
+        };
     }
-    match handshake(([127, 0, 0, 1], port).into()) {
-        Some(found) => note(format!(
-            "Port {port} is in use by FTLL ({found}), which is fine if it's this machine's."
+    let holder = listener_pid(port);
+    let who = match holder {
+        Some(pid) => format!(
+            "pid {pid}{}",
+            process_name(pid)
+                .map(|name| format!(", {name}"))
+                .unwrap_or_default()
+        ),
+        None => "a process this user can't see".into(),
+    };
+    let Some(found) = handshake(([127, 0, 0, 1], port).into(), local_token(data_dir)) else {
+        return fail(format!(
+            "Port {port} is held by something that isn't FTLL ({who}). Free it, or run FTLL with --port."
+        ));
+    };
+    let newer = match found.software.as_deref() {
+        Some(software) if software != format!("ftll {VERSION}") => {
+            format!(" It runs {software}; this is ftll {VERSION}.")
+        }
+        _ => String::new(),
+    };
+    let owner = holder.and_then(|pid| services.iter().find(|service| service.pid == Some(pid)));
+    match (owner, services.first()) {
+        (Some(service), _) => ok(format!(
+            "Port {port} is held by the service {} ({who}): {}.{newer}",
+            service.label, found.what
         )),
-        None => fail(format!(
-            "Port {port} is in use by something that isn't FTLL. Free it, or run FTLL with --port."
+        (None, Some(service)) => fail(format!(
+            "Port {port} is held by FTLL ({who}), not by the service {}, so the service can't take it. \
+             Stop that FTLL and the service will.",
+            service.label
+        )),
+        (None, None) => note(format!(
+            "Port {port} is held by FTLL ({who}, started by the app or a terminal): {}.{newer}",
+            found.what
         )),
     }
 }
 
+/// The process listening on TCP `port` on this machine, from `lsof`.
+fn listener_pid(port: u16) -> Option<u32> {
+    let mut command = Command::new("lsof");
+    command.args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"]);
+    let output = output_within(command, PATIENCE).ok()?;
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .find_map(|line| line.trim().parse().ok())
+}
+
+fn process_name(pid: u32) -> Option<String> {
+    let mut command = Command::new("ps");
+    command.args(["-o", "comm=", "-p", &pid.to_string()]);
+    let output = output_within(command, PATIENCE).ok()?;
+    let name = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (!name.is_empty()).then(|| {
+        Path::new(&name)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or(name)
+    })
+}
+
+/// The local token of the commander whose data is in or beside `data_dir`.
+fn local_token(data_dir: &Path) -> Option<String> {
+    ftll_link::pairing::local_token_near(data_dir)
+        .iter()
+        .find_map(|path| ftll_link::pairing::read_local_token(path).ok().flatten())
+}
+
+/// What answered a handshake.
+struct Answer {
+    /// Such as `ftll 0.0.1 on machine studio`.
+    what: String,
+    /// `ftll 0.0.1`, when it said.
+    software: Option<String>,
+}
+
 /// Links to whatever listens at `addr`; what it is, if it is FTLL.
-fn handshake(addr: SocketAddr) -> Option<String> {
+fn handshake(addr: SocketAddr, token: Option<String>) -> Option<Answer> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -251,6 +358,7 @@ fn handshake(addr: SocketAddr) -> Option<String> {
     runtime.block_on(async {
         let mut config = LinkConfig::new(Role::Client, "ftll doctor");
         config.handshake_timeout = PATIENCE;
+        config.auth = token.map(|token| Credential::Local(token).to_auth());
         let linked = tokio::time::timeout(PATIENCE, async {
             let stream = TcpDialer::new(addr.to_string()).dial().await.ok()?;
             Some(Link::dial(stream, config).await)
@@ -260,18 +368,341 @@ fn handshake(addr: SocketAddr) -> Option<String> {
         match linked {
             Ok((link, _, welcome)) => {
                 link.close("doctor is done");
-                let software = welcome.software.unwrap_or_else(|| "FTLL".into());
                 let machine = welcome.machine.map(|machine| machine.0).unwrap_or(welcome.name);
-                Some(format!("{software} on machine {machine}"))
+                Some(Answer {
+                    what: format!(
+                        "{} on machine {machine}",
+                        welcome.software.as_deref().unwrap_or("FTLL")
+                    ),
+                    software: welcome.software,
+                })
             }
             // An FTLL that speaks another protocol version, or doesn't take apps, refuses.
-            Err(LinkError::Refused(refusal)) => Some(format!("a version that says: {}", refusal.reason)),
-            Err(LinkError::Closed(reason)) if reason.contains("JSON-lines") => {
-                Some("an older FTLL that speaks JSON lines".into())
-            }
+            Err(LinkError::Refused(refusal)) => Some(Answer {
+                what: format!("a version that says: {}", refusal.reason),
+                software: None,
+            }),
+            Err(LinkError::Closed(reason)) if reason.contains("JSON-lines") => Some(Answer {
+                what: "an older FTLL that speaks JSON lines".into(),
+                software: None,
+            }),
             Err(_) => None,
         }
     })
+}
+
+/// The installed services' findings, and those that are running.
+struct Services {
+    findings: Vec<Finding>,
+    running: Vec<service::Status>,
+}
+
+/// The service `label`, or each role's default service.
+fn services(label: Option<&str>) -> Services {
+    let labels: Vec<String> = match label {
+        Some(label) => vec![label.to_owned()],
+        None => service::Role::ALL
+            .iter()
+            .map(|role| role.default_label())
+            .collect(),
+    };
+    let mut services = Services {
+        findings: Vec::new(),
+        running: Vec::new(),
+    };
+    let mut installed = false;
+    for label in labels {
+        let status = match service::status(&label) {
+            Ok(status) => status,
+            Err(error) => {
+                services
+                    .findings
+                    .push(note(format!("Could not check the FTLL service: {error}.")));
+                return services;
+            }
+        };
+        if !status.installed && !status.loaded {
+            continue;
+        }
+        installed = true;
+        services.findings.extend(service_findings(&status));
+        if status.running() {
+            services.running.push(status);
+        }
+    }
+    if !installed {
+        services.findings.push(note(match label {
+            Some(label) => format!("The service {label} is not installed."),
+            None => "No FTLL service is installed. The app starts `ftll up` when it opens; \
+                     `ftll service install` keeps it running from login instead."
+                .into(),
+        }));
+    }
+    services
+}
+
+fn service_findings(status: &service::Status) -> Vec<Finding> {
+    let label = &status.label;
+    let mut findings = Vec::new();
+    if !status.installed {
+        findings.push(fail(format!(
+            "The service {label} is loaded, but {} is gone. `ftll service uninstall --label {label}` unloads it.",
+            status.file.display()
+        )));
+    } else if status.running() {
+        let pid = status.pid.unwrap_or_default();
+        let last = match &status.last_exit {
+            Some(exit) => format!("; it last stopped with {exit}"),
+            None => String::new(),
+        };
+        findings.push(ok(format!("The service {label} is running (pid {pid}{last}).")));
+    } else {
+        findings.push(fail(format!(
+            "The service {label} is installed but not running ({}). `ftll service logs --label {label}` shows why.",
+            service::describe(status)
+        )));
+    }
+    let Some(spec) = &status.spec else {
+        return findings;
+    };
+    match spec.binary() {
+        Some(binary) if !binary.is_file() => findings.push(fail(format!(
+            "The service {label} runs {}, which doesn't exist. Reinstall it with `ftll service install`.",
+            binary.display()
+        ))),
+        Some(binary) => match version_output(binary).ok().as_deref().and_then(parse_version) {
+            Some(version) if version == VERSION => {}
+            Some(version) => findings.push(note(format!(
+                "The service {label} runs ftll {version} from {}; this is ftll {VERSION}.",
+                binary.display()
+            ))),
+            None => findings.push(fail(format!(
+                "The service {label} runs {}, which did not report its version.",
+                binary.display()
+            ))),
+        },
+        None => {}
+    }
+    // A satellite in the service starts `opencode` from the service's PATH, not the shell's.
+    let runs_agents = matches!(spec.argv.get(1).map(String::as_str), Some("up" | "satellite"))
+        && !spec
+            .argv
+            .iter()
+            .any(|arg| arg == "--no-opencode" || arg == "--opencode-bin");
+    if runs_agents
+        && spec
+            .path
+            .as_deref()
+            .and_then(|path| find_on("opencode", std::ffi::OsStr::new(path)))
+            .is_none()
+    {
+        findings.push(fail(format!(
+            "The service {label} runs with a PATH that has no opencode, so it can't start agents. \
+             Reinstall it from a shell where `opencode` works."
+        )));
+    }
+    findings
+}
+
+/// This user's id, from `id -u`.
+fn current_uid() -> Option<u32> {
+    let mut command = Command::new("id");
+    command.arg("-u");
+    let output = output_within(command, PATIENCE).ok()?;
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+}
+
+/// Who can read the data folder, the commander's folder in it, and the local token, which lets
+/// anything that reads it drive this machine's FTLL.
+#[cfg(unix)]
+fn privacy(dir: &Path) -> Vec<Finding> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let uid = current_uid();
+    let mut findings = Vec::new();
+    let commander = dir.join(ftll_link::pairing::COMMANDER_FOLDER);
+    for folder in [dir, commander.as_path()] {
+        let Ok(metadata) = std::fs::metadata(folder) else {
+            continue;
+        };
+        if !metadata.is_dir() {
+            continue;
+        }
+        let mode = metadata.permissions().mode() & 0o777;
+        if uid.is_some_and(|uid| uid != metadata.uid()) {
+            findings.push(fail(format!(
+                "{} belongs to another user (uid {}).",
+                folder.display(),
+                metadata.uid()
+            )));
+        } else if mode & 0o022 != 0 {
+            findings.push(fail(format!(
+                "Other users can write to {} (mode {mode:03o}). Run: chmod go-w {}",
+                folder.display(),
+                folder.display()
+            )));
+        } else if mode & 0o077 != 0 {
+            findings.push(note(format!(
+                "Other users on this machine can read {} (mode {mode:03o}). `chmod 700 {}` keeps threads private.",
+                folder.display(),
+                folder.display()
+            )));
+        }
+    }
+    let token = commander.join(ftll_link::pairing::LOCAL_TOKEN);
+    let metadata = match std::fs::symlink_metadata(&token) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            findings.push(ok(format!(
+                "There is no local token at {} yet; `ftll up` makes one only you can read.",
+                token.display()
+            )));
+            return findings;
+        }
+        Err(error) => {
+            findings.push(fail(format!(
+                "Could not read the local token {}: {error}.",
+                token.display()
+            )));
+            return findings;
+        }
+    };
+    let mode = metadata.permissions().mode() & 0o777;
+    findings.push(if !metadata.is_file() {
+        fail(format!("The local token {} is not a plain file.", token.display()))
+    } else if uid.is_some_and(|uid| uid != metadata.uid()) {
+        fail(format!(
+            "The local token {} belongs to another user (uid {}).",
+            token.display(),
+            metadata.uid()
+        ))
+    } else if mode & 0o077 != 0 {
+        fail(format!(
+            "Other users can read the local token {} (mode {mode:03o}), and with it drive FTLL. Run: chmod 600 {}",
+            token.display(),
+            token.display()
+        ))
+    } else if !matches!(ftll_link::pairing::read_local_token(&token), Ok(Some(_))) {
+        note(format!(
+            "The local token {} is damaged; FTLL makes a new one when it next starts.",
+            token.display()
+        ))
+    } else {
+        ok(format!(
+            "The local token {} is readable only by you (mode {mode:03o}).",
+            token.display()
+        ))
+    });
+    findings
+}
+
+#[cfg(not(unix))]
+fn privacy(_: &Path) -> Vec<Finding> {
+    Vec::new()
+}
+
+/// `FTLL.app`s to check: `--app`, the one this `ftll` is inside, and the usual places.
+fn bundles(app: Option<&Path>) -> Vec<Finding> {
+    if !cfg!(target_os = "macos") {
+        return match app {
+            Some(_) => vec![fail("FTLL.app is a macOS bundle; this isn't macOS.".into())],
+            None => Vec::new(),
+        };
+    }
+    let mut findings = Vec::new();
+    let mut candidates = Vec::new();
+    if let Some(app) = app {
+        if app.is_dir() {
+            candidates.push(app.to_owned());
+        } else {
+            findings.push(fail(format!("There is no app bundle at {}.", app.display())));
+        }
+    }
+    let enclosing = std::env::current_exe().ok().and_then(|exe| {
+        exe.ancestors()
+            .find(|dir| dir.extension().is_some_and(|extension| extension == "app"))
+            .map(Path::to_owned)
+    });
+    let home = std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications/FTLL.app"));
+    let usual = [Some(PathBuf::from("/Applications/FTLL.app")), home];
+    candidates.extend(
+        enclosing
+            .into_iter()
+            .chain(usual.into_iter().flatten())
+            .filter(|app| app.is_dir()),
+    );
+    let mut seen = Vec::new();
+    for app in candidates {
+        let real = app.canonicalize().unwrap_or_else(|_| app.clone());
+        if seen.contains(&real) {
+            continue;
+        }
+        seen.push(real);
+        findings.push(bundle(&app));
+    }
+    if seen.is_empty() && app.is_none() {
+        findings.push(note(
+            "No FTLL.app in /Applications or ~/Applications (scripts/bundle-macos.sh builds one).".into(),
+        ));
+    }
+    findings
+}
+
+/// One key of a property list, read with `plutil`.
+fn plist_value(plist: &Path, key: &str) -> Option<String> {
+    let mut command = Command::new("plutil");
+    command.args(["-extract", key, "raw", "-o", "-"]).arg(plist);
+    let output = output_within(command, PATIENCE).ok()?;
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (output.status.success() && !value.is_empty()).then_some(value)
+}
+
+/// An `FTLL.app`: its two binaries are there, its signature holds, and the `ftll` it embeds is
+/// the version its Info.plist says, so the app starts the FTLL it was built with.
+fn bundle(app: &Path) -> Finding {
+    let shown = app.display();
+    let macos = app.join("Contents/MacOS");
+    for binary in ["ftll-desktop", "ftll"] {
+        if !macos.join(binary).is_file() {
+            return fail(format!("{shown} has no Contents/MacOS/{binary}."));
+        }
+    }
+    let mut verify = Command::new("codesign");
+    verify.args(["--verify", "--strict"]).arg(app);
+    match output_within(verify, PATIENCE) {
+        Ok(output) if output.status.success() => {}
+        Ok(output) => {
+            return fail(format!(
+                "{shown}'s signature doesn't hold, so macOS may refuse to open it: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        Err(error) => return note(format!("Could not check {shown}'s signature: {error}.")),
+    }
+    let version = plist_value(&app.join("Contents/Info.plist"), "CFBundleShortVersionString");
+    let embedded = version_output(&macos.join("ftll"))
+        .ok()
+        .as_deref()
+        .and_then(parse_version)
+        .map(str::to_owned);
+    versions(&shown.to_string(), version, embedded)
+}
+
+/// Whether a bundle's Info.plist version, its embedded `ftll`'s and this one's agree.
+fn versions(shown: &str, version: Option<String>, embedded: Option<String>) -> Finding {
+    match (version, embedded) {
+        (_, None) => fail(format!("The ftll in {shown} did not report its version.")),
+        (None, Some(_)) => fail(format!("{shown}'s Info.plist has no CFBundleShortVersionString.")),
+        (Some(version), Some(embedded)) if version != embedded => fail(format!(
+            "{shown} says it is version {version}, but its embedded ftll is {embedded}. \
+             Rebuild it with scripts/bundle-macos.sh."
+        )),
+        (Some(version), Some(_)) if version != VERSION => note(format!(
+            "{shown} is version {version} and its embedded ftll matches; this ftll is {VERSION}."
+        )),
+        (Some(version), Some(_)) => ok(format!(
+            "{shown} is version {version}, and its embedded ftll matches."
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -313,5 +744,68 @@ mod tests {
         });
         let finding = super::port(port);
         assert_eq!(finding.verdict, Verdict::Fail, "{}", finding.sentence);
+    }
+
+    #[test]
+    fn a_bundle_whose_ftll_drifted_fails() {
+        let v = |text: &str| Some(text.to_owned());
+        assert_eq!(versions("FTLL.app", v(VERSION), v(VERSION)).verdict, Verdict::Ok);
+        let drifted = versions("FTLL.app", v(VERSION), v("9.9.9"));
+        assert_eq!(drifted.verdict, Verdict::Fail);
+        assert!(
+            drifted.sentence.contains("its embedded ftll is 9.9.9"),
+            "{}",
+            drifted.sentence
+        );
+        assert_eq!(
+            versions("FTLL.app", v("9.9.9"), v("9.9.9")).verdict,
+            Verdict::Note
+        );
+        assert_eq!(versions("FTLL.app", None, v(VERSION)).verdict, Verdict::Fail);
+        assert_eq!(versions("FTLL.app", v(VERSION), None).verdict, Verdict::Fail);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_token_others_can_read_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("ftll");
+        let commander = dir.join(ftll_link::pairing::COMMANDER_FOLDER);
+        std::fs::create_dir_all(&commander).unwrap();
+        let mode = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        mode(&dir, 0o700);
+        mode(&commander, 0o700);
+        let verdicts = |dir: &Path| {
+            privacy(dir)
+                .iter()
+                .map(|finding| finding.verdict)
+                .collect::<Vec<_>>()
+        };
+        // No token yet: fine.
+        assert_eq!(verdicts(&dir), [Verdict::Ok]);
+        let token = commander.join(ftll_link::pairing::LOCAL_TOKEN);
+        std::fs::write(&token, ftll_link::pairing::new_token()).unwrap();
+        mode(&token, 0o600);
+        assert_eq!(verdicts(&dir), [Verdict::Ok]);
+        mode(&token, 0o644);
+        let findings = privacy(&dir);
+        assert_eq!(findings[0].verdict, Verdict::Fail);
+        assert!(
+            findings[0].sentence.contains("chmod 600"),
+            "{}",
+            findings[0].sentence
+        );
+        mode(&token, 0o600);
+        // A folder others can read is worth knowing; one they can write to is a failure.
+        mode(&dir, 0o755);
+        assert_eq!(verdicts(&dir), [Verdict::Note, Verdict::Ok]);
+        mode(&commander, 0o777);
+        assert_eq!(verdicts(&dir), [Verdict::Note, Verdict::Fail, Verdict::Ok]);
+        std::fs::write(&token, "not a token").unwrap();
+        mode(&commander, 0o700);
+        assert_eq!(verdicts(&dir), [Verdict::Note, Verdict::Note]);
     }
 }
