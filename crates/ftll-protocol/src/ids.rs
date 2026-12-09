@@ -33,6 +33,7 @@ macro_rules! id {
         }
     };
 }
+pub(crate) use id;
 
 id!(
     /// One machine running `ftlld`.

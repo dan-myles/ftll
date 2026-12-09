@@ -174,9 +174,13 @@ impl MachineCommand {
             C::ThreadSearch { .. } => Target::Fleet,
             // Commander
             C::ProjectAttach { project, .. } => Target::Project(project),
-            C::Machine(_) | C::Placement(_) | C::Config(_) | C::Hub(_) | C::Automation(_) | C::Captain(_) => {
-                Target::Commander
-            }
+            C::Machine(_)
+            | C::Placement(_)
+            | C::Config(_)
+            | C::Hub(_)
+            | C::Automation(_)
+            | C::Captain(_)
+            | C::Tool(_) => Target::Commander,
         }
     }
 }

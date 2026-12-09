@@ -75,6 +75,8 @@ pub struct Commander {
     name: String,
     // Trust
     trust: Arc<Trust>,
+    // Agent tools
+    tools: crate::tools::Tools,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -115,6 +117,7 @@ impl Commander {
             home,
             home_seen: AtomicBool::new(false),
             name: name.into(),
+            tools: crate::tools::Tools::default(),
         });
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
         Ok(commander)
@@ -135,6 +138,11 @@ impl Commander {
 
     pub fn home(&self) -> Option<&MachineId> {
         self.home.as_ref()
+    }
+
+    /// The agent tools this commander runs.
+    pub fn tools(&self) -> &crate::tools::Tools {
+        &self.tools
     }
 
     /// Runs `f` on the state, under the lock, on the blocking pool.

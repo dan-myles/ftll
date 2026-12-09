@@ -219,9 +219,9 @@ the links above.
 | Commander | Direct app-to-satellite lanes | NICE | todo | protocol leaves `route` for it | FTLL §1.5 |
 | Commander | Hosted commander (accounts, tenancy) | — | out | out: self-hosted first; §4.3 keeps it possible | FTLL §4.3 |
 | Commander | Several commanders federated | — | out | out: one commander per fleet | `HU/project-hub-federation.md` |
-| MCP tools | `ftll` MCP server on every session, caller identity from the link | CORE | todo |  | FTLL §3.7; `HM/handlers.ts` (`resolveCallerProject`) |
-| MCP tools | `ftll_thread`: launch, list, read, send, steer, interrupt, wait across machines | CORE | todo |  | T3 `S/mcp/OrchestratorMcpService.ts`; FTLL §3.7 |
-| MCP tools | `ask_user` | CORE | todo |  | T3 `user_input_request` |
+| MCP tools | `ftll` MCP server on every session, caller identity from the link | CORE | done | `crates/ftll-mcp`, `ftll-satellite/src/mcp.rs`: OpenCode's `_meta["ai.opencode/sessionID"]` resolved to the thread, checked against the link's machine (COMMANDER §3.7 "As built"); tests `crates/ftll-commander/tests/tools.rs`, `crates/ftll-satellite/tests/mcp.rs`; real OpenCode 2.4.6 in `scripts/e2e/delegate.sh --stand-in` | FTLL §3.7; `HM/handlers.ts` (`resolveCallerProject`) |
+| MCP tools | `ftll_thread`: launch, list, read, send, steer, interrupt, wait across machines | CORE | todo | launch, list, read, wait and send exist across machines (`ftll-commander/src/tools/thread.rs`; a thread on satellite 1 launches, waits for and reads a child on satellite 2 in `tests/tools.rs`; `scripts/e2e/delegate.sh`); steer and interrupt don't yet | T3 `S/mcp/OrchestratorMcpService.ts`; FTLL §3.7 |
+| MCP tools | `ask_user` | CORE | todo | the tool, its question in the commander's log, `tool.questions` and `tool.answer` exist (`ftll-commander/src/tools/ask.rs`, `tests/tools.rs`); no UI to answer it yet (approvals #3, H4) | T3 `user_input_request` |
 | MCP tools | Outside agents: the commander's `/mcp` for the user's other agents, tailnet only | NICE | todo |  | T3 `S/mcp/McpHttpServer.ts`; B3 changelog `.14` "Cloud MCP Hub setup" |
 | Project hub | Enable, open and cleanly turn off a hub per project; entry points in sidebar, palette, settings | CORE | todo |  | `H/ProjectHubService.ts`, `HW/ProjectHubPage.tsx`; changelog `.21`, `.14` |
 | Project hub | Project manager thread with model picker | CORE | todo |  | `H/ProjectHubRuntime.ts`; changelog `.14` |

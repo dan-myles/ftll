@@ -13,6 +13,7 @@
 //!   task each event goes to.
 //! - [`sse`], [`mapper`], [`coalesce`]: decoding and mapping events into [`BackendEvent`]s.
 //! - `shell_output`: running shell calls' output, read while they run.
+//! - [`mcp`]: naming an MCP server of FTLL's in `opencode serve`'s start-up config.
 //!
 //! [`BackendEvent`]: ftll_backend::BackendEvent
 
@@ -22,6 +23,7 @@ pub mod held;
 pub mod http;
 pub mod ids;
 pub mod mapper;
+pub mod mcp;
 mod pump;
 pub mod routes;
 pub mod server;

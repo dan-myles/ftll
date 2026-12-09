@@ -54,6 +54,11 @@ pub async fn serve(
     };
     let registration = match request.decode::<Uplink>() {
         Ok(Uplink::Register(registration)) => registration,
+        Ok(Uplink::ToolCall(_)) => {
+            let _ = request.fail(RpcError::new(ErrorCode::BadRequest, "register first"));
+            link.close("register first");
+            return Err(LinkError::closed("the satellite did not register"));
+        }
         Err(error) => {
             let _ = request.fail(RpcError::new(ErrorCode::BadRequest, error.to_string()));
             link.close("register first");
@@ -142,7 +147,7 @@ async fn register(
 /// Subscribes to the satellite's log and mirrors it until the link ends, a newer link of the
 /// machine takes over, or the mirror fails.
 async fn feed(
-    commander: &Commander,
+    commander: &Arc<Commander>,
     link: &Link,
     incoming: &mut Incoming,
     machine: &MachineId,
@@ -174,10 +179,18 @@ async fn feed(
         };
         let mut batch = Vec::new();
         let mut load = None;
-        take(first, &subscription, relays, &mut batch, &mut load);
-        while batch.len() < BATCH {
+        let mut feeding = Feeding {
+            commander,
+            machine,
+            subscription: &subscription,
+            relays,
+            batch: &mut batch,
+            load: &mut load,
+        };
+        feeding.take(first);
+        while feeding.batch.len() < BATCH {
             match incoming.next().now_or_never() {
-                Some(Some(next)) => take(next, &subscription, relays, &mut batch, &mut load),
+                Some(Some(next)) => feeding.take(next),
                 _ => break,
             }
         }
@@ -212,22 +225,47 @@ async fn feed(
     }
 }
 
-/// Sorts one message from the satellite into the batch or the load, and answers any request.
-fn take(
-    inbound: Inbound,
-    subscription: &RequestId,
-    relays: &Relays,
-    batch: &mut Vec<EventRecord>,
-    load: &mut Option<ftll_protocol::machine::Load>,
-) {
-    match inbound {
-        Inbound::Notify(payload) => notice(payload, subscription, relays, batch, load),
-        Inbound::Request(request) => {
-            // Uplink requests (an agent's hub tool call, a config fetch) arrive with their units.
+/// What one turn of the feed collects.
+struct Feeding<'a> {
+    commander: &'a Arc<Commander>,
+    machine: &'a MachineId,
+    subscription: &'a RequestId,
+    relays: &'a Relays,
+    batch: &'a mut Vec<EventRecord>,
+    load: &'a mut Option<ftll_protocol::machine::Load>,
+}
+
+impl Feeding<'_> {
+    /// Sorts one message from the satellite into the batch or the load, and answers any request.
+    fn take(&mut self, inbound: Inbound) {
+        match inbound {
+            Inbound::Notify(payload) => {
+                notice(payload, self.subscription, self.relays, self.batch, self.load)
+            }
+            Inbound::Request(request) => uplink(self.commander, self.machine, request),
+        }
+    }
+}
+
+/// A request the satellite sent up its link: an agent's tool call, run on a task of its own so the
+/// feed never waits on it. The machine is the link's, never the request's.
+fn uplink(commander: &Arc<Commander>, machine: &MachineId, request: ftll_link::IncomingRequest) {
+    match request.decode::<Uplink>() {
+        Ok(Uplink::ToolCall(call)) => {
+            let (commander, machine) = (commander.clone(), machine.clone());
+            tokio::spawn(async move {
+                let result = crate::tools::Tools::call(&commander, &machine, call).await;
+                let _ = request.reply(&Reply::ToolResult { result });
+            });
+        }
+        Ok(Uplink::Register(_)) => {
             let _ = request.fail(RpcError::new(
-                ErrorCode::Unsupported,
-                "this commander takes no requests from satellites yet",
+                ErrorCode::Conflict,
+                "this link is already registered",
             ));
+        }
+        Err(error) => {
+            let _ = request.fail(RpcError::new(ErrorCode::BadRequest, error.to_string()));
         }
     }
 }

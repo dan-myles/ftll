@@ -166,6 +166,9 @@ pub enum Command {
     Automation(crate::automation::Command),
     #[serde(untagged)]
     Captain(crate::captain::Command),
+    // Agent tools
+    #[serde(untagged)]
+    Tool(crate::tool::Command),
 }
 
 impl Command {
@@ -180,6 +183,7 @@ impl Command {
                 | Command::Hub(_)
                 | Command::Automation(_)
                 | Command::Captain(_)
+                | Command::Tool(_)
         )
     }
 }
@@ -266,5 +270,14 @@ pub enum Reply {
     Queued {
         machine: crate::MachineId,
         expires_at: crate::Millis,
+    },
+    // Agent tools
+    /// The answer to an agent's tool call ([`crate::machine::Uplink::ToolCall`]).
+    ToolResult {
+        result: crate::tool::ToolResult,
+    },
+    /// The answer to `tool.questions`.
+    Questions {
+        questions: Vec<crate::tool::Question>,
     },
 }

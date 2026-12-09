@@ -44,6 +44,9 @@ pub struct Server<B> {
     pub orchestrator: Arc<Orchestrator<B>>,
     /// Where blobs are kept; `None` refuses blob requests.
     pub blobs: Option<Blobs>,
+    // Agent tools
+    /// Where the uplink puts its link for agents' tool calls ([`crate::mcp`]).
+    pub uplink: crate::mcp::UplinkSlot,
 }
 
 impl<B: Backend> Server<B> {
@@ -52,7 +55,14 @@ impl<B: Backend> Server<B> {
             machine,
             orchestrator,
             blobs: None,
+            uplink: crate::mcp::UplinkSlot::default(),
         }
+    }
+
+    /// Puts this server's uplink in `slot`, which an MCP host already reads.
+    pub fn with_uplink(mut self, slot: crate::mcp::UplinkSlot) -> Self {
+        self.uplink = slot;
+        self
     }
 
     /// Keeps blobs in `dir`.

@@ -1,0 +1,224 @@
+//! `ask_user`: an agent's question for the user, answered from any client.
+//!
+//! The question goes in the commander's log (`tool.asked`) with its thread, machine and project,
+//! and is kept in the `questions` table, its projection. A client lists the waiting ones with
+//! `tool.questions` and answers with `tool.answer` (`tool.answered`), which wakes the call waiting
+//! for it. A question's id comes from the call's request id, so a resent call asks once.
+//!
+//! TODO(approvals #3): show the question as the thread's question card and set the thread's status
+//! to `needs_input` while it waits, once `UserInputRequest` items and `question.respond` are on
+//! main. TODO(H4): fold waiting questions into the decision queue ("Needs you").
+
+use std::time::{Duration, Instant};
+
+use ftll_mcp::tools::ask::{Args, Ask, NAME, USAGE, WAIT_SECS};
+use ftll_mcp::tools::parse;
+use ftll_protocol::tool::{self, MAX_QUESTION, Question, QuestionId, ToolResult};
+use ftll_protocol::{ErrorCode, Event, Reply, RpcError};
+use rusqlite::{OptionalExtension, params};
+
+use super::{BoxFuture, Ctx, Done, Handler};
+use crate::Commander;
+use crate::core::Core;
+
+pub struct AskTool;
+
+impl Handler for AskTool {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn run<'a>(&'a self, ctx: &'a Ctx, arguments: serde_json::Value) -> BoxFuture<'a, Done> {
+        Box::pin(async move {
+            let ask = match parse::<Args>(&arguments, USAGE).and_then(Args::ask) {
+                Ok(ask) => ask,
+                Err(result) => return result.into(),
+            };
+            let (id, asked_now) = match ask {
+                Ask::New { question, options } => {
+                    let question = Question {
+                        id: QuestionId(format!("q:{}", ctx.request)),
+                        thread: ctx.caller.id().clone(),
+                        machine: ctx.caller.machine.clone(),
+                        project: ctx.caller.project().clone(),
+                        text: question,
+                        options,
+                        asked_at: ftll_store::now(),
+                        answer: None,
+                        answered_at: None,
+                    };
+                    let id = question.id.clone();
+                    match ctx
+                        .commander
+                        .with(move |inner| asked(&mut inner.core, question))
+                        .await
+                    {
+                        Ok(()) => (id, true),
+                        Err(error) => return internal(error),
+                    }
+                }
+                Ask::Wait(id) => (id, false),
+            };
+            wait(ctx, id, asked_now, Duration::from_secs(WAIT_SECS)).await
+        })
+    }
+}
+
+fn internal(error: impl std::fmt::Display) -> Done {
+    Done::fresh(ToolResult::error(format!("FTLL's commander failed: {error}")))
+}
+
+/// Waits up to `limit` for question `id`'s answer. The answer is kept for the call that asked,
+/// so a resend gets it; a call that only waits keeps nothing.
+async fn wait(ctx: &Ctx, id: QuestionId, asked_now: bool, limit: Duration) -> Done {
+    let deadline = Instant::now() + limit;
+    let mut answers = ctx.commander.tools().answers.subscribe();
+    loop {
+        let (read, caller) = (id.clone(), ctx.caller.id().clone());
+        let found = ctx.commander.read(move |core| question(core, &read)).await;
+        let question = match found {
+            Ok(Some(question)) if question.thread == caller => question,
+            Ok(_) => {
+                return ToolResult::error(format!("There is no question {id} from this thread. {USAGE}"))
+                    .into();
+            }
+            Err(error) => return internal(error),
+        };
+        if let Some(answer) = question.answer {
+            let result = ToolResult::ok(format!("The user answered: {answer}"));
+            return if asked_now {
+                Done::kept(result)
+            } else {
+                Done::fresh(result)
+            };
+        }
+        let changed = tokio::time::timeout_at(deadline.into(), answers.changed()).await;
+        if !matches!(changed, Ok(Ok(()))) {
+            return ToolResult::ok(format!(
+                "The user hasn't answered yet; the question waits for them in FTLL. To keep waiting, call \
+                 this tool with `wait_for` set to \"{id}\"."
+            ))
+            .into();
+        }
+    }
+}
+
+/// Records `question` unless it is already recorded.
+fn asked(core: &mut Core, question: Question) -> crate::Result<()> {
+    let known: bool = core
+        .conn()
+        .query_row(
+            "SELECT 1 FROM questions WHERE id = ?1",
+            [question.id.as_str()],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if known {
+        return Ok(());
+    }
+    let json = serde_json::to_string(&question)?;
+    let (id, thread) = (question.id.clone(), question.thread.clone());
+    core.write(vec![Event::Tool(tool::Event::Asked { question })], |tx| {
+        tx.execute(
+            "INSERT INTO questions (id, thread, answered, json) VALUES (?1, ?2, 0, ?3)",
+            params![id.as_str(), thread.as_str(), json],
+        )?;
+        Ok(())
+    })?;
+    tracing::info!(question = %id, %thread, "an agent asked the user a question");
+    Ok(())
+}
+
+fn question(core: &Core, id: &QuestionId) -> crate::Result<Option<Question>> {
+    let json: Option<String> = core
+        .conn()
+        .query_row("SELECT json FROM questions WHERE id = ?1", [id.as_str()], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    Ok(json.map(|json| serde_json::from_str(&json)).transpose()?)
+}
+
+/// The questions waiting for an answer, oldest first.
+pub fn waiting(core: &Core) -> crate::Result<Vec<Question>> {
+    let mut statement = core
+        .conn()
+        .prepare("SELECT json FROM questions WHERE answered = 0 ORDER BY rowid")?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    let mut questions = Vec::new();
+    for json in rows {
+        questions.push(serde_json::from_str(&json?)?);
+    }
+    Ok(questions)
+}
+
+/// Answers question `id` with `answer`. The same answer again is accepted; another is refused.
+fn answer(core: &mut Core, id: &QuestionId, answer: String) -> Result<bool, RpcError> {
+    let internal = |e: crate::Error| RpcError::new(ErrorCode::Internal, e.to_string());
+    let Some(mut question) = question(core, id).map_err(internal)? else {
+        return Err(RpcError::new(ErrorCode::NotFound, format!("no question {id}")));
+    };
+    match &question.answer {
+        Some(given) if *given == answer => return Ok(false),
+        Some(_) => {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                format!("question {id} was already answered"),
+            ));
+        }
+        None => {}
+    }
+    let now = ftll_store::now();
+    question.answer = Some(answer.clone());
+    question.answered_at = Some(now);
+    let json = serde_json::to_string(&question).map_err(|e| internal(e.into()))?;
+    let event = Event::Tool(tool::Event::Answered {
+        question: id.clone(),
+        answer,
+    });
+    core.write(vec![event], |tx| {
+        tx.execute(
+            "UPDATE questions SET answered = 1, json = ?2 WHERE id = ?1",
+            params![id.as_str(), json],
+        )?;
+        Ok(())
+    })
+    .map_err(internal)?;
+    Ok(true)
+}
+
+/// A client's `tool.*` command.
+pub async fn command(
+    commander: &std::sync::Arc<Commander>,
+    command: tool::Command,
+) -> Result<Reply, RpcError> {
+    match command {
+        tool::Command::Questions => commander
+            .read(waiting)
+            .await
+            .map(|questions| Reply::Questions { questions })
+            .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string())),
+        tool::Command::Answer {
+            question,
+            answer: text,
+        } => {
+            let text = text.trim().to_owned();
+            if text.is_empty() || text.len() > MAX_QUESTION {
+                return Err(RpcError::new(
+                    ErrorCode::BadRequest,
+                    format!("an answer is 1 to {MAX_QUESTION} bytes"),
+                ));
+            }
+            let id = question.clone();
+            let answered = commander
+                .with(move |inner| answer(&mut inner.core, &id, text))
+                .await?;
+            if answered {
+                tracing::info!(%question, "the user answered an agent's question");
+                commander.tools().answers.send_modify(|n| *n = n.wrapping_add(1));
+            }
+            Ok(Reply::Accepted)
+        }
+    }
+}

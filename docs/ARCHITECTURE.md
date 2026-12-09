@@ -28,6 +28,7 @@ crates/ftll-commander                    The commander role, a library: the mach
 crates/ftll-satellite                    The satellite role, a library: owns everything on its machine.
         │                    \           Serves apps over ftll-link and dials its commander.
 crates/ftll-store                 crates/ftll-backend      The event log and projections; the Backend trait.
+crates/ftll-mcp                          │               The agents' MCP server; both roles use it.
                                          │
                                   crates/ftll-opencode, (later) others   Each drives one agent harness.
 
@@ -40,7 +41,7 @@ Dependencies point down only. Hosts depend on `ftll-ui` and pick a connection fr
 `ftll-ui` never depends on a role or a backend; backends never depend on each other. `apps/cli`
 depends on the roles; `ftll-satellite` depends on `ftll-store`, `ftll-link` and the backends;
 `ftll-client` and the roles share `ftll-link`, which depends only on `ftll-protocol`. The commander
-(`ftll-commander`, later) depends on `ftll-store` and `ftll-link` and never on a backend crate,
+(`ftll-commander`, later) depends on `ftll-store`, `ftll-link` and `ftll-mcp` and never on a backend crate,
 which is how "the commander never runs a model" is enforced by the build.
 
 ## Rules that keep multi-machine cheap

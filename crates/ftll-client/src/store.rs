@@ -155,7 +155,8 @@ impl Shell {
             | Event::Config(_)
             | Event::Hub(_)
             | Event::Automation(_)
-            | Event::Captain(_) => {}
+            | Event::Captain(_)
+            | Event::Tool(_) => {}
         }
     }
 }
@@ -264,7 +265,8 @@ impl ThreadView {
             | Event::Config(_)
             | Event::Hub(_)
             | Event::Automation(_)
-            | Event::Captain(_) => {}
+            | Event::Captain(_)
+            | Event::Tool(_) => {}
         }
     }
 }

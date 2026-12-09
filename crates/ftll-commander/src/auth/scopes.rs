@@ -5,6 +5,7 @@
 //! what it needs.
 
 use ftll_protocol::machine::{self, Scope};
+use ftll_protocol::tool;
 use ftll_protocol::{Command, Request};
 
 /// What a client gets when its pairing names no scopes.
@@ -79,6 +80,11 @@ fn command_scope(command: &Command) -> Scope {
         Command::Placement(_) | Command::Hub(_) | Command::Automation(_) | Command::Captain(_) => {
             Scope::Operate
         }
+        // Agent tools: reading the questions agents asked, and answering them.
+        Command::Tool(command) => match command {
+            tool::Command::Questions => Scope::Read,
+            tool::Command::Answer { .. } => Scope::Operate,
+        },
     }
 }
 

@@ -36,6 +36,8 @@ use tokio::task::JoinHandle;
 /// reply and waits for an interrupt) or "fail" (the send fails). Sessions for folders named
 /// `slow*` take 300 ms to start. "say WORDS" answers with WORDS. "drip N" answers with N deltas
 /// `0 1 2 …`, one every [`DRIP`], and then finishes, so a run can be caught mid-stream.
+/// "tool NAME {json}" calls FTLL's tool NAME over MCP, as OpenCode does ([`Scripted::tools`]), and
+/// answers with its result.
 pub struct Scripted {
     sink: EventSink,
     pub sent: Mutex<Vec<String>>,
@@ -58,6 +60,9 @@ pub struct Scripted {
     /// Title writes that fail (after being recorded), and how long each write takes, in ms.
     pub title_failures: AtomicUsize,
     pub title_delay: std::sync::atomic::AtomicU64,
+    // Agent tools
+    /// The `ftll` MCP server "tool" messages call, as OpenCode would.
+    pub tools: Mutex<Option<ftll_mcp::Endpoint>>,
 }
 
 /// How far apart a "drip" reply's deltas come.
@@ -81,7 +86,65 @@ impl Scripted {
             abilities: std::sync::atomic::AtomicBool::new(true),
             title_failures: AtomicUsize::new(0),
             title_delay: std::sync::atomic::AtomicU64::new(0),
+            tools: Mutex::default(),
         })
+    }
+
+    // Agent tools
+    /// Calls FTLL's tool `name` with `arguments` over MCP as `session`, the way OpenCode does, and
+    /// shows the call and its result as the run's items.
+    fn tool_call(&self, session: &SessionId, run: &RunId, name: String, arguments: serde_json::Value) {
+        let endpoint = self.tools.lock().unwrap().clone();
+        let (sink, session, run) = (self.sink.clone(), session.clone(), run.clone());
+        tokio::spawn(async move {
+            let emit = |kind| {
+                let _ = sink.send(BackendEvent {
+                    session: session.clone(),
+                    run: Some(run.clone()),
+                    kind,
+                });
+            };
+            let tool = |output: Option<String>| TurnItemBody::Tool {
+                name: format!("ftll_{name}"),
+                input: arguments.clone(),
+                output,
+                images: Vec::new(),
+                metadata: serde_json::Value::Null,
+            };
+            let key = format!("tool:{run}");
+            emit(BackendEventKind::Item {
+                key: key.clone(),
+                status: ItemStatus::Running,
+                body: tool(None),
+                parent: None,
+            });
+            let (text, failed) = match endpoint {
+                Some(endpoint) => mcp_call(&endpoint, &session, &name, &arguments).await,
+                None => ("no ftll MCP server is configured".to_owned(), true),
+            };
+            emit(BackendEventKind::Item {
+                key,
+                status: if failed {
+                    ItemStatus::Failed
+                } else {
+                    ItemStatus::Completed
+                },
+                body: tool(Some(text.clone())),
+                parent: None,
+            });
+            emit(BackendEventKind::Item {
+                key: format!("text:{run}"),
+                status: ItemStatus::Completed,
+                body: TurnItemBody::AssistantMessage {
+                    text,
+                    streaming: false,
+                },
+                parent: None,
+            });
+            emit(BackendEventKind::RunFinished {
+                outcome: RunOutcome::Completed,
+            });
+        });
     }
 
     // Commander
@@ -277,6 +340,15 @@ impl Backend for Scripted {
             .lock()
             .unwrap()
             .insert(run.clone(), message.0.clone());
+        // Agent tools
+        if let Some((name, arguments)) = text
+            .strip_prefix("tool ")
+            .and_then(|rest| rest.split_once(' '))
+            .and_then(|(name, json)| Some((name.to_owned(), serde_json::from_str(json).ok()?)))
+        {
+            self.tool_call(session, run, name, arguments);
+            return Ok(());
+        }
         // One key per reply, as a real backend's message ids are, so a thread's second reply
         // isn't taken for its first.
         let key = format!("text:{run}");
@@ -428,10 +500,55 @@ impl Backend for Scripted {
     }
 }
 
+/// One `tools/call` as OpenCode 2.4.6 makes it: the calling session in `_meta`. Returns the
+/// result's text and whether it is an error.
+pub async fn mcp_call(
+    endpoint: &ftll_mcp::Endpoint,
+    session: &SessionId,
+    name: &str,
+    arguments: &serde_json::Value,
+) -> (String, bool) {
+    let call = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {
+            "name": name, "arguments": arguments,
+            "_meta": { (ftll_mcp::SESSION_META): session.0, "progressToken": 1 }
+        }
+    });
+    let sent = reqwest::Client::new()
+        .post(&endpoint.url)
+        .header("authorization", endpoint.authorization())
+        .json(&call)
+        .send()
+        .await;
+    let reply: serde_json::Value = match sent {
+        Ok(response) => match response.json().await {
+            Ok(reply) => reply,
+            Err(error) => return (format!("the MCP reply was not JSON: {error}"), true),
+        },
+        Err(error) => return (format!("the MCP call failed: {error}"), true),
+    };
+    match reply.get("result") {
+        Some(result) => (
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            result["isError"].as_bool().unwrap_or(false),
+        ),
+        None => (format!("MCP error: {}", reply["error"]), true),
+    }
+}
+
 pub struct Daemon {
     pub addr: std::net::SocketAddr,
     pub backend: Arc<Scripted>,
     pub orchestrator: Arc<Orchestrator<Scripted>>,
+    // Agent tools
+    /// The `ftll` MCP server this satellite serves its agents, which the backend calls.
+    pub tools: ftll_mcp::Endpoint,
+    /// Where its uplink, once dialed, puts its link for tool calls.
+    pub uplink: ftll_satellite::mcp::UplinkSlot,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -454,11 +571,26 @@ impl Daemon {
         let serve = tokio::spawn(async move {
             let _ = Arc::new(server).serve(listener).await;
         });
+        // Agent tools
+        let uplink = ftll_satellite::mcp::UplinkSlot::default();
+        let (bound, tools) = ftll_mcp::http::bind().await.unwrap();
+        let host = Arc::new(ftll_satellite::mcp::Host::new(
+            orchestrator.clone(),
+            "test".into(),
+            uplink.clone(),
+        ));
+        let token = tools.token.clone();
+        let serve_tools = tokio::spawn(async move {
+            let _ = ftll_satellite::mcp::serve(bound, token, host).await;
+        });
+        *backend.tools.lock().unwrap() = Some(tools.clone());
         Self {
             addr,
             backend,
             orchestrator,
-            tasks: vec![follow, serve, titles],
+            tools,
+            uplink,
+            tasks: vec![follow, serve, titles, serve_tools],
         }
     }
 
@@ -478,10 +610,10 @@ impl Daemon {
         heartbeat: Duration,
     ) -> tokio::task::AbortHandle {
         let target = target.into();
-        let server = Arc::new(ftll_satellite::Server::new(
-            name.into(),
-            self.orchestrator.clone(),
-        ));
+        let server = Arc::new(
+            ftll_satellite::Server::new(name.into(), self.orchestrator.clone())
+                .with_uplink(self.uplink.clone()),
+        );
         let uplink = tokio::spawn(async move {
             ftll_satellite::uplink::run_with(server, target, heartbeat, std::future::pending()).await;
         });

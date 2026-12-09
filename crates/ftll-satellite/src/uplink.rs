@@ -75,6 +75,10 @@ impl<B: Backend> Session for Commander<B> {
     }
 
     async fn serve(&mut self, link: Link, incoming: Incoming) {
+        // Agent tools: calls go up this link while it lasts, and only while this session does: a
+        // session that is cancelled (shutdown, an aborted task) takes it out of the slot and
+        // closes it, so no call keeps a link alive that nothing reads.
+        let _uplinked = self.server.uplink.hold(link.clone());
         let heartbeat = async {
             let mut tick = tokio::time::interval(self.heartbeat);
             tick.tick().await;

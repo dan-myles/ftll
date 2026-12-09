@@ -40,7 +40,9 @@ impl FakeCommander {
         else {
             panic!("the satellite sends a request first");
         };
-        let Uplink::Register(registration) = request.decode().unwrap();
+        let Ok(Uplink::Register(registration)) = request.decode() else {
+            panic!("the satellite registers first");
+        };
         request.reply(&Reply::Accepted).unwrap();
         Self {
             link,

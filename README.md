@@ -21,7 +21,7 @@ FTLL is written in Rust on [Rune](https://github.com/anomalyco/rune), Anomaly's 
     ▼
  satellite (one per machine; `ftll satellite`)
     ├─ SQLite event log, threads, checkouts and worktrees
-    ├─ MCP server with FTLL's own agent tools (planned)
+    ├─ the `ftll` MCP server: FTLL's own agent tools, run on the commander
     └─ backends ── opencode serve   (more later: Claude Code, Codex)
 ```
 
@@ -50,6 +50,7 @@ crates/ftll-satellite the satellite role: a machine's projects, threads and agen
 crates/ftll-commander the commander role: the machine registry and a mirror of every satellite's log
 crates/ftll-store     the event log, its projections and receipts, per-subject migrations
 crates/ftll-keychain  device tokens in the macOS Keychain, the Secret Service, or a private file
+crates/ftll-mcp       FTLL's MCP server: agent tools' schemas, their registry, the loopback endpoint
 crates/ftll-testkit   test helpers: scripted backend, test client, a Fleet of a commander and satellites
 crates/ftll-backend   the interface agent backends implement
 crates/ftll-opencode  OpenCode as a backend
@@ -81,6 +82,7 @@ cargo test --workspace
 cargo lint
 scripts/e2e-first-session.sh                    # a real session through `ftll up`, against `opencode` 2.x on PATH
 scripts/e2e/two-satellites.sh                   # two real satellites behind one commander
+scripts/e2e/delegate.sh                         # an agent on one satellite launches a thread on another (--stand-in: no hosted model)
 ```
 
 ### Performance budgets

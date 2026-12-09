@@ -18,6 +18,8 @@
 //! - [`outbox`]: commands queued for a machine that is offline (`delivery: when_online`).
 //! - [`server`]: the listener, and clients' and satellites' links; [`server::router`] carries
 //!   clients' commands to the satellite that runs them.
+//! - [`tools`]: FTLL's agent tools (`ftll_thread`, `ftll_machines`, `ask_user`), which satellites
+//!   forward their agents' calls to.
 //!
 //! The commander never depends on an agent backend: it runs no model (`tests/dependencies.rs`).
 
@@ -31,6 +33,7 @@ pub mod placement;
 pub mod registry;
 pub mod schema;
 pub mod server;
+pub mod tools;
 
 use std::net::SocketAddr;
 

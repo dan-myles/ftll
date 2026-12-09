@@ -494,9 +494,8 @@ commander executes them.
 **Identity is attached by the satellite, never taken from arguments.** The satellite knows which
 session made the call and maps it to a thread, and the commander maps the thread to its role and
 project. A worker reaches only its own project's hub; a PM or captain reaches its project and crew;
-cross-project calls need the PM role. How OpenCode identifies the calling session to an MCP server is
-not verified yet and is the first task of unit C7; the fallback is a per-thread capability token
-placed in the thread's instruction entry and required as a tool argument.
+cross-project calls need the PM role. OpenCode names the calling session in every tool call (see
+"As built" below), so the per-thread capability token once planned as a fallback isn't needed.
 
 Tools are few, each with an `action` argument (B3's shape, which keeps the tool list short):
 
@@ -514,6 +513,54 @@ Tools are few, each with an `action` argument (B3's shape, which keeps the tool 
 
 `ftll_thread launch` across machines is what T3's `delegate_task` and peer links do; here it is one
 call into the commander's placement.
+
+**As built (unit C7).** Code: `crates/ftll-mcp` (schemas, registry, MCP methods, the loopback
+endpoint), `ftll-satellite/src/mcp.rs` (hosting, caller identity, forwarding),
+`ftll-commander/src/tools/` (the tools, receipts, access rules), `ftll-opencode/src/mcp.rs`
+(attaching).
+
+- **Caller identity: OpenCode names the session.** Measured on OpenCode 2.4.6 (its bundled MCP
+  client, and live calls): every `tools/call` carries `params._meta["ai.opencode/sessionID"]`, the
+  calling session's id, which OpenCode sets and the model can't (the model writes only
+  `arguments`). The satellite maps it to the thread owning that session, or, for a subagent's child
+  session, to the thread whose transcript holds that subagent's card; any other session is refused.
+  The capability-token fallback is not needed. The commander then checks that the calling thread is
+  in the mirror of the satellite whose link carried the call, so a satellite can't speak for
+  another machine's threads.
+- **Attaching: start-up config, not the runtime routes.** Measured on 2.4.6: `PUT
+  /api/experimental/mcp/{server}` and the client-hosted WebSocket (`/api/experimental/client-mcp`)
+  both attach a server to one location (directory) only, and neither survives a server restart; and
+  a server's tools sit behind Code Mode (one `execute` tool running JavaScript) unless it sets
+  `codemode: false`. The satellite starts its own `opencode serve`, so it binds the `ftll` endpoint
+  first (loopback, a free port, a random bearer token) and names it in `OPENCODE_CONFIG_CONTENT`
+  (`mcp.servers.ftll`, remote, `codemode: false`, a 20-minute execution timeout), merged with any
+  content already set. That applies in every location and to every restart the supervisor makes;
+  OpenCode connects lazily, when a session first needs tools. Tool `t` of server `ftll` reaches the
+  model as `ftll_t`: `ftll_thread`, `ftll_machines`, and `ask_user` as `ftll_ask_user`. Runtime
+  attaching stays possible behind `Capabilities::custom_mcp_tools` for an OpenCode FTLL doesn't
+  start.
+- **The uplink.** A call goes up as `hub.tool_call` (`Uplink::ToolCall { request, caller, tool,
+  arguments }`) and comes back as `Reply::ToolResult`. With no link for 2 s it fails with a retryable
+  error saying the commander is unreachable, and nothing ran. A link that drops after the call went
+  gets it again on the next link (within 30 s) under the same request id; the commander joins a
+  resend to the attempt still running or answers it from `tool_calls`, its receipts, so the tool runs
+  once. Tools that change something route their commands under ids derived from the call's
+  (`<request>/create`, `<request>/brief`), so the satellites' receipts absorb a rerun after a
+  commander crash too, and a launch's machine is written down before anything is sent.
+- **Delivery.** An agent's routed commands (the brief, `send`) go `when_online` with a one-day ttl.
+  `launch`'s create needs its machine online: with no thread made there is nothing to send the brief
+  to later, so a launch to a named offline machine fails retryably; without a machine, placement
+  picks an online one.
+- **Scopes** (`tools/access.rs`): a thread reads (`read`, `wait`) threads of its own project and acts
+  (`send`) only on threads it launched; it launches only in its own project; a thread it may not
+  see gets the same answer as one that doesn't exist. A launch with no model uses the caller's.
+- **`ask_user`** writes `tool.asked` to the commander's log and waits up to ten minutes for
+  `tool.answered`, then returns the question's id to wait again with. Clients list waiting
+  questions with `tool.questions` and answer with `tool.answer`. The thread's question card and
+  `needs_input` status wait for approvals #3, and the "Needs you" queue for H4.
+- **Not yet:** `ftll_thread` `steer`, `interrupt`, `move`, `settle`; `ftll_machines status`. A unit
+  adds a tool with a spec in `ftll-mcp` (`Registry::add`) and a handler in its own module
+  (`ftll_commander::tools::Handler`, `Tools::add`); nothing matches on tool names centrally.
 
 ### 3.8 The decision queue — FTLL original
 
@@ -1051,8 +1098,8 @@ routing with no extra work; the terminal unit uses the lanes from C2.
 
 ### 7.4 Risks to resolve early
 
-1. **Caller identity for MCP calls** (C7): unverified how OpenCode tells an MCP server which session
-   is calling. The capability-token fallback works regardless.
+1. **Caller identity for MCP calls** (C7): resolved. OpenCode 2.4.6 names the calling session in
+   each `tools/call` (`_meta["ai.opencode/sessionID"]`); see §3.7 "As built".
 2. **Experimental OpenCode endpoints**: runtime MCP, config patch, instruction entries, session
    export and import are all under `/api/experimental` in 2.4.6. Each use sits behind a
    `Capabilities` flag in `ftll-opencode` with a fallback (restart with new config; prompt-prefix

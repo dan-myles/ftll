@@ -15,12 +15,14 @@
 //! - [`uplink`]: dialing the commander, registering, and serving it this machine's log.
 //! - [`trust`]: how this satellite reaches its commander and proves who it is.
 //! - [`layout`]: where `ftll up` keeps this satellite's data, and moving the old layout there.
+//! - [`mcp`]: the `ftll` MCP server its agents call, and forwarding their calls to the commander.
 
 pub mod backends;
 pub mod config;
 pub mod git;
 pub mod layout;
 pub mod manage;
+pub mod mcp;
 pub mod orchestrator;
 pub mod projects;
 pub mod server;
@@ -77,23 +79,37 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
     listening: impl FnOnce(SocketAddr),
     uplink: Option<D>,
 ) -> std::io::Result<()> {
-    let opencode = config
-        .opencode
-        .clone()
-        .map(|opencode| ftll_opencode::ServerConfig {
+    // Agent tools: the endpoint is bound first, so OpenCode starts configured with it.
+    let (tools, endpoint) = ftll_mcp::http::bind().await?;
+    let opencode = config.opencode.clone().map(|opencode| {
+        let opencode = ftll_opencode::ServerConfig {
             pidfile: Some(config.data_dir.join(config::OPENCODE_PIDFILE)),
             ..opencode
-        });
-    run_with_uplink(config, listening, uplink, |sessions, sink| async move {
-        let backend = backends::start(opencode.as_ref(), sink)
-            .await
-            .map_err(std::io::Error::other)?;
-        if let Some(backend) = &backend {
-            // Every thread's session is kept up to date, from the start.
-            backend.know(sessions);
-        }
-        Ok(backend)
-    })
+        };
+        ftll_opencode::mcp::with_server(
+            opencode,
+            ftll_mcp::SERVER,
+            &endpoint.url,
+            &endpoint.authorization(),
+            mcp::EXECUTION_TIMEOUT_MS,
+        )
+    });
+    run_inner(
+        config,
+        listening,
+        uplink,
+        Some((tools, endpoint)),
+        |sessions, sink| async move {
+            let backend = backends::start(opencode.as_ref(), sink)
+                .await
+                .map_err(std::io::Error::other)?;
+            if let Some(backend) = &backend {
+                // Every thread's session is kept up to date, from the start.
+                backend.know(sessions);
+            }
+            Ok(backend)
+        },
+    )
     .await
 }
 
@@ -122,6 +138,23 @@ pub async fn run_with_uplink<B, F, D>(
     config: Config,
     listening: impl FnOnce(SocketAddr),
     uplink: Option<D>,
+    start: impl FnOnce(Vec<ftll_backend::SessionId>, backends::Sink) -> F,
+) -> std::io::Result<()>
+where
+    B: Backend,
+    F: Future<Output = std::io::Result<Option<Arc<B>>>>,
+    D: ftll_link::Dialer + 'static,
+{
+    run_inner(config, listening, uplink, None, start).await
+}
+
+/// As [`run_with_uplink`], serving agents' tools on `tools` (a listener bound with
+/// `ftll_mcp::http::bind` before the backend was configured), or on a fresh one.
+async fn run_inner<B, F, D>(
+    config: Config,
+    listening: impl FnOnce(SocketAddr),
+    uplink: Option<D>,
+    tools: Option<(TcpListener, ftll_mcp::Endpoint)>,
     start: impl FnOnce(Vec<ftll_backend::SessionId>, backends::Sink) -> F,
 ) -> std::io::Result<()>
 where
@@ -183,6 +216,18 @@ where
     let server = Arc::new(
         Server::new(MachineId(config.machine), orchestrator).with_blobs(config.data_dir.join(config::BLOBS)),
     );
+    // Agent tools, for this machine's agents, forwarded up the uplink.
+    let (tools, endpoint) = match tools {
+        Some(bound) => bound,
+        None => ftll_mcp::http::bind().await?,
+    };
+    tracing::info!(url = %endpoint.url, "ftll MCP server listening");
+    let host = Arc::new(mcp::Host::new(
+        server.orchestrator.clone(),
+        server.machine.clone(),
+        server.uplink.clone(),
+    ));
+    tokio::spawn(mcp::serve(tools, endpoint.token, host));
     // Commander: dial out to it beside serving clients. Refused for good, the satellite still runs.
     if let Some(dialer) = uplink {
         let server = server.clone();

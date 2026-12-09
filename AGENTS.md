@@ -19,7 +19,8 @@ Run `cargo fmt --all`, `cargo lint` and `cargo test --workspace` before calling 
 ## Rules
 
 - Dependencies point down: hosts → `ftll-ui` → `ftll-client` → `ftll-protocol`; `apps/cli` → roles
-  (`ftll-satellite`, `ftll-commander`) → `ftll-store`; `ftll-satellite` → backends → `ftll-backend`.
+  (`ftll-satellite`, `ftll-commander`) → `ftll-store`, `ftll-mcp`; `ftll-satellite` → backends →
+  `ftll-backend`.
   `ftll-ui` never depends on a role or a backend.
 - The commander never depends on a backend crate.
 - The UI never touches the machine: no filesystem, git or process calls in `ftll-ui` or `apps/desktop`.

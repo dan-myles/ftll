@@ -73,6 +73,10 @@ pub enum Uplink {
     /// subscribes to the satellite's log.
     #[serde(rename = "machine.register")]
     Register(Registration),
+    // Agent tools
+    /// An agent on this machine called one of FTLL's tools. Answered [`crate::Reply::ToolResult`].
+    #[serde(rename = "hub.tool_call")]
+    ToolCall(crate::tool::ToolCall),
 }
 
 /// A notification a satellite sends its commander.

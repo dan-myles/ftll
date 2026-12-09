@@ -16,6 +16,8 @@
 //! - The commander's subjects, one module each: [`machine`] (the registry and the satellite
 //!   uplink), [`placement`], [`config`], [`hub`], [`automation`], [`captain`]. Each has its own
 //!   `Command` and `Event`, wrapped by [`Command`] and [`Event`].
+//! - [`tool`]: FTLL's agent tools: a call on its way from a satellite to the commander, and the
+//!   questions agents ask the user.
 //!
 //! Events carry a [`Seq`] from the daemon's log, so a client that reconnects asks for everything
 //! after the last one it saw instead of starting over.
@@ -37,6 +39,7 @@ pub mod rpc;
 pub mod shell;
 pub mod sidebar;
 pub mod thread;
+pub mod tool;
 
 pub use command::{Command, Reply};
 pub use event::{Event, EventRecord};
@@ -66,7 +69,9 @@ use serde::{Deserialize, Serialize};
 /// `ErrorCode::Forbidden` for a request outside a device's scopes.
 /// 11: routing through the commander: request delivery, `Unreachable`, `Queued`, logical projects
 /// with checkouts, threads naming their machine, `subscribe_live`.
-pub const PROTOCOL_VERSION: u32 = 11;
+/// 14: agent tools: `hub.tool_call` on the uplink, `Reply::ToolResult`, and the `tool.*` questions
+/// agents ask the user (12 and 13 are taken by other branches).
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {
