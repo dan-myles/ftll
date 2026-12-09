@@ -1,0 +1,28 @@
+[package]
+name = "ftll-link"
+description = "Machine links for FTLL: transports, symmetric request framing, reconnect and lanes"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ftll-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-std"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-std", "test-util"] }
+
+# The far end of the stdio transport in tests: an echo peer speaking the link on stdin and stdout,
+# as `ftll satellite --stdio` will over SSH.
+[[bin]]
+name = "ftll-link-echo"
+path = "tests/support/echo_main.rs"
+test = false
+doc = false
+
+[lints]
+workspace = true

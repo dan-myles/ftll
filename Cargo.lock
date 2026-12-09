@@ -1093,6 +1093,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ftll-link"
+version = "0.0.1"
+dependencies = [
+ "ftll-protocol",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "ftll-opencode"
 version = "0.0.1"
 dependencies = [

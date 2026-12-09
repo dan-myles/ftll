@@ -167,3 +167,20 @@ T3 source paths use the inventory's shorthand: `W/` `apps/web/src/`, `WC/` `apps
 | Multi-machine | Peer links: server-to-server delegation | — | todo |  | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
 | Multi-machine | Thread transfer to another machine (git bundle) | — | todo |  | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
 | Multi-machine | Load balancing new threads across machines; remote-only mode | — | todo |  | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
+
+## Commander links
+
+The machine link between a commander, its satellites and its apps, from the commander design
+(§2.1, §2.3, §2.5). These rows cover the link layer in `crates/ftll-link`; wiring it
+into `ftll-client` and the satellite server is unit C2b, TLS and pairing unit C3. Source `FTLL` is
+the commander design.
+
+| Area | Feature | Priority | Status | FTLL evidence | Source |
+| --- | --- | --- | --- | --- | --- |
+| Commander links | Transports: in-memory, TCP, and stdio for `ssh host ftll satellite --stdio` | CORE | done | `crates/ftll-link/src/transport.rs`; `tests/framing.rs` runs every property over all three, stdio against the `ftll-link-echo` child process | FTLL §2.1, §2.2 |
+| Commander links | Symmetric framing: either side sends requests, replies, notifications; ids correlate; bounded frames; per-request deadlines with cancel | CORE | done | `crates/ftll-link/src/{frame,link}.rs`, protocol `crates/ftll-protocol/src/link.rs`; property test `tests/framing.rs` (random sizes up to 3 MB, requests both ways at once, partial reads and writes on both ends); `tests/behavior.rs` (timeouts cancel handlers, size limits, in-flight and queue bounds, rule-breaking peers) | FTLL §2.1 |
+| Commander links | `Hello` handshake with role, protocol version and machine name; refusals; `Authenticator` seam for C3 | CORE | done | `crates/ftll-link/src/handshake.rs`; `tests/behavior.rs` (role and version refusals, non-FTLL peers), `tests/reconnect.rs` (`pending` refusal retried until admitted) | FTLL §2.1, §2.2 |
+| Commander links | Reconnect with jittered exponential backoff and a resume hook given the last cursor | CORE | done | `crates/ftll-link/src/reconnect.rs`; `tests/reconnect.rs` kills and restarts the peer over memory (exact bounds under paused time, reset after a stable link), TCP and stdio (process exits without a goodbye) | FTLL §2.3 |
+| Commander links | Lanes: single-use tickets on the control link, binary frames, credit flow control per direction, control frames first | CORE | done | `crates/ftll-link/src/lane.rs`, protocol `crates/ftll-protocol/src/lane.rs`; `tests/lane_load.rs`: 500 MB over TCP loopback at 2.5 GB/s with chat one-way p99 0.27 ms (release); `tests/behavior.rs` (credit bound, expired, reused and foreign tickets, reset after drop) | FTLL §2.5 |
+| Commander | Satellites dial out; link over memory, TCP+TLS, SSH stdio | CORE | todo | partial: transports and the link are in `crates/ftll-link`; TLS (C3) and satellites dialing the commander (C2b, C4) todo | FTLL §2.1 |
+| Commander | Lanes: relayed terminal, blob and tail streams with backpressure | CORE | todo | partial: lanes with backpressure on one link in `crates/ftll-link/src/lane.rs`; relaying between links (C4) and the blob store (C6) todo | FTLL §2.5 |

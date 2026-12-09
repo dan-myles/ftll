@@ -18,6 +18,8 @@
 pub mod command;
 pub mod event;
 pub mod ids;
+pub mod lane;
+pub mod link;
 pub mod model;
 pub mod rpc;
 pub mod shell;

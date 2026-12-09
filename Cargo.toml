@@ -9,6 +9,7 @@ members = [
     "crates/ftll-client",
     "crates/ftll-ui",
     "crates/ftll-design",
+    "crates/ftll-link",
 ]
 
 [workspace.package]

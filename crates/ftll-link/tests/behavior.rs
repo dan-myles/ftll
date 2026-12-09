@@ -1,0 +1,590 @@
+//! Link behavior at its edges: handshakes, deadlines, limits, closing, lane tickets and credit,
+//! and peers that break the rules.
+
+mod support;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use ftll_link::frame::{Frame, read_frame};
+use ftll_link::transport::{BoxRead, BoxWrite, memory};
+use ftll_link::{Inbound, Incoming, Link, LinkConfig, LinkError, MIN_FRAME, Trusted};
+use ftll_protocol::lane::{DEFAULT_WINDOW, LaneKind};
+use ftll_protocol::link::{Handshake, Hello, PREAMBLE, RefusalCode, Role, Welcome};
+use ftll_protocol::{ErrorCode, PROTOCOL_VERSION};
+use support::{commander, memory_pair, satellite};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// One end of a link driven frame by frame, to play a peer that breaks the rules.
+struct Raw {
+    reader: BoxRead,
+    writer: BoxWrite,
+}
+
+impl Raw {
+    async fn send(&mut self, frame: &Frame) {
+        self.send_bytes(&frame.to_bytes()).await;
+    }
+
+    async fn send_bytes(&mut self, bytes: &[u8]) {
+        self.writer.write_all(bytes).await.expect("raw write");
+        self.writer.flush().await.expect("raw flush");
+    }
+
+    /// The next frame that isn't a keepalive ping.
+    async fn recv(&mut self) -> Option<Frame> {
+        loop {
+            match read_frame(&mut self.reader, 1 << 26).await {
+                Ok(Some(Frame::Ping(_))) => continue,
+                Ok(frame) => return frame,
+                Err(_) => return None,
+            }
+        }
+    }
+
+    async fn handshake(&mut self) -> Handshake {
+        let mut preamble = [0u8; PREAMBLE.len()];
+        self.reader.read_exact(&mut preamble).await.expect("preamble");
+        assert_eq!(&preamble, PREAMBLE);
+        match self.recv().await {
+            Some(Frame::Handshake(body)) => serde_json::from_slice(&body).expect("handshake json"),
+            other => panic!("expected a handshake, got {other:?}"),
+        }
+    }
+
+    async fn send_handshake(&mut self, message: &Handshake) {
+        let mut bytes = PREAMBLE.to_vec();
+        Frame::Handshake(serde_json::to_vec(message).unwrap()).encode(&mut bytes);
+        self.send_bytes(&bytes).await;
+    }
+}
+
+/// A real link dialed with `config` to a raw acceptor that has already welcomed it.
+async fn raw_acceptor(config: LinkConfig) -> (Link, Incoming, Raw) {
+    let (ours, mut raw) = raw_pair();
+    let dial = tokio::spawn(Link::dial(ours, config));
+    assert!(matches!(raw.handshake().await, Handshake::Hello(_)));
+    raw.send_handshake(&Handshake::Welcome(Welcome {
+        protocol: PROTOCOL_VERSION,
+        role: Role::Satellite,
+        name: "raw".into(),
+        max_frame: MIN_FRAME,
+    }))
+    .await;
+    let (link, incoming, _) = dial.await.unwrap().expect("dial");
+    (link, incoming, raw)
+}
+
+/// A link stream for the real side and the raw halves of the other end.
+fn raw_pair() -> (ftll_link::Stream, Raw) {
+    let (ours, theirs) = tokio::io::duplex(256 * 1024);
+    let (reader, writer) = tokio::io::split(theirs);
+    let raw = Raw {
+        reader: Box::new(reader),
+        writer: Box::new(writer),
+    };
+    (ftll_link::Stream::from_duplex(ours, "memory"), raw)
+}
+
+async fn next_request(incoming: &mut Incoming) -> ftll_link::IncomingRequest {
+    match incoming.next().await {
+        Some(Inbound::Request(request)) => request,
+        other => panic!("expected a request, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn the_handshake_names_roles_machines_and_versions() {
+    let ((a, _ai), (b, _bi)) = memory_pair(
+        LinkConfig::new(Role::Satellite, "studio"),
+        LinkConfig::new(Role::Commander, "home"),
+    )
+    .await;
+    assert_eq!(a.remote().role, Role::Commander);
+    assert_eq!(a.remote().name, "home");
+    assert_eq!(a.remote().protocol, PROTOCOL_VERSION);
+    assert_eq!(b.remote().role, Role::Satellite);
+    assert_eq!(b.remote().name, "studio");
+}
+
+#[tokio::test]
+async fn a_role_the_acceptor_does_not_take_is_refused() {
+    let (a, b) = memory::pair();
+    let accept =
+        tokio::spawn(async move { Link::accept(b, commander(), &Trusted::roles([Role::Satellite])).await });
+    let dialed = Link::dial(a, LinkConfig::new(Role::Client, "phone")).await;
+    match dialed {
+        Err(LinkError::Refused(refusal)) => assert_eq!(refusal.code, RefusalCode::Role),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert!(matches!(accept.await.unwrap(), Err(LinkError::Refused(_))));
+}
+
+#[tokio::test]
+async fn another_protocol_version_is_refused() {
+    let (b, mut raw) = raw_pair();
+    let accept =
+        tokio::spawn(async move { Link::accept(b, commander(), &Trusted::roles([Role::Satellite])).await });
+    raw.send_handshake(&Handshake::Hello(Hello {
+        protocol: 999,
+        role: Role::Satellite,
+        name: "future".into(),
+        auth: None,
+        max_frame: MIN_FRAME,
+    }))
+    .await;
+    match raw.handshake().await {
+        Handshake::Refused(refusal) => assert_eq!(refusal.code, RefusalCode::Version),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert!(matches!(accept.await.unwrap(), Err(LinkError::Refused(_))));
+}
+
+#[tokio::test]
+async fn a_stranger_is_not_a_link() {
+    let (b, mut raw) = raw_pair();
+    let accept =
+        tokio::spawn(async move { Link::accept(b, commander(), &Trusted::roles([Role::Satellite])).await });
+    raw.send_bytes(b"GET / HTTP/1.1\r\n\r\n").await;
+    let error = accept.await.unwrap().unwrap_err();
+    assert!(error.to_string().contains("not an FTLL link"), "{error}");
+}
+
+#[tokio::test]
+async fn a_request_that_times_out_cancels_its_handler() {
+    let ((a, _ai), (_b, mut bi)) = memory_pair(satellite(), commander()).await;
+    let handler = tokio::spawn(async move {
+        let request = next_request(&mut bi).await;
+        assert!(request.deadline() > tokio::time::Instant::now());
+        request.cancelled().await;
+        assert!(request.is_cancelled());
+        // Answering a cancelled request is a quiet no-op.
+        request.reply(&"late").unwrap();
+        bi
+    });
+    let error = a
+        .request_within::<_, String>(&"slow", Duration::from_millis(50))
+        .await
+        .unwrap_err();
+    assert_eq!(error, LinkError::Timeout(Duration::from_millis(50)));
+    let _bi = tokio::time::timeout(Duration::from_secs(5), handler)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!a.is_closed(), "one timeout leaves the link up");
+}
+
+#[tokio::test]
+async fn an_unanswered_request_fails_instead_of_hanging() {
+    let ((a, _ai), (_b, mut bi)) = memory_pair(satellite(), commander()).await;
+    tokio::spawn(async move {
+        drop(next_request(&mut bi).await);
+        bi
+    });
+    match a.request::<_, String>(&"hello").await {
+        Err(LinkError::Remote(error)) => assert_eq!(error.code, ErrorCode::Internal),
+        other => panic!("expected a remote error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn requests_and_replies_correlate_both_ways_at_once() {
+    let ((a, ai), (b, bi)) = memory_pair(satellite(), commander()).await;
+    for (mut incoming, tag) in [(ai, "a"), (bi, "b")] {
+        tokio::spawn(async move {
+            while let Some(Inbound::Request(request)) = incoming.next().await {
+                let n: u64 = request.decode().unwrap();
+                tokio::spawn(async move {
+                    // Answer out of order.
+                    tokio::time::sleep(Duration::from_micros(n % 7 * 300)).await;
+                    request.reply(&format!("{tag}{n}")).unwrap();
+                });
+            }
+        });
+    }
+    let mut tasks = tokio::task::JoinSet::new();
+    for n in 0..200u64 {
+        let (link, tag) = if n % 2 == 0 {
+            (a.clone(), "b")
+        } else {
+            (b.clone(), "a")
+        };
+        tasks.spawn(async move {
+            let reply: String = link.request(&n).await.unwrap();
+            assert_eq!(reply, format!("{tag}{n}"));
+        });
+    }
+    while let Some(done) = tasks.join_next().await {
+        done.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_payload_over_the_peers_limit_is_refused_before_sending() {
+    let small = LinkConfig {
+        max_frame: MIN_FRAME,
+        ..commander()
+    };
+    let ((a, _ai), (_b, mut bi)) = memory_pair(satellite(), small).await;
+    tokio::spawn(async move {
+        while let Some(Inbound::Request(request)) = bi.next().await {
+            let text: String = request.decode().unwrap();
+            request.reply(&text).unwrap();
+        }
+    });
+    let big = "x".repeat(MIN_FRAME as usize);
+    assert!(matches!(
+        a.request::<_, String>(&big).await,
+        Err(LinkError::TooLarge { limit, .. }) if limit == MIN_FRAME
+    ));
+    assert!(matches!(a.notify(&big), Err(LinkError::TooLarge { .. })));
+    let reply: String = a.request(&"small").await.unwrap();
+    assert_eq!(reply, "small");
+}
+
+#[tokio::test]
+async fn an_oversized_frame_ends_the_link() {
+    let config = LinkConfig {
+        max_frame: MIN_FRAME,
+        ..commander()
+    };
+    let (link, _incoming, mut raw) = raw_acceptor(config).await;
+    let mut header = (MIN_FRAME + 1).to_be_bytes().to_vec();
+    header.push(ftll_protocol::link::kind::NOTIFY);
+    raw.send_bytes(&header).await;
+    let error = link.closed().await;
+    assert!(error.to_string().contains("protocol violation"), "{error}");
+    match raw.recv().await {
+        Some(Frame::Goodbye(reason)) => assert!(reason.contains("exceeds"), "{reason}"),
+        other => panic!("expected a goodbye, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn unknown_optional_frames_are_skipped_but_unknown_required_ones_end_the_link() {
+    let (link, _incoming, mut raw) = raw_acceptor(commander()).await;
+    raw.send_bytes(&[0, 0, 0, 4, 0x9a, 1, 2, 3]).await;
+    raw.send(&Frame::Ping(77)).await;
+    assert_eq!(raw.recv().await, Some(Frame::Pong(77)));
+    assert!(!link.is_closed());
+    raw.send_bytes(&[0, 0, 0, 1, 0x3c]).await;
+    let error = link.closed().await;
+    assert!(error.to_string().contains("unknown frame kind"), "{error}");
+}
+
+#[tokio::test]
+async fn closing_fails_everything_in_flight() {
+    let ((a, _ai), (b, mut bi)) = memory_pair(satellite(), commander()).await;
+    let (all_held, all_held_rx) = tokio::sync::oneshot::channel();
+    let held = tokio::spawn(async move {
+        let mut held = Vec::new();
+        for _ in 0..10 {
+            held.push(next_request(&mut bi).await);
+        }
+        all_held.send(()).unwrap();
+        assert!(bi.next().await.is_none(), "incoming ends when the link closes");
+        held
+    });
+    let mut waiting = tokio::task::JoinSet::new();
+    for n in 0..10 {
+        let a = a.clone();
+        waiting.spawn(async move { a.request::<_, String>(&n).await });
+    }
+    let (_ticket, pending) = a.open_lane(LaneKind::Blob, None).unwrap();
+    all_held_rx.await.unwrap();
+    a.close("bye");
+    while let Some(done) = waiting.join_next().await {
+        let error = done.unwrap().unwrap_err();
+        assert!(error.is_link_lost(), "{error}");
+    }
+    assert!(pending.accepted().await.unwrap_err().is_link_lost());
+    let reason = b.closed().await;
+    assert!(reason.to_string().contains("goodbye: bye"), "{reason}");
+    let held = held.await.unwrap();
+    assert!(held.iter().all(|r| r.is_cancelled()));
+    assert!(a.request::<_, String>(&"after").await.unwrap_err().is_link_lost());
+}
+
+#[tokio::test]
+async fn dropping_every_handle_closes_the_link() {
+    let ((a, ai), (b, _bi)) = memory_pair(satellite(), commander()).await;
+    let a2 = a.clone();
+    drop(a);
+    drop(ai);
+    tokio::task::yield_now().await;
+    assert!(!b.is_closed(), "one handle still holds it");
+    drop(a2);
+    let reason = b.closed().await;
+    assert!(reason.to_string().contains("goodbye: closing"), "{reason}");
+}
+
+#[tokio::test]
+async fn too_many_requests_in_flight_are_refused() {
+    let limited = LinkConfig {
+        max_inflight: 2,
+        ..commander()
+    };
+    let ((a, _ai), (_b, mut bi)) = memory_pair(satellite(), limited).await;
+    let first = tokio::spawn({
+        let a = a.clone();
+        async move { a.request::<_, String>(&1).await }
+    });
+    let second = tokio::spawn({
+        let a = a.clone();
+        async move { a.request::<_, String>(&2).await }
+    });
+    let r1 = next_request(&mut bi).await;
+    let r2 = next_request(&mut bi).await;
+    match a.request::<_, String>(&3).await {
+        Err(LinkError::Remote(error)) => assert!(error.message.contains("too many"), "{error}"),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    r1.reply(&"one").unwrap();
+    r2.reply(&"two").unwrap();
+    assert_eq!(first.await.unwrap().unwrap(), "one");
+    assert_eq!(second.await.unwrap().unwrap(), "two");
+    // Room again.
+    tokio::spawn(async move {
+        next_request(&mut bi).await.reply(&"three").unwrap();
+        bi
+    });
+    assert_eq!(a.request::<_, String>(&3).await.unwrap(), "three");
+}
+
+#[tokio::test]
+async fn a_peer_that_outruns_the_reader_is_disconnected() {
+    let tight = LinkConfig {
+        max_queued: 1024 * 1024,
+        ..satellite()
+    };
+    let ((a, _unread), (b, _bi)) = memory_pair(tight, commander()).await;
+    let chunk = "n".repeat(60 * 1024);
+    for _ in 0..40 {
+        if b.notify(&chunk).is_err() {
+            break;
+        }
+    }
+    let error = a.closed().await;
+    assert!(error.to_string().contains("not read yet"), "{error}");
+}
+
+#[tokio::test]
+async fn a_lane_ticket_works_once_and_only_from_the_other_side() {
+    let ((a, _ai), (b, _bi)) = memory_pair(satellite(), commander()).await;
+    let (ticket, pending) = a.open_lane(LaneKind::Tail, None).unwrap();
+    assert!(matches!(
+        a.accept_lane(&ticket).await,
+        Err(LinkError::LaneReset(_))
+    ));
+    let mut theirs = b.accept_lane(&ticket).await.unwrap();
+    let mut ours = pending.accepted().await.unwrap();
+    assert!(matches!(
+        b.accept_lane(&ticket).await,
+        Err(LinkError::LaneReset(_))
+    ));
+    ours.send(b"hello").await.unwrap();
+    ours.finish().unwrap();
+    assert_eq!(theirs.recv().await.unwrap().as_deref(), Some(&b"hello"[..]));
+    assert_eq!(theirs.recv().await.unwrap(), None);
+    theirs.send(b"back").await.unwrap();
+    theirs.finish().unwrap();
+    assert_eq!(ours.recv().await.unwrap().as_deref(), Some(&b"back"[..]));
+    assert_eq!(ours.recv().await.unwrap(), None);
+    // Both directions ended: dropping is clean, and the ticket stays spent.
+    drop(theirs);
+    drop(ours);
+    assert!(matches!(
+        b.accept_lane(&ticket).await,
+        Err(LinkError::LaneReset(_))
+    ));
+    assert!(!a.is_closed() && !b.is_closed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_expired_ticket_is_refused() {
+    let ((a, _ai), (b, _bi)) = memory_pair(satellite(), commander()).await;
+    let (ticket, pending) = a.open_lane(LaneKind::Blob, Some(10)).unwrap();
+    let waiting = tokio::spawn(pending.accepted());
+    tokio::time::sleep(Duration::from_millis(ftll_protocol::lane::TICKET_TTL_MS + 1000)).await;
+    let error = waiting.await.unwrap().unwrap_err();
+    assert!(error.to_string().contains("expired"), "{error}");
+    assert!(matches!(
+        b.accept_lane(&ticket).await,
+        Err(LinkError::LaneReset(_))
+    ));
+    assert!(!a.is_closed());
+}
+
+#[tokio::test]
+async fn dropping_a_lane_resets_it_after_what_it_sent() {
+    let ((a, _ai), (b, _bi)) = memory_pair(satellite(), commander()).await;
+    let (ticket, pending) = a.open_lane(LaneKind::Blob, None).unwrap();
+    let accept = tokio::spawn(async move { b.accept_lane(&ticket).await.map(|lane| (lane, b)) });
+    let mut ours = pending.accepted().await.unwrap();
+    let (mut theirs, _b) = accept.await.unwrap().unwrap();
+    ours.send(&vec![7u8; 100_000]).await.unwrap();
+    drop(ours);
+    let mut got = 0;
+    let error = loop {
+        match theirs.recv().await {
+            Ok(Some(chunk)) => got += chunk.len(),
+            Ok(None) => panic!("a dropped lane must not look finished"),
+            Err(error) => break error,
+        }
+    };
+    assert_eq!(got, 100_000, "data sent before the drop still arrives");
+    assert!(matches!(error, LinkError::LaneReset(_)), "{error}");
+    assert!(theirs.send(b"more").await.is_err());
+    assert!(!a.is_closed());
+}
+
+#[tokio::test]
+async fn lane_credit_bounds_what_is_in_flight_without_blocking_control() {
+    let ((a, _ai), (b, mut bi)) = memory_pair(satellite(), commander()).await;
+    let (ticket, pending) = a.open_lane(LaneKind::Blob, None).unwrap();
+    let b2 = b.clone();
+    let accept = tokio::spawn(async move { b2.accept_lane(&ticket).await });
+    let mut ours = pending.accepted().await.unwrap();
+    let mut theirs = accept.await.unwrap().unwrap();
+    tokio::spawn(async move {
+        while let Some(Inbound::Request(request)) = bi.next().await {
+            request.reply(&"pong").unwrap();
+        }
+    });
+    let sent = Arc::new(AtomicU64::new(0));
+    let total = 4 * DEFAULT_WINDOW as u64;
+    let writer = tokio::spawn({
+        let sent = sent.clone();
+        async move {
+            let chunk = vec![1u8; 16 * 1024];
+            while sent.load(Ordering::SeqCst) < total {
+                ours.send(&chunk).await.unwrap();
+                sent.fetch_add(chunk.len() as u64, Ordering::SeqCst);
+            }
+            ours.finish().unwrap();
+            ours
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let stalled_at = sent.load(Ordering::SeqCst);
+    assert!(
+        stalled_at <= DEFAULT_WINDOW as u64,
+        "sent {stalled_at} bytes with nobody reading; the window is {DEFAULT_WINDOW}"
+    );
+    // Control still flows while the lane is stalled.
+    let pong: String = a.request(&"ping").await.unwrap();
+    assert_eq!(pong, "pong");
+    let mut got = 0u64;
+    while let Some(chunk) = theirs.recv().await.unwrap() {
+        got += chunk.len() as u64;
+    }
+    assert_eq!(got, total);
+    let _ours = writer.await.unwrap();
+}
+
+#[tokio::test]
+async fn lane_data_beyond_credit_ends_the_link() {
+    let (link, _incoming, mut raw) = raw_acceptor(commander()).await;
+    let (ticket, pending) = link.open_lane(LaneKind::Blob, None).unwrap();
+    let lane = ticket.lane.0;
+    raw.send(&Frame::LaneAccept {
+        lane,
+        window: 2 * 64 * 1024,
+    })
+    .await;
+    let _lane = pending.accepted().await.unwrap();
+    let granted = match raw.recv().await {
+        Some(Frame::LaneCredit { lane: l, bytes }) if l == lane => bytes as usize,
+        other => panic!("expected the opener's credit, got {other:?}"),
+    };
+    let chunk = vec![0u8; 60 * 1024];
+    let mut sent = 0;
+    while sent <= granted {
+        raw.send(&Frame::LaneData {
+            lane,
+            data: chunk.clone(),
+        })
+        .await;
+        sent += chunk.len();
+    }
+    let error = link.closed().await;
+    assert!(error.to_string().contains("credit"), "{error}");
+}
+
+#[tokio::test]
+async fn a_ticket_the_opener_never_issued_is_reset() {
+    let (link, _incoming, mut raw) = raw_acceptor(commander()).await;
+    raw.send(&Frame::LaneAccept {
+        lane: 999,
+        window: DEFAULT_WINDOW,
+    })
+    .await;
+    match raw.recv().await {
+        Some(Frame::LaneReset { lane: 999, .. }) => {}
+        other => panic!("expected a reset, got {other:?}"),
+    }
+    assert!(!link.is_closed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_peer_is_dropped() {
+    let config = LinkConfig {
+        keepalive: Duration::from_secs(1),
+        idle_timeout: Duration::from_secs(3),
+        ..commander()
+    };
+    let (link, _incoming, _raw) = raw_acceptor(config).await;
+    let started = tokio::time::Instant::now();
+    let error = link.closed().await;
+    assert!(error.to_string().contains("nothing heard"), "{error}");
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_secs(3) && waited <= Duration::from_secs(5),
+        "{waited:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn keepalives_hold_an_idle_link_open() {
+    let quick = |config: LinkConfig| LinkConfig {
+        keepalive: Duration::from_secs(1),
+        idle_timeout: Duration::from_secs(3),
+        ..config
+    };
+    let ((a, _ai), (b, _bi)) = memory_pair(quick(satellite()), quick(commander())).await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(
+        !a.is_closed() && !b.is_closed(),
+        "{:?} {:?}",
+        a.error(),
+        b.error()
+    );
+}
+
+#[tokio::test]
+async fn a_peer_that_pings_without_reading_is_disconnected() {
+    let tight = LinkConfig {
+        max_queued: 64 * 1024,
+        ..commander()
+    };
+    let (link, _incoming, mut raw) = raw_acceptor(tight).await;
+    // Never read: every ping queues a pong this side can't write once the pipe is full.
+    let mut nonce = 0;
+    while !link.is_closed() && nonce < 1_000_000 {
+        let mut burst = Vec::new();
+        for _ in 0..1000 {
+            nonce += 1;
+            Frame::Ping(nonce).encode(&mut burst);
+        }
+        match tokio::time::timeout(Duration::from_secs(1), raw.writer.write_all(&burst)).await {
+            Ok(Ok(())) => {}
+            // Blocked or broken: either way this side has stopped taking bytes.
+            _ => break,
+        }
+    }
+    let error = tokio::time::timeout(Duration::from_secs(5), link.closed())
+        .await
+        .unwrap();
+    assert!(error.to_string().contains("stopped reading"), "{error}");
+}
