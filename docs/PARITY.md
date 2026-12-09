@@ -160,7 +160,7 @@ T3 source paths use the inventory's shorthand: `W/` `apps/web/src/`, `WC/` `apps
 | Multi-machine | Environment catalog: connect to many machines at once, aggregated views | — | todo | `Welcome.log` and per-daemon cursors in `ftll-client` keep it possible; one daemon today | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
 | Multi-machine | LAN pairing (one-time URL/QR) | — | todo | unit C3 | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
 | Multi-machine | Tailscale HTTPS route | — | todo | units C3 and P2 (`--listen tailscale`) | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
-| Multi-machine | Desktop-managed SSH (push runtime, forward ports) | — | todo | unit P2 (`ftll machines add --ssh`); `ftll satellite --stdio` exists (C1) | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
+| Multi-machine | Desktop-managed SSH (push runtime, forward ports) | — | todo | unit P2 (`ftll machines add --ssh`); `ftll satellite --stdio` speaks the link (C1, C2b) | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
 | Multi-machine | T3 Connect hosted relay tunnel | — | out | out: user: no extra infrastructure | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
 | Multi-machine | Several ordered routes per machine with failover | — | todo |  | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
 | Multi-machine | Pairing auth with scoped session tokens, revocation, device approval | — | todo | unit C3 | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
@@ -171,9 +171,8 @@ T3 source paths use the inventory's shorthand: `W/` `apps/web/src/`, `WC/` `apps
 ## Commander links
 
 The machine link between a commander, its satellites and its apps, from the commander design
-(§2.1, §2.3, §2.5). These rows cover the link layer in `crates/ftll-link`; wiring it
-into `ftll-client` and the satellite server is unit C2b, TLS and pairing unit C3. Source `FTLL` is
-the commander design.
+(§2.1, §2.3, §2.5). These rows cover the link layer in `crates/ftll-link` (C2a) and the app and
+satellite speaking it (C2b); TLS and pairing are unit C3. Source `FTLL` is the commander design.
 
 | Area | Feature | Priority | Status | FTLL evidence | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -182,8 +181,11 @@ the commander design.
 | Commander links | `Hello` handshake with role, protocol version and machine name; refusals; `Authenticator` seam for C3 | CORE | done | `crates/ftll-link/src/handshake.rs`; `tests/behavior.rs` (role and version refusals, non-FTLL peers), `tests/reconnect.rs` (`pending` refusal retried until admitted) | FTLL §2.1, §2.2 |
 | Commander links | Reconnect with jittered exponential backoff and a resume hook given the last cursor | CORE | done | `crates/ftll-link/src/reconnect.rs`; `tests/reconnect.rs` kills and restarts the peer over memory (exact bounds under paused time, reset after a stable link), TCP and stdio (process exits without a goodbye) | FTLL §2.3 |
 | Commander links | Lanes: single-use tickets on the control link, binary frames, credit flow control per direction, control frames first | CORE | done | `crates/ftll-link/src/lane.rs`, protocol `crates/ftll-protocol/src/lane.rs`; `tests/lane_load.rs`: 500 MB over TCP loopback at 2.5 GB/s with chat one-way p99 0.27 ms (release); `tests/behavior.rs` (credit bound, expired, reused and foreign tickets, reset after drop) | FTLL §2.5 |
-| Commander | Satellites dial out; link over memory, TCP+TLS, SSH stdio | CORE | todo | partial: transports and the link are in `crates/ftll-link`; TLS (C3) and satellites dialing the commander (C2b, C4) todo | FTLL §2.1 |
-| Commander | Lanes: relayed terminal, blob and tail streams with backpressure | CORE | todo | partial: lanes with backpressure on one link in `crates/ftll-link/src/lane.rs`; relaying between links (C4) and the blob store (C6) todo | FTLL §2.5 |
+| Commander links | The app and the satellite speak the link: requests, replies and subscriptions as link frames, `Hello.role` checked, `Welcome` names machine and log; an app still on JSON lines is told to update | CORE | done | `crates/ftll-satellite/src/server/`, `crates/ftll-client/src/connection.rs`, protocol 7 (`ClientRequest`, `Notification`); `crates/ftll-satellite/tests/handshake.rs` (role and version refusals, JSON-lines goodbye, non-link bytes); `apps/cli/tests/satellite.rs` (port 0 and `--stdio` over the link); every satellite and UI test runs over it | FTLL §2.1 |
+| Commander links | App reconnect on the link: resume shell and threads from cursors, resend unanswered commands under their ids, `Reconnect`'s backoff | CORE | done | `crates/ftll-client/tests/reconnect.rs` (the spine's tests, on link peers); `apps/cli/tests/fleet.rs`: two child satellites on port 0 with their own data, the app's satellite SIGKILLed with a command in flight and another sent while down, restarted on its port: one reply each, shell events in log order with none lost or repeated against a fresh replay | FTLL §2.3 |
+| Commander links | Blobs on lanes between app and satellite: `blob.put` (hash-checked, staged, atomic) and `blob.get` | CORE | done | `crates/ftll-satellite/src/server/blobs.rs`, `ftll_client::Client::{put_blob,get_blob}`; `crates/ftll-testkit/tests/blobs.rs` (round trip, missing, oversize, wrong hash or size, upload cut off leaves nothing); `tests/link_latency.rs`: 100 MB fetches back to back on the app's link while a reply streams, chat delta p99 0.41 to 0.53 ms at about 460 MB/s (release, three runs) | FTLL §2.5 |
+| Commander | Satellites dial out; link over memory, TCP+TLS, SSH stdio | CORE | todo | partial: transports and the link are in `crates/ftll-link`, and apps and satellites speak it (C2b); TLS (C3) and satellites dialing the commander (C4) todo | FTLL §2.1 |
+| Commander | Lanes: relayed terminal, blob and tail streams with backpressure | CORE | todo | partial: lanes with backpressure on one link in `crates/ftll-link/src/lane.rs`, carrying blobs between app and satellite (C2b); relaying between links (C4) and the commander's blob store (C6) todo | FTLL §2.5 |
 
 ## Commander, project hub and captains
 

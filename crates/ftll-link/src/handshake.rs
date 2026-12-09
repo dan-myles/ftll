@@ -69,6 +69,11 @@ async fn read_preamble<R: AsyncRead + Unpin>(reader: &mut R) -> Result<(), LinkE
             String::from_utf8_lossy(&got[prefix.len()..]).trim_end(),
             String::from_utf8_lossy(&PREAMBLE[prefix.len()..]).trim_end(),
         )))
+    } else if got.starts_with(b"{") {
+        // FTLL before protocol 7 spoke JSON lines; its first answer is a JSON goodbye.
+        Err(violation(
+            "the other side speaks FTLL's older JSON-lines protocol; update it",
+        ))
     } else {
         Err(violation("the other side is not an FTLL link"))
     }
@@ -122,6 +127,7 @@ where
         name: config.name.clone(),
         auth: config.auth.clone(),
         max_frame: config.max_frame,
+        software: config.software.clone(),
     });
     write_handshake(writer, true, &hello).await?;
     read_preamble(reader).await?;
@@ -195,6 +201,9 @@ where
         role: config.role,
         name: config.name.clone(),
         max_frame: config.max_frame,
+        software: config.software.clone(),
+        machine: config.machine.clone(),
+        log: config.log.clone(),
     });
     write_handshake(writer, true, &welcome).await?;
     Ok((hello, identity))

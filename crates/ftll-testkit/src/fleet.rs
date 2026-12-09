@@ -4,7 +4,7 @@
 //! in the test's own process. Only a crate that builds the `ftll` binary knows where it is
 //! (`env!("CARGO_BIN_EXE_ftll")`), so the caller passes its path.
 //!
-//! Grows into a commander and N satellites (units C2 and C4).
+//! Every client speaks `ftll-link`, as the app does. Grows into a commander and N satellites (C4).
 
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
@@ -35,11 +35,17 @@ impl Satellite {
     /// Starts `binary satellite --data-dir DATA --name NAME --port 0 --no-opencode` and waits until
     /// it listens.
     pub fn start(binary: &Path, data_dir: &Path, name: &str) -> std::io::Result<Self> {
+        Self::start_on(binary, data_dir, name, 0)
+    }
+
+    /// As [`Satellite::start`], on `port`.
+    pub fn start_on(binary: &Path, data_dir: &Path, name: &str, port: u16) -> std::io::Result<Self> {
+        let port = port.to_string();
         let mut child = Command::new(binary)
             .args([
                 "satellite",
                 "--port",
-                "0",
+                &port,
                 "--no-opencode",
                 "--name",
                 name,
@@ -92,7 +98,7 @@ impl Satellite {
         self.child.id()
     }
 
-    /// A client that has said hello.
+    /// A client linked to it.
     pub async fn client(&self) -> Client {
         Client::connect(self.addr).await
     }
@@ -181,6 +187,22 @@ impl Fleet {
 
     pub fn satellite(&self, index: usize) -> &Satellite {
         &self.satellites[index]
+    }
+
+    /// SIGKILLs satellite `index` and keeps its place, name, data folder and port for
+    /// [`Fleet::restart`].
+    pub fn kill(&mut self, index: usize) -> std::io::Result<ExitStatus> {
+        let satellite = &mut self.satellites[index];
+        satellite.child.kill()?;
+        satellite.child.wait()
+    }
+
+    /// Starts satellite `index` again on its data folder and port, after [`Fleet::kill`].
+    pub fn restart(&mut self, index: usize) -> std::io::Result<()> {
+        let old = &self.satellites[index];
+        let restarted = Satellite::start_on(&self.binary, &old.data_dir, &old.name, old.addr.port())?;
+        self.satellites[index] = restarted;
+        Ok(())
     }
 
     /// Takes satellite `index` out of the fleet, to stop or kill it.

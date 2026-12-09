@@ -27,6 +27,8 @@ pub mod transport;
 pub use error::LinkError;
 pub use handshake::{Authenticator, Trusted};
 pub use lane::{Lane, LaneReceiver, LaneSender, PendingLane};
-pub use link::{Accepted, Inbound, Incoming, IncomingRequest, Link, LinkConfig, MIN_FRAME, Payload, Remote};
+pub use link::{
+    Accepted, Inbound, Incoming, IncomingRequest, Link, LinkConfig, MIN_FRAME, Payload, PendingReply, Remote,
+};
 pub use reconnect::{Backoff, Cursor, Reconnect, Session, Status, Stopped};
 pub use transport::{Dialer, Stream};

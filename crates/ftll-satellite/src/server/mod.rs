@@ -1,30 +1,33 @@
-//! The transport: JSON lines over TCP on loopback (or one stream, such as stdio), one task per
-//! connection.
+//! The transport: clients link over `ftll-link` (loopback TCP, or one stream such as stdio), one
+//! task per link.
+//!
+//! A client's [`ClientRequest`]s arrive as link requests and are answered as link replies or
+//! errors. Subscriptions stream as link notifications. Blobs move on lanes ([`blobs`]).
 
+mod blobs;
 mod subscriptions;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use ftll_backend::Backend;
-use ftll_protocol::{
-    ClientMessage, DaemonMessage, ErrorCode, MachineId, PROTOCOL_VERSION, Reply, Request, RequestId,
-    RpcError, decode, encode,
-};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
+use ftll_link::transport::tcp::TcpListener;
+use ftll_link::{Inbound, IncomingRequest, Link, LinkConfig, LinkError, Stream, Trusted};
+use ftll_protocol::link::Role;
+use ftll_protocol::{ClientRequest, ErrorCode, MachineId, Reply, Request, RequestId, RpcError};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::AbortHandle;
 
 use crate::orchestrator::Orchestrator;
+pub use blobs::Blobs;
 use subscriptions::Topic;
 
-/// Messages queued for one client before its subscriptions wait (and, if it stays slow, fall
-/// behind and replay from the store).
-const OUTBOX: usize = 256;
+/// This build, as the handshake names it.
+pub const SOFTWARE: &str = concat!("ftll ", env!("CARGO_PKG_VERSION"));
 
-/// A connection's subscription tasks. Dropping it, on any exit from the connection, stops them:
-/// a dropped `AbortHandle` alone would leave them running.
+/// A link's subscription tasks. Dropping it, on any exit from the link, stops them: a dropped
+/// `AbortHandle` alone would leave them running.
 #[derive(Default)]
 struct Subscriptions(HashMap<RequestId, AbortHandle>);
 
@@ -39,132 +42,98 @@ impl Drop for Subscriptions {
 pub struct Server<B> {
     pub machine: MachineId,
     pub orchestrator: Arc<Orchestrator<B>>,
+    /// Where blobs are kept; `None` refuses blob requests.
+    pub blobs: Option<Blobs>,
 }
 
 impl<B: Backend> Server<B> {
+    pub fn new(machine: MachineId, orchestrator: Arc<Orchestrator<B>>) -> Self {
+        Self {
+            machine,
+            orchestrator,
+            blobs: None,
+        }
+    }
+
+    /// Keeps blobs in `dir`.
+    pub fn with_blobs(mut self, dir: PathBuf) -> Self {
+        self.blobs = Some(Blobs::new(dir));
+        self
+    }
+
+    /// This side of every link: a satellite, naming its machine and log.
+    fn link_config(&self) -> LinkConfig {
+        let mut config = LinkConfig::new(Role::Satellite, self.machine.as_str());
+        config.software = Some(SOFTWARE.into());
+        config.machine = Some(self.machine.clone());
+        config.log = Some(self.orchestrator.log().clone());
+        config
+    }
+
     /// Accepts clients until the listener fails.
-    pub async fn serve(self: Arc<Self>, listener: TcpListener) -> std::io::Result<()> {
+    pub async fn serve(self: Arc<Self>, listener: impl Into<TcpListener>) -> std::io::Result<()> {
+        let listener = listener.into();
         loop {
-            let (stream, peer) = listener.accept().await?;
+            let stream = listener.accept().await?;
             let server = self.clone();
             tokio::spawn(async move {
-                if let Err(error) = server.client(stream).await {
-                    tracing::warn!(%peer, %error, "client connection ended with an error");
+                let peer = stream.peer.clone();
+                if let Err(error) = server.connection(stream).await {
+                    tracing::warn!(%peer, %error, "client link ended with an error");
                 }
             });
         }
     }
 
-    async fn client(self: Arc<Self>, stream: TcpStream) -> std::io::Result<()> {
-        stream.set_nodelay(true)?;
-        let (read, write) = stream.into_split();
-        self.connection(read, write).await
-    }
-
-    /// Serves one client on a byte stream until it hangs up.
-    pub async fn connection(
-        self: Arc<Self>,
-        read: impl AsyncRead + Unpin + Send + 'static,
-        mut write: impl AsyncWrite + Unpin + Send + 'static,
-    ) -> std::io::Result<()> {
-        let (out, mut outbox) = mpsc::channel::<DaemonMessage>(OUTBOX);
-        let mut writer = tokio::spawn(async move {
-            while let Some(message) = outbox.recv().await {
-                let closing = matches!(message, DaemonMessage::Goodbye { .. });
-                let line = encode(&message).map_err(std::io::Error::other)?;
-                write.write_all(line.as_bytes()).await?;
-                if closing {
-                    break;
-                }
-            }
-            write.shutdown().await
-        });
-
-        let mut lines = BufReader::new(read).lines();
-        let mut greeted = false;
+    /// Serves one client on a byte stream until the link closes.
+    pub async fn connection(self: Arc<Self>, stream: Stream) -> Result<(), LinkError> {
+        let config = self.link_config();
+        let Some(stream) = turn_away_json_lines(stream, &config).await? else {
+            return Ok(());
+        };
+        // Only apps for now. Satellites and commanders link once the commander exists (unit C4).
+        // Loopback TCP and stdio vouch for the other end until pairing and tokens (unit C3).
+        let admit = Trusted::roles([Role::Client]);
+        let (link, mut incoming, accepted) = Link::accept(stream, config, &admit).await?;
+        tracing::info!(client = %accepted.hello.name, peer = %link.remote().peer, "client linked");
         let mut subscriptions = Subscriptions::default();
-        let mut written = None;
-        loop {
-            // A failed write ends the connection too, not only a failed read.
-            let line = tokio::select! {
-                line = lines.next_line() => line?,
-                result = &mut writer => {
-                    written = Some(result);
-                    break;
-                }
-            };
-            let Some(line) = line else { break };
-            let goodbye = |reason: String| DaemonMessage::Goodbye { reason };
-            let message = match decode::<ClientMessage>(&line) {
-                Ok(message) => message,
-                Err(error) => {
-                    let _ = out.send(goodbye(format!("unreadable message: {error}"))).await;
-                    break;
-                }
-            };
-            match message {
-                ClientMessage::Hello { protocol, .. } if protocol != PROTOCOL_VERSION => {
-                    let reason = format!(
-                        "protocol {protocol} is not supported; this daemon speaks {PROTOCOL_VERSION}"
-                    );
-                    let _ = out.send(goodbye(reason)).await;
-                    break;
-                }
-                ClientMessage::Hello { client, .. } => {
-                    greeted = true;
-                    tracing::info!(%client, "client connected");
-                    let welcome = DaemonMessage::Welcome {
-                        protocol: PROTOCOL_VERSION,
-                        daemon: concat!("ftll ", env!("CARGO_PKG_VERSION")).to_string(),
-                        machine: self.machine.clone(),
-                        log: self.orchestrator.log().clone(),
-                    };
-                    if out.send(welcome).await.is_err() {
-                        break;
-                    }
-                }
-                _ if !greeted => {
-                    let _ = out.send(goodbye("say hello first".into())).await;
-                    break;
-                }
-                ClientMessage::Ping { nonce } => {
-                    if out.send(DaemonMessage::Pong { nonce }).await.is_err() {
-                        break;
-                    }
-                }
-                ClientMessage::Request { id, request } => {
+        while let Some(inbound) = incoming.next().await {
+            match inbound {
+                Inbound::Request(request) => {
                     subscriptions.0.retain(|_, task| !task.is_finished());
-                    self.request(id, request, &out, &mut subscriptions.0).await;
+                    self.request(request, &link, &mut subscriptions.0).await;
+                }
+                Inbound::Notify(payload) => {
+                    tracing::debug!(?payload, "ignored a notification from a client");
                 }
             }
         }
         drop(subscriptions);
-        drop(out);
-        match written {
-            Some(result) => result.map_err(std::io::Error::other)?,
-            None => writer.await.map_err(std::io::Error::other)?,
+        match link.error() {
+            Some(error) if !closed_cleanly(&error) => Err(error),
+            _ => Ok(()),
         }
     }
 
     async fn request(
         &self,
-        id: RequestId,
-        request: Request,
-        out: &mpsc::Sender<DaemonMessage>,
+        incoming: IncomingRequest,
+        link: &Link,
         subscriptions: &mut HashMap<RequestId, AbortHandle>,
     ) {
-        let respond = |id: RequestId, result: Result<Reply, RpcError>| match result {
-            Ok(reply) => DaemonMessage::Reply { id, reply },
-            Err(error) => DaemonMessage::Error { id, error },
+        let ClientRequest { id, request } = match incoming.decode() {
+            Ok(request) => request,
+            Err(error) => {
+                let _ = incoming.fail(RpcError::new(ErrorCode::BadRequest, error.to_string()));
+                return;
+            }
         };
         let (topic, after) = match request {
             Request::Command(command) => {
-                // Commands can wait on the backend; don't hold up this connection's other requests.
+                // Commands can wait on the backend; don't hold up this link's other requests.
                 let orchestrator = self.orchestrator.clone();
-                let out = out.clone();
                 tokio::spawn(async move {
-                    let result = orchestrator.handle(id.clone(), command).await;
-                    let _ = out.send(respond(id, result)).await;
+                    let _ = answer(incoming, orchestrator.handle(id, command).await);
                 });
                 return;
             }
@@ -176,7 +145,25 @@ impl<B: Backend> Server<B> {
                     }
                     None => Err(RpcError::new(ErrorCode::NotFound, "no such subscription")),
                 };
-                let _ = out.send(respond(id, result)).await;
+                let _ = answer(incoming, result);
+                return;
+            }
+            Request::BlobGet { blob } => {
+                match &self.blobs {
+                    Some(blobs) => blobs.get(incoming, link.clone(), blob),
+                    None => {
+                        let _ = incoming.fail(no_blobs());
+                    }
+                }
+                return;
+            }
+            Request::BlobPut { blob, size, ticket } => {
+                match &self.blobs {
+                    Some(blobs) => blobs.put(incoming, link.clone(), blob, size, ticket),
+                    None => {
+                        let _ = incoming.fail(no_blobs());
+                    }
+                }
                 return;
             }
             Request::SubscribeShell { after } => (Topic::Shell, after),
@@ -187,33 +174,94 @@ impl<B: Backend> Server<B> {
                 ErrorCode::Conflict,
                 "that request id already names a subscription",
             );
-            let _ = out.send(respond(id, Err(error))).await;
+            let _ = incoming.fail(error);
             return;
         }
         let live = self.orchestrator.live();
-        match subscriptions::start(&self.orchestrator, &topic, after).await {
+        let (initial, cursor) = match subscriptions::start(&self.orchestrator, &topic, after).await {
+            Ok(started) => started,
             Err(error) => {
-                let _ = out.send(respond(id, Err(error))).await;
+                let _ = incoming.fail(error);
+                return;
             }
-            Ok((initial, cursor)) => {
-                if out
-                    .send(respond(id.clone(), Ok(Reply::Subscribed)))
-                    .await
-                    .is_err()
-                {
-                    return;
-                }
-                let task = tokio::spawn(subscriptions::follow(
-                    self.orchestrator.clone(),
-                    live,
-                    topic,
-                    id.clone(),
-                    initial,
-                    cursor,
-                    out.clone(),
-                ));
-                subscriptions.insert(id, task.abort_handle());
+        };
+        let initial = match subscriptions::encode(&id, initial, link) {
+            Ok(initial) => initial,
+            Err(error) => {
+                let _ = incoming.fail(error);
+                return;
             }
+        };
+        // The reply goes out before the subscription's first item: both queue on the same link.
+        if incoming.reply(&Reply::Subscribed).is_err() {
+            return;
         }
+        let task = tokio::spawn(subscriptions::follow(
+            self.orchestrator.clone(),
+            live,
+            topic,
+            id.clone(),
+            initial,
+            cursor,
+            link.clone(),
+        ));
+        subscriptions.insert(id, task.abort_handle());
     }
+}
+
+fn answer(incoming: IncomingRequest, result: Result<Reply, RpcError>) -> Result<(), LinkError> {
+    match result {
+        Ok(reply) => incoming.reply(&reply),
+        Err(error) => incoming.fail(error),
+    }
+}
+
+fn no_blobs() -> RpcError {
+    RpcError::new(ErrorCode::Unsupported, "this machine keeps no blobs")
+}
+
+/// A goodbye or hang-up from the client is how links normally end.
+fn closed_cleanly(error: &LinkError) -> bool {
+    match error {
+        LinkError::Closed(reason) => {
+            reason.starts_with("the other side said goodbye") || reason.starts_with("the other side hung up")
+        }
+        _ => false,
+    }
+}
+
+/// FTLL before protocol 7 spoke JSON lines and opened with `{"type":"hello",…}`. Such a client
+/// gets a JSON-lines goodbye it can show, instead of a silent hang-up. Anything else goes on to
+/// the link handshake with its first byte put back.
+async fn turn_away_json_lines(mut stream: Stream, config: &LinkConfig) -> Result<Option<Stream>, LinkError> {
+    let mut first = [0u8; 1];
+    let read = tokio::time::timeout(config.handshake_timeout, stream.reader.read_exact(&mut first)).await;
+    match read {
+        Err(_) => return Err(LinkError::closed("handshake timed out")),
+        // Connected and closed without a byte: a port probe, such as `ftll doctor`'s or a script's.
+        Ok(Err(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Ok(Err(error)) => return Err(LinkError::closed(format!("reading the preamble: {error}"))),
+        Ok(Ok(_)) => {}
+    }
+    if first[0] == b'{' {
+        let goodbye = serde_json::json!({
+            "type": "goodbye",
+            "reason": format!(
+                "this FTLL ({SOFTWARE}) speaks protocol {}; update the app",
+                ftll_protocol::PROTOCOL_VERSION
+            ),
+        });
+        let line = format!("{goodbye}\n");
+        let _ = tokio::time::timeout(config.handshake_timeout, async {
+            stream.writer.write_all(line.as_bytes()).await?;
+            stream.writer.shutdown().await
+        })
+        .await;
+        tracing::info!(peer = %stream.peer, "turned away a client speaking JSON lines");
+        return Ok(None);
+    }
+    Ok(Some(stream.map(
+        |reader| Box::new(std::io::Cursor::new(first).chain(reader)),
+        |writer| writer,
+    )))
 }

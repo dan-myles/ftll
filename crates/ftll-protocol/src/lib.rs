@@ -1,11 +1,11 @@
-//! The contract between FTLL clients (desktop, web, mobile) and `ftlld`, the daemon that runs on
-//! every machine.
+//! The contract between FTLL clients (desktop, web, mobile) and the machines they drive.
 //!
-//! Every message is one JSON object per line. The same messages travel over a local socket, an SSH
-//! tunnel or a peer-to-peer link, so nothing here may assume the client and daemon share a
-//! filesystem.
+//! Messages are JSON payloads in the frames of a link ([`link`]): in memory, over TCP, or over an
+//! SSH session's stdio. Nothing here may assume the client and the machine share a filesystem.
 //!
-//! - [`rpc`]: connection framing: handshake, requests, responses, errors, stream items.
+//! - [`link`]: the link framing, its handshake and roles.
+//! - [`lane`]: bulk byte streams beside a link's control traffic, and blob ids.
+//! - [`rpc`]: what a client asks for and what comes back: requests, errors, stream items.
 //! - [`model`]: what the daemon owns: projects, threads, runs and turn items.
 //! - [`command`]: what a client asks the daemon to do, and the replies.
 //! - [`event`]: what happened, as appended to the daemon's event log.
@@ -34,7 +34,7 @@ pub use model::{
     ApprovalDecision, FilePatch, ImagePart, ItemStatus, Project, Run, RunOutcome, RunStatus, Thread,
     ThreadStatus, Todo, TodoStatus, TokenUsage, TurnItem, TurnItemBody,
 };
-pub use rpc::{ClientMessage, DaemonMessage, ErrorCode, Request, RpcError, StreamItem};
+pub use rpc::{ClientRequest, ErrorCode, Notification, Request, RpcError, StreamItem};
 pub use shell::ShellSnapshot;
 pub use sidebar::{Abilities, Placement, ProjectSidebar, SearchHit, Shelf, ThreadSidebar, TitleSource};
 pub use thread::ThreadSnapshot;
@@ -44,8 +44,9 @@ use serde::{Deserialize, Serialize};
 /// Bumped on any change old clients or daemons would misread. 2: commands, the event log, and the
 /// shell and thread streams. 3: `run.interrupt` names the run it stops.
 /// 4: thread statuses, shelves, search and thread management. 6: todo, subagent, compaction and
-/// usage items; item times and parents (5 is taken by another branch).
-pub const PROTOCOL_VERSION: u32 = 6;
+/// usage items; item times and parents (5 is taken by another branch). 7: clients and satellites
+/// talk over `ftll-link` (framing `FTLL-LINK/1`) instead of JSON lines; blobs travel on lanes.
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

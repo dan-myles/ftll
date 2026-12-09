@@ -47,6 +47,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ids::{LogId, MachineId};
+
 /// Written first by both sides. The digit before the newline is the link framing version.
 pub const PREAMBLE: &[u8; 12] = b"FTLL-LINK/1\n";
 
@@ -99,6 +101,9 @@ pub struct Hello {
     /// The largest frame the dialer accepts. The acceptor never sends a bigger one.
     #[serde(default = "default_max_frame")]
     pub max_frame: u32,
+    /// The dialer's build, such as `ftll 0.1.0`, for logs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +115,16 @@ pub struct Welcome {
     /// The largest frame the acceptor accepts. The dialer never sends a bigger one.
     #[serde(default = "default_max_frame")]
     pub max_frame: u32,
+    /// The acceptor's build, such as `ftll 0.1.0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software: Option<String>,
+    /// The machine whose log this link serves, when the acceptor has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<MachineId>,
+    /// The identity of the acceptor's event log. Cursors ([`crate::Seq`]) from a different log
+    /// mean nothing here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<LogId>,
 }
 
 fn default_max_frame() -> u32 {
@@ -171,6 +186,7 @@ mod tests {
             name: "studio".into(),
             auth: None,
             max_frame: MAX_FRAME,
+            software: None,
         });
         let json = serde_json::to_string(&hello).unwrap();
         assert_eq!(
@@ -187,6 +203,29 @@ mod tests {
             panic!("not a welcome");
         };
         assert_eq!(welcome.max_frame, MAX_FRAME);
+        assert_eq!(
+            (welcome.machine, welcome.log, welcome.software),
+            (None, None, None)
+        );
+    }
+
+    #[test]
+    fn a_satellite_welcome_names_its_machine_and_log() {
+        let welcome = Handshake::Welcome(Welcome {
+            protocol: 7,
+            role: Role::Satellite,
+            name: "studio".into(),
+            max_frame: MAX_FRAME,
+            software: Some("ftll 0.1.0".into()),
+            machine: Some("studio".into()),
+            log: Some("log_1".into()),
+        });
+        let json = serde_json::to_string(&welcome).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"welcome","protocol":7,"role":"satellite","name":"studio","max_frame":16777216,"software":"ftll 0.1.0","machine":"studio","log":"log_1"}"#
+        );
+        assert_eq!(serde_json::from_str::<Handshake>(&json).unwrap(), welcome);
     }
 
     #[test]

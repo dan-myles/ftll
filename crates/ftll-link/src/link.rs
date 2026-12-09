@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use ftll_protocol::lane::{DATA_CHUNK, DEFAULT_WINDOW, LaneKind, LaneTicket};
 use ftll_protocol::link::{Hello, MAX_FRAME, Role, Welcome, kind};
-use ftll_protocol::{ErrorCode, RpcError};
+use ftll_protocol::{ErrorCode, LogId, MachineId, RpcError};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncWrite, AsyncWriteExt, BufReader, BufWriter};
@@ -37,6 +37,11 @@ pub struct LinkConfig {
     pub name: String,
     /// The credential a dialer presents; ignored when accepting.
     pub auth: Option<String>,
+    /// This side's build, such as `ftll 0.1.0`, sent in the handshake for logs.
+    pub software: Option<String>,
+    /// The machine and event log this side serves, announced in `Welcome` when accepting.
+    pub machine: Option<MachineId>,
+    pub log: Option<LogId>,
     /// The largest frame this side reads. Announced in the handshake; at least [`MIN_FRAME`].
     pub max_frame: u32,
     /// Bounds connecting's handshake.
@@ -65,6 +70,9 @@ impl LinkConfig {
             role,
             name: name.into(),
             auth: None,
+            software: None,
+            machine: None,
+            log: None,
             max_frame: MAX_FRAME,
             handshake_timeout: Duration::from_secs(10),
             request_timeout: Duration::from_secs(30),
@@ -358,6 +366,12 @@ impl Link {
         &self.shared.config
     }
 
+    /// The largest frame the other side reads, from the handshake. A notification's payload may
+    /// be one byte shorter.
+    pub fn peer_max_frame(&self) -> u32 {
+        self.shared.peer_max_frame
+    }
+
     /// Sends `value` as a request and decodes the reply, within the default deadline.
     pub async fn request<T: Serialize + ?Sized, R: DeserializeOwned>(
         &self,
@@ -378,6 +392,13 @@ impl Link {
     /// Sends a request and waits up to `timeout` for its reply. The deadline travels with the
     /// request so the other side can give up too; on timeout this side also sends a cancel.
     pub async fn request_raw(&self, payload: Payload, timeout: Duration) -> Result<Payload, LinkError> {
+        self.start_request(payload, timeout)?.reply().await
+    }
+
+    /// Queues a request now and returns the wait for its reply. Requests started one after the
+    /// other leave in that order, whenever their replies are awaited. Dropping the
+    /// [`PendingReply`] before it resolves cancels the request.
+    pub fn start_request(&self, payload: Payload, timeout: Duration) -> Result<PendingReply, LinkError> {
         let shared = &self.shared;
         let id = shared.next_request.fetch_add(1, Ordering::Relaxed);
         let frame = Frame::Request {
@@ -398,16 +419,13 @@ impl Link {
             shared.state().pending.remove(&id);
             return Err(error);
         }
-        drop(frame);
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(outcome)) => outcome,
-            Ok(Err(_)) => Err(shared.close_reason()),
-            Err(_) => {
-                shared.state().pending.remove(&id);
-                let _ = shared.push_frame(&Frame::Cancel { id }, true);
-                Err(LinkError::Timeout(timeout))
-            }
-        }
+        Ok(PendingReply {
+            id,
+            rx: Some(rx),
+            deadline: Instant::now() + timeout,
+            timeout,
+            shared: shared.clone(),
+        })
     }
 
     /// Sends a message that expects no reply.
@@ -463,6 +481,49 @@ impl Link {
         match watch.wait_for(Option::is_some).await {
             Ok(error) => error.clone().expect("checked by wait_for"),
             Err(_) => LinkError::closed("link dropped"),
+        }
+    }
+}
+
+/// A request on its way: [`PendingReply::reply`] waits for the answer.
+pub struct PendingReply {
+    id: u64,
+    rx: Option<oneshot::Receiver<Result<Payload, LinkError>>>,
+    deadline: Instant,
+    timeout: Duration,
+    shared: Arc<Shared>,
+}
+
+impl std::fmt::Debug for PendingReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingReply")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PendingReply {
+    /// The reply, or why there is none: the deadline passed, the other side answered with an
+    /// error, or the link closed.
+    pub async fn reply(mut self) -> Result<Payload, LinkError> {
+        let rx = self.rx.as_mut().expect("awaited once");
+        let outcome = match tokio::time::timeout_at(self.deadline, rx).await {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(_)) => Err(self.shared.close_reason()),
+            Err(_) => {
+                // Drop sends the cancel.
+                return Err(LinkError::Timeout(self.timeout));
+            }
+        };
+        self.rx = None;
+        outcome
+    }
+}
+
+impl Drop for PendingReply {
+    fn drop(&mut self) {
+        if self.rx.is_some() && self.shared.state().pending.remove(&self.id).is_some() {
+            let _ = self.shared.push_frame(&Frame::Cancel { id: self.id }, true);
         }
     }
 }

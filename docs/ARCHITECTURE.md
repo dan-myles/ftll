@@ -12,27 +12,28 @@ apps/mobile
         │
 crates/ftll-ui                           State, views, scenes. Reaches machines only through ftll-client.
         │
-crates/ftll-client                       One connection: reconnect, resume, and the state fold.
+crates/ftll-client                       One link to a machine: resume, resend, blobs, and the state fold.
         │
-crates/ftll-protocol                     The contract. Versioned, JSON lines, transport-agnostic.
+crates/ftll-link                         Machine links: transports (memory, TCP, stdio), symmetric
+        │                                framing, reconnect with backoff, lanes. Used by apps and roles.
+crates/ftll-protocol                     The contract. Versioned JSON payloads, transport-agnostic.
 
 apps/cli (ftll)                          The headless binary: `ftll up`, `ftll satellite`, `ftll doctor`.
         │
 crates/ftll-satellite                    The satellite role, a library: owns everything on its machine.
-        │                    \
+        │                    \           Serves apps over ftll-link.
 crates/ftll-store                 crates/ftll-backend      The event log and projections; the Backend trait.
                                          │
                                   crates/ftll-opencode, (later) others   Each drives one agent harness.
 
-crates/ftll-link                         Machine links (transports, symmetric framing, reconnect, lanes),
-                                         used by the commander and satellites from unit C2 on.
 crates/ftll-design                       The design system and its gallery.
 crates/ftll-testkit                      Dev-only: scripted backend, test client, a Fleet of child `ftll`s.
 ```
 
 Dependencies point down only. Hosts depend on `ftll-ui` and pick a connection from `ftll-client`;
 `ftll-ui` never depends on a role or a backend; backends never depend on each other. `apps/cli`
-depends on the roles; `ftll-satellite` depends on `ftll-store` and the backends. The commander
+depends on the roles; `ftll-satellite` depends on `ftll-store`, `ftll-link` and the backends;
+`ftll-client` and the roles share `ftll-link`, which depends only on `ftll-protocol`. The commander
 (`ftll-commander`, later) depends on `ftll-store` and `ftll-link` and never on a backend crate,
 which is how "the commander never runs a model" is enforced by the build.
 
@@ -55,7 +56,9 @@ which is how "the commander never runs a model" is enforced by the build.
 
 | Module | Holds |
 | --- | --- |
-| `rpc` | Framing: `Hello`/`Welcome`, `Request { id, request }`, one `Reply` or `Error` per id, `Stream` items per subscription |
+| `link` | The link framing (`FTLL-LINK/1`): frame kinds, `Hello`/`Welcome` (role, name, frame limit; the acceptor's machine and log), refusals, roles |
+| `lane` | Lane tickets and kinds, `BlobId` (SHA-256 hex), the window and chunk sizes, `MAX_BLOB` |
+| `rpc` | What rides a link: `ClientRequest { id, request }` as a link request answered by one `Reply` or `RpcError`, and `Notification::Stream` items per subscription; `blob.get`/`blob.put` |
 | `ids` | `Seq`, `LogId` and one id type per entity |
 | `model` | `Project`, `Thread`, `Run`, `TurnItem` and its `TurnItemBody` union (after T3 Code's `OrchestrationV2TurnItem`) |
 | `command` | Client → daemon commands (`project.add`, `project.list`, `thread.create`, `message.send`, `run.interrupt`, `approval.respond`) and their `Reply`s |
@@ -75,6 +78,29 @@ A subscription (`subscribe_shell`, `subscribe_thread`) answers with a snapshot, 
 events after `after` when that cursor belongs to this log. `Welcome.log` names the log; a client
 whose cursors came from another log (wiped data, another machine) drops them.
 
+### Links and lanes
+
+Apps and satellites talk over `ftll-link` (protocol 7). A link is one byte stream (loopback TCP
+today, a satellite's stdin and stdout over SSH, in-memory for `ftll up` once the commander exists)
+carrying length-prefixed frames after the `FTLL-LINK/1` preamble. The dialer's `Hello` names its
+role; a satellite takes `client` links only until the commander exists, and refuses other versions.
+Each `ClientRequest` is a link request: the link's own request id correlates the reply on that link,
+while the `RequestId` inside stays the idempotency key across links. Each request has a deadline;
+`ftll-client` sends a command again under the same `RequestId` when its deadline passes, which the
+satellite joins to the first attempt. Subscription items are link notifications, sent after the
+subscribe's reply. Keepalive pings close a link that goes quiet.
+
+Bulk bytes ride **lanes** on the same stream with per-lane credit, so a transfer never delays a
+control frame by more than one 64 KB chunk. Today's use is blobs: `blob.put` (the app opens a lane;
+the satellite hashes the bytes into `blobs/tmp/` and moves them to `blobs/<sha256>` only when size and
+hash match) and `blob.get` (the satellite opens a lane and streams the file). A 100 MB blob moving
+while a reply streams keeps chat delta p99 under 5 ms (`ftll-testkit/tests/link_latency.rs`).
+
+`ftll-client` keeps its link up with `ftll-link`'s `Reconnect` (jittered backoff from 200 ms to 5 s)
+and, on every new link, resubscribes from its cursors, resends unanswered commands and restarts
+unfinished blob transfers. An app that still speaks JSON lines gets a JSON goodbye telling it to
+update.
+
 ## Binaries
 
 | Binary | Crate | What |
@@ -83,7 +109,7 @@ whose cursors came from another log (wiped data, another machine) drops them.
 | `ftll-desktop` | `apps/desktop` | The Rune app. |
 
 `ftll satellite --port 0` picks a free port and prints `ftll satellite listening on ADDR` on stdout
-once it listens. `--stdio` serves one client on stdin and stdout (as over SSH), logs to stderr, and
+once it listens. `--stdio` serves one link on stdin and stdout (as over SSH), logs to stderr, and
 stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it is
 (the files keep their names, `ftlld.sqlite` and `ftlld.lock`).
 
@@ -94,7 +120,7 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
 | Module | Owns |
 | --- | --- |
 | `config` | Flags, environment and the data folder |
-| `server` | TCP on loopback (or one stdio stream), the handshake, requests, and subscriptions that replay from a cursor then follow live events |
+| `server` | Links on loopback TCP (or one stdio stream), the role check, requests, subscriptions that replay from a cursor then follow live events, and blobs on lanes (`server/blobs.rs`) |
 | `store` | The satellite's database (`~/.ftll/ftlld.sqlite`, or `FTLL_DATA_DIR`): `ftll-store`'s log with the satellite's own tables (backend sessions, item keys, message refs) as its own migration subject |
 | `orchestrator` | Commands and backend events in, events out. The only writer; appends and publishes under one lock, on Tokio's blocking pool, so subscribers see log order and async workers never wait on SQLite. Backend events are applied in batches |
 | `projects`, `threads` | Domain rules: folder resolution, ids, how a run's open items close |

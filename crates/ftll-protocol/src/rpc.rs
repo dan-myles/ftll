@@ -1,36 +1,30 @@
-//! Connection framing.
+//! What a client and a machine say over a link ([`crate::link`]).
 //!
-//! 1. The client sends [`ClientMessage::Hello`]; the daemon answers [`DaemonMessage::Welcome`] or
-//!    [`DaemonMessage::Goodbye`].
-//! 2. The client sends [`ClientMessage::Request`]s, each with a fresh [`RequestId`]. Every request
-//!    gets exactly one [`DaemonMessage::Reply`] or [`DaemonMessage::Error`] with the same id.
+//! 1. The client dials with [`crate::link::Hello`] (`role: client`); the machine answers
+//!    [`crate::link::Welcome`], which names its machine and log, or refuses.
+//! 2. The client sends [`ClientRequest`]s as link requests, each with a fresh [`RequestId`]. Each
+//!    gets one link reply carrying a [`crate::Reply`], or a link error carrying an [`RpcError`]. The
+//!    `RequestId` is the idempotency key: it survives reconnects, unlike the link's own request
+//!    ids, so a command resent on a new link with the same id runs once.
 //! 3. A subscribe request's id names the subscription: its snapshot and events arrive as
-//!    [`DaemonMessage::Stream`] until [`Request::Unsubscribe`] or the connection closes.
+//!    [`Notification::Stream`] link notifications until [`Request::Unsubscribe`] or the link
+//!    closes. The reply to the subscribe always comes before its first item.
+//! 4. Bulk bytes go on lanes ([`crate::lane`]): [`Request::BlobGet`] and [`Request::BlobPut`].
 
 use serde::{Deserialize, Serialize};
 
-use crate::command::{Command, Reply};
+use crate::command::Command;
 use crate::event::EventRecord;
-use crate::ids::{LogId, MachineId, RequestId, Seq, ThreadId};
+use crate::ids::{RequestId, Seq, ThreadId};
+use crate::lane::{BlobId, LaneTicket};
 use crate::shell::ShellSnapshot;
 use crate::thread::ThreadSnapshot;
 
+/// The payload of every link request a client sends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ClientMessage {
-    /// First message on every connection.
-    Hello {
-        protocol: u32,
-        client: String,
-    },
-    /// Ask the daemon to reply with [`DaemonMessage::Pong`].
-    Ping {
-        nonce: u64,
-    },
-    Request {
-        id: RequestId,
-        request: Request,
-    },
+pub struct ClientRequest {
+    pub id: RequestId,
+    pub request: Request,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -49,34 +43,26 @@ pub enum Request {
     Unsubscribe {
         subscription: RequestId,
     },
+    // Links
+    /// Fetch a blob. The reply is [`crate::Reply::Blob`], whose ticket the client accepts to read the
+    /// bytes; the lane ends after exactly `size` bytes.
+    BlobGet {
+        blob: BlobId,
+    },
+    /// Store a blob. The client opens a lane, sends its ticket here, and writes the bytes once the
+    /// machine accepts it. The reply ([`crate::Reply::Accepted`]) comes once the bytes are stored and
+    /// their SHA-256 matched `blob`. Storing a blob the machine already has is a no-op.
+    BlobPut {
+        blob: BlobId,
+        size: u64,
+        ticket: LaneTicket,
+    },
 }
 
+/// The payload of every link notification a machine sends a client.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum DaemonMessage {
-    /// Reply to [`ClientMessage::Hello`] when the protocol versions match. A `log` different from
-    /// the one a client's cursors came from means those cursors are void.
-    Welcome {
-        protocol: u32,
-        daemon: String,
-        machine: MachineId,
-        log: LogId,
-    },
-    /// The connection is about to close, and why.
-    Goodbye {
-        reason: String,
-    },
-    Pong {
-        nonce: u64,
-    },
-    Reply {
-        id: RequestId,
-        reply: Reply,
-    },
-    Error {
-        id: RequestId,
-        error: RpcError,
-    },
+pub enum Notification {
     Stream {
         subscription: RequestId,
         item: StreamItem,
@@ -138,7 +124,7 @@ mod tests {
 
     #[test]
     fn stream_events_round_trip_as_single_lines() {
-        let message = DaemonMessage::Stream {
+        let message = Notification::Stream {
             subscription: "sub-1".into(),
             item: StreamItem::Event(EventRecord {
                 seq: Seq(7),
@@ -163,7 +149,7 @@ mod tests {
         };
         let line = encode(&message).unwrap();
         assert_eq!(line.matches('\n').count(), 1, "embedded newlines are escaped");
-        assert_eq!(decode::<DaemonMessage>(&line).unwrap(), message);
+        assert_eq!(decode::<Notification>(&line).unwrap(), message);
     }
 
     // Transcript
@@ -188,7 +174,7 @@ mod tests {
 
     #[test]
     fn commands_use_dotted_names_on_the_wire() {
-        let message = ClientMessage::Request {
+        let message = ClientRequest {
             id: "r1".into(),
             request: Request::Command(Command::ProjectAdd {
                 path: "/src/app".into(),
@@ -197,14 +183,38 @@ mod tests {
         let line = encode(&message).unwrap();
         assert_eq!(
             line,
-            "{\"type\":\"request\",\"id\":\"r1\",\"request\":{\"kind\":\"command\",\"command\":\"project.add\",\"path\":\"/src/app\"}}\n"
+            "{\"id\":\"r1\",\"request\":{\"kind\":\"command\",\"command\":\"project.add\",\"path\":\"/src/app\"}}\n"
         );
-        assert_eq!(decode::<ClientMessage>(&line).unwrap(), message);
+        assert_eq!(decode::<ClientRequest>(&line).unwrap(), message);
     }
 
     #[test]
     fn a_resume_names_its_cursor() {
         let line = encode(&Request::SubscribeShell { after: Some(Seq(3)) }).unwrap();
         assert_eq!(line, "{\"kind\":\"subscribe_shell\",\"after\":3}\n");
+    }
+
+    // Links
+    #[test]
+    fn blob_requests_carry_their_lane_ticket() {
+        let blob = crate::lane::BlobId::parse(&"ab".repeat(32)).unwrap();
+        let put = Request::BlobPut {
+            blob: blob.clone(),
+            size: 3,
+            ticket: LaneTicket {
+                lane: crate::lane::LaneId(5),
+                kind: crate::lane::LaneKind::Blob,
+                size: Some(3),
+                route: crate::lane::LaneRoute::Link,
+            },
+        };
+        let json = serde_json::to_string(&put).unwrap();
+        assert_eq!(
+            json,
+            format!(
+                r#"{{"kind":"blob_put","blob":"{blob}","size":3,"ticket":{{"lane":5,"kind":"blob","size":3,"route":"link"}}}}"#
+            )
+        );
+        assert_eq!(serde_json::from_str::<Request>(&json).unwrap(), put);
     }
 }

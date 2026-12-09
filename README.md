@@ -13,7 +13,7 @@ FTLL is written in Rust on [Rune](https://github.com/anomalyco/rune), Anomaly's 
 
 ```text
  FTLL app (ftll-desktop; web and mobile later)
-    │  ftll-client ── ftll-protocol: JSON lines
+    │  ftll-client ── ftll-link: loopback TCP today
     ▼
  commander (one per fleet; planned)   projects, captains, hub, config, a mirror of every thread
     │  ftll-link: memory (ftll up), TCP+TLS on LAN or Tailscale, SSH stdio

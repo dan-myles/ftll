@@ -1,14 +1,16 @@
 //! `ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH]`: checks that this machine can
 //! run FTLL and says what it found in plain sentences, one per check. Exits 1 if any check fails.
 
-use std::io::{BufRead, BufReader, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::io::Write;
+use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 
+use ftll_link::transport::tcp::TcpDialer;
+use ftll_link::{Dialer, Link, LinkConfig, LinkError};
 use ftll_opencode::http::OPENCODE_VERSION;
-use ftll_protocol::{ClientMessage, DaemonMessage, PROTOCOL_VERSION, decode, encode};
+use ftll_protocol::link::Role;
 
 /// How long `opencode --version` and a handshake on the port may take.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -240,27 +242,36 @@ fn port(port: u16) -> Finding {
     }
 }
 
-/// Says hello to whatever listens at `addr`; what it is, if it is FTLL.
+/// Links to whatever listens at `addr`; what it is, if it is FTLL.
 fn handshake(addr: SocketAddr) -> Option<String> {
-    let mut stream = TcpStream::connect_timeout(&addr, PATIENCE).ok()?;
-    stream.set_read_timeout(Some(PATIENCE)).ok()?;
-    stream.set_write_timeout(Some(PATIENCE)).ok()?;
-    let hello = ClientMessage::Hello {
-        protocol: PROTOCOL_VERSION,
-        client: "ftll doctor".into(),
-    };
-    stream.write_all(encode(&hello).ok()?.as_bytes()).ok()?;
-    let mut line = String::new();
-    // One line, bounded so a peer that never sends a newline can't make it grow without end.
-    BufReader::new(std::io::Read::take(&stream, 64 * 1024))
-        .read_line(&mut line)
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
         .ok()?;
-    match decode::<DaemonMessage>(&line).ok()? {
-        DaemonMessage::Welcome { daemon, machine, .. } => Some(format!("{daemon} on machine {machine}")),
-        // An FTLL that speaks another protocol version says goodbye to this hello.
-        DaemonMessage::Goodbye { reason } => Some(format!("a version that says: {reason}")),
-        _ => None,
-    }
+    runtime.block_on(async {
+        let mut config = LinkConfig::new(Role::Client, "ftll doctor");
+        config.handshake_timeout = PATIENCE;
+        let linked = tokio::time::timeout(PATIENCE, async {
+            let stream = TcpDialer::new(addr.to_string()).dial().await.ok()?;
+            Some(Link::dial(stream, config).await)
+        })
+        .await
+        .ok()??;
+        match linked {
+            Ok((link, _, welcome)) => {
+                link.close("doctor is done");
+                let software = welcome.software.unwrap_or_else(|| "FTLL".into());
+                let machine = welcome.machine.map(|machine| machine.0).unwrap_or(welcome.name);
+                Some(format!("{software} on machine {machine}"))
+            }
+            // An FTLL that speaks another protocol version, or doesn't take apps, refuses.
+            Err(LinkError::Refused(refusal)) => Some(format!("a version that says: {}", refusal.reason)),
+            Err(LinkError::Closed(reason)) if reason.contains("JSON-lines") => {
+                Some("an older FTLL that speaks JSON lines".into())
+            }
+            Err(_) => None,
+        }
+    })
 }
 
 #[cfg(test)]

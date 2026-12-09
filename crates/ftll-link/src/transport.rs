@@ -186,6 +186,12 @@ pub mod tcp {
         inner: tokio::net::TcpListener,
     }
 
+    impl From<tokio::net::TcpListener> for TcpListener {
+        fn from(inner: tokio::net::TcpListener) -> Self {
+            Self { inner }
+        }
+    }
+
     impl TcpListener {
         pub async fn bind(addr: impl tokio::net::ToSocketAddrs) -> io::Result<Self> {
             Ok(Self {

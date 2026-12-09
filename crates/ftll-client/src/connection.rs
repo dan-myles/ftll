@@ -1,29 +1,48 @@
-//! One connection to one daemon, kept alive on a background thread.
+//! One link to one machine, kept up on a background thread.
 //!
-//! It reconnects with backoff, resumes the shell and every watched thread from the last [`Seq`]
-//! it delivered, and resends commands the daemon never answered with their original request ids,
-//! which the daemon deduplicates. Everything it learns goes to the `on_update` callback.
+//! `ftll-link`'s [`Reconnect`] dials, backs off and redials. On every new link this resumes the
+//! shell and every watched thread from the last [`Seq`] it delivered, and resends commands the
+//! machine never answered with their original request ids, which the machine deduplicates.
+//! Blobs move on lanes of the same link. Everything it learns goes to the `on_update` callback.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ftll_link::reconnect::{Backoff, Cursor, Reconnect, Session, Status, Stopped};
+use ftll_link::transport::tcp::TcpDialer;
+use ftll_link::{Dialer, Inbound, Incoming, Link, LinkConfig, LinkError, Payload, Stream};
+use ftll_protocol::lane::{BlobId, LaneKind, MAX_BLOB};
+use ftll_protocol::link::{Role, Welcome};
 use ftll_protocol::{
-    ClientMessage, Command, DaemonMessage, ErrorCode, LogId, PROTOCOL_VERSION, Request, RequestId, Seq,
-    StreamItem, ThreadId, decode, encode,
+    ClientRequest, Command, ErrorCode, LogId, Notification, Reply, Request, RequestId, RpcError, Seq,
+    StreamItem, ThreadId,
 };
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::TcpStream;
-use tokio::net::tcp::OwnedWriteHalf;
-use tokio::sync::mpsc;
+use sha2::{Digest, Sha256};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::local::LocalDaemon;
 use crate::store::{Topic, Update};
 
-const FIRST_BACKOFF: Duration = Duration::from_millis(200);
-const MAX_BACKOFF: Duration = Duration::from_secs(5);
-/// How long connecting and the hello/welcome exchange may take before the attempt is dropped.
+/// How long connecting and the link handshake may take before the attempt is dropped.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Waits between attempts: from 200 ms, doubling to 5 s, jittered.
+const BACKOFF: Backoff = Backoff {
+    first: Duration::from_millis(200),
+    max: Duration::from_secs(5),
+};
+/// How long a command waits for its reply on one link. Then it goes again with the same request
+/// id, which the machine joins to the first attempt, so a slow command is never reported failed.
+const COMMAND_WAIT: Duration = Duration::from_secs(60);
+/// How long a subscribe, unsubscribe or blob request waits for its reply.
+const REQUEST_WAIT: Duration = Duration::from_secs(30);
+/// The largest frame this side reads: a long thread's snapshot can be big.
+const MAX_FRAME: u32 = 256 * 1024 * 1024;
+/// How long to wait before trying again after the machine refused the link (another version).
+const REFUSED_WAIT: Duration = Duration::from_secs(5);
 
 /// What the UI asks of a connection. [`Client`] is the real one; tests record calls instead.
 pub trait Outbox: Send + Sync {
@@ -39,22 +58,29 @@ pub struct ClientConfig {
     pub addr: SocketAddr,
     /// Start `ftll up` here when nothing answers at `addr`.
     pub launch: Option<LocalDaemon>,
-    /// Shown in the daemon's logs.
+    /// Shown in the machine's logs.
     pub name: String,
     /// Bounds connecting and the handshake; see [`HANDSHAKE_TIMEOUT`].
     pub handshake_timeout: Duration,
 }
 
+/// The outcome of a blob request: the bytes or the blob's id, or why not.
+pub type BlobResult<T> = oneshot::Receiver<Result<T, RpcError>>;
+
 enum Op {
     Command(RequestId, Command),
     Watch(ThreadId),
     Unwatch(ThreadId),
+    BlobGet(BlobId, oneshot::Sender<Result<Vec<u8>, RpcError>>),
+    BlobPut(Vec<u8>, oneshot::Sender<Result<BlobId, RpcError>>),
 }
 
 /// A handle to a running connection. Dropping every handle closes it.
 #[derive(Clone)]
 pub struct Client {
     ops: mpsc::UnboundedSender<Op>,
+    /// Dropped with the last handle, which stops the connection wherever it is.
+    _alive: Arc<oneshot::Sender<()>>,
 }
 
 pub fn new_request_id() -> RequestId {
@@ -65,13 +91,38 @@ impl Client {
     /// Connects on a background thread and reports through `on_update` from that thread.
     pub fn start(config: ClientConfig, on_update: impl Fn(Update) + Send + 'static) -> std::io::Result<Self> {
         let (ops, rx) = mpsc::unbounded_channel();
+        let (alive, stop) = oneshot::channel();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
+        let sink: Sink = Arc::new(Mutex::new(Box::new(on_update)));
         std::thread::Builder::new()
             .name("ftll-client".into())
-            .spawn(move || runtime.block_on(run(config, rx, on_update)))?;
-        Ok(Self { ops })
+            // A task, not the `block_on` future itself: the link's reader wakes it for every
+            // frame, and waking a task is a queue push where waking `block_on` is a driver unpark.
+            .spawn(move || {
+                runtime.block_on(async move {
+                    let _ = tokio::spawn(run(config, rx, stop, sink)).await;
+                })
+            })?;
+        Ok(Self {
+            ops,
+            _alive: Arc::new(alive),
+        })
+    }
+
+    /// Fetches a blob over a lane of this connection, waiting for a link if there is none.
+    pub fn get_blob(&self, blob: BlobId) -> BlobResult<Vec<u8>> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.ops.send(Op::BlobGet(blob, tx));
+        rx
+    }
+
+    /// Stores `bytes` as a blob on the machine and returns its id.
+    pub fn put_blob(&self, bytes: Vec<u8>) -> BlobResult<BlobId> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.ops.send(Op::BlobPut(bytes, tx));
+        rx
     }
 }
 
@@ -91,314 +142,667 @@ impl Outbox for Client {
     }
 }
 
+type Sink = Arc<Mutex<Box<dyn Fn(Update) + Send>>>;
+
+fn emit(sink: &Sink, update: Update) {
+    (sink.lock().expect("update sink lock"))(update);
+}
+
+async fn run(
+    config: ClientConfig,
+    ops: mpsc::UnboundedReceiver<Op>,
+    mut stop: oneshot::Receiver<()>,
+    sink: Sink,
+) {
+    let launched = Arc::new(AtomicBool::new(false));
+    let dialer = MachineDialer {
+        tcp: TcpDialer::new(config.addr.to_string()),
+        launch: config.launch.clone(),
+        launched: launched.clone(),
+    };
+    let mut link = LinkConfig::new(Role::Client, config.name.clone());
+    link.handshake_timeout = config.handshake_timeout;
+    link.max_frame = MAX_FRAME;
+    link.software = Some(concat!("ftll-client ", env!("CARGO_PKG_VERSION")).into());
+    let (done_tx, done) = mpsc::unbounded_channel();
+    let mut session = Connection {
+        ops,
+        sink: sink.clone(),
+        launched,
+        state: State::default(),
+        generation: 0,
+        live: Live::default(),
+        done_tx,
+        done,
+        next_blob: 0,
+    };
+    let cursor = Cursor::<()>::new();
+    loop {
+        let reconnect = Reconnect::new(dialer.clone(), link.clone()).backoff(BACKOFF);
+        let report = report(reconnect.status(), sink.clone());
+        tokio::pin!(report);
+        let stopped = tokio::select! {
+            biased;
+            _ = &mut report => unreachable!("reporting never ends"),
+            stopped = reconnect.run(&mut session, &cursor, async { let _ = (&mut stop).await; }) => stopped,
+        };
+        match stopped {
+            Stopped::Shutdown => return,
+            Stopped::Refused(refusal) => {
+                emit(
+                    &sink,
+                    Update::Disconnected {
+                        reason: format!("FTLL at {} refused this app: {}", config.addr, refusal.reason),
+                    },
+                );
+                tokio::select! {
+                    _ = &mut stop => return,
+                    _ = tokio::time::sleep(REFUSED_WAIT) => {}
+                }
+            }
+        }
+    }
+}
+
+/// Turns the reconnect loop's status into [`Update`]s. Never returns.
+async fn report(mut status: watch::Receiver<Status>, sink: Sink) {
+    loop {
+        let current = status.borrow_and_update().clone();
+        match current {
+            Status::Connecting { .. } => emit(&sink, Update::Connecting),
+            Status::Retrying { reason, .. } => {
+                let reason = reason.strip_prefix("link closed: ").unwrap_or(&reason).to_owned();
+                emit(&sink, Update::Disconnected { reason });
+            }
+            Status::Up { .. } | Status::Stopped => {}
+        }
+        if status.changed().await.is_err() {
+            return std::future::pending().await;
+        }
+    }
+}
+
+/// Dials the machine, starting `ftll up` the first time nothing answers.
+#[derive(Clone)]
+struct MachineDialer {
+    tcp: TcpDialer,
+    launch: Option<LocalDaemon>,
+    /// Set once `ftll up` was started; cleared when a link comes up, so losing a machine that
+    /// worked may start a fresh one.
+    launched: Arc<AtomicBool>,
+}
+
+impl Dialer for MachineDialer {
+    async fn dial(&self) -> std::io::Result<Stream> {
+        match self.tcp.dial().await {
+            Ok(stream) => Ok(stream),
+            Err(error) => match &self.launch {
+                Some(local) if !self.launched.swap(true, Ordering::SeqCst) => match local.spawn() {
+                    Ok(()) => Err(std::io::Error::other("starting ftll up")),
+                    Err(error) => Err(std::io::Error::other(format!("could not start ftll up: {error}"))),
+                },
+                _ => Err(error),
+            },
+        }
+    }
+
+    fn describe(&self) -> String {
+        format!("FTLL at {}", self.tcp.describe())
+    }
+}
+
 /// What survives a reconnect.
 #[derive(Default)]
-struct Session {
+struct State {
     log: Option<LogId>,
     shell: Option<Seq>,
     watched: HashMap<ThreadId, Option<Seq>>,
     /// Commands sent but not answered, in send order.
     pending: Vec<(RequestId, Command)>,
+    /// Blob transfers not finished, by key.
+    blobs: HashMap<u64, Blob>,
 }
 
-/// What one connection holds.
+enum Blob {
+    Get {
+        blob: BlobId,
+        done: oneshot::Sender<Result<Vec<u8>, RpcError>>,
+    },
+    Put {
+        bytes: Arc<Vec<u8>>,
+        /// Known once hashed, off this thread.
+        blob: Option<BlobId>,
+        done: oneshot::Sender<Result<BlobId, RpcError>>,
+    },
+}
+
+/// What one link holds.
 #[derive(Default)]
 struct Live {
+    link: Option<Link>,
     subscriptions: HashMap<RequestId, Topic>,
     by_thread: HashMap<ThreadId, RequestId>,
-    /// Requests whose reply only matters as an error: subscribes and unsubscribes.
-    housekeeping: HashSet<RequestId>,
 }
 
-enum Ended {
-    /// Every handle is gone.
-    Closed,
-    Lost(String),
+/// The end of something started on a link, reported back to the connection's loop.
+enum Done {
+    Command {
+        generation: u64,
+        id: RequestId,
+        outcome: Result<Payload, LinkError>,
+    },
+    Subscribe {
+        generation: u64,
+        id: RequestId,
+        outcome: Result<Payload, LinkError>,
+    },
+    Blob {
+        generation: u64,
+        key: u64,
+        outcome: Result<BlobDone, LinkError>,
+    },
+    Hashed {
+        key: u64,
+        blob: BlobId,
+    },
 }
 
-async fn run(config: ClientConfig, mut ops: mpsc::UnboundedReceiver<Op>, on_update: impl Fn(Update)) {
-    let mut session = Session::default();
-    let mut backoff = FIRST_BACKOFF;
-    let mut launched = false;
-    loop {
-        on_update(Update::Connecting);
-        let connect = tokio::time::timeout(config.handshake_timeout, TcpStream::connect(config.addr));
-        let connected = match meanwhile(&mut ops, &mut session, connect).await {
-            None => return,
-            Some(Ok(connected)) => connected,
-            Some(Err(_)) => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out")),
+enum BlobDone {
+    Got(Vec<u8>),
+    Stored(BlobId),
+}
+
+struct Connection {
+    ops: mpsc::UnboundedReceiver<Op>,
+    sink: Sink,
+    launched: Arc<AtomicBool>,
+    state: State,
+    /// Counts links, so results from an old one are told apart.
+    generation: u64,
+    live: Live,
+    done_tx: mpsc::UnboundedSender<Done>,
+    done: mpsc::UnboundedReceiver<Done>,
+    next_blob: u64,
+}
+
+fn request(id: RequestId, request: Request) -> Payload {
+    Payload::json(&ClientRequest { id, request }).expect("requests encode")
+}
+
+fn rpc_error(error: LinkError) -> RpcError {
+    match error {
+        LinkError::Remote(error) => error,
+        other => RpcError::new(ErrorCode::Internal, other.to_string()),
+    }
+}
+
+impl Session for Connection {
+    type Cursor = ();
+
+    async fn resume(&mut self, link: &Link, welcome: &Welcome, _: Option<()>) -> Result<(), LinkError> {
+        let (Some(machine), Some(log)) = (welcome.machine.clone(), welcome.log.clone()) else {
+            return Err(LinkError::closed("the other side serves no event log"));
         };
-        let stream = match connected {
-            Ok(stream) => stream,
-            Err(error) => {
-                let reason = match &config.launch {
-                    Some(local) if !launched => {
-                        launched = true;
-                        match local.spawn() {
-                            Ok(()) => format!("starting ftll up on {}", config.addr),
-                            Err(error) => format!("could not start ftll up: {error}"),
-                        }
-                    }
-                    _ => format!("FTLL at {} is not answering: {error}", config.addr),
-                };
-                on_update(Update::Disconnected { reason });
-                if !wait(&mut ops, &mut session, backoff).await {
-                    return;
-                }
-                backoff = (backoff * 2).min(MAX_BACKOFF);
-                continue;
-            }
+        if self.state.log.as_ref() != Some(&log) {
+            // Another log (wiped data, another machine): cursors from the old one mean nothing.
+            self.state.shell = None;
+            self.state.watched.values_mut().for_each(|seq| *seq = None);
+            self.state.log = Some(log.clone());
+        }
+        self.launched.store(false, Ordering::SeqCst);
+        self.generation += 1;
+        self.live = Live {
+            link: Some(link.clone()),
+            ..Live::default()
         };
-        match connection(&config, stream, &mut ops, &mut session, &on_update, &mut backoff).await {
-            Ended::Closed => return,
-            Ended::Lost(reason) => {
-                // Lost after it had worked: a later failure to connect may start a fresh daemon.
-                launched = false;
-                on_update(Update::Disconnected { reason });
-            }
-        }
-        if !wait(&mut ops, &mut session, backoff).await {
-            return;
-        }
-        backoff = (backoff * 2).min(MAX_BACKOFF);
-    }
-}
+        emit(&self.sink, Update::Connected { machine, log });
 
-/// Sleeps `delay` while still taking requests to replay on the next connection. False when every
-/// handle is gone.
-async fn wait(ops: &mut mpsc::UnboundedReceiver<Op>, session: &mut Session, delay: Duration) -> bool {
-    meanwhile(ops, session, tokio::time::sleep(delay)).await.is_some()
-}
-
-/// Runs `work` while queueing the app's requests for the next connection. `None` as soon as
-/// every handle is gone, so a dropped [`Client`] never waits on a stuck daemon.
-async fn meanwhile<T>(
-    ops: &mut mpsc::UnboundedReceiver<Op>,
-    session: &mut Session,
-    work: impl Future<Output = T>,
-) -> Option<T> {
-    tokio::pin!(work);
-    loop {
-        tokio::select! {
-            done = &mut work => return Some(done),
-            op = ops.recv() => match op {
-                None => return None,
-                Some(Op::Command(id, command)) => session.pending.push((id, command)),
-                Some(Op::Watch(thread)) => {
-                    session.watched.entry(thread).or_insert(None);
-                }
-                Some(Op::Unwatch(thread)) => {
-                    session.watched.remove(&thread);
-                }
-            },
+        self.subscribe(Topic::Shell, self.state.shell)?;
+        let watched: Vec<_> = self
+            .state
+            .watched
+            .iter()
+            .map(|(thread, after)| (thread.clone(), *after))
+            .collect();
+        for (thread, after) in watched {
+            self.subscribe(Topic::Thread(thread), after)?;
         }
-    }
-}
-
-async fn write(out: &mut OwnedWriteHalf, message: &ClientMessage) -> std::io::Result<()> {
-    let line = encode(message).map_err(std::io::Error::other)?;
-    out.write_all(line.as_bytes()).await
-}
-
-async fn subscribe(
-    out: &mut OwnedWriteHalf,
-    live: &mut Live,
-    topic: Topic,
-    after: Option<Seq>,
-) -> std::io::Result<()> {
-    let id = new_request_id();
-    let request = match &topic {
-        Topic::Shell => Request::SubscribeShell { after },
-        Topic::Thread(thread) => {
-            live.by_thread.insert(thread.clone(), id.clone());
-            Request::SubscribeThread {
-                thread: thread.clone(),
-                after,
-            }
+        for (id, command) in self.state.pending.clone() {
+            self.issue(id, command)?;
         }
-    };
-    live.subscriptions.insert(id.clone(), topic);
-    live.housekeeping.insert(id.clone());
-    write(out, &ClientMessage::Request { id, request }).await
-}
-
-async fn connection(
-    config: &ClientConfig,
-    stream: TcpStream,
-    ops: &mut mpsc::UnboundedReceiver<Op>,
-    session: &mut Session,
-    on_update: &impl Fn(Update),
-    backoff: &mut Duration,
-) -> Ended {
-    let lost = |error: std::io::Error| Ended::Lost(format!("connection lost: {error}"));
-    let _ = stream.set_nodelay(true);
-    let (read, mut out) = stream.into_split();
-    let mut lines = BufReader::new(read).lines();
-    let hello = ClientMessage::Hello {
-        protocol: PROTOCOL_VERSION,
-        client: config.name.clone(),
-    };
-    let handshake = async {
-        write(&mut out, &hello).await?;
-        lines.next_line().await
-    };
-    let handshake = tokio::time::timeout(config.handshake_timeout, handshake);
-    let welcome = match meanwhile(ops, session, handshake).await {
-        None => return Ended::Closed,
-        Some(Err(_)) => {
-            return Ended::Lost(format!(
-                "FTLL did not answer the handshake within {:.1}s",
-                config.handshake_timeout.as_secs_f32()
-            ));
+        let keys: Vec<u64> = self.state.blobs.keys().copied().collect();
+        for key in keys {
+            self.transfer(key);
         }
-        Some(Ok(Ok(Some(line)))) => decode::<DaemonMessage>(&line),
-        Some(Ok(Ok(None))) => return Ended::Lost("FTLL closed the connection".into()),
-        Some(Ok(Err(error))) => return lost(error),
-    };
-    match welcome {
-        Ok(DaemonMessage::Welcome { machine, log, .. }) => {
-            if session.log.as_ref() != Some(&log) {
-                // Another log (wiped data, another machine): cursors from the old one mean nothing.
-                session.shell = None;
-                session.watched.values_mut().for_each(|seq| *seq = None);
-                session.log = Some(log.clone());
-            }
-            *backoff = FIRST_BACKOFF;
-            on_update(Update::Connected { machine, log });
-        }
-        Ok(DaemonMessage::Goodbye { reason }) => return Ended::Lost(reason),
-        Ok(other) => return Ended::Lost(format!("expected a welcome, got {other:?}")),
-        Err(error) => return Ended::Lost(format!("unreadable welcome: {error}")),
+        Ok(())
     }
 
-    let mut live = Live::default();
-    let setup = async {
-        subscribe(&mut out, &mut live, Topic::Shell, session.shell).await?;
-        for (thread, after) in &session.watched {
-            subscribe(&mut out, &mut live, Topic::Thread(thread.clone()), *after).await?;
-        }
-        for (id, command) in &session.pending {
-            let request = Request::Command(command.clone());
-            write(
-                &mut out,
-                &ClientMessage::Request {
-                    id: id.clone(),
-                    request,
+    async fn serve(&mut self, link: Link, mut incoming: Incoming) {
+        loop {
+            tokio::select! {
+                op = self.ops.recv() => match op {
+                    // Every handle is gone; the reconnect loop sees the shutdown next.
+                    None => return,
+                    Some(op) => self.apply(op),
                 },
-            )
-            .await?;
+                inbound = incoming.next() => match inbound {
+                    None => return,
+                    Some(Inbound::Notify(payload)) => self.notified(payload),
+                    Some(Inbound::Request(request)) => {
+                        let _ = request.fail(RpcError::new(ErrorCode::Unsupported, "a client takes no requests"));
+                    }
+                },
+                Some(done) = self.done.recv() => self.finished(done),
+            }
+            if link.is_closed() {
+                return;
+            }
         }
-        Ok::<_, std::io::Error>(())
-    };
-    if let Err(error) = setup.await {
-        return lost(error);
+    }
+}
+
+impl Connection {
+    fn link(&self) -> Option<&Link> {
+        self.live.link.as_ref().filter(|link| !link.is_closed())
     }
 
-    loop {
-        tokio::select! {
-            op = ops.recv() => {
-                let result = match op {
-                    None => return Ended::Closed,
-                    Some(Op::Command(id, command)) => {
-                        session.pending.push((id.clone(), command.clone()));
-                        let request = Request::Command(command);
-                        write(&mut out, &ClientMessage::Request { id, request }).await
-                    }
-                    Some(Op::Watch(thread)) => {
-                        if session.watched.contains_key(&thread) {
-                            Ok(())
-                        } else {
-                            session.watched.insert(thread.clone(), None);
-                            subscribe(&mut out, &mut live, Topic::Thread(thread), None).await
-                        }
-                    }
-                    Some(Op::Unwatch(thread)) => {
-                        session.watched.remove(&thread);
-                        match live.by_thread.remove(&thread) {
-                            Some(subscription) => {
-                                live.subscriptions.remove(&subscription);
-                                let id = new_request_id();
-                                live.housekeeping.insert(id.clone());
-                                let request = Request::Unsubscribe { subscription };
-                                write(&mut out, &ClientMessage::Request { id, request }).await
+    /// Starts a subscription on the live link. `Err` only when the link is gone.
+    fn subscribe(&mut self, topic: Topic, after: Option<Seq>) -> Result<(), LinkError> {
+        let Some(link) = self.link().cloned() else {
+            return Ok(());
+        };
+        let id = new_request_id();
+        let body = match &topic {
+            Topic::Shell => Request::SubscribeShell { after },
+            Topic::Thread(thread) => {
+                self.live.by_thread.insert(thread.clone(), id.clone());
+                Request::SubscribeThread {
+                    thread: thread.clone(),
+                    after,
+                }
+            }
+        };
+        self.live.subscriptions.insert(id.clone(), topic);
+        let reply = link.start_request(request(id.clone(), body), REQUEST_WAIT)?;
+        let (done, generation) = (self.done_tx.clone(), self.generation);
+        tokio::spawn(async move {
+            let outcome = reply.reply().await;
+            let _ = done.send(Done::Subscribe {
+                generation,
+                id,
+                outcome,
+            });
+        });
+        Ok(())
+    }
+
+    /// Sends a pending command on the live link. `Err` only when the link is gone.
+    fn issue(&mut self, id: RequestId, command: Command) -> Result<(), LinkError> {
+        let Some(link) = self.link().cloned() else {
+            return Ok(());
+        };
+        match link.start_request(request(id.clone(), Request::Command(command)), COMMAND_WAIT) {
+            Ok(reply) => {
+                let (done, generation) = (self.done_tx.clone(), self.generation);
+                tokio::spawn(async move {
+                    let outcome = reply.reply().await;
+                    let _ = done.send(Done::Command {
+                        generation,
+                        id,
+                        outcome,
+                    });
+                });
+                Ok(())
+            }
+            Err(error) if error.is_link_lost() => Err(error),
+            // It can't go on any link: too large, or more queued than the machine is reading.
+            Err(error) => {
+                self.fail_command(&id, rpc_error(error));
+                Ok(())
+            }
+        }
+    }
+
+    fn fail_command(&mut self, id: &RequestId, error: RpcError) {
+        let command = self
+            .state
+            .pending
+            .iter()
+            .position(|(pending, _)| pending == id)
+            .map(|at| self.state.pending.remove(at).1);
+        emit(
+            &self.sink,
+            Update::Failed {
+                request: id.clone(),
+                command,
+                error,
+            },
+        );
+    }
+
+    fn apply(&mut self, op: Op) {
+        // A failure to send means the link just went; the reconnect loop takes it from here.
+        let _ = match op {
+            Op::Command(id, command) => {
+                self.state.pending.push((id.clone(), command.clone()));
+                self.issue(id, command)
+            }
+            Op::Watch(thread) => {
+                if self.state.watched.contains_key(&thread) {
+                    Ok(())
+                } else {
+                    self.state.watched.insert(thread.clone(), None);
+                    self.subscribe(Topic::Thread(thread), None)
+                }
+            }
+            Op::Unwatch(thread) => {
+                self.state.watched.remove(&thread);
+                match self.live.by_thread.remove(&thread) {
+                    Some(subscription) => {
+                        self.live.subscriptions.remove(&subscription);
+                        match self.link() {
+                            Some(link) => {
+                                let body = Request::Unsubscribe { subscription };
+                                // Only an error would matter, and there is nothing to do about one.
+                                link.start_request(request(new_request_id(), body), REQUEST_WAIT)
+                                    .map(|reply| {
+                                        tokio::spawn(reply.reply());
+                                    })
                             }
                             None => Ok(()),
                         }
                     }
-                };
-                if let Err(error) = result {
-                    return lost(error);
+                    None => Ok(()),
                 }
             }
-            line = lines.next_line() => {
-                let line = match line {
-                    Ok(Some(line)) => line,
-                    Ok(None) => return Ended::Lost("FTLL closed the connection".into()),
-                    Err(error) => return lost(error),
-                };
-                match decode::<DaemonMessage>(&line) {
-                    Ok(message) => receive(message, session, &mut live, on_update),
-                    Err(error) => tracing::warn!(%error, "skipped an unreadable message from FTLL"),
+            Op::BlobGet(blob, done) => {
+                let key = self.blob_key();
+                self.state.blobs.insert(key, Blob::Get { blob, done });
+                self.transfer(key);
+                Ok(())
+            }
+            Op::BlobPut(bytes, done) => {
+                if bytes.len() as u64 > MAX_BLOB {
+                    let error = RpcError::new(
+                        ErrorCode::BadRequest,
+                        format!("a blob may be at most {MAX_BLOB} bytes"),
+                    );
+                    let _ = done.send(Err(error));
+                    return;
+                }
+                let key = self.blob_key();
+                let bytes = Arc::new(bytes);
+                self.state.blobs.insert(
+                    key,
+                    Blob::Put {
+                        bytes: bytes.clone(),
+                        blob: None,
+                        done,
+                    },
+                );
+                // Hashing 100 MB takes a while; keep it off the thread that reads the link.
+                let finished = self.done_tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let _ = finished.send(Done::Hashed {
+                        key,
+                        blob: blob_id(&bytes),
+                    });
+                });
+                Ok(())
+            }
+        };
+    }
+
+    fn blob_key(&mut self) -> u64 {
+        self.next_blob += 1;
+        self.next_blob
+    }
+
+    /// Starts blob transfer `key` on the live link, if there is one and the blob is ready.
+    fn transfer(&mut self, key: u64) {
+        let Some(link) = self.link().cloned() else {
+            return;
+        };
+        let work = match self.state.blobs.get(&key) {
+            Some(Blob::Get { blob, .. }) => Transfer::Get(blob.clone()),
+            Some(Blob::Put {
+                bytes,
+                blob: Some(blob),
+                ..
+            }) => Transfer::Put(blob.clone(), bytes.clone()),
+            Some(Blob::Put { blob: None, .. }) | None => return,
+        };
+        let (done, generation) = (self.done_tx.clone(), self.generation);
+        tokio::spawn(async move {
+            let outcome = match work {
+                Transfer::Get(blob) => get(&link, blob).await.map(BlobDone::Got),
+                Transfer::Put(blob, bytes) => put(&link, blob, bytes).await.map(BlobDone::Stored),
+            };
+            let _ = done.send(Done::Blob {
+                generation,
+                key,
+                outcome,
+            });
+        });
+    }
+
+    fn finished(&mut self, done: Done) {
+        match done {
+            Done::Hashed { key, blob } => {
+                if let Some(Blob::Put { blob: slot, .. }) = self.state.blobs.get_mut(&key) {
+                    *slot = Some(blob);
+                    self.transfer(key);
+                }
+            }
+            Done::Command { generation, .. }
+            | Done::Subscribe { generation, .. }
+            | Done::Blob { generation, .. }
+                if generation != self.generation => {}
+            Done::Command { id, outcome, .. } => self.answered(id, outcome),
+            Done::Subscribe { id, outcome, .. } => self.subscribed(id, outcome),
+            Done::Blob { key, outcome, .. } => match outcome {
+                // Starts again on the next link.
+                Err(error) if error.is_link_lost() => {}
+                outcome => match (self.state.blobs.remove(&key), outcome) {
+                    (Some(Blob::Get { done, .. }), Ok(BlobDone::Got(bytes))) => {
+                        let _ = done.send(Ok(bytes));
+                    }
+                    (Some(Blob::Put { done, .. }), Ok(BlobDone::Stored(blob))) => {
+                        let _ = done.send(Ok(blob));
+                    }
+                    (Some(Blob::Get { done, .. }), Err(error)) => {
+                        let _ = done.send(Err(rpc_error(error)));
+                    }
+                    (Some(Blob::Put { done, .. }), Err(error)) => {
+                        let _ = done.send(Err(rpc_error(error)));
+                    }
+                    _ => {}
+                },
+            },
+        }
+    }
+
+    fn answered(&mut self, id: RequestId, outcome: Result<Payload, LinkError>) {
+        if !self.state.pending.iter().any(|(pending, _)| *pending == id) {
+            return;
+        }
+        match outcome {
+            Ok(payload) => match payload.decode::<Reply>() {
+                Ok(reply) => {
+                    self.state.pending.retain(|(pending, _)| *pending != id);
+                    emit(&self.sink, Update::Replied { request: id, reply });
+                }
+                Err(error) => self.fail_command(&id, rpc_error(error)),
+            },
+            Err(LinkError::Remote(error)) => self.fail_command(&id, error),
+            // Still running there: ask again under the same id, which joins the first attempt.
+            Err(LinkError::Timeout(_)) => {
+                let command = self
+                    .state
+                    .pending
+                    .iter()
+                    .find(|(pending, _)| *pending == id)
+                    .map(|(_, command)| command.clone());
+                if let Some(command) = command {
+                    let _ = self.issue(id, command);
+                }
+            }
+            // Resent on the next link.
+            Err(error) if error.is_link_lost() => {}
+            Err(error) => self.fail_command(&id, rpc_error(error)),
+        }
+    }
+
+    fn subscribed(&mut self, id: RequestId, outcome: Result<Payload, LinkError>) {
+        let error = match outcome {
+            Ok(_) => return,
+            Err(LinkError::Remote(error)) => error,
+            Err(error) if error.is_link_lost() => return,
+            Err(error) => {
+                // A subscription that may or may not have started can't be trusted: start over.
+                if let Some(link) = self.link() {
+                    link.close(&format!("a subscription did not start: {error}"));
+                }
+                return;
+            }
+        };
+        if let Some(Topic::Thread(thread)) = self.live.subscriptions.remove(&id) {
+            self.live.by_thread.remove(&thread);
+            if error.code == ErrorCode::NotFound {
+                self.state.watched.remove(&thread);
+            }
+        }
+        emit(
+            &self.sink,
+            Update::Failed {
+                request: id,
+                command: None,
+                error,
+            },
+        );
+    }
+
+    fn notified(&mut self, payload: Payload) {
+        let (subscription, item) = match payload.decode::<Notification>() {
+            Ok(Notification::Stream { subscription, item }) => (subscription, item),
+            Err(error) => {
+                tracing::warn!(%error, "skipped an unreadable notification from FTLL");
+                return;
+            }
+        };
+        let Some(topic) = self.live.subscriptions.get(&subscription).cloned() else {
+            return;
+        };
+        let seq = match &item {
+            StreamItem::Shell(snapshot) => snapshot.seq,
+            StreamItem::Thread(snapshot) => snapshot.seq,
+            StreamItem::Event(record) => record.seq,
+        };
+        match &topic {
+            Topic::Shell => self.state.shell = Some(seq),
+            Topic::Thread(thread) => {
+                if let Some(cursor) = self.state.watched.get_mut(thread) {
+                    *cursor = Some(seq);
                 }
             }
         }
+        emit(&self.sink, Update::Stream { topic, item });
     }
 }
 
-fn receive(message: DaemonMessage, session: &mut Session, live: &mut Live, on_update: &impl Fn(Update)) {
-    match message {
-        DaemonMessage::Stream { subscription, item } => {
-            let Some(topic) = live.subscriptions.get(&subscription).cloned() else {
-                return;
-            };
-            let seq = match &item {
-                StreamItem::Shell(snapshot) => snapshot.seq,
-                StreamItem::Thread(snapshot) => snapshot.seq,
-                StreamItem::Event(record) => record.seq,
-            };
-            match &topic {
-                Topic::Shell => session.shell = Some(seq),
-                Topic::Thread(thread) => {
-                    if let Some(cursor) = session.watched.get_mut(thread) {
-                        *cursor = Some(seq);
-                    }
-                }
-            }
-            on_update(Update::Stream { topic, item });
+enum Transfer {
+    Get(BlobId),
+    Put(BlobId, Arc<Vec<u8>>),
+}
+
+/// A blob's id: its SHA-256 in lowercase hex.
+pub fn blob_id(bytes: &[u8]) -> BlobId {
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    BlobId::parse(&hex).expect("a sha-256 digest in hex")
+}
+
+fn bad(message: impl Into<String>) -> LinkError {
+    LinkError::Remote(RpcError::new(ErrorCode::Internal, message))
+}
+
+async fn get(link: &Link, blob: BlobId) -> Result<Vec<u8>, LinkError> {
+    let reply = link
+        .start_request(
+            request(new_request_id(), Request::BlobGet { blob: blob.clone() }),
+            REQUEST_WAIT,
+        )?
+        .reply()
+        .await?;
+    let Reply::Blob { ticket, size } = reply.decode()? else {
+        return Err(bad("the machine answered a blob request with something else"));
+    };
+    if size > MAX_BLOB {
+        return Err(bad(format!("blob {blob} is {size} bytes, over the limit")));
+    }
+    let lane = link.accept_lane(&ticket).await?;
+    let (mut tx, mut rx) = lane.split();
+    // Nothing goes the other way.
+    tx.finish()?;
+    let mut bytes = Vec::with_capacity(size as usize);
+    while let Some(chunk) = rx.recv().await? {
+        if (bytes.len() + chunk.len()) as u64 > size {
+            return Err(bad(format!(
+                "blob {blob} is longer than the {size} bytes announced"
+            )));
         }
-        DaemonMessage::Reply { id, reply } => {
-            if live.housekeeping.remove(&id) {
-                return;
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.len() as u64 != size {
+        return Err(bad(format!(
+            "blob {blob} ended after {} of {size} bytes",
+            bytes.len()
+        )));
+    }
+    let (bytes, matches) = tokio::task::spawn_blocking(move || {
+        let matches = blob_id(&bytes) == blob;
+        (bytes, matches)
+    })
+    .await
+    .map_err(|error| bad(error.to_string()))?;
+    if !matches {
+        return Err(bad("the blob's bytes don't match its id"));
+    }
+    Ok(bytes)
+}
+
+async fn put(link: &Link, blob: BlobId, bytes: Arc<Vec<u8>>) -> Result<BlobId, LinkError> {
+    let size = bytes.len() as u64;
+    let (ticket, pending) = link.open_lane(LaneKind::Blob, Some(size))?;
+    // Time to move the bytes at a slow 1 MB/s, on top of the usual wait.
+    let wait = REQUEST_WAIT + Duration::from_secs(size / 1_000_000);
+    let body = Request::BlobPut {
+        blob: blob.clone(),
+        size,
+        ticket,
+    };
+    let reply = link.start_request(request(new_request_id(), body), wait)?;
+    let send = async {
+        let lane = pending.accepted().await?;
+        let (mut tx, mut rx) = lane.split();
+        tx.send(&bytes).await?;
+        tx.finish()?;
+        // Hold the lane until the machine ends its side, so dropping it doesn't reset it.
+        while rx.recv().await?.is_some() {}
+        Ok::<(), LinkError>(())
+    };
+    // The reply decides. The machine may answer without reading (it has the blob, or refuses),
+    // and then the send fails or waits on a lane nobody will read.
+    tokio::select! {
+        replied = reply.reply() => replied.map(|_| blob),
+        _ = async {
+            if let Err(error) = send.await {
+                tracing::debug!(%error, "blob send ended early");
             }
-            session.pending.retain(|(pending, _)| *pending != id);
-            on_update(Update::Replied { request: id, reply });
-        }
-        DaemonMessage::Error { id, error } => {
-            if live.housekeeping.remove(&id) {
-                if let Some(Topic::Thread(thread)) = live.subscriptions.remove(&id) {
-                    live.by_thread.remove(&thread);
-                    if error.code == ErrorCode::NotFound {
-                        session.watched.remove(&thread);
-                    }
-                }
-                on_update(Update::Failed {
-                    request: id,
-                    command: None,
-                    error,
-                });
-                return;
-            }
-            let command = session
-                .pending
-                .iter()
-                .position(|(pending, _)| *pending == id)
-                .map(|at| session.pending.remove(at).1);
-            on_update(Update::Failed {
-                request: id,
-                command,
-                error,
-            });
-        }
-        DaemonMessage::Pong { .. } | DaemonMessage::Welcome { .. } | DaemonMessage::Goodbye { .. } => {}
+            std::future::pending::<()>().await
+        } => unreachable!(),
     }
 }

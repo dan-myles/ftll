@@ -14,6 +14,9 @@ pub const DEFAULT_WINDOW: u32 = 1024 * 1024;
 /// The largest data frame a sender writes. Control frames wait behind at most one of these.
 pub const DATA_CHUNK: usize = 64 * 1024;
 
+/// The largest blob a machine stores or sends.
+pub const MAX_BLOB: u64 = 1 << 30;
+
 /// How long a ticket stays acceptable after it is opened.
 pub const TICKET_TTL_MS: u64 = 30_000;
 

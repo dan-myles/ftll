@@ -5,7 +5,7 @@
 //! number of clients over `ftll-protocol`. Clients never touch the machine directly.
 //!
 //! - [`config`]: flags, environment and the data directory.
-//! - [`server`]: the transport: handshake, requests and subscriptions.
+//! - [`server`]: the transport: links, requests, subscriptions and blobs.
 //! - [`store`]: SQLite: the event log, its projections and command receipts.
 //! - [`orchestrator`]: commands and backend events in, events out.
 //! - [`projects`], [`threads`]: the domain rules for each.
@@ -41,27 +41,19 @@ pub async fn serve<B: Backend>(
     machine: MachineId,
     orchestrator: Arc<Orchestrator<B>>,
 ) -> std::io::Result<()> {
-    Arc::new(Server {
-        machine,
-        orchestrator,
-    })
-    .serve(listener)
-    .await
+    Arc::new(Server::new(machine, orchestrator)).serve(listener).await
 }
 
-/// Serves one client on `read` and `write` (stdin and stdout, say) until it hangs up.
+/// Serves one client on `stream` (stdin and stdout, say) until the link closes.
 pub async fn serve_stream<B: Backend>(
-    read: impl tokio::io::AsyncRead + Unpin + Send + 'static,
-    write: impl tokio::io::AsyncWrite + Unpin + Send + 'static,
+    stream: ftll_link::Stream,
     machine: MachineId,
     orchestrator: Arc<Orchestrator<B>>,
 ) -> std::io::Result<()> {
-    Arc::new(Server {
-        machine,
-        orchestrator,
-    })
-    .connection(read, write)
-    .await
+    Arc::new(Server::new(machine, orchestrator))
+        .connection(stream)
+        .await
+        .map_err(std::io::Error::other)
 }
 
 /// Runs the satellite `config` describes until its listener fails or, with [`Listen::Stdio`],
@@ -117,10 +109,15 @@ pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io:
     tokio::spawn(orchestrator.clone().follow_backend(events));
     tokio::spawn(orchestrator.clone().keep_shelves(SHELF_TICK));
     tokio::spawn(orchestrator.clone().keep_titles());
-    let machine = MachineId(config.machine);
+    let server = Arc::new(
+        Server::new(MachineId(config.machine), orchestrator).with_blobs(config.data_dir.join(config::BLOBS)),
+    );
     let served = match listener {
-        Some(listener) => serve(listener, machine, orchestrator).await,
-        None => serve_stream(tokio::io::stdin(), tokio::io::stdout(), machine, orchestrator).await,
+        Some(listener) => server.serve(listener).await,
+        None => server
+            .connection(ftll_link::transport::stdio::current())
+            .await
+            .map_err(std::io::Error::other),
     };
     drop(lock);
     served

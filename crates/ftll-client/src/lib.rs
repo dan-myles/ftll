@@ -1,8 +1,8 @@
 //! An FTLL app's side of `ftll-protocol`.
 //!
 //! - [`store`]: what the app knows about a daemon, as a pure fold over [`Update`]s. The UI owns it.
-//! - [`connection`]: a [`Client`] that keeps one daemon connection alive on a background thread,
-//!   resuming from cursors, and reports [`Update`]s through a callback. A Rune app forwards them
+//! - [`connection`]: a [`Client`] that keeps one link to a machine (`ftll-link`) alive on a
+//!   background thread, resuming from cursors, and reports [`Update`]s through a callback. A Rune app forwards them
 //!   with `AppHandle::update`, so they land on the UI thread.
 //! - [`local`]: starts this machine's FTLL (`ftll up`) when none is running.
 //!
@@ -12,7 +12,7 @@ pub mod connection;
 pub mod local;
 pub mod store;
 
-pub use connection::{Client, ClientConfig, Outbox, new_request_id};
+pub use connection::{BlobResult, Client, ClientConfig, Outbox, blob_id, new_request_id};
 pub use local::LocalDaemon;
 pub use store::{Connection, Shell, Store, ThreadView, Topic, Update};
 

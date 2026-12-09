@@ -17,6 +17,8 @@ pub const LOCK: &str = "ftlld.lock";
 pub const OPENCODE_PIDFILE: &str = "opencode.pid";
 /// Under the data directory: one folder per scratch thread.
 pub const SCRATCH: &str = "scratch";
+/// Blobs (content-addressed files) in the data folder.
+pub const BLOBS: &str = "blobs";
 const AUTO_SETTLE_DAYS: u64 = 7;
 
 /// Where a satellite takes its clients.

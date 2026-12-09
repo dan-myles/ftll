@@ -1,10 +1,9 @@
 //! `ftll` as a child process: a satellite on port 0 and on stdio, `--version`, and `doctor`.
 
-use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use ftll_protocol::{ClientMessage, Command as Cmd, DaemonMessage, PROTOCOL_VERSION, Reply, decode, encode};
+use ftll_protocol::{Command as Cmd, Reply};
 use ftll_testkit::Fleet;
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
@@ -36,29 +35,24 @@ async fn the_handshake_names_the_machine_from_name() {
     let mut fleet = Fleet::new(FTLL, root.path());
     fleet.add_satellite().unwrap();
     fleet.add_satellite().unwrap();
+    let mut logs = Vec::new();
     for index in 0..2 {
-        let mut client = ftll_testkit::Client::raw(fleet.satellite(index).addr).await;
-        client
-            .send(ClientMessage::Hello {
-                protocol: PROTOCOL_VERSION,
-                client: "test".into(),
-            })
-            .await;
-        match client.receive().await {
-            DaemonMessage::Welcome { machine, daemon, .. } => {
-                assert_eq!(machine.0, format!("sat-{index}"));
-                assert!(daemon.starts_with("ftll "), "{daemon}");
-            }
-            other => panic!("expected a welcome, got {other:?}"),
-        }
+        let client = fleet.satellite(index).client().await;
+        let welcome = &client.welcome;
+        assert_eq!(welcome.machine.as_ref().unwrap().0, format!("sat-{index}"));
+        assert_eq!(welcome.name, format!("sat-{index}"));
+        let software = welcome.software.as_deref().unwrap();
+        assert!(software.starts_with("ftll "), "{software}");
+        logs.push(welcome.log.clone().unwrap());
     }
+    assert_ne!(logs[0], logs[1], "each satellite keeps its own log");
     fleet.stop().unwrap();
 }
 
-#[test]
-fn a_satellite_on_stdio_speaks_the_protocol_and_stops_when_stdin_closes() {
+#[tokio::test]
+async fn a_satellite_on_stdio_speaks_the_link_and_stops_when_stdin_closes() {
     let data = tempfile::tempdir().unwrap();
-    let mut child = Command::new(FTLL)
+    let mut child = tokio::process::Command::new(FTLL)
         .args([
             "satellite",
             "--stdio",
@@ -72,34 +66,29 @@ fn a_satellite_on_stdio_speaks_the_protocol_and_stops_when_stdin_closes() {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .kill_on_drop(true)
         .spawn()
         .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
-    let hello = ClientMessage::Hello {
-        protocol: PROTOCOL_VERSION,
-        client: "test".into(),
-    };
-    stdin.write_all(encode(&hello).unwrap().as_bytes()).unwrap();
-    let mut line = String::new();
-    stdout.read_line(&mut line).unwrap();
-    // Logs go to stderr, so the first line on stdout is the protocol's.
-    match decode::<DaemonMessage>(&line).unwrap() {
-        DaemonMessage::Welcome { machine, .. } => assert_eq!(machine.0, "over-ssh"),
-        other => panic!("expected a welcome, got {other:?}"),
-    }
-    drop(stdin);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if std::time::Instant::now() > deadline {
-            let _ = child.kill();
-            panic!("the satellite kept running after stdin closed");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    // Logs go to stderr, so stdout carries nothing but the link.
+    let stream = ftll_link::Stream::new(
+        child.stdout.take().unwrap(),
+        child.stdin.take().unwrap(),
+        "ftll satellite --stdio",
+    );
+    let mut client = ftll_testkit::Client::over(stream, ftll_testkit::client_config())
+        .await
+        .unwrap();
+    assert_eq!(client.welcome.machine.as_ref().unwrap().0, "over-ssh");
+    let projects = client.command(Cmd::ProjectList).await;
+    assert_eq!(projects, Ok(Reply::Projects { projects: vec![] }));
+
+    // Closing the link says goodbye and closes the satellite's stdin.
+    client.link().close("done");
+    drop(client);
+    let status = tokio::time::timeout(Duration::from_secs(10), child.wait())
+        .await
+        .expect("the satellite stops once stdin closes")
+        .unwrap();
     assert!(status.success(), "{status}");
 }
 

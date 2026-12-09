@@ -1,11 +1,19 @@
 //! Shell and thread subscriptions: a snapshot or a replay from the client's cursor, then live
-//! events. A subscriber that falls behind the live buffer catches up from the store.
+//! events, as link notifications. A subscriber that falls behind the live buffer catches up from
+//! the store.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ftll_backend::Backend;
-use ftll_protocol::{DaemonMessage, ErrorCode, EventRecord, RequestId, RpcError, Seq, StreamItem, ThreadId};
-use tokio::sync::{broadcast, mpsc};
+use ftll_link::{Link, LinkError, Payload};
+use ftll_protocol::{ErrorCode, EventRecord, Notification, RequestId, RpcError, Seq, StreamItem, ThreadId};
+use tokio::sync::broadcast;
+
+/// How long a subscription waits before trying again when the link's queue is full: the client
+/// is reading slower than events arrive. Meanwhile the live buffer may lag, and then the
+/// subscription catches up from the store.
+const BACKED_UP: Duration = Duration::from_millis(20);
 
 use crate::orchestrator::Orchestrator;
 
@@ -86,24 +94,65 @@ pub async fn start<B: Backend>(
     }
 }
 
+/// Encodes a subscription's first items, refusing the subscription when one is too large for the
+/// client to read.
+pub fn encode(id: &RequestId, items: Vec<StreamItem>, link: &Link) -> Result<Vec<Payload>, RpcError> {
+    let limit = link.peer_max_frame() as usize - 1;
+    items
+        .into_iter()
+        .map(|item| {
+            let payload = notification(id, item)
+                .map_err(|error| RpcError::new(ErrorCode::Internal, error.to_string()))?;
+            if payload.len() > limit {
+                return Err(RpcError::new(
+                    ErrorCode::Internal,
+                    format!(
+                        "the snapshot is {} bytes, over the client's {limit}-byte frame limit",
+                        payload.len()
+                    ),
+                ));
+            }
+            Ok(payload)
+        })
+        .collect()
+}
+
+fn notification(id: &RequestId, item: StreamItem) -> Result<Payload, LinkError> {
+    Payload::json(&Notification::Stream {
+        subscription: id.clone(),
+        item,
+    })
+}
+
+/// Sends `payload`, waiting while the link is backed up. False once the link is gone or the
+/// payload can't be sent at all.
+async fn send(link: &Link, payload: Payload) -> bool {
+    loop {
+        match link.notify_raw(payload.clone()) {
+            Ok(()) => return true,
+            Err(LinkError::Overloaded(_)) => tokio::time::sleep(BACKED_UP).await,
+            Err(error) => {
+                if !error.is_link_lost() {
+                    tracing::error!(%error, "could not send a subscription item; ending it");
+                }
+                return false;
+            }
+        }
+    }
+}
+
 /// Sends `initial`, then follows the log from `cursor` until the client goes away.
 pub async fn follow<B: Backend>(
     orchestrator: Arc<Orchestrator<B>>,
     mut live: broadcast::Receiver<EventRecord>,
     topic: Topic,
     id: RequestId,
-    initial: Vec<StreamItem>,
+    initial: Vec<Payload>,
     mut cursor: Seq,
-    out: mpsc::Sender<DaemonMessage>,
+    link: Link,
 ) {
-    let send = |item: StreamItem| {
-        out.send(DaemonMessage::Stream {
-            subscription: id.clone(),
-            item,
-        })
-    };
-    for item in initial {
-        if send(item).await.is_err() {
+    for payload in initial {
+        if !send(&link, payload).await {
             return;
         }
     }
@@ -128,7 +177,17 @@ pub async fn follow<B: Backend>(
                 continue;
             }
             cursor = record.seq;
-            if topic.wants(&record) && send(StreamItem::Event(record)).await.is_err() {
+            if !topic.wants(&record) {
+                continue;
+            }
+            let payload = match notification(&id, StreamItem::Event(record)) {
+                Ok(payload) => payload,
+                Err(error) => {
+                    tracing::error!(%error, "could not encode an event");
+                    return;
+                }
+            };
+            if !send(&link, payload).await {
                 return;
             }
         }

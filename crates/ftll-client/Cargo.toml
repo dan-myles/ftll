@@ -6,12 +6,15 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+ftll-link.workspace = true
 ftll-protocol.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+ftll-link.workspace = true
 tokio.workspace = true
 
 [lints]

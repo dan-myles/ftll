@@ -115,7 +115,7 @@ pub enum Reply {
     },
     /// The command was accepted; its effects arrive as events.
     Accepted,
-    /// A subscription started; its items arrive as [`crate::DaemonMessage::Stream`].
+    /// A subscription started; its items arrive as [`crate::Notification::Stream`].
     Subscribed,
     // Sidebar & thread management
     SearchResults {
@@ -127,5 +127,11 @@ pub enum Reply {
         before: Placement,
         after: Placement,
         revision: u64,
+    },
+    // Links
+    /// The answer to [`crate::Request::BlobGet`]: accept `ticket` to read the blob's `size` bytes.
+    Blob {
+        ticket: crate::lane::LaneTicket,
+        size: u64,
     },
 }

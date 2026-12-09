@@ -70,6 +70,9 @@ async fn raw_acceptor(config: LinkConfig) -> (Link, Incoming, Raw) {
         role: Role::Satellite,
         name: "raw".into(),
         max_frame: MIN_FRAME,
+        software: None,
+        machine: None,
+        log: None,
     }))
     .await;
     let (link, incoming, _) = dial.await.unwrap().expect("dial");
@@ -132,6 +135,7 @@ async fn another_protocol_version_is_refused() {
         name: "future".into(),
         auth: None,
         max_frame: MIN_FRAME,
+        software: None,
     }))
     .await;
     match raw.handshake().await {
@@ -173,6 +177,38 @@ async fn a_request_that_times_out_cancels_its_handler() {
         .unwrap()
         .unwrap();
     assert!(!a.is_closed(), "one timeout leaves the link up");
+}
+
+#[tokio::test]
+async fn started_requests_leave_in_order_and_a_dropped_wait_cancels() {
+    let ((a, _ai), (_b, mut bi)) = memory_pair(satellite(), commander()).await;
+    // Queued now, awaited in reverse: they still arrive in the order they were started.
+    let pending: Vec<_> = (0..20)
+        .map(|n| {
+            a.start_request(ftll_link::Payload::json(&n).unwrap(), Duration::from_secs(5))
+                .unwrap()
+        })
+        .collect();
+    let mut requests = Vec::new();
+    for n in 0..20 {
+        let request = next_request(&mut bi).await;
+        assert_eq!(request.decode::<u32>().unwrap(), n);
+        requests.push(request);
+    }
+    let mut pending = pending;
+    let last = pending.pop().unwrap();
+    // Dropping a wait before its reply tells the other side to stop.
+    drop(pending);
+    for request in &requests[..19] {
+        tokio::time::timeout(Duration::from_secs(5), request.cancelled())
+            .await
+            .expect("the dropped wait cancels its request");
+    }
+    let answer = requests.pop().unwrap();
+    assert!(!answer.is_cancelled());
+    answer.reply(&"done").unwrap();
+    let reply = last.reply().await.unwrap();
+    assert_eq!(reply.decode::<String>().unwrap(), "done");
 }
 
 #[tokio::test]

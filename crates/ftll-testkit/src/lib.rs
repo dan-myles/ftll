@@ -2,14 +2,13 @@
 //!
 //! - [`Scripted`]: a deterministic agent backend.
 //! - [`Daemon`]: a satellite on that backend, in this process, on a loopback port.
-//! - [`Client`]: a line-protocol client to drive a satellite.
+//! - [`Client`]: a client on `ftll-link` to drive a satellite.
 //! - [`fleet`]: satellites as child `ftll` processes, each with its own data folder and port.
 
 pub mod fleet;
 
 pub use fleet::Fleet;
 
-use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,14 +18,14 @@ use ftll_backend::{
     Backend, BackendError, BackendEvent, BackendEventKind, Capabilities, EventSink, ForkPoint, Forked,
     MessageRef, Result, SessionId, StartSession,
 };
+use ftll_link::{Inbound, Incoming, Link, LinkConfig, LinkError, Payload, Stream};
+use ftll_protocol::link::{Role, Welcome};
 use ftll_protocol::{
-    ApprovalDecision, ApprovalId, ClientMessage, Command, DaemonMessage, ItemStatus, PROTOCOL_VERSION, Reply,
-    Request, RequestId, RpcError, RunId, RunOutcome, StreamItem, TurnItemBody, decode, encode,
+    ApprovalDecision, ApprovalId, ClientRequest, Command, ItemStatus, Notification, Reply, Request,
+    RequestId, RpcError, RunId, RunOutcome, StreamItem, TurnItemBody,
 };
 use ftll_satellite::Orchestrator;
 use ftll_satellite::store::Store;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
@@ -394,9 +393,10 @@ impl Daemon {
         let addr = listener.local_addr().unwrap();
         let follow = tokio::spawn(orchestrator.clone().follow_backend(events));
         let titles = tokio::spawn(orchestrator.clone().keep_titles());
-        let serving = orchestrator.clone();
+        let server = ftll_satellite::Server::new("test".into(), orchestrator.clone())
+            .with_blobs(data.join(ftll_satellite::config::BLOBS));
         let serve = tokio::spawn(async move {
-            let _ = ftll_satellite::serve(listener, "test".into(), serving).await;
+            let _ = Arc::new(server).serve(listener).await;
         });
         Self {
             addr,
@@ -413,78 +413,77 @@ impl Daemon {
     }
 }
 
+/// A client linked to a satellite, for tests: requests in, replies and stream items out.
 pub struct Client {
-    read: BufReader<OwnedReadHalf>,
-    write: OwnedWriteHalf,
-    /// Stream items that arrived while waiting for a reply.
-    pub stream: VecDeque<(RequestId, StreamItem)>,
+    link: Link,
+    incoming: Incoming,
+    /// What the satellite said about itself.
+    pub welcome: Welcome,
+    /// Set by [`Client::reset`]: the stream fails every call from then on.
+    killed: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 const WAIT: Duration = Duration::from_secs(10);
 
+/// How a test client presents itself.
+pub fn client_config() -> LinkConfig {
+    let mut config = LinkConfig::new(Role::Client, "test");
+    // As the app does: a satellite's snapshots may be large.
+    config.max_frame = 256 * 1024 * 1024;
+    config
+}
+
 impl Client {
-    /// Connects without saying hello.
-    pub async fn raw(addr: std::net::SocketAddr) -> Self {
-        Self::wrap(TcpStream::connect(addr).await.unwrap())
-    }
-
-    fn wrap(stream: TcpStream) -> Self {
-        let (read, write) = stream.into_split();
-        Self {
-            read: BufReader::new(read),
-            write,
-            stream: VecDeque::new(),
-        }
-    }
-
-    /// Says hello on a stream the test opened itself.
-    pub async fn from_stream(stream: TcpStream) -> Self {
-        let mut client = Self::wrap(stream);
-        client.hello().await;
-        client
-    }
-
-    /// Closes with a TCP reset instead of a clean shutdown.
-    pub fn reset(self) {
-        let stream = self.read.into_inner().reunite(self.write).unwrap();
-        stream.set_zero_linger().unwrap();
-        drop(stream);
-    }
-
     pub async fn connect(addr: std::net::SocketAddr) -> Self {
-        let mut client = Self::raw(addr).await;
-        client.hello().await;
+        Self::try_connect(addr).await.expect("the satellite links")
+    }
+
+    pub async fn try_connect(addr: std::net::SocketAddr) -> std::result::Result<Self, LinkError> {
+        let stream = ftll_link::Dialer::dial(&ftll_link::transport::tcp::TcpDialer::new(addr.to_string()))
+            .await
+            .map_err(|error| LinkError::closed(error.to_string()))?;
+        Self::over(stream, client_config()).await
+    }
+
+    /// Links over a stream the test opened itself.
+    pub async fn over(stream: Stream, config: LinkConfig) -> std::result::Result<Self, LinkError> {
+        let (link, incoming, welcome) = Link::dial(stream, config).await?;
+        Ok(Self {
+            link,
+            incoming,
+            welcome,
+            killed: None,
+        })
+    }
+
+    /// Links on a TCP stream the test opened itself, so that [`Client::reset`] can end it with a
+    /// TCP reset instead of a goodbye.
+    pub async fn from_stream(stream: TcpStream) -> Self {
+        stream.set_zero_linger().unwrap();
+        let killed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stream = Stream::from_duplex(
+            Killable {
+                inner: stream,
+                killed: killed.clone(),
+            },
+            "test",
+        );
+        let mut client = Self::over(stream, client_config()).await.unwrap();
+        client.killed = Some(killed);
         client
     }
 
-    async fn hello(&mut self) {
-        self.send(ClientMessage::Hello {
-            protocol: PROTOCOL_VERSION,
-            client: "test".into(),
-        })
-        .await;
-        let welcome = self.receive().await;
-        assert!(
-            matches!(welcome, DaemonMessage::Welcome { .. }),
-            "got {welcome:?}"
-        );
+    /// Ends the link with a TCP reset and no goodbye. Only for [`Client::from_stream`].
+    pub fn reset(self) {
+        self.killed
+            .as_ref()
+            .expect("reset needs a client from from_stream")
+            .store(true, Ordering::SeqCst);
+        drop(self);
     }
 
-    pub async fn send(&mut self, message: ClientMessage) {
-        self.write
-            .write_all(encode(&message).unwrap().as_bytes())
-            .await
-            .unwrap();
-    }
-
-    pub async fn receive(&mut self) -> DaemonMessage {
-        let mut line = String::new();
-        let read = tokio::time::timeout(WAIT, self.read.read_line(&mut line)).await;
-        assert!(
-            read.expect("the daemon answers in time").unwrap() > 0,
-            "the daemon hung up"
-        );
-        decode(&line).unwrap()
+    pub fn link(&self) -> &Link {
+        &self.link
     }
 
     /// Unique across every client in the process, as request ids must be per daemon.
@@ -499,18 +498,11 @@ impl Client {
         id: RequestId,
         request: Request,
     ) -> std::result::Result<Reply, RpcError> {
-        self.send(ClientMessage::Request {
-            id: id.clone(),
-            request,
-        })
-        .await;
-        loop {
-            match self.receive().await {
-                DaemonMessage::Reply { id: got, reply } if got == id => return Ok(reply),
-                DaemonMessage::Error { id: got, error } if got == id => return Err(error),
-                DaemonMessage::Stream { subscription, item } => self.stream.push_back((subscription, item)),
-                other => panic!("unexpected {other:?}"),
-            }
+        let payload = Payload::json(&ClientRequest { id, request }).unwrap();
+        match self.link.request_raw(payload, WAIT).await {
+            Ok(reply) => Ok(reply.decode().expect("a readable reply")),
+            Err(LinkError::Remote(error)) => Err(error),
+            Err(other) => panic!("the request failed on the link: {other}"),
         }
     }
 
@@ -529,18 +521,75 @@ impl Client {
 
     /// The next stream item, waiting up to `limit`: a real model can take a while.
     pub async fn next_item_within(&mut self, limit: Duration) -> StreamItem {
-        if let Some((_, item)) = self.stream.pop_front() {
-            return item;
+        self.next_stream_within(limit).await.1
+    }
+
+    /// The next stream item and the subscription it belongs to.
+    pub async fn next_stream_within(&mut self, limit: Duration) -> (RequestId, StreamItem) {
+        let inbound = tokio::time::timeout(limit, self.incoming.next())
+            .await
+            .expect("the daemon sends in time")
+            .expect("the daemon hung up");
+        match inbound {
+            Inbound::Notify(payload) => match payload.decode().expect("a readable notification") {
+                Notification::Stream { subscription, item } => (subscription, item),
+            },
+            Inbound::Request(request) => panic!("the daemon sent a request: {request:?}"),
         }
-        let mut line = String::new();
-        let read = tokio::time::timeout(limit, self.read.read_line(&mut line)).await;
-        assert!(
-            read.expect("the daemon sends in time").unwrap() > 0,
-            "the daemon hung up"
-        );
-        match decode(&line).unwrap() {
-            DaemonMessage::Stream { item, .. } => item,
-            other => panic!("expected a stream item, got {other:?}"),
+    }
+}
+
+/// A stream that fails every call once killed, so the link can neither say goodbye nor shut the
+/// socket down cleanly, and dropping it resets the connection.
+struct Killable {
+    inner: TcpStream,
+    killed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Killable {
+    fn check(&self) -> std::io::Result<()> {
+        if self.killed.load(Ordering::SeqCst) {
+            Err(std::io::ErrorKind::ConnectionReset.into())
+        } else {
+            Ok(())
         }
+    }
+}
+
+impl tokio::io::AsyncRead for Killable {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        self.check()?;
+        std::pin::Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncWrite for Killable {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        self.check()?;
+        std::pin::Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        self.check()?;
+        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        self.check()?;
+        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }

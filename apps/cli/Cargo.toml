@@ -10,6 +10,7 @@ name = "ftll"
 path = "src/main.rs"
 
 [dependencies]
+ftll-link.workspace = true
 ftll-opencode.workspace = true
 ftll-protocol.workspace = true
 ftll-satellite.workspace = true
@@ -18,6 +19,8 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+ftll-client.workspace = true
+ftll-link.workspace = true
 ftll-testkit.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
