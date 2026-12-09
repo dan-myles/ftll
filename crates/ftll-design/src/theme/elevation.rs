@@ -14,6 +14,11 @@ pub enum Lift {
     Two,
     /// Floats (palette, menus, dialogs, toasts), and a board card while it is dragged.
     Three,
+    /// A pane that floats on the window's ground (`window::Frame::FloatSidebar`, `FloatBoth`):
+    /// a contact line and a soft, short ambient. Never coloured.
+    Pane,
+    /// A glass panel over the desktop: the pane's lift, deeper, so it rises off any wallpaper.
+    Glass,
 }
 
 struct Layer {
@@ -42,11 +47,23 @@ const THREE: &[Layer] = &[
     layer(16.0, 48.0, -8.0, 0.55, 0.14),
 ];
 
+const PANE: &[Layer] = &[
+    layer(1.0, 2.0, 0.0, 0.30, 0.05),
+    layer(8.0, 32.0, -6.0, 0.40, 0.09),
+];
+
+const GLASS: &[Layer] = &[
+    layer(1.0, 3.0, 0.0, 0.35, 0.08),
+    layer(14.0, 44.0, -6.0, 0.50, 0.18),
+];
+
 pub fn shadows(th: &Theme, lift: Lift) -> Vec<Shadow> {
     let layers = match lift {
         Lift::One => ONE,
         Lift::Two => TWO,
         Lift::Three => THREE,
+        Lift::Pane => PANE,
+        Lift::Glass => GLASS,
     };
     layers
         .iter()

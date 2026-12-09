@@ -116,12 +116,12 @@ impl Default for G {
             brand: BrandPlace::default(),
             presence: false,
             texture: Texture::Full,
-            capitals: true,
+            capitals: false,
             step: onboarding::Step::Hero,
             polls: 0,
             no_blur: false,
             timed: TimedRun::default(),
-            look: WindowLook::default(),
+            look: LOOK,
             diff: data::diff(),
             query: TextEdit::new("out"),
         }
@@ -155,7 +155,7 @@ impl G {
             "dither/texture/off" => Texture::Off,
             _ => Texture::Full,
         };
-        self.capitals = scene != "pixel/label/sentence-case";
+        self.capitals = capitals(scene);
         self.step = match scene {
             "onboarding/providers" => onboarding::Step::Providers,
             "onboarding/installing" | "perf/live" => onboarding::Step::Installing,
@@ -284,7 +284,11 @@ pub fn app(init: fn() -> G, look: WindowLook) -> App<G> {
 /// The window size a scene is drawn at; `ftll-gallery --scene-sizes` lists them.
 pub fn size(scene: &str) -> (f32, f32) {
     let area = |p: &str| scene.starts_with(p);
-    if scene.starts_with("screen/thread-narrow") {
+    if scene == "logo/app-icon" {
+        (1024.0, 1024.0)
+    } else if scene.starts_with("logo/") {
+        (1200.0, 400.0)
+    } else if scene.starts_with("screen/thread-narrow") {
         (1000.0, 760.0)
     } else if area("screen/") || area("perf/") || area("float/") || area("motion/") || area("onboarding/") {
         (1440.0, 900.0)
@@ -312,3 +316,18 @@ pub fn size(scene: &str) -> (f32, f32) {
         (560.0, 240.0)
     }
 }
+
+/// Whether `scene` shows labels in v3's mono capitals (the Settings option) rather than v3.1's
+/// sentence case.
+pub fn capitals(scene: &str) -> bool {
+    matches!(scene, "pixel/label/caps" | "pixel/label/decode")
+}
+
+/// The gallery's window: v3's flush plane, so its screens stay the specimens they were drawn as.
+/// The app floats its sidebar in glass (`ftll_ui::APP_LOOK`).
+pub const LOOK: WindowLook = WindowLook {
+    translucent: false,
+    frame: crate::window::Frame::Flush,
+    glass: crate::theme::wallpaper::Glass::Solid,
+    emulate: None,
+};

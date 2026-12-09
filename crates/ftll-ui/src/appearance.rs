@@ -26,6 +26,21 @@ pub struct Appearance {
     pub menu: Admission,
     pub confirm: Admission,
     pub toast: Admission,
+    // Design hill-climb: how the panes sit on the window, and how the open thread is marked.
+    pub look: ftll_design::window::WindowLook,
+    pub selection: Selection,
+}
+
+/// How the sidebar marks the open thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum Selection {
+    /// A `select` fill.
+    #[default]
+    Fill,
+    /// A hairline ring, no fill.
+    Outline,
+    /// A `raised` fill with a contact shadow: lifted, never glowing.
+    Lift,
 }
 
 /// The keys the transient surfaces' glass carry, as the blur slot knows them.

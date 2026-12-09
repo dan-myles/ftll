@@ -393,10 +393,35 @@ impl State {
         }
     }
 
-    pub fn toggle_fold(&mut self, project: ProjectId, fold: super::layout::Fold) {
-        let key = (project, fold);
-        if !self.sidebar.open_folds.remove(&key) {
-            self.sidebar.open_folds.insert(key);
+    pub fn toggle_fold(&mut self, fold: super::layout::Fold) {
+        if !self.sidebar.open_folds.remove(&fold) {
+            self.sidebar.open_folds.insert(fold);
+        }
+    }
+
+    /// Groups the threads the other way: by project, or by time.
+    pub fn toggle_grouping(&mut self) {
+        use super::layout::Grouping;
+        self.sidebar.grouping = match self.sidebar.grouping {
+            Grouping::Project => Grouping::Time,
+            Grouping::Time => Grouping::Project,
+        };
+    }
+
+    /// The Threads header's +: a new thread in the open thread's project; with none open, in the
+    /// first project; with no projects, the add-project form.
+    pub fn new_thread_here(&mut self) {
+        let layout = super::Layout::new(&self.store.shell, &self.sidebar);
+        let open = self
+            .selected
+            .as_ref()
+            .and_then(|id| self.store.shell.thread(id))
+            .map(|t| t.project.clone())
+            .filter(|p| layout.projects.iter().any(|q| &q.id == p));
+        let first = layout.projects.first().map(|p| p.id.clone());
+        match open.or(first) {
+            Some(project) => self.new_thread(project),
+            None => self.sidebar.adding_project = true,
         }
     }
 

@@ -9,7 +9,10 @@ mkdir -p "$out"
 scenes=$(grep -oE '^ *\("[a-z-]+",' crates/ftll-ui/src/scenes.rs | grep -oE '[a-z-]+' | grep -vx demo)
 for scene in $scenes; do
   for look in dark light; do
-    target/debug/ftll-desktop --snap "$out/$scene-$look.png" --scene "$scene" --theme "$look" --at 2.5 >/dev/null
+    # The hill scene is the design benchmark, judged at 1440x904 (docs/DESIGN.md §12).
+    size=1180x760
+    [ "$scene" = hill ] && size=1440x904
+    target/debug/ftll-desktop --snap "$out/$scene-$look.png" --scene "$scene" --theme "$look" --size "$size" --chrome --at 2.5 >/dev/null
   done
 done
 echo "$(ls "$out" | wc -l | tr -d ' ') snapshots in $out"

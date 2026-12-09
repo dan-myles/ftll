@@ -2,7 +2,7 @@ use rune::{Color, El, el, row};
 
 use super::{Glyph, Look, ellipsis, glyph, glyph_sized, label, mark};
 use crate::theme::{
-    self, Status, Theme, glass, motion, over, radius, size, space,
+    self, Status, Theme, glass, icon, motion, over, radius, size, space,
     text::{self, line},
     tint,
 };
@@ -28,7 +28,7 @@ pub enum Keys {
 }
 
 fn keys_row(th: &Theme, k: Keys, c: Color) -> El {
-    let cap = |g| glyph_sized(g, c, 13.0);
+    let cap = |g| glyph_sized(g, c, icon::KEY);
     match k {
         Keys::Return => row().center_y().child(cap(Glyph::Return)),
         Keys::ShiftReturn => row()
@@ -502,7 +502,7 @@ pub fn search_field(th: &Theme) -> El {
             .hit()
             .w_full()
             .min_h(size::CONTROL)
-            .px(space::X2 + 2.0)
+            .px(space::X2)
             .gap(space::X2)
             .center_y()
             .radius(radius::CONTROL)
@@ -533,8 +533,10 @@ pub fn picker(th: &Theme, label_text: &str) -> El {
     .child(glyph_sized(Glyph::Down, th.ink3, size::MARK))
 }
 
-/// The composer's round send button: an arrow to send, a square to stop.
+/// The composer's round send button: an ink disc with an arrow when there is something to send,
+/// a quiet disc while there isn't, and a quiet disc with a square to stop a run.
 pub fn send_button(th: &Theme, running: bool, disabled: bool) -> El {
+    let quiet = running || disabled;
     let b = row()
         .key("send")
         .role("button")
@@ -543,11 +545,53 @@ pub fn send_button(th: &Theme, running: bool, disabled: bool) -> El {
         .size(size::SEND, size::SEND)
         .center()
         .radius(radius::pill(size::SEND))
-        .fill(th.action)
-        .child(glyph(if running { Glyph::Stop } else { Glyph::Up }, th.on_action));
+        .fill(if quiet { th.select } else { th.action })
+        .child(icon::icon(
+            if running { &icon::STOP } else { &icon::ARROW_UP },
+            if running {
+                th.ink
+            } else if disabled {
+                th.ink3
+            } else {
+                th.on_action
+            },
+        ));
     if disabled {
-        b.opacity(0.4).disabled(true)
+        b.disabled(true)
+    } else if running {
+        motion::press_to(motion::hover(b, th.press), motion::SEND_PRESS_SCALE)
     } else {
         motion::press_to(motion::brighten(th, b), motion::SEND_PRESS_SCALE)
     }
+}
+
+/// A square button holding one icon: `size::ICON_BUTTON` in a bar, washed under the pointer.
+/// `label` names the action for screen readers and the tooltip.
+pub fn icon_button(th: &Theme, i: &'static rune::Icon, label: &str) -> El {
+    icon_button_at(th, i, label, size::ICON_BUTTON)
+}
+
+/// [`icon_button`] `side` points square: `size::CHIP` inside a row.
+pub fn icon_button_at(th: &Theme, i: &'static rune::Icon, label: &str, side: f32) -> El {
+    let glyph = if side < size::ICON_BUTTON {
+        icon::small(i, th.ink2)
+    } else {
+        icon::icon(i, th.ink2)
+    };
+    motion::hover(
+        row()
+            .role("button")
+            .label(label.to_owned())
+            .focusable(true)
+            .hit()
+            .size(side, side)
+            .center()
+            .radius(if side < size::ICON_BUTTON {
+                radius::CHIP
+            } else {
+                radius::CONTROL
+            }),
+        th.hover,
+    )
+    .child(glyph)
 }

@@ -225,10 +225,12 @@ pub fn hairline(th: &Theme) -> El {
     el().w_full().h(1.0).fill(th.line)
 }
 
-/// The brand: the pixel FTLL mark with its dither wake, `ink` letters and an `ink2` wake. It is
-/// matched as `ftll-mark`, so the onboarding hero's mark shrinks into it when the hero leaves.
+/// The brand: the FTLL wordmark in the mark's pixel letters, `ink`, no trail (the v3.1 logo
+/// tournament, docs/DESIGN.md §13; the trail was cut). Its F with a dithered trail is the app
+/// icon ([`crate::theme::logo::app_icon`]). Matched as `ftll-mark`, so the onboarding hero's mark
+/// shrinks into it when the hero leaves.
 pub fn brand(th: &Theme) -> El {
-    brand_mark::rects(brand_mark::SMALL, th.ink, th.ink2, true)
+    brand_mark::rects(brand_mark::BRAND, th.ink, th.ink2, false)
         .key("brand")
         .matched("ftll-mark")
         .motion(motion::GLIDE)
@@ -237,7 +239,7 @@ pub fn brand(th: &Theme) -> El {
 /// A mark with a label, for legends and lists.
 pub fn marked(th: &Theme, s: Status, label: &str) -> El {
     rune::row()
-        .gap(crate::theme::space::X2 + 2.0)
+        .gap(crate::theme::space::X2)
         .center_y()
         .child(mark(th, s))
         .child(text::line(th, label, text::UI).color(th.ink))

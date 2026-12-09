@@ -398,7 +398,7 @@ pub fn message(
                             .h(theme::size::TOOL_LINE)
                             .px(space::X1)
                             .ml(-space::X1)
-                            .gap(space::X2 + 2.0)
+                            .gap(space::X2)
                             .center_y()
                             .radius(radius::CHIP),
                         th.hover,

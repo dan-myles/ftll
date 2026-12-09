@@ -225,6 +225,8 @@ impl State {
                 });
                 if let Some((patch, line)) = found {
                     open.push(format!("diff-{}-{patch}", item.id));
+                    // In a finished turn the patch sits in the changes card, under its file row.
+                    open.push(format!("file-{}-{patch}", item.id));
                     place = Some(At::Patch {
                         item: item.id.clone(),
                         patch,
@@ -263,6 +265,29 @@ impl State {
                 .index_of
                 .get(&card)
                 .and_then(|&i| view.items[i].parent.clone());
+        }
+        // The finished turn it sits in, folded behind its head, and that turn's changes card.
+        let mut root = item;
+        for _ in 0..64 {
+            match root
+                .parent
+                .as_ref()
+                .and_then(|p| transcript.timeline.index_of.get(p))
+            {
+                Some(&i) => root = &view.items[i],
+                None => break,
+            }
+        }
+        if let Some(run) = root.run.as_ref().filter(|run| {
+            view.runs
+                .iter()
+                .any(|r| &r.id == *run && r.status != ftll_protocol::RunStatus::Running)
+        }) {
+            open.push(timeline::turn_key(run));
+            let fold = format!("changes-fold-{run}");
+            if transcript.is_expanded(&fold) {
+                transcript.toggle(&fold);
+            }
         }
         for key in open {
             if !transcript.is_expanded(&key) {

@@ -6,8 +6,7 @@ use ftll_protocol::{Command, RequestId, SearchHit, Shelf};
 use rune::{El, Key, KeyEvent, Tx, col, row, text_input};
 
 use crate::app::State;
-use crate::theme::parts::{Glyph, Keys, glyph, key_cap};
-use crate::theme::{Theme, glass, motion, radius, size, space, text};
+use crate::theme::{Theme, glass, icon, motion, radius, size, space, text};
 
 pub const RESULT_LIMIT: u32 = 50;
 
@@ -117,30 +116,33 @@ fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
     true
 }
 
-/// The search field: a hairline box with the glass, the query, and the key that focuses it.
+/// The search field: a row like the others above the list, its icon in the icon column, and the
+/// key that focuses it while it is empty.
 pub fn field(s: &State, th: &Theme) -> El {
-    row()
-        .w_full()
-        .h(size::CONTROL)
-        .pl(space::X2 + 2.0)
-        .pr(space::X1)
-        .gap(space::X2)
-        .center_y()
-        .radius(radius::CONTROL)
-        .border(1.0, th.line)
-        .child(glyph(Glyph::Search, th.ink3))
-        .child(
-            text_input(&s.sidebar.search.query, th.text(text::UI))
-                .key("sidebar-search")
-                .label("Search threads")
-                .placeholder("Search threads", th.ink3)
-                .color(th.ink)
-                .single_line()
-                .grow(1.0)
-                .on_edit(|s: &mut State| &mut s.sidebar.search.query)
-                .on_input_key(on_key),
-        )
-        .children((!s.sidebar.search.active()).then(|| key_cap(th, Keys::Text("⌘⇧F"))))
+    motion::hover(
+        row()
+            .w_full()
+            .h(size::ROW)
+            .pl(space::X2)
+            .pr(space::X2)
+            .gap(space::X2)
+            .center_y()
+            .radius(radius::CONTROL),
+        th.hover,
+    )
+    .child(icon::icon(&icon::SEARCH, th.ink2))
+    .child(
+        text_input(&s.sidebar.search.query, th.text(text::UI))
+            .key("sidebar-search")
+            .label("Search threads")
+            .placeholder("Search", th.ink)
+            .color(th.ink)
+            .single_line()
+            .grow(1.0)
+            .on_edit(|s: &mut State| &mut s.sidebar.search.query)
+            .on_input_key(on_key),
+    )
+    .children((!s.sidebar.search.active()).then(|| text::line(th, "⌘⇧F", text::FIGURE).color(th.ink3)))
 }
 
 pub fn view(s: &State, th: &Theme) -> El {
@@ -160,7 +162,7 @@ pub fn view(s: &State, th: &Theme) -> El {
             )
             .key("search-empty")
             .color(th.ink2)
-            .px(space::X2 + 2.0)
+            .px(space::X2)
             .py(space::X2),
         );
     }
@@ -183,7 +185,7 @@ pub fn view(s: &State, th: &Theme) -> El {
             .hit()
             .w_full()
             .min_h(size::ROW)
-            .px(space::X2 + 2.0)
+            .px(space::X2)
             .py(space::X1 + 1.0)
             .radius(radius::CONTROL);
         let item = if current {
@@ -201,7 +203,7 @@ pub fn view(s: &State, th: &Theme) -> El {
                     .w_full()
                     .gap(space::X2)
                     .child(
-                        text::clipped(th, hit.title.clone(), text::UI_STRONG)
+                        text::clipped(th, hit.title.clone(), text::UI)
                             .color(th.ink)
                             .grow(1.0)
                             .shrink(),
@@ -211,7 +213,7 @@ pub fn view(s: &State, th: &Theme) -> El {
             .children(
                 hit.snippet
                     .clone()
-                    .map(|snippet| text::clipped(th, snippet, text::UI).color(th.ink2)),
+                    .map(|snippet| text::clipped(th, snippet, text::UI).color(th.ink3)),
             ),
         );
     }

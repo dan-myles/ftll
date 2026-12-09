@@ -108,7 +108,7 @@ impl TranscriptState {
         if !self.expanded.remove(key) {
             self.expanded.insert(key.to_owned());
         }
-        if key.starts_with("group-") || key.starts_with("subagent-") {
+        if key.starts_with("group-") || key.starts_with("subagent-") || key.starts_with("turn-") {
             self.timeline.invalidate();
         }
         self.epoch += 1;
@@ -136,6 +136,15 @@ impl TranscriptState {
             Intent::OpenFile(file) => match view.and_then(|v| changed_file(v, &file.path)) {
                 Some((item, index)) => {
                     self.expanded.insert(format!("diff-{item}-{index}"));
+                    // In a finished turn the file sits in its changes card: open its row, and
+                    // the card if it was folded.
+                    self.expanded.insert(format!("file-{item}-{index}"));
+                    if let Some(run) = view
+                        .and_then(|v| v.items.iter().find(|i| i.id == item))
+                        .and_then(|i| i.run.as_ref())
+                    {
+                        self.expanded.remove(&format!("changes-fold-{run}"));
+                    }
                     tx.scroll_into_view(format!("diff-card-{item}-{index}"));
                     self.toast = Some(format!("Changed in this thread: {}", file.label()));
                 }

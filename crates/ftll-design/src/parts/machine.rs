@@ -42,7 +42,8 @@ pub fn thinking(th: &Theme, id: u32, tick: u64, c: Color) -> El {
     dither::slot(th, id, spec).role("img").label("writing").size(w, h)
 }
 
-/// What a busy region shows: the thinking strip and a label.
+/// What a busy region shows: the thinking strip and what it is doing, in sentence case. The
+/// strip is the machine register; the words are plain.
 pub fn running(th: &Theme, id: u32, tick: u64, what: &str) -> El {
     row()
         .key("running")
@@ -50,7 +51,7 @@ pub fn running(th: &Theme, id: u32, tick: u64, what: &str) -> El {
         .gap(space::X3)
         .center_y()
         .child(thinking(th, id, tick, th.ink2))
-        .child(label(th, what, th.ink3))
+        .child(line(th, what, text::UI).color(th.ink3))
 }
 
 /// A captain's plan as pixels: one square per step, 2 pt apart.
@@ -180,7 +181,7 @@ pub fn machine_tile(th: &Theme, id: u32, m: Machine) -> El {
     let head = row()
         .w_full()
         .center_y()
-        .gap(space::X2 + 2.0)
+        .gap(space::X2)
         .child(mark(th, status))
         .child(line(th, m.name, text::UI_STRONG).color(ink))
         .child(el().grow(1.0))

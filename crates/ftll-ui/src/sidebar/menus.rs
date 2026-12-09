@@ -184,11 +184,28 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
 }
 
 /// The open context menu, if any.
+/// Which tool calls the transcript shows, the current one checked.
+fn tools_entries(s: &State) -> Vec<Entry<State>> {
+    use crate::thread::ToolVisibility;
+    let current = s.transcript.timeline.mode();
+    let mut entries = vec![Entry::Heading("Tool calls".into())];
+    for mode in ToolVisibility::ALL {
+        let entry = Entry::item(
+            format!("tools-{mode:?}"),
+            mode.label(),
+            move |s: &mut State, _: &mut Tx| s.set_tool_visibility(mode),
+        );
+        entries.push(if mode == current { entry.hint("✓") } else { entry });
+    }
+    entries
+}
+
 pub fn view(s: &State, th: &Theme) -> Option<El> {
     let menu = s.sidebar.menu.as_ref()?;
     let entries = match &menu.target {
         Target::Thread(id) => thread_entries(s, id, menu.page),
         Target::Project(id) => project_entries(s, id),
+        Target::Tools => tools_entries(s),
     };
     if entries.is_empty() {
         return None;

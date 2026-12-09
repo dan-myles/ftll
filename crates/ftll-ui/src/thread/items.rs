@@ -8,7 +8,7 @@ use rune::{El, Tx, col, el, row};
 use super::{diff, markdown, tools};
 use crate::app::State;
 use crate::sidebar::projects::chevron;
-use crate::theme::{Status, Theme, glass, motion, parts, radius, size, space, text};
+use crate::theme::{Status, Theme, glass, icon, motion, parts, radius, size, space, text};
 
 /// The widest a user message runs before it wraps.
 const USER_MESSAGE_MAX: f32 = 540.0;
@@ -49,7 +49,13 @@ pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
     match &item.body {
         TurnItemBody::UserMessage { text: body } => {
             let current = s.transcript.find.as_ref().and_then(|f| f.current_item()) == Some(&item.id);
-            let mut bubble = glass::card(th, col().max_w(USER_MESSAGE_MAX).px(space::X4).py(space::X3))
+            // Your words on a quiet fill, no edge: the one filled shape in the transcript.
+            let mut bubble = col()
+                .max_w(USER_MESSAGE_MAX)
+                .px(space::X4)
+                .py(space::X2 + space::X1)
+                .radius(radius::CARD)
+                .fill(th.bubble)
                 .child(
                     text::para(th, body.clone(), text::READ)
                         .color(th.ink)
@@ -157,7 +163,7 @@ fn plan(key: String, th: &Theme, todos: &[ftll_protocol::Todo]) -> El {
                 .key(format!("todo-{n}"))
                 .w_full()
                 .min_h(size::TOOL_LINE)
-                .gap(space::X2 + 2.0)
+                .gap(space::X2)
                 .center_y()
                 .child(parts::mark(th, status(todo.status)))
                 .child(
@@ -181,7 +187,7 @@ fn notice(key: String, th: &Theme, status: Status, message: &str) -> El {
         .key(key)
         .w_full()
         .px(space::X3)
-        .py(space::X2 + 2.0)
+        .py(space::X2)
         .gap(space::X3)
         .radius(radius::CONTROL)
         .border(1.0, th.line)
@@ -242,7 +248,7 @@ fn reasoning(
             .h(size::TOOL_LINE)
             .px(space::X1)
             .ml(-space::X1)
-            .gap(space::X2 + 2.0)
+            .gap(space::X2)
             .center_y()
             .radius(radius::CHIP),
         th.hover,
@@ -315,7 +321,7 @@ fn subagent(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
         .hit()
         .w_full()
         .h(size::ROW)
-        .gap(space::X2 + 2.0)
+        .gap(space::X2)
         .center_y()
         .child(parts::mark(th, status))
         .child(text::line(th, agent, text::CODE).color(th.ink3))
@@ -383,9 +389,64 @@ pub fn usage_label(usage: &TokenUsage) -> String {
     label
 }
 
-/// Where a turn ended: how, after how long, at what cost, and Copy for its reply.
+/// What a finished run's head says: how long it worked, or how it stopped.
+pub fn head_label(run: &Run) -> String {
+    let took = run.ended_at.map(|end| tools::format_ms(end - run.started_at));
+    match (run.status, took) {
+        (RunStatus::Interrupted, Some(t)) => format!("You stopped after {t}"),
+        (RunStatus::Interrupted, None) => "You stopped this response".to_owned(),
+        (RunStatus::Failed, Some(t)) => format!("Failed after {t}"),
+        (RunStatus::Failed, None) => "Failed".to_owned(),
+        (_, Some(t)) => format!("Worked for {t}"),
+        (_, None) => "Worked".to_owned(),
+    }
+}
+
+/// The head of a finished run's work: its time and a chevron, on a hairline. A press opens the
+/// tool calls, reasoning and interim replies it folds away.
+pub fn turn_head(th: &Theme, run: &Run, open: bool) -> El {
+    let key = super::timeline::turn_key(&run.id);
+    let label = head_label(run);
+    col()
+        .key(format!("head-{}", run.id))
+        .w_full()
+        .gap(space::X2)
+        .child(
+            motion::hover(
+                row()
+                    .key(format!("toggle-{key}"))
+                    .role("button")
+                    .label(label.clone())
+                    .expanded(open)
+                    .focusable(true)
+                    .hit()
+                    .h(size::TOOL_LINE)
+                    .px(space::X1)
+                    .ml(-space::X1)
+                    .gap(space::X1)
+                    .center_y()
+                    .radius(radius::CHIP),
+                th.hover,
+            )
+            .child(text::line(th, label, text::UI).color(th.ink3))
+            .child(chevron(th, open))
+            .on_press(move |s: &mut State| s.toggle(&key)),
+        )
+        .child(parts::hairline(th))
+}
+
+/// Under a finished run's reply: Copy, Fork from here when the thread can fork, and the run's
+/// facts in mono. A run whose head already says how long it took leaves the time out here.
 pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run) -> El {
-    let elapsed = run.ended_at.map(|end| tools::format_ms(end - run.started_at));
+    let headed = view
+        .runs
+        .iter()
+        .position(|r| r.id == run.id)
+        .is_some_and(|at| s.transcript.timeline.headed.contains(&at));
+    let elapsed = run
+        .ended_at
+        .filter(|_| !headed)
+        .map(|end| tools::format_ms(end - run.started_at));
     let usage = s
         .transcript
         .timeline
@@ -401,19 +462,14 @@ pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run) -> El {
         RunStatus::Failed => Some("Failed"),
         _ => None,
     };
-    facts.extend(how.map(str::to_owned));
+    facts.extend(how.filter(|_| !headed).map(str::to_owned));
     facts.extend(elapsed);
     facts.extend(usage);
-    if how.is_some() {
-        return col()
-            .key(format!("end-{}", run.id))
-            .w_full()
-            .child(divider(th, &facts.join(" · "), None).key("turn-facts"));
-    }
     // The reply is gathered when Copy is pressed, so drawing a turn's end never scans the thread.
     let run_id = run.id.clone();
-    let copy = quiet(th, format!("copy-{}", run.id), "Copy reply", "Copy").on_press_tx(
-        move |s: &mut State, tx: &mut Tx| {
+    let copy = parts::icon_button_at(th, &icon::COPY, "Copy reply", size::CHIP)
+        .key(format!("copy-{}", run.id))
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
             let Some(view) = s.thread() else { return };
             let reply = view
                 .items
@@ -431,20 +487,43 @@ pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run) -> El {
             }
             tx.copy(reply);
             s.transcript.toast = Some("Copied the reply".into());
-        },
-    );
+        });
+    let can_fork = s
+        .store
+        .shell
+        .thread(&view.thread.id)
+        .is_some_and(|t| t.sidebar.can.fork);
+    let last = view
+        .items
+        .iter()
+        .rev()
+        .find(|i| {
+            i.run.as_ref() == Some(&run.id)
+                && i.parent.is_none()
+                && !matches!(i.body, TurnItemBody::Usage { .. })
+        })
+        .map(|i| i.id.clone());
+    let fork = can_fork.then_some(last).flatten().map(|item| {
+        let thread = view.thread.id.clone();
+        parts::icon_button_at(th, &icon::GIT_FORK, "Fork from here", size::CHIP)
+            .key(format!("fork-{}", run.id))
+            .on_press(move |s: &mut State| s.fork_thread(thread.clone(), Some(item.clone())))
+    });
     row()
         .key(format!("end-{}", run.id))
         .w_full()
         .h(size::TOOL_LINE)
-        .gap(space::X2)
+        .ml(-space::X1)
+        .gap(space::X1)
         .center_y()
-        .child(
+        .child(copy)
+        .children(fork)
+        .children((!facts.is_empty()).then(|| {
             text::line(th, facts.join(" · "), text::FIGURE)
                 .key("turn-facts")
-                .color(th.ink3),
-        )
-        .child(copy)
+                .color(th.ink3)
+                .ml(space::X2)
+        }))
 }
 
 #[cfg(test)]

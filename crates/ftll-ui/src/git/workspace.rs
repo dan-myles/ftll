@@ -6,11 +6,11 @@
 
 use rune::{Align, El, Side, Tx, col, el, memo, row, text_input};
 
-use super::{Menu, Picker, Remove, Tab};
+use super::{Menu, Picker, Remove};
 use crate::app::State;
 use crate::theme::glass::{self, Admission, BlurSlot};
-use crate::theme::parts::{self, Keys, Look, Tone};
-use crate::theme::{self, Theme, motion, radius, size, space, text};
+use crate::theme::parts::{Keys, Tone};
+use crate::theme::{self, Theme, icon, motion, radius, size, space, text};
 use crate::widgets::{Entry, MenuAt, menu};
 
 /// The glass keys of the bar's floats, for the window's one transient blur.
@@ -70,32 +70,74 @@ impl State {
     }
 }
 
-/// The workspace and branch chips. Each opens its float.
+/// A quiet bar button: a 14 pt icon and its words, washed under the pointer. Mono for a ref.
+fn bar_button(
+    th: &Theme,
+    key: &str,
+    label: String,
+    glyph: &'static rune::Icon,
+    words: &str,
+    mono: bool,
+) -> El {
+    motion::hover(
+        row()
+            .key(key.to_owned())
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .hit()
+            .h(size::ICON_BUTTON)
+            .px(space::X2)
+            .gap(space::X1 + 2.0)
+            .center_y()
+            .radius(radius::CONTROL),
+        th.hover,
+    )
+    .child(icon::small(glyph, th.ink3))
+    .child(
+        text::clipped(th, words, if mono { text::CODE } else { text::UI })
+            .color(th.ink2)
+            .shrink(),
+    )
+}
+
+/// Where the thread works and its branch, as quiet bar buttons; each opens its float. The diff
+/// opens from the bar's panel button and ⌘D.
 pub fn control(th: &Theme, info: &BarInfo) -> El {
     // With little room the workspace shows only while it can still change.
     let workspace = (info.movable || !info.compact).then(|| {
-        parts::chip(th, &info.workspace, info.worktree, Look::Rest)
-            .key("git-workspace")
-            .role("button")
-            .label(format!("Workspace: {}", info.workspace))
-            .focusable(true)
-            .hit()
-            .on_press(|s: &mut State| s.open_workspace_menu())
+        bar_button(
+            th,
+            "git-workspace",
+            format!("Workspace: {}", info.workspace),
+            if info.worktree {
+                &icon::GIT_FORK
+            } else {
+                &icon::FOLDER
+            },
+            &info.workspace,
+            info.worktree,
+        )
+        .on_press(|s: &mut State| s.open_workspace_menu())
     });
     let mut out = row()
         .key("git-control")
-        .gap(space::X2)
+        .gap(0.0)
         .center_y()
+        .shrink()
+        .min_w(0.0)
         .children(workspace);
     if let Some(branch) = &info.branch {
         out = out.child(
-            parts::chip(th, branch, true, Look::Rest)
-                .key("git-branch")
-                .role("button")
-                .label(format!("Branch: {branch}"))
-                .focusable(true)
-                .hit()
-                .on_press(|s: &mut State| s.open_branch_picker()),
+            bar_button(
+                th,
+                "git-branch",
+                format!("Branch: {branch}"),
+                &icon::GIT_BRANCH,
+                branch,
+                true,
+            )
+            .on_press(|s: &mut State| s.open_branch_picker()),
         );
     }
     let mut figures = Vec::new();
@@ -112,16 +154,11 @@ pub fn control(th: &Theme, info: &BarInfo) -> El {
         out = out.child(
             text::line(th, figures.join(" "), text::FIGURE)
                 .key("git-figures")
-                .color(th.ink3),
+                .color(th.ink3)
+                .ml(space::X1),
         );
     }
-    if info.compact {
-        return out;
-    }
-    out.child(
-        theme::button_keys(th, "git-diff-toggle", "Diff", Tone::Quiet, Keys::Text("⌘D"))
-            .on_press(|s: &mut State| s.toggle_panel(Tab::Diff)),
-    )
+    out
 }
 
 fn admit_menu(s: &mut State) {

@@ -6,8 +6,8 @@ use rune::{Color, ElementInfo, ResolvedTextStyle, TextStyle};
 
 use crate::theme::dither::{TRACE, TRACE_HOLE, TRACE_ONBOARDING};
 use crate::theme::glass::Surface;
-use crate::theme::text::{LABEL, LABEL_TRACE};
-use crate::theme::{Theme, blur, over, radius, text};
+use crate::theme::text::{LABEL, LABEL_TRACE, UI};
+use crate::theme::{Theme, blur, icon, over, radius, size, text};
 
 /// Nothing persistent blurs: bars, panes, cards and the dock are flat or opaque.
 pub const MAX_PERSISTENT_BLURS: usize = 0;
@@ -124,6 +124,11 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
                 ),
             );
         }
+        // An emulated behind-window blur stands in for the OS's material in a snapshot: in the
+        // app the OS draws it, so it is neither a persistent blur of ours nor a float.
+        if e.backdrop_blur > 0.0 && e.trace_name == Some(crate::theme::wallpaper::EMULATED) {
+            continue;
+        }
         if e.backdrop_blur > 0.0 {
             if let Some(a) = fading_ancestor(e) {
                 problem(
@@ -170,6 +175,20 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
                 "has the float tint but no blur, so what's beneath shows through sharp".into(),
             );
         }
+        // Icons come in the icon sizes (or those at the system text size, as the kit's own
+        // controls scale theirs); pixel marks are 5 by 5 pixels. A pressed control scales its
+        // icon a few percent, so the check allows that much.
+        if e.role == "icon" && shown(&e) {
+            let side = e.rect[2].max(e.rect[3]);
+            let allowed = icon::SIZES
+                .iter()
+                .chain([&size::MARK])
+                .flat_map(|&s| [s, s * th.text_scale])
+                .any(|s| (s - side).abs() <= s * 0.04);
+            if !allowed {
+                problem(e, format!("is an icon {side} pt square, off the icon sizes"));
+            }
+        }
         if e.fill.a > 0.0 && !palette.allows(e.fill) {
             problem(e, format!("fill {} is not a theme colour", hex(e.fill)));
         }
@@ -193,8 +212,15 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
                     "is tracked out without being a label: mono capitals only through `label()`".into(),
                 );
             }
-            if labelled && (style.size - LABEL.size * th.text_scale).abs() > 0.05 {
-                problem(e, format!("is a label at {} pt, not LABEL", style.size));
+            if labelled && !th.capitals && style.family.as_deref().is_some_and(|f| f.contains("Mono")) {
+                problem(
+                    e,
+                    "is a section label in mono: v3.1 sets labels in sentence-case Geist".into(),
+                );
+            }
+            let label_size = if th.capitals { LABEL.size } else { UI.size };
+            if labelled && (style.size - label_size * th.text_scale).abs() > 0.05 {
+                problem(e, format!("is a label at {} pt, not the label size", style.size));
             }
             for (si, s) in &slots {
                 if *si > index || ancestors(e).iter().any(|(i, _)| i == si) {
@@ -456,6 +482,110 @@ pub fn layout(elements: &[ElementInfo], viewport: (f32, f32)) -> Vec<Problem> {
                     surface.path, r, s
                 ));
             }
+        }
+    }
+    out
+}
+
+/// Text that runs under a docked side pane: any text outside the element keyed `side-pane` (and
+/// off every float) whose drawn rect reaches into it. A docked pane takes its own width; the column beside it must
+/// re-centre and narrow, never slide under it.
+pub fn under_panel(elements: &[ElementInfo]) -> Vec<Problem> {
+    let Some((pane_at, pane)) = elements
+        .iter()
+        .enumerate()
+        .find(|(_, e)| e.key.as_deref() == Some("side-pane"))
+    else {
+        return Vec::new();
+    };
+    // Inside the pane, or on a float (a toast, a menu) that sits above both columns by design.
+    let inside = |e: &ElementInfo| {
+        std::iter::successors(e.parent, |&i| elements.get(i).and_then(|p| p.parent)).any(|i| {
+            i == pane_at
+                || elements
+                    .get(i)
+                    .and_then(Surface::of)
+                    .is_some_and(|s| s.material() == crate::theme::glass::Material::Float)
+        })
+    };
+    elements
+        .iter()
+        .filter(|e| e.text.as_deref().is_some_and(|t| !t.trim().is_empty()))
+        .filter(|e| e.opacity > 0.0 && e.visible[2] > 0.5 && e.visible[3] > 0.5)
+        .filter(|e| !inside(e))
+        .filter(|e| intersect(e.visible, pane.rect).is_some_and(|r| r[2] > 0.5 && r[3] > 0.5))
+        .map(|e| Problem {
+            path: e.path.clone(),
+            what: format!(
+                "text {:?} runs under the docked panel",
+                e.text
+                    .as_deref()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(24)
+                    .collect::<String>()
+            ),
+        })
+        .collect()
+}
+
+/// The trace name every sidebar row carries (threads, swarms, the folds), for [`rows_aligned`].
+pub const ROW_TRACE: &str = "sidebar-row";
+
+/// Rows that don't line up: among the elements traced [`ROW_TRACE`], any whose height differs,
+/// whose first text (the title) starts at another x, or whose last text (the time or count) ends
+/// at another x, by more than half a point.
+pub fn rows_aligned(elements: &[ElementInfo]) -> Vec<Problem> {
+    let shown = |e: &ElementInfo| e.opacity > 0.0 && e.visible[2] > 0.5 && e.visible[3] > 0.5;
+    let texts_of = |at: usize| -> Vec<&ElementInfo> {
+        elements
+            .iter()
+            .filter(|e| {
+                e.text.as_deref().is_some_and(|t| !t.trim().is_empty()) && shown(e) && e.layer_opacity > 0.0
+            })
+            .filter(|e| {
+                std::iter::successors(e.parent, |&i| elements.get(i).and_then(|p| p.parent)).any(|i| i == at)
+            })
+            .collect()
+    };
+    let rows: Vec<(usize, &ElementInfo)> = elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.trace_name == Some(ROW_TRACE) && shown(e))
+        .collect();
+    let Some((first_at, first)) = rows.first().copied() else {
+        return Vec::new();
+    };
+    let edges = |at: usize| {
+        let texts = texts_of(at);
+        let left = texts.first().map(|t| t.rect[0]);
+        let right = texts
+            .iter()
+            .map(|t| t.rect[0] + t.rect[2])
+            .fold(f32::MIN, f32::max);
+        (left, right)
+    };
+    let (left0, right0) = edges(first_at);
+    let mut out = Vec::new();
+    for &(at, e) in &rows[1..] {
+        let (left, right) = edges(at);
+        let mut what = Vec::new();
+        if (e.rect[3] - first.rect[3]).abs() > 0.5 {
+            what.push(format!("{} pt tall, not {}", e.rect[3], first.rect[3]));
+        }
+        if let (Some(a), Some(b)) = (left, left0)
+            && (a - b).abs() > 0.5
+        {
+            what.push(format!("its title starts at {a}, not {b}"));
+        }
+        if (right - right0).abs() > 0.5 {
+            what.push(format!("its last figure ends at {right}, not {right0}"));
+        }
+        if !what.is_empty() {
+            out.push(Problem {
+                path: e.path.clone(),
+                what: format!("sidebar row out of line: {}", what.join("; ")),
+            });
         }
     }
     out

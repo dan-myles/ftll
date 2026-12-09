@@ -33,6 +33,7 @@ fn init() -> G {
         },
         look: WindowLook {
             translucent: flag("FTLL_TRANSLUCENT"),
+            ..gallery::LOOK
         },
         ..G::default()
     }
@@ -48,6 +49,7 @@ fn main() {
     }
     let look = WindowLook {
         translucent: flag("FTLL_TRANSLUCENT"),
+        ..gallery::LOOK
     };
     perf::attach(gallery::app(init, look)).run();
 }

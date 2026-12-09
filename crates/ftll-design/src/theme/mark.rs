@@ -25,19 +25,23 @@ pub const COLS: usize = 41;
 pub const H: usize = 9;
 /// Where the letters end and the wake begins.
 pub const WAKE_FROM: usize = 30;
-/// The letters alone, for the menu bar: the wake left off.
-pub const LETTERS: usize = 26;
+/// The letters alone, for the menu bar: the wake left off. The last L keeps its foot, as wide as
+/// the first L's.
+pub const LETTERS: usize = WAKE_FROM;
 
 /// Points per pixel in the sidebar and the title row.
 pub const SMALL: f32 = 1.5;
+/// Points per pixel of the brand in the titlebar: a touch under the type's cap height, so the
+/// wordmark sits in the band rather than shouting from it.
+pub const BRAND: f32 = 1.25;
 /// Points per pixel in the onboarding hero.
 pub const HERO: f32 = 6.0;
 /// Points per pixel in the onboarding finish band.
 pub const BAND: f32 = 4.0;
 
-/// The mark's size in points at `px` points per pixel.
+/// The mark's size in points at `px` points per pixel: the letters, since v3.1 drops the wake.
 pub fn size(px: f32) -> (f32, f32) {
-    (COLS as f32 * px, H as f32 * px)
+    (LETTERS as f32 * px, H as f32 * px)
 }
 
 /// How much of a wake column survives, 1 at its start down to a few pixels at the end.
@@ -48,11 +52,12 @@ pub fn wake_keep(c: usize) -> f32 {
 /// Columns per shader sample: a 24-bit row of pixels is stored exactly in an f32.
 pub const CHUNK: usize = 24;
 
-/// The bitmap as shader samples: chunk k (columns 24k..24k+23) of row r at `[k * 9 + r]`.
+/// The letters as shader samples: chunk k (columns 24k..24k+23) of row r at `[k * 9 + r]`. The
+/// wake's columns are left out: v3.1's logo has no trail.
 pub fn samples() -> [f32; SAMPLES] {
     let mut s = [0f32; SAMPLES];
     for (r, line) in ROWS.iter().enumerate() {
-        for (c, ch) in line.chars().enumerate() {
+        for (c, ch) in line.chars().enumerate().take(LETTERS) {
             if ch == '#' {
                 let k = c / CHUNK;
                 let bits = s[k * H + r] as u32 | (1 << (CHUNK - 1 - c % CHUNK));
@@ -65,6 +70,12 @@ pub fn samples() -> [f32; SAMPLES] {
 
 /// How many samples a dither slot carries.
 pub const SAMPLES: usize = 24;
+
+/// The 4 by 4 Bayer threshold at sub-pixel `(row, col)`, in 0..1: a sub-pixel is drawn where its
+/// threshold is under the density wanted.
+pub fn bayer(row: usize, col: usize) -> f32 {
+    (BAYER4[row % 4][col % 4] as f32 + 0.5) / 16.0
+}
 
 const BAYER4: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
@@ -125,7 +136,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_bitmap_round_trips_through_its_samples() {
+    fn the_letters_round_trip_through_their_samples_and_the_wake_is_left_out() {
         let s = samples();
         for (r, line) in ROWS.iter().enumerate() {
             assert_eq!(line.len(), COLS);
@@ -133,7 +144,7 @@ mod tests {
                 let bits = s[(c / CHUNK) * H + r] as u32;
                 assert_eq!(
                     (bits >> (CHUNK - 1 - c % CHUNK)) & 1 == 1,
-                    ch == '#',
+                    ch == '#' && c < LETTERS,
                     "row {r} col {c}"
                 );
             }

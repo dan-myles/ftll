@@ -18,14 +18,17 @@ let app = window::apply(App::new(spec), Default::default());
 ```
 
 - `theme`: colour roles (dark and light), `glass::{pane, card, bar, dock, approval, float, menu,
-  toast, well}`, `elevation`, `radius`, `space`, `size`, `text` (with `label`, the only route to
-  mono capitals), `motion` (springs, `Decode`, `Pacer`), `dither` (the shader, its modes, slots
+  toast, well}`, `elevation`, `radius`, `space`, `size`, `text` (with `label`: sentence case by
+  default since v3.1, and the only route to mono capitals when Settings asks for them), `icon`
+  (the thin-stroke icon set, 16 and 14 pt, Lucide paths under ISC), `motion` (springs, `Decode`, `Pacer`), `dither` (the shader, its modes, slots
   and the `Dither` compositor), `mark` (the pixel FTLL mark), `syntax`, `field`.
 - `kit`: rune-kit in these tokens. `kit::kit(&th)` for any kit component, `kit::markdown(&th)`
   for Markdown, `kit::diff_view(&th, ..)` for diffs.
 - `parts`: the components of DESIGN-v3 section 9.3, each with every state: pixel status marks,
   pill buttons, underline tabs and pill segments, corner `ticks`, `label`, `cursor`, `brand`,
-  load meters, progress, the thinking strip, empty states, cards, the dock, the palette.
+  load meters, progress, the thinking strip, empty states, cards, the dock, the palette,
+  `icon_button`, and the right panel's shell (`panel`, `panel_tabs`, `panel_section`,
+  `panel_row`).
 - `window`: `FONTS` and `FAMILIES` for `AppSpec`, and `window::apply` for the title bar, the
   dither compositor and window translucency (`WindowLook`, off by default).
 - `audit`: the source lint, the rendered-tree lint and contrast, for any UI crate.
@@ -38,7 +41,8 @@ glass (σ 24, one at a time). Nothing persistent blurs and nothing loops.
 
 The machine layer is pixels, and a pixel always means a machine thing: pixel status marks
 (5 by 5 at 2 pt), load meters, progress, the thinking strip, the FTLL mark and its trail, corner
-ticks where `↵` answers, a block cursor, and mono capitals only through `text::label`. Amber
+ticks where `↵` answers and a block cursor. Mono is for literal data (code, commands, ids); icons
+name kinds and actions, never state. Amber
 (`signal`) means "waiting on you" and nothing else.
 
 ## Dither

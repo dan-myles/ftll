@@ -1,6 +1,6 @@
 use ftll_design::audit::render;
 use ftll_design::theme::dither::{self, Spec};
-use ftll_design::theme::{Theme, blur, glass, motion, text};
+use ftll_design::theme::{Theme, blur, glass, icon, motion, text};
 use rune::{
     App, AppSpec, Cx, El, Env, Key, KeyEvent, LoopSpec, Runtime, ScrollSpec, Transition, Tx, col, el, row,
 };
@@ -30,6 +30,9 @@ enum Probe {
     TextPastItsBox,
     LostAcrossVerticalScroll,
     LostAcrossHorizontalScroll,
+    MonoLabel,
+    OffSizeIcon,
+    TextUnderPanel,
 }
 
 fn th() -> Theme {
@@ -61,6 +64,25 @@ fn view(p: &Probe, _: &mut Cx<Probe>) -> El {
             .child(text::line(&th, "Read me", text::UI).absolute(20.0, 20.0)),
         Probe::WideDither => col().child(dither::slot(&th, 9004, Spec::field(&th, 1.0)).size(1440.0, 200.0)),
         Probe::TrackedText => rune::text("SPACED OUT").font(text::LABEL),
+        // A section label set in mono, as v3 did: v3.1 sets labels in sentence-case Geist.
+        Probe::MonoLabel => rune::text("Projects")
+            .trace_name(text::LABEL_TRACE)
+            .font(text::LABEL.tracking(0.0)),
+        Probe::OffSizeIcon => rune::icon(&icon::FOLDER, 18.0).color(th.ink),
+        // A line of the column running on under a docked pane.
+        Probe::TextUnderPanel => el()
+            .size(600.0, 200.0)
+            .child(
+                rune::text("A line that runs on under the docked panel beside it")
+                    .font(text::READ)
+                    .nowrap(),
+            )
+            .child(
+                el().key("side-pane")
+                    .absolute(200.0, 0.0)
+                    .size(400.0, 200.0)
+                    .fill(th.base),
+            ),
         Probe::Looping => el()
             .size(20.0, 20.0)
             .fill(th.ink)
@@ -366,4 +388,23 @@ fn text_clipped_away_across_a_scroll_is_caught_on_either_axis() {
             "{found:?}"
         );
     }
+}
+
+#[test]
+fn a_mono_section_label_and_an_off_size_icon_are_caught() {
+    assert_caught(Probe::MonoLabel, WINDOW, "is a section label in mono");
+    assert_caught(Probe::OffSizeIcon, WINDOW, "off the icon sizes");
+}
+
+#[test]
+fn text_under_a_docked_panel_is_caught() {
+    let mut rt = Runtime::new(Probe::TextUnderPanel, view, WINDOW, Env::new(true, 2.0));
+    rt.frame(0.0);
+    let found = render::under_panel(&rt.elements());
+    assert!(
+        found
+            .iter()
+            .any(|p| p.to_string().contains("runs under the docked panel")),
+        "{found:?}"
+    );
 }

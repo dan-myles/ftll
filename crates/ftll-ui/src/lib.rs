@@ -20,8 +20,10 @@
 pub mod app;
 pub mod appearance;
 pub mod composer;
+pub mod copy;
 pub mod git;
 pub mod offline;
+pub mod panel;
 pub mod scenes;
 pub mod sidebar;
 pub mod theme;
@@ -36,6 +38,22 @@ use rune::{App, AppSpec};
 pub use app::{State, view};
 
 pub const APP_NAME: &str = "FTLL";
+
+/// How the app's window looks: the floating sidebar in frosted glass on the OS's own vibrancy
+/// (docs/DESIGN.md §14, §15).
+pub const APP_LOOK: ftll_design::window::WindowLook = ftll_design::window::WindowLook {
+    translucent: false,
+    frame: ftll_design::window::Frame::FloatSidebar,
+    glass: ftll_design::theme::wallpaper::Glass::Frosted,
+    emulate: None,
+};
+
+/// The app's first state: its look, and nothing else yet.
+fn initial() -> State {
+    let mut s = State::default();
+    s.appearance.look = APP_LOOK;
+    s
+}
 
 /// Opens the app and connects it with `config` once the window is up. Headless runs
 /// (`--snap out.png --scene NAME`) never connect: they draw the scene.
@@ -52,9 +70,9 @@ pub fn run(config: ClientConfig) {
         }),
         on_key: Some(app::on_key),
         poll: Some(app::poll),
-        ..AppSpec::new(APP_NAME, (1180.0, 760.0), State::default, view)
+        ..AppSpec::new(APP_NAME, (1180.0, 760.0), initial, view)
     });
-    let app = ftll_design::window::apply(app, Default::default());
+    let app = ftll_design::window::apply(app, APP_LOOK);
     let handle = app.handle();
     let mut config = Some(config);
     app.on_ready(move |_| {

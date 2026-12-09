@@ -15,29 +15,29 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let th = s.theme(cx);
     ftll_design::theme::install(&th, cx);
     let window = cx.window_size();
-    let main = col()
-        .key("main")
+    let column = col()
+        .key("main-column")
         .grow(1.0)
         .shrink()
         .w(0.0)
         .h_full()
         .children(banner(s, &th))
         .child(thread::view(s, &th, window));
-    // git: the right panel beside the main column, and the bar's floats.
+    // git and design: the right panel beside the main column.
     let main = row()
         .key("main-row")
         .grow(1.0)
         .shrink()
         .w(0.0)
         .h_full()
-        .child(main)
-        .children(crate::git::panel::view(s, &th, window));
+        .child(column)
+        .children(crate::panel::view(s, &th, window));
     // Sidebar & thread management
     let mut overlays = sidebar::overlays(s, &th);
     overlays.extend(crate::git::workspace::overlays(s, &th, window));
     parts::window(
         &th,
-        Default::default(),
+        s.appearance.look,
         Some(sidebar::view(s, &th)),
         main,
         overlays,

@@ -66,7 +66,7 @@ fn marks(th: &Theme, on: On) -> El {
     let cell = |s: Status| {
         row()
             .w(120.0)
-            .gap(space::X2 + 2.0)
+            .gap(space::X2)
             .center_y()
             .child(mark(th, s))
             .child(line(th, s.name(), text::UI).color(th.ink2))
@@ -374,7 +374,7 @@ fn dither_mode(th: &Theme, s: &G, which: &str) -> El {
     let tick = s.pacer.tick();
     let cell = |name: &str, e: El| {
         col()
-            .gap(space::X2 + 2.0)
+            .gap(space::X2)
             .child(parts::label(th, name, th.ink3))
             .child(e)
     };
@@ -463,7 +463,7 @@ fn dither_specimen(th: &Theme, s: &G) -> El {
     let tick = s.pacer.tick();
     let cell = |name: &str, e: El| {
         col()
-            .gap(space::X2 + 2.0)
+            .gap(space::X2)
             .child(parts::label(th, name, th.ink3))
             .child(e)
     };
@@ -543,6 +543,68 @@ fn sidebar_brand(th: &Theme, place: parts::BrandPlace) -> El {
     )
 }
 
+/// A logo candidate in its three places: the sidebar's brand slot (with the rows under it for
+/// scale), the app icon, and the onboarding hero.
+fn logo_scene(th: &Theme, c: crate::theme::logo::Candidate) -> El {
+    use crate::theme::{icon, logo};
+    let slot = glass::pane(
+        th,
+        col().w(256.0).h_full().pt(space::X8).px(space::X4).gap(space::X3),
+        glass::RIGHT,
+    )
+    .child(
+        row()
+            .h(24.0)
+            .center_y()
+            .child(logo::lockup(c, 18.0, th.ink, th.ink2)),
+    )
+    .child(
+        col()
+            .gap(space::X1)
+            .child(
+                row()
+                    .h(size::ROW)
+                    .gap(space::X2)
+                    .center_y()
+                    .child(icon::icon(&icon::SQUARE_PEN, th.ink2))
+                    .child(line(th, "New thread", text::UI).color(th.ink)),
+            )
+            .child(
+                row()
+                    .h(size::ROW)
+                    .gap(space::X2)
+                    .center_y()
+                    .child(icon::icon(&icon::SEARCH, th.ink2))
+                    .child(line(th, "Search", text::UI).color(th.ink)),
+            ),
+    );
+    el().w_full()
+        .h_full()
+        .fill(th.base)
+        .child(
+            row()
+                .w_full()
+                .h_full()
+                .child(slot)
+                .child(el().w(320.0).h_full().center().child(logo::app_icon(c, 200.0)))
+                .child(el().grow(1.0).h_full().center().child(logo::hero(th, c))),
+        )
+        .child({
+            // Its number and name, for the contact sheet; a finalist says so, the winner too.
+            let n = logo::Candidate::ALL.iter().position(|x| *x == c).unwrap_or(0) + 1;
+            let tag = if c == logo::WINNER && !logo::FINALISTS.is_empty() {
+                "  winner"
+            } else if logo::FINALISTS.contains(&c) {
+                "  finalist"
+            } else {
+                ""
+            };
+            line(th, format!("{n}  {}{tag}", c.key()), text::FIGURE)
+                .color(th.ink3)
+                .absolute(576.0 + space::X4, space::X4)
+        })
+}
+
 macro_rules! scenes {
     ($($name:literal => $draw:expr),* $(,)?) => {
         pub const SCENES: &[(&str, fn(&mut G))] = &[$(($name, |s: &mut G| s.open($name))),*];
@@ -609,6 +671,16 @@ scenes! {
     "pixel/label/decode" => |th, _, _| decode_steps(th),
     "pixel/plan/rest" => |th, _, _| hug(th, On::Base, row().gap(space::X3).center_y().child(parts::plan_bar(th, &[Status::Done, Status::Done, Status::Done, Status::Waiting, Status::Running, Status::Failed, Status::Idle, Status::Idle])).child(line(th, "3 of 8 merged, 1 waits on you", text::UI).color(th.ink2))),
     "pixel/brand/mark" => |th, _, _| hug(th, On::Base, parts::brand(th)),
+
+    "logo/app-icon" => |_, _, _| el().w_full().h_full().center().child(crate::theme::logo::app_icon(crate::theme::logo::WINNER, 1024.0)),
+    "logo/wordmark" => |th, _, _| logo_scene(th, crate::theme::logo::Candidate::Wordmark),
+    "logo/lower" => |th, _, _| logo_scene(th, crate::theme::logo::Candidate::Lower),
+    "logo/italic-f" => |th, _, _| logo_scene(th, crate::theme::logo::Candidate::ItalicF),
+    "logo/streaks" => |th, _, _| logo_scene(th, crate::theme::logo::Candidate::Streaks),
+    "logo/tile" => |th, _, _| logo_scene(th, crate::theme::logo::Candidate::Tile),
+    "logo/pixel" => |th, _, _| logo_scene(th, crate::theme::logo::Candidate::Pixel),
+    "logo/pixel-trail" => |th, _, _| logo_scene(th, crate::theme::logo::Candidate::PixelTrail),
+    "logo/pixel-f" => |th, _, _| logo_scene(th, crate::theme::logo::Candidate::PixelF),
 
     "dither/glyphs/rest" => |th, s, _| dither_mode(th, s, "glyphs"),
     "dither/mark/rest" => |th, s, _| dither_mode(th, s, "mark"),

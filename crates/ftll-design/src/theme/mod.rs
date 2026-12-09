@@ -6,10 +6,13 @@
 pub mod dither;
 pub mod elevation;
 pub mod glass;
+pub mod icon;
+pub mod logo;
 pub mod mark;
 pub mod motion;
 pub mod syntax;
 pub mod text;
+pub mod wallpaper;
 
 use rune::{Color, Cx, El, el, oklch, oklcha};
 
@@ -29,7 +32,9 @@ pub mod space {
 }
 
 pub mod size {
-    pub const ROW: f32 = 30.0;
+    pub const ROW: f32 = 28.0;
+    /// A two-line row: a title over its meta (sidebar threads).
+    pub const ROW_TWO: f32 = 44.0;
     pub const CONTROL: f32 = 30.0;
     /// Onboarding and dialog buttons.
     pub const CONTROL_LG: f32 = 38.0;
@@ -37,14 +42,18 @@ pub mod size {
     pub const BAR: f32 = 48.0;
     pub const SIDEBAR: f32 = 260.0;
     /// Transcript and composer.
-    pub const MEASURE: f32 = 720.0;
-    /// Running prose, about 75 characters at 15 pt Geist.
-    pub const PROSE: f32 = 640.0;
+    pub const MEASURE: f32 = 680.0;
+    /// Running prose: the whole measure, so prose, cards and your messages share one right edge.
+    /// About 95 characters at 14 pt Geist.
+    pub const PROSE: f32 = MEASURE;
     pub const PANEL: f32 = 460.0;
     /// The right panel shrinks to this before it stops docking.
     pub const PANEL_MIN: f32 = 360.0;
     /// The main column never gets narrower: the approval actions and the composer's row fit.
     pub const MAIN_MIN: f32 = 520.0;
+    /// The narrowest the transcript's measure gets beside a docked panel. Narrower, the panel
+    /// floats instead of squeezing the thread.
+    pub const MEASURE_MIN: f32 = 560.0;
     /// The narrowest window that keeps the sidebar open.
     pub const SIDEBAR_FROM: f32 = 820.0;
     /// A tool line in the transcript.
@@ -67,7 +76,9 @@ pub mod size {
     pub const TOAST: f32 = 360.0;
     pub const MENU: f32 = 200.0;
     /// The send button, round.
-    pub const SEND: f32 = 30.0;
+    pub const SEND: f32 = 28.0;
+    /// An icon-only button in a bar or a toolbar.
+    pub const ICON_BUTTON: f32 = 28.0;
     /// The block cursor's width.
     pub const CURSOR: f32 = 7.0;
     /// Corner ticks: arm length, stroke, and how far outside the box they sit.
@@ -168,7 +179,8 @@ pub struct Theme {
     /// The system text size: every type size is multiplied by it.
     pub text_scale: f32,
     pub texture: Texture,
-    /// Mono labels in capitals (Settings). Off sets them in sentence case.
+    /// Mono labels in capitals (Settings). Off, the default since v3.1, sets labels in quiet
+    /// sentence-case Geist.
     pub capitals: bool,
 
     /// The window ground, the sidebar, bars.
@@ -177,6 +189,12 @@ pub struct Theme {
     pub raised: Color,
     /// A recess: code, commands, fields.
     pub well: Color,
+    /// A filled shape with no edge, one step off the ground: your messages. Lighter than `base`
+    /// in dark, darker in light.
+    pub bubble: Color,
+    /// A pane floating on the window's ground (the sidebar): one step lighter than `base`, in
+    /// its temperature.
+    pub panel: Color,
     /// Every hairline.
     pub line: Color,
     /// A secondary pill's outline, key caps, a float's edge.
@@ -277,6 +295,14 @@ impl Theme {
         }
     }
 
+    /// The theme for text on glass ([`wallpaper::Glass`]): whatever shows through the blur can
+    /// be bright, so meta (`ink3`) moves most of the way to `ink2`, keeping 4.5:1 over any
+    /// wallpaper (`wallpaper::tests`).
+    pub fn on_glass(mut self) -> Theme {
+        self.ink3 = mix(self.ink3, self.ink2, 0.85);
+        self
+    }
+
     pub fn without_blur(mut self) -> Theme {
         self.blur = false;
         self
@@ -294,15 +320,17 @@ impl Theme {
             blur: true,
             text_scale: 1.0,
             texture: Texture::Full,
-            capitals: true,
-            base: oklch(0.175, 0.0, 0.0),
-            raised: oklch(0.205, 0.0, 0.0),
-            well: oklch(0.155, 0.0, 0.0),
+            capitals: false,
+            base: oklch(0.205, 0.0, 0.0),
+            raised: oklch(0.222, 0.0, 0.0),
+            well: oklch(0.185, 0.0, 0.0),
+            bubble: oklch(0.245, 0.0, 0.0),
+            panel: oklch(0.222, 0.0, 0.0),
             line: Color::WHITE.alpha(0.085),
             line_strong: Color::WHITE.alpha(0.15),
             ink,
             ink2: oklch(0.72, 0.0, 0.0),
-            ink3: oklch(0.62, 0.0, 0.0),
+            ink3: oklch(0.64, 0.0, 0.0),
             signal,
             signal_mark: signal,
             on_signal: oklch(0.21, 0.03, 70.0),
@@ -311,14 +339,14 @@ impl Theme {
             fail,
             ok,
             action: ink,
-            on_action: oklch(0.175, 0.0, 0.0),
+            on_action: oklch(0.205, 0.0, 0.0),
             hover: Color::WHITE.alpha(0.045),
             press: Color::WHITE.alpha(0.08),
-            select: Color::WHITE.alpha(0.07),
+            select: Color::WHITE.alpha(0.065),
             add_bg: ok.alpha(0.12),
             del_bg: fail.alpha(0.12),
             scrim: oklcha(0.10, 0.0, 0.0, 0.50),
-            float: oklcha(0.205, 0.0, 0.0, 0.86),
+            float: oklcha(0.235, 0.0, 0.0, 0.86),
             shadow: Color::BLACK,
             dither_lo: oklcha(0.56, 0.025, 75.0, 0.55),
             dither_hi: oklcha(0.82, 0.07, 72.0, 0.85),
@@ -337,10 +365,12 @@ impl Theme {
             blur: true,
             text_scale: 1.0,
             texture: Texture::Full,
-            capitals: true,
+            capitals: false,
             base: oklch(0.972, 0.003, 85.0),
             raised: oklch(0.995, 0.001, 85.0),
             well: oklch(0.945, 0.004, 85.0),
+            bubble: oklch(0.935, 0.004, 85.0),
+            panel: oklch(0.986, 0.003, 85.0),
             line: ink.alpha(0.095),
             line_strong: ink.alpha(0.17),
             ink,
@@ -375,6 +405,8 @@ impl Theme {
             ("base", self.base),
             ("raised", self.raised),
             ("well", self.well),
+            ("bubble", self.bubble),
+            ("panel", self.panel),
             ("line", self.line),
             ("line_strong", self.line_strong),
             ("ink", self.ink),
@@ -401,6 +433,15 @@ impl Theme {
             ("dither_hi", self.dither_hi),
         ];
         roles.extend(syntax::roles(self));
+        // Glass: each tint, and meta text lifted for it.
+        roles.push(("ink3_on_glass", self.on_glass().ink3));
+        for (name, g) in [
+            ("glass_frosted", wallpaper::Glass::Frosted),
+            ("glass_smoked", wallpaper::Glass::Smoked),
+            ("glass_clear", wallpaper::Glass::Clear),
+        ] {
+            roles.push((name, g.tint(self)));
+        }
         roles
     }
 

@@ -191,3 +191,55 @@ fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
     );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// With the right panel open, no text of the thread runs under it: docked, the column re-centres
+/// and narrows beside it (1440); with no room it floats over a scrim instead (1180).
+#[test]
+fn no_text_runs_under_the_docked_panel() {
+    let mut problems = Vec::new();
+    let mut docked = 0;
+    for (scene, setter) in SCENES {
+        for width in [1180.0, 1440.0] {
+            let mut state = State::default();
+            setter(&mut state);
+            state.git.open = true;
+            let mut rt = Runtime::new(
+                state,
+                ftll_ui::view,
+                (width, 904.0),
+                Env {
+                    system_dark: true,
+                    scale: 2.0,
+                },
+            );
+            rt.poll = Some(app::poll);
+            rt.frame(0.0);
+            for _ in 0..30 {
+                rt.frame(1.0 / 60.0);
+            }
+            let els = rt.elements();
+            docked += usize::from(els.iter().any(|e| e.key.as_deref() == Some("side-pane")));
+            for p in render::under_panel(&els) {
+                problems.push(format!("{scene} at {width}: {p}"));
+            }
+        }
+    }
+    assert!(docked > 10, "the panel docked in {docked} scenes");
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Every sidebar row (threads, swarms, the folds) is one height, starts its title on one x and
+/// ends its time or count on one x, in every scene.
+#[test]
+fn sidebar_rows_line_up() {
+    let mut problems = Vec::new();
+    for (scene, _) in SCENES {
+        for dark in [true, false] {
+            let rt = open(scene, dark);
+            for p in render::rows_aligned(&rt.elements()) {
+                problems.push(format!("{scene}: {p}"));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

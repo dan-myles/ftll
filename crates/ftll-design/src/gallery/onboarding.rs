@@ -511,7 +511,7 @@ fn answered(th: &Theme, width: f32) -> (El, El) {
             row().w_full().justify_end().child(
                 glass::well(th, row(), radius::CARD)
                     .px(space::X4)
-                    .py(space::X2 + 2.0)
+                    .py(space::X2)
                     .child(line(th, "Reply with exactly: pong", text::READ).color(th.ink)),
             ),
         )

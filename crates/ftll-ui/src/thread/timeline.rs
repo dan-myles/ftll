@@ -63,6 +63,11 @@ pub enum Row {
     Fold { first: usize, hidden: usize, depth: u8 },
     /// A finished run: how it ended, how long it took, what it cost.
     TurnEnd(usize),
+    /// The head of a finished run's work: "Worked for 6m 34s", folding the run's tool calls,
+    /// reasoning and interim replies away until it is opened.
+    TurnHead { run: usize, open: bool },
+    /// Every file a finished run changed, as one card with a row per file.
+    Changes(usize),
 }
 
 /// Tool calls the activity log groups; everything else gets its own row.
@@ -76,6 +81,25 @@ pub fn is_tool(body: &TurnItemBody) -> bool {
 /// The expansion key of the run of tool calls that starts with `first`.
 pub fn fold_key(first: &TurnItemId) -> String {
     format!("group-{first}")
+}
+
+/// The expansion key of a finished run's work.
+pub fn turn_key(run: &RunId) -> String {
+    format!("turn-{run}")
+}
+
+/// What a finished run folds away behind its head: the work, not what it said last or what it
+/// asked of you. File changes are collected into the run's changes card either way.
+fn is_work(body: &TurnItemBody) -> bool {
+    matches!(
+        body,
+        TurnItemBody::CommandExecution { .. }
+            | TurnItemBody::Tool { .. }
+            | TurnItemBody::Reasoning { .. }
+            | TurnItemBody::Subagent { .. }
+            | TurnItemBody::TodoList { .. }
+            | TurnItemBody::AssistantMessage { .. }
+    )
 }
 
 /// The expansion key of a subagent card.
@@ -100,6 +124,8 @@ pub struct Timeline {
     pub index_of: HashMap<TurnItemId, usize>,
     /// The usage item of each run.
     pub usage: HashMap<RunId, usize>,
+    /// Finished runs drawn with a head, by their place in the thread's runs.
+    pub headed: HashSet<usize>,
     /// The row each drawn item is in.
     pub row_of: HashMap<usize, usize>,
     /// Calls folded out of sight, with the first call of their run (whose fold opens them).
@@ -218,6 +244,7 @@ impl Timeline {
         self.parent_of.clear();
         self.index_of.clear();
         self.usage.clear();
+        self.headed.clear();
         self.row_of.clear();
         self.folded_in.clear();
         // Top-level items, split into turns by run.
@@ -242,16 +269,50 @@ impl Timeline {
         }
         let mut rows = Vec::new();
         let mut folded = Vec::new();
+        let mut headed = HashSet::new();
         for (run, items) in &turns {
-            self.emit(view, expanded, items, 0, &mut rows, &mut folded);
             let finished = run.as_ref().and_then(|run| {
                 view.runs
                     .iter()
                     .position(|r| &r.id == run && r.status != RunStatus::Running)
             });
-            if let Some(run) = finished {
-                rows.push(Row::TurnEnd(run));
+            let Some(at) = finished else {
+                self.emit(view, expanded, items, 0, &mut rows, &mut folded);
+                continue;
+            };
+            let open = expanded.contains(&turn_key(&view.runs[at].id));
+            // The last thing the agent said stays in view; so does anything that isn't work.
+            let last_reply = items
+                .iter()
+                .rev()
+                .copied()
+                .find(|&i| matches!(view.items[i].body, TurnItemBody::AssistantMessage { .. }));
+            let body = |i: usize| &view.items[i].body;
+            let head = items
+                .iter()
+                .position(|&i| !matches!(body(i), TurnItemBody::UserMessage { .. }))
+                .unwrap_or(items.len());
+            let (asked, rest) = items.split_at(head);
+            let changes = rest
+                .iter()
+                .any(|&i| matches!(body(i), TurnItemBody::FileChange { .. }));
+            let worked = rest.iter().any(|&i| Some(i) != last_reply && is_work(body(i)));
+            let shown: Vec<usize> = rest
+                .iter()
+                .copied()
+                .filter(|&i| !matches!(body(i), TurnItemBody::FileChange { .. }))
+                .filter(|&i| open || Some(i) == last_reply || !is_work(body(i)))
+                .collect();
+            self.emit(view, expanded, asked, 0, &mut rows, &mut folded);
+            if worked {
+                headed.insert(at);
+                rows.push(Row::TurnHead { run: at, open });
             }
+            self.emit(view, expanded, &shown, 0, &mut rows, &mut folded);
+            if changes {
+                rows.push(Row::Changes(at));
+            }
+            rows.push(Row::TurnEnd(at));
         }
         self.keys = rows
             .iter()
@@ -259,14 +320,31 @@ impl Timeline {
                 Row::Item { index, .. } | Row::Tool { index, .. } => format!("row-{}", view.items[index].id),
                 Row::Fold { first, .. } => format!("fold-{}", view.items[first].id),
                 Row::TurnEnd(run) => format!("end-{}", view.runs[run].id),
+                Row::TurnHead { run, .. } => format!("head-{}", view.runs[run].id),
+                Row::Changes(run) => format!("changes-{}", view.runs[run].id),
             })
             .collect();
         for (at, row) in rows.iter().enumerate() {
-            if let Row::Item { index, .. } | Row::Tool { index, .. } = *row {
-                self.row_of.insert(index, at);
+            match *row {
+                Row::Item { index, .. } | Row::Tool { index, .. } => {
+                    self.row_of.insert(index, at);
+                }
+                // A finished run's file changes are drawn in its changes card.
+                Row::Changes(run) => {
+                    let id = &view.runs[run].id;
+                    for (index, item) in view.items.iter().enumerate() {
+                        if item.run.as_ref() == Some(id)
+                            && matches!(item.body, TurnItemBody::FileChange { .. })
+                        {
+                            self.row_of.insert(index, at);
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         self.folded_in.extend(folded);
+        self.headed = headed;
         self.rows = rows;
     }
 
@@ -336,6 +414,20 @@ impl Timeline {
             }
             Row::Fold { first, hidden, .. } => {
                 self.revision(&view.items[first].id).wrapping_add(hidden as u64)
+            }
+            Row::TurnHead { run, open } => view.runs[run]
+                .ended_at
+                .unwrap_or(0)
+                .unsigned_abs()
+                .wrapping_add(u64::from(open)),
+            Row::Changes(run) => {
+                let id = &view.runs[run].id;
+                view.items
+                    .iter()
+                    .filter(|i| {
+                        i.run.as_ref() == Some(id) && matches!(i.body, TurnItemBody::FileChange { .. })
+                    })
+                    .fold(0u64, |h, i| h.wrapping_mul(31).wrapping_add(self.revision(&i.id)))
             }
             Row::TurnEnd(run) => view.runs[run].ended_at.unwrap_or(0).unsigned_abs().wrapping_add(
                 self.usage
@@ -473,10 +565,12 @@ mod tests {
             &[("r1", RunStatus::Completed), ("r2", RunStatus::Running)],
         );
         let mut timeline = Timeline::default();
-        timeline.sync(Some(&v), &HashSet::new());
+        let open: HashSet<String> = [turn_key(&RunId::from("r1"))].into();
+        timeline.sync(Some(&v), &open);
         assert_eq!(
             timeline.rows,
             [
+                Row::TurnHead { run: 0, open: true },
                 tool_row(0, false),
                 tool_row(1, true),
                 item_row(3),
@@ -487,7 +581,73 @@ mod tests {
         );
         assert_eq!(timeline.children[&TurnItemId::from("sub")], [2]);
         assert_eq!(timeline.usage[&RunId::from("r1")], 4);
-        assert_eq!(timeline.keys[4], "end-r1");
+        assert_eq!(timeline.keys[0], "head-r1");
+        assert_eq!(timeline.keys[5], "end-r1");
+    }
+
+    /// A finished run folds its work behind its head: what it said last, what it asked and what
+    /// went wrong stay; its file changes move into one changes card before its end.
+    #[test]
+    fn a_finished_turn_folds_its_work_and_collects_its_changes() {
+        let file = item(
+            "f",
+            "r1",
+            ItemStatus::Completed,
+            TurnItemBody::FileChange {
+                path: "a.rs".into(),
+                diffs: vec![],
+            },
+        );
+        let error = item(
+            "e",
+            "r1",
+            ItemStatus::Completed,
+            TurnItemBody::Error {
+                message: "boom".into(),
+            },
+        );
+        let ask = item(
+            "q",
+            "r1",
+            ItemStatus::Completed,
+            TurnItemBody::UserMessage { text: "go".into() },
+        );
+        let v = view(
+            vec![
+                ask,
+                text("early", "r1"),
+                tool("a", ItemStatus::Completed),
+                file,
+                error,
+                text("last", "r1"),
+                tool("b", ItemStatus::Running),
+            ],
+            &[("r1", RunStatus::Completed)],
+        );
+        let mut timeline = Timeline::default();
+        timeline.sync(Some(&v), &HashSet::new());
+        assert_eq!(
+            timeline.rows,
+            [
+                item_row(0),
+                Row::TurnHead { run: 0, open: false },
+                item_row(4),
+                item_row(5),
+                Row::Changes(0),
+                Row::TurnEnd(0),
+            ]
+        );
+        assert!(timeline.headed.contains(&0));
+        assert_eq!(
+            timeline.row_of[&3], 4,
+            "find and file links land on the changes card"
+        );
+
+        // A run with nothing to fold has no head.
+        let v = view(vec![text("only", "r1")], &[("r1", RunStatus::Completed)]);
+        timeline = Timeline::default();
+        timeline.sync(Some(&v), &HashSet::new());
+        assert_eq!(timeline.rows, [item_row(0), Row::TurnEnd(0)]);
     }
 
     #[test]

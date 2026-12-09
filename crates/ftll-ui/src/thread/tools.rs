@@ -9,15 +9,13 @@ use serde_json::Value;
 use super::{images, markdown, output, timeline};
 use crate::app::State;
 use crate::sidebar::projects::chevron;
-use crate::theme::{Status, Theme, glass, motion, parts, radius, size, space, text};
+use crate::theme::{Status, Theme, glass, icon, motion, parts, radius, size, space, text};
 
 /// A group longer than this shows its last few calls and folds the rest.
 /// Output lines a running command shows, and an expanded call shows before scrolling.
 const LIVE_TAIL: usize = 6;
 /// A line of the live tail is cut at this many characters.
 const TAIL_LINE: usize = 400;
-/// The verb's column, so targets line up down a turn.
-const VERB_WIDTH: f32 = 96.0;
 /// How far a call's details sit in: past its mark, under its verb.
 pub const DETAIL_INDENT: f32 = space::X5;
 
@@ -152,7 +150,34 @@ fn status(item: &TurnItem) -> Status {
     }
 }
 
-/// One call's line: its pixel mark, the verb, the target in mono, how long it took. `toggle` is
+/// What kind of call `item` is, as an icon: a terminal for a command, a page for a read, a lens
+/// for a search. Icons name kinds; state is a pixel mark ([`lead`]).
+fn kind(item: &TurnItem) -> &'static rune::Icon {
+    match &item.body {
+        TurnItemBody::CommandExecution { .. } => &icon::TERMINAL,
+        TurnItemBody::FileChange { .. } => &icon::FILE_DIFF,
+        TurnItemBody::Tool { name, .. } => match name.as_str() {
+            "read" | "view" => &icon::FILE_TEXT,
+            "grep" | "search" => &icon::SEARCH,
+            "glob" | "list" | "ls" => &icon::FILE_SEARCH,
+            "webfetch" | "fetch" | "websearch" | "codesearch" => &icon::GLOBE,
+            _ => &icon::WRENCH,
+        },
+        _ => &icon::WRENCH,
+    }
+}
+
+/// What leads a call's line: its pixel mark while it runs, waits on you or after it failed; once
+/// it is done, the quiet icon of its kind.
+fn lead(th: &Theme, item: &TurnItem, status: Status) -> El {
+    let slot = rune::el().size(icon::SMALL, icon::SMALL).center();
+    match status {
+        Status::Done => slot.child(icon::small(kind(item), th.ink3)),
+        _ => slot.child(parts::mark(th, status)),
+    }
+}
+
+/// One call's line: its pixel mark or kind, the verb, the target in mono, how long it took. `toggle` is
 /// the expansion key a press flips, when it has more to show.
 pub fn line_row(
     s: &State,
@@ -171,12 +196,12 @@ pub fn line_row(
         .h(size::TOOL_LINE)
         .px(space::X1)
         .ml(-space::X1)
-        .gap(space::X2 + 2.0)
+        .gap(space::X2)
         .center_y()
         .radius(radius::CHIP)
-        .child(parts::mark(th, status))
+        .child(lead(th, item, status))
         .child(
-            text::clipped(
+            text::line(
                 th,
                 verb.to_owned(),
                 if status == Status::Waiting {
@@ -185,19 +210,19 @@ pub fn line_row(
                     text::UI
                 },
             )
-            .color(if active { th.ink } else { th.ink2 })
-            .w(VERB_WIDTH * th.text_scale),
+            .color(if active { th.ink } else { th.ink2 }),
         )
+        // The target follows its verb as one line: what, then on what, in mono.
         .child(
             text::clipped(th, detail.to_owned(), text::CODE)
                 .color(if item.status == ItemStatus::Failed {
                     th.fail
                 } else {
-                    th.ink2
+                    th.ink3
                 })
-                .grow(1.0)
                 .shrink(),
         )
+        .child(rune::el().grow(1.0))
         .children(duration(item).map(|d| text::line(th, d, text::FIGURE).color(th.ink3)));
     if let Some(key) = toggle {
         line = motion::hover(
@@ -232,7 +257,7 @@ pub fn fold(th: &Theme, first: &TurnItemId, hidden: usize) -> El {
             .px(space::X1)
             .ml(-space::X1)
             .center_y()
-            .gap(space::X2 + 2.0)
+            .gap(space::X2)
             .radius(radius::CHIP),
         th.hover,
     )

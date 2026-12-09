@@ -1,6 +1,6 @@
-//! The right panel: Diff, Terminal, Files and (when the thread has a plan) Plan tabs. The shell
-//! is a thin column on `ftll-design`'s `side_pane` and `pane_head`, so the design unit's panel
-//! part can replace it without touching the tabs' contents.
+//! The right panel's tabs: Diff, Terminal, Files and (when the thread has a plan) Plan. The shell
+//! around them (head, tab strip, actions) is `crate::panel::shell` on `ftll-design`'s
+//! `parts::panel`; this module owns what each tab shows and when the panel docks or floats.
 //!
 //! The Diff tab draws rune-kit's `DiffView` through `ftll-design`'s bridge: a virtual list of
 //! file headers, hunk gaps and lines, so a frame costs what is on screen, never the diff's size.
@@ -22,9 +22,9 @@ pub const DIFF: &str = "git-diff";
 
 /// The glass key of the panel when it floats over the main column.
 pub const OVERLAY_GLASS: &str = "side-overlay";
-/// The main column keeps this much beside a docked panel: below it the transcript's cards clip,
-/// so the panel floats over it instead.
-pub const MAIN_ROOM: f32 = 600.0;
+/// The main column keeps this much beside a docked panel: the transcript's narrowest measure and
+/// its side padding. Below it the panel floats over the column instead of squeezing it.
+pub const MAIN_ROOM: f32 = size::MEASURE_MIN + 2.0 * space::X6;
 
 /// How wide the panel docks in a window `width` points wide, or `None` when it must float.
 pub fn docked_width(width: f32) -> Option<f32> {
@@ -69,60 +69,49 @@ pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
 }
 
 fn inner(s: &State, th: &Theme, width: f32) -> El {
-    let tabs = tabs(s);
-    let names: Vec<&str> = tabs.iter().map(|t| t.name()).collect();
-    let on = tabs.iter().position(|t| *t == s.git.tab).unwrap_or(0);
-    let stat = match (s.git.tab, &s.git.shown) {
-        (Tab::Diff, Some(shown)) => Some(
-            text::line(
-                th,
-                format!(
-                    "{} {}  +{} −{}",
-                    shown.files,
-                    if shown.files == 1 { "file" } else { "files" },
-                    shown.additions,
-                    shown.deletions
-                ),
-                text::FIGURE,
-            )
-            .key("diff-stat")
-            .color(th.ink3),
-        ),
-        _ => None,
+    // The shell (head, tab strip, actions) is the design system's; the tabs are this module's.
+    crate::panel::shell(s, th, width).key(PANEL)
+}
+
+/// What the head says about the open tab: the diff's file count and line counts.
+pub fn stat(s: &State, th: &Theme) -> Option<El> {
+    let (Tab::Diff, Some(shown)) = (s.git.tab, &s.git.shown) else {
+        return None;
     };
-    // The stat and Close take about this much of the head; the tabs fit in the rest.
-    let note_width = if stat.is_some() { 210.0 } else { 70.0 };
-    let strip = parts::tabs_within(
-        th,
-        "panel-tabs",
-        &names,
-        on,
-        width - 2.0 * space::X5 - note_width,
-        |i, tab| {
-            let target = tabs[i];
-            tab.on_press(move |s: &mut State| s.git.tab = target)
-        },
-        |more, _| more,
-    );
-    let note = row().gap(space::X3).center_y().children(stat).child(
-        theme::button(th, "panel-close", "Close", Tone::Quiet).on_press(|s: &mut State| s.git.open = false),
-    );
-    let body = match s.git.tab {
+    Some(
+        row()
+            .key("diff-stat")
+            .gap(space::X2)
+            .mr(space::X1)
+            .center_y()
+            .child(
+                text::line(
+                    th,
+                    format!(
+                        "{} {}",
+                        shown.files,
+                        if shown.files == 1 { "file" } else { "files" }
+                    ),
+                    text::FIGURE,
+                )
+                .color(th.ink3),
+            )
+            .child(crate::thread::diff::counts(th, shown.additions, shown.deletions)),
+    )
+}
+
+/// The open tab's body.
+pub fn body(s: &State, th: &Theme) -> El {
+    match s.git.tab {
         Tab::Diff => diff_tab(s, th),
         Tab::Terminal => placeholder(th, "Terminal", "Terminals for this thread open here."),
         Tab::Files => placeholder(th, "Files", "This thread's files open here."),
         Tab::Plan => plan(s, th),
-    };
-    col()
-        .key(PANEL)
-        .w_full()
-        .h_full()
-        .child(parts::pane_head(th, strip, note))
-        .child(body)
+    }
 }
 
 /// The tabs this thread has: Plan only once the agent made one.
-fn tabs(s: &State) -> Vec<Tab> {
+pub fn tabs(s: &State) -> Vec<Tab> {
     let mut tabs = vec![Tab::Diff, Tab::Terminal, Tab::Files];
     if latest_plan(s).is_some() {
         tabs.push(Tab::Plan);

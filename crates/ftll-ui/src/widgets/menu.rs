@@ -114,7 +114,7 @@ pub fn menu<S: 'static>(
                     .hit()
                     .w_full()
                     .h(size::ROW)
-                    .px(space::X2 + 2.0)
+                    .px(space::X2)
                     .gap(space::X2)
                     .center_y()
                     .radius(radius::CONTROL),
@@ -138,7 +138,7 @@ pub fn menu<S: 'static>(
             Entry::Heading(title) => row()
                 .w_full()
                 .min_h(size::ROW - space::X1)
-                .px(space::X2 + 2.0)
+                .px(space::X2)
                 .py(space::X1)
                 .center_y()
                 .child(text::para(th, title, text::UI).color(th.ink3).w_full()),

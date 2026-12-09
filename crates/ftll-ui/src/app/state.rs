@@ -31,6 +31,9 @@ pub struct State {
     pub git: crate::git::GitState,
     // Commander
     pub offline: crate::offline::Offline,
+    // Design hill-climb: the commander's orchestrators, for the sidebar's top section. Empty
+    // until the hub reports them.
+    pub orchestrators: Vec<crate::sidebar::orchestrators::Orchestrator>,
 }
 
 impl State {

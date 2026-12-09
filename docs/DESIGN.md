@@ -1,6 +1,7 @@
-# FTLL design system, version 3: dither over a clean ground
+# FTLL design system, version 3.1: dither over a clean ground
 
-Status: design for D1b (restyle) and O1 (onboarding), 2026-12-09. Replaces the visual language of
+Status: v3.1, 2026-12-09, from the D2 hill-climb against Synara's product UI (§0). v3 was the
+design for D1b (restyle) and O1 (onboarding), 2026-12-09. Replaces the visual language of
 `DESIGN.md` (v2, glass). Layout model, keyboard model, the screen list, the streaming rules and the
 performance budget from v2 stand unless this document changes them. Prototype:
 `/tmp/ftll-arch/proto-v3/` (Rune, same rev as v2). Snapshots: `/tmp/ftll-arch/proto-v3/snaps/`.
@@ -10,6 +11,49 @@ vercel like aesthetic, use FTLL not studio commander ... has to look fuckign cle
 trysynara.com.
 
 ---
+
+## 0. Version 3.1: what changed and why
+
+The user, 2026-12-09: "design still not good, its an improvement, but really look at synaras design
+and hill climb against that, we want it to be fucking clean as fuck they have good design, but
+implement something better! our OWN ui!"
+
+v3.1 came out of an eleven-round hill climb (§12): a fixed benchmark scene (`hill`, 1440×904), a
+side-by-side with Synara's app at the same scale each round, a 12-point rubric, and a blind judge
+subagent each round. A change stayed only when the judge preferred it or the rubric clearly
+improved. Score: 31/60 on main, 54/60 after round 11.
+
+**First, a correction.** The reference shot is not a 1152×723 window at 2x. Its traffic lights
+are 34 px apart and macOS draws them 20 pt apart, so it is about 1.6 px per pt, a 1440×904 window
+downscaled. At the same scale our 13 pt UI text already matched Synara's row text. The "oversized"
+look came from the structure around the text, not from the type scale.
+
+What changed, each with its reason:
+
+| Change | Was | Now | Why |
+| --- | --- | --- | --- |
+| Section labels | Geist Mono 11 capitals, tracked (`PROJECTS`, `WRITING`) | sentence case, Geist 13, `ink3` (`label()` with `capitals` off, the new default) | Three judges called tracked caps the loudest text on screen. The cyberpunk register is the pixel layer, not the label voice. Settings keeps "Mono labels in capitals" for anyone who wants v3's look. |
+| Figures | Geist Mono 11.5 | Geist 12/16, tabular figures | A judge preferred it: mono counts, times and token usage read as a console line, and one turn had two faces for its durations. Mono is now only for code, commands, paths in code and model ids, where it means "this is literal". |
+| Prose (`READ`) | 15/24 | 14/22 | The reference sets prose at 14 on about 20. 22 keeps a touch more air for long replies. |
+| Measure | 720, prose capped at 640 | 680, and prose runs the whole measure | One right edge for prose, cards, your messages and the composer. A 640 cap left a ragged 80 pt strip. About 95 characters a line at 14 pt. |
+| Rows | 30 | 28 | Two more threads fit before the sidebar scrolls. 28 is on the grid. |
+| Dark ground | `base` #101010, `raised` #171717 | `base` #171717, `raised` #1C1C1C, `well` #131313, `bubble` #222222 | Matched to Synara's luminance steps by sampling pixels (ground #171717, bubble #202020). The hue stays neutral; light keeps v3's warm paper. |
+| Icons | a few hand-drawn glyphs | one thin-stroke set, `theme::icon` (Lucide paths, ISC), 16 and 14 pt, stroke 1.75 on a 24 grid | Every action and every kind of thing has one icon. Icons name kinds; state stays a pixel mark. |
+| Insets | 10 pt (`X2 + 2`) in many places | 8 / 16 / 40 on the 4 grid | Every left edge in the sidebar lands on the grid: icons at 16, titles at 40. |
+| Your messages | a `raised` card with a hairline | a `bubble` fill, no edge | The one filled shape in the transcript. A bordered card read as one more container. |
+| Finished turns | every tool call, diff and interim reply inline | folded behind "Worked for 6m 34s ›" on a hairline | The answer is above the fold. T3 Code does the same (`MessagesTimeline.logic.ts`). |
+| A turn's edits | one diff card per file, open | one "Edited 4 files +235 −64" card, a row per file, each opening its patch | A card per file made a diff wall; the judge called it "a code dump, not a conversation". |
+| Under a reply | mono facts and a "Copy" word | copy and fork icons, then the facts in Geist | Fork from here was a menu item only; it is a real action on a turn. |
+| Thread bar | title, two chips, `WORKING`, a three-segment tool filter, "Find ⌘F" | title, folder and project, state, and three icon buttons (tool filter menu, find, panel) | The bar was the noisiest strip on screen. |
+| Sidebar | search box, `PROJECTS`, add-project form in the foot | New thread and Search as icon rows; "Projects" with a + that opens the add form; folder rows; a machine foot | The add-project form was settings UI left on screen. The foot names the machine: commander-first, and where the fleet will list its machines. |
+| Composer | long placeholder with key help | "Ask anything" / "Ask for follow-up changes"; a 32 pt toolbar: chips, then the send disc | Honest: we have no attachments, access level or effort yet, so their slots are empty (§11.1). |
+| Stop | an outlined square | a filled square on a quiet disc | An outline read as an empty checkbox. |
+| Unread | an ink pixel square | a brighter title, no mark | Pixel marks are for states of the agent (waiting, running, failed). Unread is a state of you. |
+
+Rejected, with the evidence: a docked right panel open by default (it repeated the transcript, §12
+round 3); every thread title at full ink and an idle pixel on every row (a heavy block and a
+dotted column, round 5); a larger model chip with an icon (it competed with the placeholder,
+round 5); 16 pt action icons under a reply (heavier than the facts beside them, round 8).
 
 ## 1. The idea
 
@@ -31,7 +75,7 @@ Where each register lives:
 | | Clean register (soft, type, hairlines) | Pixel register (square, dither, mono) |
 | --- | --- | --- |
 | Shape | radius 5 to 20, pill buttons | radius 0, whole device pixels |
-| Type | Geist, sentence case | Geist Mono capitals, tracked, labels only |
+| Type | Geist, sentence case | Geist Mono for literal data (code, commands, ids); v3.1 retired mono capitals as the label default |
 | Colour | ink, ink2, ink3 on ground | dither pair (warm, low chroma), status colours |
 | Appears | every surface, all text, all actions | onboarding field and mark, empty states, machine load, progress, thinking, status marks, focus ticks |
 | Forbidden | gradients, glow, blur on non-floating surfaces | behind body text, on buttons, in transcript prose, as a fill of any content surface |
@@ -55,26 +99,27 @@ The dither layer gets its own warm, low-chroma sand pair so the texture never bo
 
 | Role | Dark | Light | Use |
 | --- | --- | --- | --- |
-| `base` | oklch(0.175 0 0) #101010 | oklch(0.972 0.003 85) #F7F6F3 | window ground, sidebar, bars |
-| `raised` | oklch(0.205 0 0) #171717 | oklch(0.995 0.001 85) #FEFDFD | cards, tables, composer, approval |
-| `well` | oklch(0.155 0 0) #0C0C0C | oklch(0.945 0.004 85) #EEEDEA | code, commands, fields |
+| `base` | oklch(0.205 0 0) #171717 | oklch(0.972 0.003 85) #F7F6F3 | window ground, sidebar, bars |
+| `raised` | oklch(0.222 0 0) ≈#1C1C1C | oklch(0.995 0.001 85) #FEFDFD | cards, tables, composer, approval |
+| `well` | oklch(0.185 0 0) ≈#131313 | oklch(0.945 0.004 85) #EEEDEA | code, commands, fields |
+| `bubble` | oklch(0.245 0 0) ≈#222222 | oklch(0.935 0.004 85) ≈#EBEAE6 | your messages: a fill, no edge (v3.1) |
 | `line` | white 8.5% | ink 9.5% | every hairline |
 | `line_strong` | white 15% | ink 17% | secondary pill outline, key caps, float edge |
 | `ink` | oklch(0.94 0 0) #EBEBEB | oklch(0.20 0.004 90) #171614 | text, primary button fill |
 | `ink2` | oklch(0.72 0 0) #A4A4A4 | oklch(0.45 0.008 85) #575550 | secondary text |
-| `ink3` | oklch(0.60 0 0) ≈#808080 | oklch(0.535 0.008 85) #6F6D68 | meta, labels at rest |
+| `ink3` | oklch(0.64 0 0) ≈#8A8A8A | oklch(0.52 0.008 85) ≈#6B6964 | meta, labels at rest |
 | `signal` | oklch(0.81 0.135 70) #F8B056 | oklch(0.54 0.14 52) ≈#AA500A | waiting on you. Nothing else. |
 | `signal_wash` | signal 7% | signal 7% | the focused waiting row |
 | `live` | oklch(0.80 0.075 228) #8AC8E4 | oklch(0.52 0.10 240) #27709C | running, online |
 | `ok` / `fail` | #72CF8E / #F26A64 | #137D41 / #C52C2A | added lines, checks / failed, removed |
 | `dither_lo` | oklch(0.56 0.025 75) α 0.55 | oklch(0.60 0.03 75) α 0.50 | glyph and Bayer body |
 | `dither_hi` | oklch(0.82 0.07 72) α 0.85 | oklch(0.55 0.10 55) α 0.75 | ridge highlights |
-| `float` | oklch(0.225 0 0) α 0.80 | raised α 0.84 | palette, menus (blurred) |
+| `float` | oklch(0.235 0 0) α 0.86 | raised α 0.90 | palette, menus (blurred) |
 | `scrim` | black-ish α 0.50 | warm grey α 0.20 | behind the palette, never blurred |
 
-Contrast, computed from these values: dark `ink` 15.0 on `raised`, `ink2` 7.2, `ink3` 4.54,
-`signal` 9.7; light `ink` 17.8, `ink2` 7.3, `ink3` 5.1, `signal` 4.92 on `base`, 5.26 on `raised`.
-Every text role passes 4.5:1 on both grounds. `dither_lo` is 3.7 to 4.1: it is texture, never text.
+Contrast: v3.1's grounds and inks pass the same floors as v3, checked by `audit::contrast` on
+every ground (ink 12, ink2 6.5, ink3 4.5, marks 3). Every text role passes 4.5:1 on both grounds.
+`dither_lo` is texture, never text.
 
 ### 2.2 Type
 
@@ -86,14 +131,15 @@ registers.
 | --- | --- | --- | --- | --- | --- |
 | `UI` | Geist | 13 / 20 | 400 | 0 | rows, meta, controls |
 | `UI_STRONG` | Geist | 13 / 20 | 500 | 0 | names, selected, buttons |
-| `READ` | Geist | 15 / 24 | 400 | 0 | prose, decisions, composer |
-| `READ_STRONG` | Geist | 15 / 24 | 550 | -0.15 | option titles, plan steps that need you |
+| `READ` | Geist | 14 / 22 | 400 | 0 | prose, decisions, composer |
+| `READ_STRONG` | Geist | 14 / 22 | 550 | -0.1 | option titles, plan steps that need you |
 | `TITLE` | Geist | 18 / 26 | 550 | -0.4 (-0.022em) | approval question |
 | `DISPLAY` | Geist | 32 / 38 | 550 | -1.2 (-0.0375em) | one per screen |
 | `HERO` | Geist | 46 / 50 | 500 | -2.0 (-0.043em) | onboarding titles only |
 | `CODE` | Geist Mono | 12.5 / 20 | 400 | 0 | code, paths, refs, commands, model ids |
-| `LABEL` | Geist Mono | 11 / 16 | 500 | +1.1 (+0.1em), capitals | section names, waiting labels, step names |
-| `FIGURE` | Geist Mono | 11.5 / 16 | 400 | -0.2, tabular | counts, meters, times, keys in buttons |
+| `label()` | Geist (`UI`) | 13 / 20 | 400 | 0, sentence case | section names, waiting labels, step names (v3.1 default) |
+| `LABEL` | Geist Mono | 11 / 16 | 500 | +1.1 (+0.1em), capitals | `label()` with Settings' "Mono labels in capitals" on |
+| `FIGURE` | Geist | 12 / 16 | 400 | 0, tabular | counts, meters, times, usage, keys in buttons (v3.1: was mono) |
 
 `HERO` was 52pt in the first render and ran past the card's padding at 720pt; 46pt fits the
 longest onboarding title ("Make stapler the commander") with room.
@@ -110,10 +156,16 @@ longest onboarding title ("Make stapler the commander") with room.
 - **Glass:** only `float`, σ 24, and only where content moves beneath (palette, menus, pickers).
   The approval card is a solid `raised` card in the dock: nothing passes beneath it. This removes
   every persistent blur from the app.
-- **Space:** 4pt grid (4, 8, 12, 16, 20, 24, 32, 40, 48). Dense where you work (30pt rows, 26pt tool
-  lines), roomy where you decide (onboarding card padding 40).
-- **Size:** sidebar 260, bar 48, panel 460, measure 720, prose 640, control 30, large control 38,
-  pixel 2pt.
+- **Space:** 4pt grid (4, 8, 12, 16, 20, 24, 32, 40, 48). Dense where you work (28pt rows, 26pt tool
+  lines), roomy where you decide (onboarding card padding 40). No `X2 + 2` (10 pt) insets: every
+  left edge lands on the grid.
+- **Size:** sidebar 260, bar 48, panel 460, measure 680 (prose runs the whole measure), row 28,
+  control 30, icon button 28, send 28, large control 38, pixel 2pt.
+- **Icons (v3.1):** `theme::icon`. 16 pt on rows and buttons (`icon::SIZE`), 14 pt inside a line of
+  meta or a 22 pt button (`icon::SMALL`), 13 pt for a key glyph in a key hint (`icon::KEY`).
+  Stroke 1.75 on a 24 grid, round caps and joins, drawn in the element's colour, rasterised once
+  per size and colour into the glyph atlas. An icon names an action or a kind of thing; it never
+  carries state (that is a pixel mark). Default colour `ink2` on rows, `ink3` in meta.
 
 ### 2.4 Motion
 
@@ -234,7 +286,8 @@ Kept, each with its job:
 | --- | --- | --- |
 | Dither and glyph fields | the machine layer, a place with nothing to read yet | §3.4 |
 | Pixel status marks | state at a glance, by silhouette (5×5 at 2pt: ring with centre = waiting, block = running/online, stair check = done, X = failed, dotted ring = offline, dot = idle) | every status in the app |
-| Mono labels in capitals | names of sections and of waiting things | section heads, `WAITING ON YOU`, onboarding step names, memory keys, palette groups |
+| ~~Mono labels in capitals~~ | v3.1: retired as the default (§0); a Settings option | Settings, "Mono labels in capitals" |
+| Mono for literal data | code, commands, paths in code, model ids, agent names | the transcript, the composer's model, subagent cards |
 | Corner ticks | keyboard focus and "this is what ↵ answers" | focused decision, the approval card, the chosen onboarding option |
 | Block cursor | where text will appear | palette query, composer while focused |
 | Pixel plan bar | plan progress, one square per step | captain rows, captain head |
@@ -315,12 +368,23 @@ as 32pt rows indented under them, the waiting one washed amber. `REPORT` label a
 prose on the ground. Right panel: underline tabs (Memory, Transcript, Artifacts); memory entries
 under mono keys. Dock: the composer.
 
-### 6.5 Thread (`thread`, `stream`)
+### 6.5 Thread (`thread`, `stream`, `hill`)
 
-Bar: title, chips (project, machine, branch in mono), `WAITING ON YOU`. Transcript at 720pt: user
-messages are `raised` hairline cards on the right; assistant prose sits on the ground; tool lines
-are 26pt rows with pixel marks, verb, mono target, mono figure. While the agent writes, a
-`Thinking` strip and `WRITING` label sit under the streaming paragraph. Dock: the approval card
+v3.1 (§0): Bar: title (`UI_STRONG`), folder icon and project (`ink3`), the state as a pixel mark
+and a sentence-case word (amber only for "Waiting on you"), then icon buttons: tool filter (a menu:
+All tools, Hide successful, Hide tools; one ink pixel pair on the icon while a filter is on), Find
+(⌘F), panel (⌥⌘B, lit while open). Transcript at 680pt: your messages are `bubble` fills on the
+right; prose sits on the ground and runs the whole measure; a finished turn starts with "Worked
+for 6m 34s ›" (`UI`, `ink3`) over a hairline and folds its tool calls, reasoning and interim
+replies until opened; its last reply, errors and notices stay; its edits collect in one card
+("Edited N files" + summed counts + a fold chevron; a row per file: page icon, `ink3` folder,
+`ink` name, counts, an "Open diff" icon on hover, a chevron opening the patch); under it, copy and
+fork icons (14 in 22) and the run's facts in `FIGURE`. Tool lines are 26pt: the kind's icon in
+`ink3` once done, or the pixel mark while running, waiting or failed; then the verb in `UI` and
+the target in mono `ink3` as one phrase, the duration at the right. While the agent writes, the
+`Thinking` strip and "Writing" (`UI`, `ink3`) sit under the streaming paragraph.
+
+v3 text, kept for what v3.1 did not change: Dock: the approval card
 (solid `raised`, `FLOAT` radius, amber `WAITING ON YOU` label, `TITLE` question, the command in a
 well, `Allow once ↵` primary, `Always in this thread ⇧↵` secondary, `Deny esc` quiet, amber
 corner ticks), then the composer. Right panel: Diff with file rows as hairline bands and diff lines
@@ -575,3 +639,183 @@ but a side-by-side shows the lineage.
   `needs-dark`, `palette-light`, `settings-dark`, `specimen-dark`, `ob-installing-dark`,
   `ob-answered-light`, `ob-providers-light`. Their code paths are shared with screens that were.
 - GPU cost of the non-dither frame and native 120 Hz presentation are unmeasured (§8).
+
+## 11. v3.1 specs for the work in flight
+
+### 11.1 Composer (for composer #5)
+
+- A card at `FLOAT` radius (16), `raised`, one `line` hairline, at the measure (680), 20 pt above
+  the window's foot.
+- The field: `READ` (14/22), 16 pt in from the left, 12 pt from the top, at least 40 pt tall,
+  growing to 220. Placeholder: "Ask anything" in an empty thread, "Ask for follow-up changes"
+  after; never key help (put that in the send button's tooltip).
+- The toolbar: one row, 32 pt tall, 8 pt in from each side, 8 pt above the card's foot. Left to
+  right: a leading slot (a 28 pt `icon_button` with `PLUS` once attachments exist), then the chips
+  (each 28 pt tall, 8 pt side padding, `UI` in `ink2`, a 14 pt icon before and a 14 pt
+  `CHEVRON_DOWN` after when it opens a picker; access level is the only chip that may be amber,
+  and only when it means "this will act without asking you"), a flexible gap, then the send disc.
+- Model and effort: the model's name in `UI` (`ink2`), its id in the tooltip; effort as a second
+  chip in `ink3`. Today, with no picker, the model is plain `UI` `ink3` text with no chevron.
+- Send: a 28 pt disc. An `action` (ink) fill with `ARROW_UP` in `on_action` when there is text;
+  a `select` fill with `ARROW_UP` in `ink3` when empty (disabled); a `select` fill with the
+  filled `STOP` square in `ink` while a run goes. Press scale 0.94.
+- Queued message, attachments: in the slot above the field (`parts::Composer::above`), each a 28
+  pt chip, never a second card.
+
+### 11.2 Approval and question cards (for approvals #3)
+
+- The card sits in the dock above the composer, `raised`, `FLOAT` radius, one `line` hairline
+  (not `line_strong`), amber corner ticks only while it has keyboard focus.
+- Head: the pixel waiting mark and "Waiting on you" in `UI`, amber; no capitals.
+- The question in `READ_STRONG` (14/22, 550), never `TITLE`: the card is part of the transcript's
+  scale. The command or path in a `well` with `CODE`.
+- Actions on one 32 pt row at the right: `Allow once` (primary pill, ↵), `Always in this thread`
+  (secondary, ⇧↵), `Deny` (quiet, esc). Key hints in `FIGURE`, `ink3`.
+- Answered: the card collapses into a 26 pt transcript line, as a tool line: the pixel done or
+  failed mark, "Allowed" or "Denied", the command in mono `ink3`.
+
+### 11.3 The right panel (built with G1)
+
+`parts::panel(th, tabs, actions, body)` is the shell: a 48 pt head (the tab strip, then the
+actions at the right), a hairline, then the body, which scrolls itself. `parts::panel_tabs` is
+the strip: 28 pt tabs, icon and name, the open one on a `select` fill, keyed `panel-tab-{key}`;
+below `PANEL_TABS_FULL` (520 pt) only the open tab shows its name. `panel_section` and `panel_row`
+are a quiet section and an icon row for tabs that list facts. Dock it with `side_pane`.
+
+In `ftll-ui`, `crate::panel::shell` draws the shell around the tabs, and `crate::panel::Tab`
+(re-exported from `crate::git::Tab`) names them: Diff (`FILE_DIFF`), Terminal (`TERMINAL`), Files
+(`FILES`), Plan (`LIST_TREE`, only once the agent made a plan). The head's actions are the diff's
+stat (file count in `FIGURE`, then the counts) and Close (an `X` icon button). Open, tab, docking
+and floating are G1's `GitState`: ⌘D and the bar's panel button (lit while open) toggle it; it
+docks while the main column keeps 600 pt (`git::panel::MAIN_ROOM`) and floats over the column as
+`Float` glass otherwise. Rule from round 3: a tab shows what the transcript does not; the Thread
+tab tried in round 3 was dropped for that reason once Diff existed.
+
+Inside the bar, G1's workspace and branch control is two quiet buttons (a 14 pt `FOLDER` or
+`GIT_FORK` icon and the workspace; `GIT_BRANCH` and the branch in mono), then ahead, behind and
+changed counts in `FIGURE`. With the panel docked at 1440 pt the control goes compact (branch
+only), so the title, the control, the state and the three icon buttons fit without clipping.
+
+### 11.4 The sidebar row's second line (for G1)
+
+When the protocol carries a thread's branch, worktree or pull request, the row becomes two lines,
+40 pt: the title as now, then a meta line in `FIGURE`, `ink3`, starting under the title: the
+branch with a 14 pt `GIT_BRANCH` icon, then the pull request number with `GIT_PULL_REQUEST` (the
+number in `ok` while it is open, `ink3` once merged or closed), separated by 12 pt, never by a
+dot. A thread on the project's default branch with no pull request stays one line. No fake data:
+the line appears only when the satellite reports it.
+
+### 11.5 The icon rail (later)
+
+Not built: Fleet, Needs you and Captains have nothing to show until the commander lands, and a
+rail of disabled placeholders reads as unfinished. When they exist: a 48 pt rail at the window's
+left edge, `base`, a hairline on its right, 28 pt icon buttons at 16 pt (`SERVER` for Fleet,
+`INBOX` for Needs you with the amber count beside it, `BOT` for Captains, `SETTINGS` at the foot),
+the open one lit. The sidebar's machine foot moves into the Fleet view then.
+
+## 12. The v3.1 hill climb
+
+Benchmark: the `hill` scene (`crates/ftll-ui/src/scenes/hill.rs`), 1440×904 @2x, against
+`hero-app-{dark,light}-2304w.png`. Side-by-sides and the full log with every judge's reasoning:
+`/tmp/ftll-wave/d2-hill/` (`iter-NN-{dark,light}.png`, `log.md`).
+
+| Round | Change | Rubric | Judge |
+| --- | --- | --- | --- |
+| 0 | main (9619b18) | 31 | |
+| 1 | icon set, quiet sidebar, bar icons, composer, folded turns, edits card | 44 | kept over 0 |
+| 2 | one weight in the sidebar, "Writing", inline tool rows, borderless bubble, 4 pt grid | 45 | kept over 1 |
+| 3 | right panel docked by default | 42 | rejected for 2 (repeats the transcript) |
+| 4 | kind icons on tool rows, quiet send and stop, panel closed | 46 | (against 5) |
+| 5 | dark ground lift, all-ink titles, idle dots, model chip | | rejected for 4, except the ground lift |
+| 6 | 4 + ground lift + file icons in the edits card + machine foot | 48 | kept over 4 |
+| 7 | figures in Geist, mono only for literal data | 50 | kept over 6 |
+| 8 | edits card head with totals and a fold; larger action icons | 51 | kept over 7 (icons reverted) |
+| 9 | no unread square, measure 760 | 52 | kept over 8 |
+| 10 | one right edge (prose = measure), model in Geist | 53 | kept over 9 |
+| 11 | measure 680, filled stop square | 54 | kept over 10 |
+
+What the judges kept naming and v3.1 keeps on purpose: the pixel status marks, the mark's dither
+trail and the thinking strip. They are FTLL's machine layer and the brief keeps them; each means
+something (a state, the brand, work under way). What they named that v3.1 cannot honestly fix yet:
+a composer without attach, access and effort controls, and one-line sidebar rows (no branch or
+pull request in the protocol). §11 specifies both.
+
+## 13. The logo (v3.1)
+
+The user: "the logo looks dumb". Eight directions, each drawn natively (`theme::logo`: vector
+paths, pixel rects, or Geist set by hand) in three places: the sidebar's brand slot, a 1024 pt app
+icon, the onboarding hero. A blind judge cut the eight to three finalists (streaks, tile, pixel-f);
+a second picked the winner. Contact sheet with the finalists and the winner marked:
+`/tmp/ftll-wave/d2-hill/logos.png`; the gallery's `logo/*` scenes draw every candidate, so the
+user can pick another later (`logo::WINNER`).
+
+- **Winner: pixel-f.** The wordmark is the pixel FTLL letters, no trail (`parts::brand`, 1.25 pt
+  per pixel). The mark is the wordmark's own F (2-pixel strokes) with a four-column trail behind
+  its foot, thinning in Bayer order: the app icon (`logo::app_icon`, the `logo/app-icon` scene at
+  1024 pt). The onboarding hero's shader draws the letters without the wake (`mark::samples`).
+- **The trail.** Cut from the wordmark (the judges read it as a glitch twice); kept, short and
+  dithered, only in the app icon, where the final judge preferred it.
+- Why not the others: wordmarks alone (generic), italic F and tile (a well-worn F badge, its italic
+  fights the square letters), streaks (reads as the app's own filter icon at 16 pt), the long trail
+  (a gimmick).
+
+## 14. Titlebar and sidebar (v3.1)
+
+**Titlebar.** No native titlebar: full-size content under a transparent, title-less titlebar
+(`rune::Chrome::full_size_content`), the traffic lights placed by us at (18, 17) (macOS 26 draws
+14 pt buttons on a 23 pt pitch), `.window_drag()` regions that move the window and zoom on a double
+press as the system says. No Rune change was needed. The sidebar's band (`parts::titlebar`) holds
+the lights and the centred wordmark; the thread bar shares its centre line. Snapshots draw the
+lights (`--chrome`; its thin cyan outline is Rune's debug overlay, not UI).
+
+**Frame.** The sidebar floats (`window::Frame::FloatSidebar`): an inset panel at `FLOAT` radius,
+rows inside at 8 pt so their corners are concentric, no hairlines inside it. A tournament of six
+treatments chose it (flush 2nd, both panes floating 3rd; an outline selection read as a focus
+ring, a tinted sidebar as a rendering error).
+
+**Structure**, top to bottom, the user's ("inbox first ... no projects thing just threads"):
+
+1. New thread, Search.
+2. **Inbox**: threads waiting on an approval or an answer, or failed, across projects, newest
+   first, amber marks. Nothing at all while it is empty. A thread here isn't repeated below.
+3. **Swarms** (`copy::ORCHESTRATORS_TITLE`): one-line rows, "Parity · 12 agents · 5 of 12 · 1
+   waits". Only when the hub reports some; nothing until then.
+4. **Threads**, with two buttons at the right of its header: group by project or by time
+   (one button that cycles) and + (a new thread in the open thread's project, else the first,
+   else the add-project form). Groups sit under small headers in `FIGURE`, `ink3`: the project's
+   name (a press folds it; secondary press, its menu), or Recent, Today, Yesterday, Earlier.
+   Rows: mark, title, a worktree icon when the thread has one, time at the right; one height.
+5. Snoozed, Settled (quiet folds), Add project.
+6. The machine at the foot.
+
+No rail (the Inbox replaced Needs you, and nothing else had a screen), no folder rows, no Pinned
+section (pinned threads lead their group; the pin data and commands are unchanged).
+
+**Alignment is measured.** `audit::render::rows_aligned` fails any sidebar row (threads, swarms,
+folds) whose height, title x or last-figure x differs by more than 0.5 pt, in every scene.
+
+## 15. Glass (v3.1)
+
+The user: "more glass morphism". The floating sidebar is glass on the OS's own vibrancy:
+`window::apply` makes the window clear where the material is, and `wallpaper::glass_place` asks
+for `SystemMaterial::Sidebar` (`Glass`, Liquid Glass, for the clear kind) under the left region,
+with the glass's tint over it; `glass_panel` gives the panel inside its tint, a rim lit at the top
+that fades to a low hairline (`border_gradient`, following the corners) and a deeper lift
+(`Lift::Glass`). macOS blurs the desktop in its compositor: no frame of ours, nothing at rest.
+This replaces "translucency off until priced" for the sidebar; `scripts/perf-native.sh` needs a
+window server to price it, and none was available here, so the argument is the OS doing the work.
+
+- **Kinds** (tournament, blind, over a colourful and a dark wallpaper): **frosted** won (the most
+  stable luminance; neutral grey in dark, milky in light), clear second (picks up wallpaper
+  colour), solid third, smoked last ("a hole in the window"). Shipped: frosted (`ftll_ui::APP_LOOK`).
+- **Legibility.** Text on glass draws with `Theme::on_glass` (meta lifted most of the way to
+  `ink2`). `ink`, `ink2` and `ink3` keep 4.5:1 on every kind over the brightest and the darkest
+  colours of both wallpaper fixtures (`theme::wallpaper::tests`).
+- **No grain.** The brief suggested a dither grain on the glass; §3.4 keeps dither from behind any
+  text, and the sidebar is all text, so the rim and the tint carry the material instead.
+- **In-app glass** (palette, menus, toasts, the floating diff panel) keeps the blur slot and takes
+  the same lit rim.
+- **Snapshots are emulations.** A headless render can't capture NSVisualEffectView. Scenes draw a
+  wallpaper fixture (`wallpaper::wallpaper`) behind the window and blur it with Rune's backdrop
+  blur at the glass's tint (`look.emulate`); the render lint skips that one blur
+  (`wallpaper::EMULATED`). Every glass image in `/tmp/ftll-wave/d2-hill/` is emulated.

@@ -4,7 +4,7 @@
 //! the crate to it.
 
 pub use ftll_design::theme::{
-    Status, Texture, Theme, dither, glass, motion, radius, size, space, text, tint,
+    Status, Texture, Theme, dither, glass, icon, motion, radius, size, space, text, tint,
 };
 pub use ftll_design::{kit, parts};
 
@@ -32,4 +32,13 @@ pub fn button(th: &Theme, key: &str, label: &str, tone: Tone) -> El {
 /// [`button`] with the keys that act for it drawn inside.
 pub fn button_keys(th: &Theme, key: &str, label: &str, tone: Tone, keys: Keys) -> El {
     Button::new(label).tone(tone).keys(keys).build(th).key(key)
+}
+
+/// A row lifted off its list: the contact shadow of a floating pane, never coloured.
+pub fn elevation_lift(th: &Theme, e: El) -> El {
+    ftll_design::theme::elevation::lift(
+        th,
+        e.border(1.0, th.line),
+        ftll_design::theme::elevation::Lift::Pane,
+    )
 }

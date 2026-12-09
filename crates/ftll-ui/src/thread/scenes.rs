@@ -58,8 +58,15 @@ impl Script {
         self
     }
 
-    /// Opens the thread in `s` with these items, as its snapshot arriving.
+    /// Opens the thread in `s` with these items, as its snapshot arriving, with every finished
+    /// turn opened ([`open_turns`]): scenes and tests built this way are about the work.
     pub fn apply(&mut self, s: &mut State, title: &str) {
+        self.apply_folded(s, title);
+        open_turns(s);
+    }
+
+    /// [`Self::apply`] with finished turns left folded behind their heads, as a thread opens.
+    pub fn apply_folded(&mut self, s: &mut State, title: &str) {
         crate::scenes::projects(s);
         let running = self.runs.iter().any(|r| r.status == RunStatus::Running);
         s.select(THREAD.into());
@@ -90,6 +97,22 @@ impl Script {
             }),
         });
     }
+}
+
+/// Opens every finished turn of the open thread, as a user does to read its work: scenes about
+/// tool calls, diffs and images show them rather than the turn's "Worked for" head.
+pub fn open_turns(s: &mut State) {
+    let Some(view) = s.thread() else { return };
+    let keys: Vec<String> = view
+        .runs
+        .iter()
+        .filter(|r| r.status != RunStatus::Running)
+        .map(|r| super::timeline::turn_key(&r.id))
+        .collect();
+    s.transcript.expanded.extend(keys);
+    s.transcript.timeline.invalidate();
+    let view = s.selected.as_ref().and_then(|id| s.store.threads.get(id));
+    s.transcript.sync(view);
 }
 
 pub fn user(text: &str) -> TurnItemBody {
@@ -320,6 +343,9 @@ pub fn diff(s: &mut State) {
         )
         .item("a1", ItemStatus::Completed, reply("Done: `src/main.rs` now greets the first argument, and `CHANGELOG.md` exists."));
     script.apply(s, "Inline diffs");
+    // Its first file open, so the scene shows a diff.
+    s.transcript.expanded.insert("file-f1-0".into());
+    s.transcript.epoch += 1;
 }
 
 /// Reasoning finished and folded, finished and open, and streaming.
@@ -445,7 +471,7 @@ pub fn dividers(s: &mut State) {
             ItemStatus::Completed,
             reply("Picking up from the summary: the store refactor is next."),
         );
-    script.apply(s, "Errors and dividers");
+    script.apply_folded(s, "Errors and dividers");
 }
 
 /// The find bar with hits.
@@ -586,6 +612,7 @@ pub const REAL_RUN: &str = include_str!("fixtures/real-run.json");
 pub fn real_run(s: &mut State) {
     let snapshot: ThreadSnapshot = serde_json::from_str(REAL_RUN).expect("the fixture is a thread snapshot");
     open_snapshot(s, snapshot);
+    open_turns(s);
     s.transcript
         .expanded
         .insert(format!("tool-{}", s.thread().expect("the thread").items[2].id));

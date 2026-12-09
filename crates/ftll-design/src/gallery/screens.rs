@@ -1110,7 +1110,7 @@ pub fn settings(th: &Theme, s: &G, win: (f32, f32)) -> El {
             .child(setting(th, "Theme", "Paper or dark ground. System follows macOS.", segmented(th, "theme", &["System", "Dark", "Light"], if th.dark { 1 } else { 2 }), false))
             .child(setting(th, "Motion", "Springs and the dither reveals. Reduced follows the system setting.", segmented(th, "motion", &["Full", "Reduced"], 0), false))
             .child(setting(th, "Window translucency", "The desktop shows through the sidebar. Off until it is measured on a 120 Hz display.", switch(th, "translucency", false), false))
-            .child(setting(th, "Mono labels in capitals", "Section names and waiting labels in Geist Mono capitals. Off sets them in sentence case.", switch(th, "capitals", true), true)),
+            .child(setting(th, "Mono labels in capitals", "Section names and waiting labels in Geist Mono capitals, as v3 set them. Off, they are quiet sentence case.", switch(th, "capitals", false), true)),
     ));
     let reset = col()
         .w_full()

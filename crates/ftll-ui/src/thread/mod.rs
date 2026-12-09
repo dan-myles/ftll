@@ -28,18 +28,16 @@ use rune::{El, FileDialogOptions, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col
 
 use crate::app::State;
 use crate::composer;
-use crate::theme::parts::{Keys, Look, Tone};
-use crate::theme::{self, Theme, dither, glass, motion, parts, radius, size, space, text};
+use crate::theme::parts::{Keys, Tone};
+use crate::theme::{self, Theme, dither, glass, icon, parts, size, space, text};
 use timeline::Row;
 
 /// A row's height before it is measured.
 const ESTIMATED_ROW: f32 = 64.0;
 /// How far a subagent's work sits in from the card above it.
 const NEST_INDENT: f32 = space::X5;
-/// Below this main column width the bar drops the model chip.
+/// Below this main column width the bar shows the workspace control compact.
 const BAR_FULL: f32 = 1040.0;
-/// git: room for the model chip beside the branch.
-const BAR_ROOMY: f32 = 1400.0;
 
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let Some(id) = &s.selected else {
@@ -55,21 +53,16 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .and_then(|t| s.store.shell.projects.iter().find(|p| p.id == t.project))
         .filter(|p| !p.sidebar.scratch)
         .map(|p| p.name.clone());
-    let model = shell_thread.and_then(|t| t.model.clone());
     // git: an open right panel takes from the bar's room.
     let wide = window.0 - size::SIDEBAR - s.git_panel_width(window) >= BAR_FULL;
     let label = s.state_label();
     let bar_of = Bar {
         title,
         project,
-        // git: the branch takes the model's place unless there is room for both.
-        model: model.filter(|_| {
-            wide && (s.git_bar().is_none()
-                || window.0 - size::SIDEBAR - s.git_panel_width(window) >= BAR_ROOMY)
-        }),
         label,
         step: s.appearance.decode.step(),
         mode: s.transcript.timeline.mode(),
+        panel: s.git.open,
         theme: theme::key(th),
         // git
         git: s.git_bar().map(|mut g| {
@@ -133,6 +126,14 @@ impl State {
         self.transcript.sync(view);
     }
 
+    /// Opens the tool filter's menu under its button in the bar.
+    pub fn open_tools_menu(&mut self) {
+        self.sidebar.menu = Some(crate::sidebar::MenuState::new(
+            crate::sidebar::Target::Tools,
+            crate::widgets::MenuAt::Below("tool-visibility".into()),
+        ));
+    }
+
     pub fn set_tool_visibility(&mut self, mode: ToolVisibility) {
         self.transcript.set_visibility(mode);
         let view = self.selected.as_ref().and_then(|id| self.store.threads.get(id));
@@ -145,19 +146,21 @@ impl State {
 struct Bar {
     title: String,
     project: Option<String>,
-    model: Option<String>,
     label: Option<(theme::Status, &'static str)>,
     step: u32,
     mode: ToolVisibility,
+    /// Whether the right panel is open.
+    panel: bool,
     theme: (bool, bool, bool, u32, theme::Texture, bool),
     // git
     git: Option<crate::git::workspace::BarInfo>,
 }
 
-/// The thread's bar: title, project and model chips, its state in the label voice, the tool
-/// filter and Find. A drag region, a hairline below.
+/// The thread's bar: the title, its project, its state when it has one, and icon buttons for
+/// the tool filter and Find. A drag region, a hairline below.
 fn bar(th: &Theme, b: Bar) -> El {
     let natural = rune::text::measure(&b.title, &[], th.text(text::UI_STRONG), None).0;
+    let filtered = b.mode != ToolVisibility::All;
     glass::bar(
         th,
         row()
@@ -165,7 +168,8 @@ fn bar(th: &Theme, b: Bar) -> El {
             .window_drag()
             .w_full()
             .h(size::BAR)
-            .px(space::X5)
+            .pl(space::X5)
+            .pr(space::X3)
             .gap(space::X2)
             .center_y(),
     )
@@ -176,21 +180,59 @@ fn bar(th: &Theme, b: Bar) -> El {
             .shrink()
             .min_w(natural.min(parts::TITLE_MIN * th.text_scale)),
     )
-    .child(el().w(space::X1))
-    .children(b.project.map(|name| parts::chip(th, &name, false, Look::Rest)))
-    .children(b.model.map(|m| parts::chip(th, &m, true, Look::Rest)))
+    .children(b.project.map(|name| {
+        row()
+            .key("thread-project")
+            .ml(space::X2)
+            .gap(space::X1 + 2.0)
+            .center_y()
+            .child(icon::small(&icon::FOLDER, th.ink3))
+            .child(text::line(th, name, text::UI).color(th.ink3))
+    }))
     // git: where the thread works and its branch. The composer hosts these once it has a toolbar.
-    .children(b.git.as_ref().map(|g| crate::git::workspace::control(th, g)))
     .children(
-        b.label
-            .map(|(status, label)| parts::state_at(th, status, label, b.step).ml(space::X2)),
+        b.git
+            .as_ref()
+            .map(|g| crate::git::workspace::control(th, g).ml(space::X2)),
     )
+    .children(b.label.map(|(status, label)| {
+        row()
+            .key("state")
+            .ml(space::X3)
+            .gap(space::X2)
+            .center_y()
+            .child(parts::mark(th, status))
+            .child(text::line(th, label, text::UI).color(match status {
+                theme::Status::Waiting => th.signal,
+                _ => th.ink2,
+            }))
+    }))
     .child(el().grow(1.0))
-    .child(visibility(th, b.mode))
     .child(
-        theme::button_keys(th, "find-open", "Find", Tone::Quiet, Keys::Text("⌘F"))
+        parts::icon_button(th, &icon::LIST_FILTER, "Tool calls")
+            .key("tool-visibility")
+            .children(filtered.then(|| {
+                // A filter is on: one ink pixel pair in the corner says so.
+                el().absolute(size::ICON_BUTTON - 7.0, 5.0)
+                    .size(size::PIXEL * 1.5, size::PIXEL * 1.5)
+                    .fill(th.ink)
+            }))
+            .on_press(|s: &mut State| s.open_tools_menu()),
+    )
+    .child(
+        parts::icon_button(th, &icon::SEARCH, "Find in thread, ⌘F")
+            .key("find-open")
             .on_press(|s: &mut State| s.open_find()),
     )
+    .child({
+        let button = parts::icon_button(th, &icon::PANEL_RIGHT, "Toggle the panel, ⌘D")
+            .key("panel-toggle")
+            .on_press(|s: &mut State| {
+                let tab = s.git.tab;
+                s.toggle_panel(tab);
+            });
+        if b.panel { glass::lit(th, button) } else { button }
+    })
 }
 
 fn hash(v: &impl std::hash::Hash) -> u64 {
@@ -198,48 +240,6 @@ fn hash(v: &impl std::hash::Hash) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     v.hash(&mut h);
     h.finish()
-}
-
-/// Show all tool calls, hide the successful ones, or hide them all: pill segments.
-fn visibility(th: &Theme, current: ToolVisibility) -> El {
-    let h = size::CONTROL;
-    let mut group = row()
-        .key("tool-visibility")
-        .role("radiogroup")
-        .h(h)
-        .padding(2.0)
-        .gap(2.0)
-        .radius(radius::pill(h))
-        .border(1.0, th.line);
-    for mode in ToolVisibility::ALL {
-        let on = mode == current;
-        let segment = row()
-            .key(format!("tools-{mode:?}"))
-            .role("radio")
-            .label(mode.label())
-            .a11y_selected(on)
-            .focusable(true)
-            .hit()
-            .h_full()
-            .px(space::X3)
-            .center()
-            .radius(radius::pill(h - 4.0));
-        let segment = if on {
-            glass::lit(th, segment)
-        } else {
-            motion::hover(segment, th.hover)
-        };
-        group =
-            group.child(
-                segment
-                    .child(
-                        text::line(th, mode.label(), if on { text::UI_STRONG } else { text::UI })
-                            .color(if on { th.ink } else { th.ink2 }),
-                    )
-                    .on_press(move |s: &mut State| s.set_tool_visibility(mode)),
-            );
-    }
-    group
 }
 
 fn transcript(s: &State, th: &Theme) -> El {
@@ -341,6 +341,8 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
                 (tools::fold(th, &view.items[first].id, hidden), depth, true)
             }
             Row::TurnEnd(run) => (items::turn_end(s, th, view, &view.runs[run]), 0, false),
+            Row::TurnHead { run, open } => (items::turn_head(th, &view.runs[run], open), 0, false),
+            Row::Changes(run) => (diff::changes(s, th, view, &view.runs[run]), 0, false),
         };
         let gap = if tight { 0.0 } else { space::X4 };
         let open_card = match *row_ {

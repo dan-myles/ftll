@@ -39,7 +39,8 @@ fn thread(
         model: Some("opencode/big-pickle".into()),
         status,
         created_at: 0,
-        updated_at: at,
+        // `at` orders the fixture's activity, newest highest, seven minutes apart.
+        updated_at: super::SCENE_EPOCH + at * 7 * 60_000,
         workspace: None,
         sidebar: ThreadSidebar {
             shelf,

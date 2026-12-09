@@ -361,15 +361,8 @@ fn dragging_a_row_down_two_places_reorders_its_section() {
     assert_eq!(
         recorder.take(),
         [Command::ThreadReorder {
-            threads: ids(&[
-                "t-approve",
-                "t-input",
-                "t-run",
-                "t-fail",
-                "t-unread",
-                "t-stop",
-                "t-idle"
-            ]),
+            // The section is ftll's threads that need nothing of you; the rest are in the Inbox.
+            threads: ids(&["t-unread", "t-stop", "t-run", "t-idle"]),
         }]
     );
     assert_ne!(rt.state.selected, Some("t-run".into()), "a drag isn't a press");
@@ -380,8 +373,8 @@ fn mod_digits_jump_and_mod_shift_brackets_step_through_threads() {
     let (mut rt, _) = runtime(scenes::sidebar_statuses);
     let (k, mods) = command('3');
     key(&mut rt, k, mods);
-    // Pinned "ftll" first: Release checklist, Stream replies, then the approval thread.
-    assert_eq!(rt.state.selected, Some("t-approve".into()));
+    // The Inbox first: the approval, the question, then the failed run.
+    assert_eq!(rt.state.selected, Some("t-fail".into()));
     let (k, mods) = command('9');
     key(&mut rt, k, mods);
     assert_eq!(
@@ -662,6 +655,10 @@ fn ime_composition_shows_in_every_sidebar_field() {
             key(&mut rt, Key::Function(2), Mods::default());
             rt.update(|s: &mut State, _| s.sidebar.rename = rune::TextEdit::default());
             frame(&mut rt);
+        }
+        if field == "project-path" {
+            // The add-project form opens from the + beside Projects.
+            press(&mut rt, "add-project-open");
         }
         press(&mut rt, field);
         rt.ime(preedit());

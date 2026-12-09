@@ -174,3 +174,75 @@ fn a_wiped_daemon_clears_the_selection() {
         "the empty state shows instead of a stale thread"
     );
 }
+
+// Design hill-climb
+
+#[test]
+fn the_add_project_form_opens_from_the_projects_heading() {
+    let (mut rt, recorder) = runtime(scenes::projects);
+    assert!(
+        rt.find("project-path").is_none(),
+        "with projects, the form is folded away"
+    );
+    press(&mut rt, "add-project-open");
+    assert!(rt.find("project-path").is_some());
+    assert!(rt.find("browse-project").is_some());
+    rt.state.project_path = TextEdit::new("/src/more");
+    rt.frame(2.0 / 60.0);
+    press(&mut rt, "add-project");
+    assert_eq!(
+        *recorder.sent.lock().unwrap(),
+        [Command::ProjectAdd {
+            path: "/src/more".into()
+        }]
+    );
+    press(&mut rt, "add-project-open");
+    assert!(rt.find("project-path").is_none(), "the same button closes it");
+}
+
+#[test]
+fn the_panel_toggles_from_the_bar_and_the_keyboard() {
+    let mut state = State::default();
+    scenes::hill::hill(&mut state);
+    let env = rune::Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, scenes::hill::WINDOW, env);
+    rt.on_key = Some(crate::app::on_key);
+    rt.frame(0.0);
+    assert!(rt.find("git-panel").is_none(), "closed until asked for");
+    press(&mut rt, "panel-toggle");
+    assert!(
+        rt.find("git-panel").is_some(),
+        "the bar's button opens it, docked"
+    );
+    assert!(rt.find("panel-tab-diff").is_some(), "on the Diff tab");
+    press(&mut rt, "panel-tab-terminal");
+    assert_eq!(rt.state.git.tab, crate::panel::Tab::Terminal);
+    press(&mut rt, "panel-close");
+    assert!(rt.find("git-panel").is_none());
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Command('d'),
+        mods: rune::Mods {
+            cmd: true,
+            ..rune::Mods::default()
+        },
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("git-panel").is_some(), "⌘D opens it");
+    assert_eq!(rt.state.git.tab, crate::panel::Tab::Diff, "on Diff");
+}
+
+#[test]
+fn the_panel_floats_without_room_to_dock() {
+    let mut narrow = Runtime::new(State::default(), view, (900.0, 700.0), rune::Env::default());
+    scenes::streaming(&mut narrow.state);
+    narrow.state.git.open = true;
+    narrow.frame(0.0);
+    assert!(
+        narrow.find("side-pane").is_none(),
+        "no room: it doesn't squeeze the thread"
+    );
+    assert!(narrow.find("side-overlay").is_some(), "it floats over it instead");
+}

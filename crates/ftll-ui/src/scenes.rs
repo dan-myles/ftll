@@ -12,6 +12,8 @@ use crate::app::State;
 // Sidebar & thread management
 mod sidebar;
 pub use sidebar::statuses as sidebar_statuses;
+// Design hill-climb: the benchmark scene, judged at `hill::WINDOW`.
+pub mod hill;
 
 /// A scene's name and how it changes the initial state.
 pub type Scene = (&'static str, fn(&mut State));
@@ -23,6 +25,20 @@ pub const SCENES: &[Scene] = &[
     ("projects", projects),
     ("streaming", streaming),
     ("demo", streaming),
+    ("hill", hill::hill),
+    ("hill-flush", hill::flush),
+    ("hill-tinted", hill::tinted),
+    ("hill-float", hill::float),
+    ("hill-float-both", hill::float_both),
+    ("hill-float-outline", hill::float_outline),
+    ("hill-float-both-lift", hill::float_both_lift),
+    // Glass, its blur emulated over a wallpaper fixture.
+    ("hill-glass-frosted", hill::frosted),
+    ("hill-glass-smoked", hill::smoked),
+    ("hill-glass-clear", hill::clear),
+    ("hill-glass-frosted-dark-wall", hill::frosted_dark_wall),
+    ("hill-glass-smoked-dark-wall", hill::smoked_dark_wall),
+    ("hill-glass-clear-dark-wall", hill::clear_dark_wall),
     // Sidebar & thread management
     ("sidebar", sidebar::statuses),
     ("sidebar-menu", sidebar::menu),
@@ -63,11 +79,23 @@ pub const SCENES: &[Scene] = &[
     ("offline", crate::offline::scene),
 ];
 
+/// The moment fixture activity is stamped from, in ms.
+pub(crate) const SCENE_EPOCH: i64 = 1_765_000_000_000;
+
 pub(crate) fn connected(s: &mut State) {
     s.apply(Update::Connected {
         machine: "this-mac".into(),
         log: "log_demo".into(),
     });
+    // Rows say how long ago, so scenes read the time from their own data, not the clock.
+    s.sidebar.clock = Some(SCENE_EPOCH + 4 * 3_600_000);
+    // A snapshot can't capture the OS's glass: draw a wallpaper behind the window and emulate
+    // the blur over it.
+    if s.appearance.look.glass != ftll_design::theme::wallpaper::Glass::Solid
+        && s.appearance.look.emulate.is_none()
+    {
+        s.appearance.look.emulate = Some(ftll_design::theme::wallpaper::Wallpaper::Colourful);
+    }
 }
 
 pub fn empty(s: &mut State) {
@@ -107,7 +135,7 @@ fn thread(id: &str, project: &str, title: &str, status: ThreadStatus) -> Thread 
         model: Some("opencode/big-pickle".into()),
         status,
         created_at: 0,
-        updated_at: 0,
+        updated_at: SCENE_EPOCH,
         sidebar: Default::default(),
         workspace: None,
         machine: None,

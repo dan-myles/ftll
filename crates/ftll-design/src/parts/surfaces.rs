@@ -212,7 +212,7 @@ pub fn answered_line(th: &Theme, allowed: bool, command: &str) -> El {
         .w_full()
         .h(size::TOOL_LINE)
         .center_y()
-        .gap(space::X2 + 2.0)
+        .gap(space::X2)
         .child(mark(th, if allowed { Status::Done } else { Status::Offline }))
         .child(
             line(th, if allowed { "Allowed once" } else { "Denied" }, text::UI)
@@ -260,7 +260,7 @@ pub fn question_card(
                 row()
                     .w_full()
                     .center_y()
-                    .gap(space::X2 + 2.0)
+                    .gap(space::X2)
                     .child(mark(th, Status::Done))
                     .child(clipped(th, question, text::READ_STRONG).color(th.ink).shrink()),
             )
@@ -286,7 +286,7 @@ pub fn question_card(
             .w_full()
             .min_h(size::ITEM + 8.0)
             .px(space::X4)
-            .py(space::X2 + 2.0)
+            .py(space::X2)
             .gap(space::X3)
             .center_y()
             .radius(radius::CARD)
@@ -461,7 +461,7 @@ fn decision_body(th: &Theme, who: &str, place: &str, ask: &str, code: Option<&st
     let line_h = th.text(text::UI).line_px();
     let head = row()
         .w_full()
-        .gap(space::X2 + 2.0)
+        .gap(space::X2)
         .items_start()
         .child(el().h(line_h).center_y().child(mark(th, Status::Waiting)))
         .child(
@@ -470,7 +470,7 @@ fn decision_body(th: &Theme, who: &str, place: &str, ask: &str, code: Option<&st
                 .shrink()
                 .min_w(0.0)
                 .flex_wrap()
-                .gap(space::X2 + 2.0)
+                .gap(space::X2)
                 .child(
                     clipped(th, who, text::UI_STRONG)
                         .color(th.ink)

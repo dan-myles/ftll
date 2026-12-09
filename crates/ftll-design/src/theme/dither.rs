@@ -17,8 +17,8 @@
 //! rendered lint (`audit::render`) fails text over a slot unless an opaque surface lies between or
 //! the slot's hole covers it, and in-app slots together cover under 10% of the window.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
 
 use rune::compose::{Compositor, DeviceKey, Frame};
 use rune::{El, el, wgpu};
@@ -237,18 +237,17 @@ pub fn resolve(th: &Theme, mut spec: Spec) -> Option<Spec> {
 /// The Quiet texture's intensity.
 pub const QUIET: f32 = 0.45;
 
-fn registry() -> &'static Mutex<HashMap<u32, Spec>> {
-    static R: OnceLock<Mutex<HashMap<u32, Spec>>> = OnceLock::new();
-    R.get_or_init(|| Mutex::new(HashMap::new()))
+thread_local! {
+    /// The specs of the slots the view built, by slot id. Per thread: the view and the compositor
+    /// that draws it run on the same thread (the compositor renders with the runtime), so two
+    /// runtimes on two threads (tests run in parallel) never read each other's slots. A process
+    /// global let one test's reveal replace another's live strip under the same id.
+    static REGISTRY: RefCell<HashMap<u32, Spec>> = RefCell::new(HashMap::new());
 }
 
-/// The spec last registered for slot `id`.
+/// The spec last registered for slot `id` on this thread.
 pub fn registered(id: u32) -> Option<Spec> {
-    registry()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&id)
-        .copied()
+    REGISTRY.with(|r| r.borrow().get(&id).copied())
 }
 
 /// Slot ids, so slots on screen at once never share one. Hosts take ids from `HOST` up.
@@ -285,10 +284,7 @@ pub fn slot(th: &Theme, slot_id: u32, spec: Spec) -> El {
             el().key(key).fill(th.well)
         };
     };
-    registry()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(slot_id, spec);
+    REGISTRY.with(|r| r.borrow_mut().insert(slot_id, spec));
     let trace = match spec.place {
         Place::App => TRACE,
         Place::Onboarding => TRACE_ONBOARDING,
@@ -502,7 +498,7 @@ impl<S: 'static> Compositor<S> for Dither {
             self.engine = Some(Engine::new(f.device, f.device_key()));
         }
         self.reveals.begin(f.dt);
-        let specs = registry().lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let specs = REGISTRY.with(|r| r.borrow().clone());
         let Some(engine) = self.engine.as_mut() else {
             return;
         };

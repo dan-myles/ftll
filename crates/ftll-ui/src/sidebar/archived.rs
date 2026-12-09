@@ -1,14 +1,13 @@
 //! The archived list: threads and projects out of the sidebar, to restore or delete.
 
 use ftll_protocol::Shelf;
-use rune::{El, col, icon, row};
-use rune_kit::glyphs;
+use rune::{El, col, row};
 
 use super::Pane;
 use super::projects::icon_button;
 use crate::app::State;
 use crate::theme::parts::{self, Tone};
-use crate::theme::{self, Theme, glass, size, space, text};
+use crate::theme::{self, Theme, glass, icon, size, space, text};
 
 pub fn view(s: &State, th: &Theme) -> El {
     let threads: Vec<_> = s
@@ -37,7 +36,7 @@ pub fn view(s: &State, th: &Theme) -> El {
                     th,
                     "archived-back".into(),
                     "Back to threads",
-                    icon(&glyphs::CHEVRON_LEFT, 12.0).color(th.ink3),
+                    icon::small(&icon::CHEVRON_LEFT, th.ink3),
                 )
                 .on_press(|s: &mut State| s.show_pane(Pane::Threads)),
             )
@@ -48,7 +47,7 @@ pub fn view(s: &State, th: &Theme) -> El {
             text::line(th, "Nothing is archived.", text::UI)
                 .key("archived-empty")
                 .color(th.ink2)
-                .px(space::X2 + 2.0)
+                .px(space::X2)
                 .py(space::X2),
         );
     }
@@ -57,7 +56,7 @@ pub fn view(s: &State, th: &Theme) -> El {
             .key(key)
             .w_full()
             .min_h(size::ROW + space::X3)
-            .px(space::X2 + 2.0)
+            .px(space::X2)
             .py(space::X1)
             .gap(space::X2)
             .center_y()
@@ -98,7 +97,7 @@ pub fn view(s: &State, th: &Theme) -> El {
             col()
                 .key(format!("archived-{}", thread.id))
                 .w_full()
-                .px(space::X2 + 2.0)
+                .px(space::X2)
                 .py(space::X2)
                 .gap(space::X1)
                 .border_sides(glass::BOTTOM, th.line)

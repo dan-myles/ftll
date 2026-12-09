@@ -7,7 +7,7 @@ use rune::{El, col, row};
 use super::items::quiet;
 use super::{Intent, tools};
 use crate::app::State;
-use crate::theme::{Theme, glass, motion, radius, size, space, text};
+use crate::theme::{Theme, glass, icon, motion, radius, size, space, text};
 
 /// Lines shown before "Show all" on a long patch.
 const PREVIEW_LINES: usize = 14;
@@ -106,6 +106,168 @@ fn name_and_folder(path: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// One file a finished run changed: every patch to it, and their counts summed.
+struct Changed<'a> {
+    path: &'a str,
+    patches: Vec<(&'a TurnItem, usize, &'a FilePatch)>,
+    additions: u32,
+    deletions: u32,
+}
+
+/// The files `run` changed, in the order it first touched them.
+fn changed_in<'a>(view: &'a ftll_client::ThreadView, run: &ftll_protocol::RunId) -> Vec<Changed<'a>> {
+    let mut files: Vec<Changed<'a>> = Vec::new();
+    for item in view.items.iter().filter(|i| i.run.as_ref() == Some(run)) {
+        let ftll_protocol::TurnItemBody::FileChange { path, diffs } = &item.body else {
+            continue;
+        };
+        if diffs.is_empty() {
+            if !files.iter().any(|f| f.path == path) {
+                files.push(Changed {
+                    path,
+                    patches: Vec::new(),
+                    additions: 0,
+                    deletions: 0,
+                });
+            }
+            continue;
+        }
+        for (index, patch) in diffs.iter().enumerate() {
+            let at = match files.iter().position(|f| f.path == patch.path) {
+                Some(at) => at,
+                None => {
+                    files.push(Changed {
+                        path: &patch.path,
+                        patches: Vec::new(),
+                        additions: 0,
+                        deletions: 0,
+                    });
+                    files.len() - 1
+                }
+            };
+            let file = &mut files[at];
+            file.patches.push((item, index, patch));
+            file.additions += patch.additions;
+            file.deletions += patch.deletions;
+        }
+    }
+    files
+}
+
+/// Every file a finished run changed, as one hairline card: how many and the summed counts in
+/// its head, then a row per file. A row opens to the file's diff.
+pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, run: &ftll_protocol::Run) -> El {
+    let files = changed_in(view, &run.id);
+    let (added, removed) = files
+        .iter()
+        .fold((0, 0), |(a, d), f| (a + f.additions, d + f.deletions));
+    let noun = if files.len() == 1 { "file" } else { "files" };
+    let fold = format!("changes-fold-{}", run.id);
+    let folded = s.transcript.is_expanded(&fold);
+    let label = format!("Edited {} {noun}", files.len());
+    let mut card = glass::card(
+        th,
+        col()
+            .key(format!("changes-{}", run.id))
+            .w_full()
+            .clip_rounded(radius::CARD),
+    )
+    .child(
+        motion::hover(
+            row()
+                .key("changes-head")
+                .role("button")
+                .label(label.clone())
+                .expanded(!folded)
+                .focusable(true)
+                .hit()
+                .w_full()
+                .h(size::BAR - space::X2)
+                .px(space::X3)
+                .gap(space::X2)
+                .center_y(),
+            th.hover,
+        )
+        .child(icon::icon(&icon::FILE_DIFF, th.ink3))
+        .child(text::line(th, label, text::UI).color(th.ink))
+        .child(counts(th, added, removed).ml(space::X1))
+        .child(rune::el().grow(1.0))
+        .child(crate::sidebar::projects::chevron(th, !folded))
+        .on_press(move |s: &mut State| s.toggle(&fold)),
+    );
+    if folded {
+        return card;
+    }
+    for file in &files {
+        let first = file.patches.first();
+        let key = first.map(|(item, index, _)| format!("file-{}-{index}", item.id));
+        let open = key.as_ref().is_some_and(|k| s.transcript.is_expanded(k));
+        let (name, folder) = name_and_folder(file.path);
+        let mut line = row()
+            .key(
+                key.clone()
+                    .map_or_else(|| format!("file-{}", file.path), |k| format!("row-{k}")),
+            )
+            .w_full()
+            .h(size::ROW + space::X1)
+            .px(space::X3)
+            .gap(space::X2)
+            .center_y()
+            .hover_group()
+            .border_sides(glass::TOP, th.line)
+            .child(icon::icon(&icon::FILE_TEXT, th.ink3))
+            // The folder and the name read as one path: no gap between them.
+            .child(
+                row()
+                    .shrink()
+                    .min_w(0.0)
+                    .children(folder.map(|f| {
+                        text::clipped(th, format!("{f}/"), text::UI)
+                            .color(th.ink3)
+                            .shrink()
+                    }))
+                    .child(text::line(th, name.to_owned(), text::UI).color(th.ink)),
+            )
+            .child(rune::el().grow(1.0))
+            .children((!file.patches.is_empty()).then(|| counts(th, file.additions, file.deletions)))
+            // Open diff, for the diff pane: shown under the pointer.
+            .children(first.map(|(item, index, patch)| {
+                let (item, path) = (item.id.clone(), patch.path.clone());
+                crate::theme::parts::icon_button_at(th, &icon::PANEL_RIGHT, "Open diff", size::CHIP)
+                    .key(format!("open-diff-{item}-{index}"))
+                    .group_opacity(0.0, 1.0)
+                    .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
+                        s.emit_intent(
+                            Intent::OpenDiff {
+                                item: item.clone(),
+                                path: path.clone(),
+                            },
+                            tx,
+                        )
+                    })
+            }));
+        if let Some(key) = key {
+            line = motion::hover(
+                line.role("button")
+                    .label(format!("{}, {}", file.path, if open { "open" } else { "closed" }))
+                    .expanded(open)
+                    .focusable(true)
+                    .hit(),
+                th.hover,
+            )
+            .child(crate::sidebar::projects::chevron(th, open))
+            .on_press(move |s: &mut State| s.toggle(&key));
+        }
+        card = card.child(line);
+        if open {
+            for (item, index, patch) in &file.patches {
+                card = card.child(patch_body(s, th, item, *index, patch, true));
+            }
+        }
+    }
+    card
+}
+
 /// A `file_change` item: one card per changed file, each with its diff.
 pub fn view(s: &State, th: &Theme, item: &TurnItem, path: &str, diffs: &[FilePatch]) -> El {
     let key = format!("item-{}", item.id);
@@ -129,14 +291,6 @@ pub fn view(s: &State, th: &Theme, item: &TurnItem, path: &str, diffs: &[FilePat
 
 fn file_card(s: &State, th: &Theme, item: &TurnItem, index: usize, diff: &FilePatch) -> El {
     let (name, folder) = name_and_folder(&diff.path);
-    let expand_key = format!("diff-{}-{index}", item.id);
-    let expanded = s.transcript.expanded.contains(&expand_key);
-    let all = lines(&diff.patch);
-    let shown = if expanded {
-        all.len()
-    } else {
-        all.len().min(PREVIEW_LINES)
-    };
     let open = {
         let (item, path) = (item.id.clone(), diff.path.clone());
         quiet(
@@ -172,12 +326,39 @@ fn file_card(s: &State, th: &Theme, item: &TurnItem, index: usize, diff: &FilePa
         )
         .child(counts(th, diff.additions, diff.deletions))
         .child(open);
+    let card = glass::card(
+        th,
+        col()
+            .key(format!("diff-card-{}-{index}", item.id))
+            .w_full()
+            .clip_rounded(radius::CARD),
+    )
+    .child(header);
+    card.child(patch_body(s, th, item, index, diff, false))
+}
+
+/// A patch's lines, `PREVIEW_LINES` of them until "Show all" is pressed. `inset` draws it inside
+/// a changes card, on a hairline, keyed so a file link can scroll to it.
+fn patch_body(s: &State, th: &Theme, item: &TurnItem, index: usize, diff: &FilePatch, inset: bool) -> El {
+    let expand_key = format!("diff-{}-{index}", item.id);
+    let expanded = s.transcript.expanded.contains(&expand_key);
+    let all = lines(&diff.patch);
+    let shown = if expanded {
+        all.len()
+    } else {
+        all.len().min(PREVIEW_LINES)
+    };
     let hit = s
         .transcript
         .find
         .as_ref()
         .and_then(|f| f.patch_match(&item.id, index));
     let mut body = col().w_full().py(space::X1);
+    if inset {
+        body = body
+            .key(format!("diff-card-{}-{index}", item.id))
+            .border_sides(glass::TOP, th.line);
+    }
     for (n, line) in all[..shown].iter().enumerate() {
         let drawn = line_view(th, line);
         body = body.child(match hit == Some(n) {
@@ -185,22 +366,14 @@ fn file_card(s: &State, th: &Theme, item: &TurnItem, index: usize, diff: &FilePa
             false => drawn,
         });
     }
-    let mut card = glass::card(
-        th,
-        col()
-            .key(format!("diff-card-{}-{index}", item.id))
-            .w_full()
-            .clip_rounded(radius::CARD),
-    )
-    .child(header)
-    .child(body);
+    let mut out = col().w_full().child(body);
     if all.len() > PREVIEW_LINES {
         let label = if expanded {
             "Show less".to_owned()
         } else {
             format!("Show all {} lines", all.len())
         };
-        card = card.child(
+        out = out.child(
             motion::hover(
                 row()
                     .key(format!("toggle-{expand_key}"))
@@ -218,7 +391,7 @@ fn file_card(s: &State, th: &Theme, item: &TurnItem, index: usize, diff: &FilePa
             .on_press(move |s: &mut State| s.toggle(&expand_key)),
         );
     }
-    card
+    out
 }
 
 fn line_view(th: &Theme, line: &Line<'_>) -> El {
@@ -242,7 +415,7 @@ fn line_view(th: &Theme, line: &Line<'_>) -> El {
         .px(space::X3)
         .gap(space::X2)
         .child(text::line(th, number, text::CODE).color(th.ink3).w(NUMBER_WIDTH))
-        .child(text::line(th, sign, text::CODE).color(th.ink3).w(space::X2 + 2.0))
+        .child(text::line(th, sign, text::CODE).color(th.ink3).w(space::X2))
         .child(
             text::clipped(th, line.text.to_owned(), text::CODE)
                 .color(color)

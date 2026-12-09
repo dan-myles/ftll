@@ -16,25 +16,50 @@ pub const FAMILIES: (&str, &str) = ("Geist", "Geist Mono");
 /// The licence the fonts ship under, for an about screen or a bundle's notices.
 pub const FONT_LICENSE: &str = include_str!("../assets/fonts/OFL.txt");
 
-/// Where macOS draws the first traffic light, in window points: in the sidebar's title row.
-pub const TRAFFIC_LIGHTS: (f32, f32) = (18.0, 18.0);
+/// Where macOS draws the first traffic light, in window points: in our titlebar band, centred
+/// on the bar's 48 pt row (macOS 26 draws 14 pt buttons), inside the floating sidebar.
+pub const TRAFFIC_LIGHTS: (f32, f32) = (18.0, 17.0);
 
-/// The macOS traffic lights' rects `[x, y, w, h]` for [`TRAFFIC_LIGHTS`]: three 12 pt discs,
-/// 20 pt apart (AppKit's metrics), so tests can check nothing is drawn within 4 pt of them.
+/// The macOS traffic lights' rects `[x, y, w, h]` for [`TRAFFIC_LIGHTS`]: three 14 pt discs on a
+/// 23 pt pitch (macOS 26, as `rune::Chrome` draws them under `--chrome`), so tests can check
+/// nothing is drawn within 4 pt of them.
 pub fn traffic_light_rects() -> [[f32; 4]; 3] {
     let (x, y) = TRAFFIC_LIGHTS;
-    [0.0, 20.0, 40.0].map(|dx| [x + dx, y, 12.0, 12.0])
+    let (d, pitch) = (rune::Chrome::TRAFFIC_LIGHT, rune::Chrome::TRAFFIC_PITCH);
+    [0.0, pitch, 2.0 * pitch].map(|dx| [x + dx, y, d, d])
 }
 
 /// Where the sidebar's title row starts, past the traffic lights and their clearance.
 pub const TITLE_INSET: f32 = 86.0;
 
 /// The window appearance a user can change.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct WindowLook {
     /// The desktop shows through the sidebar (macOS `NSVisualEffectView`). The window turns
     /// transparent and the sidebar becomes a native material.
     pub translucent: bool,
+    /// How the sidebar and the main column sit on the window.
+    pub frame: Frame,
+    /// What the floating sidebar is made of: opaque, or glass on the OS's vibrancy.
+    pub glass: crate::theme::wallpaper::Glass,
+    /// Snapshots only: draw this wallpaper behind the window and emulate the OS's blur over it,
+    /// since a headless render can't capture the real material.
+    pub emulate: Option<crate::theme::wallpaper::Wallpaper>,
+}
+
+/// How the window's panes sit on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Frame {
+    /// One flat plane divided by hairlines (v3).
+    Flush,
+    /// Flat, with the sidebar a step lighter (dark) or darker (light) than the main column.
+    Tinted,
+    /// The sidebar floats: a rounded, lifted panel inset from the window's edges over the main
+    /// column's ground. v3.1's default, the sidebar tournament's winner (docs/DESIGN.md §14).
+    #[default]
+    FloatSidebar,
+    /// Both panes float over a quieter window ground, a gap between them.
+    FloatBoth,
 }
 
 /// Applies the design's window setup to `app`: full-size content with the traffic lights in the
@@ -50,7 +75,8 @@ pub fn apply<S: 'static>(app: App<S>, look: WindowLook) -> App<S> {
         })
         .prewarm_effects(true)
         .compositor(crate::theme::dither::Dither::default());
-    if look.translucent {
+    // Glass needs the window clear where the OS draws its material.
+    if look.translucent || look.glass != crate::theme::wallpaper::Glass::Solid {
         app.window_options(WindowOptions {
             transparent: true,
             ..WindowOptions::default()

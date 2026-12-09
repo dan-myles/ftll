@@ -2,7 +2,7 @@ use rune::{Color, El, el, row};
 
 use super::{Glyph, Keys, Look, glyph_sized, key_cap, label, mark};
 use crate::theme::{
-    self, Status, Theme, elevation, glass, motion, radius, size, space,
+    self, Status, Theme, elevation, glass, icon, motion, radius, size, space,
     text::{self, clipped, line},
     tint,
 };
@@ -79,9 +79,9 @@ impl PaneRow {
             .w_full()
             .h(size::ROW)
             .pl(self.indent)
-            .pr(space::X2 + 2.0)
+            .pr(space::X2)
             .center_y()
-            .gap(space::X2 + 2.0)
+            .gap(space::X2)
             .radius(radius::CONTROL);
         r = if self.selected {
             glass::lit(th, r)
@@ -136,7 +136,7 @@ pub fn group(th: &Theme, name: &str, note: &str) -> El {
     row()
         .w_full()
         .h(28.0)
-        .px(space::X2 + 2.0)
+        .px(space::X2)
         .pt(space::X2)
         .gap(space::X2)
         .center_y()
@@ -155,9 +155,9 @@ pub fn nav_row(th: &Theme, label: &str, selected: bool, tail: Option<El>) -> El 
         .hit()
         .w_full()
         .h(size::ROW)
-        .px(space::X2 + 2.0)
+        .px(space::X2)
         .center_y()
-        .gap(space::X2 + 2.0)
+        .gap(space::X2)
         .radius(radius::CONTROL);
     r = if selected {
         glass::lit(th, r)
@@ -204,7 +204,7 @@ pub fn tool_line(th: &Theme, state: ToolState, verb: &str, target: &str, meta: &
         .w_full()
         .h(size::TOOL_LINE)
         .center_y()
-        .gap(space::X2 + 2.0)
+        .gap(space::X2)
         .child(mark(th, state.status()))
         .child(
             line(
@@ -246,7 +246,7 @@ pub fn tool_group(th: &Theme, key: &str, summary: &str, lines: Vec<El>, open: bo
             .px(space::X1)
             .ml(-space::X1)
             .center_y()
-            .gap(space::X2 + 2.0)
+            .gap(space::X2)
             .radius(radius::CHIP),
         th.hover,
     )
@@ -387,7 +387,7 @@ pub fn menu_row(th: &Theme, label: &str, selected: bool, danger: bool, keys: Opt
         .hit()
         .w_full()
         .h(size::ROW)
-        .px(space::X2 + 2.0)
+        .px(space::X2)
         .center_y()
         .gap(space::X2)
         .radius(radius::CONTROL);
@@ -426,4 +426,51 @@ pub fn list_row(th: &Theme, key: &str, cells: Vec<El>, last: bool) -> El {
         r.border_sides(glass::BOTTOM, th.line)
     };
     motion::hover(r, th.hover).children(cells)
+}
+
+/// What an orchestrator's sidebar row shows.
+#[derive(Clone, Copy, Debug)]
+pub struct OrchestratorRow<'a> {
+    pub key: &'a str,
+    /// Waiting when any step waits on you, running while it works, idle otherwise.
+    pub status: Status,
+    pub name: &'a str,
+    pub goal: &'a str,
+    pub agents: u32,
+    pub done: u32,
+    pub steps: u32,
+    pub waiting: u32,
+}
+
+/// An orchestrator in the sidebar, on one line: its pixel mark, its name, then how many agents it
+/// runs and how far it is ("12 agents · 5 of 12"), and what waits on you in amber ("1 waits").
+/// Its goal is the row's label.
+pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
+    let agents = if r.agents == 1 { "agent" } else { "agents" };
+    row()
+        .key(r.key.to_owned())
+        .trace_name(crate::audit::render::ROW_TRACE)
+        .label(format!("{}: {}", r.name, r.goal))
+        .w_full()
+        .h(size::ROW)
+        .px(space::X2)
+        .gap(space::X2)
+        .center_y()
+        .child(
+            el().size(icon::SIZE, icon::SIZE)
+                .center()
+                .child(mark(th, r.status)),
+        )
+        .child(clipped(th, r.name, text::UI).color(th.ink).grow(1.0).shrink())
+        .child(
+            line(
+                th,
+                format!("{} {agents} · {} of {}", r.agents, r.done, r.steps),
+                text::FIGURE,
+            )
+            .color(th.ink3),
+        )
+        .children(
+            (r.waiting > 0).then(|| line(th, format!("{} waits", r.waiting), text::FIGURE).color(th.signal)),
+        )
 }

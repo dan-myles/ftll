@@ -42,6 +42,12 @@ fn press(rt: &mut Runtime<State>, key: &str) {
     step(rt);
 }
 
+/// Picks a tool visibility from the bar's filter menu.
+fn pick_tools(rt: &mut Runtime<State>, key: &str) {
+    press(rt, "tool-visibility");
+    press(rt, key);
+}
+
 fn event(seq: u64, event: Event) -> Update {
     Update::Stream {
         topic: Topic::Thread("t-stream".into()),
@@ -71,17 +77,17 @@ fn a_tool_call_expands_to_its_output_and_a_long_group_unfolds() {
 #[test]
 fn visibility_modes_hide_successful_then_all_tool_calls() {
     let mut rt = runtime(scenes::tools_folded);
-    press(&mut rt, "tools-HideSuccessful");
+    pick_tools(&mut rt, "tools-HideSuccessful");
     assert_eq!(
         rt.state.transcript.timeline.mode(),
         ToolVisibility::HideSuccessful
     );
     assert!(rt.find("line-t5").is_some(), "the failed read stays");
     assert!(rt.find("line-t6").is_none(), "a successful command hides");
-    press(&mut rt, "tools-None");
+    pick_tools(&mut rt, "tools-None");
     assert!(rt.find("line-t5").is_none());
     assert!(rt.find("item-a1").is_some(), "the reply stays");
-    press(&mut rt, "tools-All");
+    pick_tools(&mut rt, "tools-All");
     assert!(rt.find("line-t7").is_some());
 }
 
@@ -831,7 +837,7 @@ fn find_unfolds_the_run_hiding_a_call() {
 #[test]
 fn find_shows_hits_hidden_by_mode_or_inside_closed_cards() {
     let mut rt = runtime(scenes::tools_folded);
-    press(&mut rt, "tools-None");
+    pick_tools(&mut rt, "tools-None");
     find_typed(&mut rt, "Found 1 matches");
     for _ in 0..5 {
         step(&mut rt);
@@ -1450,4 +1456,195 @@ fn an_open_card_hides_its_result_only_when_a_reply_says_it() {
         rt.find("subagent-result").is_none(),
         "the final reply already says it"
     );
+}
+
+// Design hill-climb: folded turns, the changes card, fork from here, the tool menu.
+
+fn hill() -> Runtime<State> {
+    let mut state = State::default();
+    crate::scenes::hill::hill(&mut state);
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, crate::scenes::hill::WINDOW, env);
+    rt.on_key = Some(super::on_key);
+    rt.poll = Some(super::poll);
+    rt.frame(0.0);
+    rt
+}
+
+#[test]
+fn a_finished_turn_opens_from_its_head_and_folds_again() {
+    let mut rt = hill();
+    assert!(rt.find("head-r1").is_some(), "the finished turn has a head");
+    assert!(rt.find("line-x1").is_none(), "its tool calls are folded away");
+    assert!(rt.find("item-a1").is_some(), "its last reply stays");
+    assert!(rt.find("line-x5").is_some(), "the running turn shows its work");
+    rt.update(|_, tx| {
+        tx.instant();
+        tx.scroll_into_view("head-r1");
+    });
+    step(&mut rt);
+    press(&mut rt, "toggle-turn-r1");
+    assert!(rt.find("line-x1").is_some(), "opened, the calls show");
+    assert!(rt.find("item-k1").is_some(), "and the reasoning");
+    rt.update(|_, tx| {
+        tx.instant();
+        tx.scroll_into_view("head-r1");
+    });
+    step(&mut rt);
+    press(&mut rt, "toggle-turn-r1");
+    assert!(rt.find("line-x1").is_none(), "and fold away again");
+}
+
+#[test]
+fn the_changes_card_opens_a_file_and_folds() {
+    let mut rt = hill();
+    assert!(rt.find("changes-r1").is_some());
+    assert!(rt.find("diff-card-f1-0").is_none(), "files start closed");
+    press(&mut rt, "row-file-f1-0");
+    assert!(rt.find("diff-card-f1-0").is_some(), "a file row opens its patch");
+    press(&mut rt, "open-diff-f2-0");
+    assert_eq!(
+        rt.state.transcript.intents,
+        [Intent::OpenDiff {
+            item: "f2".into(),
+            path: "crates/ftll-design/src/theme/icon.rs".into()
+        }]
+    );
+    press(&mut rt, "changes-head");
+    assert!(rt.find("row-file-f1-0").is_none(), "the head folds the rows away");
+    // A file link opens the folded card and the file's row.
+    rt.update(|s, tx| s.open_link("ftll-file:docs/DESIGN.md", tx));
+    step(&mut rt);
+    assert!(rt.find("diff-card-f4-0").is_some());
+}
+
+#[test]
+fn find_opens_the_folded_turn_its_hit_is_in() {
+    let mut rt = hill();
+    assert!(rt.find("line-x2").is_none());
+    find_typed(&mut rt, "size::ROW");
+    for _ in 0..5 {
+        step(&mut rt);
+    }
+    assert!(
+        rt.state
+            .transcript
+            .is_expanded(&super::timeline::turn_key(&"r1".into())),
+        "the turn opened"
+    );
+    assert!(rt.find("line-x2").is_some(), "the grep that matched is on screen");
+}
+
+#[test]
+fn fork_from_here_forks_at_the_turns_last_item() {
+    use std::sync::{Arc, Mutex};
+    #[derive(Default)]
+    struct Sent(Mutex<Vec<ftll_protocol::Command>>);
+    impl ftll_client::Outbox for Sent {
+        fn send(&self, command: ftll_protocol::Command) -> ftll_protocol::RequestId {
+            self.0.lock().unwrap().push(command);
+            ftll_protocol::RequestId("r".into())
+        }
+        fn watch(&self, _: ftll_protocol::ThreadId) {}
+        fn unwatch(&self, _: ftll_protocol::ThreadId) {}
+    }
+    let mut rt = hill();
+    let sent = Arc::new(Sent::default());
+    rt.state.outbox = Some(sent.clone());
+    press(&mut rt, "fork-r1");
+    assert_eq!(
+        *sent.0.lock().unwrap(),
+        [ftll_protocol::Command::ThreadFork {
+            thread: "t-hill".into(),
+            item: Some("a1".into()),
+        }]
+    );
+}
+
+#[test]
+fn the_tool_filter_is_a_menu_in_the_bar() {
+    let mut rt = runtime(scenes::tools_folded);
+    assert!(rt.find("tools-None").is_none(), "closed, the menu draws nothing");
+    press(&mut rt, "tool-visibility");
+    assert!(rt.find("tools-All").is_some());
+    press(&mut rt, "tools-None");
+    assert_eq!(rt.state.transcript.timeline.mode(), ToolVisibility::None);
+    assert!(rt.find("tools-All").is_none(), "picking closes it");
+}
+
+/// Frame times in the benchmark window: streaming a reply, scrolling, typing in the composer,
+/// and frames at rest. Run in release: `cargo test --release -p ftll-ui hill_frame_times -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, run in release"]
+fn hill_frame_times() {
+    let mut state = State::default();
+    crate::scenes::hill::hill(&mut state);
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, crate::scenes::hill::WINDOW, env);
+    rt.on_key = Some(super::on_key);
+    rt.poll = Some(super::poll);
+    rt.frame(0.0);
+    for _ in 0..30 {
+        rt.frame(FRAME);
+    }
+    let time = |rt: &mut Runtime<State>, f: &mut dyn FnMut(&mut Runtime<State>, u64)| {
+        let mut out = Vec::new();
+        for n in 0..240u64 {
+            f(rt, n);
+            let started = Instant::now();
+            rt.frame(FRAME);
+            out.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        out.sort_by(f64::total_cmp);
+        (
+            out[out.len() / 2],
+            out[out.len() * 95 / 100],
+            out[out.len() * 99 / 100],
+        )
+    };
+    let stream = time(&mut rt, &mut |rt, n| {
+        let delta = Update::Stream {
+            topic: Topic::Thread("t-hill".into()),
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(1000 + n),
+                at: 0,
+                event: Event::ItemTextAppended {
+                    thread: "t-hill".into(),
+                    item: "a2".into(),
+                    text: format!(" word{n}"),
+                },
+            }),
+        };
+        rt.update(move |s, _| s.apply(delta));
+    });
+    let scroll = time(&mut rt, &mut |rt, n| {
+        rt.wheel(900.0, 400.0, if n % 40 < 20 { 120.0 } else { -120.0 });
+    });
+    for _ in 0..30 {
+        rt.frame(FRAME);
+    }
+    let mut drawn = 0;
+    for _ in 0..240 {
+        if rt.frame(FRAME) {
+            drawn += 1;
+        }
+    }
+    rt.click("composer-input");
+    rt.frame(FRAME);
+    let typing = time(&mut rt, &mut |rt, _| {
+        rt.key(KeyEvent {
+            key: Key::Text("a".into()),
+            mods: Mods::default(),
+        });
+    });
+    for (name, (p50, p95, p99)) in [("stream", stream), ("scroll", scroll), ("typing", typing)] {
+        println!("hill {name}: p50 {p50:.3} ms, p95 {p95:.3} ms, p99 {p99:.3} ms over 240 frames");
+    }
+    println!("hill at rest: {drawn} of 240 frames animating (the live dither steps at 12 fps)");
 }

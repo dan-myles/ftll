@@ -101,12 +101,17 @@ fn source_uses_tokens_only() {
 fn every_scene_renders_with_tokens_only() {
     let mut problems = Vec::new();
     for (scene, _) in SCENES {
+        // The logo candidates are brand artwork at artwork sizes, not UI on the type scale.
+        if scene.starts_with("logo/") {
+            continue;
+        }
         for dark in [true, false] {
             let mut rt = open(scene, dark);
             settle(&mut rt);
             let size = gallery::size(scene);
             let specimen = size != (1440.0, 900.0);
-            for p in render::lint(&theme(dark), &rt.elements(), size, specimen) {
+            let th = theme(dark).capitals(gallery::capitals(scene));
+            for p in render::lint(&th, &rt.elements(), size, specimen) {
                 problems.push(format!("{scene} ({}): {p}", if dark { "dark" } else { "light" }));
             }
         }
@@ -378,7 +383,7 @@ fn mark_is_ftll() {
             .find(|e| e.key.as_deref() == Some("brand") && !e.exiting)
             .unwrap_or_else(|| panic!("{scene} draws the brand"));
         assert_eq!(brand.label.as_deref(), Some("FTLL"));
-        let (w, h) = mark::size(mark::SMALL);
+        let (w, h) = mark::size(mark::BRAND);
         assert!(
             (brand.rect[2] - w).abs() < 0.5 && (brand.rect[3] - h).abs() < 0.5,
             "{:?}",

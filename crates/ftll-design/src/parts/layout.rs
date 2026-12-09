@@ -1,33 +1,117 @@
 use rune::{El, ScrollSpec, Transition, col, el, row};
 
 use super::brand;
-use crate::theme::{Theme, dither, glass, mark, motion, size, space};
+use crate::theme::text::{self, line};
+use crate::theme::{Theme, glass, icon, motion, radius, size, space};
 use crate::window::{TITLE_INSET, WindowLook};
 
-/// The whole window as one flat plane divided by hairlines: the sidebar flush to the left edge
-/// on `base` with a hairline on its right, then `main`, then `overlays` above both.
+/// The whole window: the sidebar at the left, then `main`, then `overlays` above both, in the
+/// frame `look` asks for (`window::Frame`): one flat plane divided by hairlines, a tinted
+/// sidebar, a floating sidebar, or both panes floating on a quieter ground.
 ///
 /// With a translucent window the sidebar becomes a native material (the desktop shows through
 /// it); everything else stays `base`.
 pub fn window(th: &Theme, look: WindowLook, sidebar: Option<El>, main: El, overlays: Vec<El>) -> El {
-    let root = el().key("window").w_full().h_full().fill(th.base);
+    use crate::theme::elevation::{self, Lift};
+    use crate::theme::wallpaper::{self, Emulated, Glass};
+    use crate::window::Frame;
+    // Floating panes sit a step up from a quieter ground; glass has no ground of ours under it,
+    // only the desktop (or, in a snapshot, the wallpaper fixture).
+    let glass = look.glass != Glass::Solid && look.frame == Frame::FloatSidebar;
+    let ground = match look.frame {
+        _ if glass => rune::Color::TRANSPARENT,
+        Frame::FloatBoth | Frame::FloatSidebar => th.well,
+        _ => th.base,
+    };
+    let root =
+        el().key("window")
+            .w_full()
+            .h_full()
+            .fill(ground)
+            .children(look.emulate.filter(|_| glass).map(|w| {
+                el().absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .child(wallpaper::wallpaper(w))
+            }));
     let Some(sidebar) = sidebar else {
         return root.child(row().w_full().h_full().child(main)).children(overlays);
     };
-    let side = el().key("sidebar").w(size::SIDEBAR).h_full();
-    let side = if look.translucent {
-        glass::vibrant_pane(th, side)
-    } else {
-        glass::pane(th, side, glass::RIGHT)
+    let float = |e: El| {
+        elevation::lift(
+            th,
+            // One temperature, a step up from the ground; corners concentric with the rows
+            // inset 8 inside it.
+            e.radius(radius::FLOAT)
+                .fill(th.panel)
+                .border(1.0, th.line)
+                .clip_rounded(radius::FLOAT),
+            Lift::Pane,
+        )
     };
-    root.child(
-        row()
-            .w_full()
+    let gap = space::X2;
+    let content = sidebar.w_full().h_full();
+    let emulated = match look.emulate {
+        Some(w) => Emulated::Over(w),
+        None => Emulated::No,
+    };
+    let floating_side = |content: El| {
+        let panel = if glass {
+            wallpaper::glass_panel(
+                th,
+                look.glass,
+                el().key("sidebar").w_full().h_full(),
+                wallpaper::PANEL_RADIUS,
+            )
+        } else {
+            float(el().key("sidebar").w_full().h_full()).trace_name(glass::Surface::Pane.name())
+        };
+        let place = el()
+            .key("sidebar-place")
+            .w(size::SIDEBAR + 2.0 * gap)
             .h_full()
-            .child(side.child(sidebar.w_full().h_full()))
-            .child(main),
-    )
-    .children(overlays)
+            .padding(gap)
+            .child(panel.child(content));
+        if glass {
+            wallpaper::glass_place(th, look.glass, emulated, place)
+        } else {
+            place
+        }
+    };
+    let (side, main) = match look.frame {
+        _ if look.translucent => (
+            glass::vibrant_pane(th, el().key("sidebar").w(size::SIDEBAR).h_full()).child(content),
+            main,
+        ),
+        Frame::Flush => (
+            glass::pane(th, el().key("sidebar").w(size::SIDEBAR).h_full(), glass::RIGHT).child(content),
+            main,
+        ),
+        Frame::Tinted => (
+            el().key("sidebar")
+                .trace_name(glass::Surface::Pane.name())
+                .w(size::SIDEBAR)
+                .h_full()
+                .fill(th.raised)
+                .child(content),
+            main,
+        ),
+        // The main column keeps the base ground beside the floating sidebar.
+        Frame::FloatSidebar => (floating_side(content), main.fill(th.base)),
+        Frame::FloatBoth => (
+            floating_side(content),
+            row()
+                .key("main-place")
+                .grow(1.0)
+                .shrink()
+                .w(0.0)
+                .h_full()
+                .padding(gap)
+                .child(float(main.w_full().h_full())),
+        ),
+    };
+    root.child(row().w_full().h_full().child(side).child(main))
+        .children(overlays)
 }
 
 /// What a window `width` points wide has room for. The main column always keeps
@@ -84,6 +168,32 @@ pub enum BrandPlace {
     Header,
     /// In the title row, just past the traffic lights.
     TitleRow,
+    /// The host draws the titlebar band itself ([`titlebar`]): the sidebar starts with its
+    /// list.
+    Outside,
+}
+
+/// The window's titlebar band over the sidebar, `h` tall (the bar's 48 pt less the inset a
+/// floating sidebar sits at, so its centre line is the thread bar's): the traffic lights at its
+/// left (the OS draws them there), the brand centred. A drag region; a double press zooms the
+/// window as the system's titlebar setting says.
+pub fn titlebar(th: &Theme, h: f32) -> El {
+    row()
+        .key("titlebar")
+        .window_drag()
+        .w_full()
+        .h(h)
+        .center()
+        .child(brand(th))
+}
+
+/// How tall the sidebar's titlebar band is in `look`: its centre line is the thread bar's.
+pub fn titlebar_height(look: WindowLook) -> f32 {
+    use crate::window::Frame;
+    match look.frame {
+        Frame::FloatSidebar | Frame::FloatBoth if !look.translucent => size::BAR - 2.0 * space::X2,
+        _ => size::BAR,
+    }
 }
 
 /// The sidebar's height for its brand header.
@@ -112,6 +222,7 @@ pub fn sidebar_with(th: &Theme, place: BrandPlace, head: Option<El>, list: El, f
         .pr(space::X3)
         .center_y();
     let (title, header) = match place {
+        BrandPlace::Outside => (el(), None),
         BrandPlace::TitleRow => (title.child(brand(th)), None),
         BrandPlace::Header => (
             title,
@@ -121,15 +232,9 @@ pub fn sidebar_with(th: &Theme, place: BrandPlace, head: Option<El>, list: El, f
                     .window_drag()
                     .w_full()
                     .h(BRAND_HEADER)
-                    .px(space::X2 + 10.0)
+                    .px(space::X4)
                     .center_y()
-                    .child(
-                        row().w_full().items_end().child(brand(th)).child(
-                            dither::slot(th, dither::id::TRAIL, dither::Spec::trail(th, mark::SMALL))
-                                .grow(1.0)
-                                .h(2.0 * mark::SMALL),
-                        ),
-                    ),
+                    .child(brand(th)),
             ),
         ),
     };
@@ -296,18 +401,27 @@ pub fn pane_head(th: &Theme, tabs: El, note: El) -> El {
         .child(note.truncate().shrink().min_w(0.0))
 }
 
-/// The right pane with no room to dock: `Float` glass over main from the right edge, gliding in.
-/// Mount it whether or not `inner` is open, so the pane leaves with its glass intact. While
-/// open it is modal: focus moves into it and stays there, the window behind ignores input,
-/// and Escape or a press outside calls `dismiss`; focus then goes back where it was. `mounted`
-/// runs as its glass mounts, opening or as the window narrows: admit it to the window's
-/// [`glass::BlurSlot`] there, and draw it with [`glass::admitted`].
+/// The right pane with no room to dock: `Float` glass over the window, inset 8 pt from its right
+/// and bottom edges and below the bar, over a scrim, gliding in. The scrim and the inset make it
+/// read as a surface above the thread, never as the thread cut off at its edge. Mount it whether
+/// or not `inner` is open, so the pane leaves with its glass intact. While open it is modal:
+/// focus moves into it and stays there, the window behind ignores input, and Escape or a press
+/// outside calls `dismiss`; focus then goes back where it was. `mounted` runs as its glass
+/// mounts, opening or as the window narrows: admit it to the window's [`glass::BlurSlot`] there,
+/// and draw it with [`glass::admitted`].
 pub fn side_overlay<S: 'static>(
     th: &Theme,
     inner: Option<El>,
     dismiss: impl Fn(&mut S, &mut rune::Tx) + 'static,
     mounted: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
+    let scrim = inner.is_some().then(|| {
+        el().key("side-overlay-scrim")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .fill(th.scrim)
+            .motion(motion::FLOAT_IN)
+            .transition(Transition::opacity())
+    });
     let pane = inner.map(|inner| {
         glass::float(th, inner.w_full().h_full().clip_soft(0.0))
             .key("side-overlay")
@@ -321,6 +435,144 @@ pub fn side_overlay<S: 'static>(
             .on_mount(mounted)
     });
     el().key("side-overlay-place")
-        .pin(None, Some(space::X2), Some(space::X2), Some(space::X2))
-        .children(pane)
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .children(scrim)
+        .child(
+            el().key("side-overlay-slot")
+                .pin(None, Some(OVERLAY_TOP), Some(space::X2), Some(space::X2))
+                .children(pane),
+        )
+}
+
+/// How far below the window's top a floating side pane starts: under the bar, with a gap, so the
+/// bar (and the button that opened it) stays in view.
+pub const OVERLAY_TOP: f32 = size::BAR + space::X2;
+
+/// A tab of the right panel: its key (`panel-tab-{key}`), its name and its icon.
+#[derive(Clone, Copy, Debug)]
+pub struct PanelTab {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub icon: &'static rune::Icon,
+}
+
+/// The right panel's shell: a 48 pt head with its tabs and `actions` at the right, a hairline
+/// below, then `body` filling the rest. The body scrolls itself (a diff is a virtual list), so the
+/// shell only gives it the height. Tabs are what a caller mounts into it; the shell draws no
+/// content of its own.
+///
+/// Build the strip with [`panel_tabs`] and dock the panel with [`side_pane`].
+pub fn panel(th: &Theme, tabs: El, actions: Vec<El>, body: El) -> El {
+    col()
+        .key("panel")
+        .w_full()
+        .h_full()
+        .child(
+            row()
+                .key("panel-head")
+                .w_full()
+                .h(size::BAR)
+                .pl(space::X2)
+                .pr(space::X2)
+                .gap(space::X1)
+                .center_y()
+                .border_sides(glass::BOTTOM, th.line)
+                .child(tabs.shrink().min_w(0.0))
+                .child(el().grow(1.0))
+                .children(actions),
+        )
+        .child(
+            col()
+                .key("panel-body")
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .child(body.grow(1.0).min_h(0.0)),
+        )
+}
+
+/// Below this panel width the strip names only the open tab; the others are icons with their
+/// names as labels.
+pub const PANEL_TABS_FULL: f32 = 520.0;
+
+/// The panel's tab strip: one 28 pt tab per entry, `on` filled. With `compact`, only the open tab
+/// shows its name. Each tab is keyed `panel-tab-{key}`; `wire` adds its press.
+pub fn panel_tabs(
+    th: &Theme,
+    tabs: &[PanelTab],
+    on: usize,
+    compact: bool,
+    wire: impl Fn(El, usize) -> El,
+) -> El {
+    let mut strip = row().key("panel-tabs").role("tablist").gap(space::X1).center_y();
+    for (n, tab) in tabs.iter().enumerate() {
+        let selected = n == on;
+        let named = selected || !compact;
+        let t = row()
+            .key(format!("panel-tab-{}", tab.key))
+            .role("tab")
+            .label(tab.name)
+            .a11y_selected(selected)
+            .focusable(true)
+            .hit()
+            .h(size::ICON_BUTTON)
+            .min_w(size::ICON_BUTTON)
+            .px(if named { space::X2 } else { 6.0 })
+            .gap(space::X2)
+            .center()
+            .radius(radius::CONTROL);
+        let t = if selected {
+            glass::lit(th, t)
+        } else {
+            motion::hover(t, th.hover)
+        };
+        let ink = if selected { th.ink } else { th.ink2 };
+        let t = t.child(icon::icon(tab.icon, ink));
+        let t = if named {
+            t.child(line(th, tab.name, text::UI).color(ink))
+        } else {
+            t
+        };
+        strip = strip.child(wire(t, n));
+    }
+    strip
+}
+
+/// A section of a panel: a quiet sentence-case name over its rows, a hairline above all but the
+/// first.
+pub fn panel_section(th: &Theme, key: &str, name: &str, first: bool, rows: Vec<El>) -> El {
+    let s = col()
+        .key(key.to_owned())
+        .w_full()
+        .px(space::X2)
+        .pt(space::X3)
+        .pb(space::X2)
+        .child(
+            row()
+                .w_full()
+                .h(size::ROW - space::X1)
+                .px(space::X2)
+                .center_y()
+                .child(line(th, name, text::UI).color(th.ink3)),
+        )
+        .children(rows);
+    if first {
+        s
+    } else {
+        s.border_sides(glass::TOP, th.line)
+    }
+}
+
+/// A row of a panel section: an icon, the fact, and an optional trailing figure or detail.
+pub fn panel_row(th: &Theme, glyph: &'static rune::Icon, fact: El, tail: Option<El>) -> El {
+    row()
+        .w_full()
+        .min_h(size::ROW)
+        .px(space::X2)
+        .gap(space::X2)
+        .center_y()
+        .child(icon::icon(glyph, th.ink2))
+        .child(fact.grow(1.0).shrink().min_w(0.0))
+        .children(tail)
 }
