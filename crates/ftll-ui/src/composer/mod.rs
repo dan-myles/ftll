@@ -60,7 +60,9 @@ pub fn view(s: &State, th: &Theme) -> El {
                 .color(th.ink3)
                 .px(space::X2)
                 .shrink()
-        }));
+        }))
+        // Approvals: the thread's runtime mode, the access chip.
+        .child(crate::approvals::picker(s, th));
     glass::card_at(
         th,
         col().key("composer").w_full().max_w(size::MEASURE),

@@ -12,6 +12,7 @@ fn project() -> Project {
         created_at: 1,
         sidebar: Default::default(),
         checkouts: Vec::new(),
+        trust: Default::default(),
     }
 }
 
@@ -28,6 +29,9 @@ fn thread() -> Thread {
         sidebar: Default::default(),
         workspace: None,
         machine: None,
+        runtime_mode: Default::default(),
+        grants: Vec::new(),
+        project_config: true,
     }
 }
 

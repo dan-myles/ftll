@@ -28,6 +28,7 @@ fn origin(threads: usize) -> ftll_store::Store {
             created_at: 1,
             sidebar: Default::default(),
             checkouts: Vec::new(),
+            trust: Default::default(),
         },
     }];
     for n in 0..threads {
@@ -44,6 +45,9 @@ fn origin(threads: usize) -> ftll_store::Store {
                 sidebar: Default::default(),
                 workspace: Default::default(),
                 machine: None,
+                runtime_mode: Default::default(),
+                grants: Vec::new(),
+                project_config: true,
             },
         });
     }

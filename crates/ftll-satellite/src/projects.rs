@@ -52,6 +52,7 @@ pub fn with_id(id: ProjectId, path: String, now: i64) -> Project {
         created_at: now,
         sidebar: Default::default(),
         checkouts: Vec::new(),
+        trust: Default::default(),
     }
 }
 

@@ -13,6 +13,7 @@ use crate::widgets::MenuAt;
 
 fn project(id: &str, name: &str, sidebar: ProjectSidebar) -> Project {
     Project {
+        trust: Default::default(),
         id: id.into(),
         name: name.into(),
         path: format!("/Users/you/src/{name}"),
@@ -32,6 +33,9 @@ fn thread(
     at: i64,
 ) -> Thread {
     Thread {
+        runtime_mode: Default::default(),
+        grants: Vec::new(),
+        project_config: true,
         id: id.into(),
         project: project.into(),
         title: title.into(),
@@ -73,6 +77,7 @@ pub fn statuses(s: &mut State) {
     s.apply(Update::Stream {
         topic: Topic::Shell,
         item: StreamItem::Shell(ShellSnapshot {
+            default_runtime_mode: Default::default(),
             seq: Seq(40),
             projects: vec![
                 project("p-ftll", "ftll", pinned),

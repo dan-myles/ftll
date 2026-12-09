@@ -41,6 +41,15 @@
 //!   it pending.
 //! - A task with nothing to do is evicted after a while; one whose daemon stopped listening ends.
 //!
+//! Approvals: a thread's session also owns its subagents' permission requests and questions
+//! ([`crate::requests`]), which the stream reader sends it; they take the place of the asks above.
+//! A request asked by the period's own work (a tool's, about a message the period wrote) shows in
+//! its run and ends with it; any other (made on its own, or a subagent's, which works in the
+//! background) is a card in no run, ended by its own work or answer, and checked with OpenCode
+//! when that is unclear. Read-backs read them all, with the session's snapshot. A prompt waits for
+//! the session to be made ready (on the server without project config, its project instructions
+//! attached), and for any Stop's subagent sweep to finish.
+//!
 //! Transcript:
 //! - Every input from the stream goes through one routing task ([`Routes`]), in order: a subagent's
 //!   child session's events, and a shell's, go to the task of the root it belongs to, held while
@@ -58,8 +67,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use ftll_backend::{BackendError, BackendEvent, BackendEventKind, EventSink, Result, SessionId};
-use ftll_protocol::{ItemStatus, RunId, RunOutcome, TurnItemBody};
-use serde_json::{Value, json};
+use ftll_protocol::{ApprovalId, ItemStatus, RunId, RunOutcome, TurnItemBody};
+use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
@@ -71,6 +80,7 @@ use crate::mapper::{
     ChildHistory, Claim, Mapper, Recovered, calls_naming, periods, recover, recover_child, run_start,
     subagents,
 };
+use crate::requests::{Pending, Stale};
 use crate::routes::{Lookup, Out, Routes};
 use crate::shell_output;
 
@@ -84,6 +94,8 @@ const SNAPSHOT_TRIES: u32 = 4;
 const HELD_LIMIT: usize = 10_000;
 /// How long a run whose server died waits for the next server to say how it ended.
 const ORPHAN_LIMIT: Duration = Duration::from_secs(120);
+/// Subagent starts a task remembers for its Stops, at most; past it only the latest periods'.
+const BIRTHS_KEPT: usize = 4096;
 /// Inputs queued for the routing task before the stream reader waits.
 const ROUTING_INBOX: usize = 1024;
 /// How many child sessions one read-back follows, nested ones included.
@@ -157,6 +169,41 @@ pub enum Input {
         server: u64,
         result: Result<ChildBack>,
     },
+    // Approvals
+    /// The session is ready for prompt `prompt` (the project's instructions attached), or isn't.
+    Prepared {
+        prompt: String,
+        result: Result<()>,
+    },
+    /// The subagent sessions a Stop found to stop, for the periods up to `upto`.
+    Listed {
+        result: Result<Vec<SessionId>>,
+        done: oneshot::Sender<Result<()>>,
+        upto: u64,
+    },
+    /// A Stop's subagents are stopped, or some couldn't be.
+    Swept {
+        result: Result<()>,
+        done: oneshot::Sender<Result<()>>,
+    },
+    /// Whether request `key`, shown with no period open, still waits on the server it was asked on.
+    Verified {
+        key: String,
+        server: u64,
+        result: Result<bool>,
+    },
+    /// Which session asked `request`, if it waits here.
+    Asker {
+        request: ApprovalId,
+        reply: oneshot::Sender<Option<SessionId>>,
+    },
+}
+
+/// What a read-back found waiting on the user under the session, and what was known when it
+/// went out.
+pub struct RequestsFound {
+    known: crate::requests::Snapshot,
+    pending: Pending,
 }
 
 /// What reading a child session back found.
@@ -207,10 +254,12 @@ pub struct Snapshot {
     active: bool,
     /// Newest first, back to the cursor (or the newest idle marker without one).
     messages: Vec<Value>,
-    permissions: Vec<Value>,
     /// Prompts admitted but not yet taken.
     inbox: Vec<String>,
     title: Option<String>,
+    // Approvals
+    /// The session's requests and its subagents', read at the same point.
+    requests: Option<Box<RequestsFound>>,
 }
 
 /// Tuning for session tasks.
@@ -272,6 +321,11 @@ pub struct Shared {
     router: Mutex<Option<(mpsc::Sender<Routing>, mpsc::UnboundedSender<Routing>)>>,
     /// The child session each recent ask came from, so its answer goes there.
     asks: Mutex<(HashMap<String, SessionId>, std::collections::VecDeque<String>)>,
+    // Approvals
+    /// Every request settled on the stream, wherever it was routed.
+    pub settlements: crate::requests::Settlements,
+    /// The project instructions attached to each session.
+    pub instructions: crate::instructions::Attached,
 }
 
 /// Something outside a session's task still needs it; see [`Shared::oblige`]. Dropping it lets
@@ -326,6 +380,8 @@ impl Shared {
             held: HeldStore::default(),
             router: Mutex::default(),
             asks: Mutex::default(),
+            settlements: crate::requests::Settlements::default(),
+            instructions: crate::instructions::Attached::default(),
         }
     }
 
@@ -382,6 +438,17 @@ impl Shared {
             .count()
     }
 
+    /// The sessions whose tasks run now.
+    pub fn task_ids(&self) -> Vec<SessionId> {
+        let mut ids: Vec<SessionId> = lock(&self.sessions)
+            .iter()
+            .filter(|(_, inbox)| !inbox.is_closed())
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
+
     /// Session task wake-ups so far.
     pub fn wakeups(&self) -> u64 {
         self.wakeups.load(Ordering::Relaxed)
@@ -411,10 +478,13 @@ impl Shared {
             fetches: 0,
             mark,
             held: Vec::new(),
+            held_covered: 0,
             stale: Vec::new(),
-            shown: BTreeMap::new(),
-            pending_asks: BTreeSet::new(),
             interrupts: 0,
+            sweeps: 0,
+            periods: 0,
+            births: HashMap::new(),
+            request_cards: HashMap::new(),
             quarantine: Quarantine::Clear,
             idle_since: Instant::now(),
             evict_after: self.options.evict_after,
@@ -505,6 +575,29 @@ impl Shared {
         if let Some((_, own)) = lock(&self.router).as_ref() {
             let _ = own.send(Routing::Claim(child, root.clone()));
         }
+    }
+
+    /// Approvals: a subagent's new session, on the server without project config, gets its
+    /// project's instructions.
+    fn subagent_instructions(self: &Arc<Self>, event: &Value) {
+        if !self.instructions.enabled()
+            || event["type"] != "session.created"
+            || !event["data"]["parentID"].is_string()
+        {
+            return;
+        }
+        let (Some(child), Some(directory)) = (
+            event["data"]["sessionID"].as_str(),
+            event.pointer("/data/location/directory").and_then(Value::as_str),
+        ) else {
+            return;
+        };
+        let (shared, child, directory) = (self.clone(), SessionId(child.to_owned()), directory.to_owned());
+        tokio::spawn(async move {
+            if let Err(error) = crate::instructions::attach(&shared, &child, &directory).await {
+                tracing::warn!(%child, %error, "a subagent runs without the project's instructions");
+            }
+        });
     }
 
     /// The child session that asked `approval`, if a child did.
@@ -617,6 +710,10 @@ async fn route_events(
             None => routes.tick(&owned, now),
             Some(Routing::Live(event)) => {
                 shared.note_ask(&event);
+                // Approvals: every settlement is noted wherever it goes, and a subagent's session
+                // on the server without project config gets the project's instructions.
+                shared.settlements.record(&event);
+                shared.subagent_instructions(&event);
                 routes.route(event, &owned, now)
             }
             Some(Routing::Answer(session, attempt, result)) => {
@@ -708,8 +805,12 @@ impl Drop for Reader {
 
 enum PromptPhase {
     /// Waiting to go out: for a live stream, an idle session, no interrupt or read-back pending.
+    /// Approvals: and for the session to be made ready, under way while `preparing` and done once
+    /// `prepared`; the deadline waits for that, and a Stop meanwhile still withdraws the prompt.
     Waiting {
         until: Instant,
+        preparing: bool,
+        prepared: bool,
     },
     Dispatching,
     /// OpenCode admitted it; the period that takes it is the user's run.
@@ -785,17 +886,25 @@ struct Session {
     mark: Mark,
     /// Live events waiting for a read-back.
     held: Vec<Value>,
+    /// Approvals: how many of `held` came before the latest read-back went out. What they asked,
+    /// its read of the session's requests covers: an ask among them it doesn't list is gone.
+    held_covered: usize,
     /// Interrupt requests out.
     interrupts: u32,
+    /// Approvals: Stops stopping subagents. No prompt goes out until they are done, so a Stop
+    /// never reaches work started after it.
+    sweeps: u32,
+    /// Busy periods opened so far, numbering each.
+    periods: u64,
+    /// Subagent sessions this task saw start, with the number of the latest period then.
+    births: HashMap<String, u64>,
+    /// The card each subagent's waiting request was first shown under, by request. Its child may
+    /// serve a later call by the time it is answered: it stays under the call that asked.
+    request_cards: HashMap<String, String>,
     quarantine: Quarantine,
     /// Our prompts whose runs ended before OpenCode said they would never run: withdrawn when a
     /// read finds them pending, so nothing is left to run unseen.
     stale: Vec<String>,
-    /// Asks shown, by id, with the run each was shown in (none for one shown by itself): an
-    /// answer to any other is news of nothing FTLL showed.
-    shown: BTreeMap<String, Option<RunId>>,
-    /// Asks pending at the last read-back.
-    pending_asks: BTreeSet<String>,
     idle_since: Instant,
     evict_after: Duration,
     // Transcript
@@ -1021,8 +1130,58 @@ impl Session {
         match input {
             Input::Send { run, id, text, done } => self.send(run, id, text, done),
             Input::Stop { run, done } => {
+                // Approvals: the subagents go too when the Stop reaches the thread's work: the
+                // period or prompt it names, or, with nothing of the thread's own going, subagents
+                // its last run left working or waiting on the user. A Stop for another run leaves
+                // them alone.
+                // A prompt sent and not yet taken counts whatever period is open: one a read-back
+                // found busy may be its own, still undecided under another run.
+                let reaches = match (&self.period, &self.prompt) {
+                    (_, Some(prompt)) if prompt.run == run => true,
+                    (Some(period), _) => period.run == run || period.joined.as_ref() == Some(&run),
+                    (None, Some(_)) => false,
+                    (None, None) => self.mapper.requests().watching(),
+                };
                 self.stop(&run);
-                let _ = done.send(Ok(()));
+                match self.api().filter(|_| reaches) {
+                    Some(api) => {
+                        // Owned here: prompts wait for it, and it stops only subagents of the
+                        // periods up to now.
+                        let upto = self.periods;
+                        if self.spawn(api.subagents(self.id.clone()), move |result| Input::Listed {
+                            result,
+                            done,
+                            upto,
+                        }) {
+                            self.sweeps += 1;
+                        }
+                    }
+                    None => {
+                        let _ = done.send(Ok(()));
+                    }
+                }
+            }
+            Input::Listed { result, done, upto } => match (result, self.api()) {
+                (Ok(children), Some(api)) => {
+                    let children: Vec<SessionId> = children
+                        .into_iter()
+                        .filter(|child| self.births.get(&child.0).is_none_or(|born| *born <= upto))
+                        .collect();
+                    if !self.spawn(api.interrupt_children(children), move |result| Input::Swept {
+                        result,
+                        done,
+                    }) {
+                        self.sweeps = self.sweeps.saturating_sub(1);
+                    }
+                }
+                (result, _) => {
+                    self.sweeps = self.sweeps.saturating_sub(1);
+                    let _ = done.send(result.map(drop));
+                }
+            },
+            Input::Swept { result, done } => {
+                self.sweeps = self.sweeps.saturating_sub(1);
+                let _ = done.send(result);
             }
             Input::Live(event) => self.live(event),
             Input::Connected => {
@@ -1075,16 +1234,43 @@ impl Session {
                 server,
                 result,
             } => self.child_recovered(child, revision, server, result),
+            Input::Prepared { prompt, result } => self.prepared(&prompt, result),
+            Input::Verified { key, server, result } if server == self.server => match result {
+                // Held until OpenCode said: it waits, so it shows, in no run.
+                Ok(true) => {
+                    for event in self.mapper.requests().reveal(&key) {
+                        self.request_event(event.kind);
+                    }
+                }
+                Ok(false) => {
+                    for event in self.mapper.requests().expire(&key) {
+                        self.request_event(event.kind);
+                    }
+                }
+                Err(error) => {
+                    tracing::debug!(session = %self.id, %key, %error, "could not check a request");
+                }
+            },
+            Input::Verified { .. } => {}
+            Input::Asker { request, reply } => {
+                let _ = reply.send(self.mapper.requests().asker(&request));
+            }
         }
     }
 
     fn busy(&self) -> bool {
-        // An ask shown and unanswered is an open card: its answer needs what this task knows.
-        !self.shown.is_empty()
-            || self.period.is_some()
+        // Approvals: a request waiting on the user (an open card) or a subagent working needs
+        // what this task knows.
+        self.working() || self.mapper.requests_ref().obligations()
+    }
+
+    /// Busy with work of its own, rather than only keeping track of requests and subagents.
+    fn working(&self) -> bool {
+        self.period.is_some()
             || self.prompt.is_some()
             || self.owed.is_some()
             || self.interrupts > 0
+            || self.sweeps > 0
             || self.quarantine != Quarantine::Clear
             || !self.held.is_empty()
             || !self.coalescer.is_empty()
@@ -1115,11 +1301,20 @@ impl Session {
                 .shared
                 .upgrade()
                 .map_or(Duration::ZERO, |shared| shared.wait_limit());
+        // Approvals: a session on the server without project config is made ready first.
+        let prepared = !self
+            .shared
+            .upgrade()
+            .is_some_and(|shared| shared.instructions.enabled());
         self.prompt = Some(Prompt {
             run,
             id,
             text,
-            phase: PromptPhase::Waiting { until },
+            phase: PromptPhase::Waiting {
+                until,
+                preparing: false,
+                prepared,
+            },
             done: Some(done),
             stop: false,
             orphaned: None,
@@ -1137,6 +1332,7 @@ impl Session {
             && self.owed.is_none()
             && self.held.is_empty()
             && self.interrupts == 0
+            && self.sweeps == 0
             && self.quarantine == Quarantine::Clear
     }
 
@@ -1150,9 +1346,28 @@ impl Session {
         }
         let Some(api) = self.api() else { return };
         let server = self.server;
+        let (shared, session, inbox) = (self.shared.upgrade(), self.id.clone(), self.inbox.clone());
         let Some(prompt) = self.prompt.as_mut() else {
             return;
         };
+        if let PromptPhase::Waiting {
+            preparing,
+            prepared: false,
+            ..
+        } = &mut prompt.phase
+        {
+            // Approvals: the prompt goes out once the session holds the project's instructions.
+            if !std::mem::replace(preparing, true)
+                && let (Some(shared), Some(inbox)) = (shared, inbox.upgrade())
+            {
+                let id = prompt.id.clone();
+                tokio::spawn(async move {
+                    let result = crate::instructions::refresh(&shared, &session).await;
+                    let _ = inbox.send(Input::Prepared { prompt: id, result }).await;
+                });
+            }
+            return;
+        }
         let id = prompt.id.clone();
         let call = api.prompt(self.id.clone(), id.clone(), prompt.text.clone());
         prompt.phase = PromptPhase::Dispatching;
@@ -1162,6 +1377,29 @@ impl Session {
             prompt: id,
             result,
         });
+    }
+
+    /// Approvals: the session is ready for prompt `id`, or couldn't be made so, when the prompt
+    /// never goes out and the caller is told why. A prompt a Stop withdrew meanwhile is gone.
+    fn prepared(&mut self, id: &str, result: Result<()>) {
+        let Some(prompt) = self.prompt.as_mut().filter(|prompt| prompt.id == id) else {
+            return;
+        };
+        let PromptPhase::Waiting {
+            preparing, prepared, ..
+        } = &mut prompt.phase
+        else {
+            return;
+        };
+        *preparing = false;
+        match result {
+            Ok(()) => *prepared = true,
+            Err(error) => {
+                if let Some(done) = self.prompt.take().and_then(|prompt| prompt.done) {
+                    let _ = done.send(Err(error));
+                }
+            }
+        }
     }
 
     fn dispatched(&mut self, server: u64, id: &str, result: Result<()>) {
@@ -1350,6 +1588,7 @@ impl Session {
             if self.held.len() >= HELD_LIMIT {
                 // Too much to hold: drop it all and read the session again.
                 self.held.clear();
+                self.held_covered = 0;
                 self.owe();
             }
             self.held.push(event);
@@ -1452,10 +1691,17 @@ impl Session {
         }
         let kind = kind_of(event);
         let data = event.get("data").unwrap_or(&Value::Null);
-        match kind {
-            "permission.asked" => return self.asked(event, replayed),
-            "permission.replied" => return self.replied(event),
-            _ => {}
+        if kind == "session.created"
+            && data.get("parentID").is_some()
+            && let Some(child) = data.get("sessionID").and_then(Value::as_str)
+            && child != self.id.0
+        {
+            // Approvals: which periods a later Stop's subagent sweep reaches.
+            if self.births.len() >= BIRTHS_KEPT {
+                let recent = self.periods.saturating_sub(16);
+                self.births.retain(|_, born| *born >= recent);
+            }
+            self.births.entry(child.to_owned()).or_insert(self.periods);
         }
         match kind {
             "session.execution.started" => self.open_period(),
@@ -1489,6 +1735,7 @@ impl Session {
                 }
                 if let (Some(period), Some(id)) = (self.period.as_mut(), delivered) {
                     period.messages.insert(id.to_owned());
+                    self.mapper.requests().period_message(id);
                 }
             }
             _ => {}
@@ -1506,6 +1753,8 @@ impl Session {
                 }
                 // The session's, not a period's.
                 BackendEventKind::Renamed { title } => self.renamed(title),
+                // Approvals.
+                kind if is_request(&kind) => self.request_event(kind),
                 kind => {
                     if self.period.is_none() {
                         // Ephemeral news (a delta, an ask) with no period open is stale: real ones
@@ -1528,76 +1777,7 @@ impl Session {
             data.get("assistantMessageID").and_then(Value::as_str),
         ) {
             period.messages.insert(message.to_owned());
-        }
-    }
-
-    /// A permission ask. One a model's tool makes comes after its period's start and names the
-    /// message it came from, so it is the period's only if that message is. One made on its own
-    /// (`POST /session/{id}/permission`) names none and is shown all the same: in the period going,
-    /// or by itself. Anything else (an ask overtaken by a read-back, or about a message FTLL never
-    /// saw) is shown only if a read finds it still pending.
-    fn asked(&mut self, event: &Value, replayed: bool) {
-        let data = event.get("data").unwrap_or(&Value::Null);
-        let Some(id) = data.get("id").and_then(Value::as_str).map(str::to_owned) else {
-            return;
-        };
-        let source = data.pointer("/source/messageID").and_then(Value::as_str);
-        let in_period = source.is_some_and(|message| {
-            self.period
-                .as_ref()
-                .is_some_and(|period| period.messages.contains(message))
-        });
-        let show = if in_period
-            || (replayed && self.pending_asks.contains(&id))
-            || (source.is_none() && !replayed)
-        {
-            true
-        } else {
-            // About a message this task can't place, or held while a read-back ran that didn't
-            // see it (the ask may be older than the read, or newer): a read says whether it is
-            // pending, and shows it if it is.
-            self.owe();
-            false
-        };
-        if !show {
-            tracing::debug!(session = %self.id, ask = %id, "an ask no read shows pending; not shown");
-            return;
-        }
-        let kinds: Vec<BackendEventKind> = self.mapper.map(event).into_iter().map(|e| e.kind).collect();
-        for kind in kinds {
-            self.show_ask(&id, kind, in_period);
-        }
-    }
-
-    /// Shows an ask. One about the period's own work is the period's, and ends with it. Any other
-    /// (made on its own, or about work FTLL can't place) is a card in no run: OpenCode doesn't end
-    /// it with a period, so no period's end may close it while it waits for its answer.
-    fn show_ask(&mut self, id: &str, kind: BackendEventKind, own: bool) {
-        if own && self.period.is_some() {
-            self.hand_to_period(kind);
-            let run = self.period.as_ref().map(|period| period.run.clone());
-            self.shown.insert(id.to_owned(), run);
-            return;
-        }
-        self.emit_session(kind);
-        self.shown.insert(id.to_owned(), None);
-    }
-
-    /// An answer to an ask: shown where the ask was, and only for an ask FTLL showed.
-    fn replied(&mut self, event: &Value) {
-        let data = event.get("data").unwrap_or(&Value::Null);
-        let Some(id) = data.get("requestID").and_then(Value::as_str) else {
-            return;
-        };
-        let Some(run) = self.shown.remove(id) else {
-            return;
-        };
-        let kinds: Vec<BackendEventKind> = self.mapper.map(event).into_iter().map(|e| e.kind).collect();
-        for kind in kinds {
-            match &run {
-                Some(run) => self.emit_for(run, kind),
-                None => self.emit_session(kind),
-            }
+            self.mapper.requests().period_message(message);
         }
     }
 
@@ -1610,6 +1790,116 @@ impl Session {
         };
         for ready in self.coalescer.push(event) {
             let _ = self.sink.send(ready);
+        }
+    }
+
+    // --- requests (approvals) ---------------------------------------------------------------
+
+    /// Reports a request item: in the period going if that period's own work asked it, else as a
+    /// card of its own, in no run (made on its own, or a subagent's, whose work may outlive the
+    /// period). A request shown in no run may be late news of one a read-back already saw gone,
+    /// which can't be told apart on arrival: OpenCode is asked about it, and it expires if gone.
+    fn request_event(&mut self, mut kind: BackendEventKind) {
+        let BackendEventKind::Item {
+            key, parent, status, ..
+        } = &mut kind
+        else {
+            return;
+        };
+        let identity = crate::requests::identity(key).to_owned();
+        let running = *status == ItemStatus::Running;
+        // A subagent's: shown with its other work, under its card (Transcript).
+        if let Some((child, _)) = key.split_once('/') {
+            if parent.is_none() {
+                *parent = match self.request_cards.get(&identity) {
+                    Some(card) => Some(card.clone()),
+                    None => self.mapper.card_of(child),
+                };
+            }
+            if running {
+                if let Some(card) = parent.as_ref() {
+                    self.request_cards
+                        .entry(identity.clone())
+                        .or_insert_with(|| card.clone());
+                }
+            } else {
+                self.request_cards.remove(&identity);
+            }
+            if running && self.mapper.requests_ref().unsure(&identity) {
+                self.verify(&identity);
+            }
+            self.emit_child(kind);
+            return;
+        }
+        if self.period.is_some() && self.mapper.requests_ref().in_period(&identity) {
+            self.hand_to_period(kind);
+            return;
+        }
+        if running {
+            self.verify(&identity);
+        }
+        self.emit_session(kind);
+    }
+
+    /// Checks that request `key`, shown with no period open, still waits: the stream may bring an
+    /// ask late, after a read-back already found its period over, and nothing else would end it.
+    /// One request is read, and live events go on meanwhile.
+    fn verify(&mut self, key: &str) {
+        let Some((kind, id)) = key.split_once(':') else {
+            return;
+        };
+        let kind = match kind {
+            "approval" => "permission",
+            "question" => "form",
+            _ => return,
+        };
+        let id = ApprovalId(id.to_owned());
+        let Some(asker) = self.mapper.requests().asker(&id) else {
+            return;
+        };
+        let Some(api) = self.api() else { return };
+        let (key, server) = (key.to_owned(), self.server);
+        self.spawn(api.request_waits(asker, kind, id), move |result| {
+            Input::Verified { key, server, result }
+        });
+    }
+
+    /// Brings the requests shown on this session in line with what a read-back found: subagents
+    /// it learned of join the tree (and, without project config, get the project's instructions),
+    /// requests missed show, and ones gone expire.
+    fn apply_requests(&mut self, found: RequestsFound) {
+        let Some(shared) = self.shared.upgrade() else {
+            return;
+        };
+        let RequestsFound { known, pending } = found;
+        if shared.instructions.enabled()
+            && let Some(directory) = shared.instructions.directory(&self.id)
+        {
+            for (child, _, _) in &pending.children {
+                let (shared, child, directory) =
+                    (shared.clone(), SessionId(child.clone()), directory.clone());
+                tokio::spawn(async move {
+                    if let Err(error) = crate::instructions::attach(&shared, &child, &directory).await {
+                        tracing::warn!(%child, %error, "a subagent runs without the project's instructions");
+                    }
+                });
+            }
+        }
+        let id = self.id.clone();
+        let elsewhere = shared.settlements.since(known.settlements);
+        let reconciled = elsewhere.and_then(|elsewhere| {
+            self.mapper
+                .requests()
+                .reconcile(&id, &pending, &known, &elsewhere)
+        });
+        match reconciled {
+            Ok(events) => {
+                for event in events {
+                    self.request_event(event.kind);
+                }
+            }
+            // Too much settled while it was out to trust it: read again.
+            Err(Stale) => self.owe(),
         }
     }
 
@@ -1642,6 +1932,7 @@ impl Session {
             let _ = done.send(Err(BackendError::Busy));
         }
         let pending = self.prompt.is_some();
+        self.number_period();
         let run = new_run();
         let owner = if pending {
             Owner::Undecided(Vec::new())
@@ -1661,6 +1952,12 @@ impl Session {
         });
     }
 
+    /// A busy period opens: what its own work asks from now is its.
+    fn number_period(&mut self) {
+        self.periods += 1;
+        self.mapper.requests().period_opened(self.periods);
+    }
+
     /// Our prompt was taken: the period going is the user's run.
     fn claim(&mut self) {
         let Some(mut prompt) = self.prompt.take() else {
@@ -1671,6 +1968,7 @@ impl Session {
             let _ = done.send(Ok(()));
         }
         if self.period.is_none() {
+            self.number_period();
             self.period = Some(Period {
                 run: prompt.run.clone(),
                 owner: Owner::Ours,
@@ -1740,8 +2038,13 @@ impl Session {
         for kind in closed {
             self.emit_for(&period.run, kind);
         }
-        // Its asks ended with it.
-        self.shown.retain(|_, run| run.as_ref() != Some(&period.run));
+        // Its own work's requests ended with it (Approvals).
+        let id = self.id.0.clone();
+        for event in self.mapper.requests().period_ended(&id) {
+            if let BackendEventKind::Item { .. } = &event.kind {
+                self.emit_for(&period.run, event.kind);
+            }
+        }
         self.emit_for(
             &period.run,
             BackendEventKind::RunFinished {
@@ -1802,10 +2105,13 @@ impl Session {
     }
 
     fn server_down(&mut self, message: &str) {
+        // Approvals: nothing asked on the dead server can be answered.
+        for event in self.mapper.requests().expire_all() {
+            self.request_event(event.kind);
+        }
         // What the dead server was streaming died with it; the next server's read covers it.
         self.held.clear();
-        // Its asks died with it: nothing will answer them.
-        self.shown.clear();
+        self.held_covered = 0;
         self.gap();
         // Transcript: so did what children being read back streamed.
         if let Some(shared) = self.shared.upgrade() {
@@ -1858,13 +2164,21 @@ impl Session {
         self.fetches += 1;
         let (fetch, covers, server) = (self.fetches, self.losses, self.server);
         let (session, stop) = (self.id.clone(), self.mark.cursor.clone());
+        // Approvals: the session's requests and its subagents' are read at the same point, in
+        // place of OpenCode's list of the session's own.
+        let mark = self
+            .shared
+            .upgrade()
+            .map_or(0, |shared| shared.settlements.mark());
+        let known = self.mapper.requests().begin_read(mark);
+        self.held_covered = self.held.len();
         let call: Call<Snapshot> = Box::pin(async move {
             for _ in 0..SNAPSHOT_TRIES {
                 let before = api.session_seq(session.clone()).await?;
                 let active = api.active_sessions().await?.contains(&session);
                 let messages = api.messages_back_to(session.clone(), stop.clone()).await?;
-                // Asks can be pending with nothing running (made on their own).
-                let permissions = api.pending_permissions(session.clone()).await?;
+                // Approvals: asks (made on their own too) come with the session tree's requests.
+                let pending = api.pending_requests(session.clone()).await?;
                 let inbox = api.pending_prompts(session.clone()).await?;
                 let title = api.session_title(session.clone()).await?;
                 let after = api.session_seq(session.clone()).await?;
@@ -1874,9 +2188,12 @@ impl Session {
                         seq: after,
                         active,
                         messages,
-                        permissions,
                         inbox,
                         title,
+                        requests: Some(Box::new(RequestsFound {
+                            known: known.clone(),
+                            pending,
+                        })),
                     });
                 }
             }
@@ -1913,11 +2230,13 @@ impl Session {
         }
         if server != self.server {
             owed.state = Recovery::Pending;
+            self.mapper.requests().end_read();
             return;
         }
-        let snapshot = match result {
+        let mut snapshot = match result {
             Ok(snapshot) => snapshot,
             Err(error) => {
+                self.mapper.requests().end_read();
                 // Unknown for now: read again after a while.
                 tracing::warn!(session = %self.id, %error, "could not read the session; will retry");
                 owed.state = Recovery::RetryAt(Instant::now() + owed.backoff);
@@ -1932,7 +2251,12 @@ impl Session {
             // A later loss: read again after applying this.
             owed.state = Recovery::Pending;
         }
+        let requests = snapshot.requests.take();
         self.apply(snapshot, admitted);
+        // Approvals: after the snapshot, so a period it shows going is open.
+        if let Some(requests) = requests {
+            self.apply_requests(*requests);
+        }
     }
 
     /// Brings the session's runs up to what a snapshot shows.
@@ -2036,6 +2360,10 @@ impl Session {
                         .map(str::to_owned),
                 );
             }
+            // Approvals: what the period's own tools asked about these is its.
+            for message in open.iter().filter_map(|m| m.get("id").and_then(Value::as_str)) {
+                self.mapper.requests().period_message(message);
+            }
             let claims = subagents(&recovered.items);
             self.take_items(recovered.items);
             self.recover_children(claims, run_start(&open));
@@ -2128,50 +2456,6 @@ impl Session {
             if snapshot.inbox.contains(&id) {
                 self.withdraw_id(id.clone());
                 self.stale.push(id);
-            }
-        }
-        // Asks shown and pending no more were answered (or withdrawn) in the gap: their cards
-        // close, with whatever answer is unknown.
-        let gone: Vec<String> = self
-            .shown
-            .keys()
-            .filter(|id| {
-                !snapshot
-                    .permissions
-                    .iter()
-                    .any(|p| p.get("id").and_then(Value::as_str) == Some(id.as_str()))
-            })
-            .cloned()
-            .collect();
-        for id in gone {
-            let event = json!({
-                "type": "permission.replied",
-                "data": { "sessionID": self.id.0, "requestID": id }
-            });
-            self.replied(&event);
-        }
-        // Asks pending now, wherever they came from: none goes unshown.
-        self.pending_asks = snapshot
-            .permissions
-            .iter()
-            .filter_map(|p| p.get("id").and_then(Value::as_str).map(str::to_owned))
-            .collect();
-        for permission in &snapshot.permissions {
-            let Some(id) = permission.get("id").and_then(Value::as_str).map(str::to_owned) else {
-                continue;
-            };
-            let own = permission
-                .pointer("/source/messageID")
-                .and_then(Value::as_str)
-                .is_some_and(|message| {
-                    self.period
-                        .as_ref()
-                        .is_some_and(|period| period.messages.contains(message))
-                });
-            let event = json!({ "type": "permission.asked", "data": permission });
-            let kinds: Vec<BackendEventKind> = self.mapper.map(&event).into_iter().map(|e| e.kind).collect();
-            for kind in kinds {
-                self.show_ask(&id, kind, own);
             }
         }
         // Accounted up to the last period that ended: one still going can change anywhere, so it
@@ -2275,6 +2559,10 @@ impl Session {
     /// Passes on children a card here claimed; adds live calls naming a child being read back to
     /// that read; starts and stops shell readers as the mapper saw shells start and exit.
     fn after_map(&mut self) {
+        // Approvals: what a subagent asked ends with its work.
+        for event in self.mapper.take_requests_ended() {
+            self.request_event(event.kind);
+        }
         let adopted = self.mapper.take_adopted();
         if let Some(shared) = self.shared.upgrade() {
             for child in adopted {
@@ -2509,10 +2797,15 @@ impl Session {
             });
             self.child_event(&missed);
         }
+        // Each goes under the card it came in under, so a later call reusing the child takes none
+        // of the earlier period's work. Once the read or a replayed start moved the child on to
+        // the call that followed it up, the card it is bound to now is the one.
+        let mut moved = self.mapper.take_rebound(child);
         for (held, _) in held.events {
             let card = held.get("card").and_then(Value::as_str).map(str::to_owned);
             let event = held.get("event").cloned().unwrap_or(Value::Null);
-            self.side_event(&event, card.as_deref());
+            self.side_event(&event, card.as_deref().filter(|_| !moved));
+            moved |= event.get("type").and_then(Value::as_str) == Some("session.execution.started");
         }
     }
 
@@ -2554,11 +2847,8 @@ impl Session {
                     let (ended, open) = periods(&messages);
                     let settling = active && !ended.is_empty() && open.is_empty();
                     let active = active && !settling;
-                    let permissions = if active {
-                        api.pending_permissions(id.clone()).await?
-                    } else {
-                        Vec::new()
-                    };
+                    // Approvals: a child's requests come with its root's read-back.
+                    let permissions = Vec::new();
                     let pending = pending && !active;
                     let after = api.session_seq(id.clone()).await?;
                     if before == after || tries >= SNAPSHOT_TRIES {
@@ -2793,8 +3083,22 @@ impl Session {
     /// After every input: handles held events once read back, sends a Stop that is due, sends what
     /// may go out, starts the read-back owed.
     fn advance(&mut self) {
+        // Approvals: requests whose work ended without saying whether they went with it.
+        for key in self.mapper.requests().take_unsure() {
+            self.verify(&key);
+        }
         if self.owed.is_none() {
-            for event in std::mem::take(&mut self.held) {
+            let covered = std::mem::take(&mut self.held_covered);
+            for (index, event) in std::mem::take(&mut self.held).into_iter().enumerate() {
+                // What the read covered of requests and subagents' work, it read as it stood.
+                if index < covered
+                    && matches!(
+                        kind_of(&event),
+                        "permission.asked" | "form.created" | crate::requests::SUBAGENT_STARTED
+                    )
+                {
+                    continue;
+                }
                 self.attribute(&event, true);
             }
         }
@@ -2808,7 +3112,11 @@ impl Session {
     /// The next deadline that has work behind it.
     fn next_due(&self) -> Option<Instant> {
         let waiting = self.prompt.as_ref().and_then(|prompt| match prompt.phase {
-            PromptPhase::Waiting { until } => Some(until),
+            PromptPhase::Waiting {
+                until,
+                preparing: false,
+                ..
+            } => Some(until),
             _ => None,
         });
         let prompt_orphan = self
@@ -2823,7 +3131,7 @@ impl Session {
             Recovery::RetryAt(at) if self.connected => Some(at),
             _ => None,
         });
-        let evict = (!self.busy()).then(|| self.idle_since + self.evict_after);
+        let evict = (!self.working()).then(|| self.idle_since + self.evict_after);
         let children = self.next_child_due();
         [waiting, prompt_orphan, period_orphan, recovery, evict, children]
             .into_iter()
@@ -2838,7 +3146,11 @@ impl Session {
             return false;
         }
         if let Some(prompt) = self.prompt.as_mut()
-            && let PromptPhase::Waiting { until } = prompt.phase
+            && let PromptPhase::Waiting {
+                until,
+                preparing: false,
+                ..
+            } = prompt.phase
             && until <= now
         {
             // Never sent: no run to end. The caller reports the failure.
@@ -2891,6 +3203,16 @@ impl Session {
             owed.state = Recovery::Pending;
             return false;
         }
+        if !self.working()
+            && self.mapper.requests_ref().obligations()
+            && self.idle_since + self.evict_after <= now
+        {
+            // Approvals: kept for a request waiting or a subagent working, and idle that long:
+            // read back what still waits and works, in case the news that it ended was missed.
+            self.owe();
+            self.idle_since = now;
+            return false;
+        }
         if !self.busy() && self.idle_since + self.evict_after <= now {
             let Some(shared) = self.shared.upgrade() else {
                 return true;
@@ -2902,4 +3224,9 @@ impl Session {
         }
         false
     }
+}
+
+/// Whether `kind` is an approval or question item.
+fn is_request(kind: &BackendEventKind) -> bool {
+    matches!(kind, BackendEventKind::Item { body, .. } if body.request().is_some())
 }

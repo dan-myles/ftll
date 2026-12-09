@@ -8,6 +8,7 @@
 //! - [`server`]: the transport: links, requests, subscriptions and blobs.
 //! - [`store`]: SQLite: the event log, its projections and command receipts.
 //! - [`orchestrator`]: commands and backend events in, events out.
+//! - [`approvals`]: answering approvals and questions, and runtime modes.
 //! - [`projects`], [`threads`]: the domain rules for each.
 //! - [`backends`]: starting the agent backends.
 //! - [`manage`]: thread and project management, search, and shelf upkeep.
@@ -18,6 +19,7 @@
 //! - [`layout`]: where `ftll up` keeps this satellite's data, and moving the old layout there.
 //! - [`mcp`]: the `ftll` MCP server its agents call, and forwarding their calls to the commander.
 
+pub mod approvals;
 pub mod backends;
 pub mod config;
 pub mod git;
@@ -83,18 +85,37 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
 ) -> std::io::Result<()> {
     // Agent tools: the endpoint is bound first, so OpenCode starts configured with it.
     let (tools, endpoint) = ftll_mcp::http::bind().await?;
+    let opencode_home = config.data_dir.join(config::OPENCODE_HOME);
+    std::fs::create_dir_all(opencode_home.join("config").join("opencode"))?;
+    if !opencode_home.join("config.json").exists() {
+        std::fs::write(opencode_home.join("config.json"), "{}")?;
+    }
+    // Approvals: OpenCode's grants, config and logins of FTLL's own, so nothing from the user's own
+    // OpenCode loosens what FTLL enforces. Projects whose plugins the user chose not to run go to a
+    // second server that reads no project config. Both carry FTLL's tools.
     let opencode = config.opencode.clone().map(|opencode| {
-        let opencode = ftll_opencode::ServerConfig {
-            pidfile: Some(config.data_dir.join(config::OPENCODE_PIDFILE)),
-            ..opencode
+        let with = |env: Vec<(std::ffi::OsString, std::ffi::OsString)>, pidfile: &str| {
+            ftll_opencode::mcp::with_server(
+                ftll_opencode::ServerConfig {
+                    pidfile: Some(config.data_dir.join(pidfile)),
+                    env: opencode.env.iter().cloned().chain(env).collect(),
+                    ..opencode.clone()
+                },
+                ftll_mcp::SERVER,
+                &endpoint.url,
+                &endpoint.authorization(),
+                mcp::EXECUTION_TIMEOUT_MS,
+            )
         };
-        ftll_opencode::mcp::with_server(
-            opencode,
-            ftll_mcp::SERVER,
-            &endpoint.url,
-            &endpoint.authorization(),
-            mcp::EXECUTION_TIMEOUT_MS,
-        )
+        let native = with(
+            ftll_opencode::approvals::isolation(&opencode_home),
+            config::OPENCODE_PIDFILE,
+        );
+        let restricted = with(
+            ftll_opencode::approvals::without_project_config(&opencode_home),
+            config::OPENCODE_RESTRICTED_PIDFILE,
+        );
+        (native, restricted)
     });
     run_inner(
         config,
@@ -102,7 +123,7 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
         uplink,
         Some((tools, endpoint)),
         |sessions, sink| async move {
-            let backend = backends::start(opencode.as_ref(), sink)
+            let backend = backends::start(opencode, sink)
                 .await
                 .map_err(std::io::Error::other)?;
             if let Some(backend) = &backend {

@@ -469,6 +469,14 @@ fn render(summary: &Summary, items: &[TurnItem]) -> String {
                 Some(decision) => format!("Asked to {action}: {decision:?}"),
                 None => format!("Waiting for the user to approve: {action}"),
             },
+            // Approvals
+            TurnItemBody::UserInputRequest { title, answers, .. } => match answers {
+                Some(_) => format!("Asked the user: {}", clip(title)),
+                None if item.status == ItemStatus::Running => {
+                    format!("Waiting for the user to answer: {}", clip(title))
+                }
+                None => format!("Asked the user, no answer: {}", clip(title)),
+            },
             TurnItemBody::Error { message } => format!("Error: {}", clip(message)),
             TurnItemBody::SystemNotice { message } => format!("Notice: {}", clip(message)),
             TurnItemBody::TodoList { todos } => format!("Plan: {} steps", todos.len()),

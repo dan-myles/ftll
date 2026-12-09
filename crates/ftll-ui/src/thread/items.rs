@@ -45,6 +45,10 @@ pub fn quiet(th: &Theme, key: String, label: &str, words: &str) -> El {
 
 pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
     let item = &view.items[index];
+    // Approvals: approval and question cards, with their answers.
+    if let Some(card) = crate::approvals::item(item, s, th) {
+        return card;
+    }
     let key = format!("item-{}", item.id);
     match &item.body {
         TurnItemBody::UserMessage { text: body } => {
@@ -89,7 +93,7 @@ pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
             decision,
             ..
         } => {
-            // The Approvals unit draws these with their buttons; this keeps them visible meanwhile.
+            // Drawn as cards by `crate::approvals::item`; this is what a card falls back to.
             let label = match decision {
                 None => "Wants to",
                 Some(ftll_protocol::ApprovalDecision::Reject) => "Denied",
@@ -104,6 +108,7 @@ pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
                 None,
             ))
         }
+        TurnItemBody::UserInputRequest { title, .. } => notice(key, th, Status::Idle, title),
         TurnItemBody::Error { message } => notice(key, th, Status::Failed, message),
         TurnItemBody::SystemNotice { message } => notice(key, th, Status::Idle, message),
         TurnItemBody::TodoList { todos } => plan(key, th, todos),

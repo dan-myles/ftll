@@ -85,6 +85,7 @@ async fn a_dropped_connection_resumes_from_the_cursor_and_resends_unanswered_com
             seq: Seq(5),
             projects: vec![],
             threads: vec![],
+            default_runtime_mode: Default::default(),
         }),
     });
 

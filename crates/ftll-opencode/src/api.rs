@@ -6,11 +6,12 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 
-use ftll_backend::{Result, SessionId};
-use ftll_protocol::{ApprovalDecision, ApprovalId};
+use ftll_backend::{BackendError, Result, SessionId};
+use ftll_protocol::{Answers, ApprovalDecision, ApprovalId};
 use serde_json::Value;
 
 use crate::http::Client;
+use crate::requests::Pending;
 use crate::routes::Lookup;
 
 pub type Call<T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'static>>;
@@ -49,6 +50,84 @@ pub trait Api: Send + Sync + 'static {
     fn messages_all(&self, session: SessionId) -> Call<Option<(Vec<Value>, bool)>>;
     /// A running shell's output from byte `cursor`, and where the next read starts.
     fn shell_output(&self, shell: String, directory: Option<String>, cursor: u64) -> Call<(String, u64)>;
+
+    // Approvals. Each has a default for a stand-in with no subagents, questions or instructions.
+
+    /// What waits on the user under `root`: its subagent sessions, their permission requests and
+    /// questions, and whether any of them is working.
+    fn pending_requests(&self, root: SessionId) -> Call<Pending> {
+        let pending = self.pending_permissions(root);
+        Box::pin(async move {
+            Ok(Pending {
+                permissions: pending.await?,
+                ..Pending::default()
+            })
+        })
+    }
+
+    /// The session under `root` (or `root`) where `kind` request `id` waits.
+    fn find_asker(&self, root: SessionId, _kind: &'static str, _id: ApprovalId) -> Call<SessionId> {
+        Box::pin(async move { Ok(root) })
+    }
+
+    /// Replies to permission `approval` in `asker`, the session that asked it.
+    fn reply_permission_at(
+        &self,
+        asker: SessionId,
+        approval: ApprovalId,
+        decision: ApprovalDecision,
+    ) -> Call<()> {
+        self.reply_permission(asker, approval, decision)
+    }
+
+    /// Whether `kind` request `id` still waits in `asker`, the session that asked it.
+    fn request_waits(&self, asker: SessionId, kind: &'static str, id: ApprovalId) -> Call<bool> {
+        let pending = self.pending_permissions(asker);
+        Box::pin(async move {
+            if kind != "permission" {
+                return Ok(true);
+            }
+            Ok(pending.await?.iter().any(|p| p["id"] == id.as_str()))
+        })
+    }
+
+    /// Answers question form `request` in `asker`, or dismisses it with `None`.
+    fn answer_form_at(&self, _asker: SessionId, request: ApprovalId, _answers: Option<Answers>) -> Call<()> {
+        Box::pin(async move { Err(BackendError::RequestGone(request)) })
+    }
+
+    /// Every subagent session under `root`.
+    fn subagents(&self, _root: SessionId) -> Call<Vec<SessionId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Stops subagent sessions `children`; fails naming how many it couldn't.
+    fn interrupt_children(&self, _children: Vec<SessionId>) -> Call<()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    /// Makes `session` carry FTLL's fixed rules.
+    fn prepare_session(&self, _session: SessionId) -> Call<()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    /// The folder `session` works in.
+    fn session_directory(&self, _session: SessionId) -> Call<Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// `session`'s instruction entries set through the API.
+    fn instruction_entries(&self, _session: SessionId) -> Call<Value> {
+        Box::pin(async { Ok(serde_json::json!({ "data": [] })) })
+    }
+
+    fn put_instruction(&self, _session: SessionId, _key: String, _value: Value) -> Call<()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn remove_instruction(&self, _session: SessionId, _key: String) -> Call<()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 impl Api for Client {
@@ -79,7 +158,7 @@ impl Api for Client {
         decision: ApprovalDecision,
     ) -> Call<()> {
         let client = self.clone();
-        Box::pin(async move { client.reply_permission(&session, &approval, decision).await })
+        Box::pin(async move { client.reply_permission_at(&session, &approval, decision).await })
     }
 
     fn active_sessions(&self) -> Call<HashSet<SessionId>> {
@@ -130,5 +209,70 @@ impl Api for Client {
     fn shell_output(&self, shell: String, directory: Option<String>, cursor: u64) -> Call<(String, u64)> {
         let client = self.clone();
         Box::pin(async move { client.shell_output(&shell, directory.as_deref(), cursor).await })
+    }
+
+    fn pending_requests(&self, root: SessionId) -> Call<Pending> {
+        let client = self.clone();
+        Box::pin(async move { client.pending(&root).await })
+    }
+
+    fn find_asker(&self, root: SessionId, kind: &'static str, id: ApprovalId) -> Call<SessionId> {
+        let client = self.clone();
+        Box::pin(async move { client.find_asker(&root, kind, &id).await })
+    }
+
+    fn request_waits(&self, asker: SessionId, kind: &'static str, id: ApprovalId) -> Call<bool> {
+        let client = self.clone();
+        Box::pin(async move { client.request_waits(&asker, kind, &id).await })
+    }
+
+    fn reply_permission_at(
+        &self,
+        asker: SessionId,
+        approval: ApprovalId,
+        decision: ApprovalDecision,
+    ) -> Call<()> {
+        let client = self.clone();
+        Box::pin(async move { client.reply_permission_at(&asker, &approval, decision).await })
+    }
+
+    fn answer_form_at(&self, asker: SessionId, request: ApprovalId, answers: Option<Answers>) -> Call<()> {
+        let client = self.clone();
+        Box::pin(async move { client.answer_form_at(&asker, &request, answers).await })
+    }
+
+    fn subagents(&self, root: SessionId) -> Call<Vec<SessionId>> {
+        let client = self.clone();
+        Box::pin(async move { client.subagents(&root).await })
+    }
+
+    fn interrupt_children(&self, children: Vec<SessionId>) -> Call<()> {
+        let client = self.clone();
+        Box::pin(async move { client.interrupt_children(children).await })
+    }
+
+    fn prepare_session(&self, session: SessionId) -> Call<()> {
+        let client = self.clone();
+        Box::pin(async move { client.prepare_session(&session).await })
+    }
+
+    fn session_directory(&self, session: SessionId) -> Call<Option<String>> {
+        let client = self.clone();
+        Box::pin(async move { client.session_directory(&session).await })
+    }
+
+    fn instruction_entries(&self, session: SessionId) -> Call<Value> {
+        let client = self.clone();
+        Box::pin(async move { client.instruction_entries(&session).await })
+    }
+
+    fn put_instruction(&self, session: SessionId, key: String, value: Value) -> Call<()> {
+        let client = self.clone();
+        Box::pin(async move { client.put_instruction(&session, &key, value).await })
+    }
+
+    fn remove_instruction(&self, session: SessionId, key: String) -> Call<()> {
+        let client = self.clone();
+        Box::pin(async move { client.remove_instruction(&session, &key).await })
     }
 }

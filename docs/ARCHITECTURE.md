@@ -68,7 +68,7 @@ which is how "the commander never runs a model" is enforced by the build.
 | `rpc` | What rides a link: `ClientRequest { id, request }` as a link request answered by one `Reply` or `RpcError`, and `Notification::Stream` items per subscription; `blob.get`/`blob.put` |
 | `ids` | `Seq`, `LogId` and one id type per entity |
 | `model` | `Project`, `Thread`, `Run`, `TurnItem` and its `TurnItemBody` union (after T3 Code's `OrchestrationV2TurnItem`) |
-| `command` | Client → daemon commands (`project.add`, `project.list`, `thread.create`, `message.send`, `run.interrupt`, `approval.respond`) and their `Reply`s |
+| `command` | Client → daemon commands (`project.add`, `project.list`, `thread.create`, `message.send`, `run.interrupt`, `approval.respond`, `question.respond`, `thread.runtime_mode.set`, `runtime_mode.default.set`, `thread.grant.revoke`, `project.trust.set`) and their `Reply`s |
 | `event` | Domain events as stored in the log, and which stream carries each |
 | `shell` | The sidebar stream's snapshot: every project and thread |
 | `thread` | One thread's snapshot: its runs and items |
@@ -172,6 +172,7 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
 | `store` | The satellite's database (`~/.ftll/ftlld.sqlite`, or `FTLL_DATA_DIR`): `ftll-store`'s log with the satellite's own tables (backend sessions, item keys, message refs) as its own migration subject |
 | `orchestrator` | Commands and backend events in, events out. The only writer; appends and publishes under one lock, on Tokio's blocking pool, so subscribers see log order and async workers never wait on SQLite. Backend events are applied in batches |
 | `projects`, `threads` | Domain rules: folder resolution, ids, how a run's open items close |
+| `approvals` | FTLL's permission policy. Each request an agent raises is decided while its event is recorded, under the thread's mode and grants as they stand then (`policy`, a port of OpenCode's pattern matcher). An allowed one is answered by a pool of at most 16 workers, never by the event consumer; one the backend won't take shows as a card. A card already shown is answered only by the user, or by a grant the user makes that covers it; a mode change decides the next requests. Answers to a card run one at a time per request; a repeat is accepted, and one nobody waits for any more is expired. An "always allow" is "once" to OpenCode and a grant FTLL keeps, made once the answer went through (its echo can come first). Also the thread status while it waits on the user, and whether a project's own config may run (`project_config`) |
 | `backends` | Starting the agent backends (`opencode serve`) |
 | `manage` | Thread and project management: rename and titles, shelves, order, unread, delete, fork, search, scratch folders, and a timer that wakes snoozed threads and settles idle ones |
 | `git` | Source control: status pushed to thread subscriptions, branches, per-thread worktrees, checkpoints and diffs (below) |
@@ -462,6 +463,47 @@ Known costs and limits of the transcript's backend side, to revisit:
 - A shell started after its root's run ended (a background subagent's, say) isn't read live:
   readers belong to the root's live run. Its output arrives with the tool's result.
 
+Permission requests and questions (`requests`, Approvals) belong to the thread's session task,
+with the rest of a subagent's work: the routing above sends a subagent's events to its root's task,
+where the requests module takes its asks, questions and answers, and its comings and goings.
+These requests take the place of the asks described above. A request the period's own work asked
+(a tool's, about a message the period wrote or took) shows in that period's run; a subagent's shows
+with the subagent's other work, under its card; any other (made on its own) is a card of its own,
+in no run, and the task reads that one request to check it still waits (the stream can bring an
+ask after a read-back found it gone). A tool's ask about a message the period going didn't write
+shows only once OpenCode says it still waits. Each request also notes the work it was asked in,
+which decides when it ends: a tool's request is asked in the work running the tool (the thread
+session's period, or the subagent's work), and OpenCode drops it when that work ends, so FTLL ends
+it then. Any other (`Permission.ask`) waits until answered: when work in its session ends, FTLL
+reads that request rather than expire it. When the server dies, every request still open expires.
+
+A request closed here stays closed: a live ask that arrives after it (the stream catching up) opens
+nothing, and only a read-back can open it again. A card ends once, as it first ended. When the
+stream comes back, the task reads back what still waits under its session tree and which subagents
+still work. Requests settled live meanwhile aren't reopened, subagents started or ended meanwhile
+keep what the stream said, and a read-back overtaken by too many settlements is redone. A task with
+a request waiting or a subagent working isn't let go when idle; once idle that long, it reads back
+instead, in case the news that they ended was missed.
+
+A Stop that reaches the period or prompt it names (or, with neither open, finds a subagent still
+working) also stops the thread's subagent sessions, 16 at once, retrying those that fail, and says
+how many are left if any are. The session task owns that work: no prompt goes out until it is done,
+and it stops only subagents that started by the period the Stop was for, so a Stop never reaches
+work started after it. A Stop for a period already over stops no subagent.
+
+`opencode serve` runs with its own data and config folders, so nothing of the user's own OpenCode
+changes what asks, and reads each project's own config as OpenCode does. Every session carries
+`* ask` followed by a deny for each tool that would act without asking; as the session's own rules
+they stand above any project's or agent's. A project's config can still run code outside them
+(plugins, MCP servers, formatter commands), so a project with any OpenCode config of its own waits
+for the user's choice, as an editor asks before trusting a folder: trust it, and its config runs
+outside FTLL's guarantee, or run it without its config on a second `opencode serve` (started when
+first needed, its session ids marked `restricted:`) where `instructions` gives agents the project's
+`AGENTS.md` and `CLAUDE.md` itself, as session instruction entries attached before each prompt goes
+out. FTLL runs only the OpenCode version it audited, checked on every start.
+[opencode-tools.md](opencode-tools.md) has the audit, and a live test checks it against what the
+server offers the model.
+
 Reads have a deadline (connect 5 s, request 30 s, opening the stream 10 s including an error body,
 server start 30 s in all). Requests whose effect can land after FTLL stops waiting (a prompt, an
 interrupt, a withdrawal) have none past connecting: they answer, or their connection or server
@@ -504,7 +546,16 @@ once, with the answer given; an ask made on its own and still pending is shown; 
 is left in an inbox; titles
 agree (a thread whose title is OpenCode's shows OpenCode's; OpenCode comes to show a title the user
 gave, written back, also when it retitled the session in a gap; the writes then stop, at most a
-dozen per user rename, OpenCode retitle or restart); replays answer as the original; idle tasks are evicted.
+dozen per user rename, OpenCode retitle or restart); replays answer as the original; idle tasks are evicted. Approvals adds to the world steps that start a subagent, which works in a session of its own, in
+the background, asks for its own tools, and may outlive its period; asks for commands or reads,
+some offering "always"; and runtime mode changes. The simulated server gets "once" for an "always
+allow", as FTLL's client sends it; a reject fails the tool with FTLL's feedback (the model goes on)
+and rejects the asks waiting from the same message, as OpenCode does. Its checks: every ask is
+either answered under the mode and grants it arrived under or shown as a card, never both and never
+neither; a card is answered only by the user or by a grant the user made that covers it, checked
+on its own rather than read from the card, so a mode change never lets a waiting ask run unasked;
+every card ends once and keeps its decision; no card still waits once its request is gone (its
+period, subagent or server); a subagent's ask is in no run.
 
 For subagents and shells: each call has one card (none only if a stop cut the call short and a gap
 took its events); a card never closes while the child period that took its prompt runs, or while

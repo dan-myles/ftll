@@ -3,6 +3,8 @@
 //! [`TurnItemBody`] follows T3 Code's `OrchestrationV2TurnItem` union
 //! (`packages/contracts/src/orchestrationV2.ts`), starting with the kinds OpenCode produces.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::Millis;
@@ -24,6 +26,25 @@ pub struct Project {
     /// satellite, whose project is the one folder at `path`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checkouts: Vec<crate::placement::Checkout>,
+    // Approvals
+    /// What the user chose about the project's own OpenCode config.
+    #[serde(default)]
+    pub trust: ProjectTrust,
+}
+
+/// What the user chose for a project with OpenCode config of its own (`opencode.json`,
+/// `opencode.jsonc` or `.opencode/`, in its folder or one above), which can run plugins, MCP
+/// servers and formatter commands outside FTLL's modes. A project without any needs no choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectTrust {
+    /// Not asked yet.
+    #[default]
+    Undecided,
+    /// Its config runs, later edits included.
+    Trusted,
+    /// Its new threads run without its config; the agent still gets its `AGENTS.md`.
+    WithoutProjectConfig,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -65,6 +86,20 @@ pub struct Thread {
     /// The machine it runs on, filled by a commander. `None` from a satellite: it is that one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<crate::ids::MachineId>,
+    // Approvals
+    #[serde(default)]
+    pub runtime_mode: RuntimeMode,
+    /// What "always allow" let through in this thread, on top of `runtime_mode`.
+    #[serde(default)]
+    pub grants: Vec<PermissionGrant>,
+    /// Whether its agent reads the project's own config; false when the user chose to run the
+    /// project without it.
+    #[serde(default = "yes")]
+    pub project_config: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,10 +152,82 @@ pub enum ItemStatus {
 pub enum ApprovalDecision {
     /// Allow this request only.
     Once,
-    /// Allow this request and others like it for the session.
+    /// Allow this request, and from now on others like it in this thread (its
+    /// [`PermissionGrant`]s).
     Always,
     Reject,
 }
+
+// Approvals
+
+/// What an agent may do without asking, per thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuntimeMode {
+    /// Ask before commands and file edits.
+    #[default]
+    ApprovalRequired,
+    /// Edit files without asking; ask before commands.
+    AutoAcceptEdits,
+    /// Let the backend's own review decide. Backends without one ask, as in `ApprovalRequired`.
+    Auto,
+    /// Never ask.
+    FullAccess,
+}
+
+impl RuntimeMode {
+    pub const ALL: [RuntimeMode; 4] = [
+        RuntimeMode::ApprovalRequired,
+        RuntimeMode::AutoAcceptEdits,
+        RuntimeMode::Auto,
+        RuntimeMode::FullAccess,
+    ];
+}
+
+/// An "always allow" for one thread: requests for `action` on resources matching `pattern` (a
+/// glob, such as `"git push *"`) pass without asking.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PermissionGrant {
+    pub action: String,
+    pub pattern: String,
+}
+
+/// What an approval request would let the agent do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalKind {
+    Command,
+    FileEdit,
+    #[default]
+    Other,
+}
+
+/// One question in a [`TurnItemBody::UserInputRequest`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    /// Names this question's entry in [`Answers`].
+    pub key: String,
+    /// A short label, such as "Color".
+    pub header: String,
+    pub question: String,
+    pub options: Vec<QuestionOption>,
+    /// More than one option may be picked.
+    pub multiple: bool,
+    /// The user may type their own answer.
+    pub custom: bool,
+    pub required: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionOption {
+    /// What the answer carries when picked.
+    pub value: String,
+    pub label: String,
+    pub description: Option<String>,
+}
+
+/// Answers by [`Question::key`]: the picked option values, then any typed answer.
+pub type Answers = BTreeMap<String, Vec<String>>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TurnItem {
@@ -183,6 +290,8 @@ pub enum TurnItemBody {
         #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
         metadata: serde_json::Value,
     },
+    /// The agent asks before acting. While pending the item is `Running`; once answered it is
+    /// `Completed` with a `decision`; when the agent stopped waiting first it is `Failed` (expired).
     ApprovalRequest {
         approval: ApprovalId,
         /// What the agent wants to do, such as `"shell"` or `"edit"`.
@@ -190,6 +299,33 @@ pub enum TurnItemBody {
         /// What it would act on: commands, paths, URLs.
         resources: Vec<String>,
         decision: Option<ApprovalDecision>,
+        // Approvals
+        #[serde(default)]
+        kind: ApprovalKind,
+        /// What [`ApprovalDecision::Always`] would allow from now on, such as `"git *"`. Empty
+        /// when the backend offers no "always".
+        #[serde(default)]
+        always: Vec<String>,
+        /// A unified diff of the proposed edit.
+        #[serde(default)]
+        diff: Option<String>,
+        /// Why the backend asks, when it says.
+        #[serde(default)]
+        reason: Option<String>,
+        /// The subagent that asked, when it wasn't the thread's own agent.
+        #[serde(default)]
+        subagent: Option<String>,
+    },
+    // Approvals
+    /// The agent asks the user questions. Pending while `Running`; `Completed` with `answers`
+    /// once answered, or without them when dismissed; `Failed` when it expired. No questions
+    /// means the backend asked for something FTLL can't show, which can only be dismissed.
+    UserInputRequest {
+        request: ApprovalId,
+        title: String,
+        questions: Vec<Question>,
+        answers: Option<Answers>,
+        subagent: Option<String>,
     },
     Error {
         message: String,
@@ -284,6 +420,18 @@ impl TurnItemBody {
                 true
             }
             _ => false,
+        }
+    }
+}
+
+// Approvals
+impl TurnItemBody {
+    /// The request id of an approval or question, which the user's answer names.
+    pub fn request(&self) -> Option<&ApprovalId> {
+        match self {
+            TurnItemBody::ApprovalRequest { approval, .. } => Some(approval),
+            TurnItemBody::UserInputRequest { request, .. } => Some(request),
+            _ => None,
         }
     }
 }

@@ -57,6 +57,9 @@ mod tests {
 
     fn thread(id: &str, updated_at: i64) -> Thread {
         Thread {
+            runtime_mode: Default::default(),
+            grants: Vec::new(),
+            project_config: true,
             id: id.into(),
             project: "p1".into(),
             title: id.into(),
@@ -74,8 +77,10 @@ mod tests {
     fn shell() -> Shell {
         let mut shell = Shell::default();
         shell.reset(ShellSnapshot {
+            default_runtime_mode: Default::default(),
             seq: Seq(1),
             projects: vec![Project {
+                trust: Default::default(),
                 id: "p1".into(),
                 name: "app".into(),
                 path: "/src/app".into(),

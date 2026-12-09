@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use ftll_protocol::{
     Command, Event, EventRecord, LogId, MachineId, Project, ProjectId, Reply, RequestId, RpcError, Run,
-    RunId, RunStatus, Seq, ShellSnapshot, StreamItem, Thread, ThreadId, ThreadSnapshot, ThreadStatus,
-    TurnItem, TurnItemId,
+    RunId, RunStatus, RuntimeMode, Seq, ShellSnapshot, StreamItem, Thread, ThreadId, ThreadSnapshot,
+    ThreadStatus, TurnItem, TurnItemId,
 };
 
 /// Which stream an item came from.
@@ -65,6 +65,9 @@ pub struct Shell {
     /// Runs seen starting and not yet ending, per thread: a thread is idle only once none is
     /// going (a user's run can wait while the agent's own work runs).
     going: HashMap<ThreadId, Vec<RunId>>,
+    // Approvals
+    /// The mode new threads start in.
+    pub default_runtime_mode: RuntimeMode,
 }
 
 impl Shell {
@@ -82,6 +85,7 @@ impl Shell {
             projects: snapshot.projects,
             threads: snapshot.threads,
             going: HashMap::new(),
+            default_runtime_mode: snapshot.default_runtime_mode,
         };
     }
 
@@ -149,6 +153,25 @@ impl Shell {
             | Event::ThreadsReordered { .. }
             | Event::ThreadUnreadSet { .. }
             | Event::ThreadDeleted { .. } => self.apply_sidebar(&record.event, record.at),
+            // Approvals
+            Event::ThreadStatusChanged { thread, status } => {
+                self.touch(thread, record.at, |t| t.status = *status)
+            }
+            Event::ThreadRuntimeModeSet { thread, mode } => {
+                self.touch(thread, record.at, |t| t.runtime_mode = *mode)
+            }
+            Event::DefaultRuntimeModeSet { mode } => self.default_runtime_mode = *mode,
+            Event::ThreadPermissionsGranted { thread, grants } => {
+                self.touch(thread, record.at, |t| t.grants.extend(grants.iter().cloned()))
+            }
+            Event::ThreadPermissionRevoked { thread, grant } => {
+                self.touch(thread, record.at, |t| t.grants.retain(|held| held != grant))
+            }
+            Event::ProjectTrustSet { project, trust } => {
+                if let Some(known) = self.projects.iter_mut().find(|p| p.id == *project) {
+                    known.trust = *trust;
+                }
+            }
             // Commander: its subjects reach the app on streams of their own.
             Event::Machine(_)
             | Event::Placement(_)
@@ -188,7 +211,7 @@ impl ThreadView {
     }
 
     pub fn running(&self) -> bool {
-        self.thread.status == ThreadStatus::Running
+        self.thread.status.is_running()
     }
 
     fn upsert(&mut self, item: TurnItem) {
@@ -259,6 +282,15 @@ impl ThreadView {
             }
             Event::ThreadUnreadSet { unread, .. } => self.thread.sidebar.unread = *unread,
             Event::ProjectUpdated { .. } | Event::ThreadsReordered { .. } | Event::ThreadDeleted { .. } => {}
+            // Approvals
+            Event::ThreadStatusChanged { status, .. } => self.thread.status = *status,
+            Event::ThreadRuntimeModeSet { mode, .. } => self.thread.runtime_mode = *mode,
+            Event::DefaultRuntimeModeSet { .. } => {}
+            Event::ThreadPermissionsGranted { grants, .. } => {
+                self.thread.grants.extend(grants.iter().cloned())
+            }
+            Event::ThreadPermissionRevoked { grant, .. } => self.thread.grants.retain(|held| held != grant),
+            Event::ProjectTrustSet { .. } => {}
             // Commander: its subjects reach the app on streams of their own.
             Event::Machine(_)
             | Event::Placement(_)

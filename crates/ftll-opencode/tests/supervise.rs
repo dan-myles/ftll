@@ -70,8 +70,11 @@ fn stand_in_opencode_server() {
     });
 }
 
+/// The permissions FTLL last set on a session, read back to confirm them.
+static PERMISSIONS: std::sync::Mutex<serde_json::Value> = std::sync::Mutex::new(serde_json::Value::Null);
+
 /// Enough of OpenCode 2's API for FTLL to start a server, open its event stream, create sessions
-/// and send prompts.
+/// with their permissions and send prompts.
 async fn answer(conn: TcpStream, sessions: std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     let mut reader = BufReader::new(conn);
     let mut head = String::new();
@@ -121,7 +124,14 @@ async fn answer(conn: TcpStream, sessions: std::sync::Arc<std::sync::atomic::Ato
         return;
     }
     let json = match path {
-        "GET /api/info" => serde_json::json!({ "version": "2.4.6" }),
+        // Approvals: the version it claims, from a file a test can change.
+        "GET /api/info" => {
+            let version = std::env::var("FTLL_FAKE_VERSION_FILE")
+                .ok()
+                .and_then(|file| std::fs::read_to_string(file).ok())
+                .unwrap_or_else(|| "2.4.6".into());
+            serde_json::json!({ "version": version.trim() })
+        }
         "GET /api/model/default" => {
             serde_json::json!({ "data": { "id": "big-pickle", "providerID": "opencode" } })
         }
@@ -132,6 +142,15 @@ async fn answer(conn: TcpStream, sessions: std::sync::Arc<std::sync::atomic::Ato
         "POST /api/session" => {
             let n = sessions.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
             serde_json::json!({ "data": { "id": format!("ses_{n}") } })
+        }
+        // Approvals
+        _ if path.starts_with("PATCH /api/session/") => {
+            let patch: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            *PERMISSIONS.lock().unwrap() = patch["permissions"].clone();
+            serde_json::json!({})
+        }
+        _ if path.starts_with("GET /api/session/") && path.matches('/').count() == 3 => {
+            serde_json::json!({ "data": { "permissions": PERMISSIONS.lock().unwrap().clone() } })
         }
         _ => serde_json::json!({ "data": {} }),
     };
@@ -196,6 +215,7 @@ async fn a_server_that_dies_fails_its_runs_and_is_replaced() {
         .start_session(StartSession {
             directory: dir.path().to_string_lossy().into_owned(),
             model: None,
+            project_config: true,
         })
         .await
         .unwrap();
@@ -247,5 +267,62 @@ async fn a_server_that_dies_fails_its_runs_and_is_replaced() {
             "dropping the backend stops the replacement too"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+// Approvals, review 5 F5: an OpenCode updated while FTLL runs isn't used when the server restarts;
+// once the audited version is back, the next restart takes over.
+#[tokio::test]
+async fn a_restart_runs_only_the_audited_opencode_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let (pidfile, version) = (dir.path().join("opencode.pid"), dir.path().join("version"));
+    std::fs::write(&version, "2.4.6").unwrap();
+    let config = ServerConfig {
+        binary: launcher(dir.path()),
+        pidfile: Some(pidfile.clone()),
+        watchdog: watchdog(),
+        env: vec![("FTLL_FAKE_VERSION_FILE".into(), version.clone().into())],
+        ..ServerConfig::default()
+    };
+    let (sink, _events) = mpsc::unbounded_channel();
+    let backend = OpenCode::start(&config, sink).await.unwrap();
+    let session = backend
+        .start_session(StartSession {
+            directory: dir.path().to_string_lossy().into_owned(),
+            model: None,
+            project_config: true,
+        })
+        .await
+        .unwrap();
+
+    std::fs::write(&version, "2.5.0").unwrap();
+    let first = recorded_pid(&pidfile).unwrap();
+    std::process::Command::new("kill")
+        .args(["-KILL", &first.to_string()])
+        .status()
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let refused = backend
+        .send(&session, &RunId::from("run_refused"), &message(), "work".into())
+        .await;
+    println!("with OpenCode 2.5.0 installed: {refused:?}");
+    assert!(refused.is_err(), "no server of an unaudited version took over");
+
+    std::fs::write(&version, "2.4.6").unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+    for attempt in 0.. {
+        let run = RunId::from(format!("run_{attempt}").as_str());
+        if backend
+            .send(&session, &run, &message(), "work".into())
+            .await
+            .is_ok()
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the audited version is used again"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }

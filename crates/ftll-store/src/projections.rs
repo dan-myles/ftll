@@ -12,7 +12,7 @@ fn status_text<T: serde::Serialize>(status: &T) -> Result<String> {
         .to_owned())
 }
 
-fn load<T: serde::de::DeserializeOwned>(tx: &Transaction<'_>, sql: &str, id: &str) -> Result<T> {
+pub(super) fn load<T: serde::de::DeserializeOwned>(tx: &Transaction<'_>, sql: &str, id: &str) -> Result<T> {
     let text: Option<String> = tx.query_row(sql, [id], |row| row.get(0)).optional()?;
     let text =
         text.ok_or_else(|| StoreError::Invalid(format!("an event names {id}, which doesn't exist")))?;
@@ -31,7 +31,12 @@ fn save_thread(tx: &Transaction<'_>, thread: &Thread) -> Result<()> {
     Ok(())
 }
 
-fn update_thread(tx: &Transaction<'_>, id: &str, at: Millis, change: impl FnOnce(&mut Thread)) -> Result<()> {
+pub(super) fn update_thread(
+    tx: &Transaction<'_>,
+    id: &str,
+    at: Millis,
+    change: impl FnOnce(&mut Thread),
+) -> Result<()> {
     let mut thread: Thread = load(tx, "SELECT json FROM threads WHERE id = ?1", id)?;
     change(&mut thread);
     thread.updated_at = at;
@@ -182,6 +187,13 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
             }
             tx.execute("DELETE FROM threads WHERE id = ?1", [thread.as_str()])?;
         }
+        // Approvals
+        Event::ThreadStatusChanged { .. }
+        | Event::ThreadRuntimeModeSet { .. }
+        | Event::DefaultRuntimeModeSet { .. }
+        | Event::ThreadPermissionsGranted { .. }
+        | Event::ThreadPermissionRevoked { .. }
+        | Event::ProjectTrustSet { .. } => super::approvals::apply(tx, event, at)?,
         // Commander: its subjects project into tables of their own, in the same transaction.
         Event::Machine(_)
         | Event::Placement(_)

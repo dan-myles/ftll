@@ -39,6 +39,9 @@ pub fn new_thread(
         workspace: None,
         // Commander: a satellite's threads are its own.
         machine: None,
+        runtime_mode: Default::default(),
+        grants: Vec::new(),
+        project_config: true,
     }
 }
 
@@ -57,14 +60,21 @@ pub fn new_item_id() -> TurnItemId {
 }
 
 /// What an item still running becomes when its run ends: text keeps what streamed and stops
-/// streaming; anything else that never finished failed with the run.
+/// streaming; anything else that never finished failed with the run. An unanswered approval or
+/// question stays as it is: it ends when the backend says it settled or expired (the execution
+/// that asked ended, its server died, or it is gone on reading back), and when ftlld restarts. A
+/// run's end can't decide it, as a request isn't always filed under the run that asked it.
 pub fn close(mut item: TurnItem, outcome: &RunOutcome, now: i64) -> TurnItem {
-    item.ended_at = item.ended_at.or(Some(now));
+    if item.body.request().is_none() {
+        item.ended_at = item.ended_at.or(Some(now));
+    }
     match &mut item.body {
         TurnItemBody::AssistantMessage { streaming, .. } | TurnItemBody::Reasoning { streaming, .. } => {
             *streaming = false;
             item.status = ItemStatus::Completed;
         }
+        // Approvals: requests settle by what the backend says of them.
+        TurnItemBody::ApprovalRequest { .. } | TurnItemBody::UserInputRequest { .. } => {}
         _ => {
             item.status = match outcome {
                 RunOutcome::Completed => ItemStatus::Completed,
@@ -152,11 +162,21 @@ pub fn merge_body(before: TurnItemBody, after: TurnItemBody) -> TurnItemBody {
                 action,
                 resources,
                 decision,
+                kind,
+                always,
+                diff,
+                reason,
+                subagent,
             },
             TurnItemBody::ApprovalRequest {
                 action: a,
                 resources: r,
                 decision: d,
+                kind: k,
+                always: al,
+                diff: df,
+                reason: re,
+                subagent: sa,
                 ..
             },
         ) => TurnItemBody::ApprovalRequest {
@@ -164,6 +184,16 @@ pub fn merge_body(before: TurnItemBody, after: TurnItemBody) -> TurnItemBody {
             action: if a.is_empty() { action } else { a },
             resources: if r.is_empty() { resources } else { r },
             decision: d.or(decision),
+            // Approvals: a later update that says less keeps what was known.
+            kind: if k == ftll_protocol::ApprovalKind::Other {
+                kind
+            } else {
+                k
+            },
+            always: if al.is_empty() { always } else { al },
+            diff: df.or(diff),
+            reason: re.or(reason),
+            subagent: sa.or(subagent),
         },
         (
             TurnItemBody::AssistantMessage { text, .. },

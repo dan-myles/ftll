@@ -34,6 +34,8 @@ pub struct State {
     pub orchestrators: Vec<crate::sidebar::orchestrators::Orchestrator>,
     // terminal
     pub terminal: crate::terminal::Terminals,
+    // Approvals
+    pub approvals: crate::approvals::Ui,
 }
 
 impl State {
@@ -63,7 +65,11 @@ impl State {
             self.transcript.observe(item);
         }
         let log = self.store.log.clone();
+        let retry = self.approvals.on_update(&update);
         self.store.apply(update);
+        if let Some(command) = retry {
+            self.retry(command);
+        }
         if log.is_some() && self.store.log != log {
             // The selection named a thread in a log that's gone.
             self.selected = None;
@@ -74,7 +80,7 @@ impl State {
         self.transcript.sync(view);
     }
 
-    fn send(&mut self, command: Command) -> Option<RequestId> {
+    pub(crate) fn send(&mut self, command: Command) -> Option<RequestId> {
         match &self.outbox {
             Some(outbox) => {
                 self.notice = None;
@@ -150,11 +156,7 @@ impl State {
         let Some(id) = &self.selected else { return false };
         match self.store.threads.get(id) {
             Some(view) => view.running(),
-            None => self
-                .store
-                .shell
-                .thread(id)
-                .is_some_and(|t| t.status == ftll_protocol::ThreadStatus::Running),
+            None => self.store.shell.thread(id).is_some_and(|t| t.status.is_running()),
         }
     }
 
@@ -178,7 +180,16 @@ impl State {
             .runs
             .iter()
             .rev()
-            .find(|r| r.status == ftll_protocol::RunStatus::Running);
+            .find(|r| r.status == ftll_protocol::RunStatus::Running)
+            // Approvals: with no run of its own, the thread may still wait on its subagents, which
+            // Stop ends too.
+            .or_else(|| {
+                view.thread
+                    .status
+                    .is_running()
+                    .then(|| view.runs.last())
+                    .flatten()
+            });
         if let Some(run) = running.map(|r| r.id.clone()) {
             let thread = view.thread.id.clone();
             self.send(Command::RunInterrupt { thread, run });

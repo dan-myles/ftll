@@ -27,6 +27,7 @@ fn project(id: &str, name: &str) -> Project {
         created_at: 0,
         sidebar: ProjectSidebar::default(),
         checkouts: Vec::new(),
+        trust: Default::default(),
     }
 }
 
@@ -51,6 +52,9 @@ fn thread(id: &str, project: &str, title: &str, status: ThreadStatus, shelf: She
         },
         workspace: None,
         machine: None,
+        runtime_mode: Default::default(),
+        grants: Vec::new(),
+        project_config: true,
     }
 }
 
@@ -364,6 +368,7 @@ pub fn hill(s: &mut State) {
         topic: Topic::Shell,
         item: StreamItem::Shell(ShellSnapshot {
             seq: Seq(40),
+            default_runtime_mode: Default::default(),
             projects: vec![
                 project("p-ftll", "ftll"),
                 project("p-kit", "rune-kit"),

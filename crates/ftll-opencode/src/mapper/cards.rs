@@ -50,6 +50,8 @@ pub struct PeriodOf {
     pub ended: Option<(ItemStatus, Option<String>)>,
     /// The ids of the prompts it took.
     pub prompts: Vec<String>,
+    /// The text of each of `prompts`, if stored.
+    pub prompt_text: Vec<Option<String>>,
     /// When it ended, by its idle marker.
     pub end: Option<f64>,
 }
@@ -98,13 +100,24 @@ pub fn child_periods(messages: &[serde_json::Value]) -> Vec<PeriodOf> {
             .filter_map(|m| m.pointer("/time/created").and_then(serde_json::Value::as_f64))
             .fold(None, |min: Option<f64>, t| Some(min.map_or(t, |m| m.min(t))))
     };
-    let prompts = |period: &[serde_json::Value]| {
+    type User = (String, Option<String>);
+    let users = |period: &[serde_json::Value]| -> Vec<User> {
         period
             .iter()
             .filter(|m| m.get("type").and_then(serde_json::Value::as_str) == Some("user"))
-            .filter_map(|m| m.get("id").and_then(serde_json::Value::as_str).map(str::to_owned))
+            .filter_map(|m| {
+                let id = m.get("id").and_then(serde_json::Value::as_str)?.to_owned();
+                let text = m
+                    .get("text")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned);
+                Some((id, text))
+            })
             .collect()
     };
+    let prompts = |period: &[serde_json::Value]| users(period).into_iter().map(|(id, ..)| id).collect();
+    let prompt_text =
+        |period: &[serde_json::Value]| users(period).into_iter().map(|(.., text)| text).collect();
     let mut out: Vec<PeriodOf> = ended
         .iter()
         .filter_map(|period| {
@@ -112,6 +125,7 @@ pub fn child_periods(messages: &[serde_json::Value]) -> Vec<PeriodOf> {
                 start: start(period)?,
                 ended: super::child_ending(period),
                 prompts: prompts(period),
+                prompt_text: prompt_text(period),
                 end: period
                     .first()
                     .and_then(|marker| marker.pointer("/time/created"))
@@ -124,6 +138,7 @@ pub fn child_periods(messages: &[serde_json::Value]) -> Vec<PeriodOf> {
             start: begun,
             ended: None,
             prompts: prompts(&open),
+            prompt_text: prompt_text(&open),
             end: None,
         });
     }
@@ -178,6 +193,11 @@ pub(super) struct Periods {
     pub cards: Vec<CardRef>,
     /// Ended periods whose report hasn't come, oldest first.
     pub ended: VecDeque<Ended>,
+    /// The running period, seen starting, took a prompt from the inbox.
+    pub took: bool,
+    /// Cards the running period took on its start from [`Attach::Next`], by key. Its first take
+    /// confirms them; if it ends having taken nothing (interrupted first), they wait for the next.
+    pub guessed: Vec<String>,
 }
 
 impl Mapper {
@@ -232,6 +252,11 @@ impl Mapper {
                 .find(|c| c.root == root && c.key == key)
         }) {
             card.returned = true;
+            // Newer than any read asked before: such a read, not knowing its prompt went out,
+            // says nothing of it. One already placed in a period took its prompt there.
+            if !matches!(card.state, Attach::Period(_)) {
+                card.changed = tick;
+            }
             if card.state == Attach::Awaiting {
                 card.to(Attach::Unknown, tick);
             }
@@ -379,6 +404,8 @@ impl Mapper {
                 }
             }
             ("session.inbox.delivered", Some(id)) => {
+                periods.took = true;
+                periods.guessed.clear();
                 let now = periods.count;
                 if let Some(card) = periods
                     .cards
@@ -403,9 +430,12 @@ impl Mapper {
                     info.card = next;
                 }
                 let now = periods.count;
+                periods.took = false;
+                periods.guessed.clear();
                 for card in &mut periods.cards {
                     if card.state == Attach::Next {
                         card.to(Attach::Period(now), tick);
+                        periods.guessed.push(card.key.clone());
                     }
                 }
             }
@@ -416,6 +446,7 @@ impl Mapper {
     /// `child`'s period ended live: the cards whose prompts it took (or may have: their place
     /// unknown) close with its outcome and last reply, and wait for its report.
     pub(super) fn child_period_ended(&mut self, child: &str, status: ItemStatus) -> Vec<BackendEventKind> {
+        let tick = self.card_clock;
         let Some(info) = self.children.get_mut(child) else {
             return Vec::new();
         };
@@ -426,6 +457,16 @@ impl Mapper {
         let unseen = info.periods.running != Some(true);
         info.periods.running = Some(false);
         let now = info.periods.count;
+        // Seen from its start to its end, it took no prompt: those it was guessed to take still
+        // wait in the inbox, for the next period.
+        let guessed = std::mem::take(&mut info.periods.guessed);
+        if !unseen && !info.periods.took {
+            for card in &mut info.periods.cards {
+                if card.state == Attach::Period(now) && guessed.contains(&card.key) {
+                    card.to(Attach::Next, tick);
+                }
+            }
+        }
         let result = info.last_text.clone();
         let (closing, open): (Vec<CardRef>, Vec<CardRef>) = std::mem::take(&mut info.periods.cards)
             .into_iter()
@@ -497,6 +538,21 @@ impl Mapper {
         // A card whose call's time is known took the period going then, or the first to begin
         // after: one that ended closes it with its own outcome, one going holds it.
         let mut placed = Vec::new();
+        // Each card's call's prompt, to find it among what the child stored.
+        let texts: std::collections::HashMap<String, String> = self
+            .children
+            .get(child)
+            .into_iter()
+            .flat_map(|info| info.periods.cards.iter())
+            .filter_map(|card| match &self.items.get(&ik(&card.root, &card.key))?.body {
+                TurnItemBody::Subagent { prompt, .. } if !prompt.is_empty() => {
+                    Some((card.key.clone(), prompt.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        // Prompts a card was placed on: no other card takes them.
+        let mut claimed: std::collections::HashSet<String> = std::collections::HashSet::new();
         if let Some(info) = self.children.get_mut(child) {
             let now = info.periods.count;
             info.periods.cards.retain_mut(|card| {
@@ -507,6 +563,7 @@ impl Mapper {
                 if let Some(id) = &card.prompt
                     && let Some(period) = history.iter().find(|p| p.prompts.contains(id))
                 {
+                    claimed.insert(id.clone());
                     return match &period.ended {
                         Some(end) => {
                             placed.push((card.root.clone(), card.key.clone(), end.clone()));
@@ -523,21 +580,55 @@ impl Mapper {
                         }
                     };
                 }
+                // Its call's prompt, found stored: the period that took it.
+                let by_text = texts.get(&card.key).and_then(|text| {
+                    history.iter().find_map(|p| {
+                        p.prompts.iter().zip(&p.prompt_text).find_map(|(id, stored)| {
+                            (stored.as_deref() == Some(text.as_str()) && !claimed.contains(id))
+                                .then_some((p, id))
+                        })
+                    })
+                });
+                if card.state == Attach::Unknown
+                    && let Some((period, id)) = by_text
+                {
+                    claimed.insert(id.clone());
+                    return match &period.ended {
+                        Some(end) => {
+                            placed.push((card.root.clone(), card.key.clone(), end.clone()));
+                            false
+                        }
+                        None if active => {
+                            card.to(Attach::Period(now), tick);
+                            card.prompt = Some(id.clone());
+                            true
+                        }
+                        None => {
+                            placed.push((card.root.clone(), card.key.clone(), (ItemStatus::Failed, None)));
+                            false
+                        }
+                    };
+                }
                 let (Attach::Unknown, Some(at)) = (&card.state, card.called_at) else {
                     return true;
                 };
                 // A period that began during the step that made the call (the call started it);
                 // else the one going as the step began (a follow-up joins it); else the next.
                 let (from, to) = at;
-                let took = history
+                // A period that ended having taken no prompt (stopped before it took one) ran
+                // no call's.
+                let mut could = history
                     .iter()
+                    .filter(|p| p.ended.is_none() || !p.prompts.is_empty());
+                let took = could
+                    .clone()
                     .find(|p| p.start >= from && p.start <= to)
                     .or_else(|| {
-                        history
-                            .iter()
+                        could
+                            .clone()
                             .find(|p| p.start < from && p.end.is_none_or(|end| end >= from))
                     })
-                    .or_else(|| history.iter().find(|p| p.start > to));
+                    .or_else(|| could.find(|p| p.start > to));
                 match took {
                     Some(PeriodOf { ended: Some(end), .. }) => {
                         placed.push((card.root.clone(), card.key.clone(), end.clone()));
@@ -569,6 +660,7 @@ impl Mapper {
             // What it does from here on is for the call that followed it up last.
             if let Some(next) = info.next_card.take() {
                 info.card = next;
+                info.rebound = true;
             }
             // Its reply so far, read back: the result if its end brings none.
             if let Some((_, Some(reply))) = ended {

@@ -73,7 +73,15 @@ fn command_scope(command: &Command) -> Scope {
         | Command::GitSwitch { .. }
         | Command::GitWorktreeRemove { .. }
         // Commander
-        | Command::ProjectAttach { .. } => Scope::Operate,
+        | Command::ProjectAttach { .. }
+        // Approvals: answering requests and questions, a thread's mode and grants, the mode new
+        // threads start in, and the user's choice about a project's own config (the trust card's
+        // answer) are operating, as answering an approval is.
+        | Command::QuestionRespond { .. }
+        | Command::ThreadRuntimeModeSet { .. }
+        | Command::ThreadGrantRevoke { .. }
+        | Command::DefaultRuntimeModeSet { .. }
+        | Command::ProjectTrustSet { .. } => Scope::Operate,
         Command::Machine(command) => match command {
             machine::Command::List => Scope::Read,
             machine::Command::DeviceList
@@ -170,6 +178,19 @@ mod tests {
             Scope::Admin
         );
         assert_eq!(required(&Request::SubscribeLog { after: None }), Scope::Admin);
+    }
+
+    #[test]
+    fn answering_modes_grants_and_project_trust_are_operating() {
+        for json in [
+            r#"{"command":"thread.runtime_mode.set","thread":"t","mode":"full_access"}"#,
+            r#"{"command":"question.respond","thread":"t","request":"q","answers":null}"#,
+            r#"{"command":"runtime_mode.default.set","mode":"full_access"}"#,
+            r#"{"command":"thread.grant.revoke","thread":"t","grant":{"action":"shell","pattern":"git *"}}"#,
+            r#"{"command":"project.trust.set","project":"p","trust":"trusted"}"#,
+        ] {
+            assert_eq!(required(&command(json)), Scope::Operate, "{json}");
+        }
     }
 
     #[test]

@@ -92,6 +92,17 @@ pub const SCENES: &[Scene] = &[
     ("terminal-prompt", crate::terminal::scenes::prompt),
     ("terminal-colours", crate::terminal::scenes::colours),
     ("terminal-split", crate::terminal::scenes::split),
+    // Approvals
+    ("approval-command", crate::approvals::scenes::approval_command),
+    ("approval-edit", crate::approvals::scenes::approval_edit),
+    (
+        "approval-edit-expanded",
+        crate::approvals::scenes::approval_edit_expanded,
+    ),
+    ("question", crate::approvals::scenes::question),
+    ("requests-resolved", crate::approvals::scenes::resolved),
+    ("mode-picker", crate::approvals::scenes::mode_picker),
+    ("trust", crate::approvals::scenes::trust),
 ];
 
 /// The moment fixture activity is stamped from, in ms.
@@ -121,6 +132,7 @@ pub fn empty(s: &mut State) {
             seq: Seq(0),
             projects: vec![],
             threads: vec![],
+            default_runtime_mode: Default::default(),
         }),
     });
 }
@@ -138,6 +150,7 @@ fn project(id: &str, name: &str) -> Project {
         created_at: 0,
         sidebar: Default::default(),
         checkouts: Vec::new(),
+        trust: Default::default(),
     }
 }
 
@@ -154,6 +167,9 @@ fn thread(id: &str, project: &str, title: &str, status: ThreadStatus) -> Thread 
         sidebar: Default::default(),
         workspace: None,
         machine: None,
+        runtime_mode: Default::default(),
+        grants: Vec::new(),
+        project_config: true,
     }
 }
 
@@ -185,6 +201,7 @@ pub fn projects(s: &mut State) {
                     ThreadStatus::Idle,
                 ),
             ],
+            default_runtime_mode: Default::default(),
         }),
     });
 }

@@ -160,7 +160,9 @@ fn run_seeds(first: u64, count: u64) {
 
 #[test]
 fn a_seed_replays_exactly() {
-    for seed in [1, 2, 3] {
+    // Approvals: 773 and 2934 have subagents, standalone asks and read-backs, whose requests
+    // replayed differently while the backend kept them in hash maps.
+    for seed in [1, 2, 3, 773, 2934] {
         let first = random(seed).trace;
         let second = random(seed).trace;
         assert!(first.len() > STEPS, "seed {seed} did something");

@@ -16,10 +16,12 @@
 //! - [`theme`]: the design system from `ftll-design`, re-exported. [`appearance`]: what it keeps
 //!   between frames.
 //! - [`widgets`]: overlays any area can use: menu, toast, confirm.
+//! - [`approvals`]: approval and question cards, the runtime mode picker, and their shortcuts.
 //! - [`scenes`]: named states for headless snapshots.
 
 pub mod app;
 pub mod appearance;
+pub mod approvals;
 pub mod composer;
 pub mod copy;
 pub mod git;
@@ -85,7 +87,13 @@ pub fn run(config: ClientConfig) {
         let Some(config) = config.take() else { return };
         let updates = handle.clone();
         let started = Client::start(config, move |update| {
-            updates.update(move |s: &mut State, _| s.apply(update));
+            updates.update(move |s: &mut State, tx| {
+                s.apply(update);
+                // Approvals: a card that came in waiting rises in.
+                if s.approvals.take_arrival() {
+                    tx.animated();
+                }
+            });
         });
         handle.update(move |s: &mut State, _| match started {
             Ok(client) => s.outbox = Some(Arc::new(client)),

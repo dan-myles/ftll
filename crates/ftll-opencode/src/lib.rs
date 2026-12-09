@@ -14,17 +14,23 @@
 //! - [`sse`], [`mapper`], [`coalesce`]: decoding and mapping events into [`BackendEvent`]s.
 //! - `shell_output`: running shell calls' output, read while they run.
 //! - [`mcp`]: naming an MCP server of FTLL's in `opencode serve`'s start-up config.
+//! - [`approvals`], [`requests`], [`instructions`]: what OpenCode is told about permissions, its
+//!   requests and questions as items, the isolated config FTLL runs it with, and the project's
+//!   instructions on the server that reads no project config.
 //!
 //! [`BackendEvent`]: ftll_backend::BackendEvent
 
 pub mod api;
+pub mod approvals;
 pub mod coalesce;
 pub mod held;
 pub mod http;
 pub mod ids;
+pub mod instructions;
 pub mod mapper;
 pub mod mcp;
 mod pump;
+pub mod requests;
 pub mod routes;
 pub mod server;
 pub mod session;
@@ -42,7 +48,7 @@ use ftll_backend::{
     Backend, BackendError, Capabilities, EventSink, ForkPoint, Forked, MessageRef, Result, SessionId,
     StartSession,
 };
-use ftll_protocol::{ApprovalDecision, ApprovalId, RunId};
+use ftll_protocol::{Answers, ApprovalDecision, ApprovalId, RunId};
 use session::{Input, Options, Shared};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -53,28 +59,39 @@ const MAX_RESTART: Duration = Duration::from_secs(30);
 /// A server that ran this long before exiting counts as having worked: the next restart is quick.
 const STABLE: Duration = Duration::from_secs(60);
 
-/// The OpenCode [`Backend`]. Dropping it stops the event stream and the server.
+/// The OpenCode [`Backend`]. Dropping it stops the event streams and the servers.
+///
+/// Approvals: projects run on one `opencode serve` that reads their own config. A project the user
+/// chose to run without its config gets its sessions on a second server that reads none, started
+/// when first needed; there FTLL gives sessions the project's instructions itself
+/// ([`instructions`]). Its session ids carry [`RESTRICTED`] outside this crate.
 pub struct OpenCode {
+    native: Instance,
+    restricted: Option<Restricted>,
+}
+
+/// Marks a session on the server that reads no project config.
+pub const RESTRICTED: &str = "restricted:";
+
+struct Restricted {
+    config: ServerConfig,
+    events: EventSink,
+    instance: tokio::sync::OnceCell<Instance>,
+}
+
+/// One `opencode serve` (or what stands in for it) and the tasks driving it.
+struct Instance {
     shared: Arc<Shared>,
     tasks: Vec<JoinHandle<()>>,
 }
 
-impl OpenCode {
-    /// Starts `opencode serve` and streams its events into `events`. Returns once the event stream
-    /// is live. If the server exits later, the runs it was executing fail with an error item and a
-    /// new server starts with backoff.
-    pub async fn start(config: &ServerConfig, events: EventSink) -> Result<Self> {
+impl Instance {
+    async fn start(config: &ServerConfig, events: EventSink) -> Result<Self> {
         let (server, client) = Server::start(config).await?;
-        let mut backend = Self::attach(client, events).await?;
-        let supervise = supervise(server, config.clone(), backend.shared.clone());
-        backend.tasks.push(tokio::spawn(supervise));
-        Ok(backend)
-    }
-
-    // Sidebar & thread management
-    /// The API client for the server running now, for checks against OpenCode's own state.
-    pub fn client(&self) -> Option<http::Client> {
-        self.shared.client()
+        let mut instance = Self::attach(client, events).await?;
+        let supervise = supervise(server, config.clone(), instance.shared.clone());
+        instance.tasks.push(tokio::spawn(supervise));
+        Ok(instance)
     }
 
     /// The API client for the server running now, or an error saying none is.
@@ -82,45 +99,21 @@ impl OpenCode {
         self.shared.client().ok_or(BackendError::NotRunning("opencode"))
     }
 
-    /// Drives an OpenCode server something else runs. Returns once the event stream is live.
-    pub async fn attach(client: http::Client, events: EventSink) -> Result<Self> {
+    async fn attach(client: http::Client, events: EventSink) -> Result<Self> {
         let shared = Arc::new(Shared::new(client, events));
         let pump = tokio::spawn(pump::run(shared.clone()));
-        let backend = Self {
+        let instance = Self {
             shared,
             tasks: vec![pump],
         };
-        let limit = backend.shared.wait_limit();
-        let mut connected = backend.shared.connected.subscribe();
+        let limit = instance.shared.wait_limit();
+        let mut connected = instance.shared.connected.subscribe();
         match tokio::time::timeout(limit, connected.wait_for(|live| *live)).await {
-            Ok(Ok(_)) => Ok(backend),
+            Ok(Ok(_)) => Ok(instance),
             _ => Err(BackendError::Other(
                 "the opencode event stream is not connected".into(),
             )),
         }
-    }
-
-    /// Session tasks over `api` with no stream reader or server of their own: the caller drives the
-    /// stream and the server through the returned [`Shared`]. For simulations and tests.
-    pub fn with_api(api: Arc<dyn Api>, events: EventSink, options: Options) -> (Self, Arc<Shared>) {
-        let shared = Arc::new(Shared::with_api(api, events, options));
-        let backend = Self {
-            shared: shared.clone(),
-            tasks: Vec::new(),
-        };
-        (backend, shared)
-    }
-
-    /// Sessions the daemon keeps (from earlier runs, say): kept up to date after a gap, though no
-    /// event has come for them yet.
-    pub fn know(&self, sessions: impl IntoIterator<Item = SessionId>) {
-        self.shared.know(sessions);
-    }
-
-    /// Keeps `session`'s task (and what it knows) alive while the guard lives: for work outside
-    /// it that still needs it, such as an unfinished child or an open card. See [`Shared::oblige`].
-    pub fn oblige(&self, session: &SessionId) -> session::Obligation {
-        self.shared.oblige(session)
     }
 
     /// Asks `session`'s task and waits for its answer.
@@ -136,13 +129,155 @@ impl OpenCode {
             .await
             .unwrap_or_else(|_| Err(BackendError::Other("the session's task stopped".into())))
     }
+
+    /// The session under thread session `root` that asked `request`: known to `root`'s task when
+    /// the request showed live, else found by reading the tree.
+    async fn asker(&self, root: &SessionId, request: &ApprovalId, kind: &'static str) -> Result<SessionId> {
+        let (reply, known) = oneshot::channel();
+        let input = Input::Asker {
+            request: request.clone(),
+            reply,
+        };
+        if self.shared.session(root).send(input).await.is_ok()
+            && let Ok(Some(asker)) = known.await
+        {
+            return Ok(asker);
+        }
+        // A subagent's ask the stream reader saw, though the task no longer holds it.
+        if let Some(asker) = self.shared.asked_in(request) {
+            return Ok(asker);
+        }
+        self.shared
+            .api()
+            .find_asker(root.clone(), kind, request.clone())
+            .await
+    }
 }
 
-impl Drop for OpenCode {
+impl Drop for Instance {
     fn drop(&mut self) {
         // The supervisor owns the server; aborting it drops the server, which stops it.
         for task in &self.tasks {
             task.abort();
+        }
+    }
+}
+
+impl OpenCode {
+    /// Starts `opencode serve` and streams its events into `events`. Returns once the event stream
+    /// is live. If the server exits later, the runs it was executing fail with an error item and a
+    /// new server starts with backoff.
+    pub async fn start(config: &ServerConfig, events: EventSink) -> Result<Self> {
+        Ok(Self {
+            native: Instance::start(config, events).await?,
+            restricted: None,
+        })
+    }
+
+    /// As [`OpenCode::start`], and sessions started without project config run on a server
+    /// started with `restricted` when first needed.
+    pub async fn start_with_restricted(
+        config: &ServerConfig,
+        restricted: ServerConfig,
+        events: EventSink,
+    ) -> Result<Self> {
+        let native = Instance::start(config, events.clone()).await?;
+        Ok(Self {
+            native,
+            restricted: Some(Restricted {
+                config: restricted,
+                events,
+                instance: tokio::sync::OnceCell::new(),
+            }),
+        })
+    }
+
+    /// Drives an OpenCode server something else runs. Returns once the event stream is live.
+    pub async fn attach(client: http::Client, events: EventSink) -> Result<Self> {
+        Ok(Self {
+            native: Instance::attach(client, events).await?,
+            restricted: None,
+        })
+    }
+
+    /// Session tasks over `api` with no stream reader or server of their own: the caller drives the
+    /// stream and the server through the returned [`Shared`]. For simulations and tests.
+    pub fn with_api(api: Arc<dyn Api>, events: EventSink, options: Options) -> (Self, Arc<Shared>) {
+        let shared = Arc::new(Shared::with_api(api, events, options));
+        let backend = Self {
+            native: Instance {
+                shared: shared.clone(),
+                tasks: Vec::new(),
+            },
+            restricted: None,
+        };
+        (backend, shared)
+    }
+
+    /// Sessions the daemon keeps (from earlier runs, say): kept up to date after a gap, though no
+    /// event has come for them yet.
+    pub fn know(&self, sessions: impl IntoIterator<Item = SessionId>) {
+        self.native.shared.know(sessions);
+    }
+
+    /// Keeps `session`'s task (and what it knows) alive while the guard lives: for work outside
+    /// it that still needs it, such as an unfinished child or an open card. See [`Shared::oblige`].
+    pub fn oblige(&self, session: &SessionId) -> session::Obligation {
+        if let Some(id) = session.0.strip_prefix(RESTRICTED)
+            && let Some(instance) = self.restricted.as_ref().and_then(|r| r.instance.get())
+        {
+            return instance.shared.oblige(&SessionId(id.to_owned()));
+        }
+        self.native.shared.oblige(session)
+    }
+
+    /// The API client for the native server running now, for checks against OpenCode's own state;
+    /// none for a backend made [`OpenCode::with_api`].
+    pub fn client(&self) -> Option<http::Client> {
+        self.native.shared.client()
+    }
+
+    /// The client for the server `session` lives on, and its id there: for checks against it.
+    pub async fn client_for(&self, session: &SessionId) -> Result<(http::Client, SessionId)> {
+        let (instance, session) = self.route(session).await?;
+        let client = instance
+            .shared
+            .client()
+            .ok_or_else(|| BackendError::Other("no server of its own".into()))?;
+        Ok((client, session))
+    }
+
+    /// The server that reads no project config, started now if it isn't running.
+    async fn restricted(&self) -> Result<&Instance> {
+        let restricted = self.restricted.as_ref().ok_or(BackendError::Unsupported {
+            backend: ID,
+            feature: "running a project without its own config",
+        })?;
+        restricted
+            .instance
+            .get_or_try_init(|| async {
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ftll_backend::BackendEvent>();
+                let mut instance = Instance::start(&restricted.config, tx).await?;
+                instance.shared.instructions.enable();
+                let events = restricted.events.clone();
+                instance.tasks.push(tokio::spawn(async move {
+                    while let Some(mut event) = rx.recv().await {
+                        event.session = SessionId(format!("{RESTRICTED}{}", event.session));
+                        if events.send(event).is_err() {
+                            return;
+                        }
+                    }
+                }));
+                Ok(instance)
+            })
+            .await
+    }
+
+    /// The server `session` lives on, and its id there.
+    async fn route(&self, session: &SessionId) -> Result<(&Instance, SessionId)> {
+        match session.0.strip_prefix(RESTRICTED) {
+            Some(id) => Ok((self.restricted().await?, SessionId(id.to_owned()))),
+            None => Ok((&self.native, session.clone())),
         }
     }
 }
@@ -199,17 +334,36 @@ impl Backend for OpenCode {
     }
 
     async fn start_session(&self, request: StartSession) -> Result<SessionId> {
-        self.shared
+        if request.project_config {
+            return self
+                .native
+                .shared
+                .api()
+                .create_session(request.directory, request.model)
+                .await;
+        }
+        let instance = self.restricted().await?;
+        let directory = request.directory.clone();
+        let session = instance
+            .shared
             .api()
             .create_session(request.directory, request.model)
-            .await
+            .await?;
+        // Approvals: the project's own instructions, which this server doesn't read. A failure here
+        // is tried again before the first prompt, which fails if it still can't be done.
+        if let Err(error) = instructions::attach(&instance.shared, &session, &directory).await {
+            tracing::warn!(%session, %error, "could not attach the project's instructions yet");
+        }
+        Ok(SessionId(format!("{RESTRICTED}{session}")))
     }
 
     /// Sends `text` once the event stream is live. A Stop while it waits cancels it: the prompt
     /// never goes out and the run ends interrupted.
     async fn send(&self, session: &SessionId, run: &RunId, message: &MessageRef, text: String) -> Result<()> {
+        let (instance, session) = self.route(session).await?;
         let (run, id) = (run.clone(), message.0.clone());
-        self.ask(session, |done| Input::Send { run, id, text, done })
+        instance
+            .ask(&session, |done| Input::Send { run, id, text, done })
             .await
     }
 
@@ -218,9 +372,12 @@ impl Backend for OpenCode {
     }
 
     /// Stops `run` if it is the one going; a Stop for an ended or other run does nothing.
+    /// Approvals: one that reaches the thread's work stops its subagents too, and fails naming how
+    /// many it couldn't (see [`session::Input::Stop`]).
     async fn interrupt(&self, session: &SessionId, run: &RunId) -> Result<()> {
+        let (instance, session) = self.route(session).await?;
         let run = run.clone();
-        self.ask(session, |done| Input::Stop { run, done }).await
+        instance.ask(&session, |done| Input::Stop { run, done }).await
     }
 
     async fn answer_approval(
@@ -229,27 +386,73 @@ impl Backend for OpenCode {
         approval: &ApprovalId,
         decision: ApprovalDecision,
     ) -> Result<()> {
-        // Transcript: a subagent's ask is shown in its root's thread but answered in the child
-        // session that asked it.
-        let asked = self.shared.asked_in(approval).unwrap_or_else(|| session.clone());
-        self.shared
+        let (instance, session) = self.route(session).await?;
+        let asker = instance.asker(&session, approval, "permission").await?;
+        // "Always allow" is a grant FTLL keeps: OpenCode lets this one request through, and never
+        // saves a rule of its own.
+        let decision = match decision {
+            ApprovalDecision::Always => ApprovalDecision::Once,
+            decision => decision,
+        };
+        instance
+            .shared
             .api()
-            .reply_permission(asked, approval.clone(), decision)
+            .reply_permission_at(asker, approval.clone(), decision)
             .await
+    }
+
+    async fn answer_question(
+        &self,
+        session: &SessionId,
+        request: &ApprovalId,
+        answers: Option<Answers>,
+    ) -> Result<()> {
+        let (instance, session) = self.route(session).await?;
+        let asker = instance.asker(&session, request, "form").await?;
+        instance
+            .shared
+            .api()
+            .answer_form_at(asker, request.clone(), answers)
+            .await
+    }
+
+    async fn prepare_session(&self, session: &SessionId) -> Result<()> {
+        let (instance, session) = self.route(session).await?;
+        let api = instance.shared.api();
+        api.prepare_session(session.clone()).await?;
+        // Approvals: on the server without project config, the session's instructions follow its
+        // folder; they are attached before each prompt goes out.
+        if instance.shared.instructions.enabled()
+            && let Some(directory) = api.session_directory(session.clone()).await?
+        {
+            instance.shared.instructions.track(&session, &directory);
+        }
+        Ok(())
     }
 
     // Sidebar & thread management
 
     async fn delete_session(&self, session: &SessionId) -> Result<()> {
-        self.running()?.delete_session(session).await
+        let (instance, session) = self.route(session).await?;
+        instance.running()?.delete_session(&session).await
     }
 
     async fn fork_session(&self, session: &SessionId, at: ForkPoint) -> Result<Forked> {
-        let client = self.running()?;
-        let source = client.user_messages(session).await?;
+        let restricted = session.0.starts_with(RESTRICTED);
+        let (instance, session) = self.route(session).await?;
+        let client = instance.running()?;
+        let source = client.user_messages(&session).await?;
         let cut = fork_cut(&source, &at)?;
-        let forked = client.fork_session(session, cut.before.as_deref()).await?;
-        let copies = client.user_messages(&forked).await?;
+        let forked = client.fork_session(&session, cut.before.as_deref()).await?;
+        // Approvals: a fork of a session on the server without project config lives there too.
+        let forked = if restricted {
+            SessionId(format!("{RESTRICTED}{forked}"))
+        } else {
+            forked
+        };
+        let copies = client
+            .user_messages(&SessionId(forked.0.trim_start_matches(RESTRICTED).to_owned()))
+            .await?;
         if copies.len() != cut.kept.len() {
             return Err(BackendError::Other(format!(
                 "opencode's fork kept {} user messages, expected {}",
@@ -264,14 +467,13 @@ impl Backend for OpenCode {
     }
 
     async fn set_title(&self, session: &SessionId, title: &str) -> Result<()> {
-        self.shared
-            .api()
-            .set_title(session.clone(), title.to_owned())
-            .await
+        let (instance, session) = self.route(session).await?;
+        instance.shared.api().set_title(session, title.to_owned()).await
     }
 
     async fn generate_title(&self, session: &SessionId) -> Result<String> {
-        let text = self.running()?.generate(session, TITLE_PROMPT).await?;
+        let (instance, session) = self.route(session).await?;
+        let text = instance.running()?.generate(&session, TITLE_PROMPT).await?;
         title_from(&text).ok_or_else(|| ftll_backend::BackendError::Other("the model gave no title".into()))
     }
 }

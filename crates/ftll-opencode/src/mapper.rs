@@ -22,8 +22,7 @@ use tokio::time::Instant;
 
 use ftll_backend::{BackendEvent, BackendEventKind, SessionId};
 use ftll_protocol::{
-    ApprovalDecision, ApprovalId, FilePatch, ImagePart, ItemStatus, RunOutcome, Todo, TodoStatus, TokenUsage,
-    TurnItemBody,
+    FilePatch, ImagePart, ItemStatus, RunOutcome, Todo, TodoStatus, TokenUsage, TurnItemBody,
 };
 use serde_json::Value;
 
@@ -98,6 +97,10 @@ pub struct Mapper {
     /// Subagent cards closed, by [`ik`], with how: a late "running" keeps one closed.
     closed_cards: HashMap<String, ItemStatus>,
     closed_order: std::collections::VecDeque<String>,
+    /// Approvals: permission requests and questions, the root's and its children's.
+    requests: crate::requests::Requests,
+    /// Request ends a child's work brought about, not yet reported.
+    requests_ended: Vec<BackendEvent>,
 }
 
 #[derive(Debug, Clone)]
@@ -127,6 +130,9 @@ struct Child {
     /// The card of a call that followed it up, shown once the child takes its prompt or starts
     /// its next period.
     next_card: Option<String>,
+    /// A read moved it to `next_card`: live events held during the read, tagged with the card
+    /// before, are of the period the read found going.
+    rebound: bool,
     /// The last of its messages seen live.
     last_seen: Option<String>,
 }
@@ -449,31 +455,52 @@ fn with_result(body: &mut TurnItemBody, result: &Value, failed: bool, written: O
 }
 
 fn approval(request: &Value) -> Option<(String, TurnItemBody)> {
-    let id = str_at(request, &["id"])?;
-    let resources = request
-        .get("resources")
-        .and_then(Value::as_array)
-        .map(|list| list.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-        .unwrap_or_default();
-    let body = TurnItemBody::ApprovalRequest {
-        approval: ApprovalId(id.to_owned()),
-        action: str_at(request, &["action"]).unwrap_or_default().to_owned(),
-        resources,
-        decision: None,
-    };
-    Some((format!("approval:{id}"), body))
-}
-
-fn decision(reply: &str) -> Option<ApprovalDecision> {
-    match reply {
-        "once" => Some(ApprovalDecision::Once),
-        "always" => Some(ApprovalDecision::Always),
-        "reject" => Some(ApprovalDecision::Reject),
-        _ => None,
-    }
+    crate::requests::approval(request)
 }
 
 impl Mapper {
+    // Approvals
+    pub fn requests(&mut self) -> &mut crate::requests::Requests {
+        &mut self.requests
+    }
+
+    pub fn requests_ref(&self) -> &crate::requests::Requests {
+        &self.requests
+    }
+
+    /// Hands what concerns requests to the requests module: the asks and their answers, and a
+    /// child's comings and goings, which also go on to the rest of the mapper.
+    fn map_request(&mut self, kind: &str, data: &Value) -> Option<Vec<BackendEvent>> {
+        let session = str_at(data, &["sessionID"]);
+        let child = session.filter(|s| self.root.as_deref().is_some_and(|root| root != *s));
+        match kind {
+            "session.created" => {
+                self.requests.map(kind, data);
+                None
+            }
+            "session.execution.started" if child.is_some() => {
+                self.requests.map(crate::requests::SUBAGENT_STARTED, data);
+                None
+            }
+            "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted"
+                if child.is_some() =>
+            {
+                let ended = self.requests.map(crate::requests::SUBAGENT_ENDED, data);
+                // Its requests' ends go out first; the rest of the mapper sees the end too.
+                if let Some(ended) = ended.filter(|e| !e.is_empty()) {
+                    self.requests_ended.extend(ended);
+                }
+                None
+            }
+            _ => self.requests.map(kind, data),
+        }
+    }
+
+    /// Request ends a child's work brought about, to report.
+    pub fn take_requests_ended(&mut self) -> Vec<BackendEvent> {
+        std::mem::take(&mut self.requests_ended)
+    }
+
     /// The server went away: nothing it ran is open any more. Which card each child belongs to
     /// stays, since sessions outlive the server.
     /// Forgets open items, as when the server running them is gone; what stand-ins show is kept,
@@ -538,6 +565,11 @@ impl Mapper {
                 return Vec::new();
             }
             _ => {}
+        }
+        // Approvals: requests and questions, the root's and its children's, are the requests
+        // module's, shown at once (a child's isn't held for its card: someone must answer it).
+        if let Some(mapped) = self.map_request(kind, data) {
+            return mapped;
         }
         let Some(session) = str_at(data, &["sessionID"]) else {
             return Vec::new();
@@ -658,6 +690,7 @@ impl Mapper {
                 floor: previous.as_ref().and_then(|p| p.floor),
                 periods: previous.as_ref().map(|p| p.periods.clone()).unwrap_or_default(),
                 next_card: None,
+                rebound: false,
                 last_seen: previous.as_ref().and_then(|p| p.last_seen.clone()),
                 last_text: previous.and_then(|p| p.last_text),
             },
@@ -711,6 +744,13 @@ impl Mapper {
 
     /// Maps `event` as it would have been mapped when it arrived, with its child bound to `card`
     /// then: a held event keeps the call it belonged to, though a later call reused its child.
+    /// Whether a read moved `child` to the call that followed it up, since last asked.
+    pub fn take_rebound(&mut self, child: &str) -> bool {
+        self.children
+            .get_mut(child)
+            .is_some_and(|info| std::mem::take(&mut info.rebound))
+    }
+
     pub fn map_as(&mut self, event: &Value, child: &str, card: Option<&str>) -> Vec<BackendEvent> {
         let saved = match (card, self.children.get_mut(child)) {
             (Some(card), Some(bound)) if bound.card != card => {
@@ -1210,29 +1250,6 @@ impl Mapper {
                 let text = background_result(str_at(item, &["payload", "text"]).unwrap_or_default());
                 let state = str_at(item, &["payload", "metadata", "state"]).unwrap_or("completed");
                 self.child_reported(child, state, text)
-            }
-            "permission.asked" => match approval(data) {
-                Some((key, body)) => {
-                    vec![self.upsert(format!("{prefix}{key}"), ItemStatus::Running, body, parent)]
-                }
-                None => Vec::new(),
-            },
-            "permission.replied" => {
-                let Some(id) = str_at(data, &["requestID"]) else {
-                    return Vec::new();
-                };
-                let key = format!("{prefix}approval:{id}");
-                let reply = str_at(data, &["reply"]).and_then(decision);
-                let mut body = self.known(&key).unwrap_or(TurnItemBody::ApprovalRequest {
-                    approval: ApprovalId(id.to_owned()),
-                    action: String::new(),
-                    resources: Vec::new(),
-                    decision: None,
-                });
-                if let TurnItemBody::ApprovalRequest { decision, .. } = &mut body {
-                    *decision = reply;
-                }
-                vec![self.upsert(key, ItemStatus::Completed, body, parent)]
             }
             "session.step.failed" => {
                 if str_at(data, &["error", "type"]) == Some("aborted") {
@@ -2526,10 +2543,15 @@ mod tests {
                     "approval:per_1",
                     ItemStatus::Running,
                     TurnItemBody::ApprovalRequest {
-                        approval: ApprovalId("per_1".into()),
+                        approval: ftll_protocol::ApprovalId("per_1".into()),
                         action: "edit".into(),
                         resources: vec!["made.txt".into()],
                         decision: None,
+                        kind: ftll_protocol::ApprovalKind::FileEdit,
+                        always: vec!["*".into()],
+                        diff: None,
+                        reason: None,
+                        subagent: None,
                     }
                 ),
             ],

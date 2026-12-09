@@ -9,7 +9,7 @@ use ftll_client::Connection;
 use rune::{Cx, El, KeyEvent, Tx, col, row};
 
 use crate::theme::{self, Status, Theme, glass, parts, space, text};
-use crate::{sidebar, thread};
+use crate::{approvals, sidebar, thread};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let th = s.theme(cx);
@@ -22,6 +22,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w(0.0)
         .h_full()
         .children(banner(s, &th))
+        // Approvals: a project's config waits for the user's trust choice.
+        .children(approvals::trust_card(s, &th))
         .child(thread::view(s, &th, window));
     // git and design: the right panel beside the main column.
     let main = row()
@@ -63,6 +65,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             s.git_focused();
         }
     })
+    // Approvals: the waiting card's keys come before the focused control's.
+    .on_key_preview(approvals::on_key)
 }
 
 /// App-wide keys the focused control didn't use.
@@ -70,6 +74,9 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     // git: the diff panel, its find, the branch picker and the bar's menus; first, so an open
     // picker gets its arrows.
     crate::git::on_key(s, key, tx)
+        // Approvals: the open card's keys (↵ allows once, ⇧↵ always, esc denies), then the mode
+        // picker's.
+        || crate::approvals::on_key(s, key, tx)
         // Sidebar & thread management
         || sidebar::on_key(s, key, tx)
         // Transcript: find in thread, and the zoomed image.
@@ -100,6 +107,8 @@ fn banner(s: &State, th: &Theme) -> Option<El> {
         // Commander: a message for an offline machine, with its one action.
         _ if s.offline.unsent.is_some() => return crate::offline::banner(s, th),
         (_, Some(notice), _) => notice.clone(),
+        // Approvals: the trust card says it already.
+        (_, _, Some(_)) if s.approvals.trust.is_some() => return None,
         (_, _, Some(error)) => error.clone(),
         _ => return None,
     };

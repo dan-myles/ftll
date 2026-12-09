@@ -502,6 +502,7 @@ fn big_shell(threads: usize) -> State {
     let mut s = State::default();
     let projects: Vec<Project> = (0..10)
         .map(|i| Project {
+            trust: Default::default(),
             id: format!("p{i}").as_str().into(),
             name: format!("project-{i}"),
             path: format!("/src/project-{i}"),
@@ -518,6 +519,9 @@ fn big_shell(threads: usize) -> State {
     ];
     let threads: Vec<Thread> = (0..threads)
         .map(|i| Thread {
+            runtime_mode: Default::default(),
+            grants: Vec::new(),
+            project_config: true,
             id: format!("t{i}").as_str().into(),
             project: format!("p{}", i % 10).as_str().into(),
             title: format!("Thread number {i} with a reasonably long title"),
@@ -538,6 +542,7 @@ fn big_shell(threads: usize) -> State {
     s.apply(Update::Stream {
         topic: Topic::Shell,
         item: StreamItem::Shell(ShellSnapshot {
+            default_runtime_mode: Default::default(),
             seq: Seq(1),
             projects,
             threads,

@@ -3,7 +3,6 @@
 
 use base64::Engine;
 use ftll_backend::{BackendError, Result, SessionId};
-use ftll_protocol::{ApprovalDecision, ApprovalId};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -108,7 +107,7 @@ impl Client {
     }
 
     /// An ordinary request, bounded by [`Deadlines::request`].
-    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+    pub(crate) fn request(&self, method: Method, path: &str) -> RequestBuilder {
         self.unbounded(method, path).timeout(self.deadlines.request)
     }
 
@@ -160,7 +159,7 @@ impl Client {
             .map_err(|e| http_error(operation, e))
     }
 
-    async fn json(&self, operation: &str, request: RequestBuilder) -> Result<Value> {
+    pub(crate) async fn json(&self, operation: &str, request: RequestBuilder) -> Result<Value> {
         let response = request.send().await.map_err(|e| http_error(operation, e))?;
         let response = self.check(operation, response).await?;
         response.json().await.map_err(|e| http_error(operation, e))
@@ -193,7 +192,11 @@ impl Client {
     /// Creates a session on `model`; with none, on OpenCode's default, or [`FALLBACK_MODEL`] when
     /// OpenCode has no default (a fresh install), since a session without a model can't run.
     pub async fn create_session(&self, directory: &str, model: Option<&str>) -> Result<SessionId> {
-        let mut body = json!({ "location": { "directory": directory } });
+        // Approvals: every session asks FTLL before acting, and its subagents copy that.
+        let mut body = json!({
+            "location": { "directory": directory },
+            "permissions": crate::approvals::fixed_rules(),
+        });
         match model {
             Some(model) => body["model"] = model_ref(model)?,
             None if self.default_model(directory).await?.is_none() => {
@@ -279,28 +282,6 @@ impl Client {
             .await
             .map_err(|e| http_error("session.inbox.cancel", e))?;
         self.check("session.inbox.cancel", response).await.map(drop)
-    }
-
-    pub async fn reply_permission(
-        &self,
-        session: &SessionId,
-        approval: &ApprovalId,
-        decision: ApprovalDecision,
-    ) -> Result<()> {
-        let decision = match decision {
-            ApprovalDecision::Once => "once",
-            ApprovalDecision::Always => "always",
-            ApprovalDecision::Reject => "reject",
-        };
-        let path = format!("/api/session/{session}/permission/{approval}/reply");
-        let request = self
-            .request(Method::POST, &path)
-            .json(&json!({ "decision": decision }));
-        let response = request
-            .send()
-            .await
-            .map_err(|e| http_error("permission.reply", e))?;
-        self.check("permission.reply", response).await.map(drop)
     }
 
     // Sidebar & thread management

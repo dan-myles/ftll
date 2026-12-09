@@ -113,6 +113,7 @@ async fn a_recovered_item_and_its_late_live_copy_are_one_item_in_its_run() {
             ),
         ])
         .await;
+    daemon.orchestrator.replies_done().await;
     daemon
         .orchestrator
         .on_backend(vec![
@@ -128,6 +129,7 @@ async fn a_recovered_item_and_its_late_live_copy_are_one_item_in_its_run() {
             event(&session, reply("text:msg_a:0", ItemStatus::Completed, "pong")),
         ])
         .await;
+    daemon.orchestrator.replies_done().await;
 
     let snapshot = snapshot(&daemon, &thread).await;
     let pongs = replies(&snapshot, "pong");
@@ -168,6 +170,7 @@ async fn content_that_settles_after_its_run_ended_joins_that_run() {
             ),
         ])
         .await;
+    daemon.orchestrator.replies_done().await;
 
     let snapshot = snapshot(&daemon, &thread).await;
     assert_eq!(snapshot.runs[0].status, RunStatus::Completed);
@@ -236,6 +239,7 @@ async fn a_run_the_backend_starts_itself_is_a_run_with_its_approval() {
             },
         )])
         .await;
+    daemon.orchestrator.replies_done().await;
 
     // OpenCode wakes on its own (finished background work) and asks for approval.
     let approval = BackendEventKind::Item {
@@ -246,6 +250,11 @@ async fn a_run_the_backend_starts_itself_is_a_run_with_its_approval() {
             action: "shell".into(),
             resources: vec!["echo hello".into()],
             decision: None,
+            kind: ftll_protocol::ApprovalKind::Command,
+            always: vec![],
+            diff: None,
+            reason: None,
+            subagent: None,
         },
         parent: None,
     };
@@ -265,6 +274,11 @@ async fn a_run_the_backend_starts_itself_is_a_run_with_its_approval() {
             action: "shell".into(),
             resources: vec!["standalone".into()],
             decision: None,
+            kind: ftll_protocol::ApprovalKind::Command,
+            always: vec![],
+            diff: None,
+            reason: None,
+            subagent: None,
         },
         parent: None,
     };
@@ -276,6 +290,7 @@ async fn a_run_the_backend_starts_itself_is_a_run_with_its_approval() {
             event(&session, standalone),
         ])
         .await;
+    daemon.orchestrator.replies_done().await;
 
     let snapshot = snapshot(&daemon, &thread).await;
     let alone: Vec<_> = snapshot
@@ -287,7 +302,8 @@ async fn a_run_the_backend_starts_itself_is_a_run_with_its_approval() {
     assert_eq!(alone[0].run, None, "in no run: no run's end closes it");
     assert_eq!(snapshot.runs.len(), 2, "a second run: {:?}", snapshot.runs);
     assert_eq!(snapshot.runs[1].status, RunStatus::Running);
-    assert_eq!(snapshot.thread.status, ftll_protocol::ThreadStatus::Running);
+    // Approvals: approval-required shows the shell request, so the run waits on the user.
+    assert_eq!(snapshot.thread.status, ftll_protocol::ThreadStatus::NeedsApproval);
     let asked: Vec<_> = snapshot
         .items
         .iter()

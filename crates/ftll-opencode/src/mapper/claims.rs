@@ -43,8 +43,11 @@ pub(super) fn stand_in_card(child: &str) -> String {
 impl Mapper {
     /// A mapper for `root`'s task, holding within the backend's `held` store.
     pub fn for_root(root: &str, held: HeldStore) -> Self {
+        let mut requests = crate::requests::Requests::default();
+        requests.set_root(root);
         Self {
             root: Some(root.to_owned()),
+            requests,
             held,
             unclaimed_after: UNCLAIMED_AFTER,
             ..Self::default()

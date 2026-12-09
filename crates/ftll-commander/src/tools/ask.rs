@@ -5,9 +5,13 @@
 //! `tool.questions` and answers with `tool.answer` (`tool.answered`), which wakes the call waiting
 //! for it. A question's id comes from the call's request id, so a resent call asks once.
 //!
-//! TODO(approvals #3): show the question as the thread's question card and set the thread's status
-//! to `needs_input` while it waits, once `UserInputRequest` items and `question.respond` are on
-//! main. TODO(H4): fold waiting questions into the decision queue ("Needs you").
+//! TODO(approvals follow-up): `UserInputRequest` items, the question card and `question.respond`
+//! are on main (approvals #3), but a question here lives in the commander's log and a card is an
+//! item in its thread's satellite log. Show it as the thread's question card (one option list,
+//! free text allowed), answered with `tool.answer`, and set the thread to `needs_input` while it
+//! waits: either the commander projects it into the thread's stream, or the app merges waiting
+//! questions into the thread view. TODO(H4): fold waiting questions into the decision queue
+//! ("Needs you").
 
 use std::time::{Duration, Instant};
 

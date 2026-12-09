@@ -4,8 +4,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Millis;
-use crate::ids::{RunId, Seq, ThreadId, TurnItemId};
-use crate::model::{Project, Run, RunOutcome, Thread, TurnItem};
+use crate::ids::{ProjectId, RunId, Seq, ThreadId, TurnItemId};
+use crate::model::{
+    PermissionGrant, Project, ProjectTrust, Run, RunOutcome, RuntimeMode, Thread, ThreadStatus, TurnItem,
+};
 use crate::sidebar::Placement;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,6 +54,29 @@ pub enum Event {
     ThreadUnreadSet { thread: ThreadId, unread: bool },
     #[serde(rename = "thread.deleted")]
     ThreadDeleted { thread: ThreadId },
+    // Approvals
+    /// A thread started or stopped waiting on the user while running.
+    #[serde(rename = "thread.status_changed")]
+    ThreadStatusChanged { thread: ThreadId, status: ThreadStatus },
+    #[serde(rename = "thread.runtime_mode_set")]
+    ThreadRuntimeModeSet { thread: ThreadId, mode: RuntimeMode },
+    #[serde(rename = "runtime_mode.default_set")]
+    DefaultRuntimeModeSet { mode: RuntimeMode },
+    /// "Always allow" added these to the thread's grants.
+    #[serde(rename = "thread.permissions_granted")]
+    ThreadPermissionsGranted {
+        thread: ThreadId,
+        grants: Vec<PermissionGrant>,
+    },
+    /// The user took back a grant.
+    #[serde(rename = "thread.permission_revoked")]
+    ThreadPermissionRevoked {
+        thread: ThreadId,
+        grant: PermissionGrant,
+    },
+    /// The user chose whether a project's own OpenCode config runs.
+    #[serde(rename = "project.trust_set")]
+    ProjectTrustSet { project: ProjectId, trust: ProjectTrust },
     // Commander
     // One variant per subject, as in [`crate::Command`]: untagged, last, each wrapping the
     // subject's own enum with dotted names. These live in the commander's log only.
@@ -89,6 +114,12 @@ impl Event {
             | Event::ThreadTitled { thread, .. }
             | Event::ThreadUnreadSet { thread, .. }
             | Event::ThreadDeleted { thread } => Some(thread),
+            // Approvals
+            Event::ThreadStatusChanged { thread, .. }
+            | Event::ThreadRuntimeModeSet { thread, .. }
+            | Event::ThreadPermissionsGranted { thread, .. }
+            | Event::ThreadPermissionRevoked { thread, .. } => Some(thread),
+            Event::DefaultRuntimeModeSet { .. } | Event::ProjectTrustSet { .. } => None,
             // Commander
             Event::Machine(_)
             | Event::Placement(_)

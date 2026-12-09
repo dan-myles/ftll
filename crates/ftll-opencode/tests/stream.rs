@@ -66,6 +66,19 @@ struct Script {
     parents: std::collections::HashMap<String, String>,
     /// Sessions `session.get` and `session.message.list` answer 404 for.
     gone: Vec<String>,
+    // Approvals
+    /// Subagent sessions under `ses_1`.
+    children: Vec<&'static str>,
+    /// How many times stopping each subagent fails before it works.
+    /// Holds the subagent listing until notified.
+    tree_gate: Option<Arc<tokio::sync::Notify>>,
+    failing_stops: std::collections::HashMap<&'static str, u32>,
+    /// Holds each instruction entry's HTTP answer until notified.
+    instruction_gate: Option<Arc<tokio::sync::Notify>>,
+    /// The instruction entries the session holds, by key, and every value written, in the order
+    /// the writes landed.
+    instructions: std::collections::BTreeMap<String, Value>,
+    instruction_writes: Vec<String>,
 }
 
 /// One open event stream: send frames down it, or drop it to close the stream.
@@ -218,6 +231,35 @@ async fn serve(
             }
         }
         return;
+    } else if path.starts_with("PUT /api/experimental/session/") && path.contains("/instructions/entries/") {
+        note("instructions");
+        let gate = script.lock().unwrap().instruction_gate.clone();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
+        let key = path.rsplit('/').next().unwrap_or_default().to_owned();
+        let value = serde_json::from_slice::<Value>(&body).unwrap_or_default()["value"].clone();
+        let mut s = script.lock().unwrap();
+        s.instruction_writes
+            .push(value.as_str().unwrap_or_default().to_owned());
+        s.instructions.insert(key, value);
+        "HTTP/1.1 204 No Content\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into()
+    } else if path.starts_with("DELETE /api/experimental/session/") && path.contains("/instructions/entries/")
+    {
+        note("instructions delete");
+        let key = path.rsplit('/').next().unwrap_or_default().to_owned();
+        script.lock().unwrap().instructions.remove(&key);
+        "HTTP/1.1 204 No Content\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into()
+    } else if path.starts_with("GET /api/experimental/session/") && path.ends_with("/instructions/entries") {
+        note("instructions list");
+        let entries: Vec<Value> = script
+            .lock()
+            .unwrap()
+            .instructions
+            .iter()
+            .map(|(key, value)| json!({ "key": key, "value": value }))
+            .collect();
+        respond("200 OK", json!({ "data": entries }))
     } else if path.starts_with("POST /api/session/") && path.ends_with("/prompt") {
         note("prompt");
         if script.lock().unwrap().hang_prompts {
@@ -259,6 +301,20 @@ async fn serve(
         )
     } else if path.starts_with("GET /api/session/") && path.ends_with("/inbox") {
         respond("200 OK", json!({ "data": [] }))
+    } else if let Some(child) = path
+        .strip_prefix("POST /api/session/")
+        .and_then(|rest| rest.strip_suffix("/interrupt"))
+        .filter(|id| script.lock().unwrap().children.contains(id))
+    {
+        note(&format!("interrupt {child}"));
+        let mut s = script.lock().unwrap();
+        match s.failing_stops.get_mut(child) {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                respond("500 Internal Server Error", json!({ "error": "busy" }))
+            }
+            _ => respond("200 OK", json!({ "interrupted": true })),
+        }
     } else if path.starts_with("POST /api/session/") && path.ends_with("/interrupt") {
         note("interrupt");
         let gate = script.lock().unwrap().interrupt_gate.clone();
@@ -370,6 +426,26 @@ async fn serve(
                 json!({ "data": { "id": id, "title": null, "parentID": parent } }),
             )
         }
+    } else if path == "GET /api/session" {
+        note("tree");
+        let gate = script.lock().unwrap().tree_gate.clone();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
+        // Approvals: the subagents under `ses_1`.
+        let children: Vec<Value> = if query.contains("parentID=ses_1") {
+            let s = script.lock().unwrap();
+            s.children
+                .iter()
+                .map(|id| json!({ "id": id, "parentID": "ses_1", "title": "general" }))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        respond("200 OK", json!({ "data": children, "cursor": { "next": null } }))
+    } else if path.starts_with("GET /api/session/") && path.ends_with("/form") {
+        // Approvals: no questions.
+        respond("200 OK", json!({ "data": [] }))
     } else {
         "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into()
     };
@@ -1230,6 +1306,57 @@ async fn a_stop_for_a_run_that_ended_says_nothing_and_leaves_the_next_run_alone(
     );
 }
 
+// Approvals, simulation finding 1: nor does it stop the subagents of the period going now.
+#[tokio::test]
+async fn a_stop_for_a_run_that_ended_stops_no_subagent_of_the_next() {
+    let mut fake = Fake::start(Script {
+        children: vec!["ses_c1"],
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    let session = SessionId("ses_1".into());
+    backend
+        .send(&session, &run("run_a"), &message(), "A".into())
+        .await
+        .unwrap();
+    let stream = fake.next_stream().await;
+    finish_live(&stream).await;
+    let end = tokio::time::timeout(Duration::from_secs(5), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(end.run, Some(run("run_a")));
+    // B's period runs a subagent; the daemon, not yet aware A ended, stops A.
+    backend
+        .send(&session, &run("run_b"), &message(), "B".into())
+        .await
+        .unwrap();
+    stream
+        .send(event(
+            "session.execution.started",
+            json!({ "sessionID": "ses_1" }),
+        ))
+        .unwrap();
+    stream
+        .send(event(
+            "session.created",
+            json!({ "sessionID": "ses_c1", "parentID": "ses_1", "agent": "general" }),
+        ))
+        .unwrap();
+    let _ = collect(&mut events, Duration::from_millis(300)).await;
+    backend.interrupt(&session, &run("run_a")).await.unwrap();
+    let _ = collect(&mut events, Duration::from_millis(500)).await;
+    let log = fake.log();
+    assert!(
+        !log.iter().any(|entry| entry.starts_with("interrupt")),
+        "A's Stop stopped nothing: {log:?}"
+    );
+}
+
 #[tokio::test]
 async fn the_next_prompt_waits_until_an_interrupt_already_sent_is_answered() {
     let gate = Arc::new(tokio::sync::Notify::new());
@@ -1809,4 +1936,316 @@ async fn a_gone_child_never_holds_back_its_roots_read_back() {
     );
     let reads = fake.log().iter().filter(|e| *e == "messages child gone").count();
     assert_eq!(reads, 1, "a gone child isn't asked again");
+}
+
+// Approvals, review 3 item 8: Stop retries subagents it couldn't stop, and says so when some
+// still run.
+#[tokio::test]
+async fn stop_retries_subagents_and_reports_those_it_could_not_stop() {
+    let mut fake = Fake::start(Script {
+        children: vec!["ses_c1", "ses_c2", "ses_c3"],
+        failing_stops: [("ses_c2", 2), ("ses_c3", u32::MAX)].into(),
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    let session = SessionId("ses_1".into());
+    // The thread's last run left its subagents working: its task saw them start.
+    let stream = fake.next_stream().await;
+    for child in ["ses_c1", "ses_c2", "ses_c3"] {
+        stream
+            .send(event(
+                "session.created",
+                json!({ "sessionID": child, "parentID": "ses_1", "agent": "general" }),
+            ))
+            .unwrap();
+    }
+    let _ = collect(&mut events, Duration::from_millis(300)).await;
+    let error = backend
+        .interrupt(&session, &RunId::from("run_x"))
+        .await
+        .expect_err("one subagent still runs");
+    assert!(error.to_string().contains("could not stop 1 subagent"), "{error}");
+    let log = fake.log();
+    let tries = |id: &str| log.iter().filter(|e| **e == format!("interrupt {id}")).count();
+    assert_eq!(tries("ses_c1"), 1, "a stopped one isn't stopped again");
+    assert_eq!(tries("ses_c2"), 3, "retried until it stopped");
+    assert_eq!(tries("ses_c3"), 5, "retried, then reported");
+
+    // Stop again: the one left stops now.
+    fake.script().failing_stops.clear();
+    backend.interrupt(&session, &RunId::from("run_x")).await.unwrap();
+}
+
+// Approvals, review 4 item 7: when the server dies, a subagent's request waiting with no run of the
+// thread's own expires, as nothing can answer it any more.
+#[tokio::test]
+async fn a_subagent_request_expires_when_the_server_dies_with_no_run_going() {
+    use ftll_opencode::session::{Input, Shared};
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let shared = Arc::new(Shared::new(Client::new("http://127.0.0.1:1".into(), "x"), sink));
+    let inbox = shared.session(&SessionId("ses_1".into()));
+    let created = json!({"type": "session.created", "data": {"sessionID": "ses_c", "parentID": "ses_1"}});
+    let asked = json!({"type": "permission.asked", "data": {"id": "per_c", "sessionID": "ses_c", "action": "edit", "resources": ["a"]}});
+    inbox.send(Input::Live(created)).await.unwrap();
+    inbox.send(Input::Live(asked)).await.unwrap();
+    assert_eq!(approval_status(&mut events).await, ItemStatus::Running);
+    inbox
+        .send(Input::ServerDown {
+            message: "opencode exited".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        approval_status(&mut events).await,
+        ItemStatus::Failed,
+        "it expired"
+    );
+}
+
+/// The status of the next approval item reported, past anything else.
+async fn approval_status(events: &mut mpsc::UnboundedReceiver<BackendEvent>) -> ItemStatus {
+    loop {
+        // A subagent's carries its session's prefix, as the transcript keys its other work.
+        if let BackendEventKind::Item { key, status, .. } = next(events).await
+            && ftll_opencode::requests::identity(&key).starts_with("approval:")
+        {
+            return status;
+        }
+    }
+}
+
+// Approvals, review 4 P1: a Stop while the session is being made ready for a prompt (its project
+// instructions attached) means the prompt never goes out.
+#[tokio::test]
+async fn a_stop_while_the_session_is_made_ready_means_the_prompt_never_goes_out() {
+    use ftll_opencode::session::{Input, Shared};
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let fake = Fake::start(Script {
+        instruction_gate: Some(gate.clone()),
+        ..Script::default()
+    })
+    .await;
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::write(repo.path().join("AGENTS.md"), "Be careful.").unwrap();
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let shared = Arc::new(Shared::new(fake.client(Deadlines::default()), sink));
+    shared.instructions.enable();
+    let session = SessionId("ses_1".into());
+    shared.instructions.track(&session, repo.path().to_str().unwrap());
+    let inbox = shared.session(&session);
+    inbox.send(Input::Connected).await.unwrap();
+    let (done, sent) = tokio::sync::oneshot::channel();
+    inbox
+        .send(Input::Send {
+            run: RunId::from("run_1"),
+            id: message().0,
+            text: "go".into(),
+            done,
+        })
+        .await
+        .unwrap();
+    logged(&fake, "instructions").await;
+    let (stopped, _) = tokio::sync::oneshot::channel();
+    inbox
+        .send(Input::Stop {
+            run: RunId::from("run_1"),
+            done: stopped,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        BackendEventKind::RunFinished {
+            outcome: RunOutcome::Interrupted { .. }
+        }
+    ));
+    gate.notify_one();
+    assert!(
+        matches!(sent.await.unwrap(), Err(ftll_backend::BackendError::Cancelled)),
+        "the send ends, stopped"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !fake.log().contains(&"prompt".to_owned()),
+        "the stopped prompt never went out: {:?}",
+        fake.log()
+    );
+}
+
+// Approvals, review 5 F6: an instruction write a Stop left behind lands before the next prompt's,
+// never after it, so the next prompt goes out with the instructions as they are now.
+#[tokio::test]
+async fn a_stopped_preparations_write_never_lands_after_the_next_prompts() {
+    use ftll_opencode::session::{Input, Shared};
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let fake = Fake::start(Script {
+        instruction_gate: Some(gate.clone()),
+        ..Script::default()
+    })
+    .await;
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::write(repo.path().join("AGENTS.md"), "Original instructions.").unwrap();
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let shared = Arc::new(Shared::new(fake.client(Deadlines::default()), sink));
+    shared.instructions.enable();
+    let session = SessionId("ses_1".into());
+    shared.instructions.track(&session, repo.path().to_str().unwrap());
+    let inbox = shared.session(&session);
+    inbox.send(Input::Connected).await.unwrap();
+    let (done, first) = tokio::sync::oneshot::channel();
+    inbox
+        .send(Input::Send {
+            run: RunId::from("run_1"),
+            id: message().0,
+            text: "first".into(),
+            done,
+        })
+        .await
+        .unwrap();
+    logged(&fake, "instructions").await;
+    let (stopped, _) = tokio::sync::oneshot::channel();
+    inbox
+        .send(Input::Stop {
+            run: RunId::from("run_1"),
+            done: stopped,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        BackendEventKind::RunFinished { .. }
+    ));
+    assert!(matches!(
+        first.await.unwrap(),
+        Err(ftll_backend::BackendError::Cancelled)
+    ));
+
+    std::fs::write(
+        repo.path().join("AGENTS.md"),
+        "Updated instructions for the next run.",
+    )
+    .unwrap();
+    fake.script().instruction_gate = None;
+    let (done, second) = tokio::sync::oneshot::channel();
+    inbox
+        .send(Input::Send {
+            run: RunId::from("run_2"),
+            id: message().0,
+            text: "second".into(),
+            done,
+        })
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // The old write, held until now, lands first; the new one after it.
+    gate.notify_one();
+    second.await.unwrap().unwrap();
+    // Time for any write still on its way to land.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let writes = fake.script().instruction_writes.clone();
+    println!("writes in the order they landed: {writes:?}");
+    assert!(
+        writes.last().unwrap().contains("Updated instructions"),
+        "{writes:?}"
+    );
+    let held: Vec<Value> = fake.script().instructions.values().cloned().collect();
+    assert_eq!(held.len(), 1);
+    assert!(held[0].as_str().unwrap().contains("Updated instructions"));
+    let log = fake.log();
+    let prompt = log.iter().position(|e| e == "prompt").unwrap();
+    let last_write = log.iter().rposition(|e| e == "instructions").unwrap();
+    assert!(
+        last_write < prompt,
+        "the prompt went out after its instructions: {log:?}"
+    );
+}
+
+// Approvals, review 5 F7: after ftlld restarts, FTLL finds what it put on a session before and
+// takes away what the instructions no longer need, leaving other entries alone.
+#[tokio::test]
+async fn after_a_restart_instruction_entries_left_from_before_are_cleared() {
+    use ftll_opencode::session::Shared;
+    let fake = Fake::start(Script::default()).await;
+    {
+        let mut s = fake.script();
+        for key in [
+            "ftll.project-instructions.01",
+            "ftll.project-instructions.02",
+            "ftll.project-instructions",
+        ] {
+            s.instructions.insert(key.into(), json!("old guidance"));
+        }
+        s.instructions.insert("someone.else".into(), json!("theirs"));
+    }
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::write(repo.path().join("AGENTS.md"), "New guidance.").unwrap();
+    let (sink, _events) = mpsc::unbounded_channel();
+    let fresh = Arc::new(Shared::new(fake.client(Deadlines::default()), sink));
+    fresh.instructions.enable();
+    let session = SessionId("ses_1".into());
+    ftll_opencode::instructions::attach(&fresh, &session, repo.path().to_str().unwrap())
+        .await
+        .unwrap();
+    let held = fake.script().instructions.clone();
+    println!("after the first refresh: {held:?}");
+    assert_eq!(
+        held.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["ftll.project-instructions.01", "someone.else"]
+    );
+    assert!(
+        held["ftll.project-instructions.01"]
+            .as_str()
+            .unwrap()
+            .contains("New guidance.")
+    );
+    assert_eq!(held["someone.else"], json!("theirs"));
+}
+
+// Approvals, review 6 F2: a Stop's subagent sweep is the session task's own work. No prompt goes
+// out until it is done, so an earlier Stop never reaches the subagents of a later prompt.
+#[tokio::test]
+async fn a_stops_subagent_sweep_finishes_before_the_next_prompt_goes_out() {
+    let mut fake = Fake::start(Script::default()).await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = Arc::new(
+        OpenCode::attach(fake.client(Deadlines::default()), sink)
+            .await
+            .unwrap(),
+    );
+    let session = SessionId("ses_1".into());
+    backend
+        .send(&session, &run("run_a"), &message(), "A".into())
+        .await
+        .unwrap();
+    let stream = fake.next_stream().await;
+    // The read-back after connecting lists the subagents too: the sweep's listing comes after.
+    logged(&fake, "prompt").await;
+    let listed = fake.log().iter().filter(|e| *e == "tree").count();
+    let gate = Arc::new(tokio::sync::Notify::new());
+    fake.script().tree_gate = Some(gate.clone());
+    let (b, s) = (backend.clone(), session.clone());
+    let stopping = tokio::spawn(async move { b.interrupt(&s, &run("run_a")).await });
+    logged_times(&fake, "tree", listed + 1).await;
+    finish_live(&stream).await;
+    let _ = collect(&mut events, Duration::from_millis(100)).await;
+    // The sweep still lists A's subagents: B waits.
+    let (b, s) = (backend.clone(), session.clone());
+    let sending = tokio::spawn(async move { b.send(&s, &run("run_b"), &message(), "B".into()).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let prompts = fake.log().iter().filter(|s| s.as_str() == "prompt").count();
+    let log_then = fake.log();
+    fake.script().tree_gate = None;
+    gate.notify_waiters();
+    stopping.await.unwrap().unwrap();
+    assert_eq!(
+        prompts, 1,
+        "B waited for A's Stop to finish with its subagents: {log_then:?}"
+    );
+    sending.await.unwrap().unwrap();
+    let prompts = fake.log().iter().filter(|s| s.as_str() == "prompt").count();
+    assert_eq!(prompts, 2, "then B went out");
 }

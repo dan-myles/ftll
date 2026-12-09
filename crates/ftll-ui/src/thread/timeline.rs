@@ -494,6 +494,9 @@ mod tests {
         ThreadView::from_snapshot(ThreadSnapshot {
             seq: Seq(1),
             thread: Thread {
+                runtime_mode: Default::default(),
+                grants: Vec::new(),
+                project_config: true,
                 id: "t".into(),
                 project: "p".into(),
                 title: String::new(),

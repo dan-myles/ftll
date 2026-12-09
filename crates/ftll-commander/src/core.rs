@@ -409,6 +409,8 @@ impl Core {
             seq: self.store.last_seq()?,
             projects: self.projects()?,
             threads: self.threads()?,
+            // Approvals: as the mirrored log last set it.
+            default_runtime_mode: self.store.default_runtime_mode()?,
         })
     }
 

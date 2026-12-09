@@ -289,6 +289,7 @@ mod tests {
 
     fn project(id: &str, pinned: bool, scratch: bool) -> Project {
         Project {
+            trust: Default::default(),
             id: id.into(),
             name: id.into(),
             path: format!("/src/{id}"),
@@ -304,6 +305,9 @@ mod tests {
 
     fn thread(id: &str, project: &str, shelf: Shelf, rank: Option<u32>, updated_at: i64) -> Thread {
         Thread {
+            runtime_mode: Default::default(),
+            grants: Vec::new(),
+            project_config: true,
             id: id.into(),
             project: project.into(),
             title: id.into(),
@@ -326,6 +330,7 @@ mod tests {
         let mut shell = Shell::default();
         shell.seq = Some(Seq(1));
         let snapshot = ShellSnapshot {
+            default_runtime_mode: Default::default(),
             seq: Seq(1),
             projects: vec![
                 project("a", false, false),

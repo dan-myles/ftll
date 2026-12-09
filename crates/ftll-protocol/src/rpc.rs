@@ -161,6 +161,12 @@ pub enum ErrorCode {
     /// The machine that would run this is offline. Sending it again with
     /// [`crate::placement::Delivery::WhenOnline`] queues it until the machine is back.
     Unreachable,
+    // Approvals
+    /// The agent stopped waiting for this answer: its run ended, or the satellite restarted.
+    Expired,
+    /// The project has OpenCode config of its own and the user hasn't chosen whether it runs
+    /// (`project.trust.set`).
+    Untrusted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

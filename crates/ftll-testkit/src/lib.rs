@@ -24,8 +24,8 @@ use ftll_backend::{
 use ftll_link::{Inbound, Incoming, Link, LinkConfig, LinkError, Payload, Stream};
 use ftll_protocol::link::{Role, Welcome};
 use ftll_protocol::{
-    ApprovalDecision, ApprovalId, ClientRequest, Command, ItemStatus, Notification, Reply, Request,
-    RequestId, RpcError, RunId, RunOutcome, StreamItem, TurnItemBody,
+    Answers, ApprovalDecision, ApprovalId, ApprovalKind, ClientRequest, Command, ItemStatus, Notification,
+    Reply, Request, RequestId, RpcError, RunId, RunOutcome, StreamItem, TurnItemBody,
 };
 use ftll_satellite::Orchestrator;
 use ftll_satellite::store::Store;
@@ -37,7 +37,8 @@ use tokio::task::JoinHandle;
 /// `slow*` take 300 ms to start. "say WORDS" answers with WORDS. "drip N" answers with N deltas
 /// `0 1 2 …`, one every [`DRIP`], and then finishes, so a run can be caught mid-stream.
 /// "tool NAME {json}" calls FTLL's tool NAME over MCP, as OpenCode does ([`Scripted::tools`]), and
-/// answers with its result.
+/// answers with its result. "ask" asks approval `per_1` and "question" asks question `frm_1`, each
+/// waiting for its answer.
 pub struct Scripted {
     sink: EventSink,
     pub sent: Mutex<Vec<String>>,
@@ -63,6 +64,65 @@ pub struct Scripted {
     // Agent tools
     /// The `ftll` MCP server "tool" messages call, as OpenCode would.
     pub tools: Mutex<Option<ftll_mcp::Endpoint>>,
+    // Approvals
+    /// Every answer the backend took. A request answered once is gone, as in OpenCode.
+    pub answered: Mutex<Vec<String>>,
+    /// Sessions made ready for FTLL's policy, and sends, in the order they reached the backend.
+    pub calls: Mutex<Vec<String>>,
+    /// The agent stopped waiting: answers fail as OpenCode's 404 does.
+    pub gone: std::sync::atomic::AtomicBool,
+    /// Answers fail as if OpenCode didn't answer in time.
+    pub refuse_answers: std::sync::atomic::AtomicBool,
+    /// How long answers take to be acknowledged, to let concurrent ones overlap.
+    pub delay_ms: std::sync::atomic::AtomicU64,
+    /// Answers being acknowledged right now, and the most there ever were at once.
+    pub answering: AtomicUsize,
+    pub most_answering: AtomicUsize,
+    /// How long stopping takes.
+    pub interrupt_ms: std::sync::atomic::AtomicU64,
+    /// Sessions from before this backend kept its own data are unknown to it.
+    pub forgot_sessions: std::sync::atomic::AtomicBool,
+    /// Whether each session started reads its project's own config.
+    pub project_config: Mutex<Vec<bool>>,
+    /// Requests asked and not yet answered, by session: a Stop expires them, as an execution's end
+    /// does in OpenCode.
+    pub asking: Mutex<Vec<(SessionId, RunId, String, TurnItemBody)>>,
+}
+
+impl Scripted {
+    async fn pause(&self) {
+        let now = self.answering.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most_answering.fetch_max(now, Ordering::SeqCst);
+        let ms = self.delay_ms.load(Ordering::Relaxed);
+        if ms > 0 {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+        }
+        self.answering.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub fn approval(decision: Option<ApprovalDecision>) -> TurnItemBody {
+    TurnItemBody::ApprovalRequest {
+        approval: "per_1".into(),
+        action: "shell".into(),
+        resources: vec!["git push".into()],
+        decision,
+        kind: ApprovalKind::Command,
+        always: vec!["git push *".into()],
+        diff: None,
+        reason: None,
+        subagent: None,
+    }
+}
+
+pub fn question(answers: Option<Answers>) -> TurnItemBody {
+    TurnItemBody::UserInputRequest {
+        request: "frm_1".into(),
+        title: "Questions".into(),
+        questions: Vec::new(),
+        answers,
+        subagent: None,
+    }
 }
 
 /// How far apart a "drip" reply's deltas come.
@@ -87,6 +147,17 @@ impl Scripted {
             title_failures: AtomicUsize::new(0),
             title_delay: std::sync::atomic::AtomicU64::new(0),
             tools: Mutex::default(),
+            answered: Mutex::default(),
+            calls: Mutex::default(),
+            gone: Default::default(),
+            refuse_answers: Default::default(),
+            delay_ms: Default::default(),
+            answering: Default::default(),
+            most_answering: Default::default(),
+            interrupt_ms: Default::default(),
+            forgot_sessions: Default::default(),
+            project_config: Mutex::default(),
+            asking: Mutex::default(),
         })
     }
 
@@ -323,6 +394,7 @@ impl Backend for Scripted {
 
     async fn start_session(&self, request: StartSession) -> Result<SessionId> {
         let n = self.sessions_started.fetch_add(1, Ordering::SeqCst);
+        self.project_config.lock().unwrap().push(request.project_config);
         let folder = Path::new(&request.directory)
             .file_name()
             .unwrap()
@@ -352,6 +424,7 @@ impl Backend for Scripted {
         // One key per reply, as a real backend's message ids are, so a thread's second reply
         // isn't taken for its first.
         let key = format!("text:{run}");
+        self.calls.lock().unwrap().push("send".into());
         if text.contains("fail") {
             return Err(ftll_backend::BackendError::Other(
                 "the scripted backend refused it".into(),
@@ -364,6 +437,28 @@ impl Backend for Scripted {
         }
         if text.contains("shell") {
             self.shell(session, run);
+            return Ok(());
+        }
+        if text.contains("ask") || text.contains("question") {
+            let (key, body) = if text.contains("ask") {
+                ("approval:per_1", approval(None))
+            } else {
+                ("question:frm_1", question(None))
+            };
+            self.asking
+                .lock()
+                .unwrap()
+                .push((session.clone(), run.clone(), key.into(), body.clone()));
+            self.emit(
+                session,
+                run,
+                BackendEventKind::Item {
+                    key: key.into(),
+                    status: ItemStatus::Running,
+                    body,
+                    parent: None,
+                },
+            );
             return Ok(());
         }
         let started = TurnItemBody::AssistantMessage {
@@ -428,6 +523,29 @@ impl Backend for Scripted {
 
     async fn interrupt(&self, session: &SessionId, run: &RunId) -> Result<()> {
         self.interrupts.fetch_add(1, Ordering::SeqCst);
+        let ms = self.interrupt_ms.load(Ordering::Relaxed);
+        if ms > 0 {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+        }
+        // Approvals: what the stopped execution asked, nobody waits for.
+        let expired: Vec<_> = {
+            let mut asking = self.asking.lock().unwrap();
+            let (gone, kept) = asking.drain(..).partition(|(s, ..)| s == session);
+            *asking = kept;
+            gone
+        };
+        for (session, run, key, body) in expired {
+            self.emit(
+                &session,
+                &run,
+                BackendEventKind::Item {
+                    parent: None,
+                    key,
+                    status: ItemStatus::Failed,
+                    body,
+                },
+            );
+        }
         self.emit(
             session,
             run,
@@ -440,10 +558,35 @@ impl Backend for Scripted {
         Ok(())
     }
 
-    async fn answer_approval(&self, _: &SessionId, _: &ApprovalId, _: ApprovalDecision) -> Result<()> {
+    async fn answer_approval(
+        &self,
+        _: &SessionId,
+        id: &ApprovalId,
+        decision: ApprovalDecision,
+    ) -> Result<()> {
+        if self.refuse_answers.load(Ordering::Relaxed) {
+            // Refused only after waiting, as a timeout is.
+            self.pause().await;
+        }
+        // OpenCode takes the answer at once and replies later; a repeat finds nothing waiting.
+        self.answer(id, format!("{id} {decision:?}"))?;
+        self.pause().await;
         Ok(())
     }
 
+    async fn answer_question(&self, _: &SessionId, id: &ApprovalId, answers: Option<Answers>) -> Result<()> {
+        self.answer(id, format!("{id} {answers:?}"))?;
+        self.pause().await;
+        Ok(())
+    }
+
+    async fn prepare_session(&self, session: &SessionId) -> Result<()> {
+        self.calls.lock().unwrap().push(format!("prepare {session}"));
+        if self.forgot_sessions.load(Ordering::Relaxed) {
+            return Err(ftll_backend::BackendError::UnknownSession(session.clone()));
+        }
+        Ok(())
+    }
     // Sidebar & thread management
 
     async fn delete_session(&self, session: &SessionId) -> Result<()> {
@@ -537,6 +680,26 @@ pub async fn mcp_call(
             result["isError"].as_bool().unwrap_or(false),
         ),
         None => (format!("MCP error: {}", reply["error"]), true),
+    }
+}
+
+impl Scripted {
+    fn answer(&self, id: &ApprovalId, answer: String) -> Result<()> {
+        let suffix = format!(":{id}");
+        self.asking
+            .lock()
+            .unwrap()
+            .retain(|(_, _, key, _)| !key.ends_with(&suffix));
+        if self.refuse_answers.load(Ordering::Relaxed) {
+            return Err(ftll_backend::BackendError::Other("timed out".into()));
+        }
+        let mut answered = self.answered.lock().unwrap();
+        let again = answered.iter().any(|given| given.starts_with(&format!("{id} ")));
+        if self.gone.load(Ordering::Relaxed) || again {
+            return Err(ftll_backend::BackendError::RequestGone(id.clone()));
+        }
+        answered.push(answer);
+        Ok(())
     }
 }
 

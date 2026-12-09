@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::Seq;
-use crate::model::{Project, Thread};
+use crate::model::{Project, RuntimeMode, Thread};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShellSnapshot {
@@ -15,4 +15,8 @@ pub struct ShellSnapshot {
     pub projects: Vec<Project>,
     /// Newest first.
     pub threads: Vec<Thread>,
+    // Approvals
+    /// The mode new threads start in.
+    #[serde(default)]
+    pub default_runtime_mode: RuntimeMode,
 }

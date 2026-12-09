@@ -39,7 +39,7 @@ Each owns its folder from the layout in [ARCHITECTURE.md](ARCHITECTURE.md):
   virtualized rows.
 - **Composer** (`ftll-ui/src/composer`): model picker, attachments, slash commands, queue or steer
   while running.
-- **Approvals** (`ftll-ui/src/thread`, `approval.respond`): inline approve, always allow, decline.
+- **Approvals** (`ftll-ui/src/approvals`, `ftll-satellite` `approvals`): inline approve, always allow, decline; questions; runtime modes.
 - **Sidebar** (`ftll-ui/src/sidebar`): rename, archive, delete, status, search.
 - **Git** (satellite + protocol `git` module): status, diff, commit, worktrees per thread.
 - **Terminal** (satellite + a lane of its own): PTY per thread.

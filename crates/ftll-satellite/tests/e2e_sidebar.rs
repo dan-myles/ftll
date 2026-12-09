@@ -280,6 +280,7 @@ async fn a_fork_after_a_failed_send_keeps_only_the_turns_shown() {
     let opencode = backend.client().expect("opencode is running");
     let source_session = backend
         .start_session(StartSession {
+            project_config: true,
             directory: directory.clone(),
             model: Some(MODEL.into()),
         })

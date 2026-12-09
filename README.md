@@ -83,6 +83,7 @@ cargo lint
 scripts/e2e-first-session.sh                    # a real session through `ftll up`, against `opencode` 2.x on PATH
 scripts/e2e/two-satellites.sh                   # two real satellites behind one commander
 scripts/e2e/delegate.sh                         # an agent on one satellite launches a thread on another (--stand-in: no hosted model)
+scripts/e2e-approvals.sh                        # approvals, runtime modes and questions, the same way
 ```
 
 ### Performance budgets

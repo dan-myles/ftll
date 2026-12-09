@@ -1450,3 +1450,100 @@ fn a_late_report_leaves_the_follow_ups_card_open() {
         ],
     ));
 }
+
+// Approvals on the transcript. Pinned seeds: each is a random history that fails without its fix.
+// Histories replay exactly (`a_seed_replays_exactly`) for as long as the generator in `world` and
+// `sim` is unchanged; a change there that moves them should re-pin them from a fresh failure.
+// Fixes no seed in 2,000 shows are covered by tests next to them (`crates/ftll-opencode/src/
+// requests.rs`, `tests/request_lifetimes.rs`, `tests/stream.rs`, `tests/mapper.rs`,
+// `crates/ftll-satellite/tests/approvals.rs`).
+
+/// A read-back found the period going: the messages it had written are the period's, so an ask
+/// its tool raised after the gap shows in its run.
+#[test]
+fn seed_15_an_ask_raised_after_a_gap_goes_to_its_period() {
+    clean(crate::random(15));
+}
+
+/// A card ended one way (expired, or answered by the user) while the backend's other end was on
+/// its way. A card ends once, as it first ended.
+#[test]
+fn seed_40_a_card_ends_once() {
+    clean(crate::random(40));
+}
+
+/// A task kept for a card waiting, idle that long, reads its session again, and closes what
+/// OpenCode no longer holds.
+#[test]
+fn seed_59_a_task_kept_for_a_card_reads_again_once_idle() {
+    clean(crate::random(59));
+}
+
+/// An ask held during a read-back that no longer listed it reopened after the read.
+#[test]
+fn seed_139_an_ask_a_read_back_covered_is_not_reopened() {
+    clean(crate::random(139));
+}
+
+/// A child's period stopped by a Stop's sweep before it took the call's prompt left only its idle
+/// marker; a read placed the call's card in it, closing the card failed while the next period ran
+/// the prompt to completion.
+#[test]
+fn seed_773_a_card_never_goes_to_a_period_that_took_no_prompt() {
+    clean(crate::random(773));
+}
+
+/// A late ask for a request that had already ended showed it again, waiting.
+#[test]
+fn seed_1003_a_closed_request_stays_closed() {
+    clean(crate::random(1003));
+}
+
+/// A subagent's request answered after its child moved on to a later call stays under the card
+/// of the call that asked.
+#[test]
+fn seed_2934_a_subagents_request_keeps_its_card() {
+    clean(crate::random(2934));
+}
+
+/// A Stop's sweep stopped a reused child, and a read-back found two calls' prompts in its periods
+/// with no way to tell them apart by time: each card goes to the period that took its own prompt.
+#[test]
+fn seed_23722_a_card_goes_to_the_period_that_took_its_prompt() {
+    clean(crate::random(23722));
+}
+
+/// A call returned after a read of its child was asked: the read, older than the call's prompt,
+/// saw nothing pending and closed the card as never sent.
+#[test]
+fn seed_20161_a_read_older_than_a_calls_return_leaves_its_card_open() {
+    clean(crate::random(20161));
+}
+
+/// A read-back listed a child's ask while the end of the child's earlier period was still held:
+/// that end expired an ask OpenCode still waited on, and the child never finished.
+#[test]
+fn seed_44818_a_read_back_ask_outlives_an_earlier_period_of_its_child() {
+    clean(crate::random(44818));
+}
+
+/// A standalone card the backend told again after the mode moved to full access was answered by
+/// the policy, behind the card. Only a request arriving is decided.
+#[test]
+fn seed_8198_a_card_shown_is_never_decided_again() {
+    clean(crate::random(8198));
+}
+
+/// A child's period ended in a stream gap while its card stood in that period; the call's return
+/// marked the card newer than the read that saw the end, and no read closed it.
+#[test]
+fn seed_18013_a_card_placed_in_a_period_closes_with_its_read() {
+    clean(crate::random(18013));
+}
+
+/// A read found a reused child running for the call that followed it up; live events held
+/// during the read, tagged with the earlier call's card, went under it.
+#[test]
+fn seed_26346_held_events_of_a_rebound_child_go_under_its_new_card() {
+    clean(crate::random(26346));
+}

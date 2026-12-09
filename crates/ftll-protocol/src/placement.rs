@@ -145,12 +145,17 @@ impl MachineCommand {
         use MachineCommand as C;
         match self {
             C::ProjectAdd { .. } | C::ScratchCreate { .. } => Target::Home,
+            // Approvals: the mode new threads start in is each satellite's; this sets the home
+            // satellite's.
+            C::DefaultRuntimeModeSet { .. } => Target::Home,
             C::ProjectList => Target::Commander,
             C::ThreadCreate { project, .. }
             | C::ProjectPromote { project }
             | C::ProjectPin { project, .. }
             | C::ProjectArchive { project, .. }
-            | C::GitWorktrees { project } => Target::Project(project),
+            | C::GitWorktrees { project }
+            // Approvals
+            | C::ProjectTrustSet { project, .. } => Target::Project(project),
             C::MessageSend { thread, .. }
             | C::RunInterrupt { thread, .. }
             | C::ApprovalRespond { thread, .. }
@@ -169,7 +174,11 @@ impl MachineCommand {
             | C::GitSwitch { thread, .. }
             | C::GitWorktreeRemove { thread, .. }
             | C::GitDiff { thread, .. }
-            | C::GitCommits { thread, .. } => Target::Thread(thread),
+            | C::GitCommits { thread, .. }
+            // Approvals
+            | C::QuestionRespond { thread, .. }
+            | C::ThreadRuntimeModeSet { thread, .. }
+            | C::ThreadGrantRevoke { thread, .. } => Target::Thread(thread),
             C::ThreadReorder { threads } => Target::Threads(threads),
             C::ThreadSearch { .. } => Target::Fleet,
             // Commander

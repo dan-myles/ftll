@@ -48,8 +48,9 @@ pub use event::{Event, EventRecord};
 pub use git::{Diff, DiffFile, DiffKind, GitStatus, Workspace, WorkspaceChoice};
 pub use ids::{ApprovalId, LogId, MachineId, ProjectId, RequestId, RunId, Seq, ThreadId, TurnItemId};
 pub use model::{
-    ApprovalDecision, FilePatch, ImagePart, ItemStatus, Project, Run, RunOutcome, RunStatus, Thread,
-    ThreadStatus, Todo, TodoStatus, TokenUsage, TurnItem, TurnItemBody,
+    Answers, ApprovalDecision, ApprovalKind, FilePatch, ImagePart, ItemStatus, PermissionGrant, Project,
+    ProjectTrust, Question, QuestionOption, Run, RunOutcome, RunStatus, RuntimeMode, Thread, ThreadStatus,
+    Todo, TodoStatus, TokenUsage, TurnItem, TurnItemBody,
 };
 pub use placement::{Checkout, Delivery};
 pub use rpc::{ClientRequest, ErrorCode, Notification, Request, RpcError, StreamItem};
@@ -74,7 +75,8 @@ use serde::{Deserialize, Serialize};
 /// 14: agent tools: `hub.tool_call` on the uplink, `Reply::ToolResult`, and the `tool.*` questions
 /// agents ask the user (12 and 13 are taken by other branches).
 /// 15: terminals: `terminal_*` requests, their replies, and terminal lanes.
-pub const PROTOCOL_VERSION: u32 = 15;
+/// 16: runtime modes and grants, questions, project trust, and threads waiting on the user.
+pub const PROTOCOL_VERSION: u32 = 16;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

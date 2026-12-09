@@ -110,6 +110,7 @@ impl Origin {
                     created_at: 1,
                     sidebar: Default::default(),
                     checkouts: Vec::new(),
+                    trust: Default::default(),
                 },
             });
         }
@@ -135,6 +136,9 @@ impl Origin {
                     sidebar: Default::default(),
                     workspace: Default::default(),
                     machine: None,
+                    runtime_mode: Default::default(),
+                    grants: Vec::new(),
+                    project_config: true,
                 },
             });
         }

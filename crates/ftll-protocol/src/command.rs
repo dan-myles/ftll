@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{ApprovalId, ProjectId, RunId, ThreadId, TurnItemId};
-use crate::model::{ApprovalDecision, Project, Thread};
+use crate::model::{Answers, ApprovalDecision, PermissionGrant, Project, ProjectTrust, RuntimeMode, Thread};
 use crate::sidebar::{Placement, SearchHit, Shelf};
 // git
 use crate::git::{Commit, Diff, DiffKind, GitRef, WorkspaceChoice, WorktreeInfo};
@@ -37,6 +37,8 @@ pub enum Command {
     /// stop a later one.
     #[serde(rename = "run.interrupt")]
     RunInterrupt { thread: ThreadId, run: RunId },
+    /// Answer an approval request. Answering one already answered the same way is accepted
+    /// again; one the agent stopped waiting on fails with [`crate::ErrorCode::Expired`].
     #[serde(rename = "approval.respond")]
     ApprovalRespond {
         thread: ThreadId,
@@ -144,6 +146,31 @@ pub enum Command {
     /// at most).
     #[serde(rename = "git.commits")]
     GitCommits { thread: ThreadId, limit: u32 },
+    // Approvals
+    /// Answer a question, or dismiss it with `None`. Repeats and expiry as `approval.respond`.
+    #[serde(rename = "question.respond")]
+    QuestionRespond {
+        thread: ThreadId,
+        request: ApprovalId,
+        answers: Option<Answers>,
+    },
+    /// Takes effect on the agent's next request for permission.
+    #[serde(rename = "thread.runtime_mode.set")]
+    ThreadRuntimeModeSet { thread: ThreadId, mode: RuntimeMode },
+    /// The mode new threads start in.
+    #[serde(rename = "runtime_mode.default.set")]
+    DefaultRuntimeModeSet { mode: RuntimeMode },
+    /// Takes back an "always allow": requests it covered ask again from the next one. Revoking
+    /// one the thread doesn't hold is accepted and changes nothing.
+    #[serde(rename = "thread.grant.revoke")]
+    ThreadGrantRevoke {
+        thread: ThreadId,
+        grant: PermissionGrant,
+    },
+    /// The user's choice about a project's own OpenCode config. New threads follow it; a thread
+    /// that reads the config only goes on while the project is trusted.
+    #[serde(rename = "project.trust.set")]
+    ProjectTrustSet { project: ProjectId, trust: ProjectTrust },
     // Commander
     /// Add a folder on this machine as its checkout of `project`, a project another machine
     /// already has: a commander sends it for `placement.project_add` with a project. The same

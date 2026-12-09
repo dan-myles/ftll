@@ -8,6 +8,7 @@
 //! them as a [`Subject`] so its migrations stay its own. Streamed text goes to `item_text` as one
 //! small row per append; every item read folds those rows into the item's body.
 
+mod approvals;
 pub mod migrations;
 mod projections;
 mod search;
@@ -452,6 +453,7 @@ impl Store {
             seq: self.last_seq()?,
             projects: self.projects()?,
             threads: self.list("SELECT json FROM threads ORDER BY updated_at DESC", [])?,
+            default_runtime_mode: self.default_runtime_mode()?,
         })
     }
 

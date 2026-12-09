@@ -7,7 +7,9 @@
 //!   is a series of model steps, each with its own assistant message. Prompts wait in the session's
 //!   durable inbox (`session.inbox.enqueued`) and are taken (`session.inbox.delivered`) only where
 //!   a step begins; the period goes on while its inbox holds input. A step can fail, ending the
-//!   period as failed. A rejected ask ends it as interrupted.
+//!   period as failed. A rejected ask fails its tool, with FTLL's feedback, and the model goes on
+//!   (OpenCode's `CorrectedError`); it rejects the asks waiting from the same message too. FTLL's
+//!   client sends "once" for an "always allow" (Approvals).
 //! - After its terminal event a period settles: the session still counts as active, and nothing
 //!   durable marks the end of settling. A prompt admitted meanwhile (or one an interrupt resumes)
 //!   starts the next period once it has settled.
@@ -76,7 +78,7 @@ pub enum Frame {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ending {
     Completed,
-    /// An interrupt, or a rejected ask, stopped it.
+    /// An interrupt stopped it.
     Interrupted,
     /// A model step failed.
     Failed,
@@ -93,9 +95,13 @@ enum Step {
         id: String,
         command: String,
     },
+    /// Asks permission for the tool: `action` on its command, offering `save` patterns for
+    /// "always allow".
     Ask {
         id: String,
         command: String,
+        action: String,
+        save: Vec<String>,
     },
     ToolDone {
         id: String,
@@ -159,6 +165,12 @@ pub struct Execution {
     pub settled: bool,
     /// Transcript: a child session's period.
     pub child: bool,
+    /// The server it ran on.
+    pub epoch: u64,
+    /// Approvals: asks by id, with the tool each asked for.
+    ask_tools: BTreeMap<String, String>,
+    /// Approvals: tools whose ask was rejected: they fail, and the model goes on.
+    pub rejected: BTreeSet<String>,
 }
 
 /// Transcript: one `subagent` call.
@@ -255,7 +267,7 @@ pub struct World {
     pub rng: Rng,
     /// Random request delays; off for scripted scenarios, which time things themselves.
     pub jitter: bool,
-    epoch: u64,
+    pub epoch: u64,
     pub server_up: bool,
     pub stream_up: bool,
     next_id: u64,
@@ -277,6 +289,21 @@ pub struct World {
     pub fixed_asks: bool,
     /// Prompts withdrawn before a period took them, by text.
     pub withdrawn: BTreeSet<String>,
+    /// Approvals: every permission reply the server took, by request id.
+    pub replies: BTreeMap<String, ApprovalDecision>,
+    /// Approvals: the server each reply went to, by request id.
+    pub reply_servers: BTreeMap<String, u64>,
+    /// Approvals: requests OpenCode rejected with a sibling the user rejected.
+    pub batch_rejected: BTreeSet<String>,
+    /// Approvals: the answer OpenCode applied to each request.
+    pub applied: BTreeMap<String, ApprovalDecision>,
+    /// Approvals: replies OpenCode refused because the request was already answered (one whose
+    /// answer was lost with its server, say).
+    pub refused: BTreeSet<String>,
+    /// Approvals: replies that landed after FTLL gave up on them.
+    pub late_replies: BTreeSet<String>,
+    /// A request FTLL gave up on is landing now.
+    landing_late: bool,
     /// Title writes FTLL made, per session.
     pub title_writes: BTreeMap<String, u64>,
     // Transcript
@@ -303,6 +330,9 @@ pub type Shared = Arc<Mutex<World>>;
 pub fn lock(world: &Shared) -> MutexGuard<'_, World> {
     world.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// The feedback FTLL's reject carries, as the tool's error.
+const REJECTED: &str = "The user rejected this.";
 
 /// Events OpenCode doesn't keep.
 fn ephemeral(kind: &str) -> bool {
@@ -339,6 +369,13 @@ impl World {
             fixed_tools: None,
             fixed_asks: false,
             withdrawn: BTreeSet::new(),
+            replies: BTreeMap::new(),
+            reply_servers: BTreeMap::new(),
+            batch_rejected: BTreeSet::new(),
+            applied: BTreeMap::new(),
+            refused: BTreeSet::new(),
+            late_replies: BTreeSet::new(),
+            landing_late: false,
             fixed_subagent: None,
             shells: BTreeMap::new(),
             shell_reads: 0,
@@ -366,6 +403,16 @@ impl World {
 
     fn now(&self) -> u64 {
         self.next_id
+    }
+
+    /// Approvals: whether FTLL couldn't tell a reply went: its server has since died, or it
+    /// landed after FTLL gave up on it.
+    pub fn reply_lost(&self, approval: &str) -> bool {
+        self.late_replies.contains(approval)
+            || self
+                .reply_servers
+                .get(approval)
+                .is_some_and(|epoch| *epoch != self.epoch)
     }
 
     fn serves(&self, epoch: u64) -> bool {
@@ -639,7 +686,8 @@ impl World {
         }
         let id = self.id("per");
         let request = json!({
-            "id": id, "sessionID": session, "action": "shell", "resources": ["standalone"]
+            "id": id, "sessionID": session, "action": "shell", "resources": [format!("cmd-{id}")],
+            "save": ["cmd-*"]
         });
         self.trace.push(format!("standalone ask {id} in {session}"));
         self.state(session).permissions.push(request.clone());
@@ -714,9 +762,23 @@ impl World {
             }
             if (self.fixed_tools.is_none() && self.rng.chance(40)) || self.fixed_asks {
                 let ask = self.id("per");
+                // Approvals: random runs vary what is asked.
+                let random = self.fixed_tools.is_none();
+                let action = if random && self.rng.chance(20) {
+                    "read"
+                } else {
+                    "shell"
+                };
+                let save = if random && self.rng.chance(50) {
+                    vec!["cmd-*".to_owned()]
+                } else {
+                    Vec::new()
+                };
                 step.push(Step::Ask {
                     id: ask,
                     command: command.clone(),
+                    action: action.to_owned(),
+                    save,
                 });
             }
             step.push(Step::ToolDone { id: id.clone() });
@@ -803,6 +865,9 @@ impl World {
             ending: None,
             settled: false,
             child: self.sessions.get(session).is_some_and(|s| s.parent.is_some()),
+            epoch: self.epoch,
+            ask_tools: BTreeMap::new(),
+            rejected: BTreeSet::new(),
         });
         let plan = self.plan(index);
         self.executions[index].plan = plan;
@@ -920,15 +985,51 @@ impl World {
             Step::SubagentPrompt { id } => self.subagent_prompt(&id),
             Step::SubagentStart { id } => self.subagent_start(&id),
             Step::SubagentDone { id } => self.subagent_done(index, &id),
-            Step::Ask { id, command } => {
+            Step::Ask {
+                id,
+                command,
+                action,
+                save,
+            } => {
                 let request = json!({
-                    "id": id, "sessionID": session, "action": "shell", "resources": [command],
-                    "source": { "type": "tool", "messageID": assistant }
+                    "id": id, "sessionID": session, "action": action, "resources": [command],
+                    "save": save, "source": { "type": "tool", "messageID": assistant }
                 });
+                let tool = self.executions[index]
+                    .tools
+                    .iter()
+                    .find(|t| t.1 == command)
+                    .map(|t| t.0.clone())
+                    .unwrap_or_default();
+                self.executions[index].ask_tools.insert(id.clone(), tool);
                 self.state(&session).permissions.push(request.clone());
                 self.executions[index].asks.push((id.clone(), false));
                 self.executions[index].blocked = Some(id);
                 self.publish("permission.asked", request);
+            }
+            Step::ToolDone { id } if self.executions[index].rejected.contains(&id) => {
+                // Rejected with FTLL's feedback: the tool fails, and the model goes on.
+                let command = self.executions[index]
+                    .tools
+                    .iter()
+                    .find(|t| t.0 == id)
+                    .map(|t| t.1.clone())
+                    .unwrap_or_default();
+                let error = json!({ "type": "corrected", "message": REJECTED });
+                for part in self.content(index).iter_mut() {
+                    if part["id"] == id {
+                        part["state"] = json!({
+                            "status": "error", "input": { "command": command }, "error": error
+                        });
+                    }
+                }
+                if let Some(tool) = self.executions[index].tools.iter_mut().find(|t| t.0 == id) {
+                    tool.2 = true;
+                }
+                self.publish(
+                    "session.tool.failed",
+                    json!({ "sessionID": session, "assistantMessageID": assistant, "id": id, "error": error }),
+                );
             }
             Step::ToolDone { id } => {
                 let command = self.executions[index]
@@ -1444,61 +1545,137 @@ impl World {
             .sessions
             .get_mut(session)
             .ok_or_else(|| BackendError::Other("no such session".into()))?;
+        // OpenCode answers 404 for a request it no longer has; FTLL's client reads that as gone.
         let Some(at) = state.permissions.iter().position(|p| p["id"] == approval) else {
-            return Err(BackendError::Other(
-                "opencode permission.reply returned HTTP 404".into(),
-            ));
+            if self.applied.contains_key(approval) {
+                self.refused.insert(approval.to_owned());
+            }
+            return Err(BackendError::RequestGone(ApprovalId::from(approval)));
         };
-        state.permissions.remove(at);
+        let request = state.permissions.remove(at);
         let reply = match decision {
             ApprovalDecision::Once => "once",
             ApprovalDecision::Always => "always",
             ApprovalDecision::Reject => "reject",
         };
-        self.trace.push(format!("{approval} answered {reply}"));
+        self.settle_ask(session, approval, decision);
         self.publish(
             "permission.replied",
             json!({ "sessionID": session, "requestID": approval, "reply": reply }),
         );
+        if decision == ApprovalDecision::Reject {
+            // As OpenCode's `Permission.reply`: a reject (FTLL's carries feedback) rejects every
+            // request waiting from the same session and message too.
+            let source = request.pointer("/source/messageID").cloned();
+            let state = self.state(session);
+            let (batch, rest): (Vec<Value>, Vec<Value>) = std::mem::take(&mut state.permissions)
+                .into_iter()
+                .partition(|p| p.pointer("/source/messageID").cloned() == source);
+            state.permissions = rest;
+            for sibling in batch {
+                let id = sibling["id"].as_str().unwrap_or_default().to_owned();
+                self.settle_ask(session, &id, ApprovalDecision::Reject);
+                self.batch_rejected.insert(id.clone());
+                self.publish(
+                    "permission.replied",
+                    json!({ "sessionID": session, "requestID": id, "reply": "reject" }),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Request `approval` in `session` is answered `decision`: its work goes on, its tool failing
+    /// if it was rejected.
+    fn settle_ask(&mut self, session: &str, approval: &str, decision: ApprovalDecision) {
+        self.applied.entry(approval.to_owned()).or_insert(decision);
         for ask in &mut self.standalone {
             if ask.0 == approval {
                 ask.2 = true;
             }
         }
-        let blocked = self
-            .executions
-            .iter()
-            .position(|e| e.blocked.as_deref() == Some(approval));
         for execution in &mut self.executions {
+            if execution.session != session {
+                continue;
+            }
+            if execution.blocked.as_deref() == Some(approval) {
+                execution.blocked = None;
+            }
             for ask in &mut execution.asks {
                 if ask.0 == approval {
                     ask.1 = true;
                 }
             }
-        }
-        if let Some(index) = blocked {
-            self.executions[index].blocked = None;
-            if decision == ApprovalDecision::Reject {
-                // The tool fails, and a rejection is the user stopping the turn.
-                let tool = self.executions[index].step.iter().find_map(|step| match step {
-                    Step::ToolDone { id } => Some(id.clone()),
-                    _ => None,
-                });
-                if let Some(id) = tool {
-                    let assistant = self.executions[index].assistant().cloned().unwrap_or_default();
-                    self.publish(
-                        "session.tool.failed",
-                        json!({ "sessionID": session, "assistantMessageID": assistant, "id": id, "error": { "message": "rejected" } }),
-                    );
-                    if let Some(part) = self.content(index).iter_mut().find(|p| p["id"] == id.as_str()) {
-                        part["state"]["status"] = json!("error");
-                    }
-                }
-                self.trace.push(format!("{index}: stopped by a rejection"));
-                self.end(index, Ending::Interrupted);
+            if decision == ApprovalDecision::Reject
+                && let Some(tool) = execution.ask_tools.get(approval).cloned()
+            {
+                execution.rejected.insert(tool);
             }
         }
-        Ok(())
+        self.replies.insert(approval.to_owned(), decision);
+        self.reply_servers.insert(approval.to_owned(), self.epoch);
+        if self.landing_late {
+            self.late_replies.insert(approval.to_owned());
+        }
+        self.trace.push(format!("{approval} answered {decision:?}"));
+    }
+
+    /// Approvals: interrupts subagent sessions `children`, as OpenCode's per-session interrupt
+    /// does.
+    fn interrupt_children(&mut self, children: &[SessionId]) {
+        for child in children {
+            if self.sessions.contains_key(&child.0) {
+                self.trace.push(format!("subagent {child} stopped"));
+                let _ = self.interrupt(&child.0);
+            }
+        }
+    }
+
+    /// Approvals: what waits under `root` (its descendants included), as OpenCode's session tree
+    /// reads.
+    fn pending_requests(&self, root: &str) -> ftll_opencode::requests::Pending {
+        let mut pending = ftll_opencode::requests::Pending::default();
+        if let Some(state) = self.sessions.get(root) {
+            pending.permissions.extend(state.permissions.iter().cloned());
+        }
+        for (id, state) in &self.sessions {
+            let Some(parent) = state.parent.as_deref() else {
+                continue;
+            };
+            if self.root_of(id) != root {
+                continue;
+            }
+            pending
+                .children
+                .push((id.clone(), parent.to_owned(), "general".to_owned()));
+            pending.permissions.extend(state.permissions.iter().cloned());
+            if state.running.is_some() {
+                pending.busy = true;
+                pending.working.push(id.clone());
+            }
+        }
+        pending
+    }
+
+    /// The top-level session `session` works under.
+    fn root_of(&self, session: &str) -> String {
+        let mut current = session.to_owned();
+        for _ in 0..64 {
+            match self.sessions.get(&current).and_then(|s| s.parent.clone()) {
+                Some(parent) => current = parent,
+                None => break,
+            }
+        }
+        current
+    }
+
+    /// Approvals: the session under `root` (or `root`) where request `id` waits.
+    fn asker(&self, root: &str, id: &str) -> Option<String> {
+        self.sessions
+            .iter()
+            .filter(|(session, _)| self.root_of(session) == root)
+            .find(|(_, s)| s.permissions.iter().any(|p| p["id"] == id))
+            .map(|(session, _)| session.clone())
     }
 
     fn active(&self) -> std::collections::HashSet<SessionId> {
@@ -1619,7 +1796,9 @@ impl Server {
                 let mut w = lock(&world);
                 if w.serves(epoch) {
                     w.trace.push(format!("late {name} lands"));
+                    w.landing_late = true;
                     let _ = effect(&mut w);
+                    w.landing_late = false;
                 }
             });
             return Box::pin(async move {
@@ -1739,6 +1918,43 @@ impl Api for Server {
     fn session_title(&self, session: SessionId) -> Call<Option<String>> {
         self.bounded("session.get", None, move |w| {
             Ok(w.sessions.get(&session.0).and_then(|s| s.title.clone()))
+        })
+    }
+
+    // Approvals
+
+    fn pending_requests(&self, root: SessionId) -> Call<ftll_opencode::requests::Pending> {
+        self.bounded("session.list", None, move |w| Ok(w.pending_requests(&root.0)))
+    }
+
+    fn find_asker(&self, root: SessionId, _kind: &'static str, id: ApprovalId) -> Call<SessionId> {
+        self.bounded("session.list", None, move |w| {
+            Ok(SessionId(w.asker(&root.0, id.as_str()).unwrap_or(root.0)))
+        })
+    }
+
+    fn request_waits(&self, asker: SessionId, _kind: &'static str, id: ApprovalId) -> Call<bool> {
+        self.bounded("request.get", None, move |w| {
+            Ok(w.sessions
+                .get(&asker.0)
+                .is_some_and(|s| s.permissions.iter().any(|p| p["id"] == id.as_str())))
+        })
+    }
+
+    fn subagents(&self, root: SessionId) -> Call<Vec<SessionId>> {
+        self.bounded("session.list", None, move |w| {
+            Ok(w.sessions
+                .keys()
+                .filter(|id| **id != root.0 && w.root_of(id) == root.0)
+                .map(|id| SessionId(id.clone()))
+                .collect())
+        })
+    }
+
+    fn interrupt_children(&self, children: Vec<SessionId>) -> Call<()> {
+        self.call("session.interrupt", None, move |w| {
+            w.interrupt_children(&children);
+            Ok(())
         })
     }
 

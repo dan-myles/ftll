@@ -75,6 +75,9 @@ impl Script {
             item: StreamItem::Thread(ThreadSnapshot {
                 seq: Seq(100),
                 thread: Thread {
+                    runtime_mode: Default::default(),
+                    grants: Vec::new(),
+                    project_config: true,
                     id: THREAD.into(),
                     project: "p-ftll".into(),
                     title: title.into(),

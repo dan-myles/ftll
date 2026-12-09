@@ -22,6 +22,10 @@ pub const BLOBS: &str = "blobs";
 /// Where threads' worktrees go, one folder per project.
 pub const WORKTREES: &str = "worktrees";
 const AUTO_SETTLE_DAYS: u64 = 7;
+/// The server for projects run without their own config, when one runs.
+pub const OPENCODE_RESTRICTED_PIDFILE: &str = "opencode-without-project-config.pid";
+/// OpenCode's own data, config, state and cache, apart from the user's OpenCode.
+pub const OPENCODE_HOME: &str = "opencode";
 
 /// Where a satellite takes its clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

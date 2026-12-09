@@ -106,6 +106,15 @@ fn haystack(item: &TurnItem) -> String {
         TurnItemBody::Tool {
             name, input, output, ..
         } => format!("{name}\n{input}\n{}", output.as_deref().unwrap_or_default()),
+        // Approvals: a question's title and its questions.
+        TurnItemBody::UserInputRequest { title, questions, .. } => {
+            let mut all = title.clone();
+            for question in questions {
+                all.push('\n');
+                all.push_str(&question.question);
+            }
+            all
+        }
         TurnItemBody::ApprovalRequest {
             action, resources, ..
         } => format!("{action} {}", resources.join(" ")),

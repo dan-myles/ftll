@@ -1,0 +1,464 @@
+//! Approvals, questions and runtime modes: the cards an agent's requests show as, the badge in
+//! the thread header, the mode picker in the composer, and their keyboard shortcuts.
+//!
+//! - `card`: approval and question cards in the transcript.
+//! - `mode`: the runtime mode picker.
+//! - `trust`: the choice about a project with OpenCode config of its own.
+//! - `keys`: shortcuts while a request waits or the picker is open.
+
+mod card;
+mod keys;
+mod mode;
+pub mod scenes;
+#[cfg(test)]
+mod tests;
+pub(crate) mod trust;
+
+use std::collections::{HashMap, HashSet};
+
+use ftll_client::Update;
+
+pub use keys::on_key;
+pub use mode::picker;
+pub use trust::card as trust_card;
+
+use ftll_protocol::{
+    Answers, ApprovalDecision, ApprovalId, Command, ItemStatus, PermissionGrant, Question, RequestId,
+    RuntimeMode, ThreadStatus, TurnItem, TurnItemBody,
+};
+use rune::{El, TextEdit};
+
+use crate::app::State;
+use crate::theme::Theme;
+
+/// What the user is doing with requests and modes.
+#[derive(Debug, Default)]
+pub struct Ui {
+    pub picker_open: bool,
+    /// Answers being put together, per question request.
+    drafts: HashMap<ApprovalId, Draft>,
+    /// Sent answers still unconfirmed, by command; their drafts stay until the daemon took them.
+    answering: HashMap<RequestId, ApprovalId>,
+    /// Bumped whenever anything a card draws beyond its item changes, so its row redraws.
+    revision: u64,
+    /// The question option the arrow keys are on: request, question index, option index.
+    highlight: Option<(ApprovalId, usize, usize)>,
+    /// Approvals whose whole diff is shown.
+    pub expanded: HashSet<ApprovalId>,
+    /// A project waiting for the user's choice about its config, and what to do once they chose.
+    pub trust: Option<trust::Ask>,
+    /// The choice on its way, and what to retry once the daemon took it.
+    deciding: Option<(RequestId, Command)>,
+    /// A request came in waiting since the last frame: its card rises in.
+    arrived: bool,
+}
+
+impl Ui {
+    /// Drops a draft once the daemon took its answer, and keeps it when the answer failed. Returns
+    /// a command to send again: the one a project's plugins held up, once the user chose.
+    pub fn on_update(&mut self, update: &Update) -> Option<Command> {
+        match update {
+            Update::Stream {
+                item:
+                    ftll_protocol::StreamItem::Event(ftll_protocol::EventRecord {
+                        event: ftll_protocol::Event::ItemUpserted { item },
+                        ..
+                    }),
+                ..
+            } if item.status == ItemStatus::Running && item.body.request().is_some() => {
+                self.arrived = true;
+            }
+            Update::Replied { request, .. } => {
+                if let Some(answered) = self.answering.remove(request) {
+                    self.drafts.remove(&answered);
+                    self.revision += 1;
+                }
+                if self.deciding.as_ref().is_some_and(|(id, _)| id == request) {
+                    return self.deciding.take().map(|(_, retry)| retry);
+                }
+            }
+            Update::Failed {
+                request,
+                command,
+                error,
+            } => {
+                self.answering.remove(request);
+                if self.deciding.as_ref().is_some_and(|(id, _)| id == request) {
+                    self.deciding = None;
+                }
+                if let Some(command) = command
+                    && error.code == ftll_protocol::ErrorCode::Untrusted
+                    && matches!(
+                        command,
+                        Command::ThreadCreate { .. } | Command::MessageSend { .. }
+                    )
+                {
+                    self.trust = Some(trust::Ask {
+                        message: error.message.clone(),
+                        retry: command.clone(),
+                    });
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// Whether a request came in waiting since last asked: the commit that shows it animates, as
+    /// it comes from data rather than input.
+    pub fn take_arrival(&mut self) -> bool {
+        std::mem::take(&mut self.arrived)
+    }
+}
+
+/// One question request's unsent answers, by question key.
+#[derive(Debug, Default)]
+struct Draft {
+    picked: HashMap<String, Vec<String>>,
+    typed: HashMap<String, TextEdit>,
+}
+
+impl Draft {
+    fn picked(&self, key: &str) -> &[String] {
+        self.picked.get(key).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    fn typed(&self, key: &str) -> &str {
+        self.typed.get(key).map_or("", |edit| edit.text.trim())
+    }
+
+    fn answered(&self, question: &Question) -> bool {
+        !self.values(question).is_empty()
+    }
+
+    /// The options picked and anything typed; on a single-answer question, what's typed wins.
+    fn values(&self, question: &Question) -> Vec<String> {
+        let typed = self.typed(&question.key);
+        let mut values = if question.multiple || typed.is_empty() {
+            self.picked(&question.key).to_vec()
+        } else {
+            Vec::new()
+        };
+        if !typed.is_empty() {
+            values.push(typed.to_owned());
+        }
+        values
+    }
+
+    /// Whether `value` shows as picked.
+    fn is_picked(&self, question: &Question, value: &str) -> bool {
+        self.values(question).iter().any(|v| v == value)
+    }
+
+    fn answers(&self, questions: &[Question]) -> Answers {
+        questions
+            .iter()
+            .map(|q| (q.key.clone(), self.values(q)))
+            .collect()
+    }
+}
+
+/// The transcript entry for an approval or question item; `None` for any other item.
+pub fn item(item: &TurnItem, s: &State, th: &Theme) -> Option<El> {
+    match &item.body {
+        TurnItemBody::ApprovalRequest { .. } => Some(card::approval(item, s, th)),
+        TurnItemBody::UserInputRequest { .. } => Some(card::question(item, s, th)),
+        _ => None,
+    }
+}
+
+/// What a transcript row draws for a request beyond its item: approval state, and which card is
+/// the oldest waiting, since only that one shows keys. Zero for other items.
+pub fn row_revision(s: &State, item: &TurnItem) -> (u64, u64) {
+    if item.body.request().is_none() {
+        return (0, 0);
+    }
+    let oldest = s.pending().next().map_or(u64::MAX, |oldest| oldest.ordinal);
+    (s.approvals.revision, oldest)
+}
+
+/// Where the arrow keys start: the first question with options and no answer.
+fn active_question(questions: &[Question], draft: Option<&Draft>) -> Option<usize> {
+    questions
+        .iter()
+        .position(|q| !q.options.is_empty() && !draft.is_some_and(|d| d.answered(q)))
+}
+
+/// "Needs approval" or "Needs your answer", with how many wait when more than one: the thread's
+/// bar shows it beside the title while the agent waits on the user.
+pub fn waiting_label(s: &State) -> Option<String> {
+    let label = match s.thread()?.thread.status {
+        ThreadStatus::NeedsApproval => "Needs approval",
+        ThreadStatus::NeedsInput => "Needs your answer",
+        _ => return None,
+    };
+    let count = s.pending().count();
+    Some(if count > 1 {
+        format!("{label} ({count})")
+    } else {
+        label.to_owned()
+    })
+}
+
+fn mode_label(mode: RuntimeMode) -> &'static str {
+    match mode {
+        RuntimeMode::ApprovalRequired => "Approval required",
+        RuntimeMode::AutoAcceptEdits => "Auto-accept edits",
+        RuntimeMode::Auto => "Auto",
+        RuntimeMode::FullAccess => "Full access",
+    }
+}
+
+impl State {
+    /// The selected thread's requests still waiting, oldest first.
+    pub fn pending(&self) -> impl Iterator<Item = &TurnItem> {
+        self.thread()
+            .into_iter()
+            .flat_map(|view| view.items.iter())
+            .filter(|item| item.status == ItemStatus::Running && item.body.request().is_some())
+    }
+
+    pub fn respond_approval(&mut self, approval: ApprovalId, decision: ApprovalDecision) {
+        if let Some(thread) = self.selected.clone() {
+            self.send(Command::ApprovalRespond {
+                thread,
+                approval,
+                decision,
+            });
+        }
+    }
+
+    /// Picks `value` for a question, or unpicks it. A single-answer question keeps one pick, and
+    /// picking clears what was typed.
+    pub fn pick(&mut self, request: &ApprovalId, question: &Question, value: &str) {
+        self.approvals.revision += 1;
+        let draft = self.approvals.drafts.entry(request.clone()).or_default();
+        let picked = draft.picked.entry(question.key.clone()).or_default();
+        if let Some(at) = picked.iter().position(|v| v == value) {
+            picked.remove(at);
+        } else if question.multiple {
+            picked.push(value.to_owned());
+        } else {
+            *picked = vec![value.to_owned()];
+            draft.typed.remove(&question.key);
+        }
+    }
+
+    /// The option the arrow keys are on in `request`'s card, as (question, option).
+    pub fn highlighted(&self, request: &ApprovalId) -> Option<(usize, usize)> {
+        let (id, question, option) = self.approvals.highlight.as_ref()?;
+        (id == request).then_some((*question, *option))
+    }
+
+    /// Moves the highlight one option down or up, across the card's questions. The first move
+    /// lands on the first unanswered question. False when no question has options.
+    pub fn move_highlight(&mut self, request: &ApprovalId, questions: &[Question], down: bool) -> bool {
+        let stops: Vec<(usize, usize)> = questions
+            .iter()
+            .enumerate()
+            .flat_map(|(q, question)| (0..question.options.len()).map(move |o| (q, o)))
+            .collect();
+        if stops.is_empty() {
+            return false;
+        }
+        let at = match self.highlighted(request) {
+            Some(current) => {
+                let index = stops.iter().position(|stop| *stop == current).unwrap_or(0);
+                if down {
+                    (index + 1).min(stops.len() - 1)
+                } else {
+                    index.saturating_sub(1)
+                }
+            }
+            None => {
+                let draft = self.approvals.drafts.get(request);
+                let start = active_question(questions, draft)
+                    .or_else(|| questions.iter().position(|q| !q.options.is_empty()))
+                    .unwrap_or(0);
+                stops.iter().position(|(q, _)| *q == start).unwrap_or(0)
+            }
+        };
+        let (question, option) = stops[at];
+        self.approvals.revision += 1;
+        self.approvals.highlight = Some((request.clone(), question, option));
+        true
+    }
+
+    /// Picks the highlighted option. On a single-answer question the highlight moves on to the
+    /// first question still unanswered, or goes, so the next ↵ submits. False when nothing is
+    /// highlighted.
+    pub fn pick_highlighted(&mut self, request: &ApprovalId, questions: &[Question]) -> bool {
+        let Some((at, option)) = self.highlighted(request) else {
+            return false;
+        };
+        let Some(question) = questions.get(at) else {
+            return false;
+        };
+        let Some(value) = question.options.get(option).map(|o| o.value.clone()) else {
+            return false;
+        };
+        self.pick(request, question, &value);
+        if !question.multiple {
+            let draft = self.approvals.drafts.get(request);
+            self.approvals.highlight =
+                active_question(questions, draft).map(|next| (request.clone(), next, 0));
+        }
+        true
+    }
+
+    /// The field for a question's typed answer.
+    pub fn typed_answer(&mut self, request: &ApprovalId, key: &str) -> &mut TextEdit {
+        self.approvals.revision += 1;
+        let draft = self.approvals.drafts.entry(request.clone()).or_default();
+        draft.typed.entry(key.to_owned()).or_default()
+    }
+
+    fn questions(&self, request: &ApprovalId) -> Option<&[Question]> {
+        self.thread()?.items.iter().find_map(|item| match &item.body {
+            TurnItemBody::UserInputRequest {
+                request: id,
+                questions,
+                ..
+            } if id == request => Some(questions.as_slice()),
+            _ => None,
+        })
+    }
+
+    /// Whether every required question has an answer.
+    pub fn can_submit(&self, request: &ApprovalId) -> bool {
+        let Some(questions) = self.questions(request) else {
+            return false;
+        };
+        let draft = self.approvals.drafts.get(request);
+        !questions.is_empty()
+            && questions
+                .iter()
+                .all(|q| !q.required || draft.is_some_and(|d| d.answered(q)))
+            && draft.is_some_and(|d| questions.iter().any(|q| d.answered(q)))
+    }
+
+    pub fn submit_answers(&mut self, request: ApprovalId) {
+        if !self.can_submit(&request) {
+            return;
+        }
+        let Some(questions) = self.questions(&request).map(<[Question]>::to_vec) else {
+            return;
+        };
+        let answers = self.approvals.drafts.get(&request).map(|d| d.answers(&questions));
+        self.answer_questions(request, answers);
+    }
+
+    pub fn dismiss_questions(&mut self, request: ApprovalId) {
+        self.answer_questions(request, None);
+    }
+
+    fn answer_questions(&mut self, request: ApprovalId, answers: Option<Answers>) {
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        if self
+            .approvals
+            .highlight
+            .as_ref()
+            .is_some_and(|(id, ..)| *id == request)
+        {
+            self.approvals.highlight = None;
+            self.approvals.revision += 1;
+        }
+        let sent = self.send(Command::QuestionRespond {
+            thread,
+            request: request.clone(),
+            answers,
+        });
+        if let Some(command) = sent {
+            self.approvals.answering.insert(command, request);
+        }
+    }
+
+    pub fn toggle_diff(&mut self, approval: &ApprovalId) {
+        if !self.approvals.expanded.remove(approval) {
+            self.approvals.expanded.insert(approval.clone());
+        }
+        self.approvals.revision += 1;
+    }
+
+    /// The selected thread's mode, else the one new threads start in.
+    pub fn runtime_mode(&self) -> RuntimeMode {
+        self.thread()
+            .map(|view| view.thread.runtime_mode)
+            .or_else(|| {
+                let id = self.selected.as_ref()?;
+                Some(self.store.shell.thread(id)?.runtime_mode)
+            })
+            .unwrap_or(self.store.shell.default_runtime_mode)
+    }
+
+    pub fn set_runtime_mode(&mut self, mode: RuntimeMode) {
+        self.approvals.picker_open = false;
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        if mode != self.runtime_mode() {
+            self.send(Command::ThreadRuntimeModeSet { thread, mode });
+        }
+    }
+
+    /// Takes back an "always allow"; the menu stays open to take back another.
+    pub fn revoke_grant(&mut self, grant: PermissionGrant) {
+        if let Some(thread) = self.selected.clone() {
+            self.send(Command::ThreadGrantRevoke { thread, grant });
+        }
+    }
+
+    /// The user's choice about the waiting project's config; what it held up goes again once the
+    /// daemon took it.
+    pub fn decide_trust(&mut self, choice: ftll_protocol::ProjectTrust) {
+        let Some(ask) = self.approvals.trust.take() else {
+            return;
+        };
+        let Some(project) = self.project_of(&ask.retry) else {
+            return;
+        };
+        if let Some(request) = self.send(Command::ProjectTrustSet {
+            project,
+            trust: choice,
+        }) {
+            self.approvals.deciding = Some((request, ask.retry));
+        }
+    }
+
+    fn project_of(&self, command: &Command) -> Option<ftll_protocol::ProjectId> {
+        match command {
+            Command::ThreadCreate { project, .. } => Some(project.clone()),
+            Command::MessageSend { thread, .. } => Some(self.store.shell.thread(thread)?.project.clone()),
+            _ => None,
+        }
+    }
+
+    /// Sends again what a project's config held up.
+    pub(crate) fn retry(&mut self, command: Command) {
+        match command {
+            Command::ThreadCreate { project, .. } => self.new_thread(project),
+            command => {
+                self.send(command);
+            }
+        }
+    }
+
+    /// Changes the selected thread's folder's choice about its config, for new threads.
+    pub fn set_project_trust(&mut self, trust: ftll_protocol::ProjectTrust) {
+        let Some(project) = self.selected_project() else {
+            return;
+        };
+        self.send(Command::ProjectTrustSet { project, trust });
+    }
+
+    pub fn set_default_runtime_mode(&mut self, mode: RuntimeMode) {
+        self.approvals.picker_open = false;
+        self.send(Command::DefaultRuntimeModeSet { mode });
+    }
+
+    pub fn toggle_mode_picker(&mut self) {
+        self.approvals.picker_open = !self.approvals.picker_open && self.selected.is_some();
+    }
+}

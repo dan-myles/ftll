@@ -10,6 +10,7 @@ fn project() -> Project {
         created_at: 0,
         sidebar: Default::default(),
         checkouts: Vec::new(),
+        trust: Default::default(),
     }
 }
 
@@ -26,6 +27,9 @@ fn thread(id: &str) -> Thread {
         sidebar: Default::default(),
         workspace: None,
         machine: None,
+        runtime_mode: Default::default(),
+        grants: Vec::new(),
+        project_config: true,
     }
 }
 
@@ -81,6 +85,7 @@ fn the_shell_folds_a_snapshot_then_events_and_moves_active_threads_up() {
             seq: Seq(2),
             projects: vec![project()],
             threads: vec![thread("t1")],
+            default_runtime_mode: Default::default(),
         }),
     );
     shell(
@@ -241,6 +246,7 @@ fn a_new_log_drops_everything_from_the_old_one() {
             seq: Seq(4),
             projects: vec![project()],
             threads: vec![running.clone()],
+            default_runtime_mode: Default::default(),
         }),
     );
     on_thread(
@@ -267,4 +273,77 @@ fn a_new_log_drops_everything_from_the_old_one() {
         store.threads.is_empty(),
         "no stale running thread survives a wiped daemon"
     );
+}
+
+// Approvals
+#[test]
+fn waiting_on_the_user_and_runtime_modes_fold_into_the_shell_and_the_thread() {
+    let mut store = Store::default();
+    shell(
+        &mut store,
+        StreamItem::Shell(ShellSnapshot {
+            seq: Seq(1),
+            projects: vec![project()],
+            threads: vec![thread("t1")],
+            default_runtime_mode: RuntimeMode::ApprovalRequired,
+        }),
+    );
+    on_thread(
+        &mut store,
+        StreamItem::Thread(ThreadSnapshot {
+            seq: Seq(1),
+            thread: thread("t1"),
+            runs: vec![],
+            items: vec![],
+            log: None,
+        }),
+    );
+    let waiting = Event::ThreadStatusChanged {
+        thread: "t1".into(),
+        status: ThreadStatus::NeedsApproval,
+    };
+    let mode = Event::ThreadRuntimeModeSet {
+        thread: "t1".into(),
+        mode: RuntimeMode::FullAccess,
+    };
+    let grant = |pattern: &str| ftll_protocol::PermissionGrant {
+        action: "shell".into(),
+        pattern: pattern.into(),
+    };
+    let granted = Event::ThreadPermissionsGranted {
+        thread: "t1".into(),
+        grants: vec![grant("git push *"), grant("cargo test *")],
+    };
+    let revoked = Event::ThreadPermissionRevoked {
+        thread: "t1".into(),
+        grant: grant("git push *"),
+    };
+    for (seq, event) in [(2, waiting), (3, mode), (4, granted), (5, revoked)] {
+        shell(&mut store, record(seq, event.clone()));
+        on_thread(&mut store, record(seq, event));
+    }
+    shell(
+        &mut store,
+        record(
+            6,
+            Event::DefaultRuntimeModeSet {
+                mode: RuntimeMode::AutoAcceptEdits,
+            },
+        ),
+    );
+
+    let listed = store.shell.thread(&"t1".into()).unwrap();
+    assert_eq!(
+        (listed.status, listed.runtime_mode),
+        (ThreadStatus::NeedsApproval, RuntimeMode::FullAccess)
+    );
+    assert_eq!(store.shell.default_runtime_mode, RuntimeMode::AutoAcceptEdits);
+    let view = &store.threads[&ThreadId::from("t1")];
+    assert!(
+        view.running(),
+        "a thread waiting on the user still has its run going"
+    );
+    assert_eq!(view.thread.runtime_mode, RuntimeMode::FullAccess);
+    assert_eq!(view.thread.grants, [grant("cargo test *")]);
+    assert_eq!(listed.grants, [grant("cargo test *")]);
 }

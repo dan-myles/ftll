@@ -69,6 +69,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
             g.compact = !wide;
             g
         }),
+        // Approvals
+        waiting: crate::approvals::waiting_label(s),
     };
     // The bar changes only with what it shows, so typing and streaming don't rebuild it.
     let header = memo("thread-header", hash(&bar_of), || bar(th, bar_of));
@@ -154,6 +156,8 @@ struct Bar {
     theme: (bool, bool, bool, u32, theme::Texture, bool),
     // git
     git: Option<crate::git::workspace::BarInfo>,
+    /// Approvals: what waits on the user, while the agent works on.
+    waiting: Option<String>,
 }
 
 /// The thread's bar: the title, its project, its state when it has one, and icon buttons for
@@ -207,6 +211,20 @@ fn bar(th: &Theme, b: Bar) -> El {
                 _ => th.ink2,
             }))
     }))
+    // Approvals: what waits on the user, unless the state already says it waits.
+    .children(
+        b.waiting
+            .filter(|_| !matches!(b.label, Some((theme::Status::Waiting, _))))
+            .map(|label| {
+                row()
+                    .key("needs-attention")
+                    .ml(space::X3)
+                    .gap(space::X2)
+                    .center_y()
+                    .child(parts::mark(th, theme::Status::Waiting))
+                    .child(text::line(th, label, text::UI).color(th.signal))
+            }),
+    )
     .child(el().grow(1.0))
     .child(
         parts::icon_button(th, &icon::LIST_FILTER, "Tool calls")
@@ -326,8 +344,14 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
         Row::Item { index, .. } | Row::Tool { index, .. } => images::of(&view.items[index].body),
         _ => &[],
     };
+    // Approvals: a card also draws drafts, highlights and whether it is the one keys answer.
+    let card = match *row_ {
+        Row::Item { index, .. } => crate::approvals::row_revision(s, &view.items[index]),
+        _ => (0, 0),
+    };
     let version = (
         timeline.row_revision(view, row_),
+        card,
         s.transcript.epoch,
         theme::key(th),
         s.transcript.images.ready(shows),

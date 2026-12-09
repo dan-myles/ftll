@@ -699,6 +699,12 @@ impl<B: Backend> Orchestrator<B> {
         thread.sidebar.can = original.sidebar.can;
         // git: the backend's copy of the session works where the original did.
         thread.workspace = original.workspace.clone();
+        // Approvals: a fork goes on as its thread would, under its mode and grants, on the same
+        // server (with or without the project's config). Its new session is made to ask FTLL
+        // before its first prompt.
+        thread.runtime_mode = original.runtime_mode;
+        thread.grants.clone_from(&original.grants);
+        thread.project_config = original.project_config;
         let copy = fork_items(&snapshot.items, item.as_ref(), &thread.id)?;
         // Each user message's backend id, minted before it was sent (or recorded as a fork's copy).
         // One never recorded is left out; the backend then refuses a cut that would carry it
@@ -801,6 +807,7 @@ impl<B: Backend> Orchestrator<B> {
             project.sidebar.scratch = true;
             let session = backend
                 .start_session(StartSession {
+                    project_config: true,
                     directory: project.path.clone(),
                     model: model.clone(),
                 })
@@ -808,6 +815,11 @@ impl<B: Backend> Orchestrator<B> {
                 .map_err(backend_error)?;
             let mut thread = threads::new_thread(project.id.clone(), backend.id(), model, None, at);
             thread.sidebar.can = abilities(backend.capabilities());
+            // Approvals: in the mode new threads start in.
+            thread.runtime_mode = self
+                .read(|store| store.default_runtime_mode())
+                .await
+                .map_err(internal)?;
             let events = vec![Event::ProjectAdded { project }];
             self.open_thread(request, events, thread, session, Vec::new(), Vec::new())
                 .await
@@ -949,6 +961,9 @@ mod tests {
 
     fn thread(id: &str, shelf: Shelf, status: ThreadStatus, updated_at: Millis) -> Thread {
         Thread {
+            runtime_mode: Default::default(),
+            grants: Vec::new(),
+            project_config: true,
             id: id.into(),
             project: "p".into(),
             title: id.into(),

@@ -8,7 +8,7 @@
 //! Keep this trait small. A feature only some backends have goes in [`Capabilities`], so the UI can
 //! hide what a backend can't do instead of the trait growing a method per agent.
 
-use ftll_protocol::{ApprovalDecision, ApprovalId, ItemStatus, RunId, RunOutcome, TurnItemBody};
+use ftll_protocol::{Answers, ApprovalDecision, ApprovalId, ItemStatus, RunId, RunOutcome, TurnItemBody};
 use tokio::sync::mpsc;
 
 /// Where a backend reports what its agents do.
@@ -86,6 +86,10 @@ pub enum BackendError {
     InDoubt,
     #[error("{0}")]
     Other(String),
+    // Approvals
+    /// The agent no longer waits on this approval or question.
+    #[error("the agent is no longer waiting on {0}")]
+    RequestGone(ApprovalId),
 }
 
 impl BackendError {
@@ -138,6 +142,10 @@ pub struct StartSession {
     pub directory: String,
     /// `provider/model`, or `None` for the backend's default.
     pub model: Option<String>,
+    /// Whether the agent reads the project's own config (its instructions, skills, commands,
+    /// agents, MCP servers and plugins). Without it, the backend still gives the agent the
+    /// project's instructions.
+    pub project_config: bool,
 }
 
 /// One agent harness, such as OpenCode.
@@ -166,16 +174,35 @@ pub trait Backend: Send + Sync + 'static {
         MessageRef(format!("msg_{}", uuid_like()))
     }
 
-    /// Stop `run`, if it is still the one going; anything else (an ended run, a later one) is left
-    /// alone.
+    /// Stops `run`, if it is still the one going, and every subagent still working under the
+    /// session; anything else (an ended run, a later one) is left alone.
     fn interrupt(&self, session: &SessionId, run: &RunId) -> impl Future<Output = Result<()>> + Send;
 
+    /// `session` is the thread's own session; the request may come from a subagent under it, and
+    /// the backend answers wherever it was asked. [`ApprovalDecision::Always`] arrives only after
+    /// FTLL recorded its grant, so the backend lets this one request through and never saves a
+    /// grant of its own.
+    /// Fails with [`BackendError::RequestGone`] when nobody waits for the answer.
     fn answer_approval(
         &self,
         session: &SessionId,
         approval: &ApprovalId,
         decision: ApprovalDecision,
     ) -> impl Future<Output = Result<()>> + Send;
+
+    // Approvals
+    /// Answer a question, or dismiss it with `None`. Routed, and failing, as `answer_approval`.
+    fn answer_question(
+        &self,
+        session: &SessionId,
+        request: &ApprovalId,
+        answers: Option<Answers>,
+    ) -> impl Future<Output = Result<()>> + Send;
+
+    /// Makes `session` ask FTLL before every action that needs permission, so FTLL decides each
+    /// one under the thread's mode. Sessions the backend starts already do; this covers ones it
+    /// started before. Called before each prompt a thread sends after the daemon starts.
+    fn prepare_session(&self, session: &SessionId) -> impl Future<Output = Result<()>> + Send;
 
     // Sidebar & thread management. Every harness has sessions it can title, copy and delete, so
     // these are methods; one that can't says so instead of pretending.
