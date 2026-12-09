@@ -10,7 +10,7 @@ use super::{Result, Store};
 impl Store {
     /// The backend's ids for `thread`'s user messages, by item.
     pub fn message_refs(&self, thread: &ThreadId) -> Result<HashMap<TurnItemId, String>> {
-        let mut statement = self.conn.prepare_cached(
+        let mut statement = self.conn().prepare_cached(
             "SELECT m.item, m.backend FROM message_refs m JOIN items i ON i.id = m.item
              WHERE i.thread = ?1",
         )?;

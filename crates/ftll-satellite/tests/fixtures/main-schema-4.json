@@ -1,0 +1,868 @@
+{
+  "events": [
+    {
+      "at": 1796833664651,
+      "json": "{\"event\":\"project.added\",\"project\":{\"id\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"name\":\".tmptlRFSH\",\"path\":\"/private/var/folders/f0/ty5hy4g51qjd917d_ykjblkh0000gn/T/.tmptlRFSH\",\"created_at\":1796833664651,\"sidebar\":{\"pinned\":false,\"archived\":false,\"scratch\":false}}}",
+      "seq": 1,
+      "shell": 1,
+      "thread": null
+    },
+    {
+      "at": 1796833664651,
+      "json": "{\"event\":\"thread.created\",\"thread\":{\"id\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"New thread\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664651,\"updated_at\":1796833664651,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":false,\"finished\":0,\"placed_at\":null,\"title_revision\":0,\"title_source\":\"auto\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}}",
+      "seq": 2,
+      "shell": 1,
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "at": 1796833664652,
+      "json": "{\"event\":\"thread.created\",\"thread\":{\"id\":\"thr_c2c618f2c2a54547a87e2ba741d1c7d4\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"New thread\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664652,\"updated_at\":1796833664652,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":false,\"finished\":0,\"placed_at\":null,\"title_revision\":0,\"title_source\":\"auto\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}}",
+      "seq": 3,
+      "shell": 1,
+      "thread": "thr_c2c618f2c2a54547a87e2ba741d1c7d4"
+    },
+    {
+      "at": 1796833664653,
+      "json": "{\"event\":\"thread.created\",\"thread\":{\"id\":\"thr_8524ca73867b4e5eb8fcc68004943ade\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"New thread\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664653,\"updated_at\":1796833664653,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":false,\"finished\":0,\"placed_at\":null,\"title_revision\":0,\"title_source\":\"auto\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}}",
+      "seq": 4,
+      "shell": 1,
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade"
+    },
+    {
+      "at": 1796833664654,
+      "json": "{\"event\":\"thread.created\",\"thread\":{\"id\":\"thr_4fc4fc96ca074d36946a781ec30d7684\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"New thread\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664654,\"updated_at\":1796833664654,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":false,\"finished\":0,\"placed_at\":null,\"title_revision\":0,\"title_source\":\"auto\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}}",
+      "seq": 5,
+      "shell": 1,
+      "thread": "thr_4fc4fc96ca074d36946a781ec30d7684"
+    },
+    {
+      "at": 1796833664654,
+      "json": "{\"event\":\"thread.created\",\"thread\":{\"id\":\"thr_c598a6739a7345e191d9f4906b3e2f67\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"New thread\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664654,\"updated_at\":1796833664654,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":false,\"finished\":0,\"placed_at\":null,\"title_revision\":0,\"title_source\":\"auto\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}}",
+      "seq": 6,
+      "shell": 1,
+      "thread": "thr_c598a6739a7345e191d9f4906b3e2f67"
+    },
+    {
+      "at": 1796833664656,
+      "json": "{\"event\":\"run.started\",\"run\":{\"id\":\"run_77b8ac43015745c6b553aa46255541a3\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"status\":\"running\",\"started_at\":1796833664656,\"ended_at\":null}}",
+      "seq": 7,
+      "shell": 1,
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "at": 1796833664656,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_a1a230cc18ea49888a41b0649784a8d3\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"run\":\"run_77b8ac43015745c6b553aa46255541a3\",\"ordinal\":0,\"status\":\"completed\",\"body\":{\"type\":\"user_message\",\"text\":\"first ping\"}}}",
+      "seq": 8,
+      "shell": 0,
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "at": 1796833664657,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_55e60e635d624880be863f93b7f1e44f\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"run\":\"run_77b8ac43015745c6b553aa46255541a3\",\"ordinal\":1,\"status\":\"running\",\"body\":{\"type\":\"assistant_message\",\"text\":\"\",\"streaming\":true}}}",
+      "seq": 9,
+      "shell": 0,
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "at": 1796833664657,
+      "json": "{\"event\":\"item.text_appended\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"item\":\"itm_55e60e635d624880be863f93b7f1e44f\",\"text\":\"pong\"}",
+      "seq": 10,
+      "shell": 0,
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "at": 1796833664657,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_55e60e635d624880be863f93b7f1e44f\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"run\":\"run_77b8ac43015745c6b553aa46255541a3\",\"ordinal\":1,\"status\":\"completed\",\"body\":{\"type\":\"assistant_message\",\"text\":\"pong\",\"streaming\":false}}}",
+      "seq": 11,
+      "shell": 0,
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "at": 1796833664657,
+      "json": "{\"event\":\"run.finished\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"run\":\"run_77b8ac43015745c6b553aa46255541a3\",\"outcome\":{\"status\":\"completed\"}}",
+      "seq": 12,
+      "shell": 1,
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "at": 1796833664658,
+      "json": "{\"event\":\"run.started\",\"run\":{\"id\":\"run_c28b638569e447bf82cecca2b3961d1d\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"status\":\"running\",\"started_at\":1796833664658,\"ended_at\":null}}",
+      "seq": 13,
+      "shell": 1,
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "at": 1796833664658,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_d7df251d82a44457b9c5af1af7f25f5f\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"run\":\"run_c28b638569e447bf82cecca2b3961d1d\",\"ordinal\":2,\"status\":\"completed\",\"body\":{\"type\":\"user_message\",\"text\":\"say hello world from the fixture\"}}}",
+      "seq": 14,
+      "shell": 0,
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "at": 1796833664658,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_59a02a5ee3284be687a2115b267cbba1\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"run\":\"run_c28b638569e447bf82cecca2b3961d1d\",\"ordinal\":3,\"status\":\"running\",\"body\":{\"type\":\"assistant_message\",\"text\":\"\",\"streaming\":true}}}",
+      "seq": 15,
+      "shell": 0,
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "at": 1796833664658,
+      "json": "{\"event\":\"item.text_appended\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"item\":\"itm_59a02a5ee3284be687a2115b267cbba1\",\"text\":\"pong\"}",
+      "seq": 16,
+      "shell": 0,
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "at": 1796833664658,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_59a02a5ee3284be687a2115b267cbba1\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"run\":\"run_c28b638569e447bf82cecca2b3961d1d\",\"ordinal\":3,\"status\":\"completed\",\"body\":{\"type\":\"assistant_message\",\"text\":\"hello world from the fixture\",\"streaming\":false}}}",
+      "seq": 17,
+      "shell": 0,
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "at": 1796833664659,
+      "json": "{\"event\":\"run.finished\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"run\":\"run_c28b638569e447bf82cecca2b3961d1d\",\"outcome\":{\"status\":\"completed\"}}",
+      "seq": 18,
+      "shell": 1,
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "at": 1796833664660,
+      "json": "{\"event\":\"run.started\",\"run\":{\"id\":\"run_57d71318368542e2ad2df6ebb000ba55\",\"thread\":\"thr_c2c618f2c2a54547a87e2ba741d1c7d4\",\"status\":\"running\",\"started_at\":1796833664659,\"ended_at\":null}}",
+      "seq": 19,
+      "shell": 1,
+      "thread": "thr_c2c618f2c2a54547a87e2ba741d1c7d4"
+    },
+    {
+      "at": 1796833664660,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_eb2d8f0f805648f49e173425ddc10807\",\"thread\":\"thr_c2c618f2c2a54547a87e2ba741d1c7d4\",\"run\":\"run_57d71318368542e2ad2df6ebb000ba55\",\"ordinal\":0,\"status\":\"completed\",\"body\":{\"type\":\"user_message\",\"text\":\"zebra crossing\"}}}",
+      "seq": 20,
+      "shell": 0,
+      "thread": "thr_c2c618f2c2a54547a87e2ba741d1c7d4"
+    },
+    {
+      "at": 1796833664660,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_b1ad024b7a47443da92e01288d9adadd\",\"thread\":\"thr_c2c618f2c2a54547a87e2ba741d1c7d4\",\"run\":\"run_57d71318368542e2ad2df6ebb000ba55\",\"ordinal\":1,\"status\":\"running\",\"body\":{\"type\":\"assistant_message\",\"text\":\"\",\"streaming\":true}}}",
+      "seq": 21,
+      "shell": 0,
+      "thread": "thr_c2c618f2c2a54547a87e2ba741d1c7d4"
+    },
+    {
+      "at": 1796833664660,
+      "json": "{\"event\":\"item.text_appended\",\"thread\":\"thr_c2c618f2c2a54547a87e2ba741d1c7d4\",\"item\":\"itm_b1ad024b7a47443da92e01288d9adadd\",\"text\":\"pong\"}",
+      "seq": 22,
+      "shell": 0,
+      "thread": "thr_c2c618f2c2a54547a87e2ba741d1c7d4"
+    },
+    {
+      "at": 1796833664660,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_b1ad024b7a47443da92e01288d9adadd\",\"thread\":\"thr_c2c618f2c2a54547a87e2ba741d1c7d4\",\"run\":\"run_57d71318368542e2ad2df6ebb000ba55\",\"ordinal\":1,\"status\":\"completed\",\"body\":{\"type\":\"assistant_message\",\"text\":\"pong\",\"streaming\":false}}}",
+      "seq": 23,
+      "shell": 0,
+      "thread": "thr_c2c618f2c2a54547a87e2ba741d1c7d4"
+    },
+    {
+      "at": 1796833664660,
+      "json": "{\"event\":\"run.finished\",\"thread\":\"thr_c2c618f2c2a54547a87e2ba741d1c7d4\",\"run\":\"run_57d71318368542e2ad2df6ebb000ba55\",\"outcome\":{\"status\":\"completed\"}}",
+      "seq": 24,
+      "shell": 1,
+      "thread": "thr_c2c618f2c2a54547a87e2ba741d1c7d4"
+    },
+    {
+      "at": 1796833664661,
+      "json": "{\"event\":\"run.started\",\"run\":{\"id\":\"run_181b55bfcfe74675bc98c0b3534bbb68\",\"thread\":\"thr_8524ca73867b4e5eb8fcc68004943ade\",\"status\":\"running\",\"started_at\":1796833664661,\"ended_at\":null}}",
+      "seq": 25,
+      "shell": 1,
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade"
+    },
+    {
+      "at": 1796833664661,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_b91c74b0c83c4b10a8916d07201113b9\",\"thread\":\"thr_8524ca73867b4e5eb8fcc68004943ade\",\"run\":\"run_181b55bfcfe74675bc98c0b3534bbb68\",\"ordinal\":0,\"status\":\"completed\",\"body\":{\"type\":\"user_message\",\"text\":\"archived chatter\"}}}",
+      "seq": 26,
+      "shell": 0,
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade"
+    },
+    {
+      "at": 1796833664661,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_6f94a856e894488885e6f0dff93699a6\",\"thread\":\"thr_8524ca73867b4e5eb8fcc68004943ade\",\"run\":\"run_181b55bfcfe74675bc98c0b3534bbb68\",\"ordinal\":1,\"status\":\"running\",\"body\":{\"type\":\"assistant_message\",\"text\":\"\",\"streaming\":true}}}",
+      "seq": 27,
+      "shell": 0,
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade"
+    },
+    {
+      "at": 1796833664661,
+      "json": "{\"event\":\"item.text_appended\",\"thread\":\"thr_8524ca73867b4e5eb8fcc68004943ade\",\"item\":\"itm_6f94a856e894488885e6f0dff93699a6\",\"text\":\"pong\"}",
+      "seq": 28,
+      "shell": 0,
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade"
+    },
+    {
+      "at": 1796833664661,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_6f94a856e894488885e6f0dff93699a6\",\"thread\":\"thr_8524ca73867b4e5eb8fcc68004943ade\",\"run\":\"run_181b55bfcfe74675bc98c0b3534bbb68\",\"ordinal\":1,\"status\":\"completed\",\"body\":{\"type\":\"assistant_message\",\"text\":\"pong\",\"streaming\":false}}}",
+      "seq": 29,
+      "shell": 0,
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade"
+    },
+    {
+      "at": 1796833664661,
+      "json": "{\"event\":\"run.finished\",\"thread\":\"thr_8524ca73867b4e5eb8fcc68004943ade\",\"run\":\"run_181b55bfcfe74675bc98c0b3534bbb68\",\"outcome\":{\"status\":\"completed\"}}",
+      "seq": 30,
+      "shell": 1,
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade"
+    },
+    {
+      "at": 1796833664662,
+      "json": "{\"event\":\"run.started\",\"run\":{\"id\":\"run_8ef4b81f36b541ad8e114148dd381305\",\"thread\":\"thr_4fc4fc96ca074d36946a781ec30d7684\",\"status\":\"running\",\"started_at\":1796833664662,\"ended_at\":null}}",
+      "seq": 31,
+      "shell": 1,
+      "thread": "thr_4fc4fc96ca074d36946a781ec30d7684"
+    },
+    {
+      "at": 1796833664662,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_e9fb68747e5c4b338f788cb5086e3d7e\",\"thread\":\"thr_4fc4fc96ca074d36946a781ec30d7684\",\"run\":\"run_8ef4b81f36b541ad8e114148dd381305\",\"ordinal\":0,\"status\":\"completed\",\"body\":{\"type\":\"user_message\",\"text\":\"doomed thread\"}}}",
+      "seq": 32,
+      "shell": 0,
+      "thread": "thr_4fc4fc96ca074d36946a781ec30d7684"
+    },
+    {
+      "at": 1796833664662,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_4863ef2415684cc4a313064c6aeb7ab9\",\"thread\":\"thr_4fc4fc96ca074d36946a781ec30d7684\",\"run\":\"run_8ef4b81f36b541ad8e114148dd381305\",\"ordinal\":1,\"status\":\"running\",\"body\":{\"type\":\"assistant_message\",\"text\":\"\",\"streaming\":true}}}",
+      "seq": 33,
+      "shell": 0,
+      "thread": "thr_4fc4fc96ca074d36946a781ec30d7684"
+    },
+    {
+      "at": 1796833664662,
+      "json": "{\"event\":\"item.text_appended\",\"thread\":\"thr_4fc4fc96ca074d36946a781ec30d7684\",\"item\":\"itm_4863ef2415684cc4a313064c6aeb7ab9\",\"text\":\"pong\"}",
+      "seq": 34,
+      "shell": 0,
+      "thread": "thr_4fc4fc96ca074d36946a781ec30d7684"
+    },
+    {
+      "at": 1796833664662,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_4863ef2415684cc4a313064c6aeb7ab9\",\"thread\":\"thr_4fc4fc96ca074d36946a781ec30d7684\",\"run\":\"run_8ef4b81f36b541ad8e114148dd381305\",\"ordinal\":1,\"status\":\"completed\",\"body\":{\"type\":\"assistant_message\",\"text\":\"pong\",\"streaming\":false}}}",
+      "seq": 35,
+      "shell": 0,
+      "thread": "thr_4fc4fc96ca074d36946a781ec30d7684"
+    },
+    {
+      "at": 1796833664663,
+      "json": "{\"event\":\"run.finished\",\"thread\":\"thr_4fc4fc96ca074d36946a781ec30d7684\",\"run\":\"run_8ef4b81f36b541ad8e114148dd381305\",\"outcome\":{\"status\":\"completed\"}}",
+      "seq": 36,
+      "shell": 1,
+      "thread": "thr_4fc4fc96ca074d36946a781ec30d7684"
+    },
+    {
+      "at": 1796833664663,
+      "json": "{\"event\":\"thread.titled\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"title\":\"Renamed by the user\"}",
+      "seq": 37,
+      "shell": 1,
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "at": 1796833664664,
+      "json": "{\"event\":\"thread.created\",\"thread\":{\"id\":\"thr_1181899e9df64f118bde4fab819770bf\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"Renamed by the user (fork)\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664663,\"updated_at\":1796833664663,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":false,\"finished\":0,\"placed_at\":null,\"title_revision\":0,\"title_source\":\"user\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}}",
+      "seq": 38,
+      "shell": 1,
+      "thread": "thr_1181899e9df64f118bde4fab819770bf"
+    },
+    {
+      "at": 1796833664664,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_8f3b54b7d4d046408db2281cff02feeb\",\"thread\":\"thr_1181899e9df64f118bde4fab819770bf\",\"run\":\"run_ec0e3c4a436b44f4b3a1ec8490b85926\",\"ordinal\":0,\"status\":\"completed\",\"body\":{\"type\":\"user_message\",\"text\":\"first ping\"}}}",
+      "seq": 39,
+      "shell": 0,
+      "thread": "thr_1181899e9df64f118bde4fab819770bf"
+    },
+    {
+      "at": 1796833664664,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_98f034d9ea2c4e83888eb251b31e37b5\",\"thread\":\"thr_1181899e9df64f118bde4fab819770bf\",\"run\":\"run_ec0e3c4a436b44f4b3a1ec8490b85926\",\"ordinal\":1,\"status\":\"completed\",\"body\":{\"type\":\"assistant_message\",\"text\":\"pong\",\"streaming\":false}}}",
+      "seq": 40,
+      "shell": 0,
+      "thread": "thr_1181899e9df64f118bde4fab819770bf"
+    },
+    {
+      "at": 1796833664664,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_2b73f01f44f04caea98218223cf893ab\",\"thread\":\"thr_1181899e9df64f118bde4fab819770bf\",\"run\":\"run_31e940e3a82f4d718fd4a17a7cf0c693\",\"ordinal\":2,\"status\":\"completed\",\"body\":{\"type\":\"user_message\",\"text\":\"say hello world from the fixture\"}}}",
+      "seq": 41,
+      "shell": 0,
+      "thread": "thr_1181899e9df64f118bde4fab819770bf"
+    },
+    {
+      "at": 1796833664664,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_1a1f6297b6bf40feabed55848588fbc3\",\"thread\":\"thr_1181899e9df64f118bde4fab819770bf\",\"run\":\"run_31e940e3a82f4d718fd4a17a7cf0c693\",\"ordinal\":3,\"status\":\"completed\",\"body\":{\"type\":\"assistant_message\",\"text\":\"hello world from the fixture\",\"streaming\":false}}}",
+      "seq": 42,
+      "shell": 0,
+      "thread": "thr_1181899e9df64f118bde4fab819770bf"
+    },
+    {
+      "at": 1796833664664,
+      "json": "{\"event\":\"thread.placed\",\"thread\":\"thr_8524ca73867b4e5eb8fcc68004943ade\",\"place\":{\"shelf\":{\"shelf\":\"archived\"},\"rank\":null}}",
+      "seq": 43,
+      "shell": 1,
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade"
+    },
+    {
+      "at": 1796833664665,
+      "json": "{\"event\":\"thread.deleted\",\"thread\":\"thr_4fc4fc96ca074d36946a781ec30d7684\"}",
+      "seq": 44,
+      "shell": 1,
+      "thread": "thr_4fc4fc96ca074d36946a781ec30d7684"
+    },
+    {
+      "at": 1796833664666,
+      "json": "{\"event\":\"project.updated\",\"project\":{\"id\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"name\":\".tmptlRFSH\",\"path\":\"/private/var/folders/f0/ty5hy4g51qjd917d_ykjblkh0000gn/T/.tmptlRFSH\",\"created_at\":1796833664651,\"sidebar\":{\"pinned\":true,\"archived\":false,\"scratch\":false}}}",
+      "seq": 45,
+      "shell": 1,
+      "thread": null
+    },
+    {
+      "at": 1796833664667,
+      "json": "{\"event\":\"run.started\",\"run\":{\"id\":\"run_8b5fb0ecde8743b19326576604952563\",\"thread\":\"thr_c598a6739a7345e191d9f4906b3e2f67\",\"status\":\"running\",\"started_at\":1796833664667,\"ended_at\":null}}",
+      "seq": 46,
+      "shell": 1,
+      "thread": "thr_c598a6739a7345e191d9f4906b3e2f67"
+    },
+    {
+      "at": 1796833664667,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_dcf5962091e44977a8043d79e39e66b1\",\"thread\":\"thr_c598a6739a7345e191d9f4906b3e2f67\",\"run\":\"run_8b5fb0ecde8743b19326576604952563\",\"ordinal\":0,\"status\":\"completed\",\"body\":{\"type\":\"user_message\",\"text\":\"hang\"}}}",
+      "seq": 47,
+      "shell": 0,
+      "thread": "thr_c598a6739a7345e191d9f4906b3e2f67"
+    },
+    {
+      "at": 1796833664667,
+      "json": "{\"event\":\"item.upserted\",\"item\":{\"id\":\"itm_5a61026bedf946e8baee25f74fce41b0\",\"thread\":\"thr_c598a6739a7345e191d9f4906b3e2f67\",\"run\":\"run_8b5fb0ecde8743b19326576604952563\",\"ordinal\":1,\"status\":\"running\",\"body\":{\"type\":\"assistant_message\",\"text\":\"\",\"streaming\":true}}}",
+      "seq": 48,
+      "shell": 0,
+      "thread": "thr_c598a6739a7345e191d9f4906b3e2f67"
+    },
+    {
+      "at": 1796833664870,
+      "json": "{\"event\":\"item.text_appended\",\"thread\":\"thr_c598a6739a7345e191d9f4906b3e2f67\",\"item\":\"itm_5a61026bedf946e8baee25f74fce41b0\",\"text\":\"half a reply\"}",
+      "seq": 49,
+      "shell": 0,
+      "thread": "thr_c598a6739a7345e191d9f4906b3e2f67"
+    }
+  ],
+  "item_keys": [
+    {
+      "item": "itm_55e60e635d624880be863f93b7f1e44f",
+      "key": "text:run_77b8ac43015745c6b553aa46255541a3",
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "item": "itm_59a02a5ee3284be687a2115b267cbba1",
+      "key": "text:run_c28b638569e447bf82cecca2b3961d1d",
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "item": "itm_b1ad024b7a47443da92e01288d9adadd",
+      "key": "text:run_57d71318368542e2ad2df6ebb000ba55",
+      "thread": "thr_c2c618f2c2a54547a87e2ba741d1c7d4"
+    },
+    {
+      "item": "itm_6f94a856e894488885e6f0dff93699a6",
+      "key": "text:run_181b55bfcfe74675bc98c0b3534bbb68",
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade"
+    },
+    {
+      "item": "itm_5a61026bedf946e8baee25f74fce41b0",
+      "key": "text:run_8b5fb0ecde8743b19326576604952563",
+      "thread": "thr_c598a6739a7345e191d9f4906b3e2f67"
+    }
+  ],
+  "item_text": [
+    {
+      "item": "itm_5a61026bedf946e8baee25f74fce41b0",
+      "seq": 6,
+      "text": "half a reply"
+    }
+  ],
+  "items": [
+    {
+      "id": "itm_a1a230cc18ea49888a41b0649784a8d3",
+      "json": "{\"id\":\"itm_a1a230cc18ea49888a41b0649784a8d3\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"run\":\"run_77b8ac43015745c6b553aa46255541a3\",\"ordinal\":0,\"status\":\"completed\",\"body\":{\"type\":\"user_message\",\"text\":\"first ping\"}}",
+      "ordinal": 0,
+      "run": "run_77b8ac43015745c6b553aa46255541a3",
+      "status": "completed",
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "id": "itm_55e60e635d624880be863f93b7f1e44f",
+      "json": "{\"id\":\"itm_55e60e635d624880be863f93b7f1e44f\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"run\":\"run_77b8ac43015745c6b553aa46255541a3\",\"ordinal\":1,\"status\":\"completed\",\"body\":{\"type\":\"assistant_message\",\"text\":\"pong\",\"streaming\":false}}",
+      "ordinal": 1,
+      "run": "run_77b8ac43015745c6b553aa46255541a3",
+      "status": "completed",
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "id": "itm_d7df251d82a44457b9c5af1af7f25f5f",
+      "json": "{\"id\":\"itm_d7df251d82a44457b9c5af1af7f25f5f\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"run\":\"run_c28b638569e447bf82cecca2b3961d1d\",\"ordinal\":2,\"status\":\"completed\",\"body\":{\"type\":\"user_message\",\"text\":\"say hello world from the fixture\"}}",
+      "ordinal": 2,
+      "run": "run_c28b638569e447bf82cecca2b3961d1d",
+      "status": "completed",
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "id": "itm_59a02a5ee3284be687a2115b267cbba1",
+      "json": "{\"id\":\"itm_59a02a5ee3284be687a2115b267cbba1\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"run\":\"run_c28b638569e447bf82cecca2b3961d1d\",\"ordinal\":3,\"status\":\"completed\",\"body\":{\"type\":\"assistant_message\",\"text\":\"hello world from the fixture\",\"streaming\":false}}",
+      "ordinal": 3,
+      "run": "run_c28b638569e447bf82cecca2b3961d1d",
+      "status": "completed",
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "id": "itm_eb2d8f0f805648f49e173425ddc10807",
+      "json": "{\"id\":\"itm_eb2d8f0f805648f49e173425ddc10807\",\"thread\":\"thr_c2c618f2c2a54547a87e2ba741d1c7d4\",\"run\":\"run_57d71318368542e2ad2df6ebb000ba55\",\"ordinal\":0,\"status\":\"completed\",\"body\":{\"type\":\"user_message\",\"text\":\"zebra crossing\"}}",
+      "ordinal": 0,
+      "run": "run_57d71318368542e2ad2df6ebb000ba55",
+      "status": "completed",
+      "thread": "thr_c2c618f2c2a54547a87e2ba741d1c7d4"
+    },
+    {
+      "id": "itm_b1ad024b7a47443da92e01288d9adadd",
+      "json": "{\"id\":\"itm_b1ad024b7a47443da92e01288d9adadd\",\"thread\":\"thr_c2c618f2c2a54547a87e2ba741d1c7d4\",\"run\":\"run_57d71318368542e2ad2df6ebb000ba55\",\"ordinal\":1,\"status\":\"completed\",\"body\":{\"type\":\"assistant_message\",\"text\":\"pong\",\"streaming\":false}}",
+      "ordinal": 1,
+      "run": "run_57d71318368542e2ad2df6ebb000ba55",
+      "status": "completed",
+      "thread": "thr_c2c618f2c2a54547a87e2ba741d1c7d4"
+    },
+    {
+      "id": "itm_b91c74b0c83c4b10a8916d07201113b9",
+      "json": "{\"id\":\"itm_b91c74b0c83c4b10a8916d07201113b9\",\"thread\":\"thr_8524ca73867b4e5eb8fcc68004943ade\",\"run\":\"run_181b55bfcfe74675bc98c0b3534bbb68\",\"ordinal\":0,\"status\":\"completed\",\"body\":{\"type\":\"user_message\",\"text\":\"archived chatter\"}}",
+      "ordinal": 0,
+      "run": "run_181b55bfcfe74675bc98c0b3534bbb68",
+      "status": "completed",
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade"
+    },
+    {
+      "id": "itm_6f94a856e894488885e6f0dff93699a6",
+      "json": "{\"id\":\"itm_6f94a856e894488885e6f0dff93699a6\",\"thread\":\"thr_8524ca73867b4e5eb8fcc68004943ade\",\"run\":\"run_181b55bfcfe74675bc98c0b3534bbb68\",\"ordinal\":1,\"status\":\"completed\",\"body\":{\"type\":\"assistant_message\",\"text\":\"pong\",\"streaming\":false}}",
+      "ordinal": 1,
+      "run": "run_181b55bfcfe74675bc98c0b3534bbb68",
+      "status": "completed",
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade"
+    },
+    {
+      "id": "itm_8f3b54b7d4d046408db2281cff02feeb",
+      "json": "{\"id\":\"itm_8f3b54b7d4d046408db2281cff02feeb\",\"thread\":\"thr_1181899e9df64f118bde4fab819770bf\",\"run\":\"run_ec0e3c4a436b44f4b3a1ec8490b85926\",\"ordinal\":0,\"status\":\"completed\",\"body\":{\"type\":\"user_message\",\"text\":\"first ping\"}}",
+      "ordinal": 0,
+      "run": "run_ec0e3c4a436b44f4b3a1ec8490b85926",
+      "status": "completed",
+      "thread": "thr_1181899e9df64f118bde4fab819770bf"
+    },
+    {
+      "id": "itm_98f034d9ea2c4e83888eb251b31e37b5",
+      "json": "{\"id\":\"itm_98f034d9ea2c4e83888eb251b31e37b5\",\"thread\":\"thr_1181899e9df64f118bde4fab819770bf\",\"run\":\"run_ec0e3c4a436b44f4b3a1ec8490b85926\",\"ordinal\":1,\"status\":\"completed\",\"body\":{\"type\":\"assistant_message\",\"text\":\"pong\",\"streaming\":false}}",
+      "ordinal": 1,
+      "run": "run_ec0e3c4a436b44f4b3a1ec8490b85926",
+      "status": "completed",
+      "thread": "thr_1181899e9df64f118bde4fab819770bf"
+    },
+    {
+      "id": "itm_2b73f01f44f04caea98218223cf893ab",
+      "json": "{\"id\":\"itm_2b73f01f44f04caea98218223cf893ab\",\"thread\":\"thr_1181899e9df64f118bde4fab819770bf\",\"run\":\"run_31e940e3a82f4d718fd4a17a7cf0c693\",\"ordinal\":2,\"status\":\"completed\",\"body\":{\"type\":\"user_message\",\"text\":\"say hello world from the fixture\"}}",
+      "ordinal": 2,
+      "run": "run_31e940e3a82f4d718fd4a17a7cf0c693",
+      "status": "completed",
+      "thread": "thr_1181899e9df64f118bde4fab819770bf"
+    },
+    {
+      "id": "itm_1a1f6297b6bf40feabed55848588fbc3",
+      "json": "{\"id\":\"itm_1a1f6297b6bf40feabed55848588fbc3\",\"thread\":\"thr_1181899e9df64f118bde4fab819770bf\",\"run\":\"run_31e940e3a82f4d718fd4a17a7cf0c693\",\"ordinal\":3,\"status\":\"completed\",\"body\":{\"type\":\"assistant_message\",\"text\":\"hello world from the fixture\",\"streaming\":false}}",
+      "ordinal": 3,
+      "run": "run_31e940e3a82f4d718fd4a17a7cf0c693",
+      "status": "completed",
+      "thread": "thr_1181899e9df64f118bde4fab819770bf"
+    },
+    {
+      "id": "itm_dcf5962091e44977a8043d79e39e66b1",
+      "json": "{\"id\":\"itm_dcf5962091e44977a8043d79e39e66b1\",\"thread\":\"thr_c598a6739a7345e191d9f4906b3e2f67\",\"run\":\"run_8b5fb0ecde8743b19326576604952563\",\"ordinal\":0,\"status\":\"completed\",\"body\":{\"type\":\"user_message\",\"text\":\"hang\"}}",
+      "ordinal": 0,
+      "run": "run_8b5fb0ecde8743b19326576604952563",
+      "status": "completed",
+      "thread": "thr_c598a6739a7345e191d9f4906b3e2f67"
+    },
+    {
+      "id": "itm_5a61026bedf946e8baee25f74fce41b0",
+      "json": "{\"id\":\"itm_5a61026bedf946e8baee25f74fce41b0\",\"thread\":\"thr_c598a6739a7345e191d9f4906b3e2f67\",\"run\":\"run_8b5fb0ecde8743b19326576604952563\",\"ordinal\":1,\"status\":\"running\",\"body\":{\"type\":\"assistant_message\",\"text\":\"\",\"streaming\":true}}",
+      "ordinal": 1,
+      "run": "run_8b5fb0ecde8743b19326576604952563",
+      "status": "running",
+      "thread": "thr_c598a6739a7345e191d9f4906b3e2f67"
+    }
+  ],
+  "message_refs": [
+    {
+      "backend": "msg_18efa2b2ae53fb180000000000000000",
+      "item": "itm_a1a230cc18ea49888a41b0649784a8d3"
+    },
+    {
+      "backend": "msg_18efa2b2ae6cf1b80000000000000001",
+      "item": "itm_d7df251d82a44457b9c5af1af7f25f5f"
+    },
+    {
+      "backend": "msg_18efa2b2ae84a0380000000000000002",
+      "item": "itm_eb2d8f0f805648f49e173425ddc10807"
+    },
+    {
+      "backend": "msg_18efa2b2ae9853300000000000000003",
+      "item": "itm_b91c74b0c83c4b10a8916d07201113b9"
+    },
+    {
+      "backend": "msg_18efa2b2ae53fb180000000000000000@fork1",
+      "item": "itm_8f3b54b7d4d046408db2281cff02feeb"
+    },
+    {
+      "backend": "msg_18efa2b2ae6cf1b80000000000000001@fork1",
+      "item": "itm_2b73f01f44f04caea98218223cf893ab"
+    },
+    {
+      "backend": "msg_18efa2b2aef196c00000000000000006",
+      "item": "itm_dcf5962091e44977a8043d79e39e66b1"
+    }
+  ],
+  "meta": [
+    {
+      "key": "log",
+      "value": "log_5d0e11556e23469d80124676eea46fa1"
+    }
+  ],
+  "projects": [
+    {
+      "id": "prj_bbc44db72dc24729b986d3c033b1f3c0",
+      "json": "{\"id\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"name\":\".tmptlRFSH\",\"path\":\"/private/var/folders/f0/ty5hy4g51qjd917d_ykjblkh0000gn/T/.tmptlRFSH\",\"created_at\":1796833664651,\"sidebar\":{\"pinned\":true,\"archived\":false,\"scratch\":false}}",
+      "path": "/private/var/folders/f0/ty5hy4g51qjd917d_ykjblkh0000gn/T/.tmptlRFSH"
+    }
+  ],
+  "receipts": [
+    {
+      "reply": "{\"Ok\":{\"reply\":\"project\",\"project\":{\"id\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"name\":\".tmptlRFSH\",\"path\":\"/private/var/folders/f0/ty5hy4g51qjd917d_ykjblkh0000gn/T/.tmptlRFSH\",\"created_at\":1796833664651,\"sidebar\":{\"pinned\":false,\"archived\":false,\"scratch\":false}}}}",
+      "request": "req-0"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"thread\",\"thread\":{\"id\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"New thread\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664651,\"updated_at\":1796833664651,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":false,\"finished\":0,\"placed_at\":null,\"title_revision\":0,\"title_source\":\"auto\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}}}",
+      "request": "req-1"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"thread\",\"thread\":{\"id\":\"thr_c2c618f2c2a54547a87e2ba741d1c7d4\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"New thread\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664652,\"updated_at\":1796833664652,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":false,\"finished\":0,\"placed_at\":null,\"title_revision\":0,\"title_source\":\"auto\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}}}",
+      "request": "req-2"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"thread\",\"thread\":{\"id\":\"thr_8524ca73867b4e5eb8fcc68004943ade\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"New thread\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664653,\"updated_at\":1796833664653,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":false,\"finished\":0,\"placed_at\":null,\"title_revision\":0,\"title_source\":\"auto\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}}}",
+      "request": "req-3"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"thread\",\"thread\":{\"id\":\"thr_4fc4fc96ca074d36946a781ec30d7684\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"New thread\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664654,\"updated_at\":1796833664654,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":false,\"finished\":0,\"placed_at\":null,\"title_revision\":0,\"title_source\":\"auto\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}}}",
+      "request": "req-4"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"thread\",\"thread\":{\"id\":\"thr_c598a6739a7345e191d9f4906b3e2f67\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"New thread\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664654,\"updated_at\":1796833664654,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":false,\"finished\":0,\"placed_at\":null,\"title_revision\":0,\"title_source\":\"auto\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}}}",
+      "request": "req-5"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"message_sent\",\"run\":\"run_77b8ac43015745c6b553aa46255541a3\",\"item\":\"itm_a1a230cc18ea49888a41b0649784a8d3\"}}",
+      "request": "req-7"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"message_sent\",\"run\":\"run_c28b638569e447bf82cecca2b3961d1d\",\"item\":\"itm_d7df251d82a44457b9c5af1af7f25f5f\"}}",
+      "request": "req-9"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"message_sent\",\"run\":\"run_57d71318368542e2ad2df6ebb000ba55\",\"item\":\"itm_eb2d8f0f805648f49e173425ddc10807\"}}",
+      "request": "req-11"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"message_sent\",\"run\":\"run_181b55bfcfe74675bc98c0b3534bbb68\",\"item\":\"itm_b91c74b0c83c4b10a8916d07201113b9\"}}",
+      "request": "req-13"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"message_sent\",\"run\":\"run_8ef4b81f36b541ad8e114148dd381305\",\"item\":\"itm_e9fb68747e5c4b338f788cb5086e3d7e\"}}",
+      "request": "req-15"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"accepted\"}}",
+      "request": "req-16"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"thread\",\"thread\":{\"id\":\"thr_1181899e9df64f118bde4fab819770bf\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"Renamed by the user (fork)\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664663,\"updated_at\":1796833664663,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":false,\"finished\":0,\"placed_at\":null,\"title_revision\":0,\"title_source\":\"user\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}}}",
+      "request": "req-17"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"placed\",\"before\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null},\"after\":{\"shelf\":{\"shelf\":\"archived\"},\"rank\":null},\"revision\":1}}",
+      "request": "req-18"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"accepted\"}}",
+      "request": "req-19"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"accepted\"}}",
+      "request": "req-20"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"accepted\"}}",
+      "request": "req-21"
+    },
+    {
+      "reply": "{\"Err\":{\"code\":\"conflict\",\"message\":\"this thread is archived; unarchive it to continue\"}}",
+      "request": "req-22"
+    },
+    {
+      "reply": "{\"Ok\":{\"reply\":\"message_sent\",\"run\":\"run_8b5fb0ecde8743b19326576604952563\",\"item\":\"itm_dcf5962091e44977a8043d79e39e66b1\"}}",
+      "request": "req-24"
+    }
+  ],
+  "runs": [
+    {
+      "id": "run_77b8ac43015745c6b553aa46255541a3",
+      "json": "{\"id\":\"run_77b8ac43015745c6b553aa46255541a3\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"status\":\"completed\",\"started_at\":1796833664656,\"ended_at\":1796833664657}",
+      "status": "completed",
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "id": "run_c28b638569e447bf82cecca2b3961d1d",
+      "json": "{\"id\":\"run_c28b638569e447bf82cecca2b3961d1d\",\"thread\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"status\":\"completed\",\"started_at\":1796833664658,\"ended_at\":1796833664659}",
+      "status": "completed",
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "id": "run_57d71318368542e2ad2df6ebb000ba55",
+      "json": "{\"id\":\"run_57d71318368542e2ad2df6ebb000ba55\",\"thread\":\"thr_c2c618f2c2a54547a87e2ba741d1c7d4\",\"status\":\"completed\",\"started_at\":1796833664659,\"ended_at\":1796833664660}",
+      "status": "completed",
+      "thread": "thr_c2c618f2c2a54547a87e2ba741d1c7d4"
+    },
+    {
+      "id": "run_181b55bfcfe74675bc98c0b3534bbb68",
+      "json": "{\"id\":\"run_181b55bfcfe74675bc98c0b3534bbb68\",\"thread\":\"thr_8524ca73867b4e5eb8fcc68004943ade\",\"status\":\"completed\",\"started_at\":1796833664661,\"ended_at\":1796833664661}",
+      "status": "completed",
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade"
+    },
+    {
+      "id": "run_8b5fb0ecde8743b19326576604952563",
+      "json": "{\"id\":\"run_8b5fb0ecde8743b19326576604952563\",\"thread\":\"thr_c598a6739a7345e191d9f4906b3e2f67\",\"status\":\"running\",\"started_at\":1796833664667,\"ended_at\":null}",
+      "status": "running",
+      "thread": "thr_c598a6739a7345e191d9f4906b3e2f67"
+    }
+  ],
+  "search": [
+    {
+      "rowid": 1,
+      "text": "first ping"
+    },
+    {
+      "rowid": 2,
+      "text": "pong"
+    },
+    {
+      "rowid": 3,
+      "text": "say hello world from the fixture"
+    },
+    {
+      "rowid": 4,
+      "text": "hello world from the fixture"
+    },
+    {
+      "rowid": 5,
+      "text": "zebra crossing"
+    },
+    {
+      "rowid": 6,
+      "text": "pong"
+    },
+    {
+      "rowid": 7,
+      "text": "archived chatter"
+    },
+    {
+      "rowid": 8,
+      "text": "pong"
+    },
+    {
+      "rowid": 11,
+      "text": "first ping"
+    },
+    {
+      "rowid": 12,
+      "text": "pong"
+    },
+    {
+      "rowid": 13,
+      "text": "say hello world from the fixture"
+    },
+    {
+      "rowid": 14,
+      "text": "hello world from the fixture"
+    },
+    {
+      "rowid": 15,
+      "text": "hang"
+    }
+  ],
+  "search_docs": [
+    {
+      "archived": 0,
+      "id": 1,
+      "item": "itm_a1a230cc18ea49888a41b0649784a8d3",
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "archived": 0,
+      "id": 2,
+      "item": "itm_55e60e635d624880be863f93b7f1e44f",
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "archived": 0,
+      "id": 3,
+      "item": "itm_d7df251d82a44457b9c5af1af7f25f5f",
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "archived": 0,
+      "id": 4,
+      "item": "itm_59a02a5ee3284be687a2115b267cbba1",
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "archived": 0,
+      "id": 5,
+      "item": "itm_eb2d8f0f805648f49e173425ddc10807",
+      "thread": "thr_c2c618f2c2a54547a87e2ba741d1c7d4"
+    },
+    {
+      "archived": 0,
+      "id": 6,
+      "item": "itm_b1ad024b7a47443da92e01288d9adadd",
+      "thread": "thr_c2c618f2c2a54547a87e2ba741d1c7d4"
+    },
+    {
+      "archived": 1,
+      "id": 7,
+      "item": "itm_b91c74b0c83c4b10a8916d07201113b9",
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade"
+    },
+    {
+      "archived": 1,
+      "id": 8,
+      "item": "itm_6f94a856e894488885e6f0dff93699a6",
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade"
+    },
+    {
+      "archived": 0,
+      "id": 11,
+      "item": "itm_8f3b54b7d4d046408db2281cff02feeb",
+      "thread": "thr_1181899e9df64f118bde4fab819770bf"
+    },
+    {
+      "archived": 0,
+      "id": 12,
+      "item": "itm_98f034d9ea2c4e83888eb251b31e37b5",
+      "thread": "thr_1181899e9df64f118bde4fab819770bf"
+    },
+    {
+      "archived": 0,
+      "id": 13,
+      "item": "itm_2b73f01f44f04caea98218223cf893ab",
+      "thread": "thr_1181899e9df64f118bde4fab819770bf"
+    },
+    {
+      "archived": 0,
+      "id": 14,
+      "item": "itm_1a1f6297b6bf40feabed55848588fbc3",
+      "thread": "thr_1181899e9df64f118bde4fab819770bf"
+    },
+    {
+      "archived": 0,
+      "id": 15,
+      "item": "itm_dcf5962091e44977a8043d79e39e66b1",
+      "thread": "thr_c598a6739a7345e191d9f4906b3e2f67"
+    }
+  ],
+  "search_titles": [
+    {
+      "rowid": 2,
+      "thread": "thr_c2c618f2c2a54547a87e2ba741d1c7d4",
+      "title": "New thread"
+    },
+    {
+      "rowid": 3,
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade",
+      "title": "New thread"
+    },
+    {
+      "rowid": 5,
+      "thread": "thr_c598a6739a7345e191d9f4906b3e2f67",
+      "title": "New thread"
+    },
+    {
+      "rowid": 6,
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d",
+      "title": "Renamed by the user"
+    },
+    {
+      "rowid": 7,
+      "thread": "thr_1181899e9df64f118bde4fab819770bf",
+      "title": "Renamed by the user (fork)"
+    }
+  ],
+  "sessions": [
+    {
+      "backend": "scripted",
+      "session": "ses_0",
+      "thread": "thr_039758e985cc474f84505dbe9eb9c44d"
+    },
+    {
+      "backend": "scripted",
+      "session": "ses_1",
+      "thread": "thr_c2c618f2c2a54547a87e2ba741d1c7d4"
+    },
+    {
+      "backend": "scripted",
+      "session": "ses_2",
+      "thread": "thr_8524ca73867b4e5eb8fcc68004943ade"
+    },
+    {
+      "backend": "scripted",
+      "session": "ses_4",
+      "thread": "thr_c598a6739a7345e191d9f4906b3e2f67"
+    },
+    {
+      "backend": "scripted",
+      "session": "ses_0-fork1",
+      "thread": "thr_1181899e9df64f118bde4fab819770bf"
+    }
+  ],
+  "threads": [
+    {
+      "id": "thr_039758e985cc474f84505dbe9eb9c44d",
+      "json": "{\"id\":\"thr_039758e985cc474f84505dbe9eb9c44d\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"Renamed by the user\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664651,\"updated_at\":1796833664663,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":true,\"finished\":2,\"placed_at\":null,\"title_revision\":1,\"title_source\":\"user\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}",
+      "project": "prj_bbc44db72dc24729b986d3c033b1f3c0",
+      "updated_at": 1796833664663
+    },
+    {
+      "id": "thr_c2c618f2c2a54547a87e2ba741d1c7d4",
+      "json": "{\"id\":\"thr_c2c618f2c2a54547a87e2ba741d1c7d4\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"New thread\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664652,\"updated_at\":1796833664660,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":true,\"finished\":1,\"placed_at\":null,\"title_revision\":0,\"title_source\":\"auto\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}",
+      "project": "prj_bbc44db72dc24729b986d3c033b1f3c0",
+      "updated_at": 1796833664660
+    },
+    {
+      "id": "thr_8524ca73867b4e5eb8fcc68004943ade",
+      "json": "{\"id\":\"thr_8524ca73867b4e5eb8fcc68004943ade\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"New thread\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664653,\"updated_at\":1796833664661,\"sidebar\":{\"shelf\":{\"shelf\":\"archived\"},\"rank\":null,\"unread\":true,\"finished\":1,\"placed_at\":1796833664664,\"title_revision\":0,\"title_source\":\"auto\",\"placement_revision\":1,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}",
+      "project": "prj_bbc44db72dc24729b986d3c033b1f3c0",
+      "updated_at": 1796833664661
+    },
+    {
+      "id": "thr_c598a6739a7345e191d9f4906b3e2f67",
+      "json": "{\"id\":\"thr_c598a6739a7345e191d9f4906b3e2f67\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"New thread\",\"backend\":\"scripted\",\"model\":null,\"status\":\"running\",\"created_at\":1796833664654,\"updated_at\":1796833664667,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":false,\"finished\":0,\"placed_at\":null,\"title_revision\":0,\"title_source\":\"auto\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}",
+      "project": "prj_bbc44db72dc24729b986d3c033b1f3c0",
+      "updated_at": 1796833664667
+    },
+    {
+      "id": "thr_1181899e9df64f118bde4fab819770bf",
+      "json": "{\"id\":\"thr_1181899e9df64f118bde4fab819770bf\",\"project\":\"prj_bbc44db72dc24729b986d3c033b1f3c0\",\"title\":\"Renamed by the user (fork)\",\"backend\":\"scripted\",\"model\":null,\"status\":\"idle\",\"created_at\":1796833664663,\"updated_at\":1796833664663,\"sidebar\":{\"shelf\":{\"shelf\":\"active\"},\"rank\":null,\"unread\":false,\"finished\":0,\"placed_at\":null,\"title_revision\":0,\"title_source\":\"user\",\"placement_revision\":0,\"can\":{\"generate_title\":true,\"fork\":true,\"predates_forks\":false}}}",
+      "project": "prj_bbc44db72dc24729b986d3c033b1f3c0",
+      "updated_at": 1796833664663
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+[package]
+name = "ftll-store"
+description = "FTLL's event log in SQLite: the log, the thread projections every role folds, receipts, and per-subject migrations"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ftll-protocol.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

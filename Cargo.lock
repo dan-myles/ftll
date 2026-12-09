@@ -1135,6 +1135,7 @@ dependencies = [
  "ftll-backend",
  "ftll-opencode",
  "ftll-protocol",
+ "ftll-store",
  "ftll-testkit",
  "rusqlite",
  "serde",
@@ -1143,6 +1144,19 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ftll-store"
+version = "0.0.1"
+dependencies = [
+ "ftll-protocol",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
  "uuid",
 ]
 

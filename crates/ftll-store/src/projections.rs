@@ -1,9 +1,9 @@
-//! How each event changes the projection tables. Runs inside [`super::Store::append`]'s transaction.
+//! How each event changes the projection tables. Runs inside an [`crate::Append`]'s transaction.
 
 use ftll_protocol::{Event, Millis, Run, RunStatus, Thread, ThreadStatus, TurnItem};
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use super::{Result, StoreError};
+use crate::{Result, StoreError};
 
 fn status_text<T: serde::Serialize>(status: &T) -> Result<String> {
     Ok(serde_json::to_value(status)?
@@ -167,16 +167,14 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         Event::ThreadUnreadSet { thread, unread } => {
             place_thread(tx, thread.as_str(), |t| t.sidebar.unread = *unread)?;
         }
+        // A subject with rows that refer to the thread's (the satellite's backend sessions, say)
+        // deletes them first, in the same transaction.
         Event::ThreadDeleted { thread } => {
             tx.execute(
                 "DELETE FROM item_text WHERE item IN (SELECT id FROM items WHERE thread = ?1)",
                 [thread.as_str()],
             )?;
-            tx.execute(
-                "DELETE FROM message_refs WHERE item IN (SELECT id FROM items WHERE thread = ?1)",
-                [thread.as_str()],
-            )?;
-            for table in ["item_keys", "items", "runs", "sessions"] {
+            for table in ["items", "runs"] {
                 tx.execute(
                     &format!("DELETE FROM {table} WHERE thread = ?1"),
                     [thread.as_str()],

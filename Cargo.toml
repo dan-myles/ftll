@@ -10,6 +10,7 @@ members = [
     "crates/ftll-ui",
     "crates/ftll-design",
     "crates/ftll-link",
+    "crates/ftll-store",
     "crates/ftll-satellite",
     "crates/ftll-testkit",
 ]
@@ -29,6 +30,7 @@ ftll-client = { path = "crates/ftll-client" }
 ftll-ui = { path = "crates/ftll-ui" }
 ftll-design = { path = "crates/ftll-design" }
 ftll-link = { path = "crates/ftll-link" }
+ftll-store = { path = "crates/ftll-store" }
 ftll-satellite = { path = "crates/ftll-satellite" }
 ftll-testkit = { path = "crates/ftll-testkit" }
 

@@ -1091,10 +1091,11 @@ async fn an_upgrade_keeps_a_named_threads_title_and_lets_an_unnamed_one_take_the
             })
             .unwrap();
     }
-    // Back to schema 3: before title ownership, search and recorded message ids.
+    // Back to legacy schema 3: before title ownership, search, recorded message ids and subjects.
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute_batch(
         "DROP TABLE search; DROP TABLE search_docs; DROP TABLE search_titles; DROP TABLE message_refs;
+         DROP TABLE schema_versions;
          UPDATE threads SET json = json_remove(json, '$.sidebar');
          INSERT INTO sessions (thread, backend, session) VALUES ('named', 'scripted', 'ses_named');
          INSERT INTO sessions (thread, backend, session) VALUES ('unnamed', 'scripted', 'ses_unnamed');

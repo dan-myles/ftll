@@ -1,6 +1,6 @@
 //! Full-text search over thread titles and messages, in SQLite FTS5.
 //!
-//! The index is a projection like the others: [`index`] runs inside [`super::Store::append`]'s
+//! The index is a projection like the others: [`index`] runs inside an [`crate::Append`]'s
 //! transaction, so it is never ahead of or behind the log. A message is indexed once, when it
 //! stops streaming, so deltas never touch it.
 
@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use ftll_protocol::{Event, ItemStatus, ProjectId, SearchHit, ThreadId, TurnItem, TurnItemBody, TurnItemId};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-use super::{Result, Store};
+use crate::{Result, Store};
 
 /// Message matches scored per search, newest first. Bounds the work a common word costs.
 const CANDIDATES: u32 = 1000;
@@ -225,81 +225,12 @@ impl Store {
 mod tests {
     use ftll_protocol::{ItemStatus, Thread, TurnItem, TurnItemBody};
 
-    use super::super::{Batch, Store};
     use super::fts_query;
-
-    #[test]
-    fn upgrading_a_database_indexes_what_it_already_holds() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ftlld.sqlite");
-        let mut store = Store::open(&path).unwrap();
-        let project: ftll_protocol::Project = serde_json::from_value(serde_json::json!({
-            "id": "p1", "name": "app", "path": "/src/app", "created_at": 1
-        }))
-        .unwrap();
-        let thread: Thread = serde_json::from_value(serde_json::json!({
-            "id": "t1", "project": "p1", "title": "Old work", "backend": "opencode",
-            "model": null, "status": "idle", "created_at": 1, "updated_at": 1
-        }))
-        .unwrap();
-        let reply = TurnItem {
-            id: "i1".into(),
-            thread: "t1".into(),
-            run: None,
-            ordinal: 0,
-            status: ItemStatus::Completed,
-            body: TurnItemBody::AssistantMessage {
-                text: "The wombat digs".into(),
-                streaming: false,
-            },
-            parent: None,
-            started_at: None,
-            ended_at: None,
-        };
-        store
-            .append(Batch {
-                events: vec![
-                    ftll_protocol::Event::ProjectAdded { project },
-                    ftll_protocol::Event::ThreadCreated { thread },
-                    ftll_protocol::Event::ItemUpserted { item: reply },
-                ],
-                ..Batch::default()
-            })
-            .unwrap();
-        drop(store);
-        // Back to schema 3, as a database from before search was.
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch(
-            "DROP TABLE search; DROP TABLE search_docs; DROP TABLE search_titles; DROP TABLE message_refs;
-             UPDATE threads SET json = json_remove(json, '$.sidebar'); PRAGMA user_version = 3;",
-        )
-        .unwrap();
-        drop(conn);
-
-        let store = Store::open(&path).unwrap();
-        let hits = store.search("wombat", 10).unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].title, "Old work");
-        assert_eq!(store.search("old", 10).unwrap()[0].snippet, None);
-        let thread = store.thread(&"t1".into()).unwrap().unwrap();
-        assert!(
-            thread.sidebar.can.generate_title,
-            "OpenCode threads keep OpenCode's titles"
-        );
-        assert!(
-            !thread.sidebar.can.fork && thread.sidebar.can.predates_forks,
-            "but their messages' ids were never recorded, so they don't offer forks"
-        );
-        assert_eq!(
-            thread.sidebar.title_source,
-            ftll_protocol::TitleSource::User,
-            "a thread with a name keeps it"
-        );
-    }
+    use crate::Store;
 
     /// 500 threads with 100 finished replies each, every reply containing "the".
     fn large_store(path: &std::path::Path) {
-        let mut store = Store::open(path).unwrap();
+        let mut store = Store::open(path, &[]).unwrap();
         let project: ftll_protocol::Project = serde_json::from_value(serde_json::json!({
             "id": "p1", "name": "app", "path": "/src/app", "created_at": 1
         }))
@@ -332,12 +263,7 @@ mod tests {
             };
             events.push(ftll_protocol::Event::ItemUpserted { item });
         }
-        store
-            .append(Batch {
-                events,
-                ..Batch::default()
-            })
-            .unwrap();
+        store.append_events(events).unwrap();
     }
 
     fn reader(path: &std::path::Path) -> rusqlite::Connection {
@@ -347,7 +273,7 @@ mod tests {
     #[test]
     fn a_common_word_over_50k_messages_searches_in_under_20_ms() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ftlld.sqlite");
+        let path = dir.path().join("log.sqlite");
         large_store(&path);
         let conn = reader(&path);
         let fastest = (0..5)
@@ -370,13 +296,13 @@ mod tests {
     #[test]
     fn a_search_stops_when_its_progress_check_says_so() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ftlld.sqlite");
+        let path = dir.path().join("log.sqlite");
         large_store(&path);
         let conn = reader(&path);
         conn.progress_handler(100, Some(|| true));
         let stopped = super::search(&conn, "the", 50).unwrap_err();
         assert!(
-            matches!(&stopped, crate::store::StoreError::Sql(rusqlite::Error::SqliteFailure(f, _))
+            matches!(&stopped, crate::StoreError::Sql(rusqlite::Error::SqliteFailure(f, _))
                 if f.code == rusqlite::ErrorCode::OperationInterrupted),
             "{stopped:?}"
         );
@@ -385,7 +311,7 @@ mod tests {
     #[test]
     fn archived_messages_never_crowd_out_a_thread_that_can_be_shown() {
         let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(&dir.path().join("ftlld.sqlite")).unwrap();
+        let mut store = Store::open(&dir.path().join("log.sqlite"), &[]).unwrap();
         let project: ftll_protocol::Project = serde_json::from_value(serde_json::json!({
             "id": "p1", "name": "app", "path": "/src/app", "created_at": 1
         }))
@@ -431,12 +357,7 @@ mod tests {
                 rank: None,
             },
         });
-        store
-            .append(Batch {
-                events,
-                ..Batch::default()
-            })
-            .unwrap();
+        store.append_events(events).unwrap();
         let hits = store.search("needle", 50).unwrap();
         assert_eq!(
             hits.iter().map(|h| h.thread.as_str()).collect::<Vec<_>>(),

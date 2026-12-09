@@ -1,0 +1,43 @@
+//! The satellite's own tables: what ties a thread to its agent backend. Migrated after
+//! [`ftll_store::LOG`], whose tables these refer to. A step on main never changes; add a new one.
+
+use ftll_store::Subject;
+
+pub const SATELLITE: Subject = Subject {
+    name: "satellite",
+    steps: &[
+        // 1: each thread's backend session.
+        "
+    CREATE TABLE sessions (
+        thread TEXT PRIMARY KEY REFERENCES threads (id),
+        backend TEXT NOT NULL,
+        session TEXT NOT NULL
+    );
+    ",
+        // 2: the backend's key for each item, so a copy of an item that arrives twice (recovered
+        // after a dropped stream, then live) lands on the same item, also across restarts.
+        "
+    CREATE TABLE item_keys (
+        thread TEXT NOT NULL REFERENCES threads (id),
+        key TEXT NOT NULL,
+        item TEXT NOT NULL REFERENCES items (id),
+        PRIMARY KEY (thread, key)
+    );
+    ",
+        // 3: the backend's ids for user messages it didn't let FTLL choose (copies in a fork); and
+        // what backends can do for threads made before threads said so: titles, but no forks,
+        // since their messages' backend ids were never recorded.
+        "
+    CREATE TABLE message_refs (
+        item TEXT PRIMARY KEY REFERENCES items (id) ON DELETE CASCADE,
+        backend TEXT NOT NULL
+    );
+    UPDATE threads
+        SET json = json_set(json, '$.sidebar.can', json_object(
+            'generate_title', json('true'), 'fork', json('false'), 'predates_forks', json('true')))
+        WHERE json_extract(json, '$.backend') = 'opencode';
+    ",
+    ],
+    // Legacy 1 had sessions; 3 added item keys; 4 added message refs.
+    legacy: &[0, 1, 1, 2, 3],
+};
