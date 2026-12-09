@@ -10,6 +10,7 @@ name = "ftll"
 path = "src/main.rs"
 
 [dependencies]
+ftll-client.workspace = true
 ftll-ui.workspace = true
 
 [lints]

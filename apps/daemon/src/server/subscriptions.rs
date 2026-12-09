@@ -1,0 +1,136 @@
+//! Shell and thread subscriptions: a snapshot or a replay from the client's cursor, then live
+//! events. A subscriber that falls behind the live buffer catches up from the store.
+
+use std::sync::Arc;
+
+use ftll_backend::Backend;
+use ftll_protocol::{DaemonMessage, ErrorCode, EventRecord, RequestId, RpcError, Seq, StreamItem, ThreadId};
+use tokio::sync::{broadcast, mpsc};
+
+use crate::orchestrator::Orchestrator;
+
+/// What a subscription follows.
+#[derive(Debug, Clone)]
+pub enum Topic {
+    Shell,
+    Thread(ThreadId),
+}
+
+impl Topic {
+    fn wants(&self, record: &EventRecord) -> bool {
+        match self {
+            Topic::Shell => record.event.in_shell(),
+            Topic::Thread(thread) => record.event.thread() == Some(thread),
+        }
+    }
+
+    fn thread(&self) -> Option<&ThreadId> {
+        match self {
+            Topic::Shell => None,
+            Topic::Thread(thread) => Some(thread),
+        }
+    }
+}
+
+/// The first items of a subscription and the cursor they leave it at. `after` resumes when it's a
+/// cursor this log has reached; anything else starts from a snapshot.
+pub async fn start<B: Backend>(
+    orchestrator: &Orchestrator<B>,
+    topic: &Topic,
+    after: Option<Seq>,
+) -> Result<(Vec<StreamItem>, Seq), RpcError> {
+    enum Start {
+        Ready(Vec<StreamItem>, Seq),
+        /// Folded after the store lock is released.
+        Thread(Box<crate::store::RawThread>, Seq),
+    }
+    let internal = |e: crate::store::StoreError| RpcError::new(ErrorCode::Internal, e.to_string());
+    let not_found =
+        |thread: &ThreadId| RpcError::new(ErrorCode::NotFound, format!("no such thread {thread}"));
+    let topic = topic.clone();
+    let start = orchestrator
+        .read(move |store| {
+            let last = store.last_seq().map_err(internal)?;
+            if let Topic::Thread(thread) = &topic
+                && store.thread(thread).map_err(internal)?.is_none()
+            {
+                return Err(not_found(thread));
+            }
+            if let Some(after) = after.filter(|after| *after <= last) {
+                let records = store.events_after(after, topic.thread()).map_err(internal)?;
+                return Ok(Start::Ready(
+                    records.into_iter().map(StreamItem::Event).collect(),
+                    last,
+                ));
+            }
+            match &topic {
+                Topic::Shell => Ok(Start::Ready(
+                    vec![StreamItem::Shell(store.shell_snapshot().map_err(internal)?)],
+                    last,
+                )),
+                Topic::Thread(thread) => match store.thread_snapshot_raw(thread).map_err(internal)? {
+                    Some(raw) => Ok(Start::Thread(Box::new(raw), last)),
+                    None => Err(not_found(thread)),
+                },
+            }
+        })
+        .await?;
+    match start {
+        Start::Ready(items, last) => Ok((items, last)),
+        Start::Thread(raw, last) => {
+            let snapshot = raw.fold().map_err(internal)?;
+            // The snapshot is as of its own read; follow on from there.
+            let seq = snapshot.seq.max(last);
+            Ok((vec![StreamItem::Thread(snapshot)], seq))
+        }
+    }
+}
+
+/// Sends `initial`, then follows the log from `cursor` until the client goes away.
+pub async fn follow<B: Backend>(
+    orchestrator: Arc<Orchestrator<B>>,
+    mut live: broadcast::Receiver<EventRecord>,
+    topic: Topic,
+    id: RequestId,
+    initial: Vec<StreamItem>,
+    mut cursor: Seq,
+    out: mpsc::Sender<DaemonMessage>,
+) {
+    let send = |item: StreamItem| {
+        out.send(DaemonMessage::Stream {
+            subscription: id.clone(),
+            item,
+        })
+    };
+    for item in initial {
+        if send(item).await.is_err() {
+            return;
+        }
+    }
+    loop {
+        let records = match live.recv().await {
+            Ok(record) => vec![record],
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                let thread = topic.thread().cloned();
+                let replay = orchestrator.read(move |store| store.events_after(cursor, thread.as_ref()));
+                match replay.await {
+                    Ok(records) => records,
+                    Err(error) => {
+                        tracing::error!(%error, "could not catch a subscriber up");
+                        return;
+                    }
+                }
+            }
+            Err(broadcast::error::RecvError::Closed) => return,
+        };
+        for record in records {
+            if record.seq <= cursor {
+                continue;
+            }
+            cursor = record.seq;
+            if topic.wants(&record) && send(StreamItem::Event(record)).await.is_err() {
+                return;
+            }
+        }
+    }
+}

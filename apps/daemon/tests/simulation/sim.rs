@@ -1,0 +1,1135 @@
+//! The daemon (orchestrator, inline store) on the OpenCode backend's session tasks over the
+//! simulated [`World`], driven by actions: random ones from a seed, or a scripted list.
+//!
+//! After every action the daemon's new log events are checked against what must always hold;
+//! once everything has settled, the whole outcome is checked against what the server did.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
+
+use ftll_backend::{BackendEvent, SessionId};
+use ftll_daemon::Orchestrator;
+use ftll_daemon::store::{Batch, Store};
+use ftll_opencode::OpenCode;
+use ftll_opencode::session::{Options, Shared};
+use ftll_protocol::{
+    ApprovalDecision, Command, Event, ItemStatus, Project, Reply, RequestId, RpcError, RunId, RunOutcome,
+    Seq, Thread, ThreadId, ThreadStatus, TurnItem, TurnItemBody, TurnItemId,
+};
+use tokio::sync::mpsc;
+
+use crate::rng::Rng;
+use crate::world::{self, Ending, Execution, Frame, Hold, World, lock};
+
+pub const SESSIONS: usize = 3;
+
+#[derive(Debug, Clone, Copy)]
+pub enum Target {
+    /// The thread's running run, as the daemon shows it.
+    Current,
+    /// The n-th newest run of the thread, running or not.
+    Earlier(usize),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Action {
+    Send(usize),
+    Stop(usize, Target),
+    /// Repeats an earlier request with its id, as a client does after a reconnect.
+    Replay(usize),
+    /// Answers every pending approval the daemon shows.
+    Answer,
+    /// Applies up to n queued backend events, as the daemon's store worker does when it gets to them.
+    Drain(usize),
+    Wait(u64),
+    /// Moves one running execution on by a step.
+    Advance(usize),
+    /// Runs session n's execution until it ends or waits for a permission.
+    Finish(usize),
+    /// Runs session n's execution to its terminal event (or a permission), and leaves it settling.
+    End(usize),
+    /// Publishes up to n stored events.
+    Publish(usize),
+    /// Publishes all stored events but the last n.
+    PublishBut(usize),
+    SelfStart(usize),
+    /// OpenCode retitles session n.
+    Rename(usize),
+    /// The next model step in session n fails.
+    FailStep(usize),
+    /// OpenCode asks permission in session n on its own.
+    StandaloneAsk(usize),
+    StreamDown,
+    StreamUp,
+    ServerDown,
+    ServerUp,
+    Hold(Hold, bool),
+}
+
+pub struct Report {
+    pub violations: Vec<String>,
+    /// What happened, for the determinism check.
+    pub trace: Vec<String>,
+}
+
+type Answer = Result<Reply, RpcError>;
+
+struct Request {
+    id: RequestId,
+    command: Command,
+    answer: Option<Answer>,
+    replays: Vec<Option<Answer>>,
+}
+
+#[derive(Default)]
+struct Client {
+    requests: Vec<Request>,
+    /// Every run a Stop was issued for.
+    stops: BTreeSet<RunId>,
+    answered: BTreeSet<String>,
+    /// The answer given to each ask, by id.
+    decisions: BTreeMap<String, ApprovalDecision>,
+    /// Asks answered again while settling.
+    retried: BTreeSet<String>,
+}
+
+pub struct Sim {
+    rng: Rng,
+    world: world::Shared,
+    shared: Arc<Shared>,
+    orchestrator: Arc<Orchestrator<OpenCode>>,
+    events: mpsc::UnboundedReceiver<BackendEvent>,
+    threads: Vec<(ThreadId, SessionId)>,
+    client: Arc<Mutex<Client>>,
+    check: Checker,
+    counter: usize,
+}
+
+fn threads() -> Vec<(ThreadId, SessionId)> {
+    (0..SESSIONS)
+        .map(|n| (ThreadId(format!("t{n}")), SessionId(format!("ses_{n}"))))
+        .collect()
+}
+
+fn store(threads: &[(ThreadId, SessionId)]) -> Store {
+    let mut store = Store::open_in_memory().unwrap();
+    let project = Project {
+        id: "p".into(),
+        name: "sim".into(),
+        path: "/sim".into(),
+        created_at: 0,
+    };
+    store
+        .append(Batch {
+            events: vec![Event::ProjectAdded { project }],
+            ..Batch::default()
+        })
+        .unwrap();
+    for (thread, session) in threads {
+        let created = Thread {
+            id: thread.clone(),
+            project: "p".into(),
+            title: thread.0.clone(),
+            backend: "opencode".into(),
+            model: None,
+            status: ThreadStatus::Idle,
+            created_at: 0,
+            updated_at: 0,
+        };
+        store
+            .append(Batch {
+                events: vec![Event::ThreadCreated { thread: created }],
+                session: Some((thread.clone(), "opencode".into(), session.clone())),
+                ..Batch::default()
+            })
+            .unwrap();
+    }
+    store
+}
+
+/// Stands in for the stream reader and the supervisor: hands the world's frames to the session
+/// tasks, in order.
+async fn pump(shared: Weak<Shared>, mut frames: mpsc::UnboundedReceiver<Frame>) {
+    while let Some(frame) = frames.recv().await {
+        let Some(shared) = shared.upgrade() else { return };
+        match frame {
+            Frame::Event(event) => shared.live(event).await,
+            Frame::Up => shared.stream_up().await,
+            Frame::Down => shared.stream_down().await,
+            Frame::ServerDown => {
+                shared
+                    .server_down("OpenCode stopped unexpectedly; FTLL is restarting it.")
+                    .await
+            }
+            Frame::ServerUp(api) => shared.server_up(api, None).await,
+        }
+    }
+}
+
+impl Sim {
+    pub fn world(&self) -> &world::Shared {
+        &self.world
+    }
+
+    pub fn new(seed: u64, jitter: bool) -> Self {
+        let threads = threads();
+        let sessions: Vec<SessionId> = threads.iter().map(|(_, s)| s.clone()).collect();
+        let (world, frames) = World::new(seed, jitter, &sessions);
+        let (sink, events) = mpsc::unbounded_channel();
+        let options = Options {
+            wait_limit: Duration::from_secs(25),
+            evict_after: Duration::from_secs(30),
+            inbox: 16,
+        };
+        let (backend, shared) = OpenCode::with_api(World::api(&world), sink, options);
+        // As the daemon does at start: every thread's session.
+        backend.know(sessions.iter().cloned());
+        tokio::spawn(pump(Arc::downgrade(&shared), frames));
+        let orchestrator = Orchestrator::new_inline(store(&threads), Some(Arc::new(backend))).unwrap();
+        lock(&world).stream_up();
+        Self {
+            rng: Rng::new(seed.wrapping_mul(31).wrapping_add(7)),
+            world,
+            shared,
+            orchestrator,
+            events,
+            threads,
+            client: Arc::default(),
+            check: Checker::default(),
+            counter: 0,
+        }
+    }
+
+    fn issue(&mut self, command: Command) {
+        self.counter += 1;
+        let id = RequestId(format!("req-{}", self.counter));
+        if let Command::RunInterrupt { run, .. } = &command {
+            let n = self.check.name(&run.0);
+            self.check.trace.push(format!("  stop run {n}"));
+            self.client.lock().unwrap().stops.insert(run.clone());
+        }
+        let index = {
+            let mut client = self.client.lock().unwrap();
+            client.requests.push(Request {
+                id: id.clone(),
+                command: command.clone(),
+                answer: None,
+                replays: Vec::new(),
+            });
+            client.requests.len() - 1
+        };
+        let (orchestrator, client) = (self.orchestrator.clone(), self.client.clone());
+        tokio::spawn(async move {
+            let answer = orchestrator.handle(id, command).await;
+            client.lock().unwrap().requests[index].answer = Some(answer);
+        });
+    }
+
+    fn replay(&mut self, pick: usize) {
+        let (id, command, slot) = {
+            let mut client = self.client.lock().unwrap();
+            if client.requests.is_empty() {
+                return;
+            }
+            let index = pick % client.requests.len();
+            let request = &mut client.requests[index];
+            request.replays.push(None);
+            (
+                request.id.clone(),
+                request.command.clone(),
+                (index, request.replays.len() - 1),
+            )
+        };
+        let (orchestrator, client) = (self.orchestrator.clone(), self.client.clone());
+        tokio::spawn(async move {
+            let answer = orchestrator.handle(id, command).await;
+            client.lock().unwrap().requests[slot.0].replays[slot.1] = Some(answer);
+        });
+    }
+
+    async fn runs_of(&self, thread: &ThreadId) -> Vec<(RunId, bool)> {
+        let thread = thread.clone();
+        self.orchestrator
+            .read(move |store| {
+                let snapshot = store.thread_snapshot(&thread).unwrap().unwrap();
+                snapshot
+                    .runs
+                    .iter()
+                    .map(|run| (run.id.clone(), run.ended_at.is_none()))
+                    .collect()
+            })
+            .await
+    }
+
+    async fn pending_approvals(&self) -> Vec<(ThreadId, String)> {
+        let threads: Vec<ThreadId> = self.threads.iter().map(|(t, _)| t.clone()).collect();
+        self.orchestrator
+            .read(move |store| {
+                let mut out = Vec::new();
+                for thread in threads {
+                    let snapshot = store.thread_snapshot(&thread).unwrap().unwrap();
+                    for item in snapshot.items {
+                        if let TurnItemBody::ApprovalRequest {
+                            approval,
+                            decision: None,
+                            ..
+                        } = item.body
+                            && item.status == ItemStatus::Running
+                        {
+                            out.push((thread.clone(), approval.0));
+                        }
+                    }
+                }
+                out
+            })
+            .await
+    }
+
+    pub async fn act(&mut self, action: Action) {
+        self.check.trace.push(format!("{action:?}"));
+        match action {
+            Action::Send(thread) => {
+                let thread = self.threads[thread % SESSIONS].0.clone();
+                let text = format!("prompt {}", self.counter + 1);
+                self.issue(Command::MessageSend { thread, text });
+            }
+            Action::Stop(thread, target) => {
+                let thread = self.threads[thread % SESSIONS].0.clone();
+                let runs = self.runs_of(&thread).await;
+                let run = match target {
+                    Target::Current => runs
+                        .iter()
+                        .rev()
+                        .find(|(_, open)| *open)
+                        .map(|(id, _)| id.clone()),
+                    Target::Earlier(n) => runs.iter().rev().nth(n).map(|(id, _)| id.clone()),
+                };
+                if let Some(run) = run {
+                    self.issue(Command::RunInterrupt { thread, run });
+                }
+            }
+            Action::Replay(pick) => self.replay(pick),
+            Action::Answer => {
+                for (thread, approval) in self.pending_approvals().await {
+                    if !self.client.lock().unwrap().answered.insert(approval.clone()) {
+                        continue;
+                    }
+                    let decision = match self.rng.below(3) {
+                        0 => ApprovalDecision::Once,
+                        1 => ApprovalDecision::Always,
+                        _ => ApprovalDecision::Reject,
+                    };
+                    self.client
+                        .lock()
+                        .unwrap()
+                        .decisions
+                        .insert(approval.clone(), decision);
+                    self.issue(Command::ApprovalRespond {
+                        thread,
+                        approval: approval.as_str().into(),
+                        decision,
+                    });
+                }
+            }
+            Action::Drain(max) => {
+                let mut batch = Vec::new();
+                while batch.len() < max {
+                    match self.events.try_recv() {
+                        Ok(event) => batch.push(event),
+                        Err(_) => break,
+                    }
+                }
+                self.note(&batch);
+                if !batch.is_empty() {
+                    self.orchestrator.on_backend(batch).await;
+                }
+            }
+            Action::Wait(ms) => tokio::time::sleep(Duration::from_millis(ms)).await,
+            Action::Advance(pick) => {
+                let mut w = lock(&self.world);
+                let running = w.running();
+                if !running.is_empty() {
+                    let index = running[pick % running.len()];
+                    w.advance(index);
+                }
+            }
+            Action::Finish(session) => {
+                let mut w = lock(&self.world);
+                let session = &self.threads[session % SESSIONS].1.0;
+                for _ in 0..200 {
+                    let Some(index) = w.running().into_iter().find(|i| w.session_of(*i) == session) else {
+                        break;
+                    };
+                    w.advance(index);
+                }
+            }
+            Action::End(session) => {
+                let mut w = lock(&self.world);
+                let session = &self.threads[session % SESSIONS].1.0;
+                for _ in 0..200 {
+                    let Some(index) = w.running().into_iter().find(|i| w.session_of(*i) == session) else {
+                        break;
+                    };
+                    if w.executions[index].ending.is_some() || w.blocked(index) {
+                        break;
+                    }
+                    w.advance(index);
+                }
+            }
+            Action::Publish(n) => lock(&self.world).flush(n),
+            Action::PublishBut(n) => {
+                let mut w = lock(&self.world);
+                let len = w.outbox_len();
+                w.flush(len.saturating_sub(n));
+            }
+            Action::SelfStart(session) => {
+                let session = self.threads[session % SESSIONS].1.0.clone();
+                lock(&self.world).self_start(&session);
+            }
+            Action::Rename(session) => {
+                let session = self.threads[session % SESSIONS].1.0.clone();
+                lock(&self.world).rename(&session);
+            }
+            Action::FailStep(session) => {
+                let session = self.threads[session % SESSIONS].1.0.clone();
+                lock(&self.world).fail_next_step(&session);
+            }
+            Action::StandaloneAsk(session) => {
+                let session = self.threads[session % SESSIONS].1.0.clone();
+                lock(&self.world).standalone_ask(&session);
+            }
+            Action::StreamDown => lock(&self.world).stream_down(),
+            Action::StreamUp => lock(&self.world).stream_up(),
+            Action::ServerDown => lock(&self.world).server_down(),
+            Action::ServerUp => World::server_up(&self.world),
+            Action::Hold(hold, on) => lock(&self.world).hold(hold, on),
+        }
+        self.observe().await;
+    }
+
+    /// While settling: answers again, as before, any ask the daemon shows that OpenCode still
+    /// holds (an earlier answer failed, around a restart say), as a user would.
+    async fn answer_again(&mut self) {
+        let pending = lock(&self.world).pending();
+        for (thread, approval) in self.pending_approvals().await {
+            let decision = self.client.lock().unwrap().decisions.get(&approval).copied();
+            if let Some(decision) = decision
+                && pending.contains(&approval)
+                && !self.client.lock().unwrap().retried.contains(&approval)
+            {
+                self.client.lock().unwrap().retried.insert(approval.clone());
+                self.issue(Command::ApprovalRespond {
+                    thread,
+                    approval: approval.as_str().into(),
+                    decision,
+                });
+            }
+        }
+    }
+
+    /// Checks the daemon's new log events.
+    async fn observe(&mut self) {
+        let after = Seq(self.check.after);
+        let threads: Vec<ThreadId> = self.threads.iter().map(|(t, _)| t.clone()).collect();
+        let records = self
+            .orchestrator
+            .read(move |store| {
+                // Each thread's stream carries its items; merged, they are the log's order.
+                let mut records: Vec<_> = threads
+                    .iter()
+                    .flat_map(|t| store.events_after(after, Some(t)).unwrap())
+                    .collect();
+                records.sort_by_key(|r| r.seq);
+                records
+            })
+            .await;
+        self.check.step(records);
+    }
+
+    pub fn random_action(&mut self) -> Action {
+        let (server_up, stream_up) = {
+            let w = lock(&self.world);
+            (w.server_up, w.stream_up)
+        };
+        let r = &mut self.rng;
+        let weights = [
+            12,                            // send
+            6,                             // stop current
+            2,                             // stop earlier
+            3,                             // replay
+            5,                             // answer
+            14,                            // drain
+            10,                            // wait
+            22,                            // advance
+            14,                            // publish
+            2,                             // self-start
+            if stream_up { 3 } else { 0 }, // stream down
+            if server_up && !stream_up { 6 } else { 0 },
+            if server_up { 1 } else { 0 },
+            if server_up { 0 } else { 6 },
+            2, // rename
+            1, // a step fails
+            1, // an ask on its own
+        ];
+        match r.weighted(&weights) {
+            0 => Action::Send(r.index(SESSIONS)),
+            1 => Action::Stop(r.index(SESSIONS), Target::Current),
+            2 => Action::Stop(r.index(SESSIONS), Target::Earlier(1 + r.index(3))),
+            3 => Action::Replay(r.index(1000)),
+            4 => Action::Answer,
+            5 => Action::Drain(1 + r.index(20)),
+            6 => Action::Wait(r.below(400)),
+            7 => Action::Advance(r.index(SESSIONS)),
+            8 => Action::Publish(1 + r.index(6)),
+            9 => Action::SelfStart(r.index(SESSIONS)),
+            10 => Action::StreamDown,
+            11 => Action::StreamUp,
+            12 => Action::ServerDown,
+            13 => Action::ServerUp,
+            14 => Action::Rename(r.index(SESSIONS)),
+            15 => Action::FailStep(r.index(SESSIONS)),
+            _ => Action::StandaloneAsk(r.index(SESSIONS)),
+        }
+    }
+
+    pub async fn pause(&mut self) {
+        let ms = self.rng.below(60);
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+    }
+
+    async fn drain_all(&mut self) {
+        let mut batch = Vec::new();
+        while let Ok(event) = self.events.try_recv() {
+            batch.push(event);
+        }
+        self.note(&batch);
+        if !batch.is_empty() {
+            self.orchestrator.on_backend(batch).await;
+        }
+    }
+
+    /// Traces what the backend reported, with run ids named in order of appearance.
+    fn note(&mut self, batch: &[BackendEvent]) {
+        for event in batch {
+            let run = event.run.as_ref().map(|run| self.check.name(&run.0));
+            // Keys may carry random ids: named in order of appearance, so traces compare.
+            let kind = match &event.kind {
+                ftll_backend::BackendEventKind::Item { key, status, .. } => {
+                    format!("item key {} {status:?}", self.check.name(key))
+                }
+                ftll_backend::BackendEventKind::TextDelta { key, .. } => {
+                    format!("delta key {}", self.check.name(key))
+                }
+                other => format!("{other:?}"),
+            };
+            self.check
+                .trace
+                .push(format!("  backend {} run {run:?}: {kind}", event.session));
+        }
+    }
+
+    async fn open_runs(&self) -> Vec<RunId> {
+        let threads: Vec<ThreadId> = self.threads.iter().map(|(t, _)| t.clone()).collect();
+        self.orchestrator
+            .read(move |store| {
+                threads
+                    .iter()
+                    .flat_map(|t| store.thread_snapshot(t).unwrap().unwrap().runs)
+                    .filter(|run| run.ended_at.is_none())
+                    .map(|run| run.id)
+                    .collect()
+            })
+            .await
+    }
+
+    /// Lets everything finish: faults stop, the server and stream come back, executions run to
+    /// their end, approvals the daemon shows are answered. Returns what is still unfinished.
+    async fn settle(&mut self) -> Vec<String> {
+        {
+            let mut w = lock(&self.world);
+            w.hold(Hold::Interrupts, false);
+            w.hold(Hold::Messages, false);
+        }
+        World::server_up(&self.world);
+        lock(&self.world).stream_up();
+        let mut quiet = 0;
+        for _ in 0..3000 {
+            {
+                let mut w = lock(&self.world);
+                for index in w.running() {
+                    w.advance(index);
+                }
+                w.flush(usize::MAX);
+            }
+            self.act(Action::Answer).await;
+            self.answer_again().await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            self.drain_all().await;
+            self.observe().await;
+            let done = {
+                let w = lock(&self.world);
+                w.running().is_empty() && w.outbox_empty()
+            } && self
+                .client
+                .lock()
+                .unwrap()
+                .requests
+                .iter()
+                .all(|r| r.answer.is_some() && r.replays.iter().all(Option::is_some))
+                && self.events.is_empty()
+                && self.open_runs().await.is_empty();
+            quiet = if done { quiet + 1 } else { 0 };
+            // Quiet for a while: retries and read-backs had their chance, reads that answered
+            // after FTLL's deadline included.
+            if quiet >= 300 {
+                return Vec::new();
+            }
+        }
+        let mut stuck = Vec::new();
+        {
+            let w = lock(&self.world);
+            for index in w.running() {
+                stuck.push(format!(
+                    "execution {index} in {} never finished (pending asks {:?})",
+                    w.session_of(index),
+                    w.pending()
+                ));
+            }
+        }
+        for run in self.open_runs().await {
+            stuck.push(format!("run {run} never ended"));
+        }
+        for request in &self.client.lock().unwrap().requests {
+            if request.answer.is_none() || request.replays.iter().any(Option::is_none) {
+                stuck.push(format!("{:?} never answered", request.command));
+            }
+        }
+        stuck
+    }
+
+    pub async fn finish(mut self) -> Report {
+        let mut violations = self.settle().await;
+        violations.extend(self.final_checks().await);
+        violations.extend(self.title_checks().await);
+        violations.extend(self.tasks_wind_down().await);
+        violations.extend(lock(&self.world).violations.clone());
+        violations.extend(self.check.violations.clone());
+        let mut trace = std::mem::take(&mut lock(&self.world).trace);
+        trace.extend(std::mem::take(&mut self.check.trace));
+        Report { violations, trace }
+    }
+
+    async fn tasks_wind_down(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        if self.shared.tasks() != 0 {
+            out.push(format!(
+                "{} idle session tasks were never evicted",
+                self.shared.tasks()
+            ));
+        }
+        let wakeups = self.shared.wakeups();
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        if self.shared.wakeups() != wakeups {
+            out.push(format!(
+                "session tasks woke {} times in an hour with nothing to do",
+                self.shared.wakeups() - wakeups
+            ));
+        }
+        // Waking every idle session must leave no task behind once it is idle again.
+        let weak = Arc::downgrade(&self.shared);
+        for (_, session) in &self.threads {
+            drop(self.shared.session(session));
+        }
+        let shared = std::mem::replace(
+            &mut self.shared,
+            Arc::new(Shared::with_api(
+                World::api(&self.world),
+                mpsc::unbounded_channel().0,
+                Options {
+                    wait_limit: Duration::ZERO,
+                    evict_after: Duration::ZERO,
+                    inbox: 1,
+                },
+            )),
+        );
+        drop(shared);
+        let orchestrator = std::mem::replace(
+            &mut self.orchestrator,
+            Orchestrator::new_inline(Store::open_in_memory().unwrap(), None).unwrap(),
+        );
+        drop(orchestrator);
+        self.events.close();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if weak.upgrade().is_some() {
+            out.push("session tasks outlived the backend and the daemon".into());
+        }
+        out
+    }
+
+    /// A session's title reaches its thread, even when it changed while the stream was down.
+    async fn title_checks(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        let titles = lock(&self.world).titles();
+        for (thread, session) in self.threads.clone() {
+            let Some(Some(title)) = titles.get(&session.0).cloned() else {
+                continue;
+            };
+            let thread_id = thread.clone();
+            let shown = self
+                .orchestrator
+                .read(move |store| store.thread_snapshot(&thread_id).unwrap().unwrap().thread.title)
+                .await;
+            if shown != title {
+                out.push(format!(
+                    "thread {thread} is titled {shown:?}, OpenCode says {title:?}"
+                ));
+            }
+        }
+        out
+    }
+
+    async fn final_checks(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        let client = self.client.lock().unwrap();
+        for request in &client.requests {
+            for replay in request.replays.iter().flatten() {
+                if Some(replay) != request.answer.as_ref() {
+                    out.push(format!(
+                        "a replay of {:?} answered {replay:?}, the original {:?}",
+                        request.command, request.answer
+                    ));
+                }
+            }
+        }
+        // Runs the daemon accepted, by prompt text.
+        let mut accepted: BTreeMap<String, RunId> = BTreeMap::new();
+        for request in &client.requests {
+            if let (Command::MessageSend { text, .. }, Some(Ok(Reply::MessageSent { run, .. }))) =
+                (&request.command, &request.answer)
+            {
+                accepted.insert(text.clone(), run.clone());
+            }
+        }
+        let stops = client.stops.clone();
+        let answers = client.decisions.clone();
+        drop(client);
+        for run in accepted.values() {
+            let ends = self.check.ends.get(run).map_or(0, Vec::len);
+            if ends != 1 {
+                out.push(format!("accepted run {run} ended {ends} times"));
+            }
+        }
+        let items: Vec<TurnItem> = self.check.items.values().cloned().collect();
+        let w = lock(&self.world);
+        let mut prompted = BTreeSet::new();
+        // Each busy period's run, and how the period ended.
+        let mut periods: BTreeMap<RunId, Ending> = BTreeMap::new();
+        // Interrupted periods with nothing in the daemon that names their run (stopped before
+        // they wrote anything), per session.
+        let mut unnamed: BTreeMap<String, usize> = BTreeMap::new();
+        // Which execution each run is: no two share one.
+        let mut owners: BTreeMap<RunId, usize> = BTreeMap::new();
+        for (index, execution) in w.executions.iter().enumerate() {
+            let replies: Vec<&TurnItem> = items
+                .iter()
+                .filter(|item| match &item.body {
+                    // Long enough to name the execution: "[00012]".
+                    TurnItemBody::AssistantMessage { text, .. } => {
+                        text.len() >= 7 && execution.final_text.starts_with(text.as_str())
+                    }
+                    _ => false,
+                })
+                .collect();
+            if replies.len() > 1 {
+                out.push(format!("execution {index}'s reply is {} items", replies.len()));
+            }
+            prompted.extend(execution.prompts.iter().cloned());
+            // A period that took a user's prompt is that user's run; one of OpenCode's own is the
+            // run its reply is in.
+            let ours: Vec<RunId> = execution
+                .prompts
+                .iter()
+                .filter_map(|text| accepted.get(text).cloned())
+                .collect();
+            if ours.len() > 1 {
+                out.push(format!("execution {index} took {} prompts of FTLL's", ours.len()));
+            }
+            // Where its work landed: its reply, else its first tool, else its first ask.
+            let landed = replies
+                .first()
+                .and_then(|item| item.run.clone())
+                .or_else(|| {
+                    execution.tools.iter().find_map(|(_, command, _)| {
+                        items.iter().find_map(|i| match &i.body {
+                            TurnItemBody::CommandExecution { command: c, .. } if c == command => {
+                                i.run.clone()
+                            }
+                            _ => None,
+                        })
+                    })
+                })
+                .or_else(|| {
+                    execution.asks.iter().find_map(|(ask, _)| {
+                        items.iter().find_map(|i| match &i.body {
+                            TurnItemBody::ApprovalRequest { approval, .. } if approval.0 == *ask => {
+                                i.run.clone()
+                            }
+                            _ => None,
+                        })
+                    })
+                });
+            let mut run = ours.first().cloned().or_else(|| landed.clone());
+            // It asked before it took the prompt, so FTLL showed it as OpenCode's own: the user's
+            // run joined it, and ends as it does.
+            let mut joined = None;
+            if execution.asked_first && landed.is_some() && landed != run {
+                joined = run.take();
+                run = landed.clone();
+            }
+            if let Some(run) = &run {
+                if let Some(other) = owners.insert(run.clone(), index) {
+                    out.push(format!("executions {other} and {index} are both run {run}"));
+                }
+                if let Some(ending) = execution.ending {
+                    periods.insert(run.clone(), ending);
+                }
+            }
+            if let (Some(joined), Some(ending)) = (&joined, execution.ending) {
+                periods.insert(joined.clone(), ending);
+                let end = self.check.ends.get(joined).and_then(|e| e.first());
+                if !fits(ending, end) {
+                    out.push(format!(
+                        "run {joined} joined execution {index}, which ended {ending:?}, but it ended {end:?}"
+                    ));
+                }
+            }
+            // Every ask shown is shown once, in its period's run, with the answer given.
+            for (ask, _) in &execution.asks {
+                for item in &items {
+                    let TurnItemBody::ApprovalRequest {
+                        approval, decision, ..
+                    } = &item.body
+                    else {
+                        continue;
+                    };
+                    if approval.0 != *ask {
+                        continue;
+                    }
+                    if run.is_some() && item.run != run {
+                        out.push(format!(
+                            "execution {index}'s ask {ask} landed in run {:?}, not {run:?}",
+                            item.run
+                        ));
+                    }
+                    if let (Some(shown), Some(given)) = (decision, answers.get(ask))
+                        && shown != given
+                    {
+                        out.push(format!("ask {ask} shows {shown:?}, answered {given:?}"));
+                    }
+                }
+            }
+            if run.is_none() && execution.ending == Some(Ending::Interrupted) {
+                *unnamed.entry(execution.session.clone()).or_default() += 1;
+            }
+            for item in &replies {
+                if run.is_some() && item.run != run {
+                    out.push(format!(
+                        "execution {index}'s reply landed in run {:?}, not {run:?}",
+                        item.run
+                    ));
+                }
+            }
+            let outcome = run
+                .as_ref()
+                .and_then(|run| self.check.ends.get(run))
+                .and_then(|e| e.first());
+            for (id, command, finished) in &execution.tools {
+                let found: Vec<&TurnItem> = items
+                    .iter()
+                    .filter(|i| matches!(&i.body, TurnItemBody::CommandExecution { command: c, .. } if c == command))
+                    .collect();
+                if found.len() > 1 {
+                    out.push(format!("execution {index}'s tool {id} is {} items", found.len()));
+                }
+                if let Some(item) = found.first()
+                    && run.is_some()
+                    && item.run != run
+                {
+                    out.push(format!(
+                        "execution {index}'s tool {id} landed in run {:?}, not {run:?}",
+                        item.run
+                    ));
+                }
+                // A tool that finished keeps its result, however its period ended.
+                let shown = found.len() == 1
+                    && matches!(&found[0].body, TurnItemBody::CommandExecution { output: Some(o), .. } if *o == Execution::output(command))
+                    && found[0].status == ItemStatus::Completed;
+                if *finished && !shown {
+                    out.push(format!("execution {index}'s tool {id} shows as {found:?}"));
+                }
+            }
+            match execution.ending {
+                Some(Ending::Completed) if execution.final_text.is_empty() => {}
+                Some(Ending::Completed) => {
+                    match replies.first() {
+                        Some(item)
+                            if matches!(&item.body, TurnItemBody::AssistantMessage { text, .. } if *text == execution.final_text)
+                                && item.status == ItemStatus::Completed => {}
+                        other => out.push(format!(
+                            "execution {index} completed with {:?} but the daemon has {other:?}",
+                            execution.final_text
+                        )),
+                    }
+                    if run.is_some() && outcome != Some(&RunOutcome::Completed) {
+                        out.push(format!(
+                            "execution {index} completed but its run {run:?} ended {outcome:?}"
+                        ));
+                    }
+                    for (ask, answered) in &execution.asks {
+                        if !answered {
+                            out.push(format!("execution {index} completed past unanswered ask {ask}"));
+                        }
+                    }
+                }
+                Some(Ending::Interrupted) => {
+                    if run.is_some() && !matches!(outcome, Some(RunOutcome::Interrupted { .. })) {
+                        out.push(format!(
+                            "execution {index} was interrupted but its run ended {outcome:?}"
+                        ));
+                    }
+                }
+                Some(Ending::Killed) => {
+                    if run.is_some() && !matches!(outcome, Some(RunOutcome::Failed { .. })) {
+                        out.push(format!(
+                            "execution {index} died with its server but its run ended {outcome:?}"
+                        ));
+                    }
+                }
+                Some(Ending::Failed) => {
+                    if run.is_some() && !matches!(outcome, Some(RunOutcome::Failed { .. })) {
+                        out.push(format!(
+                            "execution {index} failed but its run {run:?} ended {outcome:?}"
+                        ));
+                    }
+                }
+                None => out.push(format!("execution {index} never ended")),
+            }
+        }
+        // A run ends interrupted only if its period was interrupted, or a Stop for it withdrew its
+        // prompt before any period took it.
+        let thread_session: BTreeMap<ThreadId, String> = self
+            .threads
+            .iter()
+            .map(|(thread, session)| (thread.clone(), session.0.clone()))
+            .collect();
+        for (run, ends) in &self.check.ends {
+            let Some(RunOutcome::Interrupted { reason }) = ends.first() else {
+                continue;
+            };
+            let session = self
+                .check
+                .threads
+                .get(run)
+                .and_then(|thread| thread_session.get(thread))
+                .cloned()
+                .unwrap_or_default();
+            match periods.get(run) {
+                Some(Ending::Interrupted) => {}
+                Some(ending) => out.push(format!(
+                    "run {run} ended Interrupted ({reason}) but its period was {ending:?}"
+                )),
+                None if stops.contains(run) => {}
+                None => match unnamed.get_mut(&session) {
+                    // A period stopped before it wrote anything: this run is one of those.
+                    Some(left) if *left > 0 => *left -= 1,
+                    _ => out.push(format!(
+                        "run {run} ended Interrupted ({reason}) with no Stop for it and no interrupted period"
+                    )),
+                },
+            }
+        }
+        for (text, run) in &accepted {
+            let end = self.check.ends.get(run).and_then(|e| e.first());
+            if !prompted.contains(text) && matches!(end, Some(RunOutcome::Completed)) {
+                out.push(format!(
+                    "run {run} completed but its prompt never reached OpenCode"
+                ));
+            }
+            if w.withdrawn.contains(text) && !matches!(end, Some(RunOutcome::Interrupted { .. })) {
+                out.push(format!("run {run}'s prompt was withdrawn but it ended {end:?}"));
+            }
+        }
+        let mut approvals: BTreeMap<String, usize> = BTreeMap::new();
+        for item in &items {
+            if let TurnItemBody::ApprovalRequest { approval, .. } = &item.body {
+                *approvals.entry(approval.0.clone()).or_default() += 1;
+            }
+        }
+        for (approval, count) in &approvals {
+            if *count > 1 {
+                out.push(format!("approval {approval} is {count} items"));
+            }
+        }
+        // An ask made on its own is shown; one still pending is never dropped.
+        let pending = w.pending();
+        for (ask, session, _) in &w.standalone {
+            if pending.contains(ask) && !approvals.contains_key(ask) {
+                out.push(format!(
+                    "standalone ask {ask} in {session} is pending but not shown"
+                ));
+            }
+        }
+        // Nothing FTLL sent is left for OpenCode to run unseen.
+        let abandoned = w.inbox_prompts();
+        if !abandoned.is_empty() {
+            out.push(format!(
+                "quiescent daemon abandoned executable inbox prompts: {abandoned:?}"
+            ));
+        }
+        out
+    }
+}
+
+/// What must hold after every step, checked on the daemon's log as it grows.
+#[derive(Default)]
+struct Checker {
+    after: u64,
+    ends: BTreeMap<RunId, Vec<RunOutcome>>,
+    /// The thread each run is in.
+    threads: BTreeMap<RunId, ThreadId>,
+    items: BTreeMap<TurnItemId, TurnItem>,
+    violations: Vec<String>,
+    trace: Vec<String>,
+    /// Ids in order of first appearance, so traces compare across runs.
+    names: BTreeMap<String, usize>,
+}
+
+impl Checker {
+    fn name(&mut self, id: &str) -> usize {
+        let next = self.names.len();
+        *self.names.entry(id.to_owned()).or_insert(next)
+    }
+
+    fn step(&mut self, records: Vec<ftll_protocol::EventRecord>) {
+        for record in records {
+            self.after = record.seq.0;
+            match record.event {
+                Event::RunStarted { run } => {
+                    self.threads.insert(run.id.clone(), run.thread.clone());
+                    let n = self.name(&run.id.0);
+                    self.trace.push(format!("run {n} started"));
+                }
+                Event::RunFinished { run, outcome, .. } => {
+                    let n = self.name(&run.0);
+                    self.trace.push(format!("run {n} ended {outcome:?}"));
+                    let ends = self.ends.entry(run.clone()).or_default();
+                    ends.push(outcome);
+                    if ends.len() > 1 {
+                        self.violations.push(format!("run {run} ended twice: {ends:?}"));
+                    }
+                }
+                Event::ItemUpserted { item } => {
+                    let n = self.name(&item.id.0);
+                    self.trace
+                        .push(format!("item {n} {:?} {:?}", item.status, item.body));
+                    if let Some(before) = self.items.get(&item.id) {
+                        for problem in downgrade(before, &item) {
+                            self.violations.push(format!("item {}: {problem}", item.id));
+                        }
+                    }
+                    self.items.insert(item.id.clone(), item);
+                }
+                Event::ItemTextAppended { item, text, .. } => {
+                    let n = self.name(&item.0);
+                    self.trace.push(format!("item {n} += {text:?}"));
+                    if let Some(known) = self.items.get_mut(&item) {
+                        if known.status != ItemStatus::Running {
+                            self.violations
+                                .push(format!("closed item {item} grew by {text:?}"));
+                        }
+                        known.body.append_text(&text);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// What a newer state of an item lost against the older one.
+fn downgrade(before: &TurnItem, after: &TurnItem) -> Vec<String> {
+    let mut problems = Vec::new();
+    if before.status != ItemStatus::Running && after.status == ItemStatus::Running {
+        problems.push("reopened".to_owned());
+    }
+    if before.run != after.run {
+        problems.push(format!("moved from run {:?} to {:?}", before.run, after.run));
+    }
+    match (&before.body, &after.body) {
+        (
+            TurnItemBody::CommandExecution { command, output, .. },
+            TurnItemBody::CommandExecution {
+                command: c,
+                output: o,
+                ..
+            },
+        ) => {
+            if !command.is_empty() && c != command {
+                problems.push(format!("command {command:?} became {c:?}"));
+            }
+            if output.is_some() && o.is_none() {
+                problems.push("lost its output".into());
+            }
+        }
+        (
+            TurnItemBody::AssistantMessage { text, .. } | TurnItemBody::Reasoning { text, .. },
+            TurnItemBody::AssistantMessage { text: t, .. } | TurnItemBody::Reasoning { text: t, .. },
+        ) => {
+            // A read-back may complete what a run's end closed early; nothing may shrink or change it.
+            // A live reply that missed deltas in a gap holds pieces of the text, which its
+            // read-back completes; nothing it had may go.
+            if before.status != ItemStatus::Running && !subsequence(text, t) {
+                problems.push(format!("closed text {text:?} became {t:?}"));
+            }
+        }
+        (
+            TurnItemBody::ApprovalRequest { action, decision, .. },
+            TurnItemBody::ApprovalRequest {
+                action: a,
+                decision: d,
+                ..
+            },
+        ) => {
+            if !action.is_empty() && a != action {
+                problems.push(format!("action {action:?} became {a:?}"));
+            }
+            if decision.is_some() && d.is_none() {
+                problems.push("lost its decision".into());
+            }
+        }
+        // A tool seen only by its id becomes what its read-back says it is.
+        (TurnItemBody::Tool { name, input, .. }, _) if name == "tool" && input.is_null() => {}
+        (b, a) if std::mem::discriminant(b) != std::mem::discriminant(a) => {
+            problems.push(format!("{b:?} became {a:?}"));
+        }
+        _ => {}
+    }
+    problems
+}
+
+/// Whether every character of `part` appears in `whole`, in order.
+fn subsequence(part: &str, whole: &str) -> bool {
+    let mut whole = whole.chars();
+    part.chars().all(|c| whole.any(|w| w == c))
+}
+
+/// Whether a run's end is the one its period had.
+fn fits(ending: Ending, end: Option<&RunOutcome>) -> bool {
+    match ending {
+        Ending::Completed => matches!(end, Some(RunOutcome::Completed)),
+        Ending::Interrupted => matches!(end, Some(RunOutcome::Interrupted { .. })),
+        Ending::Failed | Ending::Killed => matches!(end, Some(RunOutcome::Failed { .. })),
+    }
+}

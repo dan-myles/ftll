@@ -1,6 +1,7 @@
 # Plan
 
-Each milestone ends with something that runs.
+Each milestone ends with something that runs. Feature parity with T3 Code is tracked row by row in
+[PARITY.md](PARITY.md).
 
 ## M0: Skeleton (done)
 
@@ -12,11 +13,37 @@ Each milestone ends with something that runs.
 
 ## M1: One real session
 
-- HTTP client for `opencode serve` (or Anomaly's Rust session crates from `opencode-rune`, if they fit).
-- OpenCode backend: start a thread, send, stream events, interrupt, answer permissions.
-- SQLite event log in `ftlld`; `Subscribe` replays and follows it.
-- `ftll-ui` connects to the local `ftlld` and shows a streaming transcript.
+Done (the spine):
+
+- `ftll-protocol` split by subject: `rpc`, `model`, `command`, `event`, `shell`, `thread`.
+- OpenCode 2 backend: password-protected `opencode serve`, session create, prompt, interrupt,
+  permission replies, and `/api/event` mapped to turn items with coalesced text deltas.
+- SQLite event log in `ftlld` with projections, migrations and command receipts; shell and thread
+  subscriptions that replay from a cursor.
+- `ftll-client`: reconnect with backoff, resume from cursors, resend unanswered commands, and the
+  state fold the UI reads.
+- `ftll-ui` by area: add a project (path or native folder picker), threads per project, a streaming
+  markdown transcript, a composer with Send and Stop. The desktop app starts `ftlld` when none runs.
+- Proof: `scripts/e2e-first-session.sh` streams a reply from a free OpenCode model, restarts `ftlld`,
+  and finds the thread again.
+
+Still to do:
+
 - **Stress test**: a 2,000-message session stays smooth. This is the go/no-go for Rune.
+
+## Next units (parallel, one area each)
+
+Each owns its folder from the layout in [ARCHITECTURE.md](ARCHITECTURE.md):
+
+- **Transcript** (`ftll-ui/src/thread`): grouped tool calls with live output, diffs, code blocks,
+  virtualized rows.
+- **Composer** (`ftll-ui/src/composer`): model picker, attachments, slash commands, queue or steer
+  while running.
+- **Approvals** (`ftll-ui/src/thread`, `approval.respond`): inline approve, always allow, decline.
+- **Sidebar** (`ftll-ui/src/sidebar`): rename, archive, delete, status, search.
+- **Git** (`ftlld` + protocol `git` module): status, diff, commit, worktrees per thread.
+- **Terminal** (`ftlld` + its own stream): PTY per thread.
+- **Palette and keybindings**, **settings**.
 
 ## M2: The parts that show polish
 
@@ -47,4 +74,3 @@ Each milestone ends with something that runs.
 - Web host (Rune on WebGPU) connecting to remote daemons.
 - Mobile hosts.
 - Claude Code and Codex as direct backends, if OpenCode can't expose what we need.
-- `services/`: push notifications, account sync, relays.

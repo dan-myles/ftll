@@ -6,6 +6,7 @@ members = [
     "crates/ftll-protocol",
     "crates/ftll-backend",
     "crates/ftll-opencode",
+    "crates/ftll-client",
     "crates/ftll-ui",
 ]
 
@@ -20,18 +21,27 @@ publish = false
 ftll-protocol = { path = "crates/ftll-protocol" }
 ftll-backend = { path = "crates/ftll-backend" }
 ftll-opencode = { path = "crates/ftll-opencode" }
+ftll-client = { path = "crates/ftll-client" }
 ftll-ui = { path = "crates/ftll-ui" }
 
 # Rune is pre-release and git-only. Bump `rev` here and in every [patch.crates-io] entry
 # below together: Cargo treats each (url, rev) pair as a separate source.
 rune = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
 
+base64 = "0.22"
+futures-util = "0.3"
+getrandom = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "stream"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "process", "sync", "time", "signal"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

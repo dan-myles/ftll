@@ -1,0 +1,398 @@
+//! The slice of OpenCode 2's HTTP API that FTLL uses. The full spec for the pinned version is in
+//! `openapi/`.
+
+use base64::Engine;
+use ftll_backend::{BackendError, Result, SessionId};
+use ftll_protocol::{ApprovalDecision, ApprovalId};
+use std::collections::HashSet;
+use std::time::Duration;
+
+use reqwest::{Method, RequestBuilder, Response};
+use serde_json::{Value, json};
+
+/// OpenCode 2 accepts only HTTP Basic auth, always with this user name.
+const USER: &str = "opencode";
+
+/// The most of an error response's body FTLL reads, for the error message.
+const ERROR_BODY_LIMIT: usize = 4096;
+/// Messages per page when reading a run back.
+const MESSAGE_PAGE: u32 = 50;
+/// Pages read back at most, so a run with no prompt in reach can't page forever.
+const MESSAGE_PAGES: usize = 100;
+
+/// The one OpenCode version FTLL drives.
+pub const OPENCODE_VERSION: &str = "2.4.6";
+
+/// A free model on OpenCode's built-in provider that needs no credentials.
+pub const FALLBACK_MODEL: &str = "opencode/big-pickle";
+
+/// How long FTLL waits on OpenCode. Nothing waits forever: a stuck server becomes an error.
+#[derive(Debug, Clone, Copy)]
+pub struct Deadlines {
+    pub connect: Duration,
+    /// A whole ordinary request, body included.
+    pub request: Duration,
+    /// Until the event stream's response headers arrive.
+    pub subscribe: Duration,
+}
+
+impl Default for Deadlines {
+    fn default() -> Self {
+        Self {
+            connect: Duration::from_secs(5),
+            request: Duration::from_secs(30),
+            subscribe: Duration::from_secs(10),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Client {
+    http: reqwest::Client,
+    base: String,
+    authorization: String,
+    deadlines: Deadlines,
+}
+
+impl std::fmt::Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Client")
+            .field("base", &self.base)
+            .finish_non_exhaustive()
+    }
+}
+
+fn http_error(operation: &str, error: reqwest::Error) -> BackendError {
+    BackendError::Other(format!("opencode {operation}: {}", error.without_url()))
+}
+
+/// Splits `provider/model` into OpenCode's `Model.Ref`.
+pub fn model_ref(model: &str) -> Result<Value> {
+    match model.split_once('/') {
+        Some((provider, id)) if !provider.is_empty() && !id.is_empty() => {
+            Ok(json!({ "providerID": provider, "id": id }))
+        }
+        _ => Err(BackendError::Other(format!(
+            "model {model:?} is not in provider/model form"
+        ))),
+    }
+}
+
+impl Client {
+    pub fn new(base: String, password: &str) -> Self {
+        Self::with_deadlines(base, password, Deadlines::default())
+    }
+
+    pub fn with_deadlines(base: String, password: &str, deadlines: Deadlines) -> Self {
+        // UTF-8, as OpenCode requires; the password is generated ASCII anyway.
+        let token = base64::engine::general_purpose::STANDARD.encode(format!("{USER}:{password}"));
+        Self {
+            http: reqwest::Client::builder()
+                .no_proxy()
+                .connect_timeout(deadlines.connect)
+                .build()
+                .expect("an HTTP client with no TLS builds"),
+            base,
+            authorization: format!("Basic {token}"),
+            deadlines,
+        }
+    }
+
+    /// The server's address, for logs.
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    pub fn deadlines(&self) -> Deadlines {
+        self.deadlines
+    }
+
+    /// An ordinary request, bounded by [`Deadlines::request`].
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        self.unbounded(method, path).timeout(self.deadlines.request)
+    }
+
+    /// A request with no overall deadline, for the event stream.
+    fn unbounded(&self, method: Method, path: &str) -> RequestBuilder {
+        self.http
+            .request(method, format!("{}{path}", self.base))
+            .header(reqwest::header::AUTHORIZATION, &self.authorization)
+    }
+
+    /// Passes a successful response through; turns any other into an error quoting the start of
+    /// its body. The body read stops at [`ERROR_BODY_LIMIT`] bytes and never outlasts
+    /// [`Deadlines::request`], so a server that sends headers and then stalls can't hold FTLL up.
+    async fn check(&self, operation: &str, mut response: Response) -> Result<Response> {
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        let mut body = Vec::new();
+        let read = async {
+            while body.len() < ERROR_BODY_LIMIT {
+                match response.chunk().await {
+                    Ok(Some(chunk)) => body.extend_from_slice(&chunk),
+                    _ => break,
+                }
+            }
+        };
+        let _ = tokio::time::timeout(self.deadlines.request, read).await;
+        body.truncate(ERROR_BODY_LIMIT);
+        let body = String::from_utf8_lossy(&body);
+        Err(BackendError::Other(format!(
+            "opencode {operation} returned HTTP {}: {}",
+            status.as_u16(),
+            body.trim()
+        )))
+    }
+
+    async fn json(&self, operation: &str, request: RequestBuilder) -> Result<Value> {
+        let response = request.send().await.map_err(|e| http_error(operation, e))?;
+        let response = self.check(operation, response).await?;
+        response.json().await.map_err(|e| http_error(operation, e))
+    }
+
+    /// The server's version. Fails unless it is an OpenCode 2 server that accepts our password.
+    pub async fn version(&self) -> Result<String> {
+        let info = self
+            .json("server.info", self.request(Method::GET, "/api/info"))
+            .await?;
+        let version = info.get("version").and_then(Value::as_str).unwrap_or_default();
+        // Recovery depends on this version's events and status exactly: nothing else is accepted.
+        if version != OPENCODE_VERSION {
+            return Err(BackendError::Other(format!(
+                "FTLL needs OpenCode {OPENCODE_VERSION}, found version {version:?}"
+            )));
+        }
+        Ok(version.to_owned())
+    }
+
+    /// OpenCode's configured default model for `directory`, if it has one.
+    pub async fn default_model(&self, directory: &str) -> Result<Option<Value>> {
+        let request = self
+            .request(Method::GET, "/api/model/default")
+            .query(&[("location[directory]", directory)]);
+        let reply = self.json("model.default", request).await?;
+        Ok(reply.get("data").filter(|data| !data.is_null()).cloned())
+    }
+
+    /// Creates a session on `model`; with none, on OpenCode's default, or [`FALLBACK_MODEL`] when
+    /// OpenCode has no default (a fresh install), since a session without a model can't run.
+    pub async fn create_session(&self, directory: &str, model: Option<&str>) -> Result<SessionId> {
+        let mut body = json!({ "location": { "directory": directory } });
+        match model {
+            Some(model) => body["model"] = model_ref(model)?,
+            None if self.default_model(directory).await?.is_none() => {
+                body["model"] = model_ref(FALLBACK_MODEL)?;
+            }
+            None => {}
+        }
+        let created = self
+            .json(
+                "session.create",
+                self.request(Method::POST, "/api/session").json(&body),
+            )
+            .await?;
+        let id = created
+            .pointer("/data/id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| BackendError::Other("opencode session.create returned no id".into()))?;
+        Ok(SessionId(id.to_owned()))
+    }
+
+    /// Sends `text` under the client-chosen message id `id`, which OpenCode keeps as the prompt's
+    /// inbox id and user message id. A retry with the same id is answered with the first
+    /// admission, never a second prompt, and wakes the session.
+    ///
+    /// Like every request whose effect can land after FTLL stops waiting (an interrupt, a
+    /// withdrawal), it has no overall deadline: its answer comes, or its connection (or its
+    /// server) dies.
+    pub async fn prompt(&self, session: &SessionId, id: &str, text: &str) -> Result<()> {
+        let path = format!("/api/session/{session}/prompt");
+        self.json(
+            "session.prompt",
+            self.unbounded(Method::POST, &path)
+                .json(&json!({ "id": id, "text": text })),
+        )
+        .await
+        .map(drop)
+    }
+
+    /// The session's current durable event sequence number, from the `log.synced` marker of its
+    /// event log (which stock `opencode serve` doesn't otherwise fill). `None` before any event.
+    pub async fn session_seq(&self, session: &SessionId) -> Result<Option<u64>> {
+        let path = format!("/api/experimental/session/{session}/log");
+        let request = self
+            .request(Method::GET, &path)
+            .query(&[("after", "9007199254740991"), ("follow", "false")])
+            .header(reqwest::header::ACCEPT, "text/event-stream");
+        let response = request.send().await.map_err(|e| http_error("session.log", e))?;
+        let response = self.check("session.log", response).await?;
+        let body = response.text().await.map_err(|e| http_error("session.log", e))?;
+        for line in body.lines() {
+            let Some(data) = line.strip_prefix("data:") else {
+                continue;
+            };
+            let Ok(item) = serde_json::from_str::<Value>(data.trim()) else {
+                continue;
+            };
+            if item.get("type").and_then(Value::as_str) == Some("log.synced") {
+                return Ok(item.get("seq").and_then(Value::as_u64));
+            }
+        }
+        Err(BackendError::Other(
+            "opencode session.log ended without log.synced".into(),
+        ))
+    }
+
+    /// Whether a running execution was stopped. Prompts others steered into it still go on
+    /// (`resume`); only what is running stops. No overall deadline (see [`Client::prompt`]).
+    pub async fn interrupt(&self, session: &SessionId) -> Result<bool> {
+        let path = format!("/api/session/{session}/interrupt");
+        let request = self.unbounded(Method::POST, &path).query(&[("resume", "true")]);
+        let reply = self.json("session.interrupt", request).await?;
+        Ok(reply.get("interrupted").and_then(Value::as_bool).unwrap_or(false))
+    }
+
+    /// Withdraws prompt `id` if OpenCode hasn't taken it into its work yet. Whether it was shows
+    /// in the session's events: `session.inbox.cancelled` or `session.inbox.delivered`. No overall
+    /// deadline (see [`Client::prompt`]).
+    pub async fn cancel_prompt(&self, session: &SessionId, id: &str) -> Result<()> {
+        let path = format!("/api/session/{session}/inbox/{id}");
+        let response = self
+            .unbounded(Method::DELETE, &path)
+            .send()
+            .await
+            .map_err(|e| http_error("session.inbox.cancel", e))?;
+        self.check("session.inbox.cancel", response).await.map(drop)
+    }
+
+    pub async fn reply_permission(
+        &self,
+        session: &SessionId,
+        approval: &ApprovalId,
+        decision: ApprovalDecision,
+    ) -> Result<()> {
+        let decision = match decision {
+            ApprovalDecision::Once => "once",
+            ApprovalDecision::Always => "always",
+            ApprovalDecision::Reject => "reject",
+        };
+        let path = format!("/api/session/{session}/permission/{approval}/reply");
+        let request = self
+            .request(Method::POST, &path)
+            .json(&json!({ "decision": decision }));
+        let response = request
+            .send()
+            .await
+            .map_err(|e| http_error("permission.reply", e))?;
+        self.check("permission.reply", response).await.map(drop)
+    }
+
+    /// Opens the event stream. OpenCode doesn't replay it, so open it before prompting. Opening,
+    /// including reading an error response, is bounded by [`Deadlines::subscribe`]; the stream
+    /// itself runs until it ends.
+    pub async fn events(&self) -> Result<Response> {
+        let request = self
+            .unbounded(Method::GET, "/api/event")
+            .header(reqwest::header::ACCEPT, "text/event-stream");
+        let open = async {
+            let response = request
+                .send()
+                .await
+                .map_err(|e| http_error("event.subscribe", e))?;
+            self.check("event.subscribe", response).await
+        };
+        tokio::time::timeout(self.deadlines.subscribe, open)
+            .await
+            .map_err(|_| BackendError::Other("opencode event.subscribe timed out".into()))?
+    }
+
+    /// Sessions OpenCode is running right now.
+    pub async fn active_sessions(&self) -> Result<HashSet<SessionId>> {
+        let active = self
+            .json("session.active", self.request(Method::GET, "/api/session/active"))
+            .await?;
+        let ids = active.get("data").and_then(Value::as_object);
+        Ok(ids
+            .map(|ids| ids.keys().map(|id| SessionId(id.clone())).collect())
+            .unwrap_or_default())
+    }
+
+    /// A session's messages, newest first, back to and including the message `stop`, or the newest
+    /// idle marker (the end of the last busy period) when `stop` is `None`.
+    pub async fn messages_back_to(&self, session: &SessionId, stop: Option<&str>) -> Result<Vec<Value>> {
+        let path = format!("/api/session/{session}/message");
+        let mut messages = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..MESSAGE_PAGES {
+            let mut query = vec![("limit", MESSAGE_PAGE.to_string())];
+            match &cursor {
+                // A cursor carries its own order; OpenCode rejects both together.
+                Some(cursor) => query.push(("cursor", cursor.clone())),
+                None => query.push(("order", "desc".to_owned())),
+            }
+            let request = self.request(Method::GET, &path).query(&query);
+            let page = self.json("session.message.list", request).await?;
+            let data = page
+                .get("data")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let reached = data.iter().any(|m| match stop {
+                Some(stop) => m.get("id").and_then(Value::as_str) == Some(stop),
+                None => m.get("type").and_then(Value::as_str) == Some("idle"),
+            });
+            messages.extend(data);
+            cursor = page
+                .pointer("/cursor/next")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            if reached || cursor.is_none() {
+                return Ok(messages);
+            }
+        }
+        Ok(messages)
+    }
+
+    /// The session's title.
+    pub async fn session_title(&self, session: &SessionId) -> Result<Option<String>> {
+        let path = format!("/api/session/{session}");
+        let info = self.json("session.get", self.request(Method::GET, &path)).await?;
+        Ok(info
+            .pointer("/data/title")
+            .and_then(Value::as_str)
+            .map(str::to_owned))
+    }
+
+    /// The ids of prompts admitted to the session but not yet taken into its work.
+    pub async fn pending_prompts(&self, session: &SessionId) -> Result<Vec<String>> {
+        let path = format!("/api/session/{session}/inbox");
+        let list = self
+            .json("session.inbox.list", self.request(Method::GET, &path))
+            .await?;
+        Ok(list
+            .get("data")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.get("id").and_then(Value::as_str).map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// A session's permission requests still waiting for an answer.
+    pub async fn pending_permissions(&self, session: &SessionId) -> Result<Vec<Value>> {
+        let path = format!("/api/session/{session}/permission");
+        let list = self
+            .json("session.permission.list", self.request(Method::GET, &path))
+            .await?;
+        Ok(list
+            .get("data")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default())
+    }
+}

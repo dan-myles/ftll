@@ -1,0 +1,277 @@
+//! Projects, threads and runs through the protocol, on a scripted backend.
+
+mod common;
+
+use common::{Client, Daemon};
+use ftll_protocol::{
+    Command, ErrorCode, Event, ItemStatus, Project, Reply, Request, RunOutcome, RunStatus, Seq, StreamItem,
+    Thread, ThreadStatus, TurnItemBody,
+};
+
+async fn add_project(client: &mut Client, path: &std::path::Path) -> Project {
+    match client
+        .command(Command::ProjectAdd {
+            path: path.to_str().unwrap().into(),
+        })
+        .await
+    {
+        Ok(Reply::Project { project }) => project,
+        other => panic!("expected a project, got {other:?}"),
+    }
+}
+
+async fn create_thread(client: &mut Client, project: &Project) -> Thread {
+    match client
+        .command(Command::ThreadCreate {
+            project: project.id.clone(),
+            title: None,
+            model: None,
+        })
+        .await
+    {
+        Ok(Reply::Thread { thread }) => thread,
+        other => panic!("expected a thread, got {other:?}"),
+    }
+}
+
+fn event(item: StreamItem) -> Event {
+    match item {
+        StreamItem::Event(record) => record.event,
+        other => panic!("expected an event, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn adding_a_folder_twice_gives_one_project_and_relative_paths_are_refused() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(data.path()).await;
+    let mut client = Client::connect(daemon.addr).await;
+
+    let first = add_project(&mut client, folder.path()).await;
+    let again = add_project(&mut client, folder.path()).await;
+    assert_eq!(first, again);
+    assert_eq!(
+        client.command(Command::ProjectList).await,
+        Ok(Reply::Projects {
+            projects: vec![first]
+        })
+    );
+
+    let relative = client.command(Command::ProjectAdd { path: "src".into() }).await;
+    assert_eq!(relative.unwrap_err().code, ErrorCode::BadRequest);
+}
+
+#[tokio::test]
+async fn a_message_streams_into_the_thread_and_a_retry_does_not_send_twice() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(data.path()).await;
+    let mut client = Client::connect(daemon.addr).await;
+    let project = add_project(&mut client, folder.path()).await;
+    let thread = create_thread(&mut client, &project).await;
+
+    let subscribed = client
+        .request(Request::SubscribeThread {
+            thread: thread.id.clone(),
+            after: None,
+        })
+        .await;
+    assert_eq!(subscribed, Ok(Reply::Subscribed));
+    match client.next_item().await {
+        StreamItem::Thread(snapshot) => assert!(snapshot.items.is_empty()),
+        other => panic!("expected a snapshot, got {other:?}"),
+    }
+
+    let id = client.id();
+    let send = Request::Command(Command::MessageSend {
+        thread: thread.id.clone(),
+        text: "Reply with exactly: pong".into(),
+    });
+    let first = client.request_as(id.clone(), send.clone()).await.unwrap();
+    let retry = client.request_as(id, send).await.unwrap();
+    assert_eq!(first, retry, "a repeated request id gets the first reply");
+    assert_eq!(
+        daemon.backend.sent.lock().unwrap().len(),
+        1,
+        "the retry didn't reach the backend"
+    );
+
+    let mut kinds = Vec::new();
+    let mut streamed = String::new();
+    loop {
+        let event = event(client.next_item().await);
+        match &event {
+            Event::ItemTextAppended { text, .. } => streamed.push_str(text),
+            Event::RunFinished { outcome, .. } => {
+                assert_eq!(outcome, &RunOutcome::Completed);
+                kinds.push("run.finished");
+                break;
+            }
+            Event::RunStarted { .. } => kinds.push("run.started"),
+            Event::ItemUpserted { item } => kinds.push(match &item.body {
+                TurnItemBody::UserMessage { .. } => "user",
+                TurnItemBody::AssistantMessage { streaming: true, .. } => "assistant.streaming",
+                TurnItemBody::AssistantMessage { .. } => "assistant.done",
+                _ => "other",
+            }),
+            _ => {}
+        }
+    }
+    assert_eq!(streamed, "pong");
+    assert_eq!(
+        kinds,
+        [
+            "run.started",
+            "user",
+            "assistant.streaming",
+            "assistant.done",
+            "run.finished"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_running_thread_refuses_a_second_message_until_interrupted() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(data.path()).await;
+    let mut client = Client::connect(daemon.addr).await;
+    let project = add_project(&mut client, folder.path()).await;
+    let thread = create_thread(&mut client, &project).await;
+    let send = |text: &str| Command::MessageSend {
+        thread: thread.id.clone(),
+        text: text.into(),
+    };
+
+    let Ok(Reply::MessageSent { run, .. }) = client.command(send("hang")).await else {
+        panic!("message.send returns its run")
+    };
+    let busy = client.command(send("again")).await.unwrap_err();
+    assert_eq!(busy.code, ErrorCode::Conflict);
+
+    client
+        .command(Command::RunInterrupt {
+            thread: thread.id.clone(),
+            run,
+        })
+        .await
+        .unwrap();
+    // The interrupt lands through the backend's event stream; the thread frees up after it.
+    for _ in 0..50 {
+        if client.command(send("after")).await.is_ok() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the thread never accepted a message after the interrupt");
+}
+
+#[tokio::test]
+async fn the_shell_resumes_from_a_cursor_with_only_what_it_missed() {
+    let data = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(data.path()).await;
+    let first_folder = tempfile::tempdir().unwrap();
+    let second_folder = tempfile::tempdir().unwrap();
+
+    let mut client = Client::connect(daemon.addr).await;
+    add_project(&mut client, first_folder.path()).await;
+    client
+        .request(Request::SubscribeShell { after: None })
+        .await
+        .unwrap();
+    let cursor = match client.next_item().await {
+        StreamItem::Shell(snapshot) => {
+            assert_eq!(snapshot.projects.len(), 1);
+            snapshot.seq
+        }
+        other => panic!("expected a snapshot, got {other:?}"),
+    };
+    drop(client);
+
+    let mut other = Client::connect(daemon.addr).await;
+    let second = add_project(&mut other, second_folder.path()).await;
+
+    let mut client = Client::connect(daemon.addr).await;
+    client
+        .request(Request::SubscribeShell { after: Some(cursor) })
+        .await
+        .unwrap();
+    match client.next_item().await {
+        StreamItem::Event(record) => {
+            assert!(record.seq > cursor);
+            assert_eq!(record.event, Event::ProjectAdded { project: second });
+        }
+        other => panic!("expected only the missed event, got {other:?}"),
+    }
+
+    let mut stranger = Client::connect(daemon.addr).await;
+    stranger
+        .request(Request::SubscribeShell {
+            after: Some(Seq(9_999)),
+        })
+        .await
+        .unwrap();
+    assert!(
+        matches!(stranger.next_item().await, StreamItem::Shell(_)),
+        "a cursor this log never reached gets a snapshot"
+    );
+}
+
+#[tokio::test]
+async fn a_restart_keeps_the_thread_and_ends_the_run_it_interrupted() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(data.path()).await;
+    let mut client = Client::connect(daemon.addr).await;
+    let project = add_project(&mut client, folder.path()).await;
+    let thread = create_thread(&mut client, &project).await;
+    client
+        .command(Command::MessageSend {
+            thread: thread.id.clone(),
+            text: "hang".into(),
+        })
+        .await
+        .unwrap();
+    // Let the backend's started reply land.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    drop(client);
+    daemon.stop();
+
+    let daemon = Daemon::start(data.path()).await;
+    let mut client = Client::connect(daemon.addr).await;
+    client
+        .request(Request::SubscribeThread {
+            thread: thread.id.clone(),
+            after: None,
+        })
+        .await
+        .unwrap();
+    let snapshot = match client.next_item().await {
+        StreamItem::Thread(snapshot) => snapshot,
+        other => panic!("expected a snapshot, got {other:?}"),
+    };
+    assert_eq!(snapshot.thread.status, ThreadStatus::Idle);
+    assert_eq!(snapshot.runs[0].status, RunStatus::Interrupted);
+    let bodies: Vec<_> = snapshot
+        .items
+        .iter()
+        .map(|i| (i.status, i.body.clone()))
+        .collect();
+    assert_eq!(
+        bodies,
+        [
+            (
+                ItemStatus::Completed,
+                TurnItemBody::UserMessage { text: "hang".into() }
+            ),
+            (
+                ItemStatus::Completed,
+                TurnItemBody::AssistantMessage {
+                    text: String::new(),
+                    streaming: false
+                }
+            ),
+        ]
+    );
+}

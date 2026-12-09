@@ -1,0 +1,263 @@
+//! The watchdog and the server around it, with stand-in servers: shell launchers run by `/bin/sh`
+//! and by `dash` where it is installed (it is `/bin/sh` on Debian and Ubuntu), including children
+//! that ignore TERM.
+
+use std::os::unix::fs::PermissionsExt;
+
+use super::*;
+
+/// Not a test: this test binary plays the watchdog when started as one.
+#[test]
+fn watchdog_entry() {
+    if std::env::var_os(watchdog::SPEC_ENV).is_some() {
+        std::process::exit(watchdog::run());
+    }
+}
+
+/// This test binary, in watchdog mode.
+fn launch() -> Launch {
+    let exe = std::env::current_exe().unwrap();
+    Launch(
+        [
+            exe.into_os_string(),
+            "--exact".into(),
+            "server::tests::watchdog_entry".into(),
+            "--nocapture".into(),
+            "--test-threads=1".into(),
+        ]
+        .into(),
+    )
+}
+
+fn alive(pid: u32) -> bool {
+    // A zombie isn't alive: it only waits for its parent to read its status.
+    let listed = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "stat="])
+        .output()
+        .unwrap();
+    let stat = String::from_utf8_lossy(&listed.stdout);
+    !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+}
+
+async fn gone_within(pid: u32, limit: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + limit;
+    while tokio::time::Instant::now() < deadline {
+        if !alive(pid) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+/// Shells to run launchers with: `/bin/sh`, and `dash` when installed.
+fn shells() -> Vec<&'static str> {
+    ["/bin/sh", "/bin/dash", "/usr/bin/dash"]
+        .into_iter()
+        .filter(|shell| Path::new(shell).exists())
+        .take(2)
+        .collect()
+}
+
+/// A launcher, run by `shell`, that starts a child ignoring TERM, writes the child's pid to
+/// `child_pid`, then either waits or exits with 7 after `exit_after`.
+fn launcher(dir: &Path, shell: &str, exit_after: Option<&str>) -> (PathBuf, PathBuf) {
+    let child_pid = dir.join(format!("child-{}.pid", shell.replace('/', "_")));
+    let stubborn = dir.join("stubborn");
+    std::fs::write(
+        &stubborn,
+        "#!/bin/sh\ntrap '' TERM\nwhile true; do sleep 1; done\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&stubborn, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let end = match exit_after {
+        Some(delay) => format!("sleep {delay}\nexit 7\n"),
+        None => "wait\n".to_owned(),
+    };
+    let script = format!(
+        "#!{shell}\n'{}' &\necho $! > '{}'\n{end}",
+        stubborn.display(),
+        child_pid.display()
+    );
+    let path = dir.join(format!("opencode-{}", shell.replace('/', "_")));
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (path, child_pid)
+}
+
+async fn read_pid_file(path: &Path) -> u32 {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(pid) = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+        {
+            return pid;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the launcher started its child"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Starts the watchdog on `program` with a short grace; returns it and the server's pid.
+async fn watch(program: &Path) -> (Child, u32) {
+    let spec = Spec {
+        program: program.to_owned(),
+        args: vec!["serve".into()],
+        grace_ms: 500,
+    };
+    let mut child = launch().command(&spec).unwrap().spawn().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let pid = loop {
+        let line = lines
+            .next_line()
+            .await
+            .unwrap()
+            .expect("the watchdog reports the server");
+        if let Some((_, pid)) = line.split_once(watchdog::PID_LINE) {
+            break pid.trim().parse().unwrap();
+        }
+    };
+    (child, pid)
+}
+
+#[tokio::test]
+async fn when_the_daemon_goes_the_servers_whole_group_goes_under_any_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    for shell in shells() {
+        let (program, child_pid) = launcher(dir.path(), shell, None);
+        let (mut watchdog, server) = watch(&program).await;
+        let stubborn = read_pid_file(&child_pid).await;
+
+        // What SIGKILL of the daemon amounts to: the lifeline closes.
+        drop(watchdog.stdin.take());
+        assert!(
+            gone_within(server, Duration::from_secs(5)).await,
+            "{shell}: the server outlived the daemon"
+        );
+        assert!(
+            gone_within(stubborn, Duration::from_secs(5)).await,
+            "{shell}: a TERM-ignoring child outlived it"
+        );
+        let exited = tokio::time::timeout(Duration::from_secs(5), watchdog.wait()).await;
+        assert!(
+            exited.is_ok(),
+            "{shell}: the watchdog exits once the group is gone"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_exits_leaves_nothing_behind_before_the_watchdog_exits() {
+    let dir = tempfile::tempdir().unwrap();
+    for shell in shells() {
+        let (program, child_pid) = launcher(dir.path(), shell, Some("0.3"));
+        let (mut watchdog, _server) = watch(&program).await;
+        let stubborn = read_pid_file(&child_pid).await;
+
+        // Held like the daemon holds it: `Child::wait` would otherwise close it first.
+        let _lifeline = watchdog.stdin.take();
+        let status = tokio::time::timeout(Duration::from_secs(5), watchdog.wait())
+            .await
+            .expect("the watchdog exits after the server")
+            .unwrap();
+        assert_eq!(
+            status.code(),
+            Some(7),
+            "{shell}: it reports the server's own exit code"
+        );
+        assert!(
+            !alive(stubborn),
+            "{shell}: the TERM-ignoring child was gone before the watchdog exited"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_never_answers_fails_within_its_deadline_and_is_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (program, child_pid) = launcher(dir.path(), "/bin/sh", None);
+    let pidfile = dir.path().join("opencode.pid");
+    let config = ServerConfig {
+        binary: program,
+        pidfile: Some(pidfile.clone()),
+        ready_timeout: Duration::from_millis(600),
+        watchdog: launch(),
+        ..ServerConfig::default()
+    };
+    let started = tokio::time::Instant::now();
+    let attempt = tokio::spawn(async move { Server::start(&config).await.map(drop) });
+    let stubborn = read_pid_file(&child_pid).await;
+
+    assert!(attempt.await.unwrap().is_err(), "start gave up");
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "the deadline bounded the whole wait"
+    );
+    assert!(
+        gone_within(stubborn, Duration::from_secs(5)).await,
+        "and the server's group was stopped"
+    );
+}
+
+#[test]
+fn a_survivor_from_the_pidfile_is_reaped_with_its_group_but_nothing_else_is() {
+    use std::os::unix::process::CommandExt;
+    let dir = tempfile::tempdir().unwrap();
+    let pidfile = dir.path().join("opencode.pid");
+    let (program, _) = launcher(dir.path(), "/bin/sh", None);
+    let spawn = |name: &str| {
+        let named = dir.path().join(name);
+        std::fs::copy(&program, &named).unwrap();
+        std::process::Command::new(named)
+            .args(["serve", "--hostname", "127.0.0.1", "--port", "47998"])
+            .process_group(0)
+            .spawn()
+            .unwrap()
+    };
+    let mut unrelated = spawn("unrelated-web-server");
+    let record = |pid: u32, started: String| {
+        let record = Record {
+            pid,
+            port: 47998,
+            started,
+        };
+        std::fs::write(&pidfile, serde_json::to_string(&record).unwrap()).unwrap();
+    };
+
+    // A reused pid: same command line and port, but not the process that was recorded.
+    record(unrelated.id(), "Mon Jan  1 00:00:00 2024".into());
+    reap(&pidfile);
+    assert!(
+        alive(unrelated.id()),
+        "a different start time means it isn't ours"
+    );
+
+    std::fs::write(&pidfile, format!("{} 47998\n", unrelated.id())).unwrap();
+    reap(&pidfile);
+    assert!(
+        alive(unrelated.id()),
+        "an old-style record is too ambiguous to act on"
+    );
+
+    let mut survivor = spawn("opencode-survivor");
+    std::thread::sleep(Duration::from_millis(200));
+    let identity = Record::of(survivor.id(), 47998).unwrap();
+    record(survivor.id(), identity.started);
+    reap(&pidfile);
+    assert!(
+        !survivor.wait().unwrap().success(),
+        "the recorded survivor was stopped"
+    );
+    assert!(
+        !watchdog::group_alive(survivor.id()),
+        "with everything in its group"
+    );
+    assert!(!pidfile.exists());
+
+    watchdog::stop_group(unrelated.id(), Duration::ZERO);
+    let _ = unrelated.wait();
+}

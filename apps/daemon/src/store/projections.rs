@@ -1,0 +1,129 @@
+//! How each event changes the projection tables. Runs inside [`super::Store::append`]'s transaction.
+
+use ftll_protocol::{Event, Millis, Run, RunStatus, Thread, ThreadStatus, TurnItem};
+use rusqlite::{OptionalExtension, Transaction, params};
+
+use super::{Result, StoreError};
+
+fn status_text<T: serde::Serialize>(status: &T) -> Result<String> {
+    Ok(serde_json::to_value(status)?
+        .as_str()
+        .unwrap_or_default()
+        .to_owned())
+}
+
+fn load<T: serde::de::DeserializeOwned>(tx: &Transaction<'_>, sql: &str, id: &str) -> Result<T> {
+    let text: Option<String> = tx.query_row(sql, [id], |row| row.get(0)).optional()?;
+    let text =
+        text.ok_or_else(|| StoreError::Invalid(format!("an event names {id}, which doesn't exist")))?;
+    Ok(serde_json::from_str(&text)?)
+}
+
+fn save_thread(tx: &Transaction<'_>, thread: &Thread) -> Result<()> {
+    tx.execute(
+        "UPDATE threads SET updated_at = ?2, json = ?3 WHERE id = ?1",
+        params![
+            thread.id.as_str(),
+            thread.updated_at,
+            serde_json::to_string(thread)?
+        ],
+    )?;
+    Ok(())
+}
+
+fn update_thread(tx: &Transaction<'_>, id: &str, at: Millis, change: impl FnOnce(&mut Thread)) -> Result<()> {
+    let mut thread: Thread = load(tx, "SELECT json FROM threads WHERE id = ?1", id)?;
+    change(&mut thread);
+    thread.updated_at = at;
+    save_thread(tx, &thread)
+}
+
+fn save_item(tx: &Transaction<'_>, item: &TurnItem) -> Result<()> {
+    tx.execute(
+        "INSERT INTO items (id, thread, run, ordinal, status, json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (id) DO UPDATE SET status = excluded.status, json = excluded.json",
+        params![
+            item.id.as_str(),
+            item.thread.as_str(),
+            item.run.as_ref().map(|run| run.as_str()),
+            i64::try_from(item.ordinal).unwrap_or(i64::MAX),
+            status_text(&item.status)?,
+            serde_json::to_string(item)?
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
+    match event {
+        Event::ProjectAdded { project } => {
+            tx.execute(
+                "INSERT INTO projects (id, path, json) VALUES (?1, ?2, ?3)",
+                params![project.id.as_str(), project.path, serde_json::to_string(project)?],
+            )?;
+        }
+        Event::ThreadCreated { thread } => {
+            tx.execute(
+                "INSERT INTO threads (id, project, updated_at, json) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    thread.id.as_str(),
+                    thread.project.as_str(),
+                    thread.updated_at,
+                    serde_json::to_string(thread)?
+                ],
+            )?;
+        }
+        Event::ThreadRenamed { thread, title } => {
+            update_thread(tx, thread.as_str(), at, |t| t.title.clone_from(title))?;
+        }
+        Event::RunStarted { run } => {
+            tx.execute(
+                "INSERT INTO runs (id, thread, status, json) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    run.id.as_str(),
+                    run.thread.as_str(),
+                    status_text(&run.status)?,
+                    serde_json::to_string(run)?
+                ],
+            )?;
+            update_thread(tx, run.thread.as_str(), at, |t| t.status = ThreadStatus::Running)?;
+        }
+        Event::RunFinished { thread, run, outcome } => {
+            let mut stored: Run = load(tx, "SELECT json FROM runs WHERE id = ?1", run.as_str())?;
+            stored.status = outcome.status();
+            stored.ended_at = Some(at);
+            tx.execute(
+                "UPDATE runs SET status = ?2, json = ?3 WHERE id = ?1",
+                params![
+                    run.as_str(),
+                    status_text(&stored.status)?,
+                    serde_json::to_string(&stored)?
+                ],
+            )?;
+            debug_assert_ne!(stored.status, RunStatus::Running);
+            // Idle once no run of the thread is going: one can wait while the agent's own work
+            // runs.
+            let going: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM runs WHERE thread = ?1 AND status = 'running'",
+                [thread.as_str()],
+                |row| row.get(0),
+            )?;
+            if going == 0 {
+                update_thread(tx, thread.as_str(), at, |t| t.status = ThreadStatus::Idle)?;
+            }
+        }
+        Event::ItemUpserted { item } => {
+            save_item(tx, item)?;
+            // The upserted body is whole; text streamed before it is already in it.
+            tx.execute("DELETE FROM item_text WHERE item = ?1", [item.id.as_str()])?;
+        }
+        // One small insert per append: no decode or rewrite of the item while it streams.
+        Event::ItemTextAppended { item, text, .. } => {
+            tx.execute(
+                "INSERT INTO item_text (item, text) VALUES (?1, ?2)",
+                params![item.as_str(), text],
+            )?;
+        }
+    }
+    Ok(())
+}

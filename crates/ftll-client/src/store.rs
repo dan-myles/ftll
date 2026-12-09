@@ -1,0 +1,278 @@
+//! What a client knows about one daemon: a fold over the [`Update`]s its connection delivers.
+//!
+//! Pure and synchronous: the UI owns a [`Store`] and applies updates on its own thread.
+
+use std::collections::HashMap;
+
+use ftll_protocol::{
+    Command, Event, EventRecord, LogId, MachineId, Project, ProjectId, Reply, RequestId, RpcError, Run,
+    RunId, RunStatus, Seq, ShellSnapshot, StreamItem, Thread, ThreadId, ThreadSnapshot, ThreadStatus,
+    TurnItem, TurnItemId,
+};
+
+/// Which stream an item came from.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Topic {
+    Shell,
+    Thread(ThreadId),
+}
+
+/// Everything a connection reports.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Update {
+    Connecting,
+    Connected {
+        machine: MachineId,
+        log: LogId,
+    },
+    Disconnected {
+        reason: String,
+    },
+    Stream {
+        topic: Topic,
+        item: StreamItem,
+    },
+    Replied {
+        request: RequestId,
+        reply: Reply,
+    },
+    Failed {
+        request: RequestId,
+        command: Option<Command>,
+        error: RpcError,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Connection {
+    #[default]
+    Connecting,
+    Connected {
+        machine: MachineId,
+    },
+    Disconnected {
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Shell {
+    /// `None` until the first snapshot.
+    pub seq: Option<Seq>,
+    pub projects: Vec<Project>,
+    /// Newest activity first.
+    pub threads: Vec<Thread>,
+    /// Runs seen starting and not yet ending, per thread: a thread is idle only once none is
+    /// going (a user's run can wait while the agent's own work runs).
+    going: HashMap<ThreadId, Vec<RunId>>,
+}
+
+impl Shell {
+    pub fn threads_in<'a>(&'a self, project: &'a ProjectId) -> impl Iterator<Item = &'a Thread> + 'a {
+        self.threads.iter().filter(move |t| &t.project == project)
+    }
+
+    pub fn thread(&self, id: &ThreadId) -> Option<&Thread> {
+        self.threads.iter().find(|t| &t.id == id)
+    }
+
+    fn reset(&mut self, snapshot: ShellSnapshot) {
+        *self = Shell {
+            seq: Some(snapshot.seq),
+            projects: snapshot.projects,
+            threads: snapshot.threads,
+            going: HashMap::new(),
+        };
+    }
+
+    fn touch(&mut self, id: &ThreadId, at: i64, change: impl FnOnce(&mut Thread)) {
+        if let Some(index) = self.threads.iter().position(|t| &t.id == id) {
+            let mut thread = self.threads.remove(index);
+            change(&mut thread);
+            thread.updated_at = at;
+            self.threads.insert(0, thread);
+        }
+    }
+
+    fn apply(&mut self, record: &EventRecord) {
+        if self.seq.is_some_and(|seq| record.seq <= seq) {
+            return;
+        }
+        self.seq = Some(record.seq);
+        match &record.event {
+            Event::ProjectAdded { project } => {
+                if !self.projects.iter().any(|p| p.id == project.id) {
+                    self.projects.push(project.clone());
+                }
+            }
+            Event::ThreadCreated { thread } => {
+                self.threads.retain(|t| t.id != thread.id);
+                self.threads.insert(0, thread.clone());
+            }
+            Event::ThreadRenamed { thread, title } => {
+                self.touch(thread, record.at, |t| t.title.clone_from(title))
+            }
+            Event::RunStarted { run } => {
+                self.going
+                    .entry(run.thread.clone())
+                    .or_default()
+                    .push(run.id.clone());
+                self.touch(&run.thread, record.at, |t| t.status = ThreadStatus::Running)
+            }
+            Event::RunFinished { thread, run, .. } => {
+                let going = self.going.entry(thread.clone()).or_default();
+                going.retain(|r| r != run);
+                let idle = going.is_empty();
+                if idle {
+                    self.going.remove(thread);
+                }
+                self.touch(thread, record.at, |t| {
+                    if idle {
+                        t.status = ThreadStatus::Idle;
+                    }
+                })
+            }
+            Event::ItemUpserted { .. } | Event::ItemTextAppended { .. } => {}
+        }
+    }
+}
+
+/// One thread's transcript.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThreadView {
+    pub seq: Seq,
+    pub thread: Thread,
+    pub runs: Vec<Run>,
+    /// In transcript order.
+    pub items: Vec<TurnItem>,
+    index: HashMap<TurnItemId, usize>,
+}
+
+impl ThreadView {
+    pub fn from_snapshot(snapshot: ThreadSnapshot) -> Self {
+        let mut view = ThreadView {
+            seq: snapshot.seq,
+            thread: snapshot.thread,
+            runs: snapshot.runs,
+            items: Vec::new(),
+            index: HashMap::new(),
+        };
+        for item in snapshot.items {
+            view.upsert(item);
+        }
+        view
+    }
+
+    pub fn running(&self) -> bool {
+        self.thread.status == ThreadStatus::Running
+    }
+
+    fn upsert(&mut self, item: TurnItem) {
+        match self.index.get(&item.id) {
+            Some(&at) => self.items[at] = item,
+            None => {
+                // Items arrive in ordinal order; place any straggler where it belongs.
+                let at = self.items.partition_point(|i| i.ordinal < item.ordinal);
+                if at == self.items.len() {
+                    self.index.insert(item.id.clone(), at);
+                    self.items.push(item);
+                } else {
+                    self.items.insert(at, item);
+                    self.reindex();
+                }
+            }
+        }
+    }
+
+    fn reindex(&mut self) {
+        self.index = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(at, i)| (i.id.clone(), at))
+            .collect();
+    }
+
+    pub fn apply(&mut self, record: &EventRecord) {
+        if record.seq <= self.seq {
+            return;
+        }
+        self.seq = record.seq;
+        match &record.event {
+            Event::ThreadRenamed { title, .. } => self.thread.title.clone_from(title),
+            Event::ThreadCreated { thread } => self.thread = thread.clone(),
+            Event::RunStarted { run } => {
+                self.runs.push(run.clone());
+                self.thread.status = ThreadStatus::Running;
+            }
+            Event::RunFinished { run, outcome, .. } => {
+                if let Some(stored) = self.runs.iter_mut().find(|r| &r.id == run) {
+                    stored.status = outcome.status();
+                    stored.ended_at = Some(record.at);
+                }
+                // Idle once no run is going: a user's run can wait while the agent's own runs.
+                if !self.runs.iter().any(|r| r.status == RunStatus::Running) {
+                    self.thread.status = ThreadStatus::Idle;
+                }
+            }
+            Event::ItemUpserted { item } => self.upsert(item.clone()),
+            Event::ItemTextAppended { item, text, .. } => {
+                if let Some(&at) = self.index.get(item) {
+                    self.items[at].body.append_text(text);
+                }
+            }
+            Event::ProjectAdded { .. } => {}
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Store {
+    pub connection: Connection,
+    /// The daemon log everything below came from.
+    pub log: Option<LogId>,
+    pub shell: Shell,
+    pub threads: HashMap<ThreadId, ThreadView>,
+    /// The latest failed command, for the UI to show until the next one succeeds.
+    pub last_error: Option<String>,
+}
+
+impl Store {
+    pub fn apply(&mut self, update: Update) {
+        match update {
+            Update::Connecting => self.connection = Connection::Connecting,
+            Update::Connected { machine, log } => {
+                if self.log.as_ref().is_some_and(|known| *known != log) {
+                    // Another log (wiped data, another machine): what came from the old one is gone.
+                    self.shell = Shell::default();
+                    self.threads.clear();
+                }
+                self.log = Some(log);
+                self.connection = Connection::Connected { machine };
+            }
+            Update::Disconnected { reason } => self.connection = Connection::Disconnected { reason },
+            Update::Stream { topic, item } => self.apply_stream(topic, item),
+            Update::Replied { .. } => self.last_error = None,
+            Update::Failed { error, .. } => self.last_error = Some(error.message),
+        }
+    }
+
+    fn apply_stream(&mut self, topic: Topic, item: StreamItem) {
+        match (topic, item) {
+            (Topic::Shell, StreamItem::Shell(snapshot)) => self.shell.reset(snapshot),
+            (Topic::Shell, StreamItem::Event(record)) => self.shell.apply(&record),
+            (Topic::Thread(id), StreamItem::Thread(snapshot)) => {
+                self.threads.insert(id, ThreadView::from_snapshot(snapshot));
+            }
+            (Topic::Thread(id), StreamItem::Event(record)) => {
+                if let Some(view) = self.threads.get_mut(&id) {
+                    view.apply(&record);
+                }
+            }
+            (topic, item) => tracing::warn!(?topic, ?item, "a stream item for the wrong topic"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

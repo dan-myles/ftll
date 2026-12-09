@@ -1,0 +1,171 @@
+//! Named states for headless snapshots and tests: `cargo desktop -- --snap out.png --scene NAME`.
+//! Each builds its state by folding the same updates a daemon would send.
+
+use ftll_client::{Topic, Update};
+use ftll_protocol::{
+    ItemStatus, Project, Run, RunStatus, Seq, ShellSnapshot, StreamItem, Thread, ThreadSnapshot,
+    ThreadStatus, TurnItem, TurnItemBody,
+};
+
+use crate::app::State;
+
+/// A scene's name and how it changes the initial state.
+pub type Scene = (&'static str, fn(&mut State));
+
+pub const SCENES: &[Scene] = &[
+    ("empty", empty),
+    ("projects", projects),
+    ("streaming", streaming),
+    ("demo", streaming),
+];
+
+fn connected(s: &mut State) {
+    s.apply(Update::Connected {
+        machine: "this-mac".into(),
+        log: "log_demo".into(),
+    });
+}
+
+pub fn empty(s: &mut State) {
+    connected(s);
+    s.apply(Update::Stream {
+        topic: Topic::Shell,
+        item: StreamItem::Shell(ShellSnapshot {
+            seq: Seq(0),
+            projects: vec![],
+            threads: vec![],
+        }),
+    });
+}
+
+fn project(id: &str, name: &str) -> Project {
+    Project {
+        id: id.into(),
+        name: name.into(),
+        path: format!("/Users/you/src/{name}"),
+        created_at: 0,
+    }
+}
+
+fn thread(id: &str, project: &str, title: &str, status: ThreadStatus) -> Thread {
+    Thread {
+        id: id.into(),
+        project: project.into(),
+        title: title.into(),
+        backend: "opencode".into(),
+        model: Some("opencode/big-pickle".into()),
+        status,
+        created_at: 0,
+        updated_at: 0,
+    }
+}
+
+pub fn projects(s: &mut State) {
+    connected(s);
+    s.apply(Update::Stream {
+        topic: Topic::Shell,
+        item: StreamItem::Shell(ShellSnapshot {
+            seq: Seq(9),
+            projects: vec![project("p-ftll", "ftll"), project("p-site", "website")],
+            threads: vec![
+                thread(
+                    "t-stream",
+                    "p-ftll",
+                    "Stream replies into the transcript",
+                    ThreadStatus::Running,
+                ),
+                thread("t-sqlite", "p-ftll", "Event log in SQLite", ThreadStatus::Idle),
+                thread(
+                    "t-proto",
+                    "p-ftll",
+                    "Split the protocol into modules",
+                    ThreadStatus::Idle,
+                ),
+                thread(
+                    "t-copy",
+                    "p-site",
+                    "Tighten the landing page copy",
+                    ThreadStatus::Idle,
+                ),
+            ],
+        }),
+    });
+}
+
+fn item(id: &str, ordinal: u64, status: ItemStatus, body: TurnItemBody) -> TurnItem {
+    TurnItem {
+        id: id.into(),
+        thread: "t-stream".into(),
+        run: Some("r1".into()),
+        ordinal,
+        status,
+        body,
+    }
+}
+
+pub fn streaming(s: &mut State) {
+    projects(s);
+    s.selected = Some("t-stream".into());
+    let items = vec![
+        item(
+            "i1",
+            0,
+            ItemStatus::Completed,
+            TurnItemBody::UserMessage {
+                text: "Where do streamed text deltas get coalesced, and how often do they flush?".into(),
+            },
+        ),
+        item(
+            "i2",
+            1,
+            ItemStatus::Completed,
+            TurnItemBody::Reasoning {
+                text: "Looking at the OpenCode backend's event pump.".into(),
+                streaming: false,
+            },
+        ),
+        item(
+            "i3",
+            2,
+            ItemStatus::Completed,
+            TurnItemBody::CommandExecution {
+                command: "rg -n Coalescer crates/".into(),
+                output: Some("crates/ftll-opencode/src/coalesce.rs:12".into()),
+                exit_code: Some(0),
+            },
+        ),
+        item(
+            "i4",
+            3,
+            ItemStatus::Running,
+            TurnItemBody::AssistantMessage {
+                text: "Deltas are joined in **`ftll-opencode`** before they reach the daemon:\n\n\
+                       1. `Coalescer::push` appends a delta to the one it holds when both are for the same item.\n\
+                       2. Anything else releases the held delta first, so order is kept.\n\
+                       3. The pump flushes every `33 ms`, about two frames at 60 Hz, so"
+                    .into(),
+                streaming: true,
+            },
+        ),
+    ];
+    s.apply(Update::Stream {
+        topic: Topic::Thread("t-stream".into()),
+        item: StreamItem::Thread(ThreadSnapshot {
+            seq: Seq(9),
+            thread: thread(
+                "t-stream",
+                "p-ftll",
+                "Stream replies into the transcript",
+                ThreadStatus::Running,
+            ),
+            runs: vec![Run {
+                id: "r1".into(),
+                thread: "t-stream".into(),
+                status: RunStatus::Running,
+                started_at: 0,
+                ended_at: None,
+            }],
+            items,
+        }),
+    });
+}

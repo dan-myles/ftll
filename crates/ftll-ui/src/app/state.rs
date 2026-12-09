@@ -1,0 +1,139 @@
+//! The app's state: what the daemon told us ([`Store`]), what the user is doing, and how to ask
+//! the daemon for more. Every user action is a method here, so views stay declarative and tests
+//! drive the same paths the buttons do.
+
+use std::sync::Arc;
+
+use ftll_client::{Outbox, Store, ThreadView, Update};
+use ftll_protocol::{Command, ProjectId, Reply, RequestId, ThreadId};
+use rune::TextEdit;
+
+#[derive(Default)]
+pub struct State {
+    pub store: Store,
+    /// `None` until connected (and always in headless scenes).
+    pub outbox: Option<Arc<dyn Outbox>>,
+    pub selected: Option<ThreadId>,
+    /// The folder path typed into the sidebar's add-project field.
+    pub project_path: TextEdit,
+    pub composer: TextEdit,
+    /// A thread.create whose reply should open the new thread.
+    open_on_reply: Option<RequestId>,
+    /// Shown when an action can't even be sent.
+    pub notice: Option<String>,
+}
+
+impl State {
+    pub fn apply(&mut self, update: Update) {
+        if let Update::Replied {
+            request,
+            reply: Reply::Thread { thread },
+        } = &update
+            && self.open_on_reply.as_ref() == Some(request)
+        {
+            self.open_on_reply = None;
+            self.select(thread.id.clone());
+        }
+        let log = self.store.log.clone();
+        self.store.apply(update);
+        if log.is_some() && self.store.log != log {
+            // The selection named a thread in a log that's gone.
+            self.selected = None;
+            self.open_on_reply = None;
+        }
+    }
+
+    fn send(&mut self, command: Command) -> Option<RequestId> {
+        match &self.outbox {
+            Some(outbox) => {
+                self.notice = None;
+                Some(outbox.send(command))
+            }
+            None => {
+                self.notice = Some("Not connected to ftlld yet.".into());
+                None
+            }
+        }
+    }
+
+    pub fn add_project(&mut self, path: String) {
+        let path = path.trim().to_owned();
+        if path.is_empty() {
+            return;
+        }
+        if self.send(Command::ProjectAdd { path }).is_some() {
+            self.project_path = TextEdit::default();
+        }
+    }
+
+    pub fn add_typed_project(&mut self) {
+        let path = self.project_path.text.clone();
+        self.add_project(path);
+    }
+
+    pub fn new_thread(&mut self, project: ProjectId) {
+        self.open_on_reply = self.send(Command::ThreadCreate {
+            project,
+            title: None,
+            model: None,
+        });
+    }
+
+    pub fn select(&mut self, thread: ThreadId) {
+        if self.selected.as_ref() == Some(&thread) {
+            return;
+        }
+        if let Some(outbox) = &self.outbox {
+            if let Some(previous) = self.selected.take() {
+                outbox.unwatch(previous.clone());
+                self.store.threads.remove(&previous);
+            }
+            outbox.watch(thread.clone());
+        }
+        self.selected = Some(thread);
+        self.composer = TextEdit::default();
+    }
+
+    pub fn thread(&self) -> Option<&ThreadView> {
+        self.store.threads.get(self.selected.as_ref()?)
+    }
+
+    pub fn running(&self) -> bool {
+        let Some(id) = &self.selected else { return false };
+        match self.store.threads.get(id) {
+            Some(view) => view.running(),
+            None => self
+                .store
+                .shell
+                .thread(id)
+                .is_some_and(|t| t.status == ftll_protocol::ThreadStatus::Running),
+        }
+    }
+
+    pub fn send_message(&mut self) {
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        let text = self.composer.text.trim().to_owned();
+        if text.is_empty() || self.running() {
+            return;
+        }
+        if self.send(Command::MessageSend { thread, text }).is_some() {
+            self.composer = TextEdit::default();
+        }
+    }
+
+    /// Stops the selected thread's running run, by id, so a resent stop can't hit a later run.
+    pub fn stop(&mut self) {
+        let Some(view) = self.thread() else { return };
+        let running = view
+            .runs
+            .iter()
+            .rev()
+            .find(|r| r.status == ftll_protocol::RunStatus::Running);
+        if let Some(run) = running.map(|r| r.id.clone()) {
+            let thread = view.thread.id.clone();
+            self.send(Command::RunInterrupt { thread, run });
+        }
+    }
+}

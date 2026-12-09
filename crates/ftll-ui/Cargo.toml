@@ -6,7 +6,10 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-rune.workspace = true
+ftll-client.workspace = true
+ftll-protocol.workspace = true
+rune = { workspace = true, features = ["native-file-dialog"] }
+rune-kit = { workspace = true, features = ["markdown"] }
 
 [lints]
 workspace = true

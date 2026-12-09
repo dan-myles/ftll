@@ -1,0 +1,1445 @@
+//! The backend against a scripted OpenCode HTTP server: when prompts may go out, what a dropped
+//! event stream loses and recovers, and how long a stuck server can hold FTLL up.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ftll_backend::{Backend, BackendError, BackendEvent, BackendEventKind, SessionId};
+use ftll_opencode::OpenCode;
+use ftll_opencode::http::{Client, Deadlines};
+use ftll_opencode::session::{Options, Shared};
+use ftll_protocol::{ItemStatus, RunId, RunOutcome, TurnItemBody};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+
+#[derive(Default)]
+struct Script {
+    /// How long a new event stream takes to send its headers.
+    stream_delay: Duration,
+    /// How long after its headers a stream says `server.connected`.
+    connected_delay: Duration,
+    /// Frames a stream sends right behind `server.connected`, in the same write.
+    connected_tail: Vec<String>,
+    hang_prompts: bool,
+    /// `session.active` never answers.
+    hang_reads: bool,
+    /// The session's durable sequence number, as `log.synced` reports it.
+    seq: u64,
+    hang_streams: bool,
+    /// Opening a stream answers 500 with a body that never finishes.
+    stall_stream_errors: bool,
+    /// How many `session.active` lookups fail before they succeed.
+    failing_active: u32,
+    active: Value,
+    /// `session.message.list` pages, newest first; each points at the next by cursor.
+    pages: Vec<Value>,
+    permissions: Value,
+    /// Holds each prompt's HTTP answer until notified.
+    prompt_gate: Option<Arc<tokio::sync::Notify>>,
+    /// What `session.interrupt` answers: whether something was running.
+    interrupt_ok: bool,
+    /// Holds each interrupt's effect (logged `stop_effect`) and answer until notified.
+    interrupt_gate: Option<Arc<tokio::sync::Notify>>,
+    /// Holds each `session.message.list` answer until notified.
+    messages_gate: Option<Arc<tokio::sync::Notify>>,
+    /// A prompt doesn't start and take itself into a busy period on the stream, as an idle
+    /// OpenCode 2.4.6 does (`session.execution.started`, `session.inbox.delivered`).
+    no_delivery: bool,
+    /// The stream open now, for what the server says on its own (weak: a test closes the stream
+    /// by dropping its sender).
+    live: Option<mpsc::WeakUnboundedSender<String>>,
+    /// The id of the last prompt sent.
+    prompted: Option<String>,
+}
+
+/// One open event stream: send frames down it, or drop it to close the stream.
+type Stream = mpsc::UnboundedSender<String>;
+
+struct Fake {
+    base: String,
+    log: Arc<Mutex<Vec<String>>>,
+    script: Arc<Mutex<Script>>,
+    streams: mpsc::UnboundedReceiver<Stream>,
+}
+
+impl Fake {
+    async fn start(script: Script) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let script = Arc::new(Mutex::new(script));
+        let (streams_tx, streams) = mpsc::unbounded_channel();
+        let (l, s) = (log.clone(), script.clone());
+        tokio::spawn(async move {
+            loop {
+                let (conn, _) = listener.accept().await.unwrap();
+                tokio::spawn(serve(conn, l.clone(), s.clone(), streams_tx.clone()));
+            }
+        });
+        Self {
+            base,
+            log,
+            script,
+            streams,
+        }
+    }
+
+    fn client(&self, deadlines: Deadlines) -> Client {
+        Client::with_deadlines(self.base.clone(), "secret", deadlines)
+    }
+
+    fn log(&self) -> Vec<String> {
+        self.log.lock().unwrap().clone()
+    }
+
+    /// The log of subscriptions and prompts only; recovery lookups interleave with them freely.
+    fn order(&self) -> Vec<String> {
+        self.log()
+            .into_iter()
+            .filter(|entry| matches!(entry.as_str(), "subscribe" | "subscribed" | "prompt"))
+            .collect()
+    }
+
+    fn script(&self) -> std::sync::MutexGuard<'_, Script> {
+        self.script.lock().unwrap()
+    }
+
+    async fn next_stream(&mut self) -> Stream {
+        tokio::time::timeout(Duration::from_secs(10), self.streams.recv())
+            .await
+            .expect("an event stream opens")
+            .unwrap()
+    }
+}
+
+async fn serve(
+    conn: TcpStream,
+    log: Arc<Mutex<Vec<String>>>,
+    script: Arc<Mutex<Script>>,
+    streams: mpsc::UnboundedSender<Stream>,
+) {
+    let mut reader = BufReader::new(conn);
+    let mut head = String::new();
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).await.unwrap_or(0) == 0 {
+            return;
+        }
+        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = value.trim().parse().unwrap_or(0);
+        }
+        if line == "\r\n" {
+            break;
+        }
+        head.push_str(&line);
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).await.unwrap();
+    let mut conn = reader.into_inner();
+    let target = head.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+    let (path, query) = target.split_once('?').unwrap_or((&target, ""));
+    let path = path.to_owned();
+    let cursor = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("cursor="))
+        .and_then(|page| page.trim_start_matches('p').parse::<usize>().ok())
+        .unwrap_or(0);
+    let note = |entry: &str| log.lock().unwrap().push(entry.to_owned());
+    let respond = |status: &str, json: Value| {
+        let body = json.to_string();
+        format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    let reply = if path == "GET /api/event" {
+        note("subscribe");
+        let (delay, connected_delay, hang, stall, tail) = {
+            let s = script.lock().unwrap();
+            let tail: String = s
+                .connected_tail
+                .iter()
+                .map(|f| format!("data: {f}\n\n"))
+                .collect();
+            (
+                s.stream_delay,
+                s.connected_delay,
+                s.hang_streams,
+                s.stall_stream_errors,
+                tail,
+            )
+        };
+        if hang {
+            std::future::pending::<()>().await;
+        }
+        if stall {
+            let head = "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 100\r\n\r\nbroken";
+            let _ = conn.write_all(head.as_bytes()).await;
+            std::future::pending::<()>().await;
+        }
+        tokio::time::sleep(delay).await;
+        let open = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+        if conn.write_all(open.as_bytes()).await.is_err() {
+            return;
+        }
+        tokio::time::sleep(connected_delay).await;
+        let connected = format!("data: {{\"type\":\"server.connected\",\"data\":{{}}}}\n\n{tail}");
+        if conn.write_all(connected.as_bytes()).await.is_err() {
+            return;
+        }
+        note("subscribed");
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        script.lock().unwrap().live = Some(tx.downgrade());
+        let _ = streams.send(tx);
+        while let Some(frame) = rx.recv().await {
+            if conn
+                .write_all(format!("data: {frame}\n\n").as_bytes())
+                .await
+                .is_err()
+            {
+                return;
+            }
+        }
+        return;
+    } else if path.starts_with("POST /api/session/") && path.ends_with("/prompt") {
+        note("prompt");
+        if script.lock().unwrap().hang_prompts {
+            std::future::pending::<()>().await;
+        }
+        // Admitted on receipt, before the answer: an idle session starts on it and takes it.
+        let id = serde_json::from_slice::<Value>(&body)
+            .ok()
+            .and_then(|b| b.get("id").and_then(Value::as_str).map(str::to_owned))
+            .unwrap_or_default();
+        let session = path.split('/').nth(3).unwrap_or_default().to_owned();
+        let (deliver, live) = {
+            let mut s = script.lock().unwrap();
+            s.prompted = Some(id.clone());
+            (!s.no_delivery, s.live.as_ref().and_then(|live| live.upgrade()))
+        };
+        if deliver && let Some(live) = live {
+            let _ = live.send(event(
+                "session.execution.started",
+                json!({ "sessionID": session }),
+            ));
+            let _ = live.send(event(
+                "session.inbox.delivered",
+                json!({ "sessionID": session, "inboxID": id }),
+            ));
+        }
+        let gate = script.lock().unwrap().prompt_gate.clone();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
+        respond("200 OK", json!({ "data": { "id": id } }))
+    } else if path.starts_with("GET /api/experimental/session/") && path.ends_with("/log") {
+        note("seq");
+        let seq = script.lock().unwrap().seq;
+        let body = format!("data: {{\"type\":\"log.synced\",\"aggregateID\":\"ses\",\"seq\":{seq}}}\n\n");
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    } else if path.starts_with("GET /api/session/") && path.ends_with("/inbox") {
+        respond("200 OK", json!({ "data": [] }))
+    } else if path.starts_with("POST /api/session/") && path.ends_with("/interrupt") {
+        note("interrupt");
+        let gate = script.lock().unwrap().interrupt_gate.clone();
+        if let Some(gate) = gate {
+            gate.notified().await;
+            note("stop_effect");
+        }
+        respond(
+            "200 OK",
+            json!({ "interrupted": script.lock().unwrap().interrupt_ok }),
+        )
+    } else if path == "GET /api/session/active" {
+        note("active");
+        if script.lock().unwrap().hang_reads {
+            std::future::pending::<()>().await;
+        }
+        let mut s = script.lock().unwrap();
+        if s.failing_active > 0 {
+            s.failing_active -= 1;
+            respond("500 Internal Server Error", json!({ "error": "busy" }))
+        } else if s.prompted.is_none() {
+            // Idle until the first prompt.
+            respond("200 OK", json!({ "data": {} }))
+        } else {
+            respond("200 OK", json!({ "data": s.active.clone() }))
+        }
+    } else if path.starts_with("GET /api/session/") && path.ends_with("/message") {
+        note(&format!("messages p{cursor}"));
+        // Read on receipt; a gate holds only the answer.
+        let (data, next, gate) = {
+            let s = script.lock().unwrap();
+            // The session is empty until the first prompt: what the pages hold comes after it.
+            let empty = Vec::new();
+            let pages = if s.prompted.is_some() { &s.pages } else { &empty };
+            let mut data = pages.get(cursor).cloned().unwrap_or(json!([]));
+            // The stored prompt is the one sent, under the id the client chose.
+            if let (Some(id), Some(messages)) = (s.prompted.clone(), data.as_array_mut())
+                && let Some(user) = messages.iter_mut().find(|m| m["type"] == "user")
+            {
+                user["id"] = json!(id);
+            }
+            let next = (cursor + 1 < pages.len()).then(|| format!("p{}", cursor + 1));
+            (data, next, s.messages_gate.clone())
+        };
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
+        respond("200 OK", json!({ "data": data, "cursor": { "next": next } }))
+    } else if path.starts_with("GET /api/session/") && path.ends_with("/permission") {
+        note("permissions");
+        let s = script.lock().unwrap();
+        let permissions = if s.prompted.is_some() {
+            s.permissions.clone()
+        } else {
+            json!([])
+        };
+        respond("200 OK", json!({ "data": permissions }))
+    } else if path.starts_with("GET /api/session/ses_") && !path["GET /api/session/".len()..].contains('/') {
+        // `session.get`: a session never retitled.
+        let id = &path["GET /api/session/".len()..];
+        respond("200 OK", json!({ "data": { "id": id, "title": null } }))
+    } else {
+        "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into()
+    };
+    let _ = conn.write_all(reply.as_bytes()).await;
+}
+
+fn event(kind: &str, data: Value) -> String {
+    json!({ "type": kind, "data": data }).to_string()
+}
+
+async fn next(events: &mut mpsc::UnboundedReceiver<BackendEvent>) -> BackendEventKind {
+    tokio::time::timeout(Duration::from_secs(10), events.recv())
+        .await
+        .expect("an event arrives")
+        .unwrap()
+        .kind
+}
+
+#[tokio::test]
+async fn prompts_wait_until_the_event_stream_is_live_also_after_a_reconnect() {
+    let mut fake = Fake::start(Script {
+        stream_delay: Duration::from_millis(400),
+        ..Script::default()
+    })
+    .await;
+    let (sink, _events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    let session = SessionId("ses_1".into());
+    backend
+        .send(&session, &RunId::from("run_1"), "hi".into())
+        .await
+        .unwrap();
+    assert_eq!(fake.order(), ["subscribe", "subscribed", "prompt"]);
+
+    drop(fake.next_stream().await);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    backend
+        .send(&SessionId("ses_2".into()), &RunId::from("run_11"), "again".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        fake.order(),
+        [
+            "subscribe",
+            "subscribed",
+            "prompt",
+            "subscribe",
+            "subscribed",
+            "prompt"
+        ],
+        "the second prompt waited for the new subscription"
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_ends_while_the_stream_is_down_keeps_its_text_and_ends() {
+    let mut fake = Fake::start(Script {
+        active: json!({}),
+        pages: vec![finished_run()],
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    let session = SessionId("ses_1".into());
+    backend
+        .send(&session, &RunId::from("run_2"), "Reply with exactly: pong".into())
+        .await
+        .unwrap();
+
+    let stream = fake.next_stream().await;
+    let at = json!({ "sessionID": "ses_1", "assistantMessageID": "msg_a", "ordinal": 0 });
+    stream.send(event("session.text.started", at.clone())).unwrap();
+    let mut delta = at.clone();
+    delta["delta"] = json!("po");
+    stream.send(event("session.text.delta", delta)).unwrap();
+    // The stream drops inside the coalescing window, with "po" still held.
+    drop(stream);
+
+    assert!(matches!(
+        next(&mut events).await,
+        BackendEventKind::Item {
+            status: ItemStatus::Running,
+            ..
+        }
+    ));
+    assert_eq!(
+        next(&mut events).await,
+        BackendEventKind::TextDelta {
+            key: "text:msg_a:0".into(),
+            text: "po".into()
+        },
+        "the held delta was flushed when the stream ended"
+    );
+    assert_eq!(
+        next(&mut events).await,
+        BackendEventKind::Item {
+            key: "text:msg_a:0".into(),
+            status: ItemStatus::Completed,
+            body: TurnItemBody::AssistantMessage {
+                text: "pong".into(),
+                streaming: false
+            },
+        },
+        "the reply's final text was read back after reconnecting"
+    );
+    assert_eq!(
+        next(&mut events).await,
+        BackendEventKind::RunFinished {
+            outcome: RunOutcome::Completed
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_stuck_read_fails_at_its_deadline() {
+    let fake = Fake::start(Script {
+        hang_reads: true,
+        ..Script::default()
+    })
+    .await;
+    let client = fake.client(Deadlines {
+        request: Duration::from_millis(300),
+        ..Deadlines::default()
+    });
+    let started = tokio::time::Instant::now();
+    let result = client.active_sessions().await;
+    assert!(result.is_err(), "got {result:?}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+/// A prompt OpenCode received may take effect however long its answer takes, so FTLL never stops
+/// waiting for it: its answer comes, or its connection dies.
+#[tokio::test]
+async fn a_slow_prompt_is_waited_for_past_the_request_deadline() {
+    let fake = Fake::start(Script {
+        hang_prompts: true,
+        ..Script::default()
+    })
+    .await;
+    let client = fake.client(Deadlines {
+        request: Duration::from_millis(300),
+        ..Deadlines::default()
+    });
+    let session = SessionId("ses_1".into());
+    let prompt = client.prompt(&session, "msg_1", "hi");
+    let waited = tokio::time::timeout(Duration::from_secs(1), prompt).await;
+    assert!(waited.is_err(), "still waiting: {waited:?}");
+}
+
+#[tokio::test]
+async fn an_event_stream_that_never_opens_fails_at_its_deadline() {
+    let fake = Fake::start(Script {
+        hang_streams: true,
+        ..Script::default()
+    })
+    .await;
+    let client = fake.client(Deadlines {
+        subscribe: Duration::from_millis(300),
+        ..Deadlines::default()
+    });
+    let started = tokio::time::Instant::now();
+    assert!(client.events().await.is_err());
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+/// A run that ended: the idle marker, its reply, its prompt.
+fn finished_run() -> Value {
+    json!([
+        { "id": "msg_idle", "type": "idle", "outcome": "succeeded" },
+        { "id": "msg_a", "type": "assistant", "time": { "created": 1, "completed": 2 },
+          "content": [{ "type": "text", "text": "pong" }] },
+        { "id": "msg_u", "type": "user", "text": "Reply with exactly: pong" }
+    ])
+}
+
+/// Everything that arrives within `window`.
+async fn collect(
+    events: &mut mpsc::UnboundedReceiver<BackendEvent>,
+    window: Duration,
+) -> Vec<BackendEventKind> {
+    let mut got = Vec::new();
+    let deadline = tokio::time::Instant::now() + window;
+    while let Ok(Some(event)) = tokio::time::timeout_at(deadline, events.recv()).await {
+        got.push(event.kind);
+    }
+    got
+}
+
+fn ends(events: &[BackendEventKind]) -> Vec<&RunOutcome> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            BackendEventKind::RunFinished { outcome } => Some(outcome),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_stop_while_the_prompt_waits_for_the_stream_cancels_it() {
+    let mut fake = Fake::start(Script::default()).await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = Arc::new(
+        OpenCode::attach(fake.client(Deadlines::default()), sink)
+            .await
+            .unwrap(),
+    );
+    fake.script().stream_delay = Duration::from_millis(700);
+    drop(fake.next_stream().await);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let session = SessionId("ses_1".into());
+    let sending = tokio::spawn({
+        let (backend, session) = (backend.clone(), session.clone());
+        async move {
+            backend
+                .send(&session, &RunId::from("run_3"), "please run".into())
+                .await
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    backend.interrupt(&session, &RunId::from("run_3")).await.unwrap();
+    assert!(
+        matches!(sending.await.unwrap(), Err(BackendError::Cancelled)),
+        "the send is cancelled; the backend ends the run"
+    );
+
+    let got = collect(&mut events, Duration::from_millis(1500)).await;
+    assert!(
+        matches!(ends(&got)[..], [RunOutcome::Interrupted { .. }]),
+        "the run ended stopped: {got:?}"
+    );
+    let log = fake.log();
+    assert!(
+        log.contains(&"subscribed".into()) && log.iter().filter(|e| *e == "subscribed").count() == 2,
+        "the stream came back: {log:?}"
+    );
+    assert!(
+        !log.contains(&"prompt".into()),
+        "the stopped prompt never went out: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_run_recovery_ended_is_not_ended_again_by_its_late_live_copy() {
+    let mut fake = Fake::start(Script {
+        active: json!({}),
+        pages: vec![finished_run()],
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    backend
+        .send(&SessionId("ses_1".into()), &RunId::from("run_12"), "hi".into())
+        .await
+        .unwrap();
+
+    // The run finishes just as the stream comes back: its live end is right behind the hello.
+    let at = json!({ "sessionID": "ses_1", "assistantMessageID": "msg_a", "ordinal": 0, "text": "pong" });
+    fake.script().connected_tail = vec![
+        event("session.text.ended", at),
+        event("session.execution.succeeded", json!({ "sessionID": "ses_1" })),
+    ];
+    drop(fake.next_stream().await);
+    let _stream = fake.next_stream().await;
+
+    let got = collect(&mut events, Duration::from_millis(600)).await;
+    assert_eq!(ends(&got).len(), 1, "the run ended once: {got:?}");
+    let keys: Vec<&String> = got
+        .iter()
+        .filter_map(|e| match e {
+            BackendEventKind::Item { key, .. } => Some(key),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !keys.is_empty() && keys.iter().all(|k| *k == "text:msg_a:0"),
+        "recovered and live copies share the item: {keys:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_lookup_is_retried_while_the_stream_keeps_flowing() {
+    let mut fake = Fake::start(Script {
+        failing_active: 1,
+        active: json!({}),
+        pages: vec![finished_run()],
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    backend
+        .send(&SessionId("ses_1".into()), &RunId::from("run_13"), "hi".into())
+        .await
+        .unwrap();
+    drop(fake.next_stream().await);
+    let _stream = fake.next_stream().await;
+
+    let got = collect(&mut events, Duration::from_secs(3)).await;
+    assert_eq!(
+        ends(&got),
+        [&RunOutcome::Completed],
+        "the lost run closed after a retry: {got:?}"
+    );
+    assert!(fake.log().iter().filter(|e| *e == "active").count() >= 2);
+}
+
+#[tokio::test]
+async fn a_stalled_error_body_on_the_stream_fails_at_its_deadline() {
+    let fake = Fake::start(Script {
+        stall_stream_errors: true,
+        ..Script::default()
+    })
+    .await;
+    let client = fake.client(Deadlines {
+        subscribe: Duration::from_millis(100),
+        ..Deadlines::default()
+    });
+    let opened = tokio::time::timeout(Duration::from_millis(500), client.events()).await;
+    assert!(
+        matches!(opened, Ok(Err(_))),
+        "the deadline covered the error body: {opened:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_run_still_active_at_reconnect_keeps_what_finished_meanwhile() {
+    let mut fake = Fake::start(Script {
+        active: json!({ "ses_1": { "type": "running" } }),
+        pages: vec![json!([
+            { "id": "msg_a", "type": "assistant", "time": { "created": 1, "completed": 2 },
+              "content": [{ "type": "text", "text": "pong" }] },
+            { "id": "msg_u", "type": "user", "text": "hi" }
+        ])],
+        permissions: json!([{ "id": "per_1", "sessionID": "ses_1", "action": "shell", "resources": ["rm -rf build"] }]),
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    backend
+        .send(&SessionId("ses_1".into()), &RunId::from("run_14"), "hi".into())
+        .await
+        .unwrap();
+    drop(fake.next_stream().await);
+    let stream = fake.next_stream().await;
+
+    let got = collect(&mut events, Duration::from_millis(500)).await;
+    assert!(ends(&got).is_empty(), "OpenCode is still running it: {got:?}");
+    assert!(
+        got.contains(&BackendEventKind::Item {
+            key: "text:msg_a:0".into(),
+            status: ItemStatus::Completed,
+            body: TurnItemBody::AssistantMessage {
+                text: "pong".into(),
+                streaming: false
+            },
+        }),
+        "the reply that finished during the gap is back: {got:?}"
+    );
+    assert!(
+        got.iter().any(|e| matches!(e, BackendEventKind::Item { key, status: ItemStatus::Running, .. } if key == "approval:per_1")),
+        "the pending approval is back: {got:?}"
+    );
+
+    stream
+        .send(event(
+            "session.execution.succeeded",
+            json!({ "sessionID": "ses_1" }),
+        ))
+        .unwrap();
+    let got = collect(&mut events, Duration::from_millis(300)).await;
+    assert_eq!(ends(&got), [&RunOutcome::Completed], "its live end still lands");
+}
+
+#[tokio::test]
+async fn recovery_reads_back_page_by_page_to_the_prompt() {
+    let mut fake = Fake::start(Script {
+        active: json!({}),
+        pages: vec![
+            json!([
+                { "id": "msg_idle", "type": "idle", "outcome": "succeeded" },
+                { "id": "msg_b", "type": "assistant", "time": { "created": 3, "completed": 4 },
+                  "content": [{ "type": "text", "text": "second" }] }
+            ]),
+            json!([
+                { "id": "msg_a", "type": "assistant", "time": { "created": 1, "completed": 2 },
+                  "content": [{ "type": "text", "text": "first" }] },
+                { "id": "msg_u", "type": "user", "text": "go" }
+            ]),
+        ],
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    backend
+        .send(&SessionId("ses_1".into()), &RunId::from("run_15"), "go".into())
+        .await
+        .unwrap();
+    drop(fake.next_stream().await);
+    let _stream = fake.next_stream().await;
+
+    let got = collect(&mut events, Duration::from_millis(600)).await;
+    let texts: Vec<&str> = got
+        .iter()
+        .filter_map(|e| match e {
+            BackendEventKind::Item {
+                body: TurnItemBody::AssistantMessage { text, .. },
+                ..
+            } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["first", "second"], "both pages, oldest first: {got:?}");
+    assert_eq!(ends(&got), [&RunOutcome::Completed]);
+    assert!(fake.log().contains(&"messages p1".into()));
+}
+
+/// Waits until the fake has seen `entry` `times` times.
+async fn logged_times(fake: &Fake, entry: &str, times: usize) {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while fake.log().iter().filter(|e| *e == entry).count() < times {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the fake saw it");
+}
+
+/// Waits until the fake has seen `entry`.
+async fn logged(fake: &Fake, entry: &str) {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !fake.log().iter().any(|e| e == entry) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the fake saw it");
+}
+
+#[tokio::test]
+async fn a_deferred_stop_never_reaches_the_next_run() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let mut fake = Fake::start(Script {
+        prompt_gate: Some(gate.clone()),
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = Arc::new(
+        OpenCode::attach(fake.client(Deadlines::default()), sink)
+            .await
+            .unwrap(),
+    );
+    let stream = fake.next_stream().await;
+    let session = SessionId("ses_1".into());
+    let first = tokio::spawn({
+        let (backend, session) = (backend.clone(), session.clone());
+        async move {
+            backend
+                .send(&session, &RunId::from("run_4"), "first".into())
+                .await
+        }
+    });
+    logged(&fake, "prompt").await;
+    // Stop while the prompt is on its way: carried out once OpenCode has it.
+    backend.interrupt(&session, &RunId::from("run_4")).await.unwrap();
+    fake.script().prompt_gate = None;
+    gate.notify_one();
+    // The Stop goes out once the run is seen executing; OpenCode finds nothing running.
+    stream
+        .send(event(
+            "session.execution.started",
+            json!({ "sessionID": "ses_1" }),
+        ))
+        .unwrap();
+    logged(&fake, "interrupt").await;
+    // The first run ends on its own.
+    stream
+        .send(event(
+            "session.execution.succeeded",
+            json!({ "sessionID": "ses_1" }),
+        ))
+        .unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        BackendEventKind::RunFinished { .. }
+    ));
+    first.await.unwrap().unwrap();
+
+    backend
+        .send(&session, &RunId::from("run_5"), "second".into())
+        .await
+        .unwrap();
+    fake.script().interrupt_ok = true;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let log = fake.log();
+    let second_prompt = log.iter().rposition(|e| e == "prompt").unwrap();
+    assert!(
+        !log[second_prompt + 1..].contains(&"interrupt".to_owned()),
+        "the first run's Stop never reached the second run: {log:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_prompt_accepted_across_a_reconnect_is_read_back() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let mut fake = Fake::start(Script {
+        prompt_gate: Some(gate.clone()),
+        active: json!({}),
+        pages: vec![finished_run()],
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = Arc::new(
+        OpenCode::attach(fake.client(Deadlines::default()), sink)
+            .await
+            .unwrap(),
+    );
+    let sending = tokio::spawn({
+        let backend = backend.clone();
+        async move {
+            backend
+                .send(&SessionId("ses_1".into()), &RunId::from("run_16"), "hi".into())
+                .await
+        }
+    });
+    logged(&fake, "prompt").await;
+    // OpenCode runs the prompt while its HTTP answer is held and the stream drops and returns.
+    drop(fake.next_stream().await);
+    let _stream = fake.next_stream().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    gate.notify_one();
+    sending.await.unwrap().unwrap();
+
+    let got = collect(&mut events, Duration::from_millis(800)).await;
+    assert_eq!(
+        ends(&got),
+        [&RunOutcome::Completed],
+        "the accepted run was read back: {got:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_live_end_on_reconnect_still_reads_back_what_the_gap_held() {
+    let mut fake = Fake::start(Script {
+        active: json!({}),
+        pages: vec![finished_run()],
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    backend
+        .send(&SessionId("ses_1".into()), &RunId::from("run_17"), "hi".into())
+        .await
+        .unwrap();
+    fake.script().connected_tail = vec![event(
+        "session.execution.succeeded",
+        json!({ "sessionID": "ses_1" }),
+    )];
+    drop(fake.next_stream().await);
+    let _stream = fake.next_stream().await;
+
+    let got = collect(&mut events, Duration::from_millis(600)).await;
+    assert!(
+        got.iter().any(|e| matches!(e, BackendEventKind::Item { body: TurnItemBody::AssistantMessage { text, .. }, .. } if text == "pong")),
+        "the reply finished during the gap is back: {got:?}"
+    );
+    assert_eq!(ends(&got).len(), 1, "and the run ended once: {got:?}");
+}
+
+#[tokio::test]
+async fn a_recovered_tool_keeps_its_details_when_it_finishes_live() {
+    let mut fake = Fake::start(Script {
+        active: json!({ "ses_1": {} }),
+        pages: vec![json!([
+            { "id": "msg_a", "type": "assistant", "content": [{ "type": "tool", "id": "tool1", "name": "shell",
+              "state": { "status": "running", "input": { "command": "echo hello" } } }] },
+            { "id": "msg_u", "type": "user", "text": "hi" }
+        ])],
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    backend
+        .send(&SessionId("ses_1".into()), &RunId::from("run_18"), "hi".into())
+        .await
+        .unwrap();
+    drop(fake.next_stream().await);
+    let stream = fake.next_stream().await;
+    let recovered = next(&mut events).await;
+    assert!(matches!(
+        recovered,
+        BackendEventKind::Item {
+            body: TurnItemBody::CommandExecution { .. },
+            ..
+        }
+    ));
+
+    let done = json!({ "sessionID": "ses_1", "id": "tool1", "content": [{ "type": "text", "text": "hello" }], "metadata": { "exit": 0 } });
+    stream.send(event("session.tool.success", done)).unwrap();
+    assert_eq!(
+        next(&mut events).await,
+        BackendEventKind::Item {
+            key: "tool:tool1".into(),
+            status: ItemStatus::Completed,
+            body: TurnItemBody::CommandExecution {
+                command: "echo hello".into(),
+                output: Some("hello".into()),
+                exit_code: Some(0),
+            },
+        },
+        "the live result kept the command read back"
+    );
+}
+
+#[tokio::test]
+async fn an_old_recovered_end_does_not_swallow_the_next_runs_end() {
+    let mut fake = Fake::start(Script {
+        active: json!({}),
+        pages: vec![finished_run()],
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    let session = SessionId("ses_1".into());
+    backend
+        .send(&session, &RunId::from("run_6"), "first".into())
+        .await
+        .unwrap();
+    drop(fake.next_stream().await);
+    let stream = fake.next_stream().await;
+    // The first run ended during the gap; recovery reports it, and no live copy ever comes.
+    loop {
+        if matches!(next(&mut events).await, BackendEventKind::RunFinished { .. }) {
+            break;
+        }
+    }
+
+    backend
+        .send(&session, &RunId::from("run_7"), "second".into())
+        .await
+        .unwrap();
+    {
+        let mut script = fake.script();
+        script.active = json!({ "ses_1": {} });
+        script.pages = vec![json!([
+            { "id": "msg_b", "type": "assistant", "time": { "created": 3, "completed": 4 },
+              "content": [{ "type": "text", "text": "second" }] },
+            { "id": "msg_u2", "type": "user", "text": "second" }
+        ])];
+    }
+    // The second run starts during another gap: its start is never seen live.
+    drop(stream);
+    let stream = fake.next_stream().await;
+    let recovered = next(&mut events).await;
+    assert!(
+        matches!(recovered, BackendEventKind::Item { body: TurnItemBody::AssistantMessage { text, .. }, .. } if text == "second")
+    );
+
+    // The second run ends: stored, then published. An end carries no ids, so FTLL may check it
+    // against what OpenCode stored.
+    {
+        let mut script = fake.script();
+        script.active = json!({});
+        script.pages = vec![json!([
+            { "id": "msg_idle2", "type": "idle", "outcome": "succeeded" },
+            { "id": "msg_b", "type": "assistant", "time": { "created": 3, "completed": 4 },
+              "content": [{ "type": "text", "text": "second" }] },
+            { "id": "msg_u2", "type": "user", "text": "second" }
+        ])];
+    }
+    stream
+        .send(event(
+            "session.execution.succeeded",
+            json!({ "sessionID": "ses_1" }),
+        ))
+        .unwrap();
+    let got = collect(&mut events, Duration::from_millis(500)).await;
+    assert_eq!(
+        ends(&got),
+        [&RunOutcome::Completed],
+        "the second run's only end landed: {got:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_execution_opencode_starts_itself_is_a_run_with_its_items() {
+    let mut fake = Fake::start(Script::default()).await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let _backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    let stream = fake.next_stream().await;
+    // A wake-up for finished background work: no prompt from FTLL.
+    stream
+        .send(event(
+            "session.execution.started",
+            json!({ "sessionID": "ses_1" }),
+        ))
+        .unwrap();
+    // Its step's message, then the tool's ask about it: an ask names the message it came from.
+    stream
+        .send(event(
+            "session.step.started",
+            json!({ "sessionID": "ses_1", "assistantMessageID": "msg_bg" }),
+        ))
+        .unwrap();
+    let asked = json!({
+        "sessionID": "ses_1", "id": "per_bg", "action": "shell", "resources": ["echo hello"],
+        "source": { "type": "tool", "messageID": "msg_bg", "id": "t-bg" }
+    });
+    stream.send(event("permission.asked", asked)).unwrap();
+    stream
+        .send(event(
+            "session.execution.succeeded",
+            json!({ "sessionID": "ses_1" }),
+        ))
+        .unwrap();
+
+    let got = collect(&mut events, Duration::from_millis(400)).await;
+    assert!(
+        matches!(got.first(), Some(BackendEventKind::RunStarted)),
+        "it starts a run: {got:?}"
+    );
+    assert!(
+        got.iter().any(|e| matches!(e, BackendEventKind::Item { key, status: ItemStatus::Running, .. } if key == "approval:per_bg")),
+        "its approval shows: {got:?}"
+    );
+    assert_eq!(ends(&got), [&RunOutcome::Completed], "and it ends: {got:?}");
+}
+
+// Regressions from the review of 7842ac9: each failed there.
+
+fn run(id: &str) -> RunId {
+    RunId::from(id)
+}
+
+async fn finish_live(stream: &Stream) {
+    stream
+        .send(event(
+            "session.execution.started",
+            json!({ "sessionID": "ses_1" }),
+        ))
+        .unwrap();
+    stream
+        .send(event(
+            "session.execution.succeeded",
+            json!({ "sessionID": "ses_1" }),
+        ))
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_stop_for_a_run_that_ended_says_nothing_and_leaves_the_next_run_alone() {
+    let mut fake = Fake::start(Script::default()).await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    let session = SessionId("ses_1".into());
+    backend.send(&session, &run("run_a"), "A".into()).await.unwrap();
+    let stream = fake.next_stream().await;
+    finish_live(&stream).await;
+    let end = tokio::time::timeout(Duration::from_secs(5), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(end.run, Some(run("run_a")));
+    // The daemon hasn't recorded A's end yet and stops it; then B starts.
+    backend.interrupt(&session, &run("run_a")).await.unwrap();
+    backend.send(&session, &run("run_b"), "B".into()).await.unwrap();
+    let got = collect(&mut events, Duration::from_millis(1500)).await;
+    assert!(ends(&got).is_empty(), "nothing ends B: {got:?}");
+    assert!(
+        !fake.log().contains(&"interrupt".to_owned()),
+        "A's Stop never asked OpenCode"
+    );
+}
+
+#[tokio::test]
+async fn the_next_prompt_waits_until_an_interrupt_already_sent_is_answered() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let mut fake = Fake::start(Script {
+        interrupt_gate: Some(gate.clone()),
+        interrupt_ok: true,
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = Arc::new(
+        OpenCode::attach(fake.client(Deadlines::default()), sink)
+            .await
+            .unwrap(),
+    );
+    let session = SessionId("ses_1".into());
+    backend.send(&session, &run("run_a"), "A".into()).await.unwrap();
+    let stream = fake.next_stream().await;
+    stream
+        .send(event(
+            "session.execution.started",
+            json!({ "sessionID": "ses_1" }),
+        ))
+        .unwrap();
+    backend.interrupt(&session, &run("run_a")).await.unwrap();
+    logged(&fake, "interrupt").await;
+    // A ends on its own while OpenCode still holds the interrupt.
+    stream
+        .send(event(
+            "session.execution.succeeded",
+            json!({ "sessionID": "ses_1" }),
+        ))
+        .unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        BackendEventKind::RunFinished { .. }
+    ));
+    let second = tokio::spawn({
+        let (backend, session) = (backend.clone(), session.clone());
+        async move { backend.send(&session, &run("run_b"), "B".into()).await }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fake.log().iter().filter(|e| *e == "prompt").count(), 1, "B waits");
+    gate.notify_one();
+    second.await.unwrap().unwrap();
+    let log = fake.log();
+    let effect = log.iter().position(|e| e == "stop_effect").unwrap();
+    let prompt = log.iter().rposition(|e| e == "prompt").unwrap();
+    assert!(effect < prompt, "the interrupt landed before B went out: {log:?}");
+}
+
+#[tokio::test]
+async fn a_reply_still_being_written_at_a_read_back_completes_when_it_ends() {
+    // Read back while A is still running: its reply so far comes back, still streaming.
+    let writing = json!([
+        { "id": "msg_a", "type": "assistant", "time": { "created": 1 },
+          "content": [{ "type": "text", "text": "po" }] },
+        { "id": "msg_u", "type": "user", "text": "first" }
+    ]);
+    let mut fake = Fake::start(Script {
+        active: json!({ "ses_1": {} }),
+        pages: vec![writing],
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    let session = SessionId("ses_1".into());
+    backend
+        .send(&session, &run("run_a"), "first".into())
+        .await
+        .unwrap();
+    drop(fake.next_stream().await);
+    let stream = fake.next_stream().await;
+    logged_times(&fake, "messages p0", 2).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Its end comes live: the whole reply, then the period's end. A delta from before the read
+    // can't be placed against what was read, and is left out.
+    let at = json!({ "sessionID": "ses_1", "assistantMessageID": "msg_a", "ordinal": 0 });
+    let mut delta = at.clone();
+    delta["delta"] = json!("n");
+    stream.send(event("session.text.delta", delta)).unwrap();
+    let mut ended = at;
+    ended["text"] = json!("pong");
+    stream.send(event("session.text.ended", ended)).unwrap();
+    stream
+        .send(event(
+            "session.execution.succeeded",
+            json!({ "sessionID": "ses_1" }),
+        ))
+        .unwrap();
+    let got = collect(&mut events, Duration::from_millis(800)).await;
+    assert!(
+        got.contains(&BackendEventKind::Item {
+            key: "text:msg_a:0".into(),
+            status: ItemStatus::Running,
+            body: TurnItemBody::AssistantMessage {
+                text: "po".into(),
+                streaming: true
+            },
+        }),
+        "the reply so far came back: {got:?}"
+    );
+    assert!(
+        !got.iter()
+            .any(|e| matches!(e, BackendEventKind::TextDelta { .. })),
+        "no delta lands on what was read: {got:?}"
+    );
+    assert!(
+        got.iter().any(|e| matches!(e, BackendEventKind::Item { body: TurnItemBody::AssistantMessage { text, streaming: false }, .. } if text == "pong")),
+        "it completed: {got:?}"
+    );
+    assert_eq!(ends(&got), [&RunOutcome::Completed]);
+}
+
+#[tokio::test]
+async fn a_read_back_from_before_a_second_loss_does_not_settle_it() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let mut fake = Fake::start(Script {
+        active: json!({ "ses_1": {} }),
+        pages: vec![json!([{ "id": "msg_u", "type": "user", "text": "first" }])],
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    backend
+        .send(&SessionId("ses_1".into()), &run("run_a"), "first".into())
+        .await
+        .unwrap();
+    // Read-backs from here on are held until notified.
+    fake.script().messages_gate = Some(gate.clone());
+    drop(fake.next_stream().await);
+    let stream = fake.next_stream().await;
+    logged_times(&fake, "messages p0", 2).await;
+    // The run finishes during a second gap, after the first read-back took its snapshot.
+    {
+        let mut script = fake.script();
+        script.pages = vec![finished_run()];
+        script.active = json!({});
+        script.messages_gate = None;
+    }
+    drop(stream);
+    let _stream = fake.next_stream().await;
+    gate.notify_one();
+    let got = collect(&mut events, Duration::from_secs(2)).await;
+    assert_eq!(
+        ends(&got),
+        [&RunOutcome::Completed],
+        "a fresh read-back ends it: {got:?}"
+    );
+}
+
+#[tokio::test]
+async fn work_opencode_started_in_an_idle_session_during_a_gap_is_found() {
+    // After the run's idle marker, work of OpenCode's own: a notice it took and the reply it is
+    // writing.
+    let mut pages = finished_run();
+    let later = json!([
+        { "id": "msg_c", "type": "assistant", "time": { "created": 5 }, "content": [] },
+        { "id": "msg_n", "type": "synthetic", "text": "a background task finished" }
+    ]);
+    let mut stored = later.as_array().unwrap().clone();
+    stored.append(pages.as_array_mut().unwrap());
+    let mut fake = Fake::start(Script {
+        active: json!({ "ses_1": {} }),
+        pages: vec![Value::Array(stored)],
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    backend
+        .send(&SessionId("ses_1".into()), &run("run_a"), "first".into())
+        .await
+        .unwrap();
+    let stream = fake.next_stream().await;
+    finish_live(&stream).await;
+    assert!(matches!(
+        next(&mut events).await,
+        BackendEventKind::RunFinished { .. }
+    ));
+    drop(stream);
+    let _stream = fake.next_stream().await;
+    let got = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(got.kind, BackendEventKind::RunStarted), "{got:?}");
+    assert!(got.run.is_some_and(|id| id != run("run_a")), "a run of its own");
+}
+
+#[tokio::test]
+async fn a_recovered_finished_tool_keeps_its_command_when_its_success_arrives_late() {
+    let tool = json!([
+        { "id": "msg_a", "type": "assistant", "content": [{ "type": "tool", "id": "tool1", "name": "shell",
+          "state": { "status": "completed", "input": { "command": "echo hello" },
+                     "content": [{ "type": "text", "text": "hello" }], "metadata": { "exit": 0 } } }] },
+        { "id": "msg_u", "type": "user", "text": "hi" }
+    ]);
+    let mut fake = Fake::start(Script {
+        active: json!({ "ses_1": {} }),
+        pages: vec![tool],
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    backend
+        .send(&SessionId("ses_1".into()), &run("run_a"), "hi".into())
+        .await
+        .unwrap();
+    drop(fake.next_stream().await);
+    let stream = fake.next_stream().await;
+    let recovered = next(&mut events).await;
+    assert!(matches!(
+        recovered,
+        BackendEventKind::Item {
+            body: TurnItemBody::CommandExecution { .. },
+            ..
+        }
+    ));
+    stream
+        .send(event(
+            "session.tool.success",
+            json!({ "sessionID": "ses_1", "id": "tool1", "content": [{ "type": "text", "text": "hello" }], "metadata": { "exit": 0 } }),
+        ))
+        .unwrap();
+    let late = next(&mut events).await;
+    assert!(
+        matches!(&late, BackendEventKind::Item { body: TurnItemBody::CommandExecution { command, .. }, .. } if command == "echo hello"),
+        "{late:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_session_task_ends_when_the_daemon_stops_listening() {
+    let (sink, events) = mpsc::unbounded_channel();
+    let shared = Arc::new(Shared::new(
+        Client::new("http://127.0.0.1:1".into(), "secret"),
+        sink,
+    ));
+    let weak = Arc::downgrade(&shared);
+    let inbox = shared.session(&SessionId("gone".into()));
+    drop(shared);
+    drop(events);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        weak.upgrade().is_none(),
+        "the task doesn't keep what it shares alive"
+    );
+    assert!(inbox.is_closed(), "the task ended");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_idle_session_task_is_evicted_once_nobody_holds_it() {
+    let (sink, _events) = mpsc::unbounded_channel();
+    let options = Options {
+        wait_limit: Duration::from_secs(5),
+        evict_after: Duration::from_secs(60),
+        inbox: 8,
+    };
+    let api = Arc::new(Client::new("http://127.0.0.1:1".into(), "secret"));
+    let shared = Arc::new(Shared::with_api(api, sink, options));
+    let held = shared.session(&SessionId("ses_1".into()));
+    drop(shared.session(&SessionId("ses_2".into())));
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert_eq!(shared.tasks(), 1, "the held one stays");
+    drop(held);
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert_eq!(shared.tasks(), 0);
+    let wakeups = shared.wakeups();
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    assert_eq!(shared.wakeups(), wakeups, "nothing wakes with no work");
+}
+
+/// The eighth review's probe: OpenCode received a Stop and acts on it late. FTLL keeps waiting for
+/// its answer, so the next prompt goes out only after it has landed, however long that takes.
+#[tokio::test]
+async fn review_timed_out_interrupt_still_lands_after_next_prompt() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let mut fake = Fake::start(Script {
+        interrupt_gate: Some(gate.clone()),
+        interrupt_ok: true,
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let client = fake.client(Deadlines {
+        request: Duration::from_millis(200),
+        ..Deadlines::default()
+    });
+    let backend = Arc::new(OpenCode::attach(client, sink).await.unwrap());
+    let session = SessionId("ses_1".into());
+    backend.send(&session, &run("run_a"), "A".into()).await.unwrap();
+    let stream = fake.next_stream().await;
+    backend.interrupt(&session, &run("run_a")).await.unwrap();
+    logged(&fake, "interrupt").await;
+    stream
+        .send(event("session.execution.succeeded", json!({"sessionID":"ses_1"})))
+        .unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        BackendEventKind::RunFinished { .. }
+    ));
+    let second = tokio::spawn({
+        let (backend, session) = (backend.clone(), session.clone());
+        async move { backend.send(&session, &run("run_b"), "B".into()).await }
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let before_release = fake.log();
+    gate.notify_one();
+    logged(&fake, "stop_effect").await;
+    let result = second.await.unwrap();
+    let log = fake.log();
+    eprintln!("before remote effect release: {before_release:?}; B={result:?}; full order={log:?}");
+    let effect = log.iter().position(|e| e == "stop_effect").unwrap();
+    let prompt = log.iter().rposition(|e| e == "prompt").unwrap();
+    assert!(
+        effect < prompt,
+        "a received Stop must settle before the next prompt is dispatched"
+    );
+}

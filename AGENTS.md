@@ -16,10 +16,11 @@ Run `cargo fmt --all`, `cargo lint` and `cargo test --workspace` before calling 
 
 ## Rules
 
-- Dependencies point down: hosts → `ftll-ui` → `ftll-protocol`; `ftlld` → backends → `ftll-backend`.
-  `ftll-ui` never depends on the daemon or a backend.
+- Dependencies point down: hosts → `ftll-ui` → `ftll-client` → `ftll-protocol`; `ftlld` → backends →
+  `ftll-backend`. `ftll-ui` never depends on the daemon or a backend.
 - The UI never touches the machine: no filesystem, git or process calls in `ftll-ui` or `apps/desktop`.
-  Ask `ftlld` through the protocol.
+  Ask `ftlld` through the protocol. `ftll-client` is the only app-side crate that reaches a machine
+  (connecting, and starting the local `ftlld`).
 - Hosts in `apps/` stay thin; app logic goes in `ftll-ui`.
 - Changing a message in `ftll-protocol` is a protocol change: bump `PROTOCOL_VERSION` if old clients
   or daemons would misread it.
