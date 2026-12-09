@@ -612,6 +612,8 @@ impl<B: Backend> Orchestrator<B> {
             }
         }
         let project = found.project.clone();
+        // terminal
+        let deleting = thread.clone();
         let emptied = self
             .with(move |inner, live| {
                 commit(
@@ -640,6 +642,8 @@ impl<B: Backend> Orchestrator<B> {
                 Ok::<_, RpcError>(project.filter(|p| p.sidebar.scratch && left == 0))
             })
             .await?;
+        // terminal: its terminals stop with it, and any that was starting.
+        self.terminals.close_thread(&deleting);
         if let Some(project) = emptied {
             // A scratch folder goes with its last thread only when nothing was written in it.
             match tokio::fs::remove_dir(&project.path).await {

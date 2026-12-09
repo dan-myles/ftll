@@ -189,11 +189,13 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
                 problem(e, format!("is an icon {side} pt square, off the icon sizes"));
             }
         }
-        if e.fill.a > 0.0 && !palette.allows(e.fill) {
+        // terminal: a terminal's cells are drawn in the colours its program chose.
+        let program = e.trace_name == Some(crate::theme::terminal::TRACE);
+        if e.fill.a > 0.0 && !program && !palette.allows(e.fill) {
             problem(e, format!("fill {} is not a theme colour", hex(e.fill)));
         }
         let has_text = e.text.as_deref().is_some_and(|t| !t.trim().is_empty());
-        if let Some(c) = e.text_color.filter(|c| c.a > 0.0 && has_text)
+        if let Some(c) = e.text_color.filter(|c| c.a > 0.0 && has_text && !program)
             && !palette.allows(c)
         {
             problem(e, format!("text colour {} is not a theme colour", hex(c)));

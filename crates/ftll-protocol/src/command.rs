@@ -280,4 +280,18 @@ pub enum Reply {
     Questions {
         questions: Vec<crate::tool::Question>,
     },
+    // terminal
+    /// The answer to [`crate::Request::TerminalAttach`]: accept `ticket` for the terminal's lane.
+    /// Output on it starts at offset `from`; with `reset` the client clears what it showed
+    /// first, since `from` is not where its last attach left off.
+    TerminalAttached {
+        terminal: crate::terminal::TerminalInfo,
+        ticket: crate::lane::LaneTicket,
+        from: u64,
+        reset: bool,
+    },
+    /// The answer to [`crate::Request::TerminalList`].
+    Terminals {
+        terminals: Vec<crate::terminal::TerminalInfo>,
+    },
 }

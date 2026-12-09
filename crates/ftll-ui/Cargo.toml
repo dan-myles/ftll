@@ -6,6 +6,8 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+# terminal: the emulator. Its own PTY and event loop go unused; bytes come from the machine.
+alacritty_terminal.workspace = true
 base64.workspace = true
 ftll-client.workspace = true
 ftll-design.workspace = true
@@ -14,6 +16,9 @@ rune = { workspace = true, features = ["native-file-dialog"] }
 rune-kit = { workspace = true, features = ["markdown"] }
 serde_json.workspace = true
 unicode-segmentation.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
 
 [lints]
 workspace = true

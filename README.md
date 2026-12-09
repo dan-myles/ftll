@@ -92,8 +92,9 @@ debug builds and run in release:
 
 ```sh
 cargo test --release -p ftll-design --test design streaming -- --nocapture   # a streaming thread's frame budget
-cargo test --release -p ftll-testkit --test link_latency -- --nocapture      # chat p99 under 5 ms while a 100 MB blob moves
+cargo test --release -p ftll-testkit --test link_latency -- --nocapture      # chat p99 under 5 ms while a 100 MB blob moves, or a terminal floods
 cargo test --release -p ftll-commander --test latency -- --nocapture         # the commander adds under 2 ms at p99
+cargo test --release -p ftll-ui --lib terminal::tests::frame_budget -- --nocapture  # a 50k-line cat and top-like redraws under 2 ms a frame
 ```
 
 The deterministic simulations run 2,000 seeds in `cargo test`; run the long ones once in release

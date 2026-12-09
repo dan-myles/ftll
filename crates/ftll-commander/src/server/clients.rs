@@ -124,6 +124,14 @@ async fn handle(
             let _ = incoming.fail(error);
             return;
         }
+        // terminal: to the thread's machine, the attach's lane relayed.
+        request @ (Request::TerminalAttach { .. }
+        | Request::TerminalResize { .. }
+        | Request::TerminalClose { .. }
+        | Request::TerminalList { .. }) => {
+            super::terminals::handle(commander, identity, incoming, link, id, request);
+            return;
+        }
         _ if subscriptions.contains_key(&id) => {
             let error = RpcError::new(
                 ErrorCode::Conflict,

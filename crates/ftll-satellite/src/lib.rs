@@ -12,6 +12,7 @@
 //! - [`backends`]: starting the agent backends.
 //! - [`manage`]: thread and project management, search, and shelf upkeep.
 //! - [`git`]: git status, branches, per-thread worktrees, checkpoints and diffs.
+//! - [`terminal`]: integrated terminals: PTYs in a thread's workspace, served on lanes.
 //! - [`uplink`]: dialing the commander, registering, and serving it this machine's log.
 //! - [`trust`]: how this satellite reaches its commander and proves who it is.
 //! - [`layout`]: where `ftll up` keeps this satellite's data, and moving the old layout there.
@@ -27,6 +28,7 @@ pub mod orchestrator;
 pub mod projects;
 pub mod server;
 pub mod store;
+pub mod terminal;
 pub mod threads;
 pub mod trust;
 pub mod uplink;

@@ -63,9 +63,21 @@ pub fn shell(s: &State, th: &Theme, width: f32) -> El {
     let close = parts::icon_button(th, &icon::X, "Close the panel, ⌘D")
         .key("panel-close")
         .on_press(|s: &mut State| s.git.open = false);
+    // terminal: its own actions in the head, and its body.
+    let terminal = s.git.tab == Tab::Terminal;
     let actions = crate::git::panel::stat(s, th)
         .into_iter()
+        .chain(
+            terminal
+                .then(|| crate::terminal::view::actions(s, th))
+                .into_iter()
+                .flatten(),
+        )
         .chain([close])
         .collect();
-    parts::panel(th, strip, actions, crate::git::panel::body(s, th))
+    let body = match s.git.tab {
+        Tab::Terminal => crate::terminal::view::view(s, th, width),
+        _ => crate::git::panel::body(s, th),
+    };
+    parts::panel(th, strip, actions, body)
 }

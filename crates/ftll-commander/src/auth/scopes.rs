@@ -32,6 +32,12 @@ pub fn required(request: &Request) -> Scope {
         // Only a commander asks a satellite for its log; no client may ask the commander.
         Request::SubscribeLog { .. } => Scope::Admin,
         Request::Command(command) => command_scope(command),
+        // terminal: listing and watching a terminal are reading. Starting one, resizing or closing
+        // it, and typing into it (which the relay drops without `operate`) are operating.
+        Request::TerminalList { .. } | Request::TerminalAttach { open: None, .. } => Scope::Read,
+        Request::TerminalAttach { open: Some(_), .. }
+        | Request::TerminalResize { .. }
+        | Request::TerminalClose { .. } => Scope::Operate,
     }
 }
 
@@ -110,6 +116,11 @@ pub fn describe(request: &Request) -> String {
         Request::BlobPut { .. } => "store blobs".into(),
         Request::SubscribeLog { .. } => "follow a machine's log".into(),
         Request::SubscribeLive { .. } => "follow a thread's live status".into(),
+        // terminal
+        Request::TerminalList { .. } => "list terminals".into(),
+        Request::TerminalAttach { .. } | Request::TerminalResize { .. } | Request::TerminalClose { .. } => {
+            "use terminals".into()
+        }
     }
 }
 
@@ -124,6 +135,20 @@ mod tests {
     #[test]
     fn reading_operating_and_administering_need_their_scopes() {
         assert_eq!(required(&Request::SubscribeShell { after: None }), Scope::Read);
+        // terminal: watching is reading; starting one, resizing and closing are operating.
+        let attach = |open: Option<ftll_protocol::terminal::Open>| Request::TerminalAttach {
+            thread: "t1".into(),
+            terminal: ftll_protocol::terminal::TerminalId::parse("term-1").unwrap(),
+            size: ftll_protocol::terminal::Size::new(80, 24),
+            open,
+            after: None,
+        };
+        assert_eq!(required(&attach(None)), Scope::Read);
+        assert_eq!(required(&attach(Some(Default::default()))), Scope::Operate);
+        assert_eq!(
+            required(&Request::TerminalList { thread: "t1".into() }),
+            Scope::Read
+        );
         assert_eq!(required(&command(r#"{"command":"project.list"}"#)), Scope::Read);
         assert_eq!(required(&command(r#"{"command":"machine.list"}"#)), Scope::Read);
         assert_eq!(

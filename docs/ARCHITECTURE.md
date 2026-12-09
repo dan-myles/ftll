@@ -74,6 +74,7 @@ which is how "the commander never runs a model" is enforced by the build.
 | `thread` | One thread's snapshot: its runs and items |
 | `sidebar` | Where threads and projects sit (shelf, rank, unread; pinned, archived, scratch), the rules both sides apply to them, and search hits |
 | `git` | Where a thread works (`Workspace`, `WorkspaceChoice` on `thread.create`), its `GitStatus` (on the thread stream as `StreamItem::Git`), branches, worktrees, diff kinds and commits; `git.*` commands (protocol 8) |
+| `terminal` | Terminal ids and sizes, `TerminalInfo`, the frames on a terminal's lane (output, reset with a mode preamble, resize, exit, close) and their bounds; `terminal_*` requests (protocol 15) |
 
 A request id is chosen by the client and unique across reconnects. The daemon runs each command's
 request id once and stores its outcome, error or reply, so a command resent after a reconnect, even
@@ -175,6 +176,7 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
 | `manage` | Thread and project management: rename and titles, shelves, order, unread, delete, fork, search, scratch folders, and a timer that wakes snoozed threads and settles idle ones |
 | `git` | Source control: status pushed to thread subscriptions, branches, per-thread worktrees, checkpoints and diffs (below) |
 | `uplink` | Dialing the commander with backoff, registering, serving it the log (`subscribe_log`) and a load heartbeat |
+| `terminal` | Integrated terminals: a PTY per terminal in its thread's workspace, bounded history, attaches on lanes (below) |
 
 - **Event log** (`crates/ftll-store`): every change is an event appended with a `Seq`, and the
   projections it changes are written in the same transaction (`Store::begin` → `Append`), with any
@@ -262,6 +264,43 @@ beside an agent using git in the same checkout. What git prints is read by pure 
   goes as a blob on a lane (`blob.get`), so it never holds up chat on the link; diff blobs are
   capped at the newest 16. Over 64 MB is refused. The commit list is the branch's own commits since
   its base (the newest on HEAD when it has none), at most 100.
+
+### Terminals
+
+`crates/ftll-satellite/src/terminal` runs one PTY per terminal with `portable-pty`, which starts
+the user's login shell (`$SHELL -l`, `TERM=xterm-256color`, `COLORTERM=truecolor`) in a session of
+its own in the thread's workspace (checked as git's is: symlinks resolved, refused if one was
+swapped in). It keeps every `unsafe` call (`openpty`, `setsid`) in its own crate, which this
+workspace forbids, and does ConPTY on Windows. Its reads and writes block, so each terminal has
+OS threads of its own (read, write from a bounded queue, wait), never a Tokio worker.
+
+- **Terminals belong to the satellite**, keyed by thread and an id the app picks (`term-1`), so
+  two opens of one id start one terminal. At most 16 per thread and 64 per machine. They keep
+  running with no app attached and stop on `terminal_close`, when their thread is deleted (also
+  one that was starting then), or when the satellite stops. Stopping hangs up the session:
+  SIGHUP and SIGCONT to the shell's group and the foreground group, the PTY closed, then after 2 s
+  SIGKILL to both groups and to every process left in the shell's session.
+- **History** (`history`): the newest 5,000 lines or 8 MiB, whichever is less, cut after a
+  newline where it can. Every byte has an offset from the terminal's start. What is cut still
+  passes through a VT parser, which remembers the modes it set (alternate screen, bracketed
+  paste, application keys, mouse reporting), so a replay from the cut starts with a preamble that
+  sets them again; a full-screen program is sent SIGWINCH so it redraws.
+- **An attach is a lane** (`serve`). `terminal_attach` answers with a lane ticket and the offset
+  output starts at: where the app's `after` left off, or a reset and the whole history when that
+  offset is gone. Output frames go at the lane's pace straight from the history, so nothing buffers
+  beyond it: an app that falls behind the history gets a reset and the history again. Input bytes
+  come back on the same lane. A terminal running `yes` keeps chat delta p99 under 1 ms on the same
+  link, flowing or stalled (`ftll-testkit/tests/link_latency.rs`).
+- **Through the commander** (`ftll-commander/src/server/terminals.rs`), a terminal request goes
+  to the machine whose log holds the thread, under the app's request id. For an attach the
+  commander accepts the satellite's lane, opens one of its own to the app and copies chunks
+  across one at a time each way, so credit paces end to end. Watching (`terminal_list`, an
+  attach without `open`) needs `read`; starting, resizing, closing and typing need `operate`, and
+  a read-only device's keystrokes stop at the commander.
+- **The app's side** (`ftll-client/src/terminal.rs`): one driver task per attached terminal,
+  living across reconnects; on every link it attaches again from the offset it has read up to.
+  Output goes to the app through a bounded channel, so an app that reads slowly slows only its
+  lane. Up to 64 KB typed while no link is up waits for the next one.
 
 ## Backends
 
@@ -536,6 +575,23 @@ the reader's row in place while content above it grows. Images decode only when 
 at thumbnail size, within a byte budget. What the transcript can't do itself (open a file, show a
 diff pane) it raises as an `Intent`, with a path confined to the project, for the pane that handles
 it.
+
+The Terminal tab (`terminal/`, mounted in `panel::shell` as `panel::Tab::Terminal`) draws
+terminals natively. Its actions (split beside, split below, new, and the selection to the chat)
+are icon buttons in the panel head; once a thread has two terminals they show as tabs made of the
+panel's own `parts::panel_tab`. `alacritty_terminal` is the emulator
+(its grid, scrollback, reflow, modes, selection and per-line damage; its PTY goes unused), fed
+on a thread of its own per terminal in 16 KB slices under its lock, so a frame never waits on
+more than one slice and never parses. Each frame copies only the rows the emulator marks damaged
+into a snapshot, and the view draws exactly the viewport: a row is one text element with a span
+per style run (Geist Mono's glyphs are all one cell, 0.6 em), memoised on the row's hash, with
+fills for backgrounds and runs placed by column for rows with wide characters. Nothing per frame
+grows with the scrollback, nothing blinks, and an idle terminal asks for no frame. Colours are the
+program's, resolved against `ftll-design`'s terminal palette (16 ANSI colours per appearance,
+the 256-colour cube, truecolor), and its elements carry the `terminal` trace the rendered lint
+reads as program output. Keys follow T3 Code's (`terminal/mod.rs` lists them). A 50,000-line
+`cat` and full-screen redraws stay under 2 ms per whole-app frame at p99 in release
+(`terminal::tests::frame_budget`).
 
 ## Where a feature goes
 

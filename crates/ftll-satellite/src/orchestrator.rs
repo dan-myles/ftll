@@ -112,6 +112,9 @@ pub struct Orchestrator<B> {
     /// Worktrees, checkpoints and status watchers.
     pub git: crate::git::Git,
     pub(crate) sidebar: crate::manage::Locks,
+    // terminal
+    /// This machine's terminals, shared by every link.
+    pub terminals: crate::terminal::Terminals,
 }
 
 type Waiters = Mutex<HashMap<RequestId, Vec<oneshot::Sender<Outcome>>>>;
@@ -269,6 +272,7 @@ impl<B: Backend> Orchestrator<B> {
             options,
             sidebar: crate::manage::Locks::default(),
             git: crate::git::Git::default(),
+            terminals: crate::terminal::Terminals::default(),
         }))
     }
 

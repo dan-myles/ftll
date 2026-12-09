@@ -25,6 +25,9 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::local::LocalDaemon;
 use crate::store::{Topic, Update};
+use crate::terminal::{
+    TerminalEvent, TerminalEvents, TerminalHandle, TerminalList, TerminalOp, TerminalSpec,
+};
 
 /// How long connecting and the link handshake may take before the attempt is dropped.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -66,6 +69,18 @@ pub trait Outbox: Send + Sync {
         let _ = blob;
         None
     }
+    // terminal
+    /// Attaches to a terminal, starting it when `spec.open` says so. `None` where this outbox
+    /// can't.
+    fn terminal(&self, spec: TerminalSpec) -> Option<(TerminalHandle, TerminalEvents)> {
+        let _ = spec;
+        None
+    }
+    /// The thread's terminals on the machine. `None` where this outbox can't.
+    fn terminals(&self, thread: ThreadId) -> Option<TerminalList> {
+        let _ = thread;
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +109,16 @@ enum Op {
     Unwatch(ThreadId),
     BlobGet(BlobId, oneshot::Sender<Result<Vec<u8>, RpcError>>),
     BlobPut(Vec<u8>, oneshot::Sender<Result<BlobId, RpcError>>),
+    // terminal
+    Terminal(
+        TerminalSpec,
+        mpsc::Sender<TerminalEvent>,
+        mpsc::UnboundedReceiver<TerminalOp>,
+    ),
+    TerminalList(
+        ThreadId,
+        oneshot::Sender<Result<Vec<ftll_protocol::terminal::TerminalInfo>, RpcError>>,
+    ),
 }
 
 /// A handle to a running connection. Dropping every handle closes it.
@@ -145,6 +170,23 @@ impl Client {
         let _ = self.ops.send(Op::BlobPut(bytes, tx));
         rx
     }
+
+    // terminal
+    /// Attaches to a terminal on the machine (see [`crate::terminal`]); its events arrive on the
+    /// returned receiver. Dropping the handle detaches.
+    pub fn terminal(&self, spec: TerminalSpec) -> (TerminalHandle, TerminalEvents) {
+        let (handle, ops) = TerminalHandle::channel();
+        let (events, rx) = mpsc::channel(crate::terminal::EVENTS);
+        let _ = self.ops.send(Op::Terminal(spec, events, ops));
+        (handle, rx)
+    }
+
+    /// The thread's terminals, once a link is up.
+    pub fn terminals(&self, thread: ThreadId) -> TerminalList {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.ops.send(Op::TerminalList(thread, tx));
+        rx
+    }
 }
 
 impl Outbox for Client {
@@ -168,6 +210,14 @@ impl Outbox for Client {
 
     fn get_blob(&self, blob: BlobId) -> Option<BlobResult<Vec<u8>>> {
         Some(Client::get_blob(self, blob))
+    }
+
+    fn terminal(&self, spec: TerminalSpec) -> Option<(TerminalHandle, TerminalEvents)> {
+        Some(Client::terminal(self, spec))
+    }
+
+    fn terminals(&self, thread: ThreadId) -> Option<TerminalList> {
+        Some(Client::terminals(self, thread))
     }
 }
 
@@ -205,6 +255,7 @@ async fn run(
         done_tx,
         done,
         next_blob: 0,
+        links: watch::Sender::new(None),
     };
     let cursor = Cursor::<()>::new();
     loop {
@@ -356,6 +407,9 @@ struct Connection {
     done_tx: mpsc::UnboundedSender<Done>,
     done: mpsc::UnboundedReceiver<Done>,
     next_blob: u64,
+    // terminal
+    /// The live link, for terminal drivers, which outlive links.
+    links: watch::Sender<Option<Link>>,
 }
 
 fn request(id: RequestId, request: Request) -> Payload {
@@ -389,6 +443,8 @@ impl Session for Connection {
             ..Live::default()
         };
         emit(&self.sink, Update::Connected { machine, log });
+        // terminal: drivers attach again on the new link.
+        self.links.send_replace(Some(link.clone()));
 
         self.subscribe(Topic::Shell, self.state.shell)?;
         let watched: Vec<_> = self
@@ -410,7 +466,15 @@ impl Session for Connection {
         Ok(())
     }
 
-    async fn serve(&mut self, link: Link, mut incoming: Incoming) {
+    async fn serve(&mut self, link: Link, incoming: Incoming) {
+        self.serve_link(&link, incoming).await;
+        // terminal: no link until the next resume.
+        self.links.send_replace(None);
+    }
+}
+
+impl Connection {
+    async fn serve_link(&mut self, link: &Link, mut incoming: Incoming) {
         loop {
             tokio::select! {
                 op = self.ops.recv() => match op {
@@ -557,6 +621,15 @@ impl Connection {
                 let key = self.blob_key();
                 self.state.blobs.insert(key, Blob::Get { blob, done });
                 self.transfer(key);
+                Ok(())
+            }
+            // terminal
+            Op::Terminal(spec, events, ops) => {
+                tokio::spawn(crate::terminal::drive(spec, events, ops, self.links.subscribe()));
+                Ok(())
+            }
+            Op::TerminalList(thread, done) => {
+                tokio::spawn(crate::terminal::list(self.links.subscribe(), thread, done));
                 Ok(())
             }
             Op::BlobPut(bytes, done) => {

@@ -59,6 +59,8 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         || sidebar::on_key(s, key, tx)
         // Transcript: find in thread, and the zoomed image.
         || thread::on_key(s, key, tx)
+        // terminal: ⌘J shows or hides it.
+        || crate::terminal::on_key(s, key, tx)
 }
 
 /// Runs at the start of every frame with the app clock in seconds. True when state changed.
@@ -71,7 +73,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let motion = s.poll_motion(now, tx);
     // git: a large diff fetched on a lane, and reloads queued by the stream.
     let git = s.git_poll(tx);
-    sidebar || thread || motion || git
+    // terminal: lists to load, screens with new output.
+    let terminal = crate::terminal::poll(s, tx);
+    sidebar || thread || motion || git || terminal
 }
 
 /// One line about the connection or the last failure, when there is something to say.

@@ -12,6 +12,7 @@
 //! - [`composer`]: the message field with Send and Stop.
 //! - [`git`]: the right panel's Diff tab, the workspace and branch controls.
 //! - [`offline`]: a message for a machine that is offline, and sending it when it's back.
+//! - [`terminal`]: the right panel's Terminal tab: a thread's terminals, tabs and splits.
 //! - [`theme`]: the design system from `ftll-design`, re-exported. [`appearance`]: what it keeps
 //!   between frames.
 //! - [`widgets`]: overlays any area can use: menu, toast, confirm.
@@ -26,6 +27,7 @@ pub mod offline;
 pub mod panel;
 pub mod scenes;
 pub mod sidebar;
+pub mod terminal;
 pub mod theme;
 pub mod thread;
 pub mod widgets;
@@ -65,6 +67,8 @@ pub fn run(config: ClientConfig) {
         // Transcript
         setup: Some(|s: &mut State, waker| {
             s.transcript.set_image_cache(rune::ImageCache::new(waker.clone()));
+            // terminal: wakes the app when a terminal has something new to draw.
+            s.terminal.set_waker(waker.clone());
             // git: wakes the app when a large diff arrives.
             s.git.set_waker(waker);
         }),

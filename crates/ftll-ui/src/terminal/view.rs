@@ -1,0 +1,661 @@
+//! The Terminal tab: the thread's terminals as tabs (once there are two), the open tab's panes,
+//! each pane's cell grid, and the actions the panel head shows for them.
+//!
+//! A pane draws exactly its viewport: one element per row, memoised on the row's hash, so a
+//! frame rebuilds only rows whose cells changed, and a row is text runs placed by column on the
+//! cell grid (a wide or fallback glyph never shifts the cells after it). Scrollback is the
+//! emulator's to page through; nothing here grows with it. The cursor and selection are drawn
+//! over the rows. Nothing blinks, so an idle terminal draws no frames.
+
+use ftll_design::theme::terminal::{self as tokens, Palette};
+use ftll_protocol::terminal::Size;
+use rune::{Drag, El, Key, KeyEvent, Phase, Tx, WheelEvent, col, el, row};
+
+use super::emulator::{Ink, Mouse, Row, Shape, Status};
+use super::keys::{self, Action, Button};
+use super::{Dir, Group, Node, Pane, PaneId, pane_key};
+use crate::app::State;
+use crate::theme::parts::{self, Tone};
+use crate::theme::{self, Theme, icon, space, text};
+
+/// The most a paste sends.
+const MAX_PASTE: usize = 1024 * 1024;
+
+/// The Terminal tab's body, `width` points wide.
+pub fn view(s: &State, th: &Theme, width: f32) -> El {
+    let group = s.selected.as_ref().and_then(|t| s.terminal.threads.get(t));
+    let Some(group) = group.filter(|g| !g.tabs.is_empty()) else {
+        return empty(th, group.is_none_or(|g| g.loaded));
+    };
+    let tab = &group.tabs[group.active.min(group.tabs.len() - 1)];
+    let cell = tokens::cell(th);
+    let palette = tokens::palette(th);
+    col()
+        .key("terminal")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .children(strip(th, group, width))
+        .child(node(th, group, &tab.root, tab.focus, cell, &palette))
+}
+
+fn empty(th: &Theme, loaded: bool) -> El {
+    let body = col()
+        .key("terminal-empty")
+        .w_full()
+        .grow(1.0)
+        .padding(space::X5)
+        .gap(space::X2);
+    if !loaded {
+        return body.child(text::line(th, "Starting a terminal", text::UI).color(th.ink3));
+    }
+    body.child(text::line(th, "No terminal", text::UI_STRONG).color(th.ink))
+        .child(
+            text::para(
+                th,
+                "A terminal opens in this thread's folder, on its machine.",
+                text::UI,
+            )
+            .color(th.ink2),
+        )
+        .child(
+            row().child(
+                theme::button(th, "terminal-start", "New terminal", Tone::Secondary)
+                    .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_new(tx)),
+            ),
+        )
+}
+
+/// A tab's name: its focused pane's title, else what the machine calls it.
+fn name(group: &Group, pane: PaneId) -> String {
+    let Some(pane) = group.panes.get(&pane) else {
+        return "Terminal".into();
+    };
+    let screen = &pane.session.screen;
+    screen
+        .title
+        .clone()
+        .filter(|t| !t.trim().is_empty())
+        .or_else(|| Some(screen.label.clone()).filter(|l| !l.is_empty()))
+        .unwrap_or_else(|| "Terminal".into())
+}
+
+/// The thread's terminals as tabs, once there is more than one: the panel's own tab part, so
+/// they read as the panel's family rather than a second panel. Narrow, only the open one shows
+/// its name.
+fn strip(th: &Theme, group: &Group, width: f32) -> Option<El> {
+    if group.tabs.len() < 2 {
+        return None;
+    }
+    let mut names: Vec<String> = group.tabs.iter().map(|t| name(group, t.focus)).collect();
+    // Two tabs of one shell read apart by number.
+    for i in 0..names.len() {
+        let same = names[..i]
+            .iter()
+            .filter(|n| **n == names[i] || n.starts_with(&format!("{} ", names[i])))
+            .count();
+        if same > 0 {
+            names[i] = format!("{} {}", names[i], same + 1);
+        }
+    }
+    let compact = width < parts::PANEL_TABS_FULL;
+    let tabs = names.iter().enumerate().map(|(i, name)| {
+        let on = i == group.active;
+        parts::panel_tab(
+            th,
+            format!("terminal-tab-{i}"),
+            name,
+            &icon::TERMINAL,
+            on,
+            on || !compact,
+        )
+        .shrink()
+        .min_w(0.0)
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.terminal_show_tab(i, tx))
+    });
+    Some(
+        row()
+            .key("terminal-tabs")
+            .role("tablist")
+            .w_full()
+            .px(space::X2)
+            .py(space::X1)
+            .gap(space::X1)
+            .center_y()
+            .children(tabs),
+    )
+}
+
+/// The panel head's actions while the Terminal tab is open: the selection to the chat (while
+/// there is one), split beside, split below, a new terminal.
+pub fn actions(s: &State, th: &Theme) -> Vec<El> {
+    let group = s.selected.as_ref().and_then(|t| s.terminal.threads.get(t));
+    let Some(group) = group.filter(|g| !g.tabs.is_empty()) else {
+        return Vec::new();
+    };
+    let selected = group
+        .focused()
+        .is_some_and(|p| !p.session.screen.selection.is_empty());
+    let mut out = Vec::new();
+    if selected {
+        out.push(
+            parts::icon_button(th, &icon::MESSAGES_SQUARE, "Add the selection to the chat")
+                .key("terminal-excerpt")
+                .on_press_tx(|s: &mut State, tx: &mut Tx| {
+                    s.terminal_excerpt();
+                    // The question about it goes on in the composer.
+                    tx.focus("composer-input", false);
+                }),
+        );
+    }
+    out.push(
+        parts::icon_button(th, &icon::COLUMNS_2, "Split beside, ⌘D")
+            .key("terminal-split")
+            .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_split(Dir::Across, tx)),
+    );
+    out.push(
+        parts::icon_button(th, &icon::ROWS_2, "Split below, ⌘⇧D")
+            .key("terminal-split-down")
+            .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_split(Dir::Down, tx)),
+    );
+    out.push(
+        parts::icon_button(th, &icon::PLUS, "New terminal, ⌘T")
+            .key("terminal-new")
+            .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_new(tx)),
+    );
+    out
+}
+
+fn node(th: &Theme, group: &Group, tree: &Node, focus: PaneId, cell: (f32, f32), palette: &Palette) -> El {
+    match tree {
+        Node::Leaf(id) => match group.panes.get(id) {
+            Some(p) => pane(th, p, *id == focus, cell, palette),
+            None => el().grow(1.0),
+        },
+        Node::Split { dir, first, second } => {
+            let half = |n: &Node| {
+                let e = node(th, group, n, focus, cell, palette).grow(1.0).shrink();
+                match dir {
+                    Dir::Across => e.w(0.0).h_full(),
+                    Dir::Down => e.h(0.0).w_full(),
+                }
+            };
+            let (split, divider) = match dir {
+                Dir::Across => (row(), el().w(1.0).h_full().fill(th.line)),
+                Dir::Down => (col(), el().h(1.0).w_full().fill(th.line)),
+            };
+            split
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .min_h(0.0)
+                .child(half(first))
+                .child(divider)
+                .child(half(second))
+        }
+    }
+}
+
+fn status_line(th: &Theme, pane: &Pane) -> Option<El> {
+    let what = match &pane.session.screen.status {
+        Status::Running => return None,
+        Status::Starting => "Starting".to_owned(),
+        Status::Detached => "Reconnecting".to_owned(),
+        Status::Exited(Some(code)) => format!("Exited with code {code}"),
+        Status::Exited(None) => "Ended by a signal".to_owned(),
+        Status::Closed => "Closed".to_owned(),
+        Status::Failed(message) => message.clone(),
+    };
+    let id = pane.id;
+    let ended = matches!(pane.session.screen.status, Status::Exited(_) | Status::Failed(_));
+    Some(
+        row()
+            .key(format!("terminal-status-{}", id.0))
+            .w_full()
+            .px(space::X3)
+            .py(space::X1)
+            .gap(space::X3)
+            .center_y()
+            .child(
+                text::clipped(th, what, text::UI)
+                    .color(th.ink3)
+                    .shrink()
+                    .grow(1.0),
+            )
+            .children(ended.then(|| {
+                theme::button(th, &format!("terminal-dismiss-{}", id.0), "Close", Tone::Quiet).on_press_tx(
+                    move |s: &mut State, tx: &mut Tx| {
+                        s.terminal_focus(id);
+                        s.terminal_close(tx);
+                    },
+                )
+            })),
+    )
+}
+
+fn pane(th: &Theme, pane: &Pane, focused: bool, cell: (f32, f32), palette: &Palette) -> El {
+    let id = pane.id;
+    let screen = &pane.session.screen;
+    let (cw, ch) = cell;
+    let rows = screen.rows.iter().enumerate().map(|(r, row)| {
+        rune::memo(
+            format!("trow-{}-{r}", id.0),
+            (row.hash, th.dark, th.text_scale.to_bits()),
+            || row_el(th, row, cell, palette),
+        )
+    });
+    let mut grid = el()
+        .key(pane_key(id))
+        .grow(1.0)
+        .shrink()
+        .w_full()
+        .min_h(0.0)
+        .clip_soft(0.0)
+        .focusable(true)
+        .label("Terminal")
+        .trace_name(tokens::TRACE)
+        .child(col().w_full().children(rows))
+        .on_key(move |s: &mut State, key: &KeyEvent, tx: &mut Tx| on_key(s, id, key, tx))
+        .on_drag(move |s: &mut State, drag: &mut Drag, tx: &mut Tx| on_drag(s, id, drag, cell, tx))
+        .on_wheel(move |s: &mut State, wheel: WheelEvent, _: &mut Tx| on_wheel(s, id, wheel, cell))
+        .on_layout_tx(move |s: &mut State, rect: [f32; 4], tx: &mut Tx| on_layout(s, id, rect, cell, tx));
+    for &(r, from, to) in &screen.selection {
+        grid = grid.child(
+            el().pin(Some(from as f32 * cw), Some(r as f32 * ch), None, None)
+                .size((to - from + 1) as f32 * cw, ch)
+                .fill(palette.selection)
+                .trace_name(tokens::TRACE),
+        );
+    }
+    if let Some(cursor) = screen.cursor.filter(|_| screen.offset == 0) {
+        grid = grid.child(cursor_el(
+            th,
+            screen.rows.get(cursor.row as usize).map(|r| &**r),
+            cursor,
+            focused,
+            cell,
+            palette,
+        ));
+    }
+    col()
+        .key(format!("terminal-box-{}", id.0))
+        .grow(1.0)
+        .shrink()
+        .w_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .fill(palette.ground)
+        .padding(space::X2)
+        .trace_name(tokens::TRACE)
+        .child(grid)
+        .children(status_line(th, pane))
+}
+
+fn resolve(ink: Ink, dim: bool, palette: &Palette) -> rune::Color {
+    let c = match ink {
+        Ink::Fg => palette.fg,
+        Ink::Bg => palette.ground,
+        Ink::Index(i) => tokens::indexed(palette, i),
+        Ink::Rgb(r, g, b) => tokens::rgb(r, g, b),
+    };
+    if dim { tokens::dim(palette, c) } else { c }
+}
+
+/// One row: its fills, then its text. A row of one-cell characters is one text element with a
+/// span per run, spaced out to the runs' columns: every Geist Mono glyph is one cell wide, so
+/// the columns hold. A row with a wide character places each run at its column instead.
+fn row_el(th: &Theme, row: &Row, (cw, ch): (f32, f32), palette: &Palette) -> El {
+    let mut e = el().h(ch).w_full().trace_name(tokens::TRACE);
+    for fill in &row.fills {
+        e = e.child(
+            el().pin(Some(fill.col as f32 * cw), Some(0.0), None, None)
+                .size(fill.cols as f32 * cw, ch)
+                .fill(resolve(fill.bg, false, palette))
+                .trace_name(tokens::TRACE),
+        );
+    }
+    let narrow = row.runs.iter().all(|r| r.text.chars().count() == r.cols as usize);
+    if narrow {
+        let mut line = String::new();
+        let mut spans = Vec::with_capacity(row.runs.len());
+        let mut at = 0usize;
+        for run in &row.runs {
+            if run.text.is_empty() {
+                continue;
+            }
+            while at < run.col as usize {
+                line.push(' ');
+                at += 1;
+            }
+            let start = line.len();
+            line.push_str(&run.text);
+            at += run.cols as usize;
+            let fg = resolve(run.fg, run.dim, palette);
+            let mut span = rune::Span::new(start, line.len()).color(fg);
+            if run.bold {
+                span = span.weight(tokens::TEXT_BOLD.weight);
+            }
+            if run.italic {
+                span = span.italic();
+            }
+            if run.underline {
+                span.underline = Some(fg);
+            }
+            spans.push(span);
+        }
+        let bare = row.fills.is_empty()
+            && !row
+                .runs
+                .iter()
+                .any(|r| r.strike || (r.underline && r.text.is_empty()));
+        if bare {
+            // The common row: the text is the row, one element.
+            return rune::rich(line, spans)
+                .font(tokens::style(th, false, false))
+                .nowrap()
+                .h(ch)
+                .trace_name(tokens::TRACE);
+        }
+        if !line.is_empty() {
+            e = e.child(
+                rune::rich(line, spans)
+                    .font(tokens::style(th, false, false))
+                    .nowrap()
+                    .pin(Some(0.0), Some(0.0), None, None)
+                    .trace_name(tokens::TRACE),
+            );
+        }
+    } else {
+        for run in row.runs.iter().filter(|r| !r.text.is_empty()) {
+            let fg = resolve(run.fg, run.dim, palette);
+            let mut text = rune::text(run.text.clone())
+                .font(tokens::style(th, run.bold, run.italic))
+                .color(fg)
+                .nowrap()
+                .pin(Some(run.col as f32 * cw), Some(0.0), None, None)
+                .trace_name(tokens::TRACE);
+            if run.underline {
+                text = text.child(line_el(0.0, ch - 2.0, run.cols as f32 * cw, fg));
+            }
+            e = e.child(text);
+        }
+    }
+    // Strikes, and underlines a span can't carry (blank cells).
+    for run in &row.runs {
+        let fg = resolve(run.fg, run.dim, palette);
+        let x = run.col as f32 * cw;
+        if run.strike {
+            e = e.child(line_el(x, (ch / 2.0).round(), run.cols as f32 * cw, fg));
+        }
+        if run.underline && run.text.is_empty() {
+            e = e.child(line_el(x, ch - 2.0, run.cols as f32 * cw, fg));
+        }
+    }
+    e
+}
+
+fn line_el(x: f32, y: f32, w: f32, c: rune::Color) -> El {
+    el().pin(Some(x), Some(y), None, None)
+        .size(w, 1.0)
+        .fill(c)
+        .trace_name(tokens::TRACE)
+}
+
+fn cursor_el(
+    th: &Theme,
+    row: Option<&Row>,
+    cursor: super::emulator::Cursor,
+    focused: bool,
+    (cw, ch): (f32, f32),
+    palette: &Palette,
+) -> El {
+    let (x, y) = (cursor.col as f32 * cw, cursor.row as f32 * ch);
+    let w = if cursor.wide { 2.0 * cw } else { cw };
+    let base = el().key("terminal-cursor").trace_name(tokens::TRACE);
+    match (cursor.shape, focused) {
+        (Shape::Beam, _) => base
+            .pin(Some(x), Some(y), None, None)
+            .size(2.0, ch)
+            .fill(palette.cursor),
+        (Shape::Underline, _) => base
+            .pin(Some(x), Some(y + ch - 2.0), None, None)
+            .size(w, 2.0)
+            .fill(palette.cursor),
+        (Shape::Block, false) => base
+            .pin(Some(x), Some(y), None, None)
+            .size(w, ch)
+            .border(1.0, palette.cursor),
+        (Shape::Block, true) => {
+            // The glyph under the block, in the ground colour.
+            let under = row.and_then(|row| {
+                row.runs.iter().find_map(|run| {
+                    let at = cursor.col.checked_sub(run.col)? as usize;
+                    (at < run.cols as usize).then(|| {
+                        let c = run.text.chars().nth(at).unwrap_or(' ');
+                        (c, run.bold, run.italic)
+                    })
+                })
+            });
+            let block = base
+                .pin(Some(x), Some(y), None, None)
+                .size(w, ch)
+                .fill(palette.cursor);
+            match under.filter(|(c, ..)| !c.is_whitespace()) {
+                Some((c, bold, italic)) => block.child(
+                    rune::text(c.to_string())
+                        .font(tokens::style(th, bold, italic))
+                        .color(palette.on_cursor)
+                        .nowrap()
+                        .pin(Some(0.0), Some(0.0), None, None)
+                        .trace_name(tokens::TRACE),
+                ),
+                None => block,
+            }
+        }
+    }
+}
+
+fn on_layout(s: &mut State, id: PaneId, [_, _, w, h]: [f32; 4], (cw, ch): (f32, f32), tx: &mut Tx) {
+    let size = Size::new(
+        ((w / cw).floor() as u16).clamp(2, ftll_protocol::terminal::MAX_COLS),
+        ((h / ch).floor() as u16).clamp(1, ftll_protocol::terminal::MAX_ROWS),
+    );
+    let Some(pane) = s.terminal.pane_mut(id) else {
+        tx.live_only();
+        return;
+    };
+    if pane.session.screen.size == size {
+        tx.live_only();
+        return;
+    }
+    pane.session.resize(size);
+    s.terminal.size = Some(size);
+}
+
+fn on_key(s: &mut State, id: PaneId, key: &KeyEvent, tx: &mut Tx) -> bool {
+    let m = key.mods;
+    let mac = cfg!(target_os = "macos");
+    let chord = |c: char| matches!(&key.key, Key::Command(k) if k.eq_ignore_ascii_case(&c));
+    // The terminal's own chords: ⌘ on macOS; elsewhere Ctrl+Shift (Ctrl alone is the shell's).
+    let ours = if mac { m.cmd && !m.ctrl } else { m.ctrl && m.shift };
+    if ours {
+        if chord('c') {
+            let text = s
+                .terminal
+                .pane_mut(id)
+                .and_then(|p| p.session.with(|e| e.selection_text()));
+            if let Some(text) = text {
+                tx.copy(text);
+            }
+            return true;
+        }
+        if chord('v') {
+            tx.read_clipboard(
+                move |s: &mut State, content: &rune::ClipboardContent, _: &mut Tx| {
+                    if let Some(pane) = s.terminal.pane_mut(id) {
+                        let text: String = content.text().chars().take(MAX_PASTE).collect();
+                        let bytes = keys::paste(&text, &pane.session.screen.modes);
+                        pane.session.write(bytes);
+                    }
+                },
+            );
+            return true;
+        }
+        let split_key = if mac { chord('d') } else { chord('d') || chord('e') };
+        if split_key {
+            let down = if mac { m.shift } else { chord('e') };
+            s.terminal_split(if down { Dir::Down } else { Dir::Across }, tx);
+            return true;
+        }
+        if chord('t') || chord('n') {
+            s.terminal_new(tx);
+            return true;
+        }
+        if chord('w') {
+            s.terminal_close(tx);
+            return true;
+        }
+        if mac && m.shift && (chord('[') || chord('{')) {
+            s.terminal_cycle(-1, tx);
+            return true;
+        }
+        if mac && m.shift && (chord(']') || chord('}')) {
+            s.terminal_cycle(1, tx);
+            return true;
+        }
+        if mac && chord('k') {
+            // Clear: the shell redraws its prompt on Ctrl+L.
+            if let Some(pane) = s.terminal.pane_mut(id) {
+                pane.session.write(vec![0x0c]);
+            }
+            return true;
+        }
+        // Other ⌘ chords are the app's.
+        return false;
+    }
+    if !mac && m.ctrl && m.alt && (chord('[') || chord(']')) {
+        s.terminal_cycle(if chord('[') { -1 } else { 1 }, tx);
+        return true;
+    }
+    if !mac && chord('j') {
+        s.terminal_toggle(tx);
+        return true;
+    }
+    let Some(pane) = s.terminal.pane_mut(id) else {
+        return false;
+    };
+    // Shift+PageUp and PageDown page through history.
+    if m.shift && matches!(key.key, Key::PageUp | Key::PageDown) && !pane.session.screen.modes.alt_screen {
+        let page = pane.session.screen.size.rows.saturating_sub(1).max(1) as i32;
+        let lines = if key.key == Key::PageUp { page } else { -page };
+        pane.session.with(|e| e.scroll(lines));
+        return true;
+    }
+    match keys::encode(key, &pane.session.screen.modes) {
+        Some(bytes) => {
+            pane.session.with(|e| e.clear_selection());
+            pane.session.write(bytes);
+            true
+        }
+        None => false,
+    }
+}
+
+fn cell_at(pane: &Pane, x: f32, y: f32, (cw, ch): (f32, f32)) -> (usize, usize, bool) {
+    let size = pane.session.screen.size;
+    let col = (x / cw).max(0.0);
+    let row = ((y / ch).max(0.0) as usize).min(size.rows.saturating_sub(1) as usize);
+    let right = col.fract() > 0.5;
+    (
+        (col as usize).min(size.cols.saturating_sub(1) as usize),
+        row,
+        right,
+    )
+}
+
+fn on_drag(s: &mut State, id: PaneId, d: &mut Drag, cell: (f32, f32), tx: &mut Tx) {
+    if d.phase == Phase::Down {
+        s.terminal_focus(id);
+        tx.focus(pane_key(id), false);
+    }
+    let mods = tx.mods();
+    let Some(pane) = s.terminal.pane_mut(id) else {
+        return;
+    };
+    let (col, row, right) = cell_at(pane, d.x, d.y, cell);
+    let modes = pane.session.screen.modes;
+    // A program that takes the mouse gets it, unless Shift is held.
+    if let Some(mouse) = modes.mouse.filter(|_| !mods.shift) {
+        let action = match d.phase {
+            Phase::Down => Some(Action::Press),
+            Phase::Up => Some(Action::Release),
+            Phase::Move if mouse != Mouse::Click => Some(Action::Motion),
+            Phase::Move => None,
+        };
+        let moved = pane.pressed != Some((row, col));
+        if let Some(action) = action.filter(|a| *a != Action::Motion || moved)
+            && let Some(bytes) = keys::mouse(Button::Left, action, col as u16, row as u16, mods, &modes)
+        {
+            pane.session.write(bytes);
+        }
+        pane.pressed = (d.phase != Phase::Up).then_some((row, col));
+        return;
+    }
+    match d.phase {
+        Phase::Down => {
+            if d.clicks >= 2 {
+                pane.session.with(|e| e.select(row, col, right, d.clicks));
+                pane.pressed = None;
+            } else {
+                pane.session.with(|e| e.clear_selection());
+                pane.pressed = Some((row, col));
+            }
+        }
+        Phase::Move => {
+            if let Some((r, c)) = pane.pressed.take() {
+                pane.session.with(|e| e.select(r, c, false, 1));
+            }
+            pane.session.with(|e| e.extend(row, col, right));
+        }
+        Phase::Up => pane.pressed = None,
+    }
+}
+
+fn on_wheel(s: &mut State, id: PaneId, e: WheelEvent, (cw, ch): (f32, f32)) -> bool {
+    let Some(pane) = s.terminal.pane_mut(id) else {
+        return false;
+    };
+    pane.wheel += e.dy / ch;
+    let lines = pane.wheel.trunc() as i32;
+    if lines == 0 {
+        return true;
+    }
+    pane.wheel -= lines as f32;
+    let modes = pane.session.screen.modes;
+    if modes.mouse.is_some() {
+        let button = if lines > 0 {
+            Button::WheelUp
+        } else {
+            Button::WheelDown
+        };
+        let (col, row) = ((e.x / cw).max(0.0) as u16, (e.y / ch).max(0.0) as u16);
+        for _ in 0..lines.unsigned_abs() {
+            if let Some(bytes) = keys::mouse(button, Action::Press, col, row, e.mods, &modes) {
+                pane.session.write(bytes);
+            }
+        }
+    } else if modes.alt_screen {
+        // A full-screen program without the mouse: the wheel is the arrow keys.
+        let key = if lines > 0 { Key::Up } else { Key::Down };
+        let event = KeyEvent {
+            key,
+            mods: rune::Mods::default(),
+        };
+        if let Some(bytes) = keys::encode(&event, &modes) {
+            pane.session.write(bytes.repeat(lines.unsigned_abs() as usize));
+        }
+    } else {
+        pane.session.with(|em| em.scroll(lines));
+    }
+    true
+}

@@ -5,16 +5,19 @@
 //!   background thread, resuming from cursors, and reports [`Update`]s through a callback. A Rune app forwards them
 //!   with `AppHandle::update`, so they land on the UI thread.
 //! - [`local`]: starts this machine's FTLL (`ftll up`) when none is running.
+//! - [`terminal`]: terminals on the machine: attach, input, resize, close, across reconnects.
 //!
 //! The UI never touches the machine; this crate is how it reaches one.
 
 pub mod connection;
 pub mod local;
 pub mod store;
+pub mod terminal;
 
 pub use connection::{BlobResult, Client, ClientConfig, Outbox, blob_id, new_request_id};
 pub use local::LocalDaemon;
 pub use store::{Connection, Shell, Store, ThreadView, Topic, Update};
+pub use terminal::{TerminalEvent, TerminalEvents, TerminalHandle, TerminalList, TerminalOp, TerminalSpec};
 
 /// Where the local FTLL listens unless told otherwise.
 pub const DEFAULT_PORT: u16 = 7420;

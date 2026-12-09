@@ -5,7 +5,8 @@
 //! `delta_latency` is a measurement, run by hand:
 //! `cargo test --release -p ftll-testkit --test link_latency -- --ignored --nocapture`.
 //! `chat_stays_fast_while_a_100_mb_blob_moves_on_the_same_link` is the guarantee lanes make: bulk
-//! bytes never hold up chat. Its budget is on the wall clock, so it runs in release builds only:
+//! bytes never hold up chat. `chat_stays_fast_while_a_terminal_floods_on_the_same_link` makes it
+//! for a terminal running `yes`, read as fast as it comes and then not read at all. Its budget is on the wall clock, so it runs in release builds only:
 //! `cargo test --release -p ftll-testkit --test link_latency -- --nocapture`.
 
 use std::sync::{Arc, Mutex};
@@ -21,6 +22,8 @@ struct Bench {
     daemon: Daemon,
     session: SessionId,
     run: RunId,
+    // terminal
+    thread: ftll_protocol::ThreadId,
     app: App,
     /// When each marked delta reached the app.
     arrivals: Arc<Mutex<Vec<(usize, Instant)>>>,
@@ -109,6 +112,7 @@ impl Bench {
             daemon,
             session,
             run,
+            thread: thread.id.clone(),
             app,
             arrivals,
             _dirs: (data, folder),
@@ -261,4 +265,113 @@ async fn chat_stays_fast_while_a_100_mb_blob_moves_on_the_same_link() {
         "chat delta p99 stays under 5 ms while the lane runs: {:.3} ms",
         p99 as f64 / 1000.0
     );
+}
+
+// terminal
+/// A terminal running `yes` on the app's link: first read as fast as it arrives (the most bytes
+/// a terminal can move), then not read at all (an app too busy to draw it). Chat deltas on the
+/// same link keep their p99 under 5 ms either way.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-testkit --test link_latency"
+)]
+async fn chat_stays_fast_while_a_terminal_floods_on_the_same_link() {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    use ftll_client::{TerminalEvent, TerminalSpec};
+    use ftll_protocol::terminal::{Open, Size, TerminalId};
+    use ftll_satellite::terminal::{Config, Shell};
+
+    let bench = Bench::start().await;
+    bench.daemon.orchestrator.terminals.configure(Config {
+        shell: Shell::Program(vec!["/bin/sh".into()]),
+        ..Config::default()
+    });
+    let (terminal, mut events) = bench.app.terminal(TerminalSpec {
+        thread: bench.thread.clone(),
+        id: TerminalId::parse("flood").unwrap(),
+        size: Size::new(120, 40),
+        open: Some(Open::default()),
+    });
+    // The app's side, as its parse thread would be: takes events while `reading`.
+    let received = Arc::new(AtomicU64::new(0));
+    let reading = Arc::new(AtomicBool::new(true));
+    let reader = {
+        let (received, reading) = (received.clone(), reading.clone());
+        std::thread::spawn(move || {
+            loop {
+                while !reading.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                match events.blocking_recv() {
+                    Some(TerminalEvent::Output(bytes)) => {
+                        received.fetch_add(bytes.len() as u64, Ordering::SeqCst);
+                    }
+                    Some(TerminalEvent::Exited { .. } | TerminalEvent::Closed | TerminalEvent::Failed(_))
+                    | None => {
+                        return;
+                    }
+                    Some(_) => {}
+                }
+            }
+        })
+    };
+    terminal.write("yes 'a terminal flooding its lane with output'\n");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while received.load(Ordering::SeqCst) < 8 << 20 {
+        assert!(Instant::now() < deadline, "the flood starts");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let mut quiet: Vec<u64> = bench
+        .stream(300, Duration::from_millis(2))
+        .await
+        .into_iter()
+        .map(|(_, latency)| latency)
+        .collect();
+    summary("deltas, terminal flooding (warm-up)", &mut quiet);
+
+    let start = received.load(Ordering::SeqCst);
+    let began = Instant::now();
+    let mut flowing: Vec<u64> = bench
+        .stream(2000, Duration::from_millis(1))
+        .await
+        .into_iter()
+        .map(|(_, latency)| latency)
+        .collect();
+    let moved = received.load(Ordering::SeqCst) - start;
+    println!(
+        "terminal output read while the deltas streamed: {:.0} MB at {:.0} MB/s",
+        moved as f64 / 1e6,
+        moved as f64 / 1e6 / began.elapsed().as_secs_f64()
+    );
+    assert!(moved > 4 << 20, "the terminal kept flooding: {moved} bytes");
+    let (_, p99) = summary("deltas, terminal flooding and read", &mut flowing);
+    assert!(
+        p99 < 5_000,
+        "chat delta p99 stays under 5 ms while a terminal floods: {:.3} ms",
+        p99 as f64 / 1000.0
+    );
+
+    // The app stops reading: the lane's credit runs out, and chat must not notice.
+    reading.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut stalled: Vec<u64> = bench
+        .stream(1000, Duration::from_millis(1))
+        .await
+        .into_iter()
+        .map(|(_, latency)| latency)
+        .collect();
+    let (_, p99) = summary("deltas, terminal flooding and stalled", &mut stalled);
+    assert!(
+        p99 < 5_000,
+        "chat delta p99 stays under 5 ms beside a stalled terminal: {:.3} ms",
+        p99 as f64 / 1000.0
+    );
+    reading.store(true, Ordering::SeqCst);
+    terminal.close();
+    reader.join().unwrap();
+    drop(bench.app);
 }

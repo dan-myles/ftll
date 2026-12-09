@@ -18,6 +18,8 @@ mod clients;
 pub mod router;
 mod satellites;
 mod subscriptions;
+// terminal
+mod terminals;
 
 use std::collections::HashMap;
 use std::path::Path;

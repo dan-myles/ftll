@@ -224,8 +224,20 @@ lucide!(
     r#"<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>"#
 );
 
+// terminal: splitting a pane beside, and below.
+lucide!(
+    COLUMNS_2,
+    "columns-2",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>"#
+);
+lucide!(
+    ROWS_2,
+    "rows-2",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 12h18"/>"#
+);
+
 /// Every icon in the set, for the audit and the gallery.
-pub fn all() -> [&'static Icon; 40] {
+pub fn all() -> [&'static Icon; 42] {
     [
         &SQUARE_PEN,
         &SEARCH,
@@ -267,6 +279,8 @@ pub fn all() -> [&'static Icon; 40] {
         &STOP,
         &CHEVRON_LEFT,
         &MESSAGES_SQUARE,
+        &COLUMNS_2,
+        &ROWS_2,
     ]
 }
 

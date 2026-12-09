@@ -51,6 +51,12 @@ getrandom = "0.3"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+# terminal: the satellite's PTYs (portable-pty, and nix to signal their process groups, at the
+# version portable-pty uses), and the app's emulator (alacritty_terminal, on vte).
+alacritty_terminal = "0.26"
+nix = { version = "0.28", default-features = false, features = ["signal"] }
+portable-pty = "0.9"
+vte = { version = "0.15", default-features = false, features = ["std"] }
 if-addrs = "0.13"
 qrcode = { version = "0.14", default-features = false }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }

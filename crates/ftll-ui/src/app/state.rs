@@ -34,6 +34,8 @@ pub struct State {
     // Design hill-climb: the commander's orchestrators, for the sidebar's top section. Empty
     // until the hub reports them.
     pub orchestrators: Vec<crate::sidebar::orchestrators::Orchestrator>,
+    // terminal
+    pub terminal: crate::terminal::Terminals,
 }
 
 impl State {

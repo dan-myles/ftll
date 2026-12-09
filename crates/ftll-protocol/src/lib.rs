@@ -13,6 +13,7 @@
 //! - [`thread`]: one thread's stream: its runs and turn items, as a snapshot then events.
 //! - [`sidebar`]: where threads and projects sit in the sidebar, and thread search.
 //! - [`git`]: where a thread works, its git status, branches, worktrees and diffs.
+//! - [`terminal`]: integrated terminals: their ids, sizes and the frames on their lanes.
 //! - The commander's subjects, one module each: [`machine`] (the registry and the satellite
 //!   uplink), [`placement`], [`config`], [`hub`], [`automation`], [`captain`]. Each has its own
 //!   `Command` and `Event`, wrapped by [`Command`] and [`Event`].
@@ -38,6 +39,7 @@ pub mod placement;
 pub mod rpc;
 pub mod shell;
 pub mod sidebar;
+pub mod terminal;
 pub mod thread;
 pub mod tool;
 
@@ -71,7 +73,8 @@ use serde::{Deserialize, Serialize};
 /// with checkouts, threads naming their machine, `subscribe_live`.
 /// 14: agent tools: `hub.tool_call` on the uplink, `Reply::ToolResult`, and the `tool.*` questions
 /// agents ask the user (12 and 13 are taken by other branches).
-pub const PROTOCOL_VERSION: u32 = 14;
+/// 15: terminals: `terminal_*` requests, their replies, and terminal lanes.
+pub const PROTOCOL_VERSION: u32 = 15;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

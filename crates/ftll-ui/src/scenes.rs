@@ -77,6 +77,10 @@ pub const SCENES: &[Scene] = &[
     ("git-worktree-dirty", crate::git::scenes::worktree_dirty),
     // Commander
     ("offline", crate::offline::scene),
+    // terminal
+    ("terminal-prompt", crate::terminal::scenes::prompt),
+    ("terminal-colours", crate::terminal::scenes::colours),
+    ("terminal-split", crate::terminal::scenes::split),
 ];
 
 /// The moment fixture activity is stamped from, in ms.

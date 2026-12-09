@@ -11,6 +11,7 @@ pub mod logo;
 pub mod mark;
 pub mod motion;
 pub mod syntax;
+pub mod terminal;
 pub mod text;
 pub mod wallpaper;
 

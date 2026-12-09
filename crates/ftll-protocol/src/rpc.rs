@@ -9,7 +9,8 @@
 //! 3. A subscribe request's id names the subscription: its snapshot and events arrive as
 //!    [`Notification::Stream`] link notifications until [`Request::Unsubscribe`] or the link
 //!    closes. The reply to the subscribe always comes before its first item.
-//! 4. Bulk bytes go on lanes ([`crate::lane`]): [`Request::BlobGet`] and [`Request::BlobPut`].
+//! 4. Bulk bytes go on lanes ([`crate::lane`]): [`Request::BlobGet`] and [`Request::BlobPut`],
+//!    and terminals ([`crate::terminal`]): [`Request::TerminalAttach`].
 
 use serde::{Deserialize, Serialize};
 
@@ -83,6 +84,36 @@ pub enum Request {
     /// A thread's items that are not in its log ([`StreamItem::Git`]), first the current ones and
     /// then each change: what a commander relays beside the thread it serves from its mirror.
     SubscribeLive {
+        thread: ThreadId,
+    },
+    // terminal
+    /// Attach to terminal `terminal` of `thread`, starting it first when `open` is set and none
+    /// is running by that id. The reply ([`crate::Reply::TerminalAttached`]) carries a lane
+    /// ticket the client accepts: output frames come on it, input bytes go back on it. `after`
+    /// is the offset the client has read up to on an earlier attach; see [`crate::terminal`].
+    /// `size` resizes the terminal to the client's.
+    TerminalAttach {
+        thread: ThreadId,
+        terminal: crate::terminal::TerminalId,
+        size: crate::terminal::Size,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        open: Option<crate::terminal::Open>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<u64>,
+    },
+    /// Resize a terminal's PTY. Every other attached client hears [`crate::terminal::Frame::Resized`].
+    TerminalResize {
+        thread: ThreadId,
+        terminal: crate::terminal::TerminalId,
+        size: crate::terminal::Size,
+    },
+    /// Stop a terminal's processes and forget it. Closing one already gone is accepted.
+    TerminalClose {
+        thread: ThreadId,
+        terminal: crate::terminal::TerminalId,
+    },
+    /// The thread's terminals, oldest first ([`crate::Reply::Terminals`]).
+    TerminalList {
         thread: ThreadId,
     },
 }

@@ -509,34 +509,55 @@ pub fn panel_tabs(
     for (n, tab) in tabs.iter().enumerate() {
         let selected = n == on;
         let named = selected || !compact;
-        let t = row()
-            .key(format!("panel-tab-{}", tab.key))
-            .role("tab")
-            .label(tab.name)
-            .a11y_selected(selected)
-            .focusable(true)
-            .hit()
-            .h(size::ICON_BUTTON)
-            .min_w(size::ICON_BUTTON)
-            .px(if named { space::X2 } else { 6.0 })
-            .gap(space::X2)
-            .center()
-            .radius(radius::CONTROL);
-        let t = if selected {
-            glass::lit(th, t)
-        } else {
-            motion::hover(t, th.hover)
-        };
-        let ink = if selected { th.ink } else { th.ink2 };
-        let t = t.child(icon::icon(tab.icon, ink));
-        let t = if named {
-            t.child(line(th, tab.name, text::UI).color(ink))
-        } else {
-            t
-        };
+        let t = panel_tab(
+            th,
+            format!("panel-tab-{}", tab.key),
+            tab.name,
+            tab.icon,
+            selected,
+            named,
+        );
         strip = strip.child(wire(t, n));
     }
     strip
+}
+
+/// One tab of a panel strip, keyed `key`: a 28 pt icon and `name` (shown when `named`), the open
+/// one lit. [`panel_tabs`] draws the panel's; a tab's own tabs (a terminal's) use the same part,
+/// so they read as one family.
+pub fn panel_tab(
+    th: &Theme,
+    key: String,
+    name: &str,
+    i: &'static rune::Icon,
+    selected: bool,
+    named: bool,
+) -> El {
+    let t = row()
+        .key(key)
+        .role("tab")
+        .label(name.to_owned())
+        .a11y_selected(selected)
+        .focusable(true)
+        .hit()
+        .h(size::ICON_BUTTON)
+        .min_w(size::ICON_BUTTON)
+        .px(if named { space::X2 } else { 6.0 })
+        .gap(space::X2)
+        .center()
+        .radius(radius::CONTROL);
+    let t = if selected {
+        glass::lit(th, t)
+    } else {
+        motion::hover(t, th.hover)
+    };
+    let ink = if selected { th.ink } else { th.ink2 };
+    let t = t.child(icon::icon(i, ink));
+    if named {
+        t.child(line(th, name, text::UI).color(ink).shrink().truncate())
+    } else {
+        t
+    }
 }
 
 /// A section of a panel: a quiet sentence-case name over its rows, a hairline above all but the

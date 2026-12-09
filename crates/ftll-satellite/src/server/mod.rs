@@ -144,6 +144,12 @@ impl<B: Backend> Server<B> {
                 return;
             }
         };
+        // terminal
+        let Some((incoming, request)) =
+            crate::terminal::serve::request(&self.orchestrator, incoming, link, request)
+        else {
+            return;
+        };
         let (topic, after) = match request {
             Request::Command(command) => {
                 // Commands can wait on the backend; don't hold up this link's other requests.
@@ -194,6 +200,11 @@ impl<B: Backend> Server<B> {
                     .await;
                 return;
             }
+            // terminal: answered above.
+            Request::TerminalAttach { .. }
+            | Request::TerminalResize { .. }
+            | Request::TerminalClose { .. }
+            | Request::TerminalList { .. } => return,
         };
         if subscriptions.contains_key(&id) {
             let error = RpcError::new(
