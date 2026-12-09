@@ -28,7 +28,7 @@ const BUDGET: u64 = 2_000;
 type Arrivals = Arc<Mutex<HashMap<usize, Instant>>>;
 
 /// An app watching `thread` at `addr`, recording when each `<n>` marker arrives.
-fn watch(addr: SocketAddr, thread: ThreadId, name: &str) -> (App, Arrivals) {
+fn watch(addr: SocketAddr, auth: Option<String>, thread: ThreadId, name: &str) -> (App, Arrivals) {
     let arrivals: Arrivals = Arc::default();
     let (ready, watching) = std::sync::mpsc::channel();
     let seen = arrivals.clone();
@@ -38,6 +38,7 @@ fn watch(addr: SocketAddr, thread: ThreadId, name: &str) -> (App, Arrivals) {
             launch: None,
             name: name.into(),
             handshake_timeout: Duration::from_secs(10),
+            auth,
         },
         move |update| {
             let Update::Stream { item, .. } = update else {
@@ -94,7 +95,13 @@ async fn the_commander_adds_under_2_ms_at_p99_to_a_streamed_delta() {
     let sat_dir = root.path().join("sat");
     std::fs::create_dir_all(&sat_dir).unwrap();
     let mut daemon = Daemon::start(&sat_dir).await;
-    daemon.dial_commander("sat", commander_addr, Duration::from_secs(10));
+    let local = commander.trust().local_credential();
+    let target = ftll_satellite::uplink::Target {
+        addr: commander_addr.to_string(),
+        pin: None,
+        auth: Some(local.clone()),
+    };
+    daemon.dial_commander("sat", target, Duration::from_secs(10));
 
     let mut control = Client::connect(daemon.addr).await;
     let Ok(Reply::Project { project }) = control
@@ -141,8 +148,13 @@ async fn the_commander_adds_under_2_ms_at_p99_to_a_streamed_delta() {
         assert!(Instant::now() < deadline, "the thread reaches the commander");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    let (_direct, direct) = watch(daemon.addr, thread.id.clone(), "direct");
-    let (_through, through) = watch(commander_addr, thread.id.clone(), "through the commander");
+    let (_direct, direct) = watch(daemon.addr, None, thread.id.clone(), "direct");
+    let (_through, through) = watch(
+        commander_addr,
+        Some(local),
+        thread.id.clone(),
+        "through the commander",
+    );
 
     let key = format!("text:{run}");
     let mut sent = Vec::with_capacity(DELTAS);

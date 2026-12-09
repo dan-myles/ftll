@@ -103,6 +103,9 @@ pub enum ErrorCode {
     /// The agent backend failed or isn't running.
     Backend,
     Internal,
+    // Trust
+    /// This device's scopes don't allow the request.
+    Forbidden,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

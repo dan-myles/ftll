@@ -7,11 +7,16 @@
 //! arrives as [`UplinkNotice::Load`] every few seconds and is not logged.
 //!
 //! Wire names are dotted under `machine.`, as every subject's are.
+//!
+//! **Devices** (the second half) are the machines and apps a commander has paired: who may link,
+//! in which role, with which [`Scope`]s. A device presents a [`Credential`] in `Hello.auth`.
+//! Their wire names are dotted under `device.`.
 
 use serde::{Deserialize, Serialize};
 
 use crate::Millis;
 use crate::ids::{LogId, MachineId};
+use crate::link::Role;
 
 /// One machine in the commander's registry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +90,36 @@ pub enum Command {
     /// Every machine the commander knows. Replies [`crate::Reply::Machines`].
     #[serde(rename = "machine.list")]
     List,
+    // Trust
+    /// Every paired or pending device. Replies [`crate::Reply::Devices`]. Needs `admin`.
+    #[serde(rename = "device.list")]
+    DeviceList,
+    /// A one-time pairing link for a new device in `role`, good for `ttl_secs` (15 minutes when
+    /// `None`, a day at most). A client's link carries `scopes` (`read` and `operate` when
+    /// empty). `host` overrides the address the link names. Replies [`crate::Reply::Pairing`].
+    /// Needs `admin`.
+    #[serde(rename = "device.pair")]
+    DevicePair {
+        role: Role,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        scopes: Vec<Scope>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ttl_secs: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
+    },
+    /// Admit a pending device, a client with `scopes` (`read` and `operate` when `None`).
+    /// Replies [`crate::Reply::Device`]. Needs `admin`.
+    #[serde(rename = "device.approve")]
+    DeviceApprove {
+        device: DeviceId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scopes: Option<Vec<Scope>>,
+    },
+    /// Forget a device's token and close its links, at once. Replies [`crate::Reply::Revoked`].
+    /// Needs `admin`.
+    #[serde(rename = "device.revoke")]
+    DeviceRevoke { device: DeviceId },
 }
 
 /// What happened to the registry, in the commander's log.
@@ -99,6 +134,188 @@ pub enum Event {
     Online { machine: MachineId, load: Load },
     #[serde(rename = "machine.offline")]
     Offline { machine: MachineId, last_seen: Millis },
+}
+
+// Trust
+
+/// A paired or pending device, as the commander names it: `dev_` and base32.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DeviceId(pub String);
+
+impl DeviceId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for DeviceId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<&str> for DeviceId {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+/// What a client may do. Scopes only narrow: a device never gains one after pairing, and `read`
+/// comes with every client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    /// Follow the shell and threads, read diffs and blobs, search.
+    Read,
+    /// Send messages, answer approvals, interrupt, manage threads and projects, terminals.
+    Operate,
+    /// Pair, approve and revoke devices; config and secrets.
+    Admin,
+}
+
+impl Scope {
+    pub const ALL: [Scope; 3] = [Scope::Read, Scope::Operate, Scope::Admin];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Scope::Read => "read",
+            Scope::Operate => "operate",
+            Scope::Admin => "admin",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|scope| scope.name() == text)
+    }
+}
+
+impl std::fmt::Display for Scope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceStatus {
+    /// Asked to join without a code; a person must approve it.
+    Pending,
+    Active,
+}
+
+/// A device the commander knows. Its token is never here: the commander keeps only its hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: DeviceId,
+    /// What it called itself when it paired: a satellite's machine name, an app's device name.
+    pub name: String,
+    /// `client` or `satellite`.
+    pub role: Role,
+    /// A client's scopes; empty for a satellite, which has one fixed set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<Scope>,
+    pub status: DeviceStatus,
+    pub created: Millis,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<Millis>,
+    /// A pending device's six-word comparison phrase, which the device shows too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phrase: Option<String>,
+    /// Its links open now.
+    #[serde(default)]
+    pub links: u32,
+}
+
+/// The answer to [`Command::DevicePair`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pairing {
+    /// `ftll://<host>:<port>/#<code>.<fingerprint>`. Holds a secret until it is used or expires.
+    pub link: String,
+    pub role: Role,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<Scope>,
+    pub expires: Millis,
+    /// The commander's certificate fingerprint, which the link pins.
+    pub fingerprint: String,
+    /// Why another machine may not reach the link's address, when that is likely.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+/// What a dialer puts in `Hello.auth`: `<kind>:<secret>`.
+///
+/// - `local:<token>`: the token in the commander's `local.token`, readable only by its user.
+///   Accepted only from this machine.
+/// - `token:<token>`: a paired device's token.
+/// - `code:<code>:<token>`: a pairing code from a link, redeemed for this device's new token.
+///   The device makes the token, so a retry after a lost answer presents the same pair and is
+///   admitted as the same device.
+/// - `ask:<token>`: no code; register `token` as pending until a person approves it.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Credential {
+    Local(String),
+    Token(String),
+    Code { code: String, token: String },
+    Ask(String),
+}
+
+/// Longest secret part a credential may carry; real ones are 26 or 52 characters.
+pub const MAX_SECRET: usize = 128;
+
+impl Credential {
+    /// Reads `Hello.auth`. Says what's wrong without echoing a secret back.
+    pub fn parse(auth: &str) -> Result<Self, String> {
+        fn secret(part: &str) -> Result<String, String> {
+            if part.is_empty() || part.len() > MAX_SECRET || !part.bytes().all(|b| b.is_ascii_alphanumeric())
+            {
+                Err("the credential is malformed".into())
+            } else {
+                Ok(part.to_owned())
+            }
+        }
+        let (kind, rest) = auth
+            .split_once(':')
+            .ok_or_else(|| "the credential has no kind; expected local:, token:, code: or ask:".to_owned())?;
+        match kind {
+            "local" => Ok(Credential::Local(secret(rest)?)),
+            "token" => Ok(Credential::Token(secret(rest)?)),
+            "ask" => Ok(Credential::Ask(secret(rest)?)),
+            "code" => {
+                let (code, token) = rest
+                    .split_once(':')
+                    .ok_or_else(|| "a code credential is code:<code>:<token>".to_owned())?;
+                Ok(Credential::Code {
+                    code: secret(code)?,
+                    token: secret(token)?,
+                })
+            }
+            _ => Err("unknown credential kind; expected local:, token:, code: or ask:".into()),
+        }
+    }
+
+    /// As `Hello.auth`.
+    pub fn to_auth(&self) -> String {
+        match self {
+            Credential::Local(token) => format!("local:{token}"),
+            Credential::Token(token) => format!("token:{token}"),
+            Credential::Code { code, token } => format!("code:{code}:{token}"),
+            Credential::Ask(token) => format!("ask:{token}"),
+        }
+    }
+}
+
+/// Credentials are secrets: debug output names only the kind.
+impl std::fmt::Debug for Credential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let kind = match self {
+            Credential::Local(_) => "Local",
+            Credential::Token(_) => "Token",
+            Credential::Code { .. } => "Code",
+            Credential::Ask(_) => "Ask",
+        };
+        write!(f, "Credential::{kind}(..)")
+    }
 }
 
 #[cfg(test)]
@@ -155,5 +372,80 @@ mod tests {
         );
         assert_eq!(serde_json::from_str::<crate::EventRecord>(&json).unwrap(), record);
         assert!(offline.is_commander_event() && !offline.in_shell() && offline.thread().is_none());
+    }
+
+    // Trust
+    #[test]
+    fn device_commands_use_dotted_names_and_skip_defaults() {
+        let pair = crate::Command::Machine(Command::DevicePair {
+            role: Role::Client,
+            scopes: vec![Scope::Read],
+            ttl_secs: None,
+            host: None,
+        });
+        let json = serde_json::to_string(&pair).unwrap();
+        assert_eq!(
+            json,
+            r#"{"command":"device.pair","role":"client","scopes":["read"]}"#
+        );
+        assert_eq!(serde_json::from_str::<crate::Command>(&json).unwrap(), pair);
+        let revoke: crate::Command =
+            serde_json::from_str(r#"{"command":"device.revoke","device":"dev_a"}"#).unwrap();
+        assert_eq!(
+            revoke,
+            crate::Command::Machine(Command::DeviceRevoke {
+                device: "dev_a".into()
+            })
+        );
+        let approve: crate::Command =
+            serde_json::from_str(r#"{"command":"device.approve","device":"dev_b"}"#).unwrap();
+        assert_eq!(
+            approve,
+            crate::Command::Machine(Command::DeviceApprove {
+                device: "dev_b".into(),
+                scopes: None
+            })
+        );
+        assert!(!approve.is_machine_command());
+    }
+
+    #[test]
+    fn credentials_round_trip_and_hide_their_secrets() {
+        for credential in [
+            Credential::Local("abc".into()),
+            Credential::Token("def".into()),
+            Credential::Code {
+                code: "ghi".into(),
+                token: "jkl".into(),
+            },
+            Credential::Ask("mno".into()),
+        ] {
+            let auth = credential.to_auth();
+            assert_eq!(Credential::parse(&auth), Ok(credential.clone()));
+            let debug = format!("{credential:?}");
+            assert!(
+                !["abc", "def", "ghi", "jkl", "mno"]
+                    .iter()
+                    .any(|s| debug.contains(s)),
+                "{debug}"
+            );
+        }
+        for bad in [
+            "",
+            "token",
+            "token:",
+            "code:abc",
+            "code::abc",
+            "secret:abc",
+            "token:a b",
+            "token:a:b",
+            "ask:é",
+        ] {
+            let error = Credential::parse(bad).unwrap_err();
+            assert!(!error.is_empty(), "{bad:?}");
+        }
+        assert!(Credential::parse(&format!("token:{}", "a".repeat(MAX_SECRET + 1))).is_err());
+        assert_eq!(Scope::parse("operate"), Some(Scope::Operate));
+        assert_eq!(Scope::parse("root"), None);
     }
 }

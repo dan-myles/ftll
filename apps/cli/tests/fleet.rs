@@ -75,6 +75,7 @@ async fn an_app_resumes_after_its_satellite_is_killed_and_restarted() {
             launch: None,
             name: "fleet test".into(),
             handshake_timeout: Duration::from_secs(5),
+            auth: None,
         },
         move |update| {
             let _ = tx.send(update);

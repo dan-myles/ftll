@@ -61,7 +61,9 @@ use serde::{Deserialize, Serialize};
 /// 8: git: thread workspaces, `git.*` commands and git status on thread streams.
 /// 9: the commander: satellites register and stream their log to it (`subscribe_log`), thread
 /// snapshots name their log, and commands and events gain a variant per commander subject.
-pub const PROTOCOL_VERSION: u32 = 9;
+/// 10: trust: credentials in `Hello.auth`, `device.*` commands and replies, and
+/// `ErrorCode::Forbidden` for a request outside a device's scopes.
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

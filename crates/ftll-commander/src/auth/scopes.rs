@@ -1,0 +1,151 @@
+//! Which [`Scope`] each request needs. Every request a client sends is checked against its
+//! device's scopes before the commander does anything with it ([`super::Identity::allow`]).
+//!
+//! The matches are exhaustive on purpose: a new command doesn't compile until someone decides
+//! what it needs.
+
+use ftll_protocol::machine::{self, Scope};
+use ftll_protocol::{Command, Request};
+
+/// What a client gets when its pairing names no scopes.
+pub const DEFAULT: [Scope; 2] = [Scope::Read, Scope::Operate];
+
+/// Sorted, without repeats, and always with `read`: every client may read.
+pub fn normalize(mut scopes: Vec<Scope>) -> Vec<Scope> {
+    scopes.push(Scope::Read);
+    scopes.sort();
+    scopes.dedup();
+    scopes
+}
+
+/// The scope `request` needs.
+pub fn required(request: &Request) -> Scope {
+    match request {
+        Request::SubscribeShell { .. }
+        | Request::SubscribeThread { .. }
+        | Request::Unsubscribe { .. }
+        | Request::BlobGet { .. } => Scope::Read,
+        Request::BlobPut { .. } => Scope::Operate,
+        // Only a commander asks a satellite for its log; no client may ask the commander.
+        Request::SubscribeLog { .. } => Scope::Admin,
+        Request::Command(command) => command_scope(command),
+    }
+}
+
+fn command_scope(command: &Command) -> Scope {
+    match command {
+        Command::ProjectList
+        | Command::ThreadSearch { .. }
+        | Command::GitRefresh { .. }
+        | Command::GitRefs { .. }
+        | Command::GitWorktrees { .. }
+        | Command::GitDiff { .. }
+        | Command::GitCommits { .. } => Scope::Read,
+        Command::ProjectAdd { .. }
+        | Command::ThreadCreate { .. }
+        | Command::MessageSend { .. }
+        | Command::RunInterrupt { .. }
+        | Command::ApprovalRespond { .. }
+        | Command::ThreadRename { .. }
+        | Command::ThreadRegenerateTitle { .. }
+        | Command::ThreadShelve { .. }
+        | Command::ThreadRestore { .. }
+        | Command::ThreadReorder { .. }
+        | Command::ThreadMarkRead { .. }
+        | Command::ThreadMarkUnread { .. }
+        | Command::ThreadResume { .. }
+        | Command::ThreadDelete { .. }
+        | Command::ThreadFork { .. }
+        | Command::ScratchCreate { .. }
+        | Command::ProjectPromote { .. }
+        | Command::ProjectPin { .. }
+        | Command::ProjectArchive { .. }
+        | Command::GitBranchCreate { .. }
+        | Command::GitSwitch { .. }
+        | Command::GitWorktreeRemove { .. } => Scope::Operate,
+        Command::Machine(command) => match command {
+            machine::Command::List => Scope::Read,
+            machine::Command::DeviceList
+            | machine::Command::DevicePair { .. }
+            | machine::Command::DeviceApprove { .. }
+            | machine::Command::DeviceRevoke { .. } => Scope::Admin,
+        },
+        // MCP servers, skills and secrets.
+        Command::Config(_) => Scope::Admin,
+        Command::Placement(_) | Command::Hub(_) | Command::Automation(_) | Command::Captain(_) => {
+            Scope::Operate
+        }
+    }
+}
+
+/// What `request` is, for a refusal: "send `message.send`".
+pub fn describe(request: &Request) -> String {
+    match request {
+        Request::Command(command) => {
+            let name = serde_json::to_value(command)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .get("command")
+                        .and_then(|name| name.as_str())
+                        .map(str::to_owned)
+                })
+                .unwrap_or_else(|| "that command".into());
+            format!("send `{name}`")
+        }
+        Request::SubscribeShell { .. } => "follow the shell".into(),
+        Request::SubscribeThread { .. } => "follow a thread".into(),
+        Request::Unsubscribe { .. } => "unsubscribe".into(),
+        Request::BlobGet { .. } => "read blobs".into(),
+        Request::BlobPut { .. } => "store blobs".into(),
+        Request::SubscribeLog { .. } => "follow a machine's log".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn command(json: &str) -> Request {
+        Request::Command(serde_json::from_str(json).unwrap())
+    }
+
+    #[test]
+    fn reading_operating_and_administering_need_their_scopes() {
+        assert_eq!(required(&Request::SubscribeShell { after: None }), Scope::Read);
+        assert_eq!(required(&command(r#"{"command":"project.list"}"#)), Scope::Read);
+        assert_eq!(required(&command(r#"{"command":"machine.list"}"#)), Scope::Read);
+        assert_eq!(
+            required(&command(r#"{"command":"message.send","thread":"t","text":"hi"}"#)),
+            Scope::Operate
+        );
+        assert_eq!(
+            required(&command(
+                r#"{"command":"approval.respond","thread":"t","approval":"a","decision":"once"}"#
+            )),
+            Scope::Operate
+        );
+        assert_eq!(
+            required(&command(r#"{"command":"device.revoke","device":"dev_a"}"#)),
+            Scope::Admin
+        );
+        assert_eq!(
+            required(&command(r#"{"command":"device.pair","role":"client"}"#)),
+            Scope::Admin
+        );
+        assert_eq!(required(&Request::SubscribeLog { after: None }), Scope::Admin);
+    }
+
+    #[test]
+    fn scopes_always_include_read() {
+        assert_eq!(normalize(vec![]), vec![Scope::Read]);
+        assert_eq!(
+            normalize(vec![Scope::Admin, Scope::Operate, Scope::Admin]),
+            vec![Scope::Read, Scope::Operate, Scope::Admin]
+        );
+        assert_eq!(
+            describe(&command(r#"{"command":"message.send","thread":"t","text":"hi"}"#)),
+            "send `message.send`"
+        );
+    }
+}

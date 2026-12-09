@@ -16,6 +16,7 @@ use ftll_protocol::{ClientRequest, Command, ErrorCode, Reply, Request, RequestId
 use tokio::task::AbortHandle;
 
 use super::{Commander, closed_cleanly, subscriptions};
+use crate::auth::{self, Identity};
 
 /// A link's subscription tasks, stopped however the link ends.
 #[derive(Default)]
@@ -29,14 +30,19 @@ impl Drop for Subscriptions {
     }
 }
 
-pub async fn serve(commander: Arc<Commander>, link: Link, mut incoming: Incoming) -> Result<(), LinkError> {
+pub async fn serve(
+    commander: Arc<Commander>,
+    link: Link,
+    mut incoming: Incoming,
+    identity: Identity,
+) -> Result<(), LinkError> {
     tracing::info!(client = %link.remote().name, peer = %link.remote().peer, "client linked");
     let mut subscriptions = Subscriptions::default();
     while let Some(inbound) = incoming.next().await {
         match inbound {
             Inbound::Request(request) => {
                 subscriptions.0.retain(|_, task| !task.is_finished());
-                handle(&commander, request, &link, &mut subscriptions.0).await;
+                handle(&commander, &identity, request, &link, &mut subscriptions.0).await;
             }
             Inbound::Notify(payload) => tracing::debug!(?payload, "ignored a notification from a client"),
         }
@@ -50,6 +56,7 @@ pub async fn serve(commander: Arc<Commander>, link: Link, mut incoming: Incoming
 
 async fn handle(
     commander: &Arc<Commander>,
+    identity: &Identity,
     incoming: IncomingRequest,
     link: &Link,
     subscriptions: &mut HashMap<RequestId, AbortHandle>,
@@ -61,9 +68,14 @@ async fn handle(
             return;
         }
     };
+    // Trust: every request is checked against the device's scopes first.
+    if let Err(error) = identity.allow(&request) {
+        let _ = incoming.fail(error);
+        return;
+    }
     let started = match request {
         Request::Command(command) => {
-            let _ = answer(incoming, command_outcome(commander, command).await);
+            let _ = answer(incoming, command_outcome(commander, identity, command).await);
             return;
         }
         Request::Unsubscribe { subscription } => {
@@ -122,7 +134,17 @@ fn internal(error: crate::Error) -> RpcError {
 }
 
 /// What the commander answers itself. Reads only, so a repeat is as safe as the first.
-async fn command_outcome(commander: &Commander, command: Command) -> Result<Reply, RpcError> {
+async fn command_outcome(
+    commander: &Commander,
+    identity: &Identity,
+    command: Command,
+) -> Result<Reply, RpcError> {
+    // Trust
+    if let Command::Machine(machine) = &command
+        && let Some(outcome) = auth::command(commander.trust(), identity, machine).await
+    {
+        return outcome;
+    }
     match command {
         Command::Machine(machine::Command::List) => Ok(Reply::Machines {
             machines: commander.read(|core| core.machines()).await,

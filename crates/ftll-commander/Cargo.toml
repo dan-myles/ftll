@@ -12,6 +12,7 @@ ftll-link.workspace = true
 ftll-protocol.workspace = true
 ftll-store.workspace = true
 futures-util.workspace = true
+if-addrs.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -67,6 +67,7 @@ fn app(daemon: &Daemon) -> ftll_client::Client {
             launch: None,
             name: "blobs".into(),
             handshake_timeout: WAIT,
+            auth: None,
         },
         |_| {},
     )

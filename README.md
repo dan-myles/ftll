@@ -36,7 +36,7 @@ threads; routing commands through it, and `ftll up` running both, come next. See
 
 ```text
 apps/desktop          ftll-desktop: the macOS, Windows and Linux app (a thin Rune host)
-apps/cli              ftll: the headless binary (up, satellite, commander, doctor)
+apps/cli              ftll: the headless binary (up, satellite, commander, pair, join, devices, doctor)
 apps/web              the app on WebGPU, connecting to a commander (planned)
 apps/mobile           iOS and Android hosts (planned)
 apps/www              the website (planned)
@@ -48,6 +48,7 @@ crates/ftll-link      machine links: transports, symmetric framing, reconnect, l
 crates/ftll-satellite the satellite role: a machine's projects, threads and agent backends
 crates/ftll-commander the commander role: the machine registry and a mirror of every satellite's log
 crates/ftll-store     the event log, its projections and receipts, per-subject migrations
+crates/ftll-keychain  device tokens in the macOS Keychain, the Secret Service, or a private file
 crates/ftll-testkit   test helpers: scripted backend, test client, a Fleet of a commander and satellites
 crates/ftll-backend   the interface agent backends implement
 crates/ftll-opencode  OpenCode as a backend
@@ -66,7 +67,11 @@ cargo desktop -- --snap ftll.png --scene streaming   # render a scene headless (
 cargo ftll up                                   # run this machine's FTLL on 127.0.0.1:7420 with `opencode serve`
 cargo ftll up --no-opencode                     # ...without an agent backend
 cargo ftll commander --port 7421                # a commander alone (data in ~/.ftll/commander)
-cargo ftll satellite --commander 127.0.0.1:7421 # a satellite that dials it
+cargo ftll satellite --commander 127.0.0.1:7421 # a satellite on this machine that dials it (local token)
+cargo ftll commander --listen lan               # take other machines' links over TLS (or --listen tailscale)
+cargo ftll pair                                 # on the commander: a one-time link and QR for a satellite
+cargo ftll join 'ftll://…'                      # on the other machine: pair it, then `ftll satellite`
+cargo ftll devices                              # list, approve or revoke paired machines and apps
 cargo ftll doctor                               # check OpenCode, the data folder and the port
 cargo test --workspace
 cargo lint

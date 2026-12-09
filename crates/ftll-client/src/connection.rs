@@ -68,6 +68,12 @@ pub struct ClientConfig {
     pub name: String,
     /// Bounds connecting and the handshake; see [`HANDSHAKE_TIMEOUT`].
     pub handshake_timeout: Duration,
+    // Trust
+    /// `Hello.auth`. With `launch` set (this machine's FTLL), the commander's local token is read
+    /// from its data folder ([`crate::local::local_auth`]) on the connection's thread before each
+    /// round of dialing, so a commander started after the app is still reached; this is the
+    /// fallback when there is none.
+    pub auth: Option<String>,
 }
 
 /// The outcome of a blob request: the bytes or the blob's id, or why not.
@@ -173,6 +179,7 @@ async fn run(
     let mut link = LinkConfig::new(Role::Client, config.name.clone());
     link.handshake_timeout = config.handshake_timeout;
     link.max_frame = MAX_FRAME;
+    link.auth = config.auth.clone();
     link.software = Some(concat!("ftll-client ", env!("CARGO_PKG_VERSION")).into());
     let (done_tx, done) = mpsc::unbounded_channel();
     let mut session = Connection {
@@ -188,6 +195,9 @@ async fn run(
     };
     let cursor = Cursor::<()>::new();
     loop {
+        if config.launch.is_some() {
+            link.auth = crate::local::local_auth().or_else(|| config.auth.clone());
+        }
         let reconnect = Reconnect::new(dialer.clone(), link.clone()).backoff(BACKOFF);
         let report = report(reconnect.status(), sink.clone());
         tokio::pin!(report);

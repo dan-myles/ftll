@@ -1,0 +1,18 @@
+[package]
+name = "ftll-keychain"
+description = "Device credentials in the OS keychain: macOS Keychain, Linux Secret Service, or a file only this user reads"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+tracing.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

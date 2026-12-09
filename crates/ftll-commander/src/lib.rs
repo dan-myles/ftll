@@ -8,7 +8,9 @@
 //! served from the mirrors, also while a satellite is offline.
 //!
 //! - [`config`]: flags, environment and the data folder (`~/.ftll/commander`).
-//! - [`auth`]: who may link: the seam pairing (unit C3) fills; trust loopback until then.
+//! - [`auth`]: who may link: TLS with a pinned certificate, the local token, paired devices and
+//!   their scopes, pairing codes, approval and revocation.
+//! - [`listen`]: where the commander listens (`--listen lan|tailscale|ADDR`).
 //! - [`core`]: the state and every change to it, in SQLite, synchronous.
 //! - [`registry`]: machines, their status and load.
 //! - [`mirror`]: one satellite log's mirror.
@@ -19,6 +21,7 @@
 pub mod auth;
 pub mod config;
 pub mod core;
+pub mod listen;
 pub mod mirror;
 pub mod registry;
 pub mod schema;
@@ -26,7 +29,6 @@ pub mod server;
 
 use std::net::SocketAddr;
 
-use ftll_link::transport::tcp::TcpListener;
 use ftll_protocol::LogId;
 
 pub use config::{Config, DEFAULT_PORT};
@@ -57,8 +59,8 @@ pub enum Error {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// Runs the commander `config` describes until its listener fails. `listening` is told the
-/// address once it is bound, after the commander's data is open and recovered.
+/// Runs the commander `config` describes until a listener fails. `listening` is told the loopback
+/// address once everything is bound, after the commander's data is open and recovered.
 pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
     std::fs::create_dir_all(&config.data_dir)?;
     // One commander per data folder. Held for its life; the OS releases it however we exit.
@@ -70,11 +72,28 @@ pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io:
         ))
     })?;
     let commander = Commander::open(&config.data_dir, config.name.clone()).await?;
-    let listener = TcpListener::bind((config.listen.as_str(), config.port)).await?;
-    let addr = listener.local_addr()?;
-    tracing::info!(%addr, data = %config.data_dir.display(), log = %commander.log(), "ftll commander listening");
-    listening(addr);
-    let served = commander.serve(listener).await;
+    let bound = listen::bind(&config.listen, config.port).await?;
+    commander
+        .trust()
+        .advertise(bound.advertise.clone(), bound.warning.clone());
+    tracing::info!(
+        addr = %bound.local,
+        pairing = %bound.advertise,
+        fingerprint = %commander.trust().fingerprint(),
+        data = %config.data_dir.display(),
+        log = %commander.log(),
+        "ftll commander listening"
+    );
+    listening(bound.local);
+    let mut serving = tokio::task::JoinSet::new();
+    for listener in bound.listeners {
+        serving.spawn(commander.clone().serve(listener));
+    }
+    let served = match serving.join_next().await {
+        Some(Ok(served)) => served,
+        Some(Err(error)) => Err(std::io::Error::other(error)),
+        None => Ok(()),
+    };
     drop(lock);
     served
 }

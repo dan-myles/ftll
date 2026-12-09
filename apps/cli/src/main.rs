@@ -4,7 +4,10 @@
 //! ftll up [--port N] [--data-dir D] [--name N] [--no-opencode] [--opencode-bin P]
 //! ftll satellite [--stdio] [--port N] [--data-dir D] [--name N] [--no-opencode] [--opencode-bin P]
 //!                [--commander ADDR]
-//! ftll commander [--listen ADDR] [--port N] [--data-dir D] [--name N]
+//! ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir D] [--name N]
+//! ftll pair [--role satellite|client] [--scopes …] [--ttl 15m] [--host H] [--port N] [--data-dir D]
+//! ftll join <ftll://link | host:port> [--role satellite|client] [--name N] [--data-dir D]
+//! ftll devices [list | approve ID | revoke ID] [--port N] [--data-dir D]
 //! ftll doctor [--port N] [--data-dir D] [--opencode-bin P]
 //! ftll --version
 //! ```
@@ -15,6 +18,7 @@
 //! under `ftll --watchdog`, a mode of this same binary that only a satellite starts.
 
 mod doctor;
+mod trust;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -30,11 +34,17 @@ commands:
   up          run this machine's FTLL (for now, only its satellite) on port 7420
   satellite   run a satellite: the role that owns this machine's projects, threads and agents
   commander   run a commander: the role that knows every machine and mirrors their threads
+  pair        print a one-time link (and QR code) that pairs another machine or app with this commander
+  join        pair this machine with a commander, from the link `ftll pair` printed there
+  devices     list, approve or revoke the machines and apps paired with this commander
   doctor      check that this machine can run FTLL
   --version   print the version
 
 ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--commander ADDR]
-ftll commander [--listen ADDR] [--port N] [--data-dir PATH] [--name NAME]
+ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME]
+ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--port N] [--data-dir PATH]
+ftll join <ftll://link | host:port> [--role satellite|client] [--name NAME] [--data-dir PATH]
+ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--port N] [--data-dir PATH]
 ftll up [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH]
 ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH]";
 
@@ -58,6 +68,9 @@ fn main() -> ExitCode {
         "satellite" => role(Role::Satellite, rest),
         "up" => role(Role::Up, rest),
         "commander" => commander(rest),
+        "pair" => trust::pair(rest),
+        "join" => trust::join(rest),
+        "devices" => trust::devices(rest),
         "doctor" => doctor::run(rest),
         other => {
             eprintln!("ftll: unknown command {other}\n{USAGE}");
@@ -74,6 +87,14 @@ enum Role {
 }
 
 fn role(role: Role, args: Vec<String>) -> ExitCode {
+    // `--listen` belongs to the commander, which `ftll up` doesn't run yet.
+    if role == Role::Up && args.iter().any(|arg| arg == "--listen") {
+        eprintln!(
+            "ftll: `ftll up` doesn't run a commander yet, so it has nothing to listen for other machines with; \
+             run `ftll commander --listen lan|tailscale|ADDR` beside it"
+        );
+        return ExitCode::from(2);
+    }
     let config = match ftll_satellite::Config::from_args(args) {
         Ok(config) => config,
         Err(error) => {

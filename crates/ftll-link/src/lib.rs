@@ -11,17 +11,20 @@
 //! [`reconnect::Reconnect`] keeps a dialed link up with jittered backoff and calls the caller's
 //! resume hook with its last cursor on every new link.
 //!
-//! Trust (TLS, pairing codes, device tokens) plugs in at two seams: a [`transport::Stream`] can be
-//! wrapped before the handshake, and the accepting side's [`Authenticator`] decides who to admit.
+//! Trust plugs in at two seams: a [`transport::Stream`] is wrapped in [`tls`] before the handshake,
+//! and the accepting side's [`Authenticator`] decides who to admit. [`pairing`] holds what both
+//! ends derive when a device pairs: links, codes, tokens, fingerprints and comparison phrases.
 
 mod error;
 pub mod frame;
 mod handshake;
 pub mod lane;
 mod link;
+pub mod pairing;
 pub mod reconnect;
 mod rng;
 pub mod testing;
+pub mod tls;
 pub mod transport;
 
 pub use error::LinkError;

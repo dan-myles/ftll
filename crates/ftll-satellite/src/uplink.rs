@@ -11,6 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ftll_backend::Backend;
+use ftll_link::pairing::Fingerprint;
+use ftll_link::tls::{MaybeTls, Pin, TlsDialer};
 use ftll_link::transport::tcp::TcpDialer;
 use ftll_link::{Cursor, Incoming, Link, LinkConfig, LinkError, Reconnect, Session, Stopped};
 use ftll_protocol::link::{Role, Welcome};
@@ -103,26 +105,78 @@ pub fn link_config<B: Backend>(server: &Server<B>) -> LinkConfig {
     config
 }
 
-/// Keeps a link to the commander at `addr` (`host:port`) up until `shutdown`, or until the
-/// commander refuses this satellite for good (a version or role mismatch, a bad credential).
+// Trust
+/// Where the commander is and how this satellite proves itself: see [`crate::trust`].
+#[derive(Clone)]
+pub struct Target {
+    /// `host:port`.
+    pub addr: String,
+    /// The commander's certificate fingerprint: dial with TLS and accept only it.
+    pub pin: Option<Fingerprint>,
+    /// `Hello.auth`: a device token, or the local token on this machine.
+    pub auth: Option<String>,
+}
+
+/// The credential is a secret: debug output leaves it out.
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target")
+            .field("addr", &self.addr)
+            .field("pin", &self.pin)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A plaintext address with no credential, as in tests whose commander trusts its own process.
+impl From<String> for Target {
+    fn from(addr: String) -> Self {
+        Self {
+            addr,
+            pin: None,
+            auth: None,
+        }
+    }
+}
+
+impl From<std::net::SocketAddr> for Target {
+    fn from(addr: std::net::SocketAddr) -> Self {
+        addr.to_string().into()
+    }
+}
+
+impl Target {
+    fn dialer(&self) -> MaybeTls<TcpDialer> {
+        let tcp = TcpDialer::new(self.addr.clone());
+        match self.pin {
+            Some(fingerprint) => MaybeTls::Tls(TlsDialer::new(tcp, Pin::Exact(fingerprint))),
+            None => MaybeTls::Plain(tcp),
+        }
+    }
+}
+
+/// Keeps a link to the commander at `target` up until `shutdown`, or until the commander refuses
+/// this satellite for good (a version or role mismatch, a bad or revoked credential).
 pub async fn run<B: Backend>(
     server: Arc<Server<B>>,
-    addr: String,
+    target: impl Into<Target>,
     shutdown: impl Future<Output = ()>,
 ) -> Stopped {
-    run_with(server, addr, HEARTBEAT, shutdown).await
+    run_with(server, target, HEARTBEAT, shutdown).await
 }
 
 /// As [`run`], with a heartbeat of `heartbeat`.
 pub async fn run_with<B: Backend>(
     server: Arc<Server<B>>,
-    addr: String,
+    target: impl Into<Target>,
     heartbeat: Duration,
     shutdown: impl Future<Output = ()>,
 ) -> Stopped {
-    let config = link_config(&server);
+    let target = target.into();
+    let addr = target.addr.clone();
+    let mut config = link_config(&server);
+    config.auth = target.auth.clone();
     let mut session = Commander { server, heartbeat };
-    let stopped = Reconnect::new(TcpDialer::new(addr.clone()), config)
+    let stopped = Reconnect::new(target.dialer(), config)
         .run(&mut session, &Cursor::new(), shutdown)
         .await;
     if let Stopped::Refused(refusal) = &stopped {

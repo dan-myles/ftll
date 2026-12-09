@@ -1,9 +1,11 @@
-//! `ftll commander [--listen ADDR] [--port N] [--data-dir PATH] [--name NAME]`
+//! `ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME]`
 //!
 //! Environment: `FTLL_DATA_DIR` (the data folder's parent, default `~/.ftll`), `FTLL_MACHINE`
 //! (what `--name` sets).
 
 use std::path::PathBuf;
+
+pub use crate::listen::Listen;
 
 pub const DEFAULT_PORT: u16 = 7420;
 /// Under the parent data folder.
@@ -11,13 +13,14 @@ pub const FOLDER: &str = "commander";
 /// Held while a commander runs, so two never share a data folder.
 pub const LOCK: &str = "commander.lock";
 
-pub const USAGE: &str = "ftll commander [--listen ADDR] [--port N] [--data-dir PATH] [--name NAME]";
+pub const USAGE: &str =
+    "ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME]";
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// The address to listen on; loopback by default. Links from other machines are refused
-    /// until they can pair, whatever this is.
-    pub listen: String,
+    /// Where to listen besides loopback; loopback only by default. Other machines link over TLS
+    /// and must pair first.
+    pub listen: Listen,
     /// 0 picks a free port.
     pub port: u16,
     pub data_dir: PathBuf,
@@ -45,7 +48,7 @@ pub fn default_data_dir() -> std::io::Result<PathBuf> {
 impl Config {
     pub fn from_args(args: impl IntoIterator<Item = String>) -> std::io::Result<Self> {
         let mut config = Config {
-            listen: "127.0.0.1".into(),
+            listen: Listen::Loopback,
             port: DEFAULT_PORT,
             data_dir: default_data_dir()?,
             name: std::env::var("FTLL_MACHINE")
@@ -56,7 +59,10 @@ impl Config {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--listen" => {
-                    config.listen = args.next().ok_or_else(|| usage("--listen needs an address"))?
+                    let listen = args
+                        .next()
+                        .ok_or_else(|| usage("--listen needs lan, tailscale or an address"))?;
+                    config.listen = Listen::parse(&listen).map_err(|error| usage(&error))?
                 }
                 "--port" => {
                     config.port = args
@@ -96,14 +102,15 @@ mod tests {
         ];
         let config = Config::from_args(args.map(String::from)).unwrap();
         assert_eq!(
+            (config.listen, config.port, config.data_dir, config.name.as_str()),
             (
-                config.listen.as_str(),
-                config.port,
-                config.data_dir,
-                config.name.as_str()
-            ),
-            ("0.0.0.0", 0, PathBuf::from("/tmp/c"), "hq")
+                Listen::Addr("0.0.0.0".parse().unwrap()),
+                0,
+                PathBuf::from("/tmp/c"),
+                "hq"
+            )
         );
+        assert!(Config::from_args(["--listen".to_owned(), "wifi".to_owned()]).is_err());
         assert!(Config::from_args(["--port".to_owned(), "x".to_owned()]).is_err());
         assert!(Config::from_args(["--bogus".to_owned()]).is_err());
     }

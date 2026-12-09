@@ -773,6 +773,7 @@ async fn a_large_diff_comes_as_a_blob_on_a_lane() {
             launch: None,
             name: "git".into(),
             handshake_timeout: WAIT,
+            auth: None,
         },
         |_| {},
     )

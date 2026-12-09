@@ -1,0 +1,781 @@
+//! Pairing machines and apps with a commander: `ftll pair`, `ftll join` and `ftll devices`.
+//!
+//! `pair` and `devices` run on the commander's machine. They link to the running commander over
+//! loopback with its local token and send `device.*` commands, so a revocation reaches the live
+//! links the commander holds. `join` runs on the new machine: it dials the commander over TLS,
+//! pins the fingerprint from the link, and redeems the code for a token it keeps in the keychain.
+//!
+//! ```text
+//! ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host H] [--port N] [--data-dir D]
+//! ftll join <ftll://link | host:port> [--role satellite|client] [--name N] [--data-dir D]
+//! ftll devices [list | approve ID [--scopes …] | revoke ID] [--port N] [--data-dir D]
+//! ```
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use ftll_keychain::Keychain;
+use ftll_link::pairing::{self, Endpoint, Fingerprint, Join, Joined};
+use ftll_link::tls::{Pin, TlsDialer};
+use ftll_link::transport::tcp::TcpDialer;
+use ftll_link::{Dialer, Link, LinkConfig, LinkError};
+use ftll_protocol::link::{RefusalCode, Role, Welcome};
+use ftll_protocol::machine::{self, Credential, Device, DeviceStatus, Scope};
+use ftll_protocol::{ClientRequest, Command, Reply, Request, RequestId};
+
+const SOFTWARE: &str = concat!("ftll ", env!("CARGO_PKG_VERSION"));
+/// How long dialing and the handshake may take.
+const CONNECT: Duration = Duration::from_secs(10);
+/// How often a device waiting for approval asks again.
+const POLL: Duration = Duration::from_secs(1);
+
+pub const PAIR_USAGE: &str = "ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--port N] [--data-dir PATH]";
+pub const JOIN_USAGE: &str =
+    "ftll join <ftll://link | host:port> [--role satellite|client] [--name NAME] [--data-dir PATH]";
+pub const DEVICES_USAGE: &str =
+    "ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--port N] [--data-dir PATH]";
+
+/// A failure to print: usage mistakes exit 2, everything else 1.
+enum Failure {
+    Usage(String),
+    Failed(String),
+}
+
+impl Failure {
+    fn exit(self, usage: &str) -> ExitCode {
+        match self {
+            Failure::Usage(message) => {
+                eprintln!("ftll: {message}\nusage: {usage}");
+                ExitCode::from(2)
+            }
+            Failure::Failed(message) => {
+                eprintln!("ftll: {message}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+}
+
+fn failed(message: impl Into<String>) -> Failure {
+    Failure::Failed(message.into())
+}
+
+fn run<T>(future: impl Future<Output = Result<T, Failure>>) -> Result<T, Failure> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| failed(error.to_string()))?
+        .block_on(future)
+}
+
+fn finish(result: Result<(), Failure>, usage: &str) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => failure.exit(usage),
+    }
+}
+
+fn role_of(text: &str) -> Result<Role, Failure> {
+    match text {
+        "satellite" => Ok(Role::Satellite),
+        "client" => Ok(Role::Client),
+        other => Err(Failure::Usage(format!(
+            "--role is satellite or client, not {other:?}"
+        ))),
+    }
+}
+
+fn scopes_of(text: &str) -> Result<Vec<Scope>, Failure> {
+    text.split(',')
+        .filter(|part| !part.trim().is_empty())
+        .map(|part| {
+            Scope::parse(part.trim())
+                .ok_or_else(|| Failure::Usage(format!("{part:?} is not a scope; use read, operate or admin")))
+        })
+        .collect()
+}
+
+/// `90`, `90s`, `15m`, `2h` or `1d`, in seconds.
+fn ttl_of(text: &str) -> Result<u32, Failure> {
+    let (number, unit) = match text.find(|c: char| !c.is_ascii_digit()) {
+        Some(at) => text.split_at(at),
+        None => (text, "s"),
+    };
+    let multiplier = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86_400,
+        _ => 0,
+    };
+    number
+        .parse::<u32>()
+        .ok()
+        .and_then(|number| number.checked_mul(multiplier))
+        .filter(|secs| *secs > 0)
+        .ok_or_else(|| Failure::Usage(format!("--ttl takes a time such as 90s, 15m or 1h, not {text:?}")))
+}
+
+fn names(scopes: &[Scope]) -> String {
+    let names: Vec<&str> = scopes.iter().map(|scope| scope.name()).collect();
+    match names.as_slice() {
+        [] => "no scopes".into(),
+        [one] => (*one).into(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn a(role: Role) -> &'static str {
+    match role {
+        Role::Satellite => "a satellite",
+        Role::Client => "a client",
+        Role::Commander => "a commander",
+    }
+}
+
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Satellite => "satellite",
+        Role::Client => "client",
+        Role::Commander => "commander",
+    }
+}
+
+/// "in 15 minutes", "3 min ago": a duration from now in words.
+fn span(millis: i64) -> String {
+    let secs = millis.unsigned_abs() / 1000;
+    let amount = match secs {
+        0..=59 => format!("{secs} s"),
+        60..=3599 => format!("{} min", secs / 60),
+        3600..=86_399 => format!("{} h", secs / 3600),
+        _ => format!("{} days", secs / 86_400),
+    };
+    if millis >= 0 {
+        format!("in {amount}")
+    } else if secs < 5 {
+        "just now".into()
+    } else {
+        format!("{amount} ago")
+    }
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or_default()
+}
+
+/// The terminal QR code for `text`, two modules per character row.
+fn qr(text: &str) -> Option<String> {
+    use qrcode::render::unicode::Dense1x2;
+    let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
+    Some(
+        code.render::<Dense1x2>()
+            .dark_color(Dense1x2::Light)
+            .light_color(Dense1x2::Dark)
+            .quiet_zone(true)
+            .build(),
+    )
+}
+
+// The commander on this machine.
+
+/// Where this machine's commander listens and keeps its data.
+struct Local {
+    port: u16,
+    data_dir: PathBuf,
+}
+
+impl Local {
+    fn defaults() -> Result<Self, Failure> {
+        let port = match std::env::var("FTLL_PORT") {
+            Ok(port) => port
+                .parse()
+                .map_err(|_| Failure::Usage("FTLL_PORT needs a number".into()))?,
+            Err(_) => ftll_commander::DEFAULT_PORT,
+        };
+        let data_dir =
+            ftll_commander::config::default_data_dir().map_err(|error| failed(error.to_string()))?;
+        Ok(Self { port, data_dir })
+    }
+
+    /// Takes `--port` and `--data-dir` out of `args`, if this is one of them.
+    fn take(&mut self, arg: &str, args: &mut impl Iterator<Item = String>) -> Result<bool, Failure> {
+        match arg {
+            "--port" => {
+                self.port = args
+                    .next()
+                    .and_then(|port| port.parse().ok())
+                    .ok_or_else(|| Failure::Usage("--port needs a number".into()))?;
+                Ok(true)
+            }
+            "--data-dir" => {
+                self.data_dir = args
+                    .next()
+                    .ok_or_else(|| Failure::Usage("--data-dir needs the commander's data folder".into()))?
+                    .into();
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// Links to the running commander with its local token.
+    async fn link(&self, name: &str) -> Result<Link, Failure> {
+        let path = self.data_dir.join(pairing::LOCAL_TOKEN);
+        let token = pairing::read_local_token(&path)
+            .map_err(|error| failed(format!("could not read {}: {error}", path.display())))?
+            .ok_or_else(|| {
+                failed(format!(
+                    "no commander has run in {} (there is no local.token). Start one with `ftll commander`, or pass \
+                     --data-dir with its data folder",
+                    self.data_dir.display()
+                ))
+            })?;
+        let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
+        let stream = tokio::time::timeout(CONNECT, TcpDialer::new(addr.to_string()).dial())
+            .await
+            .map_err(|_| failed(format!("the commander on {addr} didn't answer")))?
+            .map_err(|_| {
+                failed(format!(
+                    "no commander is answering on {addr}. Start one with `ftll commander`, or pass --port"
+                ))
+            })?;
+        let mut config = LinkConfig::new(Role::Client, name);
+        config.auth = Some(Credential::Local(token).to_auth());
+        config.software = Some(SOFTWARE.into());
+        let (link, incoming, _) = Link::dial(stream, config)
+            .await
+            .map_err(|error| failed(format!("the commander on {addr} refused this: {error}")))?;
+        // Nothing arrives unasked on this link; drop notifications.
+        tokio::spawn(async move {
+            let mut incoming = incoming;
+            while incoming.next().await.is_some() {}
+        });
+        Ok(link)
+    }
+}
+
+async fn command(link: &Link, command: machine::Command) -> Result<Reply, Failure> {
+    let request = ClientRequest {
+        id: RequestId(format!(
+            "cli_{}",
+            pairing::base32::encode(&pairing::random::<10>())
+        )),
+        request: Request::Command(Command::Machine(command)),
+    };
+    let reply = link.request::<_, Reply>(&request).await;
+    link.close("done");
+    reply.map_err(|error| match error {
+        LinkError::Remote(error) => failed(error.message),
+        other => failed(format!("the commander didn't answer: {other}")),
+    })
+}
+
+// ftll pair
+
+pub fn pair(args: Vec<String>) -> ExitCode {
+    finish(run_pair(args), PAIR_USAGE)
+}
+
+fn run_pair(args: Vec<String>) -> Result<(), Failure> {
+    let mut local = Local::defaults()?;
+    let (mut role, mut scopes, mut ttl, mut host) = (Role::Satellite, Vec::new(), None, None);
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if local.take(&arg, &mut args)? {
+            continue;
+        }
+        let mut value = |flag: &str| {
+            args.next()
+                .ok_or_else(|| Failure::Usage(format!("{flag} needs a value")))
+        };
+        match arg.as_str() {
+            "--role" => role = role_of(&value("--role")?)?,
+            "--scopes" => scopes = scopes_of(&value("--scopes")?)?,
+            "--ttl" => ttl = Some(ttl_of(&value("--ttl")?)?),
+            "--host" => host = Some(value("--host")?),
+            other => return Err(Failure::Usage(format!("unknown argument {other}"))),
+        }
+    }
+    if role == Role::Satellite && !scopes.is_empty() {
+        return Err(Failure::Usage(
+            "--scopes is for clients; satellites have one fixed set of abilities".into(),
+        ));
+    }
+    let pairing = run(async {
+        let link = local.link("ftll pair").await?;
+        match command(
+            &link,
+            machine::Command::DevicePair {
+                role,
+                scopes,
+                ttl_secs: ttl,
+                host,
+            },
+        )
+        .await?
+        {
+            Reply::Pairing { pairing } => Ok(pairing),
+            other => Err(failed(format!("the commander answered {other:?}"))),
+        }
+    })?;
+    let what = match pairing.role {
+        Role::Client => format!("a client with {}", names(&pairing.scopes)),
+        role => a(role).to_owned(),
+    };
+    println!(
+        "Pairing link for {what}. It works once, and expires {}:\n",
+        span(pairing.expires - now())
+    );
+    println!("  {}\n", pairing.link);
+    if let Some(code) = qr(&pairing.link) {
+        println!("{code}");
+    }
+    let flag = if pairing.role == Role::Client {
+        " --role client"
+    } else {
+        ""
+    };
+    println!(
+        "On the new machine, run:\n\n  ftll join{flag} '{}'\n",
+        pairing.link
+    );
+    println!("Commander fingerprint: {}", pairing.fingerprint);
+    if let Some(warning) = pairing.warning {
+        println!("\nNote: {warning}.");
+    }
+    Ok(())
+}
+
+// ftll devices
+
+pub fn devices(args: Vec<String>) -> ExitCode {
+    finish(run_devices(args), DEVICES_USAGE)
+}
+
+fn run_devices(args: Vec<String>) -> Result<(), Failure> {
+    let mut local = Local::defaults()?;
+    let mut words = Vec::new();
+    let mut scopes = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if local.take(&arg, &mut args)? {
+            continue;
+        }
+        match arg.as_str() {
+            "--scopes" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| Failure::Usage("--scopes needs a value".into()))?;
+                scopes = Some(scopes_of(&value)?);
+            }
+            flag if flag.starts_with("--") => return Err(Failure::Usage(format!("unknown argument {flag}"))),
+            word => words.push(word.to_owned()),
+        }
+    }
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let request = match words.as_slice() {
+        [] | ["list"] => machine::Command::DeviceList,
+        ["approve", device] => machine::Command::DeviceApprove {
+            device: (*device).into(),
+            scopes,
+        },
+        ["revoke", device] => machine::Command::DeviceRevoke {
+            device: (*device).into(),
+        },
+        ["approve" | "revoke"] => {
+            return Err(Failure::Usage(format!(
+                "`ftll devices {}` needs a device id or name",
+                words[0]
+            )));
+        }
+        _ => {
+            return Err(Failure::Usage(format!(
+                "unknown devices command {:?}",
+                words.join(" ")
+            )));
+        }
+    };
+    let reply = run(async {
+        let link = local.link("ftll devices").await?;
+        command(&link, request).await
+    })?;
+    match reply {
+        Reply::Devices { devices } => print_devices(&devices),
+        Reply::Device { device } => {
+            let what = match device.role {
+                Role::Client => format!("a client with {}", names(&device.scopes)),
+                role => a(role).to_owned(),
+            };
+            println!(
+                "Approved {} ({}) as {what}. It links on its next try.",
+                device.name, device.id
+            );
+        }
+        Reply::Revoked { device, closed } => {
+            let links = match closed {
+                0 => "it had no live links".to_owned(),
+                1 => "its 1 live link is closed".to_owned(),
+                n => format!("its {n} live links are closed"),
+            };
+            println!(
+                "Revoked {} ({}): its token is forgotten and {links}. To bring it back, pair it again.",
+                device.name, device.id
+            );
+        }
+        other => return Err(failed(format!("the commander answered {other:?}"))),
+    }
+    Ok(())
+}
+
+fn print_devices(devices: &[Device]) {
+    if devices.is_empty() {
+        println!("No devices yet. Pair one with `ftll pair`.");
+        return;
+    }
+    let now = now();
+    let (pending, active): (Vec<&Device>, Vec<&Device>) = devices
+        .iter()
+        .partition(|device| device.status == DeviceStatus::Pending);
+    if !pending.is_empty() {
+        println!("Waiting for approval:");
+        for device in &pending {
+            println!(
+                "  {}  {}  {}, asked {}",
+                device.id,
+                device.name,
+                role_name(device.role),
+                span(device.created - now)
+            );
+            if let Some(phrase) = &device.phrase {
+                println!("    phrase: {phrase}");
+            }
+            println!(
+                "    If the device shows the same phrase, run: ftll devices approve {}",
+                device.id
+            );
+        }
+        println!();
+    }
+    if !active.is_empty() {
+        println!("Paired:");
+        for device in &active {
+            let role = match device.role {
+                Role::Client => format!("client ({})", names(&device.scopes)),
+                role => role_name(role).to_owned(),
+            };
+            let seen = match (device.links, device.last_seen) {
+                (0, Some(seen)) => format!("last linked {}", span(seen - now)),
+                (0, None) => "never linked".to_owned(),
+                (1, _) => "linked now".to_owned(),
+                (n, _) => format!("linked now, {n} links"),
+            };
+            println!("  {}  {}  {role}, {seen}", device.id, device.name);
+        }
+    }
+}
+
+// ftll join
+
+pub fn join(args: Vec<String>) -> ExitCode {
+    finish(run_join(args), JOIN_USAGE)
+}
+
+/// This machine's name unless `--name` says otherwise: what `ftll satellite` calls it too.
+fn default_name() -> String {
+    std::env::var("FTLL_MACHINE")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "this-machine".into())
+}
+
+/// Where a device in `role` keeps its data: a satellite's folder, or `<data>/client` for apps.
+fn default_dir(role: Role) -> Result<PathBuf, Failure> {
+    let root = ftll_satellite::config::default_data_dir().map_err(|error| failed(error.to_string()))?;
+    Ok(match role {
+        Role::Client => root.join("client"),
+        _ => root,
+    })
+}
+
+fn run_join(args: Vec<String>) -> Result<(), Failure> {
+    let (mut target, mut role, mut name, mut data_dir) = (None, Role::Satellite, None, None);
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let mut value = |flag: &str| {
+            args.next()
+                .ok_or_else(|| Failure::Usage(format!("{flag} needs a value")))
+        };
+        match arg.as_str() {
+            "--role" => role = role_of(&value("--role")?)?,
+            "--name" => name = Some(value("--name")?),
+            "--data-dir" => data_dir = Some(PathBuf::from(value("--data-dir")?)),
+            flag if flag.starts_with("--") => return Err(Failure::Usage(format!("unknown argument {flag}"))),
+            link if target.is_none() => target = Some(link.to_owned()),
+            extra => return Err(Failure::Usage(format!("unexpected argument {extra:?}"))),
+        }
+    }
+    let target = target.ok_or_else(|| Failure::Usage("give the link `ftll pair` printed".into()))?;
+    let join: Join = target
+        .parse()
+        .map_err(|error: pairing::BadLink| failed(error.0))?;
+    let name = name.unwrap_or_else(default_name);
+    let data_dir = match data_dir {
+        Some(dir) => dir,
+        None => default_dir(role)?,
+    };
+    let keychain = Keychain::open(&data_dir);
+    run(async {
+        match join {
+            Join::Link(link) => join_with_code(&link, role, &name, &data_dir, &keychain).await,
+            Join::Ask(endpoint) => join_by_asking(&endpoint, role, &name, &data_dir, &keychain).await,
+        }
+    })
+}
+
+/// Dials `endpoint` with TLS pinned by `pin` and presents `credential` as `name` in `role`.
+async fn dial(
+    endpoint: &Endpoint,
+    pin: Pin,
+    role: Role,
+    name: &str,
+    credential: &Credential,
+) -> Result<(Link, Welcome), LinkError> {
+    let dialer = TlsDialer::new(TcpDialer::new(endpoint.addr()), pin);
+    let stream = tokio::time::timeout(CONNECT, dialer.dial())
+        .await
+        .map_err(|_| LinkError::closed(format!("{endpoint} didn't answer within {}s", CONNECT.as_secs())))?
+        .map_err(|error| LinkError::closed(error.to_string()))?;
+    let mut config = LinkConfig::new(role, name);
+    config.auth = Some(credential.to_auth());
+    config.software = Some(SOFTWARE.into());
+    config.handshake_timeout = CONNECT;
+    let (link, incoming, welcome) = Link::dial(stream, config).await?;
+    drop(incoming);
+    Ok((link, welcome))
+}
+
+/// What to say for a dial that failed: the refusal's own words, or the transport's.
+fn reason(error: &LinkError) -> String {
+    match error {
+        LinkError::Refused(refusal) => refusal.reason.clone(),
+        LinkError::Closed(reason) => reason.strip_prefix("handshake: ").unwrap_or(reason).to_owned(),
+        other => other.to_string(),
+    }
+}
+
+fn store_token(keychain: &Keychain, account: &str, token: &str) -> Result<ftll_keychain::Store, Failure> {
+    keychain
+        .set(account, token)
+        .map_err(|error| failed(format!("could not keep the device token: {error}")))
+}
+
+fn joined(
+    endpoint: &Endpoint,
+    fingerprint: Fingerprint,
+    role: Role,
+    name: &str,
+    data_dir: &Path,
+    welcome: &Welcome,
+    store: ftll_keychain::Store,
+) -> Result<(), Failure> {
+    let record = Joined {
+        commander: endpoint.addr(),
+        fingerprint: fingerprint.to_string(),
+        name: name.to_owned(),
+        role,
+        joined: now(),
+    };
+    let replaced = Joined::load(data_dir)
+        .ok()
+        .flatten()
+        .filter(|old| old.fingerprint != record.fingerprint);
+    record.save(data_dir).map_err(|error| {
+        failed(format!(
+            "joined, but could not save {}: {error}",
+            data_dir.display()
+        ))
+    })?;
+    println!(
+        "Joined the commander {} at {} as {} named {name}.",
+        welcome.name,
+        endpoint,
+        a(role)
+    );
+    println!("Its fingerprint, now pinned here: {fingerprint}");
+    println!("The device token is in {}.", store.describe());
+    if let Some(old) = replaced {
+        println!(
+            "This replaces the pairing with the commander at {}.",
+            old.commander
+        );
+    }
+    match role {
+        Role::Satellite => println!(
+            "Start this machine's satellite with `ftll satellite{}` and it links to the commander. A satellite \
+             already running picks this up when it restarts.",
+            if data_dir == default_dir(Role::Satellite)?.as_path() {
+                String::new()
+            } else {
+                format!(" --data-dir {}", data_dir.display())
+            }
+        ),
+        _ => println!("Saved in {}.", data_dir.join(pairing::JOINED).display()),
+    }
+    Ok(())
+}
+
+async fn join_with_code(
+    link: &pairing::PairingLink,
+    role: Role,
+    name: &str,
+    data_dir: &Path,
+    keychain: &Keychain,
+) -> Result<(), Failure> {
+    let account = pairing::account(&link.fingerprint.to_string(), role, name);
+    // The token is kept before it is sent, so a join that dies before the answer can be retried
+    // with the same link: the commander admits the same code and token again.
+    let token = match keychain.get(&account) {
+        Ok(Some(token)) if pairing::is_token(&token) => token,
+        _ => pairing::new_token(),
+    };
+    let store = store_token(keychain, &account, &token)?;
+    let credential = Credential::Code {
+        code: link.code.clone(),
+        token,
+    };
+    match dial(
+        &link.endpoint,
+        Pin::Exact(link.fingerprint),
+        role,
+        name,
+        &credential,
+    )
+    .await
+    {
+        Ok((linked, welcome)) => {
+            linked.close("joined");
+            joined(
+                &link.endpoint,
+                link.fingerprint,
+                role,
+                name,
+                data_dir,
+                &welcome,
+                store,
+            )
+        }
+        Err(error) => {
+            // Refused for good: the token was never admitted, so it goes. Kept on a lost answer.
+            if matches!(error, LinkError::Refused(_)) && Joined::load(data_dir).ok().flatten().is_none() {
+                let _ = keychain.delete(&account);
+            }
+            Err(failed(format!(
+                "could not join the commander at {}: {}",
+                link.endpoint,
+                reason(&error)
+            )))
+        }
+    }
+}
+
+async fn join_by_asking(
+    endpoint: &Endpoint,
+    role: Role,
+    name: &str,
+    data_dir: &Path,
+    keychain: &Keychain,
+) -> Result<(), Failure> {
+    let token = pairing::new_token();
+    let pin = Pin::learn();
+    let mut credential = Credential::Ask(token.clone());
+    let mut announced = false;
+    loop {
+        match dial(endpoint, pin.clone(), role, name, &credential).await {
+            Ok((linked, welcome)) => {
+                linked.close("joined");
+                let fingerprint = pin
+                    .fingerprint()
+                    .ok_or_else(|| failed("the commander's certificate went unseen"))?;
+                let account = pairing::account(&fingerprint.to_string(), role, name);
+                let store = store_token(keychain, &account, &token)?;
+                if announced {
+                    println!("Approved.");
+                }
+                return joined(endpoint, fingerprint, role, name, data_dir, &welcome, store);
+            }
+            Err(LinkError::Refused(refusal)) if refusal.code == RefusalCode::Pending => {
+                if !announced {
+                    let fingerprint = pin
+                        .fingerprint()
+                        .ok_or_else(|| failed("the commander's certificate went unseen"))?;
+                    let phrase = pairing::phrase_text(&fingerprint, &pairing::device_key(&token));
+                    println!(
+                        "Asked the commander at {endpoint} to let this device join as {}.",
+                        a(role)
+                    );
+                    println!("Its certificate fingerprint is {fingerprint}.");
+                    println!("On the commander, run `ftll devices` and check that it shows this phrase:\n");
+                    println!("Phrase: {phrase}\n");
+                    println!(
+                        "Approve it only if the phrases match. Waiting for approval (Ctrl-C to stop)..."
+                    );
+                    announced = true;
+                    // From now on the token alone: the request exists.
+                    credential = Credential::Token(token.clone());
+                }
+                tokio::time::sleep(POLL).await;
+            }
+            Err(error) => {
+                return Err(failed(format!(
+                    "could not join the commander at {endpoint}: {}",
+                    reason(&error)
+                )));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flags_read_as_people_write_them() {
+        assert_eq!(ttl_of("90").ok(), Some(90));
+        assert_eq!(ttl_of("15m").ok(), Some(900));
+        assert_eq!(ttl_of("2h").ok(), Some(7200));
+        assert_eq!(ttl_of("1d").ok(), Some(86_400));
+        assert!(ttl_of("0").is_err() && ttl_of("soon").is_err() && ttl_of("5y").is_err());
+        assert_eq!(
+            scopes_of("read,operate").ok(),
+            Some(vec![Scope::Read, Scope::Operate])
+        );
+        assert!(scopes_of("read,root").is_err());
+        assert_eq!(
+            names(&[Scope::Read, Scope::Operate, Scope::Admin]),
+            "read, operate and admin"
+        );
+        assert_eq!(span(15 * 60 * 1000), "in 15 min");
+        assert_eq!(span(-3 * 60 * 1000), "3 min ago");
+        assert_eq!(span(-1000), "just now");
+    }
+
+    #[test]
+    fn a_pairing_link_fits_a_terminal_qr_code() {
+        let link = pairing::PairingLink {
+            endpoint: Endpoint {
+                host: "192.168.100.200".into(),
+                port: 7420,
+            },
+            code: pairing::new_code(),
+            fingerprint: Fingerprint([9; 32]),
+        };
+        let code = qr(&link.to_string()).unwrap();
+        // Two modules per character row: the code stays under 30 lines.
+        assert!(code.lines().count() < 30, "{} lines", code.lines().count());
+    }
+}

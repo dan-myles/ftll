@@ -30,5 +30,7 @@ pub fn local_config(name: &str) -> ClientConfig {
         launch: Some(LocalDaemon::new(port)),
         name: name.to_owned(),
         handshake_timeout: connection::HANDSHAKE_TIMEOUT,
+        // Read on the connection's thread before each round of dialing: see `ClientConfig::auth`.
+        auth: None,
     }
 }

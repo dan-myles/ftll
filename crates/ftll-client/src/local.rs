@@ -6,6 +6,9 @@
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use ftll_link::pairing;
+use ftll_protocol::machine::Credential;
+
 #[derive(Debug, Clone)]
 pub struct LocalDaemon {
     /// The `ftll` binary, or `None` to look beside this executable, then on `PATH`.
@@ -52,5 +55,25 @@ impl LocalDaemon {
             .map_err(|error| std::io::Error::new(error.kind(), format!("{}: {error}", binary.display())))?;
         tracing::info!(pid = child.id(), binary = %binary.display(), "started ftll up");
         Ok(())
+    }
+}
+
+// Trust
+/// `Hello.auth` for this machine's commander: its local token, from `FTLL_DATA_DIR/commander`
+/// (`~/.ftll/commander` by default), when there is one. A satellite ignores it.
+pub fn local_auth() -> Option<String> {
+    let root = match std::env::var_os("FTLL_DATA_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => {
+            PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?).join(".ftll")
+        }
+    };
+    let path = root.join(pairing::COMMANDER_FOLDER).join(pairing::LOCAL_TOKEN);
+    match pairing::read_local_token(&path) {
+        Ok(token) => token.map(|token| Credential::Local(token).to_auth()),
+        Err(error) => {
+            tracing::warn!(path = %path.display(), %error, "could not read the commander's local token");
+            None
+        }
     }
 }

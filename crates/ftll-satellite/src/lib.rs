@@ -13,6 +13,7 @@
 //! - [`manage`]: thread and project management, search, and shelf upkeep.
 //! - [`git`]: git status, branches, per-thread worktrees, checkpoints and diffs.
 //! - [`uplink`]: dialing the commander, registering, and serving it this machine's log.
+//! - [`trust`]: how this satellite reaches its commander and proves who it is.
 
 pub mod backends;
 pub mod config;
@@ -23,6 +24,7 @@ pub mod projects;
 pub mod server;
 pub mod store;
 pub mod threads;
+pub mod trust;
 pub mod uplink;
 
 use std::net::SocketAddr;
@@ -104,6 +106,13 @@ where
         ))
     })?;
 
+    // Trust: how to reach the commander, if any, decided before anything starts, so a satellite
+    // that isn't paired says so at once.
+    let uplink_config = config.clone();
+    let target = tokio::task::spawn_blocking(move || trust::target(&uplink_config))
+        .await
+        .map_err(std::io::Error::other)??;
+
     // Loopback only until clients authenticate. Remote machines arrive over SSH or peer-to-peer.
     // Bound before OpenCode starts, so a client that started this satellite can connect meanwhile.
     let listener = match config.listen {
@@ -142,8 +151,8 @@ where
         Server::new(MachineId(config.machine), orchestrator).with_blobs(config.data_dir.join(config::BLOBS)),
     );
     // Commander: dial out to it beside serving clients. Refused for good, the satellite still runs.
-    if let Some(commander) = config.commander.clone() {
-        tokio::spawn(uplink::run(server.clone(), commander, std::future::pending()));
+    if let Some(target) = target {
+        tokio::spawn(uplink::run(server.clone(), target, std::future::pending()));
     }
     let served = match listener {
         Some(listener) => server.serve(listener).await,

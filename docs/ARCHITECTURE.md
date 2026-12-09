@@ -86,12 +86,20 @@ whose cursors came from another log (wiped data, another machine) drops them.
 
 ### Links and lanes
 
-Apps, satellites and the commander talk over `ftll-link` (protocol 9). A link is one byte stream
-(loopback TCP today, a satellite's stdin and stdout over SSH, in-memory for `ftll up` once it runs
-both roles) carrying length-prefixed frames after the `FTLL-LINK/1` preamble. The dialer's `Hello`
-names its role. A satellite takes `client` links and dials its commander itself; the commander takes
-`client` and `satellite` links, from loopback only until pairing (unit C3). Both refuse other
-versions.
+Apps, satellites and the commander talk over `ftll-link` (protocol 10). A link is one byte stream
+(TCP, a satellite's stdin and stdout over SSH, in-memory for `ftll up` once it runs both roles)
+carrying length-prefixed frames after the `FTLL-LINK/1` preamble. The dialer's `Hello` names its
+role. A satellite takes `client` links and dials its commander itself; the commander takes `client`
+and `satellite` links. Both refuse other versions.
+
+Trust ([COMMANDER.md](COMMANDER.md) §2.2): the commander's one port takes TLS 1.3 from anywhere and
+plaintext from loopback, told apart by the first byte. It has a self-signed certificate whose
+SHA-256 is its identity; devices pin it from a pairing link (`ftll pair`, `ftll join`). `Hello.auth`
+carries a credential: `local:` (the token in `~/.ftll/commander/local.token`, mode 0600, accepted
+only from this machine), `token:` (a paired device), `code:` (a one-time pairing code with the
+token the device made) or `ask:` (wait for a person to approve). The commander stores only hashes.
+Clients carry `read`, `operate` or `admin` scopes, checked on every request; satellites may
+register only as the machine they paired as. In-memory links need nothing.
 Each `ClientRequest` is a link request: the link's own request id correlates the reply on that link,
 while the `RequestId` inside stays the idempotency key across links. Each request has a deadline;
 `ftll-client` sends a command again under the same `RequestId` when its deadline passes, which the
@@ -128,7 +136,8 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
 | Module | Owns |
 | --- | --- |
 | `config` | Flags, environment and the data folder (`~/.ftll/commander`) |
-| `auth` | Who may link: the `Authenticator` every link passes. Trust loopback until pairing (C3) |
+| `auth` | Who may link and what they may do: TLS on the shared port, the local token, devices and pairing codes (hashes only, a `trust` subject in `commander.sqlite`), scopes per request, approval and revocation that closes live links |
+| `listen` | `--listen loopback|lan|tailscale|ADDR`: the addresses bound, and the one pairing links name |
 | `core` | All state and every change to it, synchronous SQLite behind one lock on the blocking pool: the commander's log (`commander.sqlite`), the mirrors, the thread directory, and which link generation may feed each mirror |
 | `registry` | Machines from the `machine.*` events: id, name, OS, build, log, online or offline with last seen; load from heartbeats, in memory |
 | `mirror` | One satellite log's mirror (`mirrors/<log>.sqlite`): the same events at the same seqs, folded into the same projections (`ftll_store::Append::mirror`) |

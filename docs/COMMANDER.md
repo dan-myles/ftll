@@ -200,6 +200,29 @@ queue). Both read the commander log with the same cursor rules as the shell.
   swaps the self-signed certificate for a real one. Satellites and clients still dial out to it with
   a token. Nothing in this section changes shape.
 
+As built (unit C3):
+
+- **One port, two speeds.** The commander reads the first byte of each connection: a TLS handshake
+  record (`0x16`) gets TLS 1.3 (rustls on aws-lc-rs, which prefers a post-quantum key exchange);
+  anything else is a plaintext link, admitted only from loopback. `--listen lan` binds `0.0.0.0`,
+  `--listen tailscale` the tailnet address and loopback, on the same port.
+- **`Hello.auth` is `<kind>:<secret>`**: `local:`, `token:`, `code:<code>:<token>` or `ask:<token>`.
+- **The device makes its token** and sends it with the code, instead of the commander answering
+  with one. The commander still stores only its hash, the secret crosses the wire once, and a
+  `ftll join` whose answer was lost can retry with the same code and token and be admitted as the
+  same device (the code stays single use for anyone else). `Welcome` needs no new field.
+- **The phrase** is six words from a 256-word list, indexed by the first six bytes of
+  SHA-256(`ftll-compare-v1`, commander fingerprint, SHA-256 of the device's token). The device
+  derives it from the certificate it saw, the commander from its own.
+- **`ftll pair` and `ftll devices` talk to the running commander** over loopback with the local
+  token, so a revocation closes links the commander holds. Device ids are `dev_` and 8 base32
+  characters; commands also take a device's name when only one device has it.
+- **Keychain.** macOS Keychain through the Security framework; on Linux the Secret Service through
+  `secret-tool` (secret on stdin) when it and a session bus exist; otherwise a 0600 file under the
+  device's data folder. `FTLL_KEYCHAIN=file` forces the file (tests, headless servers).
+- **Bounds.** Pairing links last 1 s to 1 day; at most 64 unused codes and 16 pending devices at
+  once; pending devices are forgotten after a day; device names are 1 to 64 printable characters.
+
 ### 2.3 Reconnect, resume, offline satellites
 
 - **Satellite → commander**: the satellite owns reconnecting (jittered backoff, as `ftll-client`

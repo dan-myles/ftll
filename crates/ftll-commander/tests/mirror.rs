@@ -11,6 +11,7 @@ use ftll_protocol::machine::{self, MachineStatus};
 use ftll_protocol::{
     Command, ErrorCode, Event, EventRecord, Reply, Request, RequestId, Seq, StreamItem, Thread, ThreadId,
 };
+use ftll_satellite::uplink::Target;
 use ftll_testkit::{Client, Daemon};
 use tokio::task::JoinHandle;
 
@@ -28,6 +29,20 @@ async fn commander(dir: &std::path::Path) -> (Arc<Commander>, SocketAddr, JoinHa
         }
     });
     (commander, addr, serve)
+}
+
+/// A satellite on this machine dials the commander with its local token.
+fn local(commander: &Commander, addr: SocketAddr) -> Target {
+    Target {
+        addr: addr.to_string(),
+        pin: None,
+        auth: Some(commander.trust().local_credential()),
+    }
+}
+
+/// An app on this machine, linked to the commander with its local token.
+async fn linked(commander: &Commander, addr: SocketAddr) -> Client {
+    Client::connect_as(addr, Some(commander.trust().local_credential())).await
 }
 
 /// Polls the registry until `until` holds for machine `id`.
@@ -174,14 +189,14 @@ async fn a_thread_on_a_satellite_streams_to_a_client_through_the_commander() {
     let (commander, addr, _serve) = commander(&root.path().join("commander")).await;
     let mut one = Daemon::start(&prepared(root.path(), "one")).await;
     let mut two = Daemon::start(&prepared(root.path(), "two")).await;
-    one.dial_commander("sat-1", addr, HEARTBEAT);
-    two.dial_commander("sat-2", addr, HEARTBEAT);
+    one.dial_commander("sat-1", local(&commander, addr), HEARTBEAT);
+    two.dial_commander("sat-2", local(&commander, addr), HEARTBEAT);
     let registered = wait_machine(&commander, "sat-2", |m| m.status == MachineStatus::Online).await;
     assert_eq!(&registered.log, two.orchestrator.log());
     assert_eq!(registered.os, std::env::consts::OS);
     wait_machine(&commander, "sat-1", |m| m.status == MachineStatus::Online).await;
 
-    let mut app = Client::connect(addr).await;
+    let mut app = linked(&commander, addr).await;
     assert_eq!(app.welcome.role, ftll_protocol::link::Role::Commander);
     assert_eq!(app.welcome.log.as_ref(), Some(commander.log()));
     let shell = app.id();
@@ -206,7 +221,7 @@ async fn a_thread_on_a_satellite_streams_to_a_client_through_the_commander() {
 
     // Its transcript streams from the mirror, in satellite 2's log. (A second app, so each reads
     // one subscription.)
-    let mut reader = Client::connect(addr).await;
+    let mut reader = linked(&commander, addr).await;
     let watch = reader.id();
     reader
         .request_as(
@@ -261,7 +276,7 @@ async fn a_thread_on_a_satellite_streams_to_a_client_through_the_commander() {
     );
 
     // A fresh shell snapshot has satellite 2's project and thread.
-    let mut late = Client::connect(addr).await;
+    let mut late = linked(&commander, addr).await;
     let id = late.id();
     late.request_as(id.clone(), Request::SubscribeShell { after: None })
         .await
@@ -305,12 +320,12 @@ async fn an_uplink_that_drops_mid_run_resumes_without_a_gap_or_a_repeat() {
     let folder = tempfile::tempdir().unwrap();
     let (commander, addr, _serve) = commander(&root.path().join("commander")).await;
     let mut sat = Daemon::start(&prepared(root.path(), "sat")).await;
-    let uplink = sat.dial_commander("sat", addr, HEARTBEAT);
+    let uplink = sat.dial_commander("sat", local(&commander, addr), HEARTBEAT);
     wait_machine(&commander, "sat", |m| m.status == MachineStatus::Online).await;
 
     let mut direct = Client::connect(sat.addr).await;
     let thread = thread_on(&mut direct, folder.path()).await;
-    let mut app = Client::connect(addr).await;
+    let mut app = linked(&commander, addr).await;
     let deadline = Instant::now() + WAIT;
     while commander
         .read({
@@ -352,7 +367,7 @@ async fn an_uplink_that_drops_mid_run_resumes_without_a_gap_or_a_repeat() {
     wait_machine(&commander, "sat", |m| m.status == MachineStatus::Offline).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     // Back again: the mirror resumes from its cursor.
-    sat.dial_commander("sat", addr, HEARTBEAT);
+    sat.dial_commander("sat", local(&commander, addr), HEARTBEAT);
     read_until(&mut app, &watch, &mut items, finished).await;
     let expected: String = (0..200).map(|i| format!("{i} ")).collect();
     assert_eq!(folded_text(&items), expected, "the client saw every delta once");
@@ -398,7 +413,7 @@ async fn a_thread_stays_readable_while_its_satellite_is_offline_and_after_a_comm
     let dir = root.path().join("commander");
     let (commander, addr, serve) = commander(&dir).await;
     let mut sat = Daemon::start(&prepared(root.path(), "sat")).await;
-    let uplink = sat.dial_commander("sat", addr, HEARTBEAT);
+    let uplink = sat.dial_commander("sat", local(&commander, addr), HEARTBEAT);
     wait_machine(&commander, "sat", |m| m.status == MachineStatus::Online).await;
     let mut direct = Client::connect(sat.addr).await;
     let thread = thread_on(&mut direct, folder.path()).await;
@@ -424,10 +439,13 @@ async fn a_thread_stays_readable_while_its_satellite_is_offline_and_after_a_comm
     uplink.abort();
     wait_machine(&commander, "sat", |m| m.status == MachineStatus::Offline).await;
 
+    // The local token outlives the commander process: it is in the data folder.
+    let local = commander.trust().local_credential();
     let read = |addr| {
         let thread = thread.id.clone();
+        let local = local.clone();
         async move {
-            let mut app = Client::connect(addr).await;
+            let mut app = Client::connect_as(addr, Some(local)).await;
             let id = app.id();
             app.request_as(id, Request::SubscribeThread { thread, after: None })
                 .await
@@ -460,7 +478,7 @@ async fn a_thread_stays_readable_while_its_satellite_is_offline_and_after_a_comm
     let machine = wait_machine(&commander, "sat", |_| true).await;
     assert_eq!(machine.status, MachineStatus::Offline);
     // And an unknown thread is not found.
-    let mut app = Client::connect(addr).await;
+    let mut app = linked(&commander, addr).await;
     let missing = app
         .request(Request::SubscribeThread {
             thread: ThreadId("nope".into()),

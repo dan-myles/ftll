@@ -33,11 +33,13 @@ const REGISTER: Duration = Duration::from_secs(10);
 /// The most events mirrored in one transaction.
 const BATCH: usize = 512;
 
+/// `bound` is the machine a paired satellite paired as, the only one it may register.
 pub async fn serve(
     commander: Arc<Commander>,
     link: Link,
     mut incoming: Incoming,
     hello: Hello,
+    bound: Option<String>,
 ) -> Result<(), LinkError> {
     let first = tokio::time::timeout(REGISTER, incoming.next()).await;
     let request = match first {
@@ -56,6 +58,19 @@ pub async fn serve(
             return Err(LinkError::closed("the satellite did not register"));
         }
     };
+    // Trust: a paired satellite registers only as the machine it paired as.
+    if let Some(bound) = bound.filter(|bound| *bound != registration.machine.0) {
+        let error = RpcError::new(
+            ErrorCode::Forbidden,
+            format!(
+                "this satellite paired as {bound}, so it can't register as {}",
+                registration.machine
+            ),
+        );
+        let _ = request.fail(error.clone());
+        link.close("registered as another machine");
+        return Err(LinkError::Remote(error));
+    }
     let machine = registration.machine.clone();
     let log = registration.log.clone();
     let registered = match register(&commander, &link, registration, hello.name).await {

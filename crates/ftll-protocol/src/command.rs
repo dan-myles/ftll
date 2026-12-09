@@ -235,4 +235,22 @@ pub enum Reply {
     Machines {
         machines: Vec<crate::machine::Machine>,
     },
+    // Trust
+    /// The answer to `device.list`.
+    Devices {
+        devices: Vec<crate::machine::Device>,
+    },
+    /// The answer to `device.pair`.
+    Pairing {
+        pairing: crate::machine::Pairing,
+    },
+    /// The answer to `device.approve`: the device as it is now.
+    Device {
+        device: crate::machine::Device,
+    },
+    /// The answer to `device.revoke`: the device as it was, and how many live links closed.
+    Revoked {
+        device: crate::machine::Device,
+        closed: u32,
+    },
 }

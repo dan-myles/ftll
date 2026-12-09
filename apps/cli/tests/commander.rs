@@ -101,6 +101,7 @@ impl Watcher {
                 launch: None,
                 name: "commander test".into(),
                 handshake_timeout: Duration::from_secs(5),
+                auth: Some(fleet.commander().credential()),
             },
             move |update| {
                 let _ = tx.send(update);

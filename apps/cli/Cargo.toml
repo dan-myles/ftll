@@ -11,10 +11,12 @@ path = "src/main.rs"
 
 [dependencies]
 ftll-commander.workspace = true
+ftll-keychain.workspace = true
 ftll-link.workspace = true
 ftll-opencode.workspace = true
 ftll-protocol.workspace = true
 ftll-satellite.workspace = true
+qrcode.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

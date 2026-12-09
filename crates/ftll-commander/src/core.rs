@@ -100,7 +100,7 @@ impl Core {
     /// online go offline, since no link survives a restart.
     pub fn open(dir: &Path) -> Result<Self> {
         std::fs::create_dir_all(dir.join(MIRRORS))?;
-        let store = ftll_store::Store::open(&dir.join(DATABASE), &[&COMMANDER])?;
+        let store = ftll_store::Store::open(&dir.join(DATABASE), &[&COMMANDER, &crate::auth::TRUST])?;
         let registry = Registry::load(store.conn())?;
         let rows: Vec<(String, String, i64)> = {
             let mut statement = store

@@ -26,6 +26,9 @@ pub const LISTENING: &str = "ftll satellite listening on ";
 /// The line `ftll commander` prints on stdout once it listens, followed by the address.
 pub const COMMANDER_LISTENING: &str = "ftll commander listening on ";
 
+/// The environment every process a fleet starts gets: the file keychain, never the real one.
+pub const KEYCHAIN: (&str, &str) = ("FTLL_KEYCHAIN", "file");
+
 /// How long a machine may take to start listening.
 const START: Duration = Duration::from_secs(20);
 /// How long a machine may take to stop after SIGTERM.
@@ -78,6 +81,8 @@ fn spawn(mut command: Command, prefix: &'static str, what: &str) -> std::io::Res
             "RUST_LOG",
             std::env::var("FTLL_FLEET_LOG").unwrap_or_else(|_| "warn".into()),
         )
+        // Tests never touch a person's real keychain.
+        .env(KEYCHAIN.0, KEYCHAIN.1)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -258,9 +263,19 @@ impl Commander {
         self.child.id()
     }
 
-    /// A client linked to it.
+    /// A client linked to it from this machine, with its local token.
     pub async fn client(&self) -> Client {
-        Client::connect(self.addr).await
+        Client::connect_as(self.addr, Some(self.credential())).await
+    }
+
+    /// `Hello.auth` for a link from this machine: the token in its `local.token`.
+    pub fn credential(&self) -> String {
+        let path = self.data_dir.join(ftll_link::pairing::LOCAL_TOKEN);
+        let token = ftll_link::pairing::read_local_token(&path)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| panic!("no local token at {}", path.display()));
+        ftll_protocol::machine::Credential::Local(token).to_auth()
     }
 }
 

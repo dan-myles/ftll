@@ -474,16 +474,16 @@ impl Daemon {
     pub fn dial_commander(
         &mut self,
         name: &str,
-        addr: std::net::SocketAddr,
+        target: impl Into<ftll_satellite::uplink::Target>,
         heartbeat: Duration,
     ) -> tokio::task::AbortHandle {
+        let target = target.into();
         let server = Arc::new(ftll_satellite::Server::new(
             name.into(),
             self.orchestrator.clone(),
         ));
         let uplink = tokio::spawn(async move {
-            ftll_satellite::uplink::run_with(server, addr.to_string(), heartbeat, std::future::pending())
-                .await;
+            ftll_satellite::uplink::run_with(server, target, heartbeat, std::future::pending()).await;
         });
         let handle = uplink.abort_handle();
         self.tasks.push(uplink);
@@ -517,10 +517,25 @@ impl Client {
     }
 
     pub async fn try_connect(addr: std::net::SocketAddr) -> std::result::Result<Self, LinkError> {
+        Self::try_connect_as(addr, None).await
+    }
+
+    // Trust
+    /// Links presenting `auth` (`Hello.auth`), such as a commander's local credential.
+    pub async fn connect_as(addr: std::net::SocketAddr, auth: Option<String>) -> Self {
+        Self::try_connect_as(addr, auth).await.expect("the machine links")
+    }
+
+    pub async fn try_connect_as(
+        addr: std::net::SocketAddr,
+        auth: Option<String>,
+    ) -> std::result::Result<Self, LinkError> {
         let stream = ftll_link::Dialer::dial(&ftll_link::transport::tcp::TcpDialer::new(addr.to_string()))
             .await
             .map_err(|error| LinkError::closed(error.to_string()))?;
-        Self::over(stream, client_config()).await
+        let mut config = client_config();
+        config.auth = auth;
+        Self::over(stream, config).await
     }
 
     /// Links over a stream the test opened itself.

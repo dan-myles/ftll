@@ -77,6 +77,7 @@ impl Bench {
                 launch: None,
                 name: "latency".into(),
                 handshake_timeout: Duration::from_secs(10),
+                auth: None,
             },
             move |update| {
                 let Update::Stream { item, .. } = update else {
