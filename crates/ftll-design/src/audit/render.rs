@@ -298,6 +298,10 @@ fn near_rgb(a: Color, b: Color) -> bool {
 }
 
 fn radius_allowed(e: &ElementInfo) -> bool {
+    // A text mark (a find match) reports Rune's fixed 4 pt whatever radius it draws with.
+    if e.role == "mark" {
+        return true;
+    }
     let r = e.radius;
     let near = |x: f32| (r - x).abs() < 0.01;
     let round = 2.0 * r + 0.01 >= e.rect[2].min(e.rect[3]);

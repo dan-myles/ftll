@@ -108,6 +108,9 @@ pub struct Orchestrator<B> {
     inline: bool,
     // Sidebar & thread management
     pub(crate) options: Options,
+    // git
+    /// Worktrees, checkpoints and status watchers.
+    pub git: crate::git::Git,
     pub(crate) sidebar: crate::manage::Locks,
 }
 
@@ -265,6 +268,7 @@ impl<B: Backend> Orchestrator<B> {
             inline: false,
             options,
             sidebar: crate::manage::Locks::default(),
+            git: crate::git::Git::default(),
         }))
     }
 
@@ -349,7 +353,8 @@ impl<B: Backend> Orchestrator<B> {
     }
 
     async fn handle_owned(&self, request: RequestId, command: Command) -> Outcome {
-        if matches!(command, Command::ProjectList) {
+        // git: reads keep no receipt; a diff can be large.
+        if matches!(command, Command::ProjectList) || crate::git::is_read(&command) {
             return self.execute(request, command).await;
         }
         let waiting = match lock(&self.inflight).entry(request.clone()) {
@@ -433,6 +438,7 @@ impl<B: Backend> Orchestrator<B> {
                 project,
                 title,
                 model,
+                workspace,
             } => {
                 let project = self
                     .read(move |store| store.project(&project).map(|found| found.ok_or(project)))
@@ -440,14 +446,31 @@ impl<B: Backend> Orchestrator<B> {
                     .map_err(internal)?
                     .map_err(|project| not_found(format!("project {project}")))?;
                 let backend = self.backend()?;
+                // git: a new worktree is made (or a retry's found) before the session starts in it.
+                // `prepared` holds the repository until the thread is recorded.
+                let config = self.git.config();
+                let prepared = crate::git::workspace::prepare(
+                    &request,
+                    &project,
+                    &workspace,
+                    title.as_deref(),
+                    &config,
+                    &self.git,
+                )
+                .await?;
+                let workspace = prepared.workspace.clone();
+                let directory = workspace
+                    .as_ref()
+                    .map_or(project.path.clone(), |w| w.path.clone());
                 let session = backend
                     .start_session(StartSession {
-                        directory: project.path.clone(),
+                        directory,
                         model: model.clone(),
                     })
                     .await
                     .map_err(backend_error)?;
                 let mut thread = threads::new_thread(project.id, backend.id(), model, title, now());
+                thread.workspace = workspace.map(Box::new);
                 // Sidebar & thread management
                 thread.sidebar.can = crate::manage::abilities(backend.capabilities());
                 let backend_id = backend.id().to_owned();
@@ -516,6 +539,15 @@ impl<B: Backend> Orchestrator<B> {
             | Command::ProjectPromote { .. }
             | Command::ProjectPin { .. }
             | Command::ProjectArchive { .. }) => self.manage(request, command).await,
+            // git
+            command @ (Command::GitRefresh { .. }
+            | Command::GitRefs { .. }
+            | Command::GitBranchCreate { .. }
+            | Command::GitSwitch { .. }
+            | Command::GitWorktrees { .. }
+            | Command::GitWorktreeRemove { .. }
+            | Command::GitDiff { .. }
+            | Command::GitCommits { .. }) => self.git_command(command).await,
         }
     }
 

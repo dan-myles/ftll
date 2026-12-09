@@ -1,0 +1,509 @@
+//! Where a thread works: its project's folder, or a worktree of the project.
+//!
+//! Every git command names a thread, never a path. The satellite resolves the thread's folder,
+//! resolves symlinks, and checks it is still the folder it recorded and still a worktree of the
+//! project's repository before git runs in it. New worktrees go under the satellite's data
+//! folder, `<data>/worktrees/<project>/<branch>`, on a new branch `<prefix><slug of the title>`.
+
+use std::path::{Path, PathBuf};
+
+use ftll_backend::Backend;
+use ftll_protocol::git::{DIRTY_WORKTREE, Workspace, WorkspaceChoice, WorktreeInfo};
+use ftll_protocol::{ErrorCode, Project, Reply, RequestId, RpcError, Thread, ThreadId, ThreadStatus};
+
+use super::run::{self, git};
+use super::{bad, conflict, git_error, parse};
+use crate::orchestrator::{Orchestrator, internal, not_found};
+use crate::store::Outcome;
+
+/// A thread's workspace, resolved and checked.
+#[derive(Debug, Clone)]
+pub struct Target {
+    pub thread: ThreadId,
+    /// The folder git runs in, symlinks resolved.
+    pub dir: PathBuf,
+    pub worktree: bool,
+    /// The repository's common git folder: one per repository, shared by its worktrees. `None`
+    /// when the folder isn't in a repository.
+    pub common: PathBuf,
+    pub repo: bool,
+}
+
+impl Target {
+    pub fn workspace(&self) -> String {
+        self.dir.to_string_lossy().into_owned()
+    }
+}
+
+async fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    tokio::fs::canonicalize(path).await
+}
+
+/// The repository's common git folder for `dir`, or `None` outside a repository.
+pub(crate) async fn common_dir(dir: &Path) -> Result<Option<PathBuf>, RpcError> {
+    match git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .output()
+        .await
+    {
+        Ok(out) => {
+            let path = PathBuf::from(out.trim_end_matches('\n'));
+            Ok(Some(canonical(&path).await.unwrap_or(path)))
+        }
+        Err(run::GitError::Failed { .. }) => Ok(None),
+        Err(error) => Err(git_error(error)),
+    }
+}
+
+/// Resolves where `thread` (in `project`) works, and checks it.
+pub async fn resolve(thread: &Thread, project: &Project) -> Result<Target, RpcError> {
+    let gone = |path: &str| RpcError::new(ErrorCode::NotFound, format!("The folder {path} is gone"));
+    let root = canonical(Path::new(&project.path))
+        .await
+        .map_err(|_| gone(&project.path))?;
+    let project_common = common_dir(&root).await?;
+    let Some(workspace) = &thread.workspace else {
+        return Ok(Target {
+            thread: thread.id.clone(),
+            repo: project_common.is_some(),
+            common: project_common.unwrap_or_else(|| root.clone()),
+            dir: root,
+            worktree: false,
+        });
+    };
+    let dir = canonical(Path::new(&workspace.path))
+        .await
+        .map_err(|_| gone(&workspace.path))?;
+    // A symlink swapped in since the thread was made would point git somewhere else.
+    if dir != Path::new(&workspace.path) {
+        return Err(bad(format!(
+            "{} no longer resolves to itself; FTLL won't run git there",
+            workspace.path
+        )));
+    }
+    let common = common_dir(&dir).await?;
+    match (&common, &project_common) {
+        (Some(a), Some(b)) if a == b => {}
+        _ => {
+            return Err(bad(format!(
+                "{} is no longer a worktree of {}",
+                workspace.path, project.name
+            )));
+        }
+    }
+    Ok(Target {
+        thread: thread.id.clone(),
+        dir,
+        worktree: true,
+        common: common.unwrap_or_default(),
+        repo: true,
+    })
+}
+
+/// A branch-name-safe slug: lowercase letters, digits and dashes, at most 40 characters.
+pub fn slug(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+        if out.len() >= 40 {
+            break;
+        }
+    }
+    out.trim_matches('-').to_owned()
+}
+
+/// A short stable tag for `request`, so a retried `thread.create` names the same worktree.
+fn tag(request: &RequestId) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    request.as_str().hash(&mut h);
+    format!("{:08x}", h.finish() as u32)
+}
+
+/// Refuses a branch or ref name git wouldn't take, or that could read as an option.
+pub(crate) async fn check_branch(dir: &Path, name: &str) -> Result<(), RpcError> {
+    if name.is_empty() || name.starts_with('-') || name.len() > 200 {
+        return Err(bad(format!("“{name}” is not a branch name")));
+    }
+    git(dir, ["check-ref-format", "--branch", name])
+        .output()
+        .await
+        .map(|_| ())
+        .map_err(|_| bad(format!("“{name}” is not a branch name")))
+}
+
+async fn has_ref(dir: &Path, full: &str) -> bool {
+    git(dir, ["rev-parse", "--verify", "--quiet", full])
+        .output()
+        .await
+        .is_ok()
+}
+
+/// A new thread's workspace, with its repository locked until the thread is recorded, so a
+/// worktree being reused can't be removed in between.
+pub struct Prepared {
+    pub workspace: Option<Workspace>,
+    _held: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+/// Makes the workspace a new thread asks for, before its backend session starts. A retry of the
+/// same request finds the worktree its first attempt made (the branch records the request) and
+/// uses it, so a crash between making the worktree and recording the thread leaks nothing.
+pub async fn prepare(
+    request: &RequestId,
+    project: &Project,
+    choice: &WorkspaceChoice,
+    title: Option<&str>,
+    config: &super::Config,
+    lock: &super::Git,
+) -> Result<Prepared, RpcError> {
+    if matches!(choice, WorkspaceChoice::Local) {
+        return Ok(Prepared {
+            workspace: None,
+            _held: None,
+        });
+    }
+    let root = canonical(Path::new(&project.path)).await.map_err(|_| {
+        RpcError::new(
+            ErrorCode::NotFound,
+            format!("The folder {} is gone", project.path),
+        )
+    })?;
+    let common = common_dir(&root)
+        .await?
+        .ok_or_else(|| bad(format!("{} is not a git repository", project.name)))?;
+    let held = lock.repo_lock(&common).lock_owned().await;
+    let workspace = match choice {
+        WorkspaceChoice::Local => None,
+        WorkspaceChoice::Worktree { path } => {
+            let wanted = canonical(Path::new(path))
+                .await
+                .map_err(|_| RpcError::new(ErrorCode::NotFound, format!("No worktree at {path}")))?;
+            let listed = list(project, config.worktrees.as_deref()).await?;
+            let found = listed
+                .iter()
+                .find(|w| Path::new(&w.path) == wanted)
+                .ok_or_else(|| bad(format!("{path} is not a worktree of {}", project.name)))?;
+            (!found.main).then(|| Workspace {
+                path: wanted.to_string_lossy().into_owned(),
+                worktree: true,
+            })
+        }
+        WorkspaceChoice::NewWorktree { base } => {
+            let Some(worktrees) = &config.worktrees else {
+                return Err(RpcError::new(
+                    ErrorCode::Unsupported,
+                    "This machine has no folder for worktrees",
+                ));
+            };
+            let base = match base {
+                Some(base) => base.clone(),
+                None => current_branch(&root).await?.unwrap_or_else(|| "HEAD".to_owned()),
+            };
+            if base.starts_with('-') || !has_ref(&root, &format!("{base}^{{commit}}")).await {
+                return Err(RpcError::new(
+                    ErrorCode::NotFound,
+                    format!("No branch or commit “{base}”"),
+                ));
+            }
+            let stem = match title.map(slug).filter(|s| !s.is_empty()) {
+                Some(s) => s,
+                None => format!("thread-{}", tag(request)),
+            };
+            let name = Some(slug(&project.name)).filter(|s| !s.is_empty());
+            let folder = worktrees.join(name.unwrap_or_else(|| "project".into()));
+            let path = make(&root, &folder, &config.prefix, &stem, &base, request).await?;
+            Some(Workspace {
+                path: path.to_string_lossy().into_owned(),
+                worktree: true,
+            })
+        }
+    };
+    Ok(Prepared {
+        workspace,
+        _held: Some(held),
+    })
+}
+
+async fn current_branch(dir: &Path) -> Result<Option<String>, RpcError> {
+    let out = git(
+        dir,
+        [
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
+            "--untracked-files=no",
+        ],
+    )
+    .output()
+    .await
+    .map_err(git_error)?;
+    Ok(parse::status(&out).branch)
+}
+
+/// Finds a free branch and folder for `stem` (or the ones `request` already made) and makes the
+/// worktree.
+async fn make(
+    root: &Path,
+    folder: &Path,
+    prefix: &str,
+    stem: &str,
+    base: &str,
+    request: &RequestId,
+) -> Result<PathBuf, RpcError> {
+    tokio::fs::create_dir_all(folder)
+        .await
+        .map_err(|e| internal_io(&e))?;
+    let folder = canonical(folder).await.map_err(|e| internal_io(&e))?;
+    for n in 1..=100u32 {
+        let leaf = if n == 1 {
+            stem.to_owned()
+        } else {
+            format!("{stem}-{n}")
+        };
+        let branch = format!("{prefix}{leaf}");
+        check_branch(root, &branch).await?;
+        let path = folder.join(&leaf);
+        let key = format!("branch.{branch}.ftllrequest");
+        let mine = git(root, ["config", "--get", &key])
+            .output()
+            .await
+            .is_ok_and(|v| v.trim() == request.as_str());
+        let branch_exists = has_ref(root, &format!("refs/heads/{branch}")).await;
+        let path_exists = tokio::fs::try_exists(&path).await.unwrap_or(true);
+        if mine {
+            if path_exists {
+                return canonical(&path).await.map_err(|e| internal_io(&e));
+            }
+            let path_str = path.to_string_lossy().into_owned();
+            let args: Vec<&str> = if branch_exists {
+                vec!["worktree", "add", &path_str, &branch]
+            } else {
+                vec!["worktree", "add", "-b", &branch, &path_str, base]
+            };
+            git(root, args)
+                .deadline(run::WRITE)
+                .output()
+                .await
+                .map_err(git_error)?;
+            return canonical(&path).await.map_err(|e| internal_io(&e));
+        }
+        if branch_exists || path_exists {
+            continue;
+        }
+        // Recorded first, so a retry after a crash in `worktree add` recognises its own branch.
+        git(root, ["config", &key, request.as_str()])
+            .output()
+            .await
+            .map_err(git_error)?;
+        let path_str = path.to_string_lossy().into_owned();
+        git(root, ["worktree", "add", "-b", &branch, &path_str, base])
+            .deadline(run::WRITE)
+            .output()
+            .await
+            .map_err(git_error)?;
+        return canonical(&path).await.map_err(|e| internal_io(&e));
+    }
+    Err(conflict(format!(
+        "No free name for a worktree like {prefix}{stem}"
+    )))
+}
+
+fn internal_io(error: &std::io::Error) -> RpcError {
+    RpcError::new(ErrorCode::Internal, error.to_string())
+}
+
+/// The project's worktrees, the project's own folder first.
+pub async fn list(project: &Project, ours: Option<&Path>) -> Result<Vec<WorktreeInfo>, RpcError> {
+    let root = canonical(Path::new(&project.path)).await.map_err(|_| {
+        RpcError::new(
+            ErrorCode::NotFound,
+            format!("The folder {} is gone", project.path),
+        )
+    })?;
+    if common_dir(&root).await?.is_none() {
+        return Ok(Vec::new());
+    }
+    let out = git(&root, ["worktree", "list", "--porcelain", "-z"])
+        .output()
+        .await
+        .map_err(git_error)?;
+    let ours = match ours {
+        Some(dir) => canonical(dir).await.ok(),
+        None => None,
+    };
+    let mut list = parse::worktrees(&out);
+    for w in &mut list {
+        if let Ok(path) = canonical(Path::new(&w.path)).await {
+            w.path = path.to_string_lossy().into_owned();
+        }
+        w.ours = ours.as_ref().is_some_and(|o| Path::new(&w.path).starts_with(o));
+    }
+    Ok(list)
+}
+
+/// Whether a thread in this status is working (or waiting on the user mid-run).
+pub(crate) fn busy(status: ThreadStatus) -> bool {
+    matches!(
+        status,
+        ThreadStatus::Running | ThreadStatus::NeedsApproval | ThreadStatus::NeedsInput
+    )
+}
+
+impl<B: Backend> Orchestrator<B> {
+    /// The thread's workspace, resolved and checked.
+    pub(crate) async fn git_target(&self, thread: &ThreadId) -> Result<Target, RpcError> {
+        let id = thread.clone();
+        let (thread, project) = self
+            .read(move |store| -> crate::store::Result<_> {
+                let Some(thread) = store.thread(&id)? else {
+                    return Ok(None);
+                };
+                let project = store.project(&thread.project)?;
+                Ok(project.map(|p| (thread, p)))
+            })
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| not_found(format!("thread {thread}")))?;
+        let target = resolve(&thread, &project).await?;
+        if !target.repo {
+            return Err(RpcError::new(
+                ErrorCode::Unsupported,
+                format!("{} is not a git repository", project.name),
+            ));
+        }
+        Ok(target)
+    }
+
+    /// Refuses while a thread works in the same checkout: switching branches under a running
+    /// agent would change the files it is editing.
+    pub(crate) async fn git_checkout_free(&self, target: &Target) -> Result<(), RpcError> {
+        let me = target.thread.clone();
+        let threads = self.read(move |store| store.threads()).await.map_err(internal)?;
+        let Some(mine) = threads.iter().find(|t| t.id == me) else {
+            return Err(not_found(format!("thread {me}")));
+        };
+        let same = |t: &Thread| match (&t.workspace, &mine.workspace) {
+            (Some(a), Some(b)) => a.path == b.path,
+            (None, None) => t.project == mine.project,
+            _ => false,
+        };
+        if let Some(other) = threads.iter().find(|t| same(t) && busy(t.status)) {
+            return Err(conflict(format!(
+                "“{}” is still working in this checkout. Wait for it to finish, or use a worktree for a separate branch.",
+                other.title
+            )));
+        }
+        Ok(())
+    }
+
+    /// Removes the thread's worktree; see `git.worktree_remove`.
+    pub(crate) async fn git_remove_worktree(&self, thread: ThreadId, force: bool) -> Outcome {
+        let id = thread.clone();
+        let (thread, project, others) = self
+            .read(move |store| -> crate::store::Result<_> {
+                let Some(thread) = store.thread(&id)? else {
+                    return Ok(None);
+                };
+                let Some(project) = store.project(&thread.project)? else {
+                    return Ok(None);
+                };
+                let others: Vec<Thread> = store
+                    .threads()?
+                    .into_iter()
+                    .filter(|t| t.id != id && t.workspace.is_some() && t.workspace == thread.workspace)
+                    .collect();
+                Ok(Some((thread, project, others)))
+            })
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| not_found(format!("thread {thread}")))?;
+        let Some(workspace) = thread.workspace.clone() else {
+            return Err(bad("This thread works in its project's folder, not a worktree"));
+        };
+        if let Some(other) = others.first() {
+            return Err(conflict(format!("“{}” also works in this worktree", other.title)));
+        }
+        if busy(thread.status) {
+            return Err(conflict("Stop the thread before removing its worktree"));
+        }
+        let root = canonical(Path::new(&project.path)).await.map_err(|_| {
+            RpcError::new(
+                ErrorCode::NotFound,
+                format!("The folder {} is gone", project.path),
+            )
+        })?;
+        let Some(common) = common_dir(&root).await? else {
+            return Err(bad(format!("{} is not a git repository", project.name)));
+        };
+        let repo = self.git.repo_lock(&common);
+        let _held = repo.lock().await;
+        let path = Path::new(&workspace.path);
+        if !tokio::fs::try_exists(path).await.unwrap_or(false) {
+            // Already gone: forget it.
+            git(&root, ["worktree", "prune"])
+                .output()
+                .await
+                .map_err(git_error)?;
+            return Ok(Reply::Accepted);
+        }
+        let listed = list(&project, None).await?;
+        if !listed.iter().any(|w| !w.main && Path::new(&w.path) == path) {
+            return Err(bad(format!(
+                "{} is not a worktree of {}",
+                workspace.path, project.name
+            )));
+        }
+        if !force {
+            let out = git(
+                path,
+                ["status", "--porcelain=v2", "-z", "--untracked-files=normal"],
+            )
+            .output()
+            .await
+            .map_err(git_error)?;
+            let s = parse::status(&out);
+            if s.tracked_changes() + s.untracked > 0 {
+                return Err(conflict(DIRTY_WORKTREE));
+            }
+        }
+        let mut args = vec!["worktree", "remove"];
+        if force {
+            args.push("--force");
+        }
+        args.extend(["--", workspace.path.as_str()]);
+        git(&root, args)
+            .deadline(run::WRITE)
+            .output()
+            .await
+            .map_err(git_error)?;
+        Ok(Reply::Accepted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slugs_are_branch_safe() {
+        assert_eq!(
+            slug("Fix the Outbox: answers reach the captain!"),
+            "fix-the-outbox-answers-reach-the-captain"
+        );
+        assert_eq!(slug("  --Ünïcode ok  "), "n-code-ok");
+        assert_eq!(slug("???"), "");
+    }
+
+    #[test]
+    fn a_request_tags_the_same_every_time() {
+        let a = tag(&"req_1".into());
+        assert_eq!(a, tag(&"req_1".into()));
+        assert_ne!(a, tag(&"req_2".into()));
+        assert_eq!(a.len(), 8);
+    }
+}

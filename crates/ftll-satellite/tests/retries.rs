@@ -26,6 +26,7 @@ async fn thread_in(client: &mut Client, project: &Project) -> Thread {
             project: project.id.clone(),
             title: None,
             model: None,
+            workspace: Default::default(),
         })
         .await
     {
@@ -111,6 +112,7 @@ async fn overlapping_retries_of_thread_create_make_one_session_and_share_its_rep
         project: project.id.clone(),
         title: None,
         model: None,
+        workspace: Default::default(),
     });
     let id = setup.id();
     let mut first = Client::connect(daemon.addr).await;

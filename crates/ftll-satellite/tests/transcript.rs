@@ -23,6 +23,7 @@ async fn run(text: &str) -> Vec<TurnItem> {
             project: project.id,
             title: None,
             model: None,
+            workspace: Default::default(),
         })
         .await
     else {
@@ -128,6 +129,7 @@ async fn a_corrected_parent_replaces_the_guessed_one() {
             project: project.id,
             title: None,
             model: None,
+            workspace: Default::default(),
         })
         .await
     else {
@@ -203,6 +205,7 @@ async fn a_late_guessed_card_never_moves_a_corrected_child_back() {
             project: project.id,
             title: None,
             model: None,
+            workspace: Default::default(),
         })
         .await
     else {
@@ -320,6 +323,7 @@ async fn a_background_card_stays_running_after_its_parents_run_ends() {
             project: project.id,
             title: None,
             model: None,
+            workspace: Default::default(),
         })
         .await
     else {

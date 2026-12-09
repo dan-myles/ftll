@@ -52,6 +52,10 @@ pub struct Thread {
     // Sidebar & thread management
     #[serde(default)]
     pub sidebar: ThreadSidebar,
+    // git
+    /// Where it works when not in its project's folder: a worktree. Boxed: most threads have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Box<crate::git::Workspace>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

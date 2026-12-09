@@ -37,6 +37,17 @@ pub const SATELLITE: Subject = Subject {
             'generate_title', json('true'), 'fork', json('false'), 'predates_forks', json('true')))
         WHERE json_extract(json, '$.backend') = 'opencode';
     ",
+        // 4 (git): a tree of each thread's workspace when it was made and as each turn ended, for
+        // turn diffs. `seq` is the event the capture followed.
+        "
+    CREATE TABLE git_checkpoints (
+        thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        run TEXT,
+        tree TEXT NOT NULL,
+        PRIMARY KEY (thread, seq)
+    );
+    ",
     ],
     // Legacy 1 had sessions; 3 added item keys; 4 added message refs.
     legacy: &[0, 1, 1, 2, 3],

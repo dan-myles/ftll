@@ -39,6 +39,7 @@ fn thread(
         status,
         created_at: 0,
         updated_at: at,
+        workspace: None,
         sidebar: ThreadSidebar {
             shelf,
             unread,

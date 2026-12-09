@@ -38,6 +38,8 @@ const ESTIMATED_ROW: f32 = 64.0;
 const NEST_INDENT: f32 = space::X5;
 /// Below this main column width the bar drops the model chip.
 const BAR_FULL: f32 = 1040.0;
+/// git: room for the model chip beside the branch.
+const BAR_ROOMY: f32 = 1400.0;
 
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let Some(id) = &s.selected else {
@@ -54,16 +56,26 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .filter(|p| !p.sidebar.scratch)
         .map(|p| p.name.clone());
     let model = shell_thread.and_then(|t| t.model.clone());
-    let wide = window.0 - size::SIDEBAR >= BAR_FULL;
+    // git: an open right panel takes from the bar's room.
+    let wide = window.0 - size::SIDEBAR - s.git_panel_width(window) >= BAR_FULL;
     let label = s.state_label();
     let bar_of = Bar {
         title,
         project,
-        model: model.filter(|_| wide),
+        // git: the branch takes the model's place unless there is room for both.
+        model: model.filter(|_| {
+            wide && (s.git_bar().is_none()
+                || window.0 - size::SIDEBAR - s.git_panel_width(window) >= BAR_ROOMY)
+        }),
         label,
         step: s.appearance.decode.step(),
         mode: s.transcript.timeline.mode(),
         theme: theme::key(th),
+        // git
+        git: s.git_bar().map(|mut g| {
+            g.compact = !wide;
+            g
+        }),
     };
     // The bar changes only with what it shows, so typing and streaming don't rebuild it.
     let header = memo("thread-header", hash(&bar_of), || bar(th, bar_of));
@@ -138,6 +150,8 @@ struct Bar {
     step: u32,
     mode: ToolVisibility,
     theme: (bool, bool, bool, u32, theme::Texture, bool),
+    // git
+    git: Option<crate::git::workspace::BarInfo>,
 }
 
 /// The thread's bar: title, project and model chips, its state in the label voice, the tool
@@ -165,6 +179,8 @@ fn bar(th: &Theme, b: Bar) -> El {
     .child(el().w(space::X1))
     .children(b.project.map(|name| parts::chip(th, &name, false, Look::Rest)))
     .children(b.model.map(|m| parts::chip(th, &m, true, Look::Rest)))
+    // git: where the thread works and its branch. The composer hosts these once it has a toolbar.
+    .children(b.git.as_ref().map(|g| crate::git::workspace::control(th, g)))
     .children(
         b.label
             .map(|(status, label)| parts::state_at(th, status, label, b.step).ml(space::X2)),

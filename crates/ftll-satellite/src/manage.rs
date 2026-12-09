@@ -693,6 +693,8 @@ impl<B: Backend> Orchestrator<B> {
             now(),
         );
         thread.sidebar.can = original.sidebar.can;
+        // git: the backend's copy of the session works where the original did.
+        thread.workspace = original.workspace.clone();
         let copy = fork_items(&snapshot.items, item.as_ref(), &thread.id)?;
         // Each user message's backend id, minted before it was sent (or recorded as a fork's copy).
         // One never recorded is left out; the backend then refuses a cut that would carry it
@@ -955,6 +957,7 @@ mod tests {
                 shelf,
                 ..ThreadSidebar::default()
             },
+            workspace: None,
         }
     }
 

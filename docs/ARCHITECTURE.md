@@ -66,6 +66,7 @@ which is how "the commander never runs a model" is enforced by the build.
 | `shell` | The sidebar stream's snapshot: every project and thread |
 | `thread` | One thread's snapshot: its runs and items |
 | `sidebar` | Where threads and projects sit (shelf, rank, unread; pinned, archived, scratch), the rules both sides apply to them, and search hits |
+| `git` | Where a thread works (`Workspace`, `WorkspaceChoice` on `thread.create`), its `GitStatus` (on the thread stream as `StreamItem::Git`), branches, worktrees, diff kinds and commits; `git.*` commands (protocol 8) |
 
 A request id is chosen by the client and unique across reconnects. The daemon runs each command's
 request id once and stores its outcome, error or reply, so a command resent after a reconnect, even
@@ -126,6 +127,7 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
 | `projects`, `threads` | Domain rules: folder resolution, ids, how a run's open items close |
 | `backends` | Starting the agent backends (`opencode serve`) |
 | `manage` | Thread and project management: rename and titles, shelves, order, unread, delete, fork, search, scratch folders, and a timer that wakes snoozed threads and settles idle ones |
+| `git` | Source control: status pushed to thread subscriptions, branches, per-thread worktrees, checkpoints and diffs (below) |
 
 - **Event log** (`crates/ftll-store`): every change is an event appended with a `Seq`, and the
   projections it changes are written in the same transaction (`Store::begin` → `Append`), with any
@@ -173,6 +175,46 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
 - **MCP server** (planned, unit C7): FTLL's agent-facing tools, hosted by the satellite and attached
   to every session; hub and captain tools are forwarded to the commander. Every backend speaks MCP,
   so a tool written once works everywhere.
+
+### Git
+
+`crates/ftll-satellite/src/git` runs the `git` CLI (`run`: `tokio::process`, a deadline per call,
+an output cap, no prompts, `GIT_OPTIONAL_LOCKS=0`, `core.quotePath=false`) rather than `gix`:
+worktree add and remove, rename detection and porcelain status with ahead and behind all behave as
+in the user's terminal, with their config, hooks and helpers, and git's own locks keep FTLL safe
+beside an agent using git in the same checkout. What git prints is read by pure parsers (`parse`).
+
+- **Where a thread works.** A thread has an optional `workspace`, fixed at `thread.create`: its
+  project's folder, a new worktree, or a worktree the project already has. A new one is
+  `<data>/worktrees/<project>/<slug of the title>` on branch `<prefix><slug>` (`ftll/` by default,
+  `FTLL_BRANCH_PREFIX`), made from the project's current branch, before the backend session starts
+  in it. The branch records the request id (`branch.<name>.ftllrequest`) before the worktree is
+  made, so a retry after a crash finds and uses what the first attempt made. Every command names a
+  thread, never a path: the satellite resolves the folder, checks it still resolves to itself
+  (no symlink swapped in) and is still a worktree of the project's repository, then runs git there.
+- **Changes are serialized per repository** (by its common git folder) and re-check state under
+  the lock: a switch or branch refuses uncommitted changes to tracked files, and refuses while
+  another thread is working in the same checkout. A new thread holds the lock from making or
+  choosing its worktree until the thread is recorded, so a removal can't race it. Removing a
+  worktree refuses uncommitted changes unless forced, and refuses while another thread works there.
+  Read-only commands (`git.refs`, `git.diff`, `git.commits`, `git.worktrees`, `git.refresh`) store
+  no receipt; changes are idempotent by request id like every command.
+- **Status is pushed.** A thread subscription also carries its workspace's `GitStatus`. One
+  watcher per folder, shared by every subscriber: `notify` on the repository's git folders (HEAD,
+  index, refs, packed refs; object and log writes ignored), a turn ending in it, `git.refresh` (the
+  app regaining focus), and a 30 s tick; bursts within 150 ms are read once, and only a status that
+  changed is sent.
+- **Checkpoints** (`checkpoint`): a tree of the workspace when a thread is made and as each turn
+  ends, captured from a temporary copy of the index with `add --all` and `write-tree` (untracked
+  files in, ignored ones out, the real index untouched), kept by `refs/ftll/checkpoints/<thread>/<seq>`
+  and recorded in `git_checkpoints` (satellite migration 4). A turn's diff is the checkpoint before
+  it against its own, or against the workspace now while it runs.
+- **Diffs**: a turn, uncommitted changes (HEAD against the workspace, untracked files included),
+  the branch against where it left its base (`origin`'s default branch, else `main` or `master`),
+  or one commit against its first parent; renames found, binary files marked. A diff over 1 MB
+  goes as a blob on a lane (`blob.get`), so it never holds up chat on the link; diff blobs are
+  capped at the newest 16. Over 64 MB is refused. The commit list is the branch's own commits since
+  its base (the newest on HEAD when it has none), at most 100.
 
 ## Backends
 
@@ -424,9 +466,18 @@ group. It outlives the window: it belongs to the machine, and the next launch re
 ## UI
 
 `ftll-ui` is one folder per area: `app` (shell layout, state, every user action), `sidebar`,
-`thread` (header and transcript), `composer`, `theme`, `widgets` (menu, toast and confirm overlays
-any area can use), and `scenes` for headless snapshots. Scenes
-build state by folding the same updates a daemon sends.
+`thread` (header and transcript), `composer`, `git` (the right panel's Diff tab, the workspace and
+branch controls), `theme`, `widgets` (menu, toast and confirm overlays any area can use), and
+`scenes` for headless snapshots. Scenes build state by folding the same updates a daemon sends.
+
+The right panel (`git/panel`) is a thin column on `ftll-design`'s `side_pane` and `pane_head` with
+Diff, Terminal, Files and (once the agent made one) Plan tabs. The Diff tab draws rune-kit's
+`DiffView`, a virtual list of file headers, gaps and lines, unified or split, with find marks: a
+frame builds only what is on screen. Every diff request is bound to the thread and a generation
+bumped by any change of what is shown; late answers are dropped. A status change, a file edit
+finishing or a turn ending reloads a live diff (uncommitted, branch, the running turn), one request
+at a time. The workspace and branch controls sit in the thread's bar until the composer has a
+toolbar row.
 
 The transcript (`thread/`) never does per-frame or per-delta work in proportion to the thread. A
 row model (`timeline`) is rebuilt only when an item appears or changes status, a run starts or ends,

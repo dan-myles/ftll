@@ -35,6 +35,8 @@ pub fn new_thread(
             title_source,
             ..Default::default()
         },
+        // git
+        workspace: None,
     }
 }
 

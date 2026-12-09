@@ -261,6 +261,9 @@ pub struct Store {
     pub threads: HashMap<ThreadId, ThreadView>,
     /// The latest failed command, for the UI to show until the next one succeeds.
     pub last_error: Option<String>,
+    // git
+    /// The workspace status of each watched thread, as its subscription last sent it.
+    pub git: HashMap<ThreadId, ftll_protocol::GitStatus>,
 }
 
 impl Store {
@@ -272,6 +275,7 @@ impl Store {
                     // Another log (wiped data, another machine): what came from the old one is gone.
                     self.shell = Shell::default();
                     self.threads.clear();
+                    self.git.clear();
                 }
                 self.log = Some(log);
                 self.connection = Connection::Connected { machine };
@@ -300,6 +304,10 @@ impl Store {
                 if let Some(view) = self.threads.get_mut(&id) {
                     view.apply(&record);
                 }
+            }
+            // git
+            (Topic::Thread(id), StreamItem::Git(status)) => {
+                self.git.insert(id, status);
             }
             (topic, item) => tracing::warn!(?topic, ?item, "a stream item for the wrong topic"),
         }

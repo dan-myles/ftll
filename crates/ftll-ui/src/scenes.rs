@@ -44,6 +44,21 @@ pub const SCENES: &[Scene] = &[
     ("images", crate::thread::scenes::images),
     ("stress", crate::thread::scenes::stress),
     ("real-run", crate::thread::scenes::real_run),
+    // git
+    ("git-diff-turn", crate::git::scenes::diff_turn),
+    ("git-diff-split", crate::git::scenes::diff_split),
+    ("git-diff-uncommitted", crate::git::scenes::diff_uncommitted),
+    ("git-diff-branch", crate::git::scenes::diff_branch),
+    ("git-diff-commits", crate::git::scenes::diff_commits),
+    ("git-diff-find", crate::git::scenes::diff_find),
+    ("git-diff-empty", crate::git::scenes::diff_empty),
+    ("git-diff-large", crate::git::scenes::diff_large),
+    ("git-branch-picker", crate::git::scenes::branch_picker),
+    ("git-branch-create", crate::git::scenes::branch_create),
+    ("git-workspace-menu", crate::git::scenes::workspace_menu),
+    ("git-worktree-bar", crate::git::scenes::worktree_bar),
+    ("git-worktree-question", crate::git::scenes::worktree_question),
+    ("git-worktree-dirty", crate::git::scenes::worktree_dirty),
 ];
 
 pub(crate) fn connected(s: &mut State) {
@@ -91,6 +106,7 @@ fn thread(id: &str, project: &str, title: &str, status: ThreadStatus) -> Thread 
         created_at: 0,
         updated_at: 0,
         sidebar: Default::default(),
+        workspace: None,
     }
 }
 

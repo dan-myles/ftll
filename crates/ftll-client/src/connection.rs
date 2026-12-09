@@ -51,6 +51,12 @@ pub trait Outbox: Send + Sync {
     /// Follow a thread's transcript until [`Outbox::unwatch`].
     fn watch(&self, thread: ThreadId);
     fn unwatch(&self, thread: ThreadId);
+    // git
+    /// Fetches a blob (a large diff) on a lane. `None` where this outbox can't.
+    fn get_blob(&self, blob: BlobId) -> Option<BlobResult<Vec<u8>>> {
+        let _ = blob;
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -139,6 +145,10 @@ impl Outbox for Client {
 
     fn unwatch(&self, thread: ThreadId) {
         let _ = self.ops.send(Op::Unwatch(thread));
+    }
+
+    fn get_blob(&self, blob: BlobId) -> Option<BlobResult<Vec<u8>>> {
+        Some(Client::get_blob(self, blob))
     }
 }
 
@@ -697,6 +707,11 @@ impl Connection {
             StreamItem::Shell(snapshot) => snapshot.seq,
             StreamItem::Thread(snapshot) => snapshot.seq,
             StreamItem::Event(record) => record.seq,
+            // git: a status is not in the log and moves no cursor.
+            StreamItem::Git(_) => {
+                emit(&self.sink, Update::Stream { topic, item });
+                return;
+            }
         };
         match &topic {
             Topic::Shell => self.state.shell = Some(seq),

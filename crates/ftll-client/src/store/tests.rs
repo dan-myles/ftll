@@ -23,6 +23,7 @@ fn thread(id: &str) -> Thread {
         created_at: 0,
         updated_at: 0,
         sidebar: Default::default(),
+        workspace: None,
     }
 }
 

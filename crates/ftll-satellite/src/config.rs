@@ -19,6 +19,8 @@ pub const OPENCODE_PIDFILE: &str = "opencode.pid";
 pub const SCRATCH: &str = "scratch";
 /// Blobs (content-addressed files) in the data folder.
 pub const BLOBS: &str = "blobs";
+/// Where threads' worktrees go, one folder per project.
+pub const WORKTREES: &str = "worktrees";
 const AUTO_SETTLE_DAYS: u64 = 7;
 
 /// Where a satellite takes its clients.

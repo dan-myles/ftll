@@ -162,6 +162,7 @@ mod tests {
             status: ThreadStatus::Idle,
             created_at: 0,
             updated_at,
+            workspace: None,
             sidebar: ThreadSidebar {
                 shelf,
                 rank,

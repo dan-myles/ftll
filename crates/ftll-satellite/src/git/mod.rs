@@ -1,0 +1,238 @@
+//! Source control: git status, branches, per-thread worktrees, checkpoints and diffs.
+//!
+//! Everything runs the `git` CLI ([`run`]) rather than a library: worktree management, rename
+//! detection, porcelain status with ahead and behind, and the user's own config (hooks, helpers,
+//! `safe.directory`) all behave exactly as in the user's terminal, and git's own locks keep it
+//! safe beside an agent running git in the same checkout.
+//!
+//! - [`run`]: one `git` process with a deadline and an output cap.
+//! - [`parse`]: what git prints, read.
+//! - [`workspace`]: where a thread works, confined to its project; worktrees for new threads.
+//! - [`ops`]: status, branches, worktrees, diffs and commits.
+//! - [`checkpoint`]: a tree of the workspace as each turn ends, for turn diffs.
+//! - [`watch`]: status pushed to thread subscriptions when the checkout changes.
+
+pub mod checkpoint;
+pub mod ops;
+pub mod parse;
+pub mod run;
+pub mod watch;
+pub mod workspace;
+
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use ftll_backend::Backend;
+use ftll_protocol::{Command, ErrorCode, Reply, RpcError};
+
+use crate::orchestrator::Orchestrator;
+use crate::store::Outcome;
+pub use run::GitError;
+pub use workspace::Target;
+
+/// The default prefix of a new worktree's branch.
+pub const BRANCH_PREFIX: &str = "ftll/";
+/// Diff blobs this satellite keeps at most; older ones are deleted as new ones are written.
+const DIFF_BLOBS: usize = 16;
+
+/// What the satellite keeps for git: where worktrees and blobs go, per-repository locks, the
+/// status watchers.
+pub struct Git {
+    config: Mutex<Config>,
+    /// One per repository (by its common git folder): changes to it run one at a time and
+    /// re-check state under the lock.
+    locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+    /// Diff blobs this satellite wrote, oldest first.
+    blobs: Mutex<VecDeque<PathBuf>>,
+    pub(crate) watch: watch::Hub,
+}
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Where new worktrees go, one folder per project. `None` refuses new worktrees.
+    pub worktrees: Option<PathBuf>,
+    /// The start of every new worktree's branch name.
+    pub prefix: String,
+    /// The satellite's blob folder, for diffs too large for a reply. `None` sends them inline,
+    /// leaving out files that don't fit.
+    pub blobs: Option<PathBuf>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            worktrees: None,
+            prefix: BRANCH_PREFIX.to_owned(),
+            blobs: None,
+        }
+    }
+}
+
+impl Default for Git {
+    fn default() -> Self {
+        Self {
+            config: Mutex::new(Config::default()),
+            locks: Mutex::default(),
+            blobs: Mutex::default(),
+            watch: watch::Hub::default(),
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Git {
+    pub fn configure(&self, config: Config) {
+        *lock(&self.config) = config;
+    }
+
+    pub fn config(&self) -> Config {
+        lock(&self.config).clone()
+    }
+
+    /// The lock for the repository whose common git folder is `common`.
+    pub(crate) fn repo_lock(&self, common: &Path) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = lock(&self.locks);
+        locks.retain(|_, l| Arc::strong_count(l) > 1);
+        locks.entry(common.to_owned()).or_default().clone()
+    }
+
+    /// Notes a diff blob this satellite wrote, and returns the ones to delete now.
+    pub(crate) fn wrote_blob(&self, path: PathBuf) -> Vec<PathBuf> {
+        let mut blobs = lock(&self.blobs);
+        blobs.retain(|p| p != &path);
+        blobs.push_back(path);
+        let over = blobs.len().saturating_sub(DIFF_BLOBS);
+        blobs.drain(..over).collect()
+    }
+}
+
+/// Read-only commands: no receipt is stored (a diff can be large) and a repeat runs again.
+pub fn is_read(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::GitRefresh { .. }
+            | Command::GitRefs { .. }
+            | Command::GitWorktrees { .. }
+            | Command::GitDiff { .. }
+            | Command::GitCommits { .. }
+    )
+}
+
+pub(crate) fn git_error(error: GitError) -> RpcError {
+    match error {
+        GitError::Failed { stderr, .. } => RpcError::new(ErrorCode::Conflict, first_line(&stderr)),
+        GitError::TooLarge(_) => RpcError::new(ErrorCode::Conflict, "This is too large to show"),
+        other => RpcError::new(ErrorCode::Internal, other.to_string()),
+    }
+}
+
+/// Git's message without its prefix and hints.
+pub(crate) fn first_line(stderr: &str) -> String {
+    let line = stderr
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("hint:"))
+        .unwrap_or("git failed");
+    line.strip_prefix("fatal: ")
+        .or_else(|| line.strip_prefix("error: "))
+        .unwrap_or(line)
+        .to_owned()
+}
+
+pub(crate) fn conflict(message: impl Into<String>) -> RpcError {
+    RpcError::new(ErrorCode::Conflict, message)
+}
+
+pub(crate) fn bad(message: impl Into<String>) -> RpcError {
+    RpcError::new(ErrorCode::BadRequest, message)
+}
+
+impl<B: Backend> Orchestrator<B> {
+    /// Runs a `git.*` command.
+    pub(crate) async fn git_command(&self, command: Command) -> Outcome {
+        match command {
+            Command::GitRefresh { thread } => {
+                let target = self.git_target(&thread).await?;
+                self.git.watch.refresh(&target.dir);
+                Ok(Reply::Accepted)
+            }
+            Command::GitRefs { thread, query, limit } => {
+                let target = self.git_target(&thread).await?;
+                let (refs, truncated) = ops::refs(&target, query.as_deref(), limit).await?;
+                Ok(Reply::GitRefs { refs, truncated })
+            }
+            Command::GitBranchCreate { thread, name, from } => {
+                let target = self.git_target(&thread).await?;
+                let repo = self.git.repo_lock(&target.common);
+                let _held = repo.lock().await;
+                self.git_checkout_free(&target).await?;
+                let done = ops::create_branch(&target, &name, from.as_deref()).await;
+                self.git.watch.refresh(&target.dir);
+                done.map(|()| Reply::Accepted)
+            }
+            Command::GitSwitch { thread, branch } => {
+                let target = self.git_target(&thread).await?;
+                let repo = self.git.repo_lock(&target.common);
+                let _held = repo.lock().await;
+                self.git_checkout_free(&target).await?;
+                let done = ops::switch(&target, &branch).await;
+                self.git.watch.refresh(&target.dir);
+                done.map(|()| Reply::Accepted)
+            }
+            Command::GitWorktrees { project } => {
+                let project = self
+                    .read(move |store| store.project(&project))
+                    .await
+                    .map_err(crate::orchestrator::internal)?
+                    .ok_or_else(|| crate::orchestrator::not_found("that project"))?;
+                let root = self.git.config().worktrees;
+                Ok(Reply::Worktrees {
+                    worktrees: workspace::list(&project, root.as_deref()).await?,
+                })
+            }
+            Command::GitWorktreeRemove { thread, force } => self.git_remove_worktree(thread, force).await,
+            Command::GitDiff { thread, diff: kind } => {
+                let target = self.git_target(&thread).await?;
+                let diff = ops::diff(self, &target, kind).await?;
+                Ok(Reply::Diff { diff: Box::new(diff) })
+            }
+            Command::GitCommits { thread, limit } => {
+                let target = self.git_target(&thread).await?;
+                Ok(Reply::Commits {
+                    commits: ops::commits(&target, limit).await?,
+                })
+            }
+            _ => Err(RpcError::new(ErrorCode::Internal, "not a git command")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_keep_gits_reason_without_its_prefix_or_hints() {
+        assert_eq!(
+            first_line("hint: try this\nfatal: invalid reference: nope\n"),
+            "invalid reference: nope"
+        );
+        assert_eq!(first_line(""), "git failed");
+    }
+
+    #[test]
+    fn only_the_newest_diff_blobs_are_kept() {
+        let git = Git::default();
+        let mut deleted = Vec::new();
+        for n in 0..DIFF_BLOBS + 3 {
+            deleted.extend(git.wrote_blob(PathBuf::from(format!("/b/{n}"))));
+        }
+        assert_eq!(deleted, [PathBuf::from("/b/0"), "/b/1".into(), "/b/2".into()]);
+        // Writing one already kept moves it to the back instead of keeping it twice.
+        assert!(git.wrote_blob(PathBuf::from("/b/3")).is_empty());
+    }
+}

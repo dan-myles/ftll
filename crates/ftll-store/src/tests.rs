@@ -25,6 +25,7 @@ fn thread() -> Thread {
         created_at: 1,
         updated_at: 1,
         sidebar: Default::default(),
+        workspace: None,
     }
 }
 

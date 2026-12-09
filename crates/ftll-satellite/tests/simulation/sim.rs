@@ -144,6 +144,7 @@ fn store(threads: &[(ThreadId, SessionId)]) -> Store {
             created_at: 0,
             updated_at: 0,
             sidebar: Default::default(),
+            workspace: None,
         };
         store
             .append(Batch {

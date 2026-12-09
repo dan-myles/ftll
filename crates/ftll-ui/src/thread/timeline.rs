@@ -118,12 +118,17 @@ pub struct Timeline {
 impl Timeline {
     /// Notes what a stream item changes. Call before the store applies it.
     pub fn observe(&mut self, item: &StreamItem) {
+        // git: a workspace status changes nothing in the transcript.
+        if matches!(item, StreamItem::Git(_)) {
+            return;
+        }
         self.content += 1;
         match item {
             StreamItem::Thread(_) => {
                 self.dirty = true;
                 self.generation += 1;
             }
+            StreamItem::Git(_) => {}
             StreamItem::Event(record) => match &record.event {
                 Event::ItemTextAppended { item, .. } => self.bump(item),
                 Event::ItemUpserted { item } => {
@@ -406,6 +411,7 @@ mod tests {
                 created_at: 0,
                 updated_at: 0,
                 sidebar: Default::default(),
+                workspace: None,
             },
             runs: runs
                 .iter()

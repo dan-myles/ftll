@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::ids::{ApprovalId, ProjectId, RunId, ThreadId, TurnItemId};
 use crate::model::{ApprovalDecision, Project, Thread};
 use crate::sidebar::{Placement, SearchHit, Shelf};
+// git
+use crate::git::{Commit, Diff, DiffKind, GitRef, WorkspaceChoice, WorktreeInfo};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command")]
@@ -22,6 +24,10 @@ pub enum Command {
         title: Option<String>,
         /// `provider/model`, or `None` for the backend's default.
         model: Option<String>,
+        // git
+        /// Where the thread works. A new worktree is made before the backend session starts.
+        #[serde(default)]
+        workspace: WorkspaceChoice,
     },
     /// Start a run with this message. Fails while the thread already has a run going.
     #[serde(rename = "message.send")]
@@ -95,6 +101,49 @@ pub enum Command {
     ProjectPin { project: ProjectId, pinned: bool },
     #[serde(rename = "project.archive")]
     ProjectArchive { project: ProjectId, archived: bool },
+    // git
+    /// Read the thread's git status again now (the app regained focus, say). The new status
+    /// arrives on the thread's subscription.
+    #[serde(rename = "git.refresh")]
+    GitRefresh { thread: ThreadId },
+    /// Branches of the thread's repository, local first, newest first, at most `limit`
+    /// ([`crate::git::MAX_REFS`] at most), filtered by `query` when given.
+    #[serde(rename = "git.refs")]
+    GitRefs {
+        thread: ThreadId,
+        #[serde(default)]
+        query: Option<String>,
+        limit: u32,
+    },
+    /// Make branch `name` from `from` (HEAD when `None`) and switch the thread's workspace to it.
+    /// Refused while the workspace has uncommitted changes to tracked files.
+    #[serde(rename = "git.branch_create")]
+    GitBranchCreate {
+        thread: ThreadId,
+        name: String,
+        #[serde(default)]
+        from: Option<String>,
+    },
+    /// Check out `branch` in the thread's workspace. A remote branch (`origin/x`) checks out a
+    /// local branch tracking it. Refused while the workspace has uncommitted changes to tracked
+    /// files, or when another worktree has the branch.
+    #[serde(rename = "git.switch")]
+    GitSwitch { thread: ThreadId, branch: String },
+    /// The project's worktrees.
+    #[serde(rename = "git.worktrees")]
+    GitWorktrees { project: ProjectId },
+    /// Remove the thread's worktree (not its branch). Refused with `Conflict`
+    /// ([`crate::git::DIRTY_WORKTREE`]) while it has uncommitted changes, unless `force`; refused
+    /// while another thread works in it. A worktree already gone is accepted.
+    #[serde(rename = "git.worktree_remove")]
+    GitWorktreeRemove { thread: ThreadId, force: bool },
+    /// A diff of the thread's workspace.
+    #[serde(rename = "git.diff")]
+    GitDiff { thread: ThreadId, diff: DiffKind },
+    /// The newest commits on the workspace's HEAD, at most `limit` ([`crate::git::MAX_COMMITS`]
+    /// at most).
+    #[serde(rename = "git.commits")]
+    GitCommits { thread: ThreadId, limit: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -133,5 +182,20 @@ pub enum Reply {
     Blob {
         ticket: crate::lane::LaneTicket,
         size: u64,
+    },
+    // git
+    GitRefs {
+        refs: Vec<GitRef>,
+        /// More matched than `limit`.
+        truncated: bool,
+    },
+    Worktrees {
+        worktrees: Vec<WorktreeInfo>,
+    },
+    Diff {
+        diff: Box<Diff>,
+    },
+    Commits {
+        commits: Vec<Commit>,
     },
 }

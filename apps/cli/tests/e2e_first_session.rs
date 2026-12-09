@@ -176,6 +176,7 @@ async fn first_session_survives_a_restart() {
             project: project.id.clone(),
             title: None,
             model: Some(MODEL.into()),
+            workspace: Default::default(),
         },
     )
     .await

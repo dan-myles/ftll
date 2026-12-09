@@ -1,0 +1,1129 @@
+//! Source control in the app: the right panel and its Diff tab, the workspace and branch controls
+//! in the thread's bar, and asking before a thread's worktree goes with it.
+//!
+//! Git never runs here. Everything is a `git.*` command to the satellite, and the thread's status
+//! arrives on its subscription. Every reply is bound to the thread and the diff generation that
+//! asked; a reply for anything else is dropped.
+//!
+//! - [`panel`]: the right panel's tabs; the diff pane with its kinds, unified or split, find and
+//!   the commit list.
+//! - [`workspace`]: the workspace and branch controls, and the worktree question on delete.
+//! - [`scenes`]: snapshots of each state, for `--snap`.
+
+pub mod panel;
+pub mod scenes;
+pub mod workspace;
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::{Arc, Mutex};
+
+use ftll_client::Update;
+use ftll_protocol::git::{
+    Commit, DIRTY_WORKTREE, Diff, DiffKind, GitRef, GitStatus, WorkspaceChoice, WorktreeInfo,
+};
+use ftll_protocol::{
+    Command, ErrorCode, ProjectId, Reply, RequestId, RunId, RunStatus, StreamItem, ThreadId, TurnItemBody,
+};
+use rune::{Key, KeyEvent, TextEdit, Tx};
+use rune_kit::diff::{DiffMode, DiffState, FileDiff, LineRef, Mark, Side};
+
+use crate::app::State;
+
+/// The right panel's tabs. Terminal and Files are placeholders other units fill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum Tab {
+    #[default]
+    Diff,
+    Terminal,
+    Files,
+    Plan,
+}
+
+impl Tab {
+    pub fn name(self) -> &'static str {
+        match self {
+            Tab::Diff => "Diff",
+            Tab::Terminal => "Terminal",
+            Tab::Files => "Files",
+            Tab::Plan => "Plan",
+        }
+    }
+}
+
+/// What the user picked to diff. `None` in [`GitState::chosen`] is the default: the latest turn,
+/// or uncommitted changes in a thread with none.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Choice {
+    Turn(RunId),
+    Uncommitted,
+    Branch,
+    /// The branch's commits, as a list.
+    Commits,
+    Commit {
+        sha: String,
+        subject: String,
+    },
+}
+
+/// Where the diff is.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Load {
+    #[default]
+    Idle,
+    Loading,
+    /// A large diff's patch is coming on a lane.
+    Fetching,
+    Shown,
+    Failed(String),
+}
+
+/// What the diff on screen is of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    pub thread: ThreadId,
+    pub kind: DiffKind,
+    pub from: String,
+    pub to: String,
+    pub files: usize,
+    pub additions: u32,
+    pub deletions: u32,
+    /// Paths too large to show, by file index.
+    pub too_large: Vec<usize>,
+}
+
+/// Match ranges on one line, each with the index of its hit.
+type Marks = Vec<(Range<usize>, usize)>;
+
+/// Find in the diff.
+#[derive(Debug, Default)]
+pub struct DiffFind {
+    pub query: TextEdit,
+    pub hits: Vec<(usize, LineRef)>,
+    /// Match ranges per line, with the index of their hit.
+    by_line: HashMap<(usize, Side, u32), Marks>,
+    pub current: usize,
+    /// The query the hits are for, and the diff generation then.
+    pub searched: Option<(String, u64)>,
+}
+
+/// The branch picker.
+#[derive(Debug, Default)]
+pub struct Picker {
+    pub query: TextEdit,
+    pub refs: Vec<GitRef>,
+    pub truncated: bool,
+    pub cursor: usize,
+    pub loading: bool,
+    /// The query the refs answer.
+    pub answered: Option<String>,
+}
+
+/// Which menu of the bar's controls is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Menu {
+    Workspace,
+    Turns,
+}
+
+/// Deleting a thread whose worktree only it uses: the questions on the way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Remove {
+    /// "Delete the worktree too?"
+    Ask { thread: ThreadId, path: String },
+    /// The removal is out.
+    Removing { thread: ThreadId, path: String },
+    /// The worktree has uncommitted changes: discard them?
+    Dirty { thread: ThreadId, path: String },
+}
+
+/// What a request was for, so its reply lands where it belongs.
+#[derive(Debug, Clone)]
+enum Pending {
+    Diff { thread: ThreadId, generation: u64 },
+    Commits { thread: ThreadId, generation: u64 },
+    Refs { thread: ThreadId, query: String },
+    Worktrees { project: ProjectId },
+    Checkout { thread: ThreadId },
+    Remove { thread: ThreadId, force: bool },
+    Replace { old: ThreadId, draft: String },
+}
+
+/// A large diff's patch, fetched on a lane by a helper thread.
+type Fetched = Arc<Mutex<Option<(u64, Result<Vec<u8>, String>)>>>;
+
+pub struct GitState {
+    pub open: bool,
+    pub tab: Tab,
+    pub chosen: Option<Choice>,
+    pub diff: DiffState,
+    pub shown: Option<Shown>,
+    pub load: Load,
+    /// Bumped whenever what the diff is of changes: another thread, another kind.
+    pub generation: u64,
+    /// The thread the panel last showed.
+    thread: Option<ThreadId>,
+    /// A reload was asked for while one was out.
+    stale: bool,
+    pub commits: Option<Vec<Commit>>,
+    pub find: Option<DiffFind>,
+    pub picker: Option<Picker>,
+    pub menu: Option<Menu>,
+    pub worktrees: HashMap<ProjectId, Vec<WorktreeInfo>>,
+    /// Where New thread puts a project's threads, as the user last chose.
+    pub defaults: HashMap<ProjectId, WorkspaceChoice>,
+    pub remove: Option<Remove>,
+    pending: HashMap<RequestId, Pending>,
+    waker: Option<rune::Waker>,
+    fetched: Fetched,
+    /// The diff whose blob is being fetched.
+    waiting: Option<(ThreadId, Diff)>,
+    /// Edits that land after their field closed.
+    pub(crate) scratch: TextEdit,
+    /// What the bar's floats drew with.
+    pub admission: workspace::Admissions,
+    /// A file to scroll to once the diff on its way is shown.
+    pub reveal: Option<String>,
+    /// How many of the transcript's intents were handled.
+    intents_seen: usize,
+}
+
+impl Default for GitState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            tab: Tab::Diff,
+            chosen: None,
+            diff: DiffState::default(),
+            shown: None,
+            load: Load::Idle,
+            generation: 0,
+            thread: None,
+            stale: false,
+            commits: None,
+            find: None,
+            picker: None,
+            menu: None,
+            worktrees: HashMap::new(),
+            defaults: HashMap::new(),
+            remove: None,
+            pending: HashMap::new(),
+            waker: None,
+            fetched: Arc::default(),
+            waiting: None,
+            scratch: TextEdit::default(),
+            admission: workspace::Admissions::default(),
+            reveal: None,
+            intents_seen: 0,
+        }
+    }
+}
+
+impl GitState {
+    pub fn set_waker(&mut self, waker: rune::Waker) {
+        self.waker = Some(waker);
+    }
+
+    pub fn split(&self) -> bool {
+        self.diff.mode() == DiffMode::Split
+    }
+
+    /// Find matches on one line of file `file`, in theme colours: the current one as the
+    /// transcript's find draws it.
+    pub fn highlights(&self, th: &crate::theme::Theme, file: usize, at: LineRef) -> Vec<rune::TextHighlight> {
+        self.marks(file, at)
+            .into_iter()
+            .map(|(range, mark)| {
+                let bg = if mark == Mark::Active {
+                    th.line_strong
+                } else {
+                    th.select
+                };
+                rune::TextHighlight::new(range, bg).radius(crate::theme::radius::PIXEL)
+            })
+            .collect()
+    }
+
+    /// Find marks on one line of file `file`.
+    pub fn marks(&self, file: usize, at: LineRef) -> Vec<(Range<usize>, Mark)> {
+        let Some(find) = &self.find else { return Vec::new() };
+        let Some(ranges) = find.by_line.get(&(file, at.side, at.line)) else {
+            return Vec::new();
+        };
+        ranges
+            .iter()
+            .map(|(range, hit)| {
+                let mark = if *hit == find.current {
+                    Mark::Active
+                } else {
+                    Mark::Match
+                };
+                (range.clone(), mark)
+            })
+            .collect()
+    }
+}
+
+/// The diff kind a choice asks the satellite for. Commits is a list, not a diff.
+fn kind_of(choice: &Choice) -> Option<DiffKind> {
+    match choice {
+        Choice::Turn(run) => Some(DiffKind::Turn { run: run.clone() }),
+        Choice::Uncommitted => Some(DiffKind::Uncommitted),
+        Choice::Branch => Some(DiffKind::Branch),
+        Choice::Commits => None,
+        Choice::Commit { sha, .. } => Some(DiffKind::Commit { sha: sha.clone() }),
+    }
+}
+
+/// Every file of `diff` as rune-kit reads it: each patch parsed on its own, or the whole blob.
+pub fn files_of(diff: &Diff, blob: Option<&str>) -> (Vec<FileDiff>, Vec<usize>) {
+    if let Some(text) = blob {
+        let files = rune_kit::diff::parse(text);
+        if files.len() == diff.files.len() {
+            return (files, Vec::new());
+        }
+    }
+    let mut too_large = Vec::new();
+    let files = diff
+        .files
+        .iter()
+        .enumerate()
+        .map(|(i, file)| {
+            match file
+                .patch
+                .as_deref()
+                .and_then(|patch| rune_kit::diff::parse(patch).into_iter().next())
+            {
+                Some(parsed) => parsed,
+                None => {
+                    too_large.push(i);
+                    FileDiff::between(file.old_path.clone(), Some(file.path.clone()), "", "")
+                }
+            }
+        })
+        .collect();
+    (files, too_large)
+}
+
+/// Every match of `query` (case-insensitive) in the diff's lines, in order.
+pub fn search(diff: &DiffState, query: &str) -> Vec<(usize, LineRef, Range<usize>)> {
+    let needle = query.to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut hits = Vec::new();
+    for (f, file) in diff.files().iter().enumerate() {
+        for hunk in &file.hunks {
+            for line in &hunk.lines {
+                let hay = line.text.to_lowercase();
+                // Lowercasing can change lengths outside ASCII; match on the original then.
+                let text = if hay.len() == line.text.len() {
+                    &hay
+                } else {
+                    &line.text
+                };
+                let side = if line.new.is_some() { Side::New } else { Side::Old };
+                let Some(number) = line.number(side) else { continue };
+                let mut from = 0;
+                while let Some(at) = text[from..].find(&needle) {
+                    let start = from + at;
+                    hits.push((f, LineRef::new(side, number), start..start + needle.len()));
+                    from = start + needle.len().max(1);
+                }
+            }
+        }
+    }
+    hits
+}
+
+impl State {
+    fn git_send(&mut self, command: Command, pending: Pending) -> Option<RequestId> {
+        let outbox = self.outbox.clone()?;
+        let id = outbox.send(command);
+        self.git.pending.insert(id.clone(), pending);
+        Some(id)
+    }
+
+    /// The thread the panel works on.
+    fn git_thread(&self) -> Option<ThreadId> {
+        self.selected.clone()
+    }
+
+    /// The selected thread's git status, as its subscription last sent it.
+    pub fn git_status(&self) -> Option<&GitStatus> {
+        self.store.git.get(self.selected.as_ref()?)
+    }
+
+    /// The selected thread's runs, oldest first, with their status.
+    pub fn git_turns(&self) -> Vec<(RunId, RunStatus)> {
+        self.thread()
+            .map(|v| v.runs.iter().map(|r| (r.id.clone(), r.status)).collect())
+            .unwrap_or_default()
+    }
+
+    /// What the diff is of: the user's choice, or the latest turn, or uncommitted changes.
+    pub fn git_choice(&self) -> Choice {
+        if let Some(choice) = &self.git.chosen {
+            return choice.clone();
+        }
+        match self.git_turns().last() {
+            Some((run, _)) => Choice::Turn(run.clone()),
+            None => Choice::Uncommitted,
+        }
+    }
+
+    /// Opens the right panel on `tab`, or closes it when it already shows `tab`.
+    pub fn toggle_panel(&mut self, tab: Tab) {
+        if self.git.open && self.git.tab == tab {
+            self.git.open = false;
+            return;
+        }
+        self.git.open = true;
+        self.git.tab = tab;
+        if tab == Tab::Diff {
+            self.git_reload();
+        }
+    }
+
+    pub fn choose_diff(&mut self, choice: Choice) {
+        self.git.menu = None;
+        if self.git_choice() == choice && self.git.chosen.is_some() {
+            self.git_reload();
+            return;
+        }
+        self.git.chosen = Some(choice);
+        self.git.generation += 1;
+        self.git.find = None;
+        self.git_reload();
+    }
+
+    /// How wide the open right panel is in a window `window` wide, or 0 when closed.
+    pub fn git_panel_width(&self, window: (f32, f32)) -> f32 {
+        if !self.git.open || self.selected.is_none() {
+            return 0.0;
+        }
+        panel::docked_width(window.0).unwrap_or(0.0)
+    }
+
+    pub fn set_split(&mut self, split: bool) {
+        self.git
+            .diff
+            .set_mode(if split { DiffMode::Split } else { DiffMode::Unified });
+    }
+
+    /// Asks for the diff (or the commit list) again, now or once the one out answers.
+    pub fn git_reload(&mut self) {
+        self.git_follow_selection();
+        if !self.git.open || self.git.tab != Tab::Diff {
+            return;
+        }
+        let Some(thread) = self.git_thread() else { return };
+        let generation = self.git.generation;
+        if self.git_busy() {
+            self.git.stale = true;
+            return;
+        }
+        self.git.stale = false;
+        let choice = self.git_choice();
+        let sent = match kind_of(&choice) {
+            Some(kind) => self.git_send(
+                Command::GitDiff {
+                    thread: thread.clone(),
+                    diff: kind,
+                },
+                Pending::Diff { thread, generation },
+            ),
+            None => self.git_send(
+                Command::GitCommits {
+                    thread: thread.clone(),
+                    limit: ftll_protocol::git::MAX_COMMITS,
+                },
+                Pending::Commits { thread, generation },
+            ),
+        };
+        if sent.is_some() && self.git.shown.is_none() {
+            self.git.load = Load::Loading;
+        }
+    }
+
+    /// A diff or commit list for what is on screen now is on its way. Answers for anything
+    /// earlier are dropped when they come, so they don't hold up a reload.
+    fn git_busy(&self) -> bool {
+        let generation = self.git.generation;
+        self.git.load == Load::Fetching
+            || self.git.pending.values().any(|p| {
+                matches!(p, Pending::Diff { generation: g, .. } | Pending::Commits { generation: g, .. } if *g == generation)
+            })
+    }
+
+    /// Another thread selected: what the panel showed was the old one's.
+    fn git_follow_selection(&mut self) {
+        if self.git.thread == self.selected {
+            return;
+        }
+        self.git.thread = self.selected.clone();
+        self.git.generation += 1;
+        self.git.chosen = None;
+        self.git.shown = None;
+        self.git.commits = None;
+        self.git.find = None;
+        self.git.picker = None;
+        self.git.menu = None;
+        self.git.load = Load::Idle;
+        self.git.diff.set_files(Vec::new());
+    }
+
+    /// The app regained focus: read the selected thread's status again.
+    pub fn git_focused(&mut self) {
+        let Some(thread) = self.git_thread() else { return };
+        if let Some(outbox) = &self.outbox {
+            outbox.send(Command::GitRefresh { thread });
+        }
+    }
+
+    /// Notes what an update means for git, before the store applies it.
+    pub fn git_update(&mut self, update: &Update) {
+        match update {
+            Update::Replied { request, reply } => {
+                if let Some(pending) = self.git.pending.remove(request) {
+                    self.git_replied(pending, Ok(reply));
+                }
+            }
+            Update::Failed { request, error, .. } => {
+                if let Some(pending) = self.git.pending.remove(request) {
+                    self.git_replied(pending, Err((error.code, error.message.clone())));
+                }
+            }
+            Update::Stream {
+                topic: ftll_client::Topic::Thread(thread),
+                item,
+            } if self.selected.as_ref() == Some(thread) && self.git.open => {
+                let live = match item {
+                    // A status that changed shows in uncommitted, branch and running-turn diffs.
+                    StreamItem::Git(status) => {
+                        let old = self.store.git.get(thread);
+                        let same = old.is_some_and(|o| {
+                            GitStatus { at: 0, ..o.clone() }
+                                == GitStatus {
+                                    at: 0,
+                                    ..status.clone()
+                                }
+                        });
+                        !same && old.is_some()
+                    }
+                    StreamItem::Event(record) => match &record.event {
+                        // The turn on screen ended (its checkpoint follows), or a new one began.
+                        ftll_protocol::Event::RunFinished { run, .. } => {
+                            self.git_choice() == Choice::Turn(run.clone())
+                        }
+                        ftll_protocol::Event::RunStarted { .. } => self.git.chosen.is_none(),
+                        // The agent edited a file: the turn so far changed.
+                        ftll_protocol::Event::ItemUpserted { item } => {
+                            matches!(item.body, TurnItemBody::FileChange { .. })
+                                && item.status != ftll_protocol::ItemStatus::Running
+                                && matches!(
+                                    self.git_choice(),
+                                    Choice::Turn(_) | Choice::Uncommitted | Choice::Branch
+                                )
+                        }
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                if live && !matches!(self.git_choice(), Choice::Commits | Choice::Commit { .. }) {
+                    if let StreamItem::Event(record) = item
+                        && matches!(record.event, ftll_protocol::Event::RunStarted { .. })
+                    {
+                        self.git.generation += 1;
+                    }
+                    self.git_reload_after(update);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Reloads once `update` is applied, so the default choice sees a run it starts.
+    fn git_reload_after(&mut self, _update: &Update) {
+        self.git.stale = true;
+    }
+
+    fn git_replied(&mut self, pending: Pending, reply: Result<&Reply, (ErrorCode, String)>) {
+        match pending {
+            Pending::Diff { thread, generation } => {
+                if self.selected.as_ref() != Some(&thread) || generation != self.git.generation {
+                    return;
+                }
+                match reply {
+                    Ok(Reply::Diff { diff }) => self.git_show(thread, (**diff).clone()),
+                    Ok(_) => {}
+                    Err((_, message)) => self.git.load = Load::Failed(message),
+                }
+                self.git_after_reply();
+            }
+            Pending::Commits { thread, generation } => {
+                if self.selected.as_ref() != Some(&thread) || generation != self.git.generation {
+                    return;
+                }
+                match reply {
+                    Ok(Reply::Commits { commits }) => {
+                        self.git.commits = Some(commits.clone());
+                        self.git.load = Load::Shown;
+                    }
+                    Ok(_) => {}
+                    Err((_, message)) => self.git.load = Load::Failed(message),
+                }
+                self.git_after_reply();
+            }
+            Pending::Refs { thread, query } => {
+                let Some(picker) = &mut self.git.picker else {
+                    return;
+                };
+                if self.selected.as_ref() != Some(&thread) {
+                    return;
+                }
+                picker.loading = false;
+                if let Ok(Reply::GitRefs { refs, truncated }) = reply {
+                    picker.refs = refs.clone();
+                    picker.truncated = *truncated;
+                    picker.answered = Some(query);
+                    picker.cursor = picker.cursor.min(picker.refs.len().saturating_sub(1));
+                }
+            }
+            Pending::Worktrees { project } => {
+                if let Ok(Reply::Worktrees { worktrees }) = reply {
+                    self.git.worktrees.insert(project, worktrees.clone());
+                }
+            }
+            Pending::Checkout { thread } => {
+                if reply.is_ok() && self.selected.as_ref() == Some(&thread) {
+                    self.git.picker = None;
+                    self.git_reload();
+                }
+            }
+            Pending::Remove { thread, force } => self.git_removed(thread, force, reply),
+            Pending::Replace { old, draft } => {
+                let Ok(Reply::Thread { thread }) = reply else {
+                    return;
+                };
+                let new = thread.id.clone();
+                // Only a thread nothing was sent in yet is replaced.
+                let untouched = self.store.threads.get(&old).is_none_or(|v| v.runs.is_empty());
+                self.select(new);
+                self.composer = TextEdit::new(&draft);
+                if untouched && let Some(outbox) = &self.outbox {
+                    outbox.send(Command::ThreadDelete { thread: old });
+                }
+            }
+        }
+    }
+
+    fn git_after_reply(&mut self) {
+        if self.git.stale {
+            self.git_reload();
+        }
+    }
+
+    /// Shows `diff`, fetching its patch first when it came as a blob.
+    fn git_show(&mut self, thread: ThreadId, diff: Diff) {
+        if let Some(blob) = diff.blob.clone() {
+            let receiver = self.outbox.as_ref().and_then(|o| o.get_blob(blob));
+            let Some(receiver) = receiver else {
+                self.git_set(thread, &diff, None);
+                return;
+            };
+            self.git.load = Load::Fetching;
+            let generation = self.git.generation;
+            let slot = self.git.fetched.clone();
+            let waker = self.git.waker.clone();
+            // Waits off the UI thread; `poll` picks it up.
+            let pending = (thread, diff);
+            let _ = std::thread::Builder::new()
+                .name("ftll-diff-blob".into())
+                .spawn(move || {
+                    let bytes = match receiver.blocking_recv() {
+                        Ok(Ok(bytes)) => Ok(bytes),
+                        Ok(Err(error)) => Err(error.message),
+                        Err(_) => Err("the connection closed".into()),
+                    };
+                    *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some((generation, bytes));
+                    if let Some(waker) = waker {
+                        waker();
+                    }
+                });
+            self.git.waiting = Some(pending);
+            return;
+        }
+        self.git_set(thread, &diff, None);
+    }
+
+    fn git_set(&mut self, thread: ThreadId, diff: &Diff, blob: Option<&str>) {
+        let (files, too_large) = files_of(diff, blob);
+        let shown = Shown {
+            thread,
+            kind: diff.kind.clone(),
+            from: diff.from.clone(),
+            to: diff.to.clone(),
+            files: diff.files.len(),
+            additions: diff.files.iter().map(|f| f.additions).sum(),
+            deletions: diff.files.iter().map(|f| f.deletions).sum(),
+            too_large,
+        };
+        // Folded open ranges and scroll survive a reload of the same thing; a new thing starts over.
+        self.git.diff.set_files(files);
+        self.git.shown = Some(shown);
+        self.git.load = Load::Shown;
+        if let Some(find) = &mut self.git.find {
+            find.searched = None;
+        }
+    }
+
+    /// The app's poll: a fetched blob lands, and reloads queued by stream events go out.
+    pub fn git_poll(&mut self, tx: &mut Tx) -> bool {
+        self.git_follow_selection();
+        let mut changed = self.git_intents();
+        if self.git.load == Load::Shown
+            && let Some(path) = self.git.reveal.take()
+        {
+            let found = self.git.diff.files().iter().position(|f| {
+                let p = f.path();
+                p == path || p.ends_with(&format!("/{path}")) || path.ends_with(&format!("/{p}"))
+            });
+            if let Some(file) = found {
+                self.git.diff.set_collapsed(file, false);
+                self.git.diff.scroll_to_file(file, tx);
+            }
+        }
+        let fetched = self
+            .git
+            .fetched
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some((generation, bytes)) = fetched
+            && let Some((thread, diff)) = self.git.waiting.take()
+            && generation == self.git.generation
+            && self.selected.as_ref() == Some(&thread)
+        {
+            match bytes.map(String::from_utf8) {
+                Ok(Ok(text)) => self.git_set(thread, &diff, Some(&text)),
+                Ok(Err(_)) => self.git_set(thread, &diff, None),
+                Err(message) => self.git.load = Load::Failed(message),
+            }
+            changed = true;
+            self.git_after_reply();
+        }
+        // The picker asks again once the query moved past what its list answers.
+        if let Some(picker) = &self.git.picker
+            && !picker.loading
+            && picker.answered.as_deref() != Some(picker.query.text.trim())
+        {
+            self.git_refs();
+        }
+        if self.git.stale && !self.git_busy() {
+            self.git_reload();
+            changed = true;
+        }
+        changed
+    }
+
+    /// The transcript's "Open diff": the panel opens on that change's turn, at its file.
+    fn git_intents(&mut self) -> bool {
+        let intents = &self.transcript.intents;
+        if self.git.intents_seen > intents.len() {
+            self.git.intents_seen = 0;
+        }
+        let fresh: Vec<_> = intents[self.git.intents_seen..]
+            .iter()
+            .filter_map(|i| match i {
+                crate::thread::Intent::OpenDiff { item, path } => Some((item.clone(), path.clone())),
+                _ => None,
+            })
+            .collect();
+        self.git.intents_seen = intents.len();
+        let Some((item, path)) = fresh.into_iter().last() else {
+            return false;
+        };
+        let run = self
+            .thread()
+            .and_then(|v| v.items.iter().find(|i| i.id == item))
+            .and_then(|i| i.run.clone());
+        self.git.open = true;
+        self.git.tab = Tab::Diff;
+        self.git.reveal = Some(path);
+        match run {
+            Some(run) => self.choose_diff(Choice::Turn(run)),
+            None => self.git_reload(),
+        }
+        true
+    }
+
+    // Find
+
+    pub fn open_diff_find(&mut self) {
+        if self.git.find.is_none() {
+            self.git.find = Some(DiffFind::default());
+        }
+    }
+
+    pub fn close_diff_find(&mut self) {
+        self.git.find = None;
+    }
+
+    /// Searches (when the query or the diff changed) and moves to the next or previous match.
+    pub fn diff_find_step(&mut self, back: bool, tx: &mut Tx) {
+        let generation = self.git.generation;
+        let Some(find) = &mut self.git.find else { return };
+        let query = find.query.text.trim().to_owned();
+        let key = (query.clone(), generation);
+        if find.searched.as_ref() != Some(&key) {
+            let found = search(&self.git.diff, &query);
+            find.by_line.clear();
+            find.hits.clear();
+            for (i, (file, at, range)) in found.into_iter().enumerate() {
+                find.by_line
+                    .entry((file, at.side, at.line))
+                    .or_default()
+                    .push((range, i));
+                find.hits.push((file, at));
+            }
+            find.current = 0;
+            find.searched = Some(key);
+        } else if !find.hits.is_empty() {
+            let n = find.hits.len();
+            find.current = if back {
+                (find.current + n - 1) % n
+            } else {
+                (find.current + 1) % n
+            };
+        }
+        if let Some(&(file, at)) = find.hits.get(find.current) {
+            if self.git.diff.collapsed(file) {
+                self.git.diff.set_collapsed(file, false);
+            }
+            self.git.diff.scroll_to_line(file, at, tx);
+        }
+    }
+
+    // Branches and workspaces
+
+    pub fn open_branch_picker(&mut self) {
+        self.git.menu = None;
+        self.git.picker = Some(Picker::default());
+        self.git_refs();
+    }
+
+    pub fn close_branch_picker(&mut self) {
+        self.git.picker = None;
+    }
+
+    /// Asks for branches matching the picker's query.
+    pub fn git_refs(&mut self) {
+        let Some(thread) = self.git_thread() else { return };
+        let Some(picker) = &mut self.git.picker else {
+            return;
+        };
+        let query = picker.query.text.trim().to_owned();
+        picker.loading = true;
+        self.git_send(
+            Command::GitRefs {
+                thread: thread.clone(),
+                query: Some(query.clone()).filter(|q| !q.is_empty()),
+                limit: 200,
+            },
+            Pending::Refs { thread, query },
+        );
+    }
+
+    pub fn switch_branch(&mut self, branch: String) {
+        let Some(thread) = self.git_thread() else { return };
+        self.git_send(
+            Command::GitSwitch {
+                thread: thread.clone(),
+                branch,
+            },
+            Pending::Checkout { thread },
+        );
+    }
+
+    pub fn create_branch(&mut self, name: String) {
+        let Some(thread) = self.git_thread() else { return };
+        let name = name.split_whitespace().collect::<Vec<_>>().join("-");
+        if name.is_empty() {
+            return;
+        }
+        self.git_send(
+            Command::GitBranchCreate {
+                thread: thread.clone(),
+                name,
+                from: None,
+            },
+            Pending::Checkout { thread },
+        );
+    }
+
+    /// The picker's highlighted row: a branch, or (past the branches) the create row.
+    pub fn picker_pick(&mut self) {
+        let Some(picker) = &self.git.picker else { return };
+        let query = picker.query.text.trim().to_owned();
+        match picker.refs.get(picker.cursor) {
+            Some(r) => {
+                let name = r.name.clone();
+                self.switch_branch(name);
+            }
+            None if !query.is_empty() => self.create_branch(query),
+            None => {}
+        }
+    }
+
+    pub fn picker_move(&mut self, by: isize) {
+        let Some(picker) = &mut self.git.picker else {
+            return;
+        };
+        let creatable = workspace::creatable(picker);
+        let rows = picker.refs.len() + usize::from(creatable);
+        if rows == 0 {
+            return;
+        }
+        let next = (picker.cursor as isize + by).rem_euclid(rows as isize);
+        picker.cursor = next as usize;
+    }
+
+    pub fn open_workspace_menu(&mut self) {
+        self.git.picker = None;
+        self.git.menu = Some(Menu::Workspace);
+        let Some(project) = self.selected_project() else {
+            return;
+        };
+        self.git_send(
+            Command::GitWorktrees {
+                project: project.clone(),
+            },
+            Pending::Worktrees { project },
+        );
+    }
+
+    pub fn open_turns_menu(&mut self) {
+        self.git.menu = Some(Menu::Turns);
+    }
+
+    pub fn close_git_menu(&mut self) {
+        self.git.menu = None;
+    }
+
+    pub fn selected_project(&self) -> Option<ProjectId> {
+        let id = self.selected.as_ref()?;
+        self.store.shell.thread(id).map(|t| t.project.clone())
+    }
+
+    /// Whether the selected thread can still move: nothing has been sent in it.
+    pub fn workspace_movable(&self) -> bool {
+        let Some(id) = &self.selected else { return false };
+        match self.store.threads.get(id) {
+            Some(view) => view.runs.is_empty() && view.items.is_empty(),
+            None => false,
+        }
+    }
+
+    /// Puts the selected (empty) thread in `choice`'s workspace: a new thread there takes its
+    /// place, with the draft, and the empty one is deleted. Later New threads in the project
+    /// start there too.
+    pub fn move_workspace(&mut self, choice: WorkspaceChoice) {
+        self.git.menu = None;
+        let Some(project) = self.selected_project() else {
+            return;
+        };
+        self.git.defaults.insert(project.clone(), choice.clone());
+        if !self.workspace_movable()
+            || self
+                .git
+                .pending
+                .values()
+                .any(|p| matches!(p, Pending::Replace { .. }))
+        {
+            return;
+        }
+        let Some(old) = self.selected.clone() else { return };
+        let draft = self.composer.text.clone();
+        let title = self
+            .store
+            .shell
+            .thread(&old)
+            .filter(|t| t.sidebar.title_source == ftll_protocol::TitleSource::User)
+            .map(|t| t.title.clone());
+        let model = self.store.shell.thread(&old).and_then(|t| t.model.clone());
+        self.git_send(
+            Command::ThreadCreate {
+                project,
+                title,
+                model,
+                workspace: choice,
+            },
+            Pending::Replace { old, draft },
+        );
+    }
+
+    /// Where New thread puts a thread in `project`.
+    pub fn new_thread_workspace(&self, project: &ProjectId) -> WorkspaceChoice {
+        match self.git.defaults.get(project) {
+            // A worktree is never shared by default: New thread makes its own.
+            Some(WorkspaceChoice::Worktree { .. }) => WorkspaceChoice::NewWorktree { base: None },
+            Some(choice) => choice.clone(),
+            None => WorkspaceChoice::Local,
+        }
+    }
+
+    /// Called by the sidebar's delete: true when the worktree question takes over, and the
+    /// thread is deleted once it is answered.
+    pub fn git_delete_asks(&mut self, thread: &ThreadId) -> bool {
+        let Some(t) = self.store.shell.thread(thread) else {
+            return false;
+        };
+        let Some(workspace) = t.workspace.as_deref().cloned().filter(|w| w.worktree) else {
+            return false;
+        };
+        let shared = self
+            .store
+            .shell
+            .threads
+            .iter()
+            .any(|o| &o.id != thread && o.workspace.as_deref() == Some(&workspace));
+        if shared {
+            return false;
+        }
+        self.git.remove = Some(Remove::Ask {
+            thread: thread.clone(),
+            path: workspace.path,
+        });
+        true
+    }
+
+    /// Deletes the thread and keeps its worktree.
+    pub fn keep_worktree(&mut self) {
+        let thread = match self.git.remove.take() {
+            Some(Remove::Ask { thread, .. } | Remove::Dirty { thread, .. }) => thread,
+            other => {
+                self.git.remove = other;
+                return;
+            }
+        };
+        self.git_delete_thread(thread);
+    }
+
+    /// Removes the worktree (refused if it has uncommitted changes), then deletes the thread.
+    pub fn delete_worktree(&mut self) {
+        let force = matches!(self.git.remove, Some(Remove::Dirty { .. }));
+        let (thread, path) = match self.git.remove.take() {
+            Some(Remove::Ask { thread, path } | Remove::Dirty { thread, path }) => (thread, path),
+            other => {
+                self.git.remove = other;
+                return;
+            }
+        };
+        self.git.remove = Some(Remove::Removing {
+            thread: thread.clone(),
+            path,
+        });
+        self.git_send(
+            Command::GitWorktreeRemove {
+                thread: thread.clone(),
+                force,
+            },
+            Pending::Remove { thread, force },
+        );
+    }
+
+    /// Cancels: nothing is deleted.
+    pub fn cancel_remove(&mut self) {
+        if !matches!(self.git.remove, Some(Remove::Removing { .. })) {
+            self.git.remove = None;
+        }
+    }
+
+    fn git_removed(&mut self, thread: ThreadId, force: bool, reply: Result<&Reply, (ErrorCode, String)>) {
+        let path = match &self.git.remove {
+            Some(Remove::Removing { thread: t, path }) if *t == thread => path.clone(),
+            _ => return,
+        };
+        match reply {
+            Ok(_) => {
+                self.git.remove = None;
+                self.git_delete_thread(thread);
+            }
+            Err((ErrorCode::Conflict, message)) if message == DIRTY_WORKTREE && !force => {
+                self.git.remove = Some(Remove::Dirty { thread, path });
+            }
+            // Anything else keeps the thread; the banner says why.
+            Err(_) => self.git.remove = None,
+        }
+    }
+
+    fn git_delete_thread(&mut self, thread: ThreadId) {
+        if self.selected.as_ref() == Some(&thread) {
+            if let Some(outbox) = &self.outbox {
+                outbox.unwatch(thread.clone());
+            }
+            self.store.threads.remove(&thread);
+            self.selected = None;
+        }
+        if let Some(outbox) = &self.outbox {
+            outbox.send(Command::ThreadDelete { thread });
+        }
+    }
+}
+
+/// mod+D toggles the diff panel; mod+F finds in the diff while focus is in the panel; Escape
+/// closes the picker, a menu, the worktree question or the diff's find.
+pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.selected.is_none() {
+        return false;
+    }
+    if key.is_command('d') {
+        s.toggle_panel(Tab::Diff);
+        return true;
+    }
+    if s.git.picker.is_some() {
+        match key.key {
+            Key::Escape => s.close_branch_picker(),
+            Key::Down => s.picker_move(1),
+            Key::Up => s.picker_move(-1),
+            Key::Enter => s.picker_pick(),
+            _ => return false,
+        }
+        return true;
+    }
+    if key.key == Key::Escape {
+        if s.git.remove.is_some() {
+            s.cancel_remove();
+            return true;
+        }
+        if s.git.menu.is_some() {
+            s.close_git_menu();
+            return true;
+        }
+    }
+    if !s.git.open || s.git.tab != Tab::Diff {
+        return false;
+    }
+    let in_panel = tx.focus_within(panel::PANEL);
+    if key.is_command('f') && in_panel {
+        s.open_diff_find();
+        tx.focus(panel::FIND_FIELD, true);
+        return true;
+    }
+    if key.key == Key::Escape && s.git.find.is_some() && in_panel {
+        s.close_diff_find();
+        return true;
+    }
+    // Hunk and file jumps work with nothing focused too; the rest only in the panel. The diff
+    // view handles its own keys while it has focus.
+    let jump = matches!(&key.key, Key::Text(t) if matches!(t.as_str(), "j" | "k" | "[" | "]"));
+    if (jump && tx.focused().is_none()) || in_panel {
+        return s.git.diff.key(key, tx);
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests;

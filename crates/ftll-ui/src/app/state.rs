@@ -27,10 +27,14 @@ pub struct State {
     pub transcript: crate::thread::TranscriptState,
     // Restyle
     pub appearance: crate::appearance::Appearance,
+    // git
+    pub git: crate::git::GitState,
 }
 
 impl State {
     pub fn apply(&mut self, update: Update) {
+        // git: replies to its requests, and what a status or a turn's end means for the diff.
+        self.git_update(&update);
         // Sidebar & thread management
         self.sidebar_update(&update);
         if let Update::Replied {
@@ -92,10 +96,13 @@ impl State {
     }
 
     pub fn new_thread(&mut self, project: ProjectId) {
+        // git: where the user last chose to start this project's threads.
+        let workspace = self.new_thread_workspace(&project);
         self.open_on_reply = self.send(Command::ThreadCreate {
             project,
             title: None,
             model: None,
+            workspace,
         });
     }
 

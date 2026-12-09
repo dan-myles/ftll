@@ -45,6 +45,7 @@ impl Bench {
                 project: project.id,
                 title: None,
                 model: None,
+                workspace: Default::default(),
             })
             .await
         else {
@@ -93,7 +94,7 @@ impl Bench {
                             }
                         }
                     }
-                    StreamItem::Shell(_) => {}
+                    StreamItem::Shell(_) | StreamItem::Git(_) => {}
                 }
             },
         )

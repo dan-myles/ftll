@@ -132,6 +132,7 @@ async fn opencode_titles_forks_and_deletes_sessions() {
             project: project.id.clone(),
             title: None,
             model: Some(MODEL.into()),
+            workspace: Default::default(),
         },
     )
     .await

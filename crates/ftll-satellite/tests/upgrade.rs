@@ -122,7 +122,8 @@ fn a_database_from_main_upgrades_in_place_and_loses_nothing() {
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap();
-    assert_eq!(versions, [("log".into(), 3), ("satellite".into(), 3)]);
+    // git: the satellite's step 4 (checkpoints) runs on top.
+    assert_eq!(versions, [("log".into(), 3), ("satellite".into(), 4)]);
     let user_version: i64 = store
         .conn()
         .query_row("PRAGMA user_version", [], |row| row.get(0))

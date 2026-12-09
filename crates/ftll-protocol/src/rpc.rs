@@ -76,6 +76,10 @@ pub enum StreamItem {
     Shell(ShellSnapshot),
     Thread(ThreadSnapshot),
     Event(EventRecord),
+    // git
+    /// A thread subscription's workspace status, first when it starts and again whenever it
+    /// changes. Not in the log: a resumed subscription gets the current one.
+    Git(crate::git::GitStatus),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

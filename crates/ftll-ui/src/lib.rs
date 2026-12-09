@@ -10,6 +10,7 @@
 //! - [`sidebar`]: projects, their threads, adding a project.
 //! - [`thread`]: the selected thread's header and transcript.
 //! - [`composer`]: the message field with Send and Stop.
+//! - [`git`]: the right panel's Diff tab, the workspace and branch controls.
 //! - [`theme`]: the design system from `ftll-design`, re-exported. [`appearance`]: what it keeps
 //!   between frames.
 //! - [`widgets`]: overlays any area can use: menu, toast, confirm.
@@ -18,6 +19,7 @@
 pub mod app;
 pub mod appearance;
 pub mod composer;
+pub mod git;
 pub mod scenes;
 pub mod sidebar;
 pub mod theme;
@@ -41,7 +43,11 @@ pub fn run(config: ClientConfig) {
         fonts: ftll_design::window::FONTS,
         families: ftll_design::window::FAMILIES,
         // Transcript
-        setup: Some(|s: &mut State, waker| s.transcript.set_image_cache(rune::ImageCache::new(waker))),
+        setup: Some(|s: &mut State, waker| {
+            s.transcript.set_image_cache(rune::ImageCache::new(waker.clone()));
+            // git: wakes the app when a large diff arrives.
+            s.git.set_waker(waker);
+        }),
         on_key: Some(app::on_key),
         poll: Some(app::poll),
         ..AppSpec::new(APP_NAME, (1180.0, 760.0), State::default, view)

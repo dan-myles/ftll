@@ -23,8 +23,18 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .children(banner(s, &th))
         .child(thread::view(s, &th, window));
+    // git: the right panel beside the main column, and the bar's floats.
+    let main = row()
+        .key("main-row")
+        .grow(1.0)
+        .shrink()
+        .w(0.0)
+        .h_full()
+        .child(main)
+        .children(crate::git::panel::view(s, &th, window));
     // Sidebar & thread management
-    let overlays = sidebar::overlays(s, &th);
+    let mut overlays = sidebar::overlays(s, &th);
+    overlays.extend(crate::git::workspace::overlays(s, &th, window));
     parts::window(
         &th,
         Default::default(),
@@ -32,12 +42,21 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         main,
         overlays,
     )
+    // git: the app regaining focus reads the thread's status again.
+    .on_window_focus(|s: &mut State, focused, _: &mut Tx| {
+        if focused {
+            s.git_focused();
+        }
+    })
 }
 
 /// App-wide keys the focused control didn't use.
 pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    // Sidebar & thread management
-    sidebar::on_key(s, key, tx)
+    // git: the diff panel, its find, the branch picker and the bar's menus; first, so an open
+    // picker gets its arrows.
+    crate::git::on_key(s, key, tx)
+        // Sidebar & thread management
+        || sidebar::on_key(s, key, tx)
         // Transcript: find in thread, and the zoomed image.
         || thread::on_key(s, key, tx)
 }
@@ -50,7 +69,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let thread = thread::poll(s, now, tx);
     // Restyle: the live dither's 12 fps step, the bar's state label, and the transient blur.
     let motion = s.poll_motion(now, tx);
-    sidebar || thread || motion
+    // git: a large diff fetched on a lane, and reloads queued by the stream.
+    let git = s.git_poll(tx);
+    sidebar || thread || motion || git
 }
 
 /// One line about the connection or the last failure, when there is something to say.

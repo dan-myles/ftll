@@ -127,6 +127,7 @@ async fn a_tool_using_run_produces_only_known_items() {
             project: project.id,
             title: None,
             model: Some(MODEL.into()),
+            workspace: Default::default(),
         },
     )
     .await

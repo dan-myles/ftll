@@ -28,6 +28,7 @@ async fn running(daemon: &Daemon) -> (ThreadId, SessionId, RunId) {
             project: project.id,
             title: None,
             model: None,
+            workspace: Default::default(),
         })
         .await
     else {
@@ -196,6 +197,7 @@ async fn a_cancelled_command_does_not_strand_its_retry() {
         project: project.id,
         title: None,
         model: None,
+        workspace: Default::default(),
     };
     let first = tokio::spawn({
         let (orchestrator, create) = (daemon.orchestrator.clone(), create.clone());

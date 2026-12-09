@@ -24,6 +24,7 @@ async fn create_thread(client: &mut Client, project: &Project) -> Thread {
             project: project.id.clone(),
             title: None,
             model: None,
+            workspace: Default::default(),
         })
         .await
     {

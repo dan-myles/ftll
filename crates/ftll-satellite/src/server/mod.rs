@@ -196,7 +196,17 @@ impl<B: Backend> Server<B> {
         if incoming.reply(&Reply::Subscribed).is_err() {
             return;
         }
-        let task = tokio::spawn(subscriptions::follow(
+        // git: a thread's subscription also carries its workspace's status.
+        let git = match &topic {
+            Topic::Thread(thread) => Some(crate::git::watch::follow(
+                self.orchestrator.clone(),
+                thread.clone(),
+                id.clone(),
+                link.clone(),
+            )),
+            Topic::Shell => None,
+        };
+        let follow = subscriptions::follow(
             self.orchestrator.clone(),
             live,
             topic,
@@ -204,7 +214,13 @@ impl<B: Backend> Server<B> {
             initial,
             cursor,
             link.clone(),
-        ));
+        );
+        let task = tokio::spawn(async move {
+            match git {
+                Some(git) => tokio::select! { () = follow => {}, () = git => {} },
+                None => follow.await,
+            }
+        });
         subscriptions.insert(id, task.abort_handle());
     }
 }

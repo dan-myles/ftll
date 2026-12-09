@@ -11,9 +11,11 @@
 //! - [`projects`], [`threads`]: the domain rules for each.
 //! - [`backends`]: starting the agent backends.
 //! - [`manage`]: thread and project management, search, and shelf upkeep.
+//! - [`git`]: git status, branches, per-thread worktrees, checkpoints and diffs.
 
 pub mod backends;
 pub mod config;
+pub mod git;
 pub mod manage;
 pub mod orchestrator;
 pub mod projects;
@@ -109,6 +111,13 @@ pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io:
     tokio::spawn(orchestrator.clone().follow_backend(events));
     tokio::spawn(orchestrator.clone().keep_shelves(SHELF_TICK));
     tokio::spawn(orchestrator.clone().keep_titles());
+    // git
+    orchestrator.git.configure(git::Config {
+        worktrees: Some(config.data_dir.join(config::WORKTREES)),
+        prefix: std::env::var("FTLL_BRANCH_PREFIX").unwrap_or_else(|_| git::BRANCH_PREFIX.to_owned()),
+        blobs: Some(config.data_dir.join(config::BLOBS)),
+    });
+    tokio::spawn(orchestrator.clone().keep_checkpoints());
     let server = Arc::new(
         Server::new(MachineId(config.machine), orchestrator).with_blobs(config.data_dir.join(config::BLOBS)),
     );

@@ -83,6 +83,7 @@ fn new_creates_a_thread_and_its_reply_opens_it() {
             project: "p-site".into(),
             title: None,
             model: None,
+            workspace: Default::default(),
         }]
     );
     let thread = rt.state.store.shell.threads[0].clone();

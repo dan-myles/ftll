@@ -1,0 +1,515 @@
+//! The thread's workspace and branch, in its bar: where it works (its project's checkout or a
+//! worktree) with a menu to move a new thread elsewhere, and its branch with a picker to switch
+//! or make one. The composer will host these once it has a toolbar row; until then the bar does.
+//!
+//! Also the question a thread's delete asks when only it works in its worktree.
+
+use rune::{Align, El, Side, Tx, col, el, memo, row, text_input};
+
+use super::{Menu, Picker, Remove, Tab};
+use crate::app::State;
+use crate::theme::glass::{self, Admission, BlurSlot};
+use crate::theme::parts::{self, Keys, Look, Tone};
+use crate::theme::{self, Theme, motion, radius, size, space, text};
+use crate::widgets::{Entry, MenuAt, menu};
+
+/// The glass keys of the bar's floats, for the window's one transient blur.
+pub const MENU_GLASS: &str = "git-menu-glass";
+pub const PICKER_GLASS: &str = "branch-picker-glass";
+pub const DIALOG_GLASS: &str = "worktree-dialog-glass";
+
+const PICKER_WIDTH: f32 = 340.0;
+const PICKER_ROWS: f32 = 320.0;
+
+/// What the bar shows of git, hashed into its memo.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct BarInfo {
+    /// "Local checkout", or the worktree's folder name.
+    pub workspace: String,
+    pub worktree: bool,
+    pub branch: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub changed: u32,
+    /// Little room: only the branch, and the workspace while it can still change.
+    pub compact: bool,
+    /// Nothing has been sent in the thread yet, so its workspace can change.
+    pub movable: bool,
+}
+
+impl State {
+    /// What the bar shows, once the thread's status has come and its folder is a repository.
+    pub fn git_bar(&self) -> Option<BarInfo> {
+        let status = self.git_status()?;
+        if !status.repo {
+            return None;
+        }
+        let workspace = if status.worktree {
+            status
+                .workspace
+                .rsplit('/')
+                .next()
+                .unwrap_or(&status.workspace)
+                .to_owned()
+        } else {
+            "Local checkout".to_owned()
+        };
+        Some(BarInfo {
+            workspace,
+            worktree: status.worktree,
+            branch: status
+                .branch
+                .clone()
+                .or_else(|| status.head.as_ref().map(|h| format!("detached at {h}"))),
+            ahead: status.ahead,
+            behind: status.behind,
+            changed: status.changed(),
+            compact: false,
+            movable: self.workspace_movable(),
+        })
+    }
+}
+
+/// The workspace and branch chips. Each opens its float.
+pub fn control(th: &Theme, info: &BarInfo) -> El {
+    // With little room the workspace shows only while it can still change.
+    let workspace = (info.movable || !info.compact).then(|| {
+        parts::chip(th, &info.workspace, info.worktree, Look::Rest)
+            .key("git-workspace")
+            .role("button")
+            .label(format!("Workspace: {}", info.workspace))
+            .focusable(true)
+            .hit()
+            .on_press(|s: &mut State| s.open_workspace_menu())
+    });
+    let mut out = row()
+        .key("git-control")
+        .gap(space::X2)
+        .center_y()
+        .children(workspace);
+    if let Some(branch) = &info.branch {
+        out = out.child(
+            parts::chip(th, branch, true, Look::Rest)
+                .key("git-branch")
+                .role("button")
+                .label(format!("Branch: {branch}"))
+                .focusable(true)
+                .hit()
+                .on_press(|s: &mut State| s.open_branch_picker()),
+        );
+    }
+    let mut figures = Vec::new();
+    if info.ahead > 0 && !info.compact {
+        figures.push(format!("↑{}", info.ahead));
+    }
+    if info.behind > 0 && !info.compact {
+        figures.push(format!("↓{}", info.behind));
+    }
+    if info.changed > 0 && !info.compact {
+        figures.push(format!("{} changed", info.changed));
+    }
+    if !figures.is_empty() {
+        out = out.child(
+            text::line(th, figures.join(" "), text::FIGURE)
+                .key("git-figures")
+                .color(th.ink3),
+        );
+    }
+    if info.compact {
+        return out;
+    }
+    out.child(
+        theme::button_keys(th, "git-diff-toggle", "Diff", Tone::Quiet, Keys::Text("⌘D"))
+            .on_press(|s: &mut State| s.toggle_panel(Tab::Diff)),
+    )
+}
+
+fn admit_menu(s: &mut State) {
+    BlurSlot::admit(s, MENU_GLASS, |s: &mut State| {
+        (&mut s.appearance.blur, &mut s.git.admission.menu)
+    });
+}
+
+fn admit_picker(s: &mut State) {
+    BlurSlot::admit(s, PICKER_GLASS, |s: &mut State| {
+        (&mut s.appearance.blur, &mut s.git.admission.picker)
+    });
+}
+
+fn admit_dialog(s: &mut State) {
+    BlurSlot::admit(s, DIALOG_GLASS, |s: &mut State| {
+        (&mut s.appearance.blur, &mut s.git.admission.dialog)
+    });
+}
+
+/// What each of the bar's floats drew with.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Admissions {
+    pub menu: Admission,
+    pub picker: Admission,
+    pub dialog: Admission,
+    pub panel: Admission,
+}
+
+fn close_menu(s: &mut State) {
+    s.close_git_menu();
+}
+
+/// The bar's floats: the workspace or turn menu, the branch picker, the worktree question.
+pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
+    let mut out = Vec::new();
+    if let Some(open) = s.git.menu {
+        let th = glass::admitted(th, s.git.admission.menu);
+        let (entries, anchor) = match open {
+            Menu::Workspace => (workspace_entries(s), "git-control"),
+            Menu::Turns => (turn_entries(s), "diff-turn"),
+        };
+        out.push(menu(
+            &th,
+            MENU_GLASS,
+            &MenuAt::Below(anchor.into()),
+            entries,
+            close_menu,
+            admit_menu,
+        ));
+    }
+    if let Some(picker) = &s.git.picker {
+        out.push(branch_picker(s, th, picker));
+    }
+    let leaving = s.appearance.blur.holder() == Some(DIALOG_GLASS);
+    if let Some(panel) = super::panel::overlay(s, th, window) {
+        out.push(panel);
+    }
+    if s.git.remove.is_some() || leaving {
+        out.push(remove_dialog(s, th));
+    }
+    out
+}
+
+fn workspace_entries(s: &State) -> Vec<Entry<State>> {
+    let mut entries = vec![Entry::Heading("Workspace".into())];
+    let status = s.git_status();
+    let here = status.map(|st| st.workspace.clone());
+    let local = status.is_some_and(|st| !st.worktree);
+    if !s.workspace_movable() {
+        entries.push(Entry::Heading(
+            "A thread's workspace is set once it has messages. Start a new thread to work elsewhere.".into(),
+        ));
+        return entries;
+    }
+    let mark = |on: bool, label: &str| {
+        if on {
+            format!("{label}  ✓")
+        } else {
+            label.to_owned()
+        }
+    };
+    entries.push(Entry::item(
+        "workspace-local",
+        mark(local, "Current checkout"),
+        |s: &mut State, _: &mut Tx| {
+            if !s.git_status().is_some_and(|st| !st.worktree) {
+                s.move_workspace(ftll_protocol::WorkspaceChoice::Local);
+            }
+        },
+    ));
+    entries.push(Entry::item(
+        "workspace-new",
+        "New worktree",
+        |s: &mut State, _: &mut Tx| {
+            s.move_workspace(ftll_protocol::WorkspaceChoice::NewWorktree { base: None });
+        },
+    ));
+    let project = s.selected_project();
+    let listed = project.as_ref().and_then(|p| s.git.worktrees.get(p));
+    let others: Vec<_> = listed
+        .map(|l| l.iter().filter(|w| !w.main).collect())
+        .unwrap_or_default();
+    if !others.is_empty() {
+        entries.push(Entry::Separator);
+        entries.push(Entry::Heading("Previous worktrees".into()));
+    }
+    for (i, w) in others.into_iter().enumerate() {
+        let folder = w.path.rsplit('/').next().unwrap_or(&w.path).to_owned();
+        let label = match &w.branch {
+            Some(branch) => format!("{folder} ({branch})"),
+            None => folder,
+        };
+        let path = w.path.clone();
+        let current = here.as_deref() == Some(path.as_str());
+        entries.push(Entry::item(
+            format!("workspace-reuse-{i}"),
+            mark(current, &label),
+            move |s: &mut State, _: &mut Tx| {
+                if !current {
+                    s.move_workspace(ftll_protocol::WorkspaceChoice::Worktree { path: path.clone() });
+                }
+            },
+        ));
+    }
+    entries
+}
+
+fn turn_entries(s: &State) -> Vec<Entry<State>> {
+    let turns = s.git_turns();
+    let shown = s.git_choice();
+    let mut entries = vec![Entry::Heading("Turns".into())];
+    for (n, (run, status)) in turns.into_iter().enumerate().rev() {
+        let mut label = format!("Turn {}", n + 1);
+        if status == ftll_protocol::RunStatus::Running {
+            label.push_str(", running");
+        }
+        if shown == super::Choice::Turn(run.clone()) {
+            label.push_str("  ✓");
+        }
+        entries.push(Entry::item(
+            format!("turn-{}", n + 1),
+            label,
+            move |s: &mut State, _: &mut Tx| {
+                s.choose_diff(super::Choice::Turn(run.clone()));
+            },
+        ));
+    }
+    entries
+}
+
+/// Arrows, Return and Escape in the picker's field drive its list.
+fn picker_key(s: &mut State, key: &rune::KeyEvent, _: &mut Tx) -> bool {
+    match key.key {
+        rune::Key::Down => s.picker_move(1),
+        rune::Key::Up => s.picker_move(-1),
+        rune::Key::Enter => s.picker_pick(),
+        rune::Key::Escape => s.close_branch_picker(),
+        _ => return false,
+    }
+    true
+}
+
+/// Whether the picker offers to make a branch named by its query.
+pub fn creatable(picker: &Picker) -> bool {
+    let query = picker.query.text.trim();
+    !query.is_empty() && !picker.refs.iter().any(|r| r.name == query)
+}
+
+fn branch_picker(s: &State, th: &Theme, picker: &Picker) -> El {
+    let th = glass::admitted(th, s.git.admission.picker);
+    let th = &th;
+    let field = text_input(&picker.query, th.text(text::UI))
+        .key("branch-query")
+        .label("Find or make a branch")
+        .placeholder("Find or make a branch", th.ink3)
+        .color(th.ink)
+        .w_full()
+        .h(size::CONTROL)
+        .px(space::X2)
+        .on_edit(|s: &mut State| match &mut s.git.picker {
+            Some(picker) => &mut picker.query,
+            None => &mut s.git.scratch,
+        })
+        .single_line()
+        .on_input_key(picker_key);
+    let version = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (
+            &picker.refs,
+            picker.cursor,
+            picker.loading,
+            picker.truncated,
+            &picker.query.text,
+            theme::key(th),
+        )
+            .hash(&mut h);
+        h.finish()
+    };
+    let list = memo("branch-list", version, || rows(th, picker));
+    glass::menu(
+        th,
+        col()
+            .key(PICKER_GLASS)
+            .role("dialog")
+            .label("Branches")
+            .w(PICKER_WIDTH)
+            .padding(space::X1 + 1.0)
+            .gap(space::X1),
+    )
+    .motion(motion::FLOAT_IN)
+    .transition(motion::float_in(th))
+    .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
+    .on_mount(|s: &mut State, _: &mut Tx| admit_picker(s))
+    .anchored_fit("git-branch", Side::Bottom, Align::Start, space::X1)
+    .raise()
+    .modal(true, |s: &mut State| s.close_branch_picker())
+    .child(glass::well(th, row().key("branch-field").w_full(), radius::CONTROL).child(field))
+    .child(list)
+}
+
+fn rows(th: &Theme, picker: &Picker) -> El {
+    let mut list = col().key("branch-list").w_full();
+    if picker.refs.is_empty() && !creatable(picker) {
+        let fact = if picker.loading {
+            "Loading branches"
+        } else {
+            "No branches found"
+        };
+        return list.child(
+            text::line(th, fact, text::UI)
+                .key("branch-empty")
+                .color(th.ink3)
+                .px(space::X2 + 2.0)
+                .py(space::X2),
+        );
+    }
+    let mut rows = col().key("branch-rows").w_full();
+    for (i, r) in picker.refs.iter().enumerate() {
+        let mut badges = Vec::new();
+        if r.current {
+            badges.push("current");
+        }
+        if r.worktree.is_some() {
+            badges.push("worktree");
+        }
+        if r.remote.is_some() {
+            badges.push("remote");
+        }
+        let name = r.name.clone();
+        let item = row()
+            .key(format!("branch-{i}"))
+            .role("option")
+            .label(r.name.clone())
+            .a11y_selected(i == picker.cursor)
+            .focusable(true)
+            .hit()
+            .w_full()
+            .h(size::ROW)
+            .px(space::X2 + 2.0)
+            .gap(space::X2)
+            .center_y()
+            .radius(radius::CONTROL);
+        let item = if i == picker.cursor {
+            item.fill(th.hover)
+        } else {
+            motion::hover(item, th.hover)
+        };
+        rows = rows.child(
+            item.child(
+                text::clipped(th, r.name.clone(), text::CODE)
+                    .color(th.ink)
+                    .grow(1.0)
+                    .shrink(),
+            )
+            .child(text::line(th, badges.join(" · "), text::FIGURE).color(th.ink3))
+            .on_press(move |s: &mut State| s.switch_branch(name.clone())),
+        );
+    }
+    if creatable(picker) {
+        let i = picker.refs.len();
+        let name = picker.query.text.trim().to_owned();
+        let item = row()
+            .key("branch-create")
+            .role("option")
+            .label(format!("Create branch {name}"))
+            .a11y_selected(i == picker.cursor)
+            .focusable(true)
+            .hit()
+            .w_full()
+            .h(size::ROW)
+            .px(space::X2 + 2.0)
+            .gap(space::X2)
+            .center_y()
+            .radius(radius::CONTROL);
+        let item = if i == picker.cursor {
+            item.fill(th.hover)
+        } else {
+            motion::hover(item, th.hover)
+        };
+        rows = rows.child(
+            item.child(text::line(th, "Create branch", text::UI).color(th.ink2))
+                .child(
+                    text::clipped(th, name.clone(), text::CODE)
+                        .color(th.ink)
+                        .grow(1.0)
+                        .shrink(),
+                )
+                .on_press(move |s: &mut State| s.create_branch(name.clone())),
+        );
+    }
+    list = list.child(
+        col()
+            .key("branch-scroll")
+            .w_full()
+            .max_h(PICKER_ROWS)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .child(rows),
+    );
+    if picker.truncated {
+        list = list.child(
+            text::line(th, "Type to narrow the list", text::FIGURE)
+                .key("branch-more")
+                .color(th.ink3)
+                .px(space::X2 + 2.0)
+                .py(space::X1),
+        );
+    }
+    list
+}
+
+fn remove_dialog(s: &State, th: &Theme) -> El {
+    let th = glass::admitted(th, s.git.admission.dialog);
+    let th = &th;
+    let panel = s.git.remove.as_ref().map(|remove| {
+        let (title, body, actions) = match remove {
+            Remove::Ask { path, .. } => (
+                "Delete the worktree too?".to_owned(),
+                format!(
+                    "This thread is the only one in the worktree at {path}. Its branch stays either way."
+                ),
+                Some(("Delete worktree", false)),
+            ),
+            Remove::Dirty { path, .. } => (
+                "The worktree has uncommitted changes".to_owned(),
+                format!("Deleting {path} discards them. This can't be undone."),
+                Some(("Discard and delete", true)),
+            ),
+            Remove::Removing { path, .. } => ("Deleting the worktree".to_owned(), path.clone(), None),
+        };
+        let mut buttons = row().w_full().pt(space::X3).gap(space::X2).justify_end();
+        if let Some((yes, _)) = actions {
+            buttons = buttons
+                .child(
+                    theme::button_keys(th, "worktree-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
+                        .on_press(|s: &mut State| s.cancel_remove()),
+                )
+                .child(
+                    theme::button(th, "worktree-keep", "Keep worktree", Tone::Secondary)
+                        .on_press(|s: &mut State| s.keep_worktree()),
+                )
+                .child(
+                    theme::button(th, "worktree-delete", yes, Tone::Secondary)
+                        .on_press(|s: &mut State| s.delete_worktree()),
+                );
+        }
+        glass::float(
+            th,
+            el().key(DIALOG_GLASS)
+                .on_mount(|s: &mut State, _: &mut Tx| admit_dialog(s)),
+        )
+        .child(
+            col()
+                .key("worktree-dialog")
+                .role("dialog")
+                .label(title.clone())
+                .w(size::DIALOG)
+                .padding(space::X6)
+                .gap(space::X3)
+                .modal(true, |s: &mut State| s.cancel_remove())
+                .child(text::para(th, title, text::TITLE).color(th.ink))
+                .child(text::para(th, body, text::READ).color(th.ink2))
+                .child(buttons),
+        )
+    });
+    glass::float_layer(th, "worktree-question", panel, |place| {
+        place.absolute(0.0, 0.0).w_full().h_full().center()
+    })
+    .raise()
+}

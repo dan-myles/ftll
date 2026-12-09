@@ -12,12 +12,14 @@
 //! - [`shell`]: the sidebar stream: every project and thread, as a snapshot then events.
 //! - [`thread`]: one thread's stream: its runs and turn items, as a snapshot then events.
 //! - [`sidebar`]: where threads and projects sit in the sidebar, and thread search.
+//! - [`git`]: where a thread works, its git status, branches, worktrees and diffs.
 //!
 //! Events carry a [`Seq`] from the daemon's log, so a client that reconnects asks for everything
 //! after the last one it saw instead of starting over.
 
 pub mod command;
 pub mod event;
+pub mod git;
 pub mod ids;
 pub mod lane;
 pub mod link;
@@ -29,6 +31,7 @@ pub mod thread;
 
 pub use command::{Command, Reply};
 pub use event::{Event, EventRecord};
+pub use git::{Diff, DiffFile, DiffKind, GitStatus, Workspace, WorkspaceChoice};
 pub use ids::{ApprovalId, LogId, MachineId, ProjectId, RequestId, RunId, Seq, ThreadId, TurnItemId};
 pub use model::{
     ApprovalDecision, FilePatch, ImagePart, ItemStatus, Project, Run, RunOutcome, RunStatus, Thread,
@@ -46,7 +49,8 @@ use serde::{Deserialize, Serialize};
 /// 4: thread statuses, shelves, search and thread management. 6: todo, subagent, compaction and
 /// usage items; item times and parents (5 is taken by another branch). 7: clients and satellites
 /// talk over `ftll-link` (framing `FTLL-LINK/1`) instead of JSON lines; blobs travel on lanes.
-pub const PROTOCOL_VERSION: u32 = 7;
+/// 8: git: thread workspaces, `git.*` commands and git status on thread streams.
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

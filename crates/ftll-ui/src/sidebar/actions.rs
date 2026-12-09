@@ -331,6 +331,10 @@ impl State {
         let Some(thread) = self.sidebar.confirm_delete.take() else {
             return;
         };
+        // git: a thread alone in its worktree asks about the worktree before it goes.
+        if self.git_delete_asks(&thread) {
+            return;
+        }
         if self.selected.as_ref() == Some(&thread) {
             if let Some(outbox) = &self.outbox {
                 outbox.unwatch(thread.clone());
