@@ -24,7 +24,9 @@ pub fn required(request: &Request) -> Scope {
         Request::SubscribeShell { .. }
         | Request::SubscribeThread { .. }
         | Request::Unsubscribe { .. }
-        | Request::BlobGet { .. } => Scope::Read,
+        | Request::BlobGet { .. }
+        // Commander
+        | Request::SubscribeLive { .. } => Scope::Read,
         Request::BlobPut { .. } => Scope::Operate,
         // Only a commander asks a satellite for its log; no client may ask the commander.
         Request::SubscribeLog { .. } => Scope::Admin,
@@ -62,7 +64,9 @@ fn command_scope(command: &Command) -> Scope {
         | Command::ProjectArchive { .. }
         | Command::GitBranchCreate { .. }
         | Command::GitSwitch { .. }
-        | Command::GitWorktreeRemove { .. } => Scope::Operate,
+        | Command::GitWorktreeRemove { .. }
+        // Commander
+        | Command::ProjectAttach { .. } => Scope::Operate,
         Command::Machine(command) => match command {
             machine::Command::List => Scope::Read,
             machine::Command::DeviceList
@@ -99,6 +103,7 @@ pub fn describe(request: &Request) -> String {
         Request::BlobGet { .. } => "read blobs".into(),
         Request::BlobPut { .. } => "store blobs".into(),
         Request::SubscribeLog { .. } => "follow a machine's log".into(),
+        Request::SubscribeLive { .. } => "follow a thread's live status".into(),
     }
 }
 

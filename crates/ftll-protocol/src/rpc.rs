@@ -25,6 +25,21 @@ use crate::thread::ThreadSnapshot;
 pub struct ClientRequest {
     pub id: RequestId,
     pub request: Request,
+    // Commander
+    /// How a commander routes a command when its machine is offline. Satellites ignore it.
+    #[serde(default, skip_serializing_if = "crate::placement::Delivery::is_now")]
+    pub delivery: crate::placement::Delivery,
+}
+
+impl ClientRequest {
+    /// `request` under `id`, delivered [`crate::placement::Delivery::Now`].
+    pub fn new(id: RequestId, request: Request) -> Self {
+        Self {
+            id,
+            request,
+            delivery: crate::placement::Delivery::Now,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,6 +79,11 @@ pub enum Request {
     /// reached is refused with [`ErrorCode::Conflict`].
     SubscribeLog {
         after: Option<Seq>,
+    },
+    /// A thread's items that are not in its log ([`StreamItem::Git`]), first the current ones and
+    /// then each change: what a commander relays beside the thread it serves from its mirror.
+    SubscribeLive {
+        thread: ThreadId,
     },
 }
 
@@ -106,6 +126,10 @@ pub enum ErrorCode {
     // Trust
     /// This device's scopes don't allow the request.
     Forbidden,
+    // Commander
+    /// The machine that would run this is offline. Sending it again with
+    /// [`crate::placement::Delivery::WhenOnline`] queues it until the machine is back.
+    Unreachable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,12 +213,12 @@ mod tests {
 
     #[test]
     fn commands_use_dotted_names_on_the_wire() {
-        let message = ClientRequest {
-            id: "r1".into(),
-            request: Request::Command(Command::ProjectAdd {
+        let message = ClientRequest::new(
+            "r1".into(),
+            Request::Command(Command::ProjectAdd {
                 path: "/src/app".into(),
             }),
-        };
+        );
         let line = encode(&message).unwrap();
         assert_eq!(
             line,

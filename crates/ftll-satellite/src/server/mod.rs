@@ -127,7 +127,7 @@ impl<B: Backend> Server<B> {
         link: &Link,
         subscriptions: &mut HashMap<RequestId, AbortHandle>,
     ) {
-        let ClientRequest { id, request } = match incoming.decode() {
+        let ClientRequest { id, request, .. } = match incoming.decode() {
             Ok(request) => request,
             Err(error) => {
                 let _ = incoming.fail(RpcError::new(ErrorCode::BadRequest, error.to_string()));
@@ -177,6 +177,11 @@ impl<B: Backend> Server<B> {
             // Commander
             Request::SubscribeLog { after } => {
                 self.subscribe_log(incoming, link, subscriptions, id, after).await;
+                return;
+            }
+            Request::SubscribeLive { thread } => {
+                self.subscribe_live(incoming, link, subscriptions, id, thread)
+                    .await;
                 return;
             }
         };
@@ -276,6 +281,55 @@ impl<B: Backend> Server<B> {
             live,
             id.clone(),
             cursor,
+            link.clone(),
+        ));
+        subscriptions.insert(id, task.abort_handle());
+    }
+}
+
+impl<B: Backend> Server<B> {
+    // Commander
+    /// A thread's items that are not in the log (its git status), for a commander serving the
+    /// thread from its mirror.
+    async fn subscribe_live(
+        &self,
+        incoming: IncomingRequest,
+        link: &Link,
+        subscriptions: &mut HashMap<RequestId, AbortHandle>,
+        id: RequestId,
+        thread: ftll_protocol::ThreadId,
+    ) {
+        if subscriptions.contains_key(&id) {
+            let error = RpcError::new(
+                ErrorCode::Conflict,
+                "that request id already names a subscription",
+            );
+            let _ = incoming.fail(error);
+            return;
+        }
+        let wanted = thread.clone();
+        let known = self.orchestrator.read(move |store| store.thread(&wanted)).await;
+        match known {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                let _ = incoming.fail(RpcError::new(
+                    ErrorCode::NotFound,
+                    format!("no such thread {thread}"),
+                ));
+                return;
+            }
+            Err(error) => {
+                let _ = incoming.fail(RpcError::new(ErrorCode::Internal, error.to_string()));
+                return;
+            }
+        }
+        if incoming.reply(&Reply::Subscribed).is_err() {
+            return;
+        }
+        let task = tokio::spawn(crate::git::watch::follow(
+            self.orchestrator.clone(),
+            thread,
+            id.clone(),
             link.clone(),
         ));
         subscriptions.insert(id, task.abort_handle());

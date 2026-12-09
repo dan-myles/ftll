@@ -18,6 +18,7 @@ fn project(id: &str, name: &str, sidebar: ProjectSidebar) -> Project {
         path: format!("/Users/you/src/{name}"),
         created_at: 0,
         sidebar,
+        checkouts: Vec::new(),
     }
 }
 
@@ -51,6 +52,7 @@ fn thread(
             },
             ..ThreadSidebar::default()
         },
+        machine: None,
     }
 }
 

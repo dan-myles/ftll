@@ -412,6 +412,7 @@ mod tests {
                 updated_at: 0,
                 sidebar: Default::default(),
                 workspace: None,
+                machine: None,
             },
             runs: runs
                 .iter()

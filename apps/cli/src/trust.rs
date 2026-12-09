@@ -260,13 +260,11 @@ impl Local {
 }
 
 async fn command(link: &Link, command: machine::Command) -> Result<Reply, Failure> {
-    let request = ClientRequest {
-        id: RequestId(format!(
-            "cli_{}",
-            pairing::base32::encode(&pairing::random::<10>())
-        )),
-        request: Request::Command(Command::Machine(command)),
-    };
+    let id = RequestId(format!(
+        "cli_{}",
+        pairing::base32::encode(&pairing::random::<10>())
+    ));
+    let request = ClientRequest::new(id, Request::Command(Command::Machine(command)));
     let reply = link.request::<_, Reply>(&request).await;
     link.close("done");
     reply.map_err(|error| match error {

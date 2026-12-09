@@ -145,6 +145,11 @@ pub enum Command {
     #[serde(rename = "git.commits")]
     GitCommits { thread: ThreadId, limit: u32 },
     // Commander
+    /// Add a folder on this machine as its checkout of `project`, a project another machine
+    /// already has: a commander sends it for `placement.project_add` with a project. The same
+    /// folder again returns the same project; a folder that is already another project is refused.
+    #[serde(rename = "project.attach")]
+    ProjectAttach { project: ProjectId, path: String },
     // One variant per subject, each wrapping that subject's own enum, whose variants carry their
     // dotted wire names (`machine.list`, `hub.board.create_task`). Untagged here, so the wire has
     // no extra level: a command name the variants above don't know is tried against each subject.
@@ -165,6 +170,7 @@ pub enum Command {
 
 impl Command {
     /// Whether a machine (a satellite) runs this command, rather than the commander itself.
+    /// Where a commander sends it is [`Command::target`].
     pub fn is_machine_command(&self) -> bool {
         !matches!(
             self,
@@ -252,5 +258,13 @@ pub enum Reply {
     Revoked {
         device: crate::machine::Device,
         closed: u32,
+    },
+    // Commander
+    /// The command's machine is offline, so the commander keeps it until the machine is back and
+    /// runs it then, unless `expires_at` passes first. Sending the same request id again answers
+    /// this again while it waits, and its outcome once it ran.
+    Queued {
+        machine: crate::MachineId,
+        expires_at: crate::Millis,
     },
 }

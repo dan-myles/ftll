@@ -53,6 +53,7 @@ impl FakeCommander {
         let request = ClientRequest {
             id: RequestId(id.into()),
             request: Request::SubscribeLog { after },
+            delivery: Default::default(),
         };
         match self
             .link

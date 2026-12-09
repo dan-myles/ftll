@@ -82,6 +82,7 @@ impl Script {
                     updated_at: 0,
                     sidebar: Default::default(),
                     workspace: None,
+                    machine: None,
                 },
                 runs: std::mem::take(&mut self.runs),
                 items: std::mem::take(&mut self.items),

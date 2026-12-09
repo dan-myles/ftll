@@ -296,15 +296,15 @@ async fn a_thread_on_a_satellite_streams_to_a_client_through_the_commander() {
     assert_eq!(ids, ["sat-1", "sat-2"]);
     assert!(machines.iter().all(|m| m.load.is_some()));
 
-    // Commands for a machine wait for routing (unit C4b).
-    let refused = app
+    // Commands for a machine go to it through the commander.
+    let sent = app
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "hi".into(),
         })
         .await
-        .unwrap_err();
-    assert_eq!(refused.code, ErrorCode::Unsupported);
+        .unwrap();
+    assert!(matches!(sent, Reply::MessageSent { .. }), "{sent:?}");
 }
 
 /// A data folder of its own for an in-process satellite.
@@ -468,6 +468,9 @@ async fn a_thread_stays_readable_while_its_satellite_is_offline_and_after_a_comm
         .await
         .unwrap()
         .unwrap();
+    // As the satellite has it, naming the machine it runs on.
+    let mut original = original;
+    original.thread.machine = Some("sat".into());
     assert_eq!(offline, original);
 
     // The commander restarts on its data folder: the mirror and directory come back.

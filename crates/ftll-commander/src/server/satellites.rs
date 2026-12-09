@@ -7,7 +7,9 @@
 //! 3. Events arrive in order and are mirrored in batches: whatever has arrived by the time the
 //!    previous batch is written goes in the next one, so a burst costs one transaction and a lone
 //!    delta adds one write. Heartbeats update the machine's load.
-//! 4. When the link ends, the machine goes offline, unless a newer link has taken over.
+//! 4. Commands queued for the machine while it was away go now, in order ([`router::deliver`]).
+//! 5. Live items it streams for a client's thread (git status) are passed to that client's relay.
+//! 6. When the link ends, the machine goes offline, unless a newer link has taken over.
 //!
 //! A feed resumes from the mirror's durable cursor, and only the newest link of a machine may
 //! write to its mirror, so the mirror never has a gap or a repeat whatever drops when.
@@ -24,7 +26,7 @@ use ftll_protocol::{
 };
 use futures_util::FutureExt;
 
-use super::{Commander, Inner, closed_cleanly};
+use super::{Commander, Inner, Relays, closed_cleanly, lock, router};
 use crate::core::Registered;
 use crate::mirror;
 
@@ -83,21 +85,29 @@ pub async fn serve(
     };
     let _ = request.reply(&Reply::Accepted);
     tracing::info!(%machine, %log, peer = %link.remote().peer, "satellite online");
+    commander.add_link(&machine, registered.generation, link.clone());
+    let relays = commander
+        .linked(&machine)
+        .filter(|linked| linked.generation == registered.generation)
+        .map(|linked| linked.relays)
+        .unwrap_or_default();
+    tokio::spawn(router::deliver(commander.clone(), machine.clone()));
 
-    let fed = feed(&commander, &link, &mut incoming, &machine, &log, registered).await;
+    let fed = feed(
+        &commander,
+        &link,
+        &mut incoming,
+        &machine,
+        &log,
+        registered,
+        &relays,
+    )
+    .await;
     link.close("the mirror stopped");
+    commander.remove_link(&machine, registered.generation);
     let (gone, generation) = (machine.clone(), registered.generation);
     let offline = commander
-        .with(move |inner| {
-            if inner
-                .links
-                .get(&gone)
-                .is_some_and(|(current, _)| *current == generation)
-            {
-                inner.links.remove(&gone);
-            }
-            inner.core.disconnect(&gone, &log, generation, ftll_store::now())
-        })
+        .with(move |inner| inner.core.disconnect(&gone, &log, generation, ftll_store::now()))
         .await;
     match offline {
         Ok(true) => tracing::info!(%machine, "satellite offline"),
@@ -110,26 +120,18 @@ pub async fn serve(
     })
 }
 
-/// Records the registration and makes this link the machine's newest, closing any older one.
+/// Records the registration, which makes this link the machine's newest in the core.
 async fn register(
     commander: &Commander,
-    link: &Link,
+    _link: &Link,
     registration: Registration,
     name: String,
 ) -> Result<Registered, RpcError> {
     if let Err(error) = mirror::path(std::path::Path::new(""), &registration.log) {
         return Err(RpcError::new(ErrorCode::BadRequest, error.to_string()));
     }
-    let link = link.clone();
     commander
-        .with(move |inner: &mut Inner| {
-            let machine = registration.machine.clone();
-            let registered = inner.core.register(registration, name, ftll_store::now())?;
-            if let Some((_, old)) = inner.links.insert(machine, (registered.generation, link)) {
-                old.close("the machine linked again");
-            }
-            Ok::<_, crate::Error>(registered)
-        })
+        .with(move |inner: &mut Inner| inner.core.register(registration, name, ftll_store::now()))
         .await
         .map_err(|error| {
             tracing::error!(%error, "could not register a satellite");
@@ -146,13 +148,14 @@ async fn feed(
     machine: &MachineId,
     log: &LogId,
     registered: Registered,
+    relays: &Relays,
 ) -> Result<(), LinkError> {
     let Registered { generation, cursor } = registered;
     let subscription = RequestId(format!("mirror:{log}:{}", generation.0));
-    let subscribe = ClientRequest {
-        id: subscription.clone(),
-        request: Request::SubscribeLog { after: Some(cursor) },
-    };
+    let subscribe = ClientRequest::new(
+        subscription.clone(),
+        Request::SubscribeLog { after: Some(cursor) },
+    );
     match link.request::<_, Reply>(&subscribe).await {
         Ok(Reply::Subscribed) => {}
         Ok(other) => {
@@ -171,13 +174,17 @@ async fn feed(
         };
         let mut batch = Vec::new();
         let mut load = None;
-        take(first, &subscription, &mut batch, &mut load);
+        take(first, &subscription, relays, &mut batch, &mut load);
         while batch.len() < BATCH {
             match incoming.next().now_or_never() {
-                Some(Some(next)) => take(next, &subscription, &mut batch, &mut load),
+                Some(Some(next)) => take(next, &subscription, relays, &mut batch, &mut load),
                 _ => break,
             }
         }
+        if batch.is_empty() && load.is_none() {
+            continue;
+        }
+        let fresh = !batch.is_empty();
         let (log, machine) = (log.clone(), machine.clone());
         let ingested = commander
             .with(move |inner| {
@@ -194,6 +201,7 @@ async fn feed(
             })
             .await;
         match ingested {
+            Ok(()) if fresh => commander.mirrored(),
             Ok(()) => {}
             Err(crate::Error::Superseded) => return Ok(()),
             Err(error) => {
@@ -208,11 +216,12 @@ async fn feed(
 fn take(
     inbound: Inbound,
     subscription: &RequestId,
+    relays: &Relays,
     batch: &mut Vec<EventRecord>,
     load: &mut Option<ftll_protocol::machine::Load>,
 ) {
     match inbound {
-        Inbound::Notify(payload) => notice(payload, subscription, batch, load),
+        Inbound::Notify(payload) => notice(payload, subscription, relays, batch, load),
         Inbound::Request(request) => {
             // Uplink requests (an agent's hub tool call, a config fetch) arrive with their units.
             let _ = request.fail(RpcError::new(
@@ -226,6 +235,7 @@ fn take(
 fn notice(
     payload: Payload,
     subscription: &RequestId,
+    relays: &Relays,
     batch: &mut Vec<EventRecord>,
     load: &mut Option<ftll_protocol::machine::Load>,
 ) {
@@ -236,7 +246,13 @@ fn notice(
     {
         match item {
             StreamItem::Event(record) if id == *subscription => batch.push(record),
-            other => tracing::debug!(?other, "ignored a stream item from a satellite"),
+            // A live item for a client's relay ([`super::subscriptions`]).
+            item => match lock(relays).get(&id) {
+                Some(relay) => {
+                    let _ = relay.send(item);
+                }
+                None => tracing::debug!(%id, "a stream item for no relay"),
+            },
         }
         return;
     }

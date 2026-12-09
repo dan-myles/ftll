@@ -67,6 +67,7 @@ mod tests {
             updated_at,
             sidebar: Default::default(),
             workspace: None,
+            machine: None,
         }
     }
 
@@ -80,6 +81,7 @@ mod tests {
                 path: "/src/app".into(),
                 created_at: 0,
                 sidebar: Default::default(),
+                checkouts: Vec::new(),
             }],
             threads: vec![thread("a", 3), thread("b", 2), thread("c", 1)],
         });

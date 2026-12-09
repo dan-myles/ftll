@@ -63,7 +63,7 @@ fn options(args: Vec<String>) -> Result<Options, String> {
     let mut options = Options {
         port: match defaults.listen {
             ftll_satellite::Listen::Port(port) => port,
-            ftll_satellite::Listen::Stdio => ftll_satellite::DEFAULT_PORT,
+            ftll_satellite::Listen::Stdio | ftll_satellite::Listen::Uplink => ftll_satellite::DEFAULT_PORT,
         },
         data_dir: defaults.data_dir,
         opencode: None,

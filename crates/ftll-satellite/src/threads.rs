@@ -37,6 +37,8 @@ pub fn new_thread(
         },
         // git
         workspace: None,
+        // Commander: a satellite's threads are its own.
+        machine: None,
     }
 }
 

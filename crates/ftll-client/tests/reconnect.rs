@@ -72,6 +72,7 @@ async fn a_dropped_connection_resumes_from_the_cursor_and_resends_unanswered_com
         ClientRequest {
             id: shell,
             request: Request::SubscribeShell { after: None },
+            ..
         },
     ) = first.read().await
     else {
@@ -106,7 +107,7 @@ async fn a_dropped_connection_resumes_from_the_cursor_and_resends_unanswered_com
         panic!("the client subscribes to the shell again")
     };
     assert_eq!(after, Some(Seq(5)), "it resumes after the last event it saw");
-    let (resent, ClientRequest { id, request }) = second.read().await;
+    let (resent, ClientRequest { id, request, .. }) = second.read().await;
     assert_eq!(
         id, sent,
         "the unanswered command goes out again, with its original id, so the daemon can deduplicate it"

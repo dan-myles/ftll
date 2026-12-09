@@ -1,17 +1,272 @@
-//! Placement: which machines hold a checkout of a project, where a thread runs, and moving a thread.
+//! Placement: which machines hold a checkout of a project, where a thread runs, how a command
+//! reaches a machine that may be offline, and (later) moving a thread.
 //!
-//! Empty until unit C4b fills it. It has its own [`Command`] and [`Event`] so that unit edits
-//! only this file: the top-level [`crate::Command`] and [`crate::Event`] wrap them, and their wire
-//! names are dotted under `placement.`.
+//! A client sends a commander the same commands it sends a satellite. The commander answers the
+//! ones about the fleet itself and **routes** the rest ([`crate::Command::target`]) to the
+//! satellite that owns the thread or checkout, under the client's own [`crate::RequestId`], so the
+//! satellite's receipts make a resend safe. How a routed command treats an offline satellite is
+//! its [`Delivery`]: fail at once with [`crate::ErrorCode::Unreachable`], or wait in the
+//! commander's per-machine outbox until the satellite is back.
+//!
+//! **Logical projects.** A project is one id across the fleet. Its first folder makes it, on one
+//! machine; [`Command::ProjectAdd`] with `project` set adds a folder on another machine as a
+//! further checkout under the same id ([`crate::Command::ProjectAttach`] on that satellite). A
+//! commander fills [`crate::Project::checkouts`] and [`crate::Thread::machine`] in everything it
+//! serves; a satellite leaves them empty.
+//!
+//! Wire names are dotted under `placement.`.
 
 use serde::{Deserialize, Serialize};
+
+use crate::Millis;
+use crate::command::Command as MachineCommand;
+use crate::git::WorkspaceChoice;
+use crate::ids::{MachineId, ProjectId, RequestId, ThreadId};
+use crate::rpc::RpcError;
+
+/// The longest a command may wait in an outbox: a week.
+pub const MAX_TTL: u64 = 7 * 24 * 60 * 60 * 1000;
+/// The most commands one machine's outbox holds.
+pub const MAX_QUEUED: usize = 1_000;
+
+/// How a routed command treats a satellite that is offline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "delivery", rename_all = "snake_case")]
+pub enum Delivery {
+    /// Fail at once with [`crate::ErrorCode::Unreachable`]. What the app sends by default.
+    #[default]
+    Now,
+    /// Wait in the commander's outbox for the machine and run once it is back, unless `ttl`
+    /// milliseconds pass first. Answered [`crate::Reply::Queued`] when it waits.
+    WhenOnline { ttl: u64 },
+}
+
+impl Delivery {
+    pub fn is_now(&self) -> bool {
+        matches!(self, Delivery::Now)
+    }
+}
+
+/// One folder holding a project, on one machine.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Checkout {
+    pub machine: MachineId,
+    /// Absolute, on that machine.
+    pub path: String,
+}
+
+/// Where a new thread runs.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "on", rename_all = "snake_case")]
+pub enum Place {
+    /// The commander picks: the home satellite when it holds a checkout of the project, else the
+    /// online machine holding one with the fewest runs going.
+    #[default]
+    Auto,
+    /// This machine, which must hold a checkout.
+    Machine { machine: MachineId },
+}
 
 /// Placement commands a client sends its commander.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command")]
-pub enum Command {}
+pub enum Command {
+    /// Add a folder on `machine` (the home satellite when `None`). With `project`, the folder is
+    /// another checkout of that project; without, it is a new project, or the one already there.
+    /// Replies [`crate::Reply::Project`] once the commander has registered it.
+    #[serde(rename = "placement.project_add")]
+    ProjectAdd {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<MachineId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectId>,
+    },
+    /// `thread.create` on the machine `on` picks. Replies [`crate::Reply::Thread`].
+    #[serde(rename = "placement.thread_create")]
+    ThreadCreate {
+        project: ProjectId,
+        title: Option<String>,
+        model: Option<String>,
+        #[serde(default)]
+        workspace: WorkspaceChoice,
+        #[serde(default)]
+        on: Place,
+    },
+}
 
-/// What happened, in the commander's log.
+/// What happened to the outbox, in the commander's log.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event")]
-pub enum Event {}
+pub enum Event {
+    /// A command for an offline machine waits until it is back or `expires_at` passes.
+    #[serde(rename = "placement.queued")]
+    Queued {
+        request: RequestId,
+        machine: MachineId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<ThreadId>,
+        expires_at: Millis,
+    },
+    /// The machine answered a queued command: `error` is `None` when it succeeded.
+    #[serde(rename = "placement.delivered")]
+    Delivered {
+        request: RequestId,
+        machine: MachineId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<RpcError>,
+    },
+    /// A queued command's time ran out before the machine came back. It never ran.
+    #[serde(rename = "placement.expired")]
+    Expired { request: RequestId, machine: MachineId },
+}
+
+/// What a machine command acts on, which says where a commander routes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target<'a> {
+    /// The machine whose log holds this thread.
+    Thread(&'a ThreadId),
+    /// A machine holding a checkout of this project.
+    Project(&'a ProjectId),
+    /// Each machine holding some of these threads, its own part.
+    Threads(&'a [ThreadId]),
+    /// Every machine's threads: answered by the commander from its mirrors.
+    Fleet,
+    /// The home satellite: commands that make something new with no thread or project to go by.
+    Home,
+    /// The commander itself.
+    Commander,
+}
+
+impl MachineCommand {
+    /// Where a commander sends this command. Every machine command names one, so a new command
+    /// is routed (or deliberately answered by the commander) from the day it lands.
+    pub fn target(&self) -> Target<'_> {
+        use MachineCommand as C;
+        match self {
+            C::ProjectAdd { .. } | C::ScratchCreate { .. } => Target::Home,
+            C::ProjectList => Target::Commander,
+            C::ThreadCreate { project, .. }
+            | C::ProjectPromote { project }
+            | C::ProjectPin { project, .. }
+            | C::ProjectArchive { project, .. }
+            | C::GitWorktrees { project } => Target::Project(project),
+            C::MessageSend { thread, .. }
+            | C::RunInterrupt { thread, .. }
+            | C::ApprovalRespond { thread, .. }
+            | C::ThreadRename { thread, .. }
+            | C::ThreadRegenerateTitle { thread }
+            | C::ThreadShelve { thread, .. }
+            | C::ThreadRestore { thread, .. }
+            | C::ThreadMarkRead { thread, .. }
+            | C::ThreadMarkUnread { thread }
+            | C::ThreadResume { thread, .. }
+            | C::ThreadDelete { thread }
+            | C::ThreadFork { thread, .. }
+            | C::GitRefresh { thread }
+            | C::GitRefs { thread, .. }
+            | C::GitBranchCreate { thread, .. }
+            | C::GitSwitch { thread, .. }
+            | C::GitWorktreeRemove { thread, .. }
+            | C::GitDiff { thread, .. }
+            | C::GitCommits { thread, .. } => Target::Thread(thread),
+            C::ThreadReorder { threads } => Target::Threads(threads),
+            C::ThreadSearch { .. } => Target::Fleet,
+            // Commander
+            C::ProjectAttach { project, .. } => Target::Project(project),
+            C::Machine(_) | C::Placement(_) | C::Config(_) | C::Hub(_) | C::Automation(_) | C::Captain(_) => {
+                Target::Commander
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ClientRequest, Request};
+
+    #[test]
+    fn delivery_is_now_unless_a_request_says_otherwise() {
+        let plain = r#"{"id":"r1","request":{"kind":"command","command":"project.list"}}"#;
+        let request: ClientRequest = serde_json::from_str(plain).unwrap();
+        assert_eq!(request.delivery, Delivery::Now);
+        assert_eq!(serde_json::to_string(&request).unwrap(), plain, "now is left out");
+
+        let queued = ClientRequest {
+            id: "r2".into(),
+            request: Request::Command(MachineCommand::ThreadMarkUnread { thread: "t1".into() }),
+            delivery: Delivery::WhenOnline { ttl: 60_000 },
+        };
+        let json = serde_json::to_string(&queued).unwrap();
+        assert_eq!(
+            json,
+            r#"{"id":"r2","request":{"kind":"command","command":"thread.mark_unread","thread":"t1"},"delivery":{"delivery":"when_online","ttl":60000}}"#
+        );
+        assert_eq!(serde_json::from_str::<ClientRequest>(&json).unwrap(), queued);
+    }
+
+    #[test]
+    fn placement_commands_and_events_sit_flat_under_their_names() {
+        let create = crate::Command::Placement(Command::ThreadCreate {
+            project: "p1".into(),
+            title: None,
+            model: None,
+            workspace: WorkspaceChoice::default(),
+            on: Place::Machine {
+                machine: "studio".into(),
+            },
+        });
+        let json = serde_json::to_string(&create).unwrap();
+        assert!(
+            json.starts_with(r#"{"command":"placement.thread_create","project":"p1""#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<crate::Command>(&json).unwrap(), create);
+        assert_eq!(create.target(), Target::Commander);
+
+        let add: crate::Command =
+            serde_json::from_str(r#"{"command":"placement.project_add","path":"/a"}"#).unwrap();
+        assert_eq!(
+            add,
+            crate::Command::Placement(Command::ProjectAdd {
+                path: "/a".into(),
+                machine: None,
+                project: None
+            })
+        );
+
+        let expired = crate::Event::Placement(Event::Expired {
+            request: "r1".into(),
+            machine: "studio".into(),
+        });
+        let json = serde_json::to_string(&expired).unwrap();
+        assert_eq!(
+            json,
+            r#"{"event":"placement.expired","request":"r1","machine":"studio"}"#
+        );
+        assert_eq!(serde_json::from_str::<crate::Event>(&json).unwrap(), expired);
+        assert!(expired.is_commander_event() && !expired.in_shell());
+    }
+
+    #[test]
+    fn machine_commands_name_their_target() {
+        let thread: ThreadId = "t1".into();
+        let send = MachineCommand::MessageSend {
+            thread: thread.clone(),
+            text: "hi".into(),
+        };
+        assert_eq!(send.target(), Target::Thread(&thread));
+        assert_eq!(
+            MachineCommand::ProjectAdd { path: "/a".into() }.target(),
+            Target::Home
+        );
+        assert_eq!(MachineCommand::ProjectList.target(), Target::Commander);
+        let search = MachineCommand::ThreadSearch {
+            query: "x".into(),
+            limit: 5,
+            channel: None,
+        };
+        assert_eq!(search.target(), Target::Fleet);
+    }
+}

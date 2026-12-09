@@ -1,0 +1,264 @@
+//! Placement: logical projects, which machine runs what, and filling in what a client sees.
+//!
+//! - **Logical projects.** A project is one id across the fleet: each satellite holding a folder
+//!   of it has a project of that id in its log (the first made it; the rest were attached with
+//!   `project.attach`). The commander's view merges them: the earliest-made copy gives the name
+//!   and sidebar state, and every copy adds a [`Checkout`].
+//! - **Where things run.** A thread runs on the machine whose log holds it. A new thread goes
+//!   where [`Place`] says, defaulting to the home satellite. Commands that make something new
+//!   with nothing to go by go to the home satellite.
+//! - **Decoration.** Threads gain their [`Thread::machine`] and projects their checkouts in
+//!   everything the commander serves. The mirrors themselves stay byte for byte the satellites'.
+
+use std::collections::HashMap;
+
+use ftll_protocol::placement::{Checkout, Place};
+use ftll_protocol::{ErrorCode, Event, LogId, MachineId, Project, ProjectId, RpcError, Thread, ThreadId};
+
+use crate::Result;
+use crate::core::Core;
+
+/// One machine's copy of a logical project.
+#[derive(Debug, Clone)]
+pub struct Held {
+    pub machine: MachineId,
+    pub log: LogId,
+    pub project: Project,
+    pub online: bool,
+    pub running: u32,
+}
+
+fn not_found(message: impl Into<String>) -> RpcError {
+    RpcError::new(ErrorCode::NotFound, message)
+}
+
+fn bad_request(message: impl Into<String>) -> RpcError {
+    RpcError::new(ErrorCode::BadRequest, message)
+}
+
+/// Folds `project` from `machine` into `merged`: the earliest-made copy names it.
+fn merge(merged: &mut Project, project: Project, machine: MachineId) {
+    let checkout = Checkout {
+        machine,
+        path: project.path.clone(),
+    };
+    if project.created_at < merged.created_at {
+        let checkouts = std::mem::take(&mut merged.checkouts);
+        *merged = project;
+        merged.checkouts = checkouts;
+    }
+    merged.checkouts.push(checkout);
+    merged.checkouts.sort();
+    merged.checkouts.dedup();
+}
+
+fn first(project: Project, machine: MachineId) -> Project {
+    let checkout = Checkout {
+        machine,
+        path: project.path.clone(),
+    };
+    Project {
+        checkouts: vec![checkout],
+        ..project
+    }
+}
+
+impl Core {
+    /// The machine that runs `ftll up`'s commander beside it, which new things go to by default.
+    pub fn set_home(&mut self, home: Option<MachineId>) {
+        self.home = home;
+    }
+
+    pub fn home(&self) -> Option<&MachineId> {
+        self.home.as_ref()
+    }
+
+    /// The machine whose mirror `log` is.
+    pub fn machine_of(&self, log: &LogId) -> Option<&MachineId> {
+        self.mirrors.get(log).map(|mirror| &mirror.machine)
+    }
+
+    /// Whether `log` is its machine's log now, not one the machine had before it was wiped.
+    fn is_current_log(&self, log: &LogId) -> bool {
+        self.machine_of(log)
+            .and_then(|machine| self.registry.get(machine))
+            .is_some_and(|known| &known.log == log)
+    }
+
+    /// Every project on every mirror, merged by id, with its checkouts.
+    pub fn projects(&self) -> Result<Vec<Project>> {
+        let mut merged: Vec<Project> = Vec::new();
+        let mut at: HashMap<ProjectId, usize> = HashMap::new();
+        for mirror in self.mirrors.values() {
+            for project in mirror.store.projects()? {
+                match at.get(&project.id) {
+                    Some(&index) => merge(&mut merged[index], project, mirror.machine.clone()),
+                    None => {
+                        at.insert(project.id.clone(), merged.len());
+                        merged.push(first(project, mirror.machine.clone()));
+                    }
+                }
+            }
+        }
+        Ok(merged)
+    }
+
+    /// One logical project, merged, if any mirror holds it.
+    pub fn project(&self, id: &ProjectId) -> Result<Option<Project>> {
+        let mut merged: Option<Project> = None;
+        for mirror in self.mirrors.values() {
+            if let Some(project) = mirror.store.project(id)? {
+                match &mut merged {
+                    Some(merged) => merge(merged, project, mirror.machine.clone()),
+                    None => merged = Some(first(project, mirror.machine.clone())),
+                }
+            }
+        }
+        Ok(merged)
+    }
+
+    /// The machines holding a checkout of `project` now, home first, then by id.
+    pub fn checkouts(&self, project: &ProjectId) -> Result<Vec<Held>> {
+        let mut held = Vec::new();
+        for (log, mirror) in &self.mirrors {
+            if !self.is_current_log(log) {
+                continue;
+            }
+            if let Some(found) = mirror.store.project(project)? {
+                let known = self.registry.get(&mirror.machine);
+                held.push(Held {
+                    machine: mirror.machine.clone(),
+                    log: log.clone(),
+                    project: found,
+                    online: known.is_some_and(|m| m.status == ftll_protocol::machine::MachineStatus::Online),
+                    running: known.and_then(|m| m.load).map_or(0, |load| load.running_runs),
+                });
+            }
+        }
+        let home = self.home.clone();
+        held.sort_by(|a, b| {
+            (Some(&b.machine) == home.as_ref())
+                .cmp(&(Some(&a.machine) == home.as_ref()))
+                .then_with(|| a.machine.cmp(&b.machine))
+        });
+        Ok(held)
+    }
+
+    /// The machine a command about `thread` goes to.
+    pub fn thread_machine(&self, thread: &ThreadId) -> Result<MachineId, RpcError> {
+        let log = self
+            .thread_log(thread)
+            .ok_or_else(|| not_found(format!("no such thread {thread}")))?;
+        let machine = self
+            .machine_of(log)
+            .cloned()
+            .ok_or_else(|| not_found(format!("no machine holds thread {thread}")))?;
+        if !self.is_current_log(log) {
+            return Err(not_found(format!(
+                "thread {thread} was on {machine} before its data was wiped; it can be read, not changed"
+            )));
+        }
+        Ok(machine)
+    }
+
+    /// Where a new thread of `project` runs.
+    pub fn place(&self, project: &ProjectId, on: &Place) -> Result<MachineId, RpcError> {
+        let held = self
+            .checkouts(project)
+            .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?;
+        if held.is_empty() {
+            return Err(not_found(format!("no machine holds project {project}")));
+        }
+        match on {
+            Place::Machine { machine } => held
+                .iter()
+                .find(|h| &h.machine == machine)
+                .map(|h| h.machine.clone())
+                .ok_or_else(|| {
+                    bad_request(format!(
+                        "{machine} holds no checkout of this project; add one there first"
+                    ))
+                }),
+            Place::Auto => {
+                // Home first (the list puts it first), else the least busy online machine, else
+                // whichever holds it, offline.
+                if let Some(home) = held.first().filter(|h| Some(&h.machine) == self.home.as_ref()) {
+                    return Ok(home.machine.clone());
+                }
+                let online = held
+                    .iter()
+                    .filter(|h| h.online)
+                    .min_by(|a, b| a.running.cmp(&b.running).then_with(|| a.machine.cmp(&b.machine)));
+                Ok(online.unwrap_or(&held[0]).machine.clone())
+            }
+        }
+    }
+
+    /// The machine a command about `project` that is not a new thread goes to: the one holding
+    /// the copy that names the project.
+    pub fn project_machine(&self, project: &ProjectId) -> Result<MachineId, RpcError> {
+        let held = self
+            .checkouts(project)
+            .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?;
+        held.iter()
+            .min_by(|a, b| a.project.created_at.cmp(&b.project.created_at))
+            .map(|h| h.machine.clone())
+            .ok_or_else(|| not_found(format!("no machine holds project {project}")))
+    }
+
+    /// Where something new with nothing to go by is made: the home satellite, or the only
+    /// machine there is.
+    pub fn home_machine(&self) -> Result<MachineId, RpcError> {
+        if let Some(home) = &self.home {
+            return Ok(home.clone());
+        }
+        let machines = self.registry.machines();
+        let online: Vec<_> = machines
+            .iter()
+            .filter(|m| m.status == ftll_protocol::machine::MachineStatus::Online)
+            .collect();
+        match (online.as_slice(), machines.as_slice()) {
+            ([only], _) => Ok(only.id.clone()),
+            ([], [only]) => Ok(only.id.clone()),
+            ([], []) => Err(RpcError::new(
+                ErrorCode::Unreachable,
+                "no machine has joined this commander yet",
+            )),
+            _ => Err(bad_request(
+                "this commander has several machines and no home one: name a machine with placement.project_add",
+            )),
+        }
+    }
+
+    /// `thread` as a client sees it: with the machine of the mirror it came from.
+    pub fn decorate_thread(&self, log: &LogId, thread: &mut Thread) {
+        thread.machine = self.machine_of(log).cloned();
+    }
+
+    /// `event` as a client sees it. Threads gain their machine and projects their merged state
+    /// with checkouts, as of now.
+    pub fn decorate(&self, event: &mut Event) -> Result<()> {
+        match event {
+            Event::ThreadCreated { thread } => {
+                if let Some(log) = self.thread_log(&thread.id).cloned() {
+                    self.decorate_thread(&log, thread);
+                }
+            }
+            Event::ProjectAdded { project } | Event::ProjectUpdated { project } => {
+                if let Some(merged) = self.project(&project.id)? {
+                    *project = merged;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Whether a client sees `event` differently from the mirror ([`Core::decorate`]).
+    pub fn decorates(event: &Event) -> bool {
+        matches!(
+            event,
+            Event::ThreadCreated { .. } | Event::ProjectAdded { .. } | Event::ProjectUpdated { .. }
+        )
+    }
+}

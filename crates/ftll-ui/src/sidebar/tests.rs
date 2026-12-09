@@ -504,6 +504,7 @@ fn big_shell(threads: usize) -> State {
             path: format!("/src/project-{i}"),
             created_at: 0,
             sidebar: Default::default(),
+            checkouts: Vec::new(),
         })
         .collect();
     let statuses = [
@@ -528,6 +529,7 @@ fn big_shell(threads: usize) -> State {
                 unread: i % 3 == 0,
                 ..ftll_protocol::ThreadSidebar::default()
             },
+            machine: None,
         })
         .collect();
     s.apply(Update::Stream {

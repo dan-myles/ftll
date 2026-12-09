@@ -11,6 +11,7 @@ fn project() -> Project {
         path: "/src/app".into(),
         created_at: 1,
         sidebar: Default::default(),
+        checkouts: Vec::new(),
     }
 }
 
@@ -26,6 +27,7 @@ fn thread() -> Thread {
         updated_at: 1,
         sidebar: Default::default(),
         workspace: None,
+        machine: None,
     }
 }
 

@@ -40,13 +40,14 @@ pub type Outcome = std::result::Result<Reply, RpcError>;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 enum StoredOutcome {
-    Ok(Reply),
+    // Boxed: a reply is large, and the same on disk either way.
+    Ok(Box<Reply>),
     Err(RpcError),
 }
 
 fn decode_outcome(text: &str) -> Result<Outcome> {
     match serde_json::from_str(text) {
-        Ok(StoredOutcome::Ok(reply)) => Ok(Ok(reply)),
+        Ok(StoredOutcome::Ok(reply)) => Ok(Ok(*reply)),
         Ok(StoredOutcome::Err(error)) => Ok(Err(error)),
         // Schema 1 databases stored only successful replies, bare.
         Err(_) => Ok(Ok(serde_json::from_str(text)?)),
@@ -55,7 +56,7 @@ fn decode_outcome(text: &str) -> Result<Outcome> {
 
 fn encode_outcome(outcome: &Outcome) -> Result<String> {
     let stored = match outcome {
-        Ok(reply) => StoredOutcome::Ok(reply.clone()),
+        Ok(reply) => StoredOutcome::Ok(Box::new(reply.clone())),
         Err(error) => StoredOutcome::Err(error.clone()),
     };
     Ok(serde_json::to_string(&stored)?)

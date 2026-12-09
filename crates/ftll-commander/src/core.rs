@@ -15,9 +15,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use ftll_protocol::machine::{self, Load, Machine, Registration};
-use ftll_protocol::{
-    Event, EventRecord, LogId, MachineId, Millis, Project, Seq, ShellSnapshot, Thread, ThreadId,
-};
+use ftll_protocol::{Event, EventRecord, LogId, MachineId, Millis, Seq, ShellSnapshot, Thread, ThreadId};
 use ftll_store::{Append, RawThread};
 use rusqlite::params;
 use tokio::sync::broadcast;
@@ -51,6 +49,8 @@ pub enum ThreadStart {
 /// read, so nothing falls between), the first items and the cursor they leave it at.
 pub struct ThreadFeed {
     pub log: LogId,
+    /// The machine whose log that is.
+    pub machine: Option<MachineId>,
     pub live: broadcast::Receiver<EventRecord>,
     pub start: ThreadStart,
     pub cursor: Seq,
@@ -68,9 +68,11 @@ pub struct Ingested {
 pub struct Core {
     dir: PathBuf,
     store: ftll_store::Store,
-    registry: Registry,
-    mirrors: BTreeMap<LogId, Mirror>,
+    pub(crate) registry: Registry,
+    pub(crate) mirrors: BTreeMap<LogId, Mirror>,
     directory: HashMap<ThreadId, LogId>,
+    /// Placement: the machine new things go to by default (`ftll up`'s own satellite).
+    pub(crate) home: Option<MachineId>,
     /// Every event the commander's log commits, for shell subscribers.
     shell_live: broadcast::Sender<EventRecord>,
     /// Links: the newest link generation of each online machine, and the one feeding each
@@ -131,6 +133,7 @@ impl Core {
             feeds: HashMap::new(),
             next_generation: 1,
             crash_after_mirror: false,
+            home: None,
         };
         core.recover()?;
         Ok(core)
@@ -171,6 +174,28 @@ impl Core {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The commander's database, for its subjects' reads and row writes.
+    pub(crate) fn conn(&self) -> &rusqlite::Connection {
+        self.store.conn()
+    }
+
+    /// Appends commander `events` and whatever `more` writes, in one transaction, and publishes
+    /// them to shell subscribers.
+    pub(crate) fn write(
+        &mut self,
+        events: Vec<Event>,
+        more: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<()>,
+    ) -> Result<Vec<EventRecord>> {
+        let mut append = self.store.begin()?;
+        for event in events {
+            append.event(event)?;
+        }
+        more(append.tx())?;
+        let records = append.commit()?;
+        self.publish(&records);
+        Ok(records)
     }
 
     /// Appends registry `events` and whatever `more` writes, in one transaction, and publishes
@@ -362,19 +387,15 @@ impl Core {
 
     // Reads
 
-    /// Every project on every mirrored machine.
-    pub fn projects(&self) -> Result<Vec<Project>> {
-        let mut projects = Vec::new();
-        for mirror in self.mirrors.values() {
-            projects.extend(mirror.store.projects()?);
-        }
-        Ok(projects)
-    }
-
+    /// Every thread on every mirrored machine, naming its machine.
     fn threads(&self) -> Result<Vec<Thread>> {
         let mut threads = Vec::new();
-        for mirror in self.mirrors.values() {
-            threads.extend(mirror.store.threads()?);
+        for (log, mirror) in &self.mirrors {
+            let mut held = mirror.store.threads()?;
+            for thread in &mut held {
+                self.decorate_thread(log, thread);
+            }
+            threads.extend(held);
         }
         threads.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.id.cmp(&b.id)));
         Ok(threads)
@@ -430,6 +451,7 @@ impl Core {
         };
         Ok(Some(ThreadFeed {
             log: log.clone(),
+            machine: Some(mirror.machine.clone()),
             live,
             start,
             cursor: last,
@@ -457,6 +479,15 @@ impl Core {
             .get(log)
             .ok_or_else(|| Error::NoMirror(log.clone()))?;
         Ok(mirror.store.log_after(Seq(0), usize::MAX)?)
+    }
+
+    /// Every mirror's database file, for reads on connections of their own.
+    pub fn mirror_paths(&self) -> Vec<PathBuf> {
+        let dir = self.dir.join(MIRRORS);
+        self.mirrors
+            .keys()
+            .filter_map(|log| crate::mirror::path(&dir, log).ok())
+            .collect()
     }
 
     /// The mirror of `log`, for reads.

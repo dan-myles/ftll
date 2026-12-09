@@ -1,0 +1,508 @@
+//! The router: a client's command to the satellite that runs it.
+//!
+//! The commander answers what is about the fleet (machines, merged projects, search across every
+//! mirror) and routes the rest by [`Command::target`]: a thread's commands to the machine whose
+//! log holds it, a project's to a machine holding a checkout, new things to the home satellite.
+//! A routed command goes under the client's own [`RequestId`] and its reply or error comes back
+//! unchanged, so the satellite's receipts make every resend safe.
+//!
+//! When the machine is offline the request's [`Delivery`] decides: `now` fails with
+//! [`ErrorCode::Unreachable`]; `when_online` queues it in the outbox ([`crate::outbox`]), which
+//! [`deliver`] empties, in order, each time the machine links again.
+//!
+//! A reply that names a new thread or project waits (briefly) until the mirror has it, so a client
+//! that follows the thread straight after its reply finds it.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ftll_link::{Link, LinkError, Payload};
+use ftll_protocol::placement::{self, Delivery, Place, Target};
+use ftll_protocol::{
+    ClientRequest, Command, ErrorCode, MachineId, ProjectId, Reply, Request, RequestId, RpcError, SearchHit,
+    ThreadId, machine,
+};
+
+use super::Commander;
+use crate::outbox;
+
+/// How long a forwarded command waits for its reply before it is asked again under the same id,
+/// which the satellite joins to the first attempt.
+const FORWARD_WAIT: Duration = Duration::from_secs(60);
+/// How long a command for the home satellite waits for it to start, after the commander starts.
+pub const HOME_BOOT: Duration = Duration::from_secs(60);
+/// How long a reply naming a new thread or project waits for the mirror to have it.
+const MIRROR_WAIT: Duration = Duration::from_secs(5);
+/// The most search hits, and how long a search across the mirrors may take.
+const SEARCH_LIMIT: u32 = 100;
+const SEARCH_BUDGET: Duration = Duration::from_millis(250);
+
+fn internal(error: impl std::fmt::Display) -> RpcError {
+    RpcError::new(ErrorCode::Internal, error.to_string())
+}
+
+fn unreachable(machine: &MachineId) -> RpcError {
+    RpcError::new(ErrorCode::Unreachable, format!("{machine} is offline."))
+}
+
+/// How sending one command on a link went.
+enum Sent {
+    /// Boxed: a reply is large.
+    Answered(Box<Result<Reply, RpcError>>),
+    /// The link went before the answer: the command may or may not have run.
+    Lost,
+}
+
+/// Sends `command` under `id` on `link` and waits for its answer, asking again under the same id
+/// while the satellite is still working on it.
+async fn send(link: &Link, id: &RequestId, command: &Command) -> Sent {
+    let payload = match Payload::json(&ClientRequest::new(id.clone(), Request::Command(command.clone()))) {
+        Ok(payload) => payload,
+        Err(error) => return Sent::Answered(Box::new(Err(internal(error)))),
+    };
+    loop {
+        match link.request_raw(payload.clone(), FORWARD_WAIT).await {
+            Ok(reply) => return Sent::Answered(Box::new(reply.decode::<Reply>().map_err(internal))),
+            Err(LinkError::Remote(error)) => return Sent::Answered(Box::new(Err(error))),
+            Err(LinkError::Timeout(_)) if !link.is_closed() => continue,
+            Err(LinkError::Overloaded(_)) if !link.is_closed() => {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(LinkError::TooLarge { size, limit }) => {
+                return Sent::Answered(Box::new(Err(RpcError::new(
+                    ErrorCode::BadRequest,
+                    format!("the command is {size} bytes, over the machine's {limit}-byte limit"),
+                ))));
+            }
+            Err(_) => return Sent::Lost,
+        }
+    }
+}
+
+/// Answers one command from a client.
+pub async fn command(
+    commander: &Arc<Commander>,
+    id: RequestId,
+    command: Command,
+    delivery: Delivery,
+) -> Result<Reply, RpcError> {
+    match command {
+        Command::Machine(machine::Command::List) => Ok(Reply::Machines {
+            machines: commander.read(|core| core.machines()).await,
+        }),
+        Command::ProjectList => Ok(Reply::Projects {
+            projects: commander.read(|core| core.projects()).await.map_err(internal)?,
+        }),
+        Command::ThreadSearch { query, limit, .. } => search(commander, query, limit).await,
+        Command::Placement(placement::Command::ProjectAdd {
+            path,
+            machine,
+            project,
+        }) => project_add(commander, id, path, machine, project, delivery).await,
+        Command::Placement(placement::Command::ThreadCreate {
+            project,
+            title,
+            model,
+            workspace,
+            on,
+        }) => {
+            let command = Command::ThreadCreate {
+                project,
+                title,
+                model,
+                workspace,
+            };
+            thread_create(commander, id, command, &on, delivery).await
+        }
+        command if !command.is_machine_command() => Err(RpcError::new(
+            ErrorCode::Unsupported,
+            "this commander does not do that yet",
+        )),
+        command => routed(commander, id, command, delivery).await,
+    }
+}
+
+/// A machine command, to the machine its target names.
+async fn routed(
+    commander: &Arc<Commander>,
+    id: RequestId,
+    command: Command,
+    delivery: Delivery,
+) -> Result<Reply, RpcError> {
+    let machine = match command.target() {
+        Target::Thread(thread) => {
+            let thread = thread.clone();
+            commander.read(move |core| core.thread_machine(&thread)).await?
+        }
+        Target::Project(project) => {
+            if matches!(command, Command::ThreadCreate { .. }) {
+                return thread_create(commander, id, command, &Place::Auto, delivery).await;
+            }
+            if matches!(command, Command::ProjectAttach { .. }) {
+                return Err(RpcError::new(
+                    ErrorCode::BadRequest,
+                    "add a checkout with placement.project_add",
+                ));
+            }
+            let project = project.clone();
+            commander.read(move |core| core.project_machine(&project)).await?
+        }
+        Target::Threads(threads) => {
+            let threads = threads.to_vec();
+            return each_machine(commander, id, command, threads, delivery).await;
+        }
+        Target::Home => home(commander).await?,
+        Target::Fleet | Target::Commander => {
+            return Err(RpcError::new(
+                ErrorCode::Unsupported,
+                "this commander does not do that yet",
+            ));
+        }
+    };
+    let reply = forward(commander, &machine, id, command, delivery).await?;
+    settle(commander, &machine, reply).await
+}
+
+/// The home satellite, or the only machine there is.
+async fn home(commander: &Arc<Commander>) -> Result<MachineId, RpcError> {
+    commander.read(|core| core.home_machine()).await
+}
+
+async fn thread_create(
+    commander: &Arc<Commander>,
+    id: RequestId,
+    command: Command,
+    on: &Place,
+    delivery: Delivery,
+) -> Result<Reply, RpcError> {
+    let Command::ThreadCreate { project, .. } = &command else {
+        return Err(internal("not a thread.create"));
+    };
+    let (project, on) = (project.clone(), on.clone());
+    let machine = commander.read(move |core| core.place(&project, &on)).await?;
+    let reply = forward(commander, &machine, id, command, delivery).await?;
+    settle(commander, &machine, reply).await
+}
+
+async fn project_add(
+    commander: &Arc<Commander>,
+    id: RequestId,
+    path: String,
+    machine: Option<MachineId>,
+    project: Option<ProjectId>,
+    delivery: Delivery,
+) -> Result<Reply, RpcError> {
+    let machine = match machine {
+        Some(machine) => machine,
+        None => home(commander).await?,
+    };
+    let command = match project {
+        Some(project) => {
+            // The project must exist somewhere already: a checkout of nothing is a new project.
+            let known = project.clone();
+            if commander
+                .read(move |core| core.project(&known))
+                .await
+                .map_err(internal)?
+                .is_none()
+            {
+                return Err(RpcError::new(
+                    ErrorCode::NotFound,
+                    format!("no such project {project}"),
+                ));
+            }
+            Command::ProjectAttach { project, path }
+        }
+        None => Command::ProjectAdd { path },
+    };
+    let reply = forward(commander, &machine, id, command, delivery).await?;
+    settle(commander, &machine, reply).await
+}
+
+/// `thread.reorder` across machines: each machine ranks its own threads, under an id of its own
+/// when there are several.
+async fn each_machine(
+    commander: &Arc<Commander>,
+    id: RequestId,
+    command: Command,
+    threads: Vec<ThreadId>,
+    delivery: Delivery,
+) -> Result<Reply, RpcError> {
+    let Command::ThreadReorder { .. } = &command else {
+        return Err(internal("only thread.reorder names several threads"));
+    };
+    let wanted = threads.clone();
+    let machines: Vec<Result<MachineId, RpcError>> = commander
+        .read(move |core| wanted.iter().map(|t| core.thread_machine(t)).collect())
+        .await;
+    let mut parts: BTreeMap<MachineId, Vec<ThreadId>> = BTreeMap::new();
+    for (thread, machine) in threads.into_iter().zip(machines) {
+        if let Ok(machine) = machine {
+            parts.entry(machine).or_default().push(thread);
+        }
+    }
+    if parts.is_empty() {
+        return Err(RpcError::new(ErrorCode::NotFound, "none of those threads exists"));
+    }
+    let single = parts.len() == 1;
+    let mut first_error = None;
+    for (machine, threads) in parts {
+        let part = if single {
+            id.clone()
+        } else {
+            RequestId(format!("{id}~{machine}"))
+        };
+        let command = Command::ThreadReorder { threads };
+        if let Err(error) = forward(commander, &machine, part, command, delivery).await {
+            first_error.get_or_insert(error);
+        }
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(Reply::Accepted),
+    }
+}
+
+/// Sends `command` to `machine` now, or queues it when the machine is offline and `delivery`
+/// allows. The reply is the satellite's, unchanged.
+pub async fn forward(
+    commander: &Arc<Commander>,
+    machine: &MachineId,
+    id: RequestId,
+    command: Command,
+    delivery: Delivery,
+) -> Result<Reply, RpcError> {
+    // A request id the outbox knows: where it stands, whatever is asked now.
+    let known = id.clone();
+    if let Some(state) = commander
+        .read(move |core| core.outbox_state(&known))
+        .await
+        .map_err(internal)?
+    {
+        return state.answer();
+    }
+    let booting = Instant::now() + HOME_BOOT;
+    let mut changes = commander.link_changes();
+    loop {
+        if let Some(linked) = commander.linked(machine) {
+            return match send(&linked.link, &id, &command).await {
+                Sent::Answered(outcome) => *outcome,
+                Sent::Lost => Err(RpcError::new(
+                    ErrorCode::Unreachable,
+                    format!(
+                        "the link to {machine} went while sending this, so it may have run. Send it again to find out."
+                    ),
+                )),
+            };
+        }
+        match delivery {
+            Delivery::Now => {
+                // The home satellite starting with `ftll up` is not offline: wait for it.
+                let starting = commander.home() == Some(machine) && !commander.home_seen();
+                if !starting || Instant::now() >= booting {
+                    return Err(unreachable(machine));
+                }
+                let _ = tokio::time::timeout_at(booting.into(), changes.changed()).await;
+            }
+            Delivery::WhenOnline { .. } => return queue(commander, machine, id, command, delivery).await,
+        }
+    }
+}
+
+async fn queue(
+    commander: &Arc<Commander>,
+    machine: &MachineId,
+    id: RequestId,
+    command: Command,
+    delivery: Delivery,
+) -> Result<Reply, RpcError> {
+    let now = ftll_store::now();
+    let expires_at = outbox::expiry(delivery, now)?;
+    let target = machine.clone();
+    let known = commander
+        .read(move |core| core.registry.get(&target).is_some())
+        .await;
+    if !known && commander.home() != Some(machine) {
+        return Err(RpcError::new(
+            ErrorCode::NotFound,
+            format!("no machine {machine} has joined this commander"),
+        ));
+    }
+    let target = machine.clone();
+    let state = commander
+        .with(move |inner| inner.core.outbox_queue(&id, &target, &command, expires_at, now))
+        .await
+        .map_err(internal)??;
+    tracing::info!(%machine, "queued a command until the machine is back");
+    // It may have come back since it was found offline: deliver now if so.
+    if commander.is_online(machine) {
+        tokio::spawn(deliver(commander.clone(), machine.clone()));
+    }
+    state.answer()
+}
+
+/// Sends `machine` its queued commands, in order, one at a time, while it stays linked.
+pub async fn deliver(commander: Arc<Commander>, machine: MachineId) {
+    let turn = commander.delivery_lock(&machine);
+    let _turn = turn.lock().await;
+    loop {
+        let Some(linked) = commander.linked(&machine) else {
+            return;
+        };
+        let target = machine.clone();
+        let next = commander
+            .with(move |inner| inner.core.outbox_next(&target, ftll_store::now()))
+            .await;
+        let entry = match next {
+            Ok(Some(entry)) => entry,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::error!(%machine, %error, "could not read the outbox");
+                return;
+            }
+        };
+        match send(&linked.link, &entry.request, &entry.command).await {
+            Sent::Lost => return,
+            Sent::Answered(outcome) => {
+                let outcome = *outcome;
+                tracing::info!(%machine, request = %entry.request, ok = outcome.is_ok(), "delivered a queued command");
+                let request = entry.request.clone();
+                let done = commander
+                    .with(move |inner| inner.core.outbox_delivered(&request, &outcome, ftll_store::now()))
+                    .await;
+                if let Err(error) = done {
+                    tracing::error!(%machine, %error, "could not record a delivery; it goes again");
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Expires queued commands whose time ran out, every `every`, and delivers to any machine that
+/// is online with commands waiting (a queue that raced its machine's return). Ends with the
+/// commander.
+pub async fn sweep(commander: std::sync::Weak<Commander>, every: Duration) {
+    let mut tick = tokio::time::interval(every);
+    loop {
+        tick.tick().await;
+        let Some(commander) = commander.upgrade() else {
+            return;
+        };
+        let swept = commander
+            .with(|inner| {
+                let expired = inner.core.outbox_expire(ftll_store::now())?;
+                Ok::<_, crate::Error>((expired, inner.core.outbox_machines()?))
+            })
+            .await;
+        match swept {
+            Ok((expired, waiting)) => {
+                if !expired.is_empty() {
+                    tracing::info!(count = expired.len(), "queued commands expired");
+                }
+                for machine in waiting {
+                    if commander.is_online(&machine) {
+                        tokio::spawn(deliver(commander.clone(), machine));
+                    }
+                }
+            }
+            Err(error) => tracing::error!(%error, "could not sweep the outbox"),
+        }
+    }
+}
+
+/// A reply naming a new thread or project, once the mirror has it, as a client sees it.
+async fn settle(commander: &Arc<Commander>, machine: &MachineId, reply: Reply) -> Result<Reply, RpcError> {
+    match reply {
+        Reply::Thread { mut thread } => {
+            let id = thread.id.clone();
+            wait_mirror(commander, move |core| core.thread_log(&id).is_some()).await;
+            thread.machine = Some(machine.clone());
+            Ok(Reply::Thread { thread })
+        }
+        Reply::Project { project } => {
+            let (id, on) = (project.id.clone(), machine.clone());
+            wait_mirror(commander, move |core| {
+                core.project(&id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|p| p.checkouts.iter().any(|c| c.machine == on))
+            })
+            .await;
+            let id = project.id.clone();
+            let merged = commander
+                .read(move |core| core.project(&id))
+                .await
+                .map_err(internal)?;
+            Ok(Reply::Project {
+                project: merged.unwrap_or(project),
+            })
+        }
+        other => Ok(other),
+    }
+}
+
+/// Waits until `ready` holds of the core, re-checking after each mirrored batch, for at most
+/// [`MIRROR_WAIT`].
+async fn wait_mirror(
+    commander: &Arc<Commander>,
+    ready: impl Fn(&crate::Core) -> bool + Clone + Send + 'static,
+) {
+    let deadline = Instant::now() + MIRROR_WAIT;
+    let mut ingests = commander.ingests();
+    loop {
+        let check = ready.clone();
+        if commander.read(move |core| check(core)).await {
+            return;
+        }
+        if tokio::time::timeout_at(deadline.into(), ingests.changed())
+            .await
+            .is_err()
+        {
+            tracing::warn!("a reply went before the mirror had what it names");
+            return;
+        }
+    }
+}
+
+/// Threads matching `query` on every mirror, offline machines' included, each mirror's best
+/// first, taken in turn.
+async fn search(commander: &Arc<Commander>, query: String, limit: u32) -> Result<Reply, RpcError> {
+    let limit = limit.clamp(1, SEARCH_LIMIT);
+    let paths: Vec<PathBuf> = commander.read(|core| core.mirror_paths()).await;
+    let searched = query.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        let started = Instant::now();
+        let mut found: Vec<Vec<SearchHit>> = Vec::new();
+        for path in paths {
+            let flags =
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+            let Ok(conn) = rusqlite::Connection::open_with_flags(&path, flags) else {
+                continue;
+            };
+            conn.progress_handler(2_000, Some(move || started.elapsed() > SEARCH_BUDGET));
+            match ftll_store::search(&conn, &searched, limit) {
+                Ok(hits) => found.push(hits),
+                Err(error) => tracing::debug!(path = %path.display(), %error, "a mirror's search stopped"),
+            }
+        }
+        found
+    })
+    .await
+    .map_err(internal)?;
+    let mut hits = Vec::new();
+    let mut lists: Vec<std::vec::IntoIter<SearchHit>> = found.into_iter().map(Vec::into_iter).collect();
+    while hits.len() < limit as usize && !lists.is_empty() {
+        lists.retain_mut(|list| match list.next() {
+            Some(hit) => {
+                hits.push(hit);
+                true
+            }
+            None => false,
+        });
+    }
+    hits.truncate(limit as usize);
+    Ok(Reply::SearchResults { query, hits })
+}

@@ -27,6 +27,7 @@ fn origin(threads: usize) -> ftll_store::Store {
             path: "/src/app".into(),
             created_at: 1,
             sidebar: Default::default(),
+            checkouts: Vec::new(),
         },
     }];
     for n in 0..threads {
@@ -42,6 +43,7 @@ fn origin(threads: usize) -> ftll_store::Store {
                 updated_at: 1,
                 sidebar: Default::default(),
                 workspace: Default::default(),
+                machine: None,
             },
         });
     }

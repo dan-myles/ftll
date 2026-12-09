@@ -59,6 +59,8 @@ pub const SCENES: &[Scene] = &[
     ("git-worktree-bar", crate::git::scenes::worktree_bar),
     ("git-worktree-question", crate::git::scenes::worktree_question),
     ("git-worktree-dirty", crate::git::scenes::worktree_dirty),
+    // Commander
+    ("offline", crate::offline::scene),
 ];
 
 pub(crate) fn connected(s: &mut State) {
@@ -92,6 +94,7 @@ fn project(id: &str, name: &str) -> Project {
         path: format!("/Users/you/src/{name}"),
         created_at: 0,
         sidebar: Default::default(),
+        checkouts: Vec::new(),
     }
 }
 
@@ -107,6 +110,7 @@ fn thread(id: &str, project: &str, title: &str, status: ThreadStatus) -> Thread 
         updated_at: 0,
         sidebar: Default::default(),
         workspace: None,
+        machine: None,
     }
 }
 

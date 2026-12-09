@@ -46,6 +46,7 @@ pub use model::{
     ApprovalDecision, FilePatch, ImagePart, ItemStatus, Project, Run, RunOutcome, RunStatus, Thread,
     ThreadStatus, Todo, TodoStatus, TokenUsage, TurnItem, TurnItemBody,
 };
+pub use placement::{Checkout, Delivery};
 pub use rpc::{ClientRequest, ErrorCode, Notification, Request, RpcError, StreamItem};
 pub use shell::ShellSnapshot;
 pub use sidebar::{Abilities, Placement, ProjectSidebar, SearchHit, Shelf, ThreadSidebar, TitleSource};
@@ -63,7 +64,9 @@ use serde::{Deserialize, Serialize};
 /// snapshots name their log, and commands and events gain a variant per commander subject.
 /// 10: trust: credentials in `Hello.auth`, `device.*` commands and replies, and
 /// `ErrorCode::Forbidden` for a request outside a device's scopes.
-pub const PROTOCOL_VERSION: u32 = 10;
+/// 11: routing through the commander: request delivery, `Unreachable`, `Queued`, logical projects
+/// with checkouts, threads naming their machine, `subscribe_live`.
+pub const PROTOCOL_VERSION: u32 = 11;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

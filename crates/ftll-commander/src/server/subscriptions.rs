@@ -2,19 +2,27 @@
 //! then live events, as link notifications. The live feed is subscribed under the same lock as
 //! the first read, so nothing falls between them; a subscriber that falls behind it catches up
 //! from the store, and anything at or before its cursor is skipped.
+//!
+//! What a client sees is decorated ([`crate::placement`]): threads name their machine and projects
+//! carry their checkouts. A thread subscription also carries the thread's live items that are not
+//! in any log (its git status), relayed from its satellite while that is online: the commander
+//! subscribes to them there (`subscribe_live`) and passes each one on, again on every new link.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use ftll_link::{IncomingRequest, Link, LinkError, Payload};
 use ftll_protocol::{
-    ErrorCode, EventRecord, LogId, Notification, Reply, RequestId, RpcError, Seq, StreamItem, ThreadId,
+    ClientRequest, ErrorCode, Event, EventRecord, LogId, MachineId, Notification, Reply, Request, RequestId,
+    RpcError, Seq, StreamItem, ThreadId,
 };
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 use tokio::task::AbortHandle;
 
-use super::Commander;
-use crate::core::{ShellStart, ThreadStart};
+use super::{Commander, Relays, lock};
+use crate::core::{Core, ShellStart, ThreadStart};
 
 /// How long a subscription waits before trying again when the link's queue is full.
 const BACKED_UP: Duration = Duration::from_millis(20);
@@ -24,8 +32,12 @@ const BACKED_UP: Duration = Duration::from_millis(20);
 enum Feed {
     /// The commander's log, shell events only.
     Shell,
-    /// One thread in the mirror of `log`.
-    Thread { log: LogId, thread: ThreadId },
+    /// One thread in the mirror of `log`, of `machine`.
+    Thread {
+        log: LogId,
+        thread: ThreadId,
+        machine: Option<MachineId>,
+    },
 }
 
 impl Feed {
@@ -42,9 +54,34 @@ impl Feed {
         commander
             .read(move |core| match feed {
                 Feed::Shell => core.shell_after(after),
-                Feed::Thread { log, thread } => core.thread_after(&log, &thread, after),
+                Feed::Thread { log, thread, .. } => core.thread_after(&log, &thread, after),
             })
             .await
+    }
+
+    /// `record` as the client sees it.
+    async fn decorate(&self, commander: &Commander, mut record: EventRecord) -> EventRecord {
+        if !Core::decorates(&record.event) {
+            return record;
+        }
+        match self {
+            Feed::Thread { machine, .. } => {
+                if let Event::ThreadCreated { thread } = &mut record.event {
+                    thread.machine.clone_from(machine);
+                }
+                record
+            }
+            Feed::Shell => {
+                commander
+                    .read(move |core| {
+                        if let Err(error) = core.decorate(&mut record.event) {
+                            tracing::warn!(%error, "could not fill in an event for a client");
+                        }
+                        record
+                    })
+                    .await
+            }
+        }
     }
 }
 
@@ -59,19 +96,41 @@ pub async fn shell(
     id: &RequestId,
     after: Option<Seq>,
 ) -> Option<AbortHandle> {
-    let started = commander.read(move |core| core.shell_start(after)).await;
-    let (live, start, cursor) = match started {
+    let started = commander
+        .read(move |core| {
+            let (live, start, cursor) = core.shell_start(after)?;
+            let items = match start {
+                ShellStart::Events(records) => {
+                    let mut items = Vec::with_capacity(records.len());
+                    for mut record in records {
+                        core.decorate(&mut record.event)?;
+                        items.push(StreamItem::Event(record));
+                    }
+                    items
+                }
+                ShellStart::Snapshot(snapshot) => vec![StreamItem::Shell(snapshot)],
+            };
+            Ok::<_, crate::Error>((live, items, cursor))
+        })
+        .await;
+    let (live, items, cursor) = match started {
         Ok(started) => started,
         Err(error) => {
             let _ = incoming.fail(internal(error));
             return None;
         }
     };
-    let items = match start {
-        ShellStart::Events(records) => records.into_iter().map(StreamItem::Event).collect(),
-        ShellStart::Snapshot(snapshot) => vec![StreamItem::Shell(snapshot)],
-    };
-    begin(commander, incoming, link, id, Feed::Shell, live, items, cursor)
+    begin(
+        commander,
+        incoming,
+        link,
+        id,
+        Feed::Shell,
+        live,
+        items,
+        cursor,
+        None,
+    )
 }
 
 pub async fn thread(
@@ -98,11 +157,24 @@ pub async fn thread(
             return None;
         }
     };
+    let machine = feed.machine.clone();
     let (items, cursor) = match feed.start {
-        ThreadStart::Events(records) => (records.into_iter().map(StreamItem::Event).collect(), feed.cursor),
+        ThreadStart::Events(records) => {
+            let items = records
+                .into_iter()
+                .map(|mut record| {
+                    if let Event::ThreadCreated { thread } = &mut record.event {
+                        thread.machine.clone_from(&machine);
+                    }
+                    StreamItem::Event(record)
+                })
+                .collect();
+            (items, feed.cursor)
+        }
         ThreadStart::Raw(raw) => match raw.fold() {
             // The snapshot is as of its own read; follow on from there.
-            Ok(snapshot) => {
+            Ok(mut snapshot) => {
+                snapshot.thread.machine.clone_from(&machine);
                 let cursor = snapshot.seq.max(feed.cursor);
                 (vec![StreamItem::Thread(snapshot)], cursor)
             }
@@ -112,15 +184,27 @@ pub async fn thread(
             }
         },
     };
+    let live_items: Option<Pin<Box<dyn Future<Output = ()> + Send>>> = machine.clone().map(|machine| {
+        Box::pin(relay_live(
+            commander.clone(),
+            machine,
+            thread.clone(),
+            id.clone(),
+            link.clone(),
+        )) as Pin<Box<dyn Future<Output = ()> + Send>>
+    });
     let followed = Feed::Thread {
         log: feed.log,
         thread,
+        machine,
     };
-    begin(commander, incoming, link, id, followed, feed.live, items, cursor)
+    begin(
+        commander, incoming, link, id, followed, feed.live, items, cursor, live_items,
+    )
 }
 
-/// Answers the subscribe and starts following. The reply goes out before the first item: both
-/// queue on the same link.
+/// Answers the subscribe and starts following, with `beside` running alongside for as long. The
+/// reply goes out before the first item: both queue on the same link.
 #[allow(clippy::too_many_arguments)]
 fn begin(
     commander: &Arc<Commander>,
@@ -131,6 +215,7 @@ fn begin(
     live: broadcast::Receiver<EventRecord>,
     items: Vec<StreamItem>,
     cursor: Seq,
+    beside: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
 ) -> Option<AbortHandle> {
     let initial = match encode(id, items, link) {
         Ok(initial) => initial,
@@ -140,7 +225,7 @@ fn begin(
         }
     };
     incoming.reply(&Reply::Subscribed).ok()?;
-    let task = tokio::spawn(follow(
+    let follow = follow(
         commander.clone(),
         feed,
         live,
@@ -148,7 +233,14 @@ fn begin(
         initial,
         cursor,
         link.clone(),
-    ));
+    );
+    let task = tokio::spawn(async move {
+        match beside {
+            // The relay ends only with the link; the subscription ends with the feed.
+            Some(beside) => tokio::select! { () = follow => {}, () = beside => {} },
+            None => follow.await,
+        }
+    });
     Some(task.abort_handle())
 }
 
@@ -227,6 +319,7 @@ async fn follow(
             if !feed.wants(&record) {
                 continue;
             }
+            let record = feed.decorate(&commander, record).await;
             let payload = match notification(&id, StreamItem::Event(record)) {
                 Ok(payload) => payload,
                 Err(error) => {
@@ -237,6 +330,85 @@ async fn follow(
             if !send(&link, payload).await {
                 return;
             }
+        }
+    }
+}
+
+/// One relay's place in a satellite link's table, and its subscription there: both go when the
+/// relay does.
+struct Relay {
+    relays: Relays,
+    subscription: RequestId,
+    link: Link,
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        lock(&self.relays).remove(&self.subscription);
+        if self.link.is_closed() {
+            return;
+        }
+        let (link, subscription) = (self.link.clone(), self.subscription.clone());
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move {
+                let id = RequestId(format!("{subscription}:end"));
+                let request = ClientRequest::new(id, Request::Unsubscribe { subscription });
+                let _ = link.request::<_, Reply>(&request).await;
+            });
+        }
+    }
+}
+
+/// Relays `thread`'s live items from `machine` to the client subscription `id` on `link`, from
+/// each new link of the machine in turn, until the client's link goes.
+async fn relay_live(
+    commander: Arc<Commander>,
+    machine: MachineId,
+    thread: ThreadId,
+    id: RequestId,
+    link: Link,
+) {
+    let mut changes = commander.link_changes();
+    let mut attempt = 0u64;
+    loop {
+        changes.borrow_and_update();
+        if let Some(linked) = commander.linked(&machine).filter(|l| !l.link.is_closed()) {
+            attempt += 1;
+            let subscription = RequestId(format!("live:{id}:{}:{attempt}", linked.generation.0));
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            lock(&linked.relays).insert(subscription.clone(), tx);
+            let _relay = Relay {
+                relays: linked.relays.clone(),
+                subscription: subscription.clone(),
+                link: linked.link.clone(),
+            };
+            let request = ClientRequest::new(
+                subscription.clone(),
+                Request::SubscribeLive {
+                    thread: thread.clone(),
+                },
+            );
+            match linked.link.request::<_, Reply>(&request).await {
+                Ok(Reply::Subscribed) => {
+                    while let Some(item) = rx.recv().await {
+                        let payload = match notification(&id, item) {
+                            Ok(payload) => payload,
+                            Err(error) => {
+                                tracing::error!(%error, "could not encode a live item");
+                                return;
+                            }
+                        };
+                        if !send(&link, payload).await {
+                            return;
+                        }
+                    }
+                }
+                Ok(other) => tracing::debug!(?other, "a satellite answered subscribe_live oddly"),
+                Err(error) => tracing::debug!(%error, %machine, %thread, "no live items from the satellite"),
+            }
+        }
+        if link.is_closed() || changes.changed().await.is_err() {
+            return;
         }
     }
 }

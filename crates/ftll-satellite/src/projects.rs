@@ -30,17 +30,45 @@ pub fn resolve(path: &str) -> Result<String, RpcError> {
 }
 
 pub fn new_project(path: String, now: i64) -> Project {
+    with_id(
+        ProjectId(format!("prj_{}", uuid::Uuid::new_v4().simple())),
+        path,
+        now,
+    )
+}
+
+// Commander
+/// A project of `id`, which another machine made: this machine's checkout of it.
+pub fn with_id(id: ProjectId, path: String, now: i64) -> Project {
     let name = Path::new(&path)
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or(&path)
         .to_owned();
     Project {
-        id: ProjectId(format!("prj_{}", uuid::Uuid::new_v4().simple())),
+        id,
         name,
         path,
         created_at: now,
         sidebar: Default::default(),
+        checkouts: Vec::new(),
+    }
+}
+
+/// A project id from elsewhere is taken only if it looks like one this crate makes.
+pub fn check_id(id: &ProjectId) -> Result<(), RpcError> {
+    let plain = id.as_str().len() <= 64
+        && id
+            .as_str()
+            .strip_prefix("prj_")
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphanumeric()));
+    if plain {
+        Ok(())
+    } else {
+        Err(RpcError::new(
+            ErrorCode::BadRequest,
+            format!("{id} is not a project id"),
+        ))
     }
 }
 

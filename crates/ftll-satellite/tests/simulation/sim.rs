@@ -126,6 +126,7 @@ fn store(threads: &[(ThreadId, SessionId)]) -> Store {
         path: "/sim".into(),
         created_at: 0,
         sidebar: Default::default(),
+        checkouts: Vec::new(),
     };
     store
         .append(Batch {
@@ -145,6 +146,7 @@ fn store(threads: &[(ThreadId, SessionId)]) -> Store {
             updated_at: 0,
             sidebar: Default::default(),
             workspace: None,
+            machine: None,
         };
         store
             .append(Batch {

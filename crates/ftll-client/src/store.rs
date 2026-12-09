@@ -101,8 +101,11 @@ impl Shell {
         self.seq = Some(record.seq);
         match &record.event {
             Event::ProjectAdded { project } => {
-                if !self.projects.iter().any(|p| p.id == project.id) {
-                    self.projects.push(project.clone());
+                // Commander: a project another machine already had comes again with a checkout
+                // more, so the newer copy replaces the one held.
+                match self.projects.iter_mut().find(|p| p.id == project.id) {
+                    Some(stored) => *stored = project.clone(),
+                    None => self.projects.push(project.clone()),
                 }
             }
             Event::ThreadCreated { thread } => {

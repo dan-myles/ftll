@@ -14,10 +14,12 @@
 //! - [`git`]: git status, branches, per-thread worktrees, checkpoints and diffs.
 //! - [`uplink`]: dialing the commander, registering, and serving it this machine's log.
 //! - [`trust`]: how this satellite reaches its commander and proves who it is.
+//! - [`layout`]: where `ftll up` keeps this satellite's data, and moving the old layout there.
 
 pub mod backends;
 pub mod config;
 pub mod git;
+pub mod layout;
 pub mod manage;
 pub mod orchestrator;
 pub mod projects;
@@ -65,6 +67,16 @@ pub async fn serve_stream<B: Backend>(
 /// Runs the satellite `config` describes until its listener fails or, with [`Listen::Stdio`],
 /// its one client hangs up. `listening` is told the address once TCP is bound.
 pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
+    run_via(config, listening, None::<ftll_link::transport::memory::Address>).await
+}
+
+/// As [`run`], reaching the commander through `uplink` when given (an in-memory address, for
+/// `ftll up`) instead of `config.commander`.
+pub async fn run_via<D: ftll_link::Dialer + 'static>(
+    config: Config,
+    listening: impl FnOnce(SocketAddr),
+    uplink: Option<D>,
+) -> std::io::Result<()> {
     let opencode = config
         .opencode
         .clone()
@@ -72,7 +84,7 @@ pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io:
             pidfile: Some(config.data_dir.join(config::OPENCODE_PIDFILE)),
             ..opencode
         });
-    run_with(config, listening, |sessions, sink| async move {
+    run_with_uplink(config, listening, uplink, |sessions, sink| async move {
         let backend = backends::start(opencode.as_ref(), sink)
             .await
             .map_err(std::io::Error::other)?;
@@ -95,6 +107,27 @@ pub async fn run_with<B, F>(
 where
     B: Backend,
     F: Future<Output = std::io::Result<Option<Arc<B>>>>,
+{
+    run_with_uplink(
+        config,
+        listening,
+        None::<ftll_link::transport::memory::Address>,
+        start,
+    )
+    .await
+}
+
+/// As [`run_with`], dialing the commander through `uplink` when given.
+pub async fn run_with_uplink<B, F, D>(
+    config: Config,
+    listening: impl FnOnce(SocketAddr),
+    uplink: Option<D>,
+    start: impl FnOnce(Vec<ftll_backend::SessionId>, backends::Sink) -> F,
+) -> std::io::Result<()>
+where
+    B: Backend,
+    F: Future<Output = std::io::Result<Option<Arc<B>>>>,
+    D: ftll_link::Dialer + 'static,
 {
     std::fs::create_dir_all(&config.data_dir)?;
     // One satellite per data folder. Held for its life; the OS releases it however we exit.
@@ -123,7 +156,7 @@ where
             listening(addr);
             Some(listener)
         }
-        Listen::Stdio => None,
+        Listen::Stdio | Listen::Uplink => None,
     };
 
     let store = store::Store::open(&config.data_dir.join(config::DATABASE)).map_err(std::io::Error::other)?;
@@ -151,12 +184,19 @@ where
         Server::new(MachineId(config.machine), orchestrator).with_blobs(config.data_dir.join(config::BLOBS)),
     );
     // Commander: dial out to it beside serving clients. Refused for good, the satellite still runs.
-    if let Some(target) = target {
+    if let Some(dialer) = uplink {
+        let server = server.clone();
+        tokio::spawn(async move {
+            uplink::run_over(server, dialer, None, uplink::HEARTBEAT, std::future::pending()).await;
+        });
+    } else if let Some(target) = target {
         tokio::spawn(uplink::run(server.clone(), target, std::future::pending()));
     }
-    let served = match listener {
-        Some(listener) => server.serve(listener).await,
-        None => server
+    let served = match (listener, config.listen) {
+        (Some(listener), _) => server.serve(listener).await,
+        // Reached through the commander only: runs until the process is told to stop.
+        (None, Listen::Uplink) => std::future::pending().await,
+        (None, _) => server
             .connection(ftll_link::transport::stdio::current())
             .await
             .map_err(std::io::Error::other),

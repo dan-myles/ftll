@@ -548,6 +548,45 @@ impl<B: Backend> Orchestrator<B> {
             | Command::GitWorktreeRemove { .. }
             | Command::GitDiff { .. }
             | Command::GitCommits { .. }) => self.git_command(command).await,
+            // Commander
+            Command::ProjectAttach { project, path } => {
+                projects::check_id(&project)?;
+                let path = projects::resolve(&path)?;
+                self.with(move |inner, live| {
+                    let reply = |project| Reply::Project { project };
+                    if let Some(existing) = inner.store.project_by_path(&path).map_err(internal)? {
+                        if existing.id != project {
+                            return Err(RpcError::new(
+                                ErrorCode::Conflict,
+                                format!("{path} is already project {} on this machine", existing.name),
+                            ));
+                        }
+                        let reply = reply(existing);
+                        let batch = Batch {
+                            receipt: Some((request, reply.clone())),
+                            ..Batch::default()
+                        };
+                        inner.commit(live, batch)?;
+                        return Ok(reply);
+                    }
+                    if let Some(other) = inner.store.project(&project).map_err(internal)? {
+                        return Err(RpcError::new(
+                            ErrorCode::Conflict,
+                            format!("this machine already holds {} at {}", other.name, other.path),
+                        ));
+                    }
+                    let added = projects::with_id(project, path, now());
+                    let reply = reply(added.clone());
+                    let batch = Batch {
+                        events: vec![Event::ProjectAdded { project: added }],
+                        receipt: Some((request, reply.clone())),
+                        ..Batch::default()
+                    };
+                    inner.commit(live, batch)?;
+                    Ok(reply)
+                })
+                .await
+            }
             // Commander: its subjects' commands (machines, hubs, captains…) run there, not here.
             _ => Err(RpcError::new(
                 ErrorCode::Unsupported,

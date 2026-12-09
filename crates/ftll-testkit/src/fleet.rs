@@ -25,6 +25,8 @@ use crate::Client;
 pub const LISTENING: &str = "ftll satellite listening on ";
 /// The line `ftll commander` prints on stdout once it listens, followed by the address.
 pub const COMMANDER_LISTENING: &str = "ftll commander listening on ";
+/// The line `ftll up` prints on stdout once its commander listens, followed by the address.
+pub const UP_LISTENING: &str = "ftll up listening on ";
 
 /// The environment every process a fleet starts gets: the file keychain, never the real one.
 pub const KEYCHAIN: (&str, &str) = ("FTLL_KEYCHAIN", "file");
@@ -75,7 +77,7 @@ impl Launcher {
 }
 
 /// Starts `command`, waits for the line starting with `prefix` and returns the address after it.
-fn spawn(mut command: Command, prefix: &'static str, what: &str) -> std::io::Result<(Child, SocketAddr)> {
+pub fn spawn(mut command: Command, prefix: &'static str, what: &str) -> std::io::Result<(Child, SocketAddr)> {
     let mut child = command
         .env(
             "RUST_LOG",

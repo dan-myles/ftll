@@ -236,6 +236,33 @@ As built (unit C3):
   - `when_online { ttl }` (captains', automations' and swarms' default): stored in the commander's
     per-machine command outbox with its original `RequestId` and sent on reconnect. The satellite's
     receipts already make a resend safe.
+- **As built (unit C4b).**
+  - `delivery` rides `ClientRequest` beside the id (`now` is left off the wire). A routed command
+    goes under the client's own `RequestId`; the satellite's reply or error comes back unchanged.
+  - A link that drops while a `now` command is in flight answers `Unreachable` too, saying it may
+    have run; the app's "Send when it's back" resends under the same request id, so it runs once.
+  - The outbox is the commander table `outbox`, written in the same transaction as its events
+    (`placement.queued`, `placement.delivered`, `placement.expired`). Delivery is one entry at a
+    time per machine, in queue order, on each new link. An entry is marked sent before it goes and
+    finished only by the satellite's answer; **an entry once sent never expires**, since it may
+    have run, so it is resent (and answered from the satellite's receipt) however late. `ttl` is
+    1 ms to 7 days; a machine holds at most 1,000 queued commands. A repeat of a queued request id
+    answers `Reply::Queued`, and after delivery the satellite's answer.
+  - `ftll up`'s home satellite starting is not offline: until it first links, a `now` command for
+    it waits (up to 60 s) instead of failing.
+  - Logical projects share one id across machines: `placement.project_add { path, machine,
+    project }` sends a satellite `project.attach`, which makes its project under that id. The
+    commander merges copies by id (the earliest-made names it) and fills `Project.checkouts` and
+    `Thread.machine` in everything it serves; mirrors stay byte for byte the satellites' logs.
+  - `placement.thread_create { …, on: auto | machine }`; plain `thread.create` is `auto`: the home
+    satellite when it holds a checkout, else the online one with the fewest runs going. New things
+    with nothing to go by (`project.add`, `scratch.create`) go home.
+  - Replies naming a new thread or project wait (up to 5 s) for the mirror to have it, so a client
+    can follow a thread straight after creating it through the commander.
+  - `thread.search` is answered from every mirror, offline machines' included; `thread.reorder`
+    across machines is split per machine.
+  - Non-log stream items (git status) reach a commander's thread subscriber through
+    `subscribe_live { thread }` on the owning satellite, resubscribed on each new link.
 - **Hub tool calls while the uplink is down** fail with a retryable MCP error that says so. Agents
   are told in their instructions to retry or carry on.
 - **Client → commander** is unchanged from the spine: resume shell, fleet, hub and thread

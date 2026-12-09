@@ -14,7 +14,7 @@ use ftll_backend::Backend;
 use ftll_link::pairing::Fingerprint;
 use ftll_link::tls::{MaybeTls, Pin, TlsDialer};
 use ftll_link::transport::tcp::TcpDialer;
-use ftll_link::{Cursor, Incoming, Link, LinkConfig, LinkError, Reconnect, Session, Stopped};
+use ftll_link::{Cursor, Dialer, Incoming, Link, LinkConfig, LinkError, Reconnect, Session, Stopped};
 use ftll_protocol::link::{Role, Welcome};
 use ftll_protocol::machine::{Load, Registration, Uplink, UplinkNotice};
 use ftll_protocol::{Reply, RunStatus};
@@ -172,15 +172,28 @@ pub async fn run_with<B: Backend>(
     shutdown: impl Future<Output = ()>,
 ) -> Stopped {
     let target = target.into();
-    let addr = target.addr.clone();
+    let auth = target.auth.clone();
+    run_over(server, target.dialer(), auth, heartbeat, shutdown).await
+}
+
+/// As [`run_with`], reaching the commander through `dialer` and presenting `auth`: an
+/// in-memory address and no credential when the commander runs in this process (`ftll up`).
+pub async fn run_over<B: Backend, D: Dialer>(
+    server: Arc<Server<B>>,
+    dialer: D,
+    auth: Option<String>,
+    heartbeat: Duration,
+    shutdown: impl Future<Output = ()>,
+) -> Stopped {
     let mut config = link_config(&server);
-    config.auth = target.auth.clone();
+    config.auth = auth;
     let mut session = Commander { server, heartbeat };
-    let stopped = Reconnect::new(target.dialer(), config)
+    let commander = dialer.describe();
+    let stopped = Reconnect::new(dialer, config)
         .run(&mut session, &Cursor::new(), shutdown)
         .await;
     if let Stopped::Refused(refusal) = &stopped {
-        tracing::error!(commander = %addr, %refusal, "the commander refused this satellite");
+        tracing::error!(%commander, %refusal, "the commander refused this satellite");
     }
     stopped
 }

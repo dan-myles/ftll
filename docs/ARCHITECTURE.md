@@ -2,9 +2,9 @@
 
 FTLL is moving to a commander machine that owns every project, captain and config, with satellites
 that run agents on each machine ([COMMANDER.md](COMMANDER.md)). Both roles exist in the `ftll`
-binary. The commander (unit C4a) keeps a registry of its satellites and a mirror of each one's log,
-and serves clients from it; routing clients' commands to satellites, and `ftll up` running both
-roles, are unit C4b.
+binary. The commander keeps a registry of its satellites and a mirror of each one's log, serves
+clients from it, and routes their commands to the satellite that owns the thread or project (unit
+C4b), queueing them for an offline one when asked. `ftll up` runs both roles in one process.
 
 ## Layers
 
@@ -22,8 +22,9 @@ crates/ftll-protocol                     The contract. Versioned JSON payloads, 
 
 apps/cli (ftll)                          The headless binary: `ftll up`, `ftll satellite`, `ftll commander`,
         │                                `ftll doctor`.
-crates/ftll-commander                    The commander role, a library: the machine registry and a mirror
-        │                                of every satellite's log. Never depends on a backend.
+crates/ftll-commander                    The commander role, a library: the machine registry, a mirror of
+        │                                every satellite's log, routing, placement and the outbox.
+        │                                Never depends on a backend.
 crates/ftll-satellite                    The satellite role, a library: owns everything on its machine.
         │                    \           Serves apps over ftll-link and dials its commander.
 crates/ftll-store                 crates/ftll-backend      The event log and projections; the Backend trait.

@@ -17,8 +17,8 @@ use ftll_link::{Dialer, Inbound, Incoming, Link, LinkConfig, LinkError, Payload,
 use ftll_protocol::lane::{BlobId, LaneKind, MAX_BLOB};
 use ftll_protocol::link::{Role, Welcome};
 use ftll_protocol::{
-    ClientRequest, Command, ErrorCode, LogId, Notification, Reply, Request, RequestId, RpcError, Seq,
-    StreamItem, ThreadId,
+    ClientRequest, Command, Delivery, ErrorCode, LogId, Notification, Reply, Request, RequestId, RpcError,
+    Seq, StreamItem, ThreadId,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -48,6 +48,15 @@ const REFUSED_WAIT: Duration = Duration::from_secs(5);
 pub trait Outbox: Send + Sync {
     /// Sends `command` and returns the id its reply will carry.
     fn send(&self, command: Command) -> RequestId;
+    // Commander
+    /// Sends `command` again under `id`, the request id of an earlier attempt, with `delivery`:
+    /// [`Delivery::WhenOnline`] asks the commander to keep it until its machine is back. The same
+    /// id makes it run once even if the earlier attempt ran after all. An outbox that can't do
+    /// that (a test's recorder) sends it as [`Outbox::send`] does.
+    fn resend(&self, id: RequestId, command: Command, delivery: Delivery) {
+        let _ = (id, delivery);
+        self.send(command);
+    }
     /// Follow a thread's transcript until [`Outbox::unwatch`].
     fn watch(&self, thread: ThreadId);
     fn unwatch(&self, thread: ThreadId);
@@ -80,7 +89,7 @@ pub struct ClientConfig {
 pub type BlobResult<T> = oneshot::Receiver<Result<T, RpcError>>;
 
 enum Op {
-    Command(RequestId, Command),
+    Command(RequestId, Command, Delivery),
     Watch(ThreadId),
     Unwatch(ThreadId),
     BlobGet(BlobId, oneshot::Sender<Result<Vec<u8>, RpcError>>),
@@ -141,8 +150,12 @@ impl Client {
 impl Outbox for Client {
     fn send(&self, command: Command) -> RequestId {
         let id = new_request_id();
-        let _ = self.ops.send(Op::Command(id.clone(), command));
+        let _ = self.ops.send(Op::Command(id.clone(), command, Delivery::Now));
         id
+    }
+
+    fn resend(&self, id: RequestId, command: Command, delivery: Delivery) {
+        let _ = self.ops.send(Op::Command(id, command, delivery));
     }
 
     fn watch(&self, thread: ThreadId) {
@@ -278,7 +291,7 @@ struct State {
     shell: Option<Seq>,
     watched: HashMap<ThreadId, Option<Seq>>,
     /// Commands sent but not answered, in send order.
-    pending: Vec<(RequestId, Command)>,
+    pending: Vec<(RequestId, Command, Delivery)>,
     /// Blob transfers not finished, by key.
     blobs: HashMap<u64, Blob>,
 }
@@ -346,7 +359,7 @@ struct Connection {
 }
 
 fn request(id: RequestId, request: Request) -> Payload {
-    Payload::json(&ClientRequest { id, request }).expect("requests encode")
+    Payload::json(&ClientRequest::new(id, request)).expect("requests encode")
 }
 
 fn rpc_error(error: LinkError) -> RpcError {
@@ -387,8 +400,8 @@ impl Session for Connection {
         for (thread, after) in watched {
             self.subscribe(Topic::Thread(thread), after)?;
         }
-        for (id, command) in self.state.pending.clone() {
-            self.issue(id, command)?;
+        for (id, command, delivery) in self.state.pending.clone() {
+            self.issue(id, command, delivery)?;
         }
         let keys: Vec<u64> = self.state.blobs.keys().copied().collect();
         for key in keys {
@@ -457,11 +470,16 @@ impl Connection {
     }
 
     /// Sends a pending command on the live link. `Err` only when the link is gone.
-    fn issue(&mut self, id: RequestId, command: Command) -> Result<(), LinkError> {
+    fn issue(&mut self, id: RequestId, command: Command, delivery: Delivery) -> Result<(), LinkError> {
         let Some(link) = self.link().cloned() else {
             return Ok(());
         };
-        match link.start_request(request(id.clone(), Request::Command(command)), COMMAND_WAIT) {
+        let body = ClientRequest {
+            delivery,
+            ..ClientRequest::new(id.clone(), Request::Command(command))
+        };
+        let body = Payload::json(&body).expect("requests encode");
+        match link.start_request(body, COMMAND_WAIT) {
             Ok(reply) => {
                 let (done, generation) = (self.done_tx.clone(), self.generation);
                 tokio::spawn(async move {
@@ -488,7 +506,7 @@ impl Connection {
             .state
             .pending
             .iter()
-            .position(|(pending, _)| pending == id)
+            .position(|(pending, ..)| pending == id)
             .map(|at| self.state.pending.remove(at).1);
         emit(
             &self.sink,
@@ -503,9 +521,9 @@ impl Connection {
     fn apply(&mut self, op: Op) {
         // A failure to send means the link just went; the reconnect loop takes it from here.
         let _ = match op {
-            Op::Command(id, command) => {
-                self.state.pending.push((id.clone(), command.clone()));
-                self.issue(id, command)
+            Op::Command(id, command, delivery) => {
+                self.state.pending.push((id.clone(), command.clone(), delivery));
+                self.issue(id, command, delivery)
             }
             Op::Watch(thread) => {
                 if self.state.watched.contains_key(&thread) {
@@ -643,13 +661,13 @@ impl Connection {
     }
 
     fn answered(&mut self, id: RequestId, outcome: Result<Payload, LinkError>) {
-        if !self.state.pending.iter().any(|(pending, _)| *pending == id) {
+        if !self.state.pending.iter().any(|(pending, ..)| *pending == id) {
             return;
         }
         match outcome {
             Ok(payload) => match payload.decode::<Reply>() {
                 Ok(reply) => {
-                    self.state.pending.retain(|(pending, _)| *pending != id);
+                    self.state.pending.retain(|(pending, ..)| *pending != id);
                     emit(&self.sink, Update::Replied { request: id, reply });
                 }
                 Err(error) => self.fail_command(&id, rpc_error(error)),
@@ -661,10 +679,10 @@ impl Connection {
                     .state
                     .pending
                     .iter()
-                    .find(|(pending, _)| *pending == id)
-                    .map(|(_, command)| command.clone());
-                if let Some(command) = command {
-                    let _ = self.issue(id, command);
+                    .find(|(pending, ..)| *pending == id)
+                    .map(|(_, command, delivery)| (command.clone(), *delivery));
+                if let Some((command, delivery)) = command {
+                    let _ = self.issue(id, command, delivery);
                 }
             }
             // Resent on the next link.

@@ -591,7 +591,26 @@ impl Client {
         id: RequestId,
         request: Request,
     ) -> std::result::Result<Reply, RpcError> {
-        let payload = Payload::json(&ClientRequest { id, request }).unwrap();
+        self.send(ClientRequest::new(id, request)).await
+    }
+
+    // Commander
+    /// `command` under `id`, with `delivery` for a commander.
+    pub async fn command_with(
+        &mut self,
+        id: RequestId,
+        command: Command,
+        delivery: ftll_protocol::Delivery,
+    ) -> std::result::Result<Reply, RpcError> {
+        self.send(ClientRequest {
+            delivery,
+            ..ClientRequest::new(id, Request::Command(command))
+        })
+        .await
+    }
+
+    async fn send(&mut self, request: ClientRequest) -> std::result::Result<Reply, RpcError> {
+        let payload = Payload::json(&request).unwrap();
         match self.link.request_raw(payload, WAIT).await {
             Ok(reply) => Ok(reply.decode().expect("a readable reply")),
             Err(LinkError::Remote(error)) => Err(error),

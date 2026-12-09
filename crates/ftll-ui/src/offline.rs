@@ -1,0 +1,271 @@
+//! A message for a machine that is offline. The commander answers such a send `Unreachable`, so
+//! the banner says the machine is offline and offers one thing: send it when the machine is back
+//! (`delivery: when_online`). It goes again under the first attempt's request id, so a send that
+//! ran after all (its machine went mid-send) runs once. The thread itself stays readable: the
+//! commander serves it from its mirror.
+
+use ftll_client::Update;
+use ftll_protocol::{Command, Delivery, ErrorCode, Reply, RequestId};
+use rune::{El, row};
+
+use crate::app::State;
+use crate::theme::{self, Status, Theme, glass, parts, space, text};
+
+/// How long a message waits for its machine before it is dropped unsent: a day.
+pub const WAIT: u64 = 24 * 60 * 60 * 1000;
+
+/// What the app holds about sends that could not reach their machine.
+#[derive(Debug, Default)]
+pub struct Offline {
+    /// The last message refused as unreachable, offered to send when its machine is back.
+    pub unsent: Option<Unsent>,
+    /// A message sent to wait, until the commander says it is queued.
+    pub queued: Option<RequestId>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unsent {
+    pub request: RequestId,
+    pub command: Command,
+    /// The commander's words for it: which machine is offline.
+    pub message: String,
+}
+
+impl State {
+    pub(crate) fn offline_update(&mut self, update: &Update) {
+        let answered = match update {
+            Update::Replied { request, .. } | Update::Failed { request, .. } => Some(request),
+            _ => None,
+        };
+        if answered.is_some() && answered == self.offline.queued.as_ref() {
+            self.offline.queued = None;
+            // Otherwise it was answered at once: the machine was back already.
+            if let Update::Replied {
+                reply: Reply::Queued { machine, .. },
+                ..
+            } = update
+            {
+                self.notice = Some(format!("Queued. It sends when {machine} is back."));
+            }
+        }
+        if let Update::Failed {
+            request,
+            command: Some(command @ Command::MessageSend { .. }),
+            error,
+        } = update
+            && error.code == ErrorCode::Unreachable
+        {
+            self.offline.unsent = Some(Unsent {
+                request: request.clone(),
+                command: command.clone(),
+                message: error.message.clone(),
+            });
+        }
+    }
+
+    /// Sends the unreachable message again, to wait in the commander until its machine is back.
+    pub fn send_when_back(&mut self) {
+        let Some(unsent) = self.offline.unsent.take() else {
+            return;
+        };
+        let Some(outbox) = &self.outbox else {
+            self.notice = Some("Not connected to this machine yet.".into());
+            self.offline.unsent = Some(unsent);
+            return;
+        };
+        outbox.resend(
+            unsent.request.clone(),
+            unsent.command,
+            Delivery::WhenOnline { ttl: WAIT },
+        );
+        self.offline.queued = Some(unsent.request);
+        self.notice = None;
+        self.store.last_error = None;
+    }
+}
+
+/// A thread on a machine that went offline: still readable, and a message to it just refused.
+pub fn scene(s: &mut State) {
+    use ftll_client::Topic;
+    use ftll_protocol::{ItemStatus, RpcError, Seq, StreamItem, ThreadSnapshot, TurnItem, TurnItemBody};
+
+    crate::scenes::projects(s);
+    let thread = s
+        .store
+        .shell
+        .thread(&"t-sqlite".into())
+        .cloned()
+        .expect("the projects scene has t-sqlite");
+    let item = |id: &str, ordinal, body| TurnItem {
+        id: id.into(),
+        thread: thread.id.clone(),
+        run: Some("r1".into()),
+        ordinal,
+        status: ItemStatus::Completed,
+        body,
+        parent: None,
+        started_at: None,
+        ended_at: None,
+    };
+    s.select(thread.id.clone());
+    s.apply(Update::Stream {
+        topic: Topic::Thread(thread.id.clone()),
+        item: StreamItem::Thread(ThreadSnapshot {
+            seq: Seq(4),
+            runs: vec![],
+            items: vec![
+                item(
+                    "o1",
+                    0,
+                    TurnItemBody::UserMessage {
+                        text: "Keep the event log in SQLite, one row per event.".into(),
+                    },
+                ),
+                item(
+                    "o2",
+                    1,
+                    TurnItemBody::AssistantMessage {
+                        text: "Done. Events append in one transaction with their projections.".into(),
+                        streaming: false,
+                    },
+                ),
+            ],
+            thread,
+            log: Some("log_studio".into()),
+        }),
+    });
+    s.apply(Update::Failed {
+        request: "r-offline".into(),
+        command: Some(Command::MessageSend {
+            thread: "t-sqlite".into(),
+            text: "Ship it".into(),
+        }),
+        error: RpcError::new(ErrorCode::Unreachable, "studio is offline."),
+    });
+}
+
+/// The banner for an unreachable message, with its one action.
+pub fn banner(s: &State, th: &Theme) -> Option<El> {
+    let unsent = s.offline.unsent.as_ref()?;
+    let send = theme::button(th, "send-when-back", "Send when it's back", parts::Tone::Primary)
+        .on_press(|s: &mut State| s.send_when_back());
+    Some(
+        row()
+            .key("banner")
+            .w_full()
+            .min_h(theme::size::BAR)
+            .px(space::X5)
+            .py(space::X2)
+            .gap(space::X3)
+            .center_y()
+            .border_sides(glass::BOTTOM, th.line)
+            .child(parts::mark(th, Status::Failed))
+            .child(
+                text::para(th, unsent.message.clone(), text::UI)
+                    .color(th.ink)
+                    .grow(1.0)
+                    .shrink(),
+            )
+            .child(send),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use ftll_client::{Outbox, Update};
+    use ftll_protocol::{Command, Delivery, ErrorCode, Reply, RequestId, RpcError, ThreadId};
+    use rune::{Env, Runtime};
+
+    use crate::app::State;
+    use crate::{scenes, view};
+
+    #[derive(Default)]
+    struct Recorder {
+        resent: Mutex<Vec<(RequestId, Command, Delivery)>>,
+    }
+
+    impl Outbox for Recorder {
+        fn send(&self, _: Command) -> RequestId {
+            "fresh".into()
+        }
+
+        fn resend(&self, id: RequestId, command: Command, delivery: Delivery) {
+            self.resent.lock().unwrap().push((id, command, delivery));
+        }
+
+        fn watch(&self, _: ThreadId) {}
+
+        fn unwatch(&self, _: ThreadId) {}
+    }
+
+    fn unreachable(s: &mut State) {
+        super::scene(s);
+    }
+
+    #[test]
+    fn an_unreachable_send_offers_to_wait_for_its_machine_under_the_same_id() {
+        let recorder = Arc::new(Recorder::default());
+        let mut state = State::default();
+        unreachable(&mut state);
+        state.outbox = Some(recorder.clone());
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
+        let mut rt = Runtime::new(state, view, (1180.0, 760.0), env);
+        rt.frame(0.0);
+        assert!(rt.find("send-when-back").is_some(), "the one action is offered");
+        assert!(rt.find("thread-title").is_some(), "the thread stays readable");
+
+        rt.click("send-when-back");
+        rt.frame(1.0 / 60.0);
+        let resent = recorder.resent.lock().unwrap().clone();
+        assert_eq!(resent.len(), 1);
+        let (id, command, delivery) = &resent[0];
+        assert_eq!(id.as_str(), "r-offline", "the first attempt's id");
+        assert!(matches!(command, Command::MessageSend { text, .. } if text == "Ship it"));
+        assert_eq!(*delivery, Delivery::WhenOnline { ttl: super::WAIT });
+        assert!(rt.find("send-when-back").is_none(), "offered once");
+
+        rt.state.apply(Update::Replied {
+            request: "r-offline".into(),
+            reply: Reply::Queued {
+                machine: "studio".into(),
+                expires_at: 1,
+            },
+        });
+        rt.frame(2.0 / 60.0);
+        assert_eq!(
+            rt.state.notice.as_deref(),
+            Some("Queued. It sends when studio is back.")
+        );
+    }
+
+    #[test]
+    fn other_failures_offer_nothing() {
+        let mut state = State::default();
+        scenes::streaming(&mut state);
+        state.apply(Update::Failed {
+            request: "r9".into(),
+            command: Some(Command::MessageSend {
+                thread: "t-stream".into(),
+                text: "x".into(),
+            }),
+            error: RpcError::new(ErrorCode::Conflict, "a run is going"),
+        });
+        assert!(state.offline.unsent.is_none());
+        state.apply(Update::Failed {
+            request: "r10".into(),
+            command: Some(Command::ThreadMarkUnread {
+                thread: "t-stream".into(),
+            }),
+            error: RpcError::new(ErrorCode::Unreachable, "studio is offline."),
+        });
+        assert!(
+            state.offline.unsent.is_none(),
+            "only messages are offered to wait"
+        );
+    }
+}

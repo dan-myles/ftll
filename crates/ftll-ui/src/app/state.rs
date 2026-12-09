@@ -29,6 +29,8 @@ pub struct State {
     pub appearance: crate::appearance::Appearance,
     // git
     pub git: crate::git::GitState,
+    // Commander
+    pub offline: crate::offline::Offline,
 }
 
 impl State {
@@ -37,6 +39,8 @@ impl State {
         self.git_update(&update);
         // Sidebar & thread management
         self.sidebar_update(&update);
+        // Commander: a message its machine couldn't take now.
+        self.offline_update(&update);
         if let Update::Replied {
             request,
             reply: Reply::Thread { thread },

@@ -39,6 +39,7 @@ async fn put_raw(client: &mut Client, blob: BlobId, size: u64, sent: &[u8]) -> R
     let body = Payload::json(&ClientRequest {
         id,
         request: Request::BlobPut { blob, size, ticket },
+        delivery: Default::default(),
     })
     .unwrap();
     let reply = link.start_request(body, WAIT).unwrap();
@@ -184,6 +185,7 @@ async fn an_upload_cut_off_by_a_lost_link_leaves_nothing_behind() {
             size: bytes.len() as u64,
             ticket,
         },
+        delivery: Default::default(),
     })
     .unwrap();
     let _reply = link.start_request(body, WAIT).unwrap();

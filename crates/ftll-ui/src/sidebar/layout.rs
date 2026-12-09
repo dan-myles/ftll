@@ -149,6 +149,7 @@ mod tests {
                 archived: false,
                 scratch,
             },
+            checkouts: Vec::new(),
         }
     }
 
@@ -168,6 +169,7 @@ mod tests {
                 rank,
                 ..ThreadSidebar::default()
             },
+            machine: None,
         }
     }
 

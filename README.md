@@ -13,7 +13,7 @@ FTLL is written in Rust on [Rune](https://github.com/anomalyco/rune), Anomaly's 
 
 ```text
  FTLL app (ftll-desktop; web and mobile later)
-    │  ftll-client ── ftll-link: loopback TCP today
+    │  ftll-client ── ftll-link: loopback TCP, or TLS from another machine
     ▼
  commander (one per fleet; `ftll commander`)   machines, a mirror of every thread; later projects,
     │                                          captains, hub and config
@@ -26,10 +26,11 @@ FTLL is written in Rust on [Rune](https://github.com/anomalyco/rune), Anomaly's 
 ```
 
 The app never touches a machine directly. Files, git, terminals and agents all go through the
-protocol, so a remote machine works the same as the local one. Today `ftll up` runs only the
-satellite and the app talks to it directly. `ftll commander` runs the commander on its own:
-satellites started with `--commander ADDR` dial it, and it mirrors their logs and serves their
-threads; routing commands through it, and `ftll up` running both, come next. See
+protocol, so a remote machine works the same as the local one. The app talks only to the commander:
+it routes each command to the satellite that owns the thread or project, and serves every thread
+from its mirror, also while that satellite is offline. `ftll up`, the default install, runs the
+commander and this machine's satellite in one process over an in-memory link; `ftll commander` runs
+a commander alone, for satellites started with `--commander ADDR` or paired with `ftll join`. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/COMMANDER.md](docs/COMMANDER.md).
 
 ## Repository
@@ -64,7 +65,7 @@ The toolchain is pinned in `rust-toolchain.toml`; rustup installs it on first us
 cargo build --workspace                         # builds ftll-desktop and ftll side by side
 cargo desktop                                   # open the app; it starts `ftll up` if nothing is running
 cargo desktop -- --snap ftll.png --scene streaming   # render a scene headless (`--list-scenes` names them)
-cargo ftll up                                   # run this machine's FTLL on 127.0.0.1:7420 with `opencode serve`
+cargo ftll up                                   # this machine's FTLL: commander on 127.0.0.1:7420, its satellite and `opencode serve`
 cargo ftll up --no-opencode                     # ...without an agent backend
 cargo ftll commander --port 7421                # a commander alone (data in ~/.ftll/commander)
 cargo ftll satellite --commander 127.0.0.1:7421 # a satellite on this machine that dials it (local token)
@@ -75,7 +76,8 @@ cargo ftll devices                              # list, approve or revoke paired
 cargo ftll doctor                               # check OpenCode, the data folder and the port
 cargo test --workspace
 cargo lint
-scripts/e2e-first-session.sh                    # a real session against `opencode` 2.x on PATH
+scripts/e2e-first-session.sh                    # a real session through `ftll up`, against `opencode` 2.x on PATH
+scripts/e2e/two-satellites.sh                   # two real satellites behind one commander
 ```
 
 ### Performance budgets
@@ -89,6 +91,15 @@ cargo test --release -p ftll-testkit --test link_latency -- --nocapture      # c
 cargo test --release -p ftll-commander --test latency -- --nocapture         # the commander adds under 2 ms at p99
 ```
 
-`ftll` keeps its data in `~/.ftll` (`FTLL_DATA_DIR` overrides it) and listens on port 7420
-(`FTLL_PORT`). It needs `opencode` 2.4.6 on `PATH`. The first build compiles Rune and takes a few
+The deterministic simulations run 2,000 seeds in `cargo test`; run the long ones once in release
+(`FTLL_SIM_THREADS` caps the threads):
+
+```sh
+FTLL_SIM_SEEDS=50000 FTLL_SIM_THREADS=6 cargo test --release -p ftll-commander --test simulation -- --nocapture
+FTLL_SIM_SEEDS=50000 FTLL_SIM_THREADS=6 cargo test --release -p ftll-commander --test outbox_simulation -- --nocapture
+```
+
+`ftll up` keeps its data in `~/.ftll/commander` and `~/.ftll/satellite` (`FTLL_DATA_DIR` moves the
+parent; an `~/.ftll` from before the commander moves into `satellite/` on first start) and listens
+on port 7420 (`FTLL_PORT`). It needs `opencode` 2.4.6 on `PATH`. The first build compiles Rune and takes a few
 minutes.

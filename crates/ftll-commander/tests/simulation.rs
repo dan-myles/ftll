@@ -109,6 +109,7 @@ impl Origin {
                     path: format!("/{id}"),
                     created_at: 1,
                     sidebar: Default::default(),
+                    checkouts: Vec::new(),
                 },
             });
         }
@@ -133,6 +134,7 @@ impl Origin {
                     updated_at: 1,
                     sidebar: Default::default(),
                     workspace: Default::default(),
+                    machine: None,
                 },
             });
         }
@@ -777,7 +779,11 @@ impl Sim {
             for origin in sat.wiped.iter().chain([&sat.origin]) {
                 let mirror = core.mirror_store(&origin.log());
                 if let Some(mirror) = mirror {
-                    want_threads.extend(mirror.threads().unwrap());
+                    // As a client sees them: naming the machine.
+                    want_threads.extend(mirror.threads().unwrap().into_iter().map(|mut thread| {
+                        thread.machine = Some(sat.machine.clone());
+                        thread
+                    }));
                     want_projects.extend(mirror.projects().unwrap());
                 }
             }

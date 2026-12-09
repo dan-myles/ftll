@@ -27,6 +27,7 @@ const MODEL_WAIT: Duration = Duration::from_secs(180);
 struct Up {
     child: Child,
     port: u16,
+    data: std::path::PathBuf,
 }
 
 impl Up {
@@ -49,7 +50,11 @@ impl Up {
             .spawn()
             .expect("ftll up starts");
         println!("started ftll up pid {} on port {port}", child.id());
-        Self { child, port }
+        Self {
+            child,
+            port,
+            data: data.to_owned(),
+        }
     }
 
     async fn connect(&self) -> Client {
@@ -59,7 +64,13 @@ impl Up {
                 .await
                 .is_ok()
             {
-                return Client::connect(([127, 0, 0, 1], self.port).into()).await;
+                // The commander's local token, which `ftll up` wrote before it listened.
+                let path = self.data.join("commander").join(ftll_link::pairing::LOCAL_TOKEN);
+                let token = ftll_link::pairing::read_local_token(&path)
+                    .unwrap()
+                    .expect("a local token");
+                let auth = ftll_protocol::machine::Credential::Local(token).to_auth();
+                return Client::connect_as(([127, 0, 0, 1], self.port).into(), Some(auth)).await;
             }
             assert!(Instant::now() < deadline, "ftll up never listened");
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -68,8 +79,8 @@ impl Up {
 
     /// SIGKILL: no destructors run. The `opencode serve` it started must die anyway.
     async fn crash(mut self, data: &std::path::Path) {
-        let record =
-            std::fs::read_to_string(data.join("opencode.pid")).expect("ftll up records its opencode");
+        let record = std::fs::read_to_string(data.join("satellite").join("opencode.pid"))
+            .expect("ftll up records its opencode");
         let record: serde_json::Value = serde_json::from_str(&record).expect("the record is JSON");
         let opencode = record["pid"]
             .as_u64()

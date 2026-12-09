@@ -14,7 +14,10 @@
 //! - [`core`]: the state and every change to it, in SQLite, synchronous.
 //! - [`registry`]: machines, their status and load.
 //! - [`mirror`]: one satellite log's mirror.
-//! - [`server`]: the listener, and clients' and satellites' links.
+//! - [`placement`]: logical projects, where threads run, and what clients see of both.
+//! - [`outbox`]: commands queued for a machine that is offline (`delivery: when_online`).
+//! - [`server`]: the listener, and clients' and satellites' links; [`server::router`] carries
+//!   clients' commands to the satellite that runs them.
 //!
 //! The commander never depends on an agent backend: it runs no model (`tests/dependencies.rs`).
 
@@ -23,6 +26,8 @@ pub mod config;
 pub mod core;
 pub mod listen;
 pub mod mirror;
+pub mod outbox;
+pub mod placement;
 pub mod registry;
 pub mod schema;
 pub mod server;
@@ -33,6 +38,7 @@ use ftll_protocol::LogId;
 
 pub use config::{Config, DEFAULT_PORT};
 pub use core::{Core, Generation, Registered};
+pub use listen::Listen;
 pub use server::Commander;
 
 #[derive(Debug, thiserror::Error)]
@@ -59,20 +65,35 @@ pub enum Error {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// Takes the commander's data folder `dir`, creating it: one commander per folder. Held while the
+/// returned file is; the OS releases it however the process exits.
+pub fn lock(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::create_dir_all(dir)?;
+    let lock = std::fs::File::create(dir.join(config::LOCK))?;
+    lock.try_lock()
+        .map_err(|_| std::io::Error::other(format!("another ftll commander is using {}", dir.display())))?;
+    Ok(lock)
+}
+
 /// Runs the commander `config` describes until a listener fails. `listening` is told the loopback
 /// address once everything is bound, after the commander's data is open and recovered.
 pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
-    std::fs::create_dir_all(&config.data_dir)?;
-    // One commander per data folder. Held for its life; the OS releases it however we exit.
-    let lock = std::fs::File::create(config.data_dir.join(config::LOCK))?;
-    lock.try_lock().map_err(|_| {
-        std::io::Error::other(format!(
-            "another ftll commander is using {}",
-            config.data_dir.display()
-        ))
-    })?;
+    let lock = lock(&config.data_dir)?;
     let commander = Commander::open(&config.data_dir, config.name.clone()).await?;
-    let bound = listen::bind(&config.listen, config.port).await?;
+    let served = listen_and_serve(commander, &config.listen, config.port, listening).await;
+    drop(lock);
+    served
+}
+
+/// Binds `listen` on `port` for `commander` (loopback always), tells `listening` the loopback
+/// address, and serves until a listener fails. `ftll commander` and `ftll up` both run on it.
+pub async fn listen_and_serve(
+    commander: std::sync::Arc<Commander>,
+    listen: &Listen,
+    port: u16,
+    listening: impl FnOnce(SocketAddr),
+) -> std::io::Result<()> {
+    let bound = listen::bind(listen, port).await?;
     commander
         .trust()
         .advertise(bound.advertise.clone(), bound.warning.clone());
@@ -80,7 +101,6 @@ pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io:
         addr = %bound.local,
         pairing = %bound.advertise,
         fingerprint = %commander.trust().fingerprint(),
-        data = %config.data_dir.display(),
         log = %commander.log(),
         "ftll commander listening"
     );
@@ -89,11 +109,9 @@ pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io:
     for listener in bound.listeners {
         serving.spawn(commander.clone().serve(listener));
     }
-    let served = match serving.join_next().await {
+    match serving.join_next().await {
         Some(Ok(served)) => served,
         Some(Err(error)) => Err(std::io::Error::other(error)),
         None => Ok(()),
-    };
-    drop(lock);
-    served
+    }
 }

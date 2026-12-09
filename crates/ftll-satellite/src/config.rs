@@ -30,6 +30,10 @@ pub enum Listen {
     Port(u16),
     /// One connection on stdin and stdout, as over SSH. The satellite stops when it closes.
     Stdio,
+    // Commander
+    /// No listener of its own: clients reach this satellite only through its commander, as
+    /// `ftll up`'s home satellite.
+    Uplink,
 }
 
 #[derive(Debug, Clone)]

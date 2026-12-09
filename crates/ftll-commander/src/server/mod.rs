@@ -1,27 +1,35 @@
 //! The commander's listener: one port for clients and satellites, told apart by `Hello.role`.
 //!
-//! - [`clients`]: apps. Shell and thread subscriptions are served from the mirrors; commands for
-//!   a machine are refused until routing (unit C4b).
+//! - [`clients`]: apps. Shell and thread subscriptions are served from the mirrors; commands go
+//!   through the [`router`].
+//! - [`router`]: carries a client's command to the satellite that runs it, or queues it in the
+//!   outbox, and delivers queued commands when their machine is back.
 //! - [`satellites`]: a satellite's link: registration, the replication feed into its mirror,
-//!   heartbeats, and going offline.
+//!   heartbeats, live items relayed to clients, and going offline.
 //! - [`subscriptions`]: following the commander's log and the mirrors for clients.
 //!
-//! All state lives in [`Core`], behind one lock, on the blocking pool. A satellite's link holds a
-//! [`Generation`]; only the newest link of a machine feeds its mirror or takes it offline, so two
-//! links of one machine (a reconnect before the old link is noticed dead) never interleave.
+//! All durable state lives in [`Core`], behind one lock, on the blocking pool. The satellites'
+//! links live beside it in a map of their own, so routing a command never waits on the core. A
+//! satellite's link holds a [`Generation`]; only the newest link of a machine feeds its mirror,
+//! carries its commands or takes it offline, so two links of one machine (a reconnect before the
+//! old link is noticed dead) never interleave.
 
 mod clients;
+pub mod router;
 mod satellites;
 mod subscriptions;
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use ftll_link::transport::tcp::TcpListener;
 use ftll_link::{Link, LinkConfig, LinkError, Stream};
 use ftll_protocol::link::Role;
-use ftll_protocol::{LogId, MachineId};
+use ftll_protocol::{LogId, MachineId, RequestId, StreamItem};
+use tokio::sync::{mpsc, watch};
 
 use crate::auth::Trust;
 use crate::core::{Core, Generation};
@@ -29,45 +37,87 @@ use crate::core::{Core, Generation};
 /// This build, as the handshake names it.
 pub const SOFTWARE: &str = concat!("ftll ", env!("CARGO_PKG_VERSION"));
 
+/// How often queued commands whose time ran out are expired.
+const SWEEP: Duration = Duration::from_secs(10);
+
 /// Everything behind the commander's lock.
 pub(crate) struct Inner {
     pub core: Core,
-    /// Each online machine's newest link, to close when a newer one registers.
-    links: HashMap<MachineId, (Generation, Link)>,
+}
+
+/// Live items a satellite sends on its link for relays to clients, by the satellite-side
+/// subscription id. Emptied when the link ends, which ends every relay's channel.
+pub(crate) type Relays = Arc<Mutex<HashMap<RequestId, mpsc::UnboundedSender<StreamItem>>>>;
+
+/// An online machine's newest link.
+#[derive(Clone)]
+pub(crate) struct Linked {
+    pub generation: Generation,
+    pub link: Link,
+    pub relays: Relays,
 }
 
 pub struct Commander {
     inner: Arc<Mutex<Inner>>,
+    /// Each online machine's newest link.
+    links: Mutex<HashMap<MachineId, Linked>>,
+    /// Bumped whenever a machine's link comes or goes.
+    links_changed: watch::Sender<u64>,
+    /// Bumped after every batch mirrored, for commands waiting to read their own writes.
+    ingested: watch::Sender<u64>,
+    /// One delivery of queued commands at a time per machine, so they go in order.
+    deliveries: Mutex<HashMap<MachineId, Arc<tokio::sync::Mutex<()>>>>,
+    /// `ftll up`'s own satellite, and whether it has linked since this commander started: until
+    /// it has, a command for it waits for it to start instead of failing.
+    home: Option<MachineId>,
+    home_seen: AtomicBool,
     log: LogId,
     name: String,
     // Trust
     trust: Arc<Trust>,
 }
 
-fn lock(inner: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
+fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
     inner.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Commander {
     /// Opens the commander's data in `dir` (finishing anything a crash left) as `name`.
     pub async fn open(dir: &Path, name: impl Into<String>) -> std::io::Result<Arc<Self>> {
+        Self::open_with(dir, name, None).await
+    }
+
+    /// As [`Commander::open`], with `home`, the satellite running beside it (`ftll up`), as the
+    /// machine new projects and threads go to by default.
+    pub async fn open_with(
+        dir: &Path,
+        name: impl Into<String>,
+        home: Option<MachineId>,
+    ) -> std::io::Result<Arc<Self>> {
         let dir = dir.to_owned();
+        let at_home = home.clone();
         let (core, trust) = tokio::task::spawn_blocking(move || {
-            let core = Core::open(&dir).map_err(std::io::Error::other)?;
+            let mut core = Core::open(&dir).map_err(std::io::Error::other)?;
+            core.set_home(at_home);
             let trust = Trust::open(&dir, &dir.join(crate::core::DATABASE))?;
             Ok::<_, std::io::Error>((core, trust))
         })
         .await
         .map_err(std::io::Error::other)??;
-        Ok(Arc::new(Self {
+        let commander = Arc::new(Self {
             trust,
             log: core.log().clone(),
-            inner: Arc::new(Mutex::new(Inner {
-                core,
-                links: HashMap::new(),
-            })),
+            inner: Arc::new(Mutex::new(Inner { core })),
+            links: Mutex::new(HashMap::new()),
+            links_changed: watch::channel(0).0,
+            ingested: watch::channel(0).0,
+            deliveries: Mutex::new(HashMap::new()),
+            home,
+            home_seen: AtomicBool::new(false),
             name: name.into(),
-        }))
+        });
+        tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
+        Ok(commander)
     }
 
     pub fn log(&self) -> &LogId {
@@ -81,6 +131,10 @@ impl Commander {
     /// Who may link: the certificate, the local token and the devices.
     pub fn trust(&self) -> &Arc<Trust> {
         &self.trust
+    }
+
+    pub fn home(&self) -> Option<&MachineId> {
+        self.home.as_ref()
     }
 
     /// Runs `f` on the state, under the lock, on the blocking pool.
@@ -98,6 +152,83 @@ impl Commander {
     /// Reads the core, for tests and checks.
     pub async fn read<T: Send + 'static>(&self, f: impl FnOnce(&Core) -> T + Send + 'static) -> T {
         self.with(move |inner| f(&inner.core)).await
+    }
+
+    /// `machine`'s newest link, while it is online.
+    pub(crate) fn linked(&self, machine: &MachineId) -> Option<Linked> {
+        lock(&self.links).get(machine).cloned()
+    }
+
+    /// Whether `machine` is linked now.
+    pub fn is_online(&self, machine: &MachineId) -> bool {
+        self.linked(machine)
+            .is_some_and(|linked| !linked.link.is_closed())
+    }
+
+    /// Told whenever a machine's link comes or goes.
+    pub(crate) fn link_changes(&self) -> watch::Receiver<u64> {
+        self.links_changed.subscribe()
+    }
+
+    /// Told after every mirrored batch.
+    pub(crate) fn ingests(&self) -> watch::Receiver<u64> {
+        self.ingested.subscribe()
+    }
+
+    pub(crate) fn mirrored(&self) {
+        self.ingested.send_modify(|n| *n = n.wrapping_add(1));
+    }
+
+    /// Makes `link` the newest of `machine`, closing an older one, unless a newer one is there.
+    fn add_link(&self, machine: &MachineId, generation: Generation, link: Link) {
+        {
+            let mut links = lock(&self.links);
+            if links
+                .get(machine)
+                .is_some_and(|known| known.generation.0 > generation.0)
+            {
+                link.close("the machine linked again");
+                return;
+            }
+            let linked = Linked {
+                generation,
+                link,
+                relays: Relays::default(),
+            };
+            if let Some(old) = links.insert(machine.clone(), linked) {
+                old.link.close("the machine linked again");
+                lock(&old.relays).clear();
+            }
+        }
+        if self.home.as_ref() == Some(machine) {
+            self.home_seen.store(true, Ordering::SeqCst);
+        }
+        self.links_changed.send_modify(|n| *n = n.wrapping_add(1));
+    }
+
+    /// `machine`'s link `generation` ended. Ends the relays riding it.
+    fn remove_link(&self, machine: &MachineId, generation: Generation) {
+        let removed = {
+            let mut links = lock(&self.links);
+            match links.get(machine) {
+                Some(known) if known.generation == generation => links.remove(machine),
+                _ => None,
+            }
+        };
+        if let Some(removed) = removed {
+            lock(&removed.relays).clear();
+            self.links_changed.send_modify(|n| *n = n.wrapping_add(1));
+        }
+    }
+
+    /// Whether the home satellite has linked since this commander started.
+    pub(crate) fn home_seen(&self) -> bool {
+        self.home_seen.load(Ordering::SeqCst)
+    }
+
+    /// The lock one machine's deliveries take turns on.
+    pub(crate) fn delivery_lock(&self, machine: &MachineId) -> Arc<tokio::sync::Mutex<()>> {
+        lock(&self.deliveries).entry(machine.clone()).or_default().clone()
     }
 
     /// This side of every link: the commander, naming itself and its log.
@@ -127,14 +258,18 @@ impl Commander {
         }
         loop {
             let stream = listener.accept().await?;
-            let commander = self.clone();
-            tokio::spawn(async move {
-                let peer = stream.peer.clone();
-                if let Err(error) = commander.connection(stream).await {
-                    tracing::debug!(%peer, %error, "link ended with an error");
-                }
-            });
+            self.clone().spawn_connection(stream);
         }
+    }
+
+    /// Serves `stream` on a task of its own.
+    pub fn spawn_connection(self: Arc<Self>, stream: Stream) {
+        tokio::spawn(async move {
+            let peer = stream.peer.clone();
+            if let Err(error) = self.connection(stream).await {
+                tracing::debug!(%peer, %error, "link ended with an error");
+            }
+        });
     }
 
     /// Serves one link on a byte stream until it closes: TLS if the dialer starts it, then the

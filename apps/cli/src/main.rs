@@ -1,7 +1,7 @@
 //! `ftll`, the headless FTLL binary. One binary for every role a machine runs.
 //!
 //! ```text
-//! ftll up [--port N] [--data-dir D] [--name N] [--no-opencode] [--opencode-bin P]
+//! ftll up [--listen lan|tailscale|ADDR] [--port N] [--data-dir D] [--name N] [--no-opencode] [--opencode-bin P]
 //! ftll satellite [--stdio] [--port N] [--data-dir D] [--name N] [--no-opencode] [--opencode-bin P]
 //!                [--commander ADDR]
 //! ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir D] [--name N]
@@ -12,13 +12,15 @@
 //! ftll --version
 //! ```
 //!
-//! `ftll up` runs only the satellite for now, on port 7420; it runs the commander beside it once
-//! routing lands (unit C4b). `ftll commander` runs the commander alone; satellites join it with
-//! `ftll satellite --commander ADDR`. Satellites start `opencode serve` (from `PATH` unless `--opencode-bin`)
-//! under `ftll --watchdog`, a mode of this same binary that only a satellite starts.
+//! `ftll up` is the default install: the commander and this machine's satellite in one process
+//! ([`up`]), with apps connecting to the commander on port 7420. `ftll commander` runs the
+//! commander alone; satellites join it with `ftll satellite --commander ADDR`. Satellites start
+//! `opencode serve` (from `PATH` unless `--opencode-bin`) under `ftll --watchdog`, a mode of this
+//! same binary that only a satellite starts.
 
 mod doctor;
 mod trust;
+mod up;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -31,7 +33,7 @@ const USAGE: &str = "\
 usage: ftll <command> [options]
 
 commands:
-  up          run this machine's FTLL (for now, only its satellite) on port 7420
+  up          run this machine's FTLL on port 7420: its commander and its satellite
   satellite   run a satellite: the role that owns this machine's projects, threads and agents
   commander   run a commander: the role that knows every machine and mirrors their threads
   pair        print a one-time link (and QR code) that pairs another machine or app with this commander
@@ -45,7 +47,7 @@ ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--nam
 ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--port N] [--data-dir PATH]
 ftll join <ftll://link | host:port> [--role satellite|client] [--name NAME] [--data-dir PATH]
 ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--port N] [--data-dir PATH]
-ftll up [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH]
+ftll up [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH]
 ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH]";
 
 fn main() -> ExitCode {
@@ -65,8 +67,8 @@ fn main() -> ExitCode {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }
-        "satellite" => role(Role::Satellite, rest),
-        "up" => role(Role::Up, rest),
+        "satellite" => satellite_role(rest),
+        "up" => up_role(rest),
         "commander" => commander(rest),
         "pair" => trust::pair(rest),
         "join" => trust::join(rest),
@@ -79,22 +81,47 @@ fn main() -> ExitCode {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Role {
-    Satellite,
-    /// Everything this machine runs. Only the satellite until the commander lands.
-    Up,
+fn up_role(args: Vec<String>) -> ExitCode {
+    let config = match up::config(args) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("ftll: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    tracing_subscriber::fmt().with_env_filter(filter).init();
+    match run_up(config) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("ftll: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
-fn role(role: Role, args: Vec<String>) -> ExitCode {
-    // `--listen` belongs to the commander, which `ftll up` doesn't run yet.
-    if role == Role::Up && args.iter().any(|arg| arg == "--listen") {
-        eprintln!(
-            "ftll: `ftll up` doesn't run a commander yet, so it has nothing to listen for other machines with; \
-             run `ftll commander --listen lan|tailscale|ADDR` beside it"
-        );
-        return ExitCode::from(2);
+#[tokio::main]
+async fn run_up(config: up::Up) -> std::io::Result<()> {
+    let listening = |addr| {
+        let mut stdout = std::io::stdout().lock();
+        let _ = writeln!(stdout, "ftll up listening on {addr}");
+        let _ = stdout.flush();
+    };
+    // Returning drops the backends, which stops `opencode serve`.
+    tokio::select! {
+        result = up::run(config, listening) => result,
+        _ = tokio::signal::ctrl_c() => {
+            tracing::info!("shutting down");
+            Ok(())
+        }
+        _ = terminated() => {
+            tracing::info!("terminated; shutting down");
+            Ok(())
+        }
     }
+}
+
+fn satellite_role(args: Vec<String>) -> ExitCode {
     let config = match ftll_satellite::Config::from_args(args) {
         Ok(config) => config,
         Err(error) => {
@@ -102,10 +129,6 @@ fn role(role: Role, args: Vec<String>) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if role == Role::Up && config.listen == ftll_satellite::Listen::Stdio {
-        eprintln!("ftll: `ftll up` listens on a port; use `ftll satellite --stdio` for a stdio link");
-        return ExitCode::from(2);
-    }
     // With `--stdio`, stdout carries the protocol, so logs go to stderr.
     let stdio = config.listen == ftll_satellite::Listen::Stdio;
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());

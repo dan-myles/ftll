@@ -19,6 +19,11 @@ pub struct Project {
     // Sidebar & thread management
     #[serde(default)]
     pub sidebar: ProjectSidebar,
+    // Commander
+    /// Every folder holding this project, one per machine, filled by a commander. Empty from a
+    /// satellite, whose project is the one folder at `path`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checkouts: Vec<crate::placement::Checkout>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -56,6 +61,10 @@ pub struct Thread {
     /// Where it works when not in its project's folder: a worktree. Boxed: most threads have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<Box<crate::git::Workspace>>,
+    // Commander
+    /// The machine it runs on, filled by a commander. `None` from a satellite: it is that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<crate::ids::MachineId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

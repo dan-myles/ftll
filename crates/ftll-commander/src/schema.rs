@@ -16,6 +16,24 @@ pub const COMMANDER: Subject = Subject {
         relayed INTEGER NOT NULL DEFAULT 0
     );
     ",
+        // 2: the per-machine outbox: commands queued for an offline machine (`when_online`), in
+        // order, until it answers them or they expire. `sent` counts attempts: an entry sent once
+        // never expires, since it may have run.
+        "
+    CREATE TABLE outbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request TEXT NOT NULL UNIQUE,
+        machine TEXT NOT NULL,
+        command TEXT NOT NULL,
+        queued_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        sent INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL DEFAULT 'queued',
+        outcome TEXT,
+        finished_at INTEGER
+    );
+    CREATE INDEX outbox_waiting ON outbox (machine, state, id);
+    ",
     ],
     legacy: &[],
 };

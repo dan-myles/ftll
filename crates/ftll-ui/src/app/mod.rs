@@ -78,6 +78,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 fn banner(s: &State, th: &Theme) -> Option<El> {
     let message = match (&s.store.connection, &s.notice, &s.store.last_error) {
         (Connection::Disconnected { reason }, _, _) => reason.clone(),
+        // Commander: a message for an offline machine, with its one action.
+        _ if s.offline.unsent.is_some() => return crate::offline::banner(s, th),
         (_, Some(notice), _) => notice.clone(),
         (_, _, Some(error)) => error.clone(),
         _ => return None,
