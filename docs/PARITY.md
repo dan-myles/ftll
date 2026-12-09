@@ -12,33 +12,33 @@ T3 source paths use the inventory's shorthand: `W/` `apps/web/src/`, `WC/` `apps
 
 | Area | Feature | Priority | Status | FTLL evidence | T3 source |
 | --- | --- | --- | --- | --- | --- |
-| Projects | Add project from folder | CORE | done | `project.add` resolves and dedupes the folder in `apps/daemon/src/projects.rs`; sidebar path field and native folder picker in `crates/ftll-ui/src/sidebar/` | pick a directory on the environment to open as a project. `C/rpc.ts` `projects.mutate`/`filesystem.browse`, `WC/AddProjectToMachineDialog.tsx`, `WC/CommandPaletteAddProject.tsx` |
+| Projects | Add project from folder | CORE | done | `project.add` resolves and dedupes the folder in `crates/ftll-satellite/src/projects.rs`; sidebar path field and native folder picker in `crates/ftll-ui/src/sidebar/` | pick a directory on the environment to open as a project. `C/rpc.ts` `projects.mutate`/`filesystem.browse`, `WC/AddProjectToMachineDialog.tsx`, `WC/CommandPaletteAddProject.tsx` |
 | Projects | Project list/sidebar grouping | CORE | done | projects with monogram icons, collapse per project, pinned projects first, search box filters (`crates/ftll-ui/src/sidebar/projects.rs`, `layout.rs`); favicons not read | projects with favicon or monogram icons, plus a filter. `WC/Sidebar.tsx`, `WC/ProjectFavicon.tsx`, `WC/ProjectMonogram.tsx` |
 | Projects | New project (git init + README) | NICE | todo |  | `projects.createNew`, `U/source-control.md` |
 | Projects | Clone repo (URL or host picker), background clone | IMP | todo |  | `C/projectClone.ts`, `S/vcs/CheckoutCloner.ts`, `WC/ProjectCloneToastCoordinator.tsx` |
 | Projects | Publish repo (create remote + push) | NICE | todo |  | `sourceControl.publishRepository`, `C/sourceControl.ts` |
-| Projects | Pin / archive projects | IMP | done | `project.pin`/`project.archive` (`apps/daemon/src/manage.rs`); project menu, archived list restores (`crates/ftll-ui/src/sidebar/archived.rs`) | `WC/ProjectPinButton.tsx`, `WC/settings/ProjectsSettings.tsx` |
-| Projects | Scratch threads with no project (`~/.t3/scratch/...`) and **Turn into project** | IMP | done | `scratch.create` makes `~/.ftll/scratch/<date>-<id>` and a scratch project; Scratch group in the sidebar; `project.promote` turns it into a project (`apps/daemon/tests/sidebar.rs`) | `projects.ensureScratch`, `projects.createFromThread`, `U/thread-sidebar.md` |
+| Projects | Pin / archive projects | IMP | done | `project.pin`/`project.archive` (`crates/ftll-satellite/src/manage.rs`); project menu, archived list restores (`crates/ftll-ui/src/sidebar/archived.rs`) | `WC/ProjectPinButton.tsx`, `WC/settings/ProjectsSettings.tsx` |
+| Projects | Scratch threads with no project (`~/.t3/scratch/...`) and **Turn into project** | IMP | done | `scratch.create` makes `~/.ftll/scratch/<date>-<id>` and a scratch project; Scratch group in the sidebar; `project.promote` turns it into a project (`crates/ftll-satellite/tests/sidebar.rs`) | `projects.ensureScratch`, `projects.createFromThread`, `U/thread-sidebar.md` |
 | Projects | Project settings overrides (inheritance: project → environment → t3.json → default) | IMP | todo |  | `WC/settings/ProjectSettingsPanel.tsx`, `WC/settings/scopedSettings.ts`, `U/project-settings.md` |
 | Projects | `t3.json` repo config + project actions/scripts (setup on worktree create, dev, `runOnSettle`, `previewUrl`) | IMP | todo |  | `C/t3ProjectFile.ts`, `WC/ProjectScriptsControl.tsx`, `WC/settings/ProjectActionsSettings.tsx`, `U/t3-json.md` |
 | Projects | Multi-repo projects / custom worktree layout | NICE | todo |  | `S/workspace/TaskFolders.ts`, `WC/settings/ProjectRepositoriesSettings.tsx`, `U/multi-repo-projects.md` |
 | Projects | Import existing agent sessions (Claude, Codex, Pi, ACP) | NICE | todo |  | `agentSessions.scan/import`, `O/ThreadImportService.ts`, `U/welcome-page.md` |
 | Projects | Workspace file search (fuzzy filename + content grep) | CORE | todo |  | `projects.searchEntries`, `projects.searchContents`, `S/workspace/WorkspaceSearchIndex.ts`, `WC/files/ProjectFilePicker.tsx` |
-| Threads / sessions | Create thread (draft route, first send creates it) | CORE | done | `thread.create` creates the OpenCode session (`apps/daemon/src/orchestrator.rs`); New beside each project opens the new thread (`crates/ftll-ui/src/app/state.rs`) | `W/routes/_chat.draft.$draftId.tsx`, `W/routes/_chat.new.tsx`, command `thread.create` |
+| Threads / sessions | Create thread (draft route, first send creates it) | CORE | done | `thread.create` creates the OpenCode session (`crates/ftll-satellite/src/orchestrator.rs`); New beside each project opens the new thread (`crates/ftll-ui/src/app/state.rs`) | `W/routes/_chat.draft.$draftId.tsx`, `W/routes/_chat.new.tsx`, command `thread.create` |
 | Threads / sessions | Thread view routing | CORE | done | selecting a thread subscribes to its stream and shows it (`crates/ftll-ui/src/thread/`, `ftll_client::Outbox::watch`) | `W/routes/_chat.$environmentId.$threadId.tsx`, `WC/ChatView.tsx` |
-| Threads / sessions | Rename thread / regenerate title (LLM) | CORE | done | `thread.rename` (also sets OpenCode's title) and `thread.regenerate_title` via OpenCode `session.generate`; F2 or the menu renames in place (`crates/ftll-ui/src/sidebar/tests.rs`, `apps/daemon/tests/e2e_sidebar.rs` (real OpenCode)) | `thread.metadata.update`, `WC/threadActionMenu.logic.ts`, `S/textGeneration`, `WC/settings/ThreadTitleInstructionsSettings.tsx` |
-| Threads / sessions | Auto-generated titles | CORE | done | OpenCode 2.4.6 titles the session after the first message; `session.renamed` becomes `thread.renamed` (`apps/daemon/tests/e2e_sidebar.rs` (real OpenCode)) | `S/textGeneration`, `C/threadTitle.ts` |
-| Threads / sessions | Archive / unarchive, archived list | CORE | done | `thread.shelve` to `archived` leaves the sidebar and search and refuses messages; Archived pane restores or deletes (`apps/daemon/tests/sidebar.rs`) | `thread.archive`/`thread.unarchive`, `WC/settings/ArchivedThreadsPanel.tsx` |
-| Threads / sessions | Delete thread | CORE | done | `thread.delete` deletes the OpenCode session and the projections, behind a confirm dialog (`apps/daemon/tests/e2e_sidebar.rs` (real OpenCode)) | `thread.delete`, `O/ThreadDeletion.ts` |
+| Threads / sessions | Rename thread / regenerate title (LLM) | CORE | done | `thread.rename` (also sets OpenCode's title) and `thread.regenerate_title` via OpenCode `session.generate`; F2 or the menu renames in place (`crates/ftll-ui/src/sidebar/tests.rs`, `crates/ftll-satellite/tests/e2e_sidebar.rs` (real OpenCode)) | `thread.metadata.update`, `WC/threadActionMenu.logic.ts`, `S/textGeneration`, `WC/settings/ThreadTitleInstructionsSettings.tsx` |
+| Threads / sessions | Auto-generated titles | CORE | done | OpenCode 2.4.6 titles the session after the first message; `session.renamed` becomes `thread.renamed` (`crates/ftll-satellite/tests/e2e_sidebar.rs` (real OpenCode)) | `S/textGeneration`, `C/threadTitle.ts` |
+| Threads / sessions | Archive / unarchive, archived list | CORE | done | `thread.shelve` to `archived` leaves the sidebar and search and refuses messages; Archived pane restores or deletes (`crates/ftll-satellite/tests/sidebar.rs`) | `thread.archive`/`thread.unarchive`, `WC/settings/ArchivedThreadsPanel.tsx` |
+| Threads / sessions | Delete thread | CORE | done | `thread.delete` deletes the OpenCode session and the projections, behind a confirm dialog (`crates/ftll-satellite/tests/e2e_sidebar.rs` (real OpenCode)) | `thread.delete`, `O/ThreadDeletion.ts` |
 | Threads / sessions | Pin / reorder (drag) threads | IMP | done | Pinned shelf; drag a row within its section sends `thread.reorder` (`crates/ftll-ui/src/sidebar/tests.rs`) | `thread.pin`, `thread.pin.reorder`, `thread.active.reorder`, `WC/Sidebar.drag.ts` |
-| Threads / sessions | Settle (done) / unsettle, auto-settle after N days or PR merge | IMP | todo | partial: settle/unsettle (menu, mod+shift+s) and auto-settle after `FTLL_AUTO_SETTLE_DAYS` (default 7) in `apps/daemon/src/manage.rs`; PR-merge settle and the per-thread Never override todo | `thread.settle`, `thread.auto-settle*`, `O/ProjectionSettlement*`, `U/thread-sidebar.md` |
+| Threads / sessions | Settle (done) / unsettle, auto-settle after N days or PR merge | IMP | todo | partial: settle/unsettle (menu, mod+shift+s) and auto-settle after `FTLL_AUTO_SETTLE_DAYS` (default 7) in `crates/ftll-satellite/src/manage.rs`; PR-merge settle and the per-thread Never override todo | `thread.settle`, `thread.auto-settle*`, `O/ProjectionSettlement*`, `U/thread-sidebar.md` |
 | Threads / sessions | Snooze / wake with presets and custom time | NICE | todo | partial: snooze presets (1 h, 3 h, 1 day, 1 week, until woken), wake, early wake on new activity or failure; custom time todo | `thread.snooze`, `WC/CustomSnoozeDialog.tsx` |
 | Threads / sessions | Undo sidebar actions (5 s toast, mod+z) | NICE | done | pin, settle, snooze and archive show a 5 s Undo toast; mod+z undoes (`crates/ftll-ui/src/sidebar/toasts.rs`, `tests.rs`) | `WC/sidebar/SidebarThreadUndoNotice.tsx` |
 | Threads / sessions | Status indicators (running / needs approval / needs input / failed / unread), mark unread | CORE | done | `ThreadStatus` running / needs approval / needs input / failed / interrupted plus `unread`, drawn per row; opening a thread marks it read, the menu marks it unread (scene `sidebar`) | `WC/ThreadStatusIndicators.tsx`, `thread.mark-unread`, `thread.visit` |
 | Threads / sessions | "Working" section and thread groups (beta) | NICE | todo |  | `WC/sidebar/SidebarThreadGroup.tsx`, `WC/ThreadGroupDialog.tsx`, `thread.group.set` |
-| Threads / sessions | Fork thread from a response | IMP | todo | partial: `thread.fork` with an item forks OpenCode's session before the next turn and copies the transcript (`apps/daemon/tests/e2e_sidebar.rs` (real OpenCode)); sidebar menu forks the whole thread; the per-response button is the transcript's call to `State::fork_thread` | `thread.fork`, `O/ThreadForkService.ts`, `WC/chat/TimelineAssistantRows.tsx` ("Fork from this response") |
+| Threads / sessions | Fork thread from a response | IMP | todo | partial: `thread.fork` with an item forks OpenCode's session before the next turn and copies the transcript (`crates/ftll-satellite/tests/e2e_sidebar.rs` (real OpenCode)); sidebar menu forks the whole thread; the per-response button is the transcript's call to `State::fork_thread` | `thread.fork`, `O/ThreadForkService.ts`, `WC/chat/TimelineAssistantRows.tsx` ("Fork from this response") |
 | Threads / sessions | Side chats (`/side`, `/btw`, "Ask in side chat" on a selection) | NICE | todo |  | `thread.fork` with `sideChat`, `WC/chat/SideThreadPane.tsx` |
-| Threads / sessions | Search threads across environments (title, branch, PR, message contents) | CORE | todo | partial: `thread.search` over an FTS5 index of titles and messages in ftlld, sidebar results with arrow keys and Return (`apps/daemon/tests/sidebar.rs`); branch, PR and other machines todo | `orchestration.searchThreads`, `WC/CommandPaletteThreadItems.tsx`, `WC/search` |
+| Threads / sessions | Search threads across environments (title, branch, PR, message contents) | CORE | todo | partial: `thread.search` over an FTS5 index of titles and messages in the satellite (`crates/ftll-store/src/search.rs`), sidebar results with arrow keys and Return (`crates/ftll-satellite/tests/sidebar.rs`); branch, PR and other machines todo | `orchestration.searchThreads`, `WC/CommandPaletteThreadItems.tsx`, `WC/search` |
 | Threads / sessions | Find in current thread (mod+f) | IMP | done | mod+F opens a find bar; Return searches every item and steps through hits, opening folded reasoning, tool calls and subagent cards, with Markdown highlights; `crates/ftll-ui/src/thread/find.rs`, test `mod_f_opens_find_return_searches_and_escape_closes_it`, scene `find` | `orchestration.searchThread`, `O/ThreadFind.ts`, `WC/chat/ThreadFindBar.tsx` |
 | Threads / sessions | Move thread to another project/folder | NICE | todo |  | `threads.moveWorkspace`, `thread.workspace.move`, `WC/chat/ThreadWorkspaceDialog.tsx` |
 | Threads / sessions | Copy thread reference / ID / path / branch | NICE | todo | partial: copy thread ID (mod+shift+c) and path from the thread menu; reference and branch todo | `thread.copyReference`, `WC/threadActionMenu.logic.ts` |
@@ -82,7 +82,7 @@ T3 source paths use the inventory's shorthand: `W/` `apps/web/src/`, `WC/` `apps
 | Composer | Host/environment picker for a new thread | IMP | todo |  | `WC/BranchToolbarEnvironmentSelector.tsx` |
 | Composer | Switch provider/model mid-thread (portable context handoff) | IMP | todo |  | `O/ProviderSwitchService.ts`, `O/ContextHandoffService.ts`, `U/portable-handoffs.md` |
 | Composer | Send while running: queue vs steer; queued-message list (send now/edit/remove/reorder) | CORE | todo |  | `WC/chat/QueuedRunsControl.tsx`, commands `queued-run.*`, `queued-message.promote-to-steer` |
-| Composer | Stop/interrupt turn | CORE | done | `run.interrupt` command and Stop in `crates/ftll-ui/src/composer/`; `apps/daemon/tests/sessions.rs` | `run.interrupt`, `thread.stop`, `O/ProviderTurnControlService.ts` |
+| Composer | Stop/interrupt turn | CORE | done | `run.interrupt` command and Stop in `crates/ftll-ui/src/composer/`; `crates/ftll-satellite/tests/sessions.rs` | `run.interrupt`, `thread.stop`, `O/ProviderTurnControlService.ts` |
 | Composer | Edit from here / rewind (conversation only, or files too via checkpoint) | IMP | todo |  | `WC/chat/useTimelineRewind.ts`, `checkpoint.rollback-requested` |
 | Composer | Prompt history recall (ArrowUp) | IMP | todo |  | `U/composer.md` |
 | Composer | Prompt stash (mod+s) | NICE | todo |  | `WC/chat/ComposerStashMenu.tsx` |
@@ -141,32 +141,32 @@ T3 source paths use the inventory's shorthand: `W/` `apps/web/src/`, `WC/` `apps
 | Settings & appearance | Device vs server settings scope; settings search | IMP | todo |  | `WC/settings/settingsScope.ts`, `WC/settings/settingsSearch.ts`, `C/settings.ts` |
 | Settings & appearance | Themes (built-in, custom palette/CSS, light/dark/system), fonts, panel animations | IMP | todo |  | `WC/settings/ThemeSettings.tsx`, `WC/settings/AppearanceSettingsPanel.tsx`, `WC/settings/TypographySettings.tsx`, `S/environmentTheme.ts` |
 | Settings & appearance | i18n | NICE | todo |  | `W/i18n`, `docs/internals/14_i18n.md` |
-| Automation | Scheduled tasks (cron/once/webhook → new or continuing thread) | NICE | todo |  | `S/scheduledTasks`, `C/scheduledTask.ts`, `W/routes/_chat.settings.scheduled-tasks.tsx` |
+| Automation | Scheduled tasks (cron/once/webhook → new or continuing thread) | NICE | out | out: covered by "Automations" under Commander below | `S/scheduledTasks`, `C/scheduledTask.ts`, `W/routes/_chat.settings.scheduled-tasks.tsx` |
 | Automation | Workflows (durable TS multi-stage, Labs) | NICE | todo |  | `S/workflows`, `W/routes/_chat.workflows.tsx` |
 | Automation | Outside agents over MCP (`/mcp` server exposing thread tools) + `t3 thread` CLI | NICE | todo |  | `S/mcp/McpHttpServer.ts`, `S/cli/thread.ts`, `U/outside-agents.md` |
 | Automation | Guest links (share a live thread read/write to a browser) | NICE | out | out: user: no extra infrastructure | `S/guest`, `W/routes/guest.tsx`, `C/guestShare.ts` |
 | Automation | Prompt links (prefilled draft URLs) | NICE | todo |  | `WC/promptLinks`, `packages/client-runtime/src/promptLinks.ts` |
-| Desktop app | Bundled server lifecycle (spawn/own the local server, WSL backend on Windows) | CORE equivalent | done | `crates/ftll-client/src/local.rs` starts `ftlld` when none answers; `ftlld` owns `opencode serve`. WSL: todo | `D/backend`, `D/wsl`, `D/app/DesktopEnvironment.ts` |
+| Desktop app | Bundled server lifecycle (spawn/own the local server, WSL backend on Windows) | CORE equivalent | done | `crates/ftll-client/src/local.rs` starts `ftll up` (detached, its own process group) when none answers; the satellite owns `opencode serve`. WSL: todo | `D/backend`, `D/wsl`, `D/app/DesktopEnvironment.ts` |
 | Desktop app | Auto-updates with Stable/Nightly channels, release notes, "update everything" (desktop + servers + providers) | IMP | out | out: user: no extra infrastructure | `D/updates/DesktopUpdates.ts`, `D/updates/updateChannels.ts`, `WC/sidebar/UpdateEverythingDialog.tsx`, `S/desktopUpdate` |
 | Desktop app | Deep links (`t3code://pair` etc.), default-browser handler | NICE | todo |  | `D/app/DesktopLinuxUrlHandler.ts`, `D/app/DesktopWebLinks.ts`, `U/default-browser.md` |
 | Desktop app | App menu, window state, quit-hold (Cmd+Q hold/double), spellcheck, context menus | IMP | todo |  | `D/window/DesktopApplicationMenu.ts`, `D/window/DesktopWindow.ts`, `D/window/QuitHold.ts`, `D/window/SpellCheckerLanguages.ts` |
 | Desktop app | `t3` CLI shim install / Add to PATH | NICE | todo |  | `D/app/DesktopCliShim.ts`, `S/cli/*` |
 | Desktop app | Custom frontends (load a dev build) | NICE | todo |  | `D/app/DesktopCustomFrontend.ts` |
-| Persistence, ops, diagnostics | SQLite event store + projections + migrations; V1→V2 migration | CORE | done | `apps/daemon/src/store/` (event log, projections, receipts, `PRAGMA user_version` migrations). V1→V2: not applicable | `S/persistence/*`, `O/EventStore.ts`, `U/thread-migration.md` |
-| Persistence, ops, diagnostics | Background service (`t3 up`), `t3 doctor`, `t3 trace`, diagnostics UI, resource telemetry | NICE | todo |  | `S/cli/{up,service,doctor,trace}.ts`, `WC/settings/DiagnosticsSettings.tsx`, `S/diagnostics` |
+| Persistence, ops, diagnostics | SQLite event store + projections + migrations; V1→V2 migration | CORE | done | `crates/ftll-store` (event log, projections, receipts, migrations per subject in `schema_versions`); a database from before the role split upgrades in place (`crates/ftll-satellite/tests/upgrade.rs`). V1→V2: not applicable | `S/persistence/*`, `O/EventStore.ts`, `U/thread-migration.md` |
+| Persistence, ops, diagnostics | Background service (`t3 up`), `t3 doctor`, `t3 trace`, diagnostics UI, resource telemetry | NICE | todo | partial: `ftll up` and `ftll doctor` (`apps/cli`); service install is P1; trace, diagnostics UI and telemetry todo | `S/cli/{up,service,doctor,trace}.ts`, `WC/settings/DiagnosticsSettings.tsx`, `S/diagnostics` |
 | Persistence, ops, diagnostics | Server self-update / provider update with progress | IMP | todo |  | `server.updateServer*`, `server.updateProvider`, `docs/internals/07_server-updates.md` |
 | Persistence, ops, diagnostics | Welcome/onboarding (detect, install and sign in agents) | IMP | todo |  | `W/routes/welcome.tsx`, `W/onboarding`, `U/welcome-page.md` |
 | Persistence, ops, diagnostics | Telemetry opt-out, OTLP export | NICE | todo |  | `S/telemetry`, `U/telemetry.md` |
 | Multi-machine | Environment catalog: connect to many machines at once, aggregated views | — | todo | `Welcome.log` and per-daemon cursors in `ftll-client` keep it possible; one daemon today | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
-| Multi-machine | LAN pairing (one-time URL/QR) | — | todo |  | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
-| Multi-machine | Tailscale HTTPS route | — | todo |  | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
-| Multi-machine | Desktop-managed SSH (push runtime, forward ports) | — | todo |  | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
+| Multi-machine | LAN pairing (one-time URL/QR) | — | todo | unit C3 | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
+| Multi-machine | Tailscale HTTPS route | — | todo | units C3 and P2 (`--listen tailscale`) | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
+| Multi-machine | Desktop-managed SSH (push runtime, forward ports) | — | todo | unit P2 (`ftll machines add --ssh`); `ftll satellite --stdio` exists (C1) | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
 | Multi-machine | T3 Connect hosted relay tunnel | — | out | out: user: no extra infrastructure | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
 | Multi-machine | Several ordered routes per machine with failover | — | todo |  | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
-| Multi-machine | Pairing auth with scoped session tokens, revocation, device approval | — | todo |  | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
-| Multi-machine | Peer links: server-to-server delegation | — | todo |  | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
+| Multi-machine | Pairing auth with scoped session tokens, revocation, device approval | — | todo | unit C3 | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
+| Multi-machine | Peer links: server-to-server delegation | — | out | out: superseded by the commander (`ftll_thread` across machines, see Commander below) | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
 | Multi-machine | Thread transfer to another machine (git bundle) | — | todo |  | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
-| Multi-machine | Load balancing new threads across machines; remote-only mode | — | todo |  | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
+| Multi-machine | Load balancing new threads across machines; remote-only mode | — | out | out: covered by Commander "Placement" below | `docs/internals/05_remote.md`, `packages/client-runtime/src/connection/` |
 
 ## Commander links
 
@@ -184,3 +184,129 @@ the commander design.
 | Commander links | Lanes: single-use tickets on the control link, binary frames, credit flow control per direction, control frames first | CORE | done | `crates/ftll-link/src/lane.rs`, protocol `crates/ftll-protocol/src/lane.rs`; `tests/lane_load.rs`: 500 MB over TCP loopback at 2.5 GB/s with chat one-way p99 0.27 ms (release); `tests/behavior.rs` (credit bound, expired, reused and foreign tickets, reset after drop) | FTLL §2.5 |
 | Commander | Satellites dial out; link over memory, TCP+TLS, SSH stdio | CORE | todo | partial: transports and the link are in `crates/ftll-link`; TLS (C3) and satellites dialing the commander (C2b, C4) todo | FTLL §2.1 |
 | Commander | Lanes: relayed terminal, blob and tail streams with backpressure | CORE | todo | partial: lanes with backpressure on one link in `crates/ftll-link/src/lane.rs`; relaying between links (C4) and the blob store (C6) todo | FTLL §2.5 |
+
+## Commander, project hub and captains
+
+From the commander design ([COMMANDER.md](COMMANDER.md) section 6). Source shorthand: `H/`
+`apps/server/src/projectHub/`, `HM/` `apps/server/src/mcp/toolkits/projectHub/`, `HW/`
+`apps/web/src/components/projectHub/`, `HC` `packages/contracts/src/projectHub.ts`, `HS/`
+`scripts/projectHub/`, `HU/` `docs/user/` (all in the B3 repo); `Capy:` is `docs.capy.ai/captains`;
+`FTLL` is the commander design. Two commander rows (satellites dialing out, relayed lanes) sit with
+the links above.
+
+| Area | Feature | Priority | Status | FTLL evidence | Source |
+| --- | --- | --- | --- | --- | --- |
+| Commander | Commander and satellite roles in one `ftll` binary; `ftll up` runs both | CORE | todo | partial (C1): `apps/cli` builds `ftll` with `ftll satellite [--stdio] [--name] [--port 0]` and a temporary `ftll up` that runs only the satellite (`apps/cli/tests/satellite.rs`, `scripts/e2e-first-session.sh` through `ftll up`); the satellite is a library, `crates/ftll-satellite`. The commander role and a real `ftll up` are C4b | FTLL §1 |
+| Commander | Machine registry with live status, load and config drift | CORE | todo |  | FTLL §2.3 |
+| Commander | Pairing links and QR, device tokens, scopes, approval, revocation | CORE | todo |  | FTLL §2.2; T3 `docs/internals/04_environment-auth.md` |
+| Commander | Mirror of every satellite's thread log; threads readable while a machine is offline | CORE | todo |  | FTLL §1.3 |
+| Commander | Routed commands with `now` / `when_online` delivery and a per-machine outbox | CORE | todo |  | FTLL §2.3 |
+| Commander | Logical projects with checkouts on several machines | CORE | todo |  | FTLL §1.2 |
+| Commander | Placement: pick a machine for a new thread by capacity and checkout | IMP | todo |  | FTLL §3.5; T3 `packages/client-runtime/src/load-balancing.ts` |
+| Commander | Thread transfer between satellites (git bundle, session export, handoff brief) | IMP | todo |  | FTLL §2.4; T3 `WC/chat/ThreadHandoffDialog.tsx` |
+| Commander | Central MCP config pushed to every satellite's OpenCode | CORE | todo |  | FTLL §2.6 |
+| Commander | Central skills pushed to satellites | CORE | todo |  | FTLL §2.6 |
+| Commander | Secret store with `secret://` references, resolved at push | IMP | todo |  | FTLL §2.6; T3 `U/secrets.md` |
+| Commander | Agent profiles (`ftll-captain` read-only planner) pushed as OpenCode agents | IMP | todo |  | FTLL §3.2 |
+| Commander | Decision queue: Outbox, approvals, questions and alerts from every machine | CORE | todo |  | FTLL §3.8 |
+| Commander | `ftll service install` (launchd, systemd user unit) | IMP | todo |  | B3 `docs/operations/06_devbox-project-hub.md`; T3 `S/cli/service.ts` |
+| Commander | `ftll machines add --ssh` (push binary, join, install service) | IMP | todo |  | T3 `D/ssh`, `packages/ssh` |
+| Commander | `ftll doctor` | NICE | done | `apps/cli/src/doctor.rs`: OpenCode 2.4.6 on `PATH` (or `--opencode-bin`), a writable data folder, and whether the port is free or held by FTLL, in sentences; `apps/cli/tests/satellite.rs` (`doctor_*`). Link, certificate and config drift checks join with C3 and C6 | T3 `S/cli/doctor.ts` |
+| Commander | Export and import of commander state; move a commander without two running | IMP | todo |  | `H/ProjectHubTransferService.ts`, B3 `docs/operations/06_devbox-project-hub.md` |
+| Commander | Tailscale `whois` auto-approval of tailnet peers | NICE | todo |  | FTLL §2.2 |
+| Commander | Direct app-to-satellite lanes | NICE | todo | protocol leaves `route` for it | FTLL §1.5 |
+| Commander | Hosted commander (accounts, tenancy) | — | out | out: self-hosted first; §4.3 keeps it possible | FTLL §4.3 |
+| Commander | Several commanders federated | — | out | out: one commander per fleet | `HU/project-hub-federation.md` |
+| MCP tools | `ftll` MCP server on every session, caller identity from the link | CORE | todo |  | FTLL §3.7; `HM/handlers.ts` (`resolveCallerProject`) |
+| MCP tools | `ftll_thread`: launch, list, read, send, steer, interrupt, wait across machines | CORE | todo |  | T3 `S/mcp/OrchestratorMcpService.ts`; FTLL §3.7 |
+| MCP tools | `ask_user` | CORE | todo |  | T3 `user_input_request` |
+| MCP tools | Outside agents: the commander's `/mcp` for the user's other agents, tailnet only | NICE | todo |  | T3 `S/mcp/McpHttpServer.ts`; B3 changelog `.14` "Cloud MCP Hub setup" |
+| Project hub | Enable, open and cleanly turn off a hub per project; entry points in sidebar, palette, settings | CORE | todo |  | `H/ProjectHubService.ts`, `HW/ProjectHubPage.tsx`; changelog `.21`, `.14` |
+| Project hub | Project manager thread with model picker | CORE | todo |  | `H/ProjectHubRuntime.ts`; changelog `.14` |
+| Project hub | Event inbox, coalescing and the wake loop | CORE | todo |  | `H/ProjectInboxService.ts`, `H/ProjectHubEventFeeders.ts` |
+| Project hub | Circuit breaker (hourly budget, tight loop, consecutive failures) with reset | CORE | todo |  | `H/ProjectCircuitBreakerService.ts` |
+| Project hub | Session rotation with a brief, model fallback and failure alert | IMP | todo |  | `H/ProjectCoordinatorRotationService.ts` |
+| Project hub | Per-turn project context injection, capped, zero cost for non-hub projects | CORE | todo |  | `H/ProjectContextBuilder.ts`; changelog `.26` |
+| Project hub | Delegation charter: Board first, workers in worktrees | IMP | todo |  | changelog `.26` |
+| Project hub | Worker model preferences (implementation, review) applied to delegations | IMP | todo |  | `HC` `ProjectHubWorkerModelPreferences`; changelog `.24` |
+| Project hub | Overview tab: metrics, active threads, workers, Outbox on top | CORE | todo |  | `HW/ProjectHubOverviewTab.tsx` |
+| Project hub | Threads tab: Waiting on you, Working, Idle, Reminder set, Settled | IMP | todo |  | `HW/ProjectHubThreadsTab.tsx`; changelog `.25` |
+| Project hub | PM thread view filter (All activity / For me), folded inbox cards | IMP | todo |  | `HW/CoordinatorThreadViewToggle.tsx`; changelog `.24` |
+| Project hub | Hubs section in the sidebar, user-ordered, with status and unread counts | IMP | todo |  | changelog `.13`, `.25` |
+| Project hub | Resizable hub split panes; PM chat beside the hub | IMP | todo |  | `HW/ProjectHubEmbeddedThread.tsx`; changelog `.13` |
+| Project hub | Custom project icon and quick rename in hub views | NICE | todo |  | `HW/ProjectHubIdentityPopover.tsx`; changelog `.16` |
+| Project hub | Several projects on one repository | NICE | todo |  | changelog `.14` |
+| Project hub | Bootstrap a hub in one call (goal, instructions, memory, artifacts, tasks), idempotent | IMP | todo |  | `HM/tools.ts` `bootstrap_project`; `HU/project-hub-federation.md` |
+| Project hub | Self-project bootstrap from a thread | NICE | todo |  | changelog `.21` |
+| Project hub | Cross-project PM messages with hop cap, dedupe and opt-out; `list_hubs` | IMP | todo | local on one commander | `HU/project-hub-federation.md`, `H/projectHubPeers.ts` |
+| Project hub | Usage tagged by role (PM, dream, worker, delegate) | NICE | todo |  | changelog `.23` |
+| Memory | Memory files with revisions, actors, `expected_revision`, revert | CORE | todo |  | `H/ProjectMemoryService.ts` |
+| Memory | Facts vs laws: `INSTRUCTIONS.md` human-signed, `facts/`, `topics/`, `episodic/` | CORE | todo |  | `H/ProjectMemoryService.ts`; changelog `.16` |
+| Memory | Provisional habits: propose, probation, keep, dismiss, promote, prune stale | IMP | todo |  | `HC` `ProjectProvisionalHabit`; changelog `.16` |
+| Memory | Open user requests `R-n` that only the commander closes or reopens | IMP | todo |  | `H/ProjectMemoryRequests.ts` |
+| Memory | Memory search and paged reads | CORE | todo |  | `HM/tools.ts` `project_memory` |
+| Memory | Memory tab: rendered Markdown, history, revert | CORE | todo |  | `HW/ProjectHubMemoryTab.tsx` |
+| Memory | Disk safety: path, symlink and size limits on memory files | IMP | todo |  | `H/ProjectMemoryDiskSafety.test.ts` |
+| Dreaming | Dream runs as a dedicated read-only worker with revision-checked tools | CORE | todo |  | `H/ProjectDreamService.ts`; changelog `.14`, `.16` |
+| Dreaming | Triggers: manual, idle, nightly at a set time | CORE | todo |  | `HC` `ProjectDreamTrigger`, `ProjectHubDreamConfig` |
+| Dreaming | `dream_inputs` coverage and `dream_finish` with proposed tasks and habits | CORE | todo |  | `HM/tools.ts`; `H/ProjectHubDb.ts` `hub_dream_coverage` |
+| Dreaming | Dream run list, per-run revisions, revert a run; `partial` on time cap | IMP | todo |  | `HC` `ProjectDreamRun`; changelog `.15` |
+| Dreaming | Code-drift check on memory citations | NICE | todo |  | `H/ProjectDreamCodeDrift.ts` |
+| Board | Tasks: statuses, `#seq`, priority, labels, dependencies, unblocking | CORE | todo |  | `H/ProjectBoardService.ts` |
+| Board | Leases: claim, renew, release, expiry event | CORE | todo |  | `HM/tools.ts` `project_board` |
+| Board | In-review state until landed; linked branch, head SHA, PR | IMP | todo |  | `HC` `ProjectBoardTaskReview`; changelog `.13`, `.14` |
+| Board | Review-round cap with a human-only grant | IMP | todo |  | `H/projectReviewCap.ts`; changelog `.22` |
+| Board | Channels and posts (note, status, decision, handoff, question, review), mentions | IMP | todo |  | `H/ProjectBoardService.ts` |
+| Board | Peer notices between workers with hop and rate limits | NICE | todo |  | `H/projectHubPeers.ts` |
+| Board | Board tab: Tasks and Posts views, faceted label filter, sort, pagination | CORE | todo |  | `HW/ProjectHubBoardTab.tsx`; changelog `.14`, `.16` |
+| Board | Board grooming: stale, duplicate-label and reprioritize suggestions | NICE | todo |  | `H/ProjectBoardGrooming.ts`, `HW/ProjectHubBoardGroomingDialog.tsx` |
+| Outbox | `notify_user` at four levels, with dedupe | CORE | todo |  | `H/ProjectOutboxService.ts` |
+| Outbox | Questions with 2 to 6 options, a recommended one, free-text Other | CORE | todo |  | `HW/OutboxQuestion.tsx`; changelog `.9`, `.14` |
+| Outbox | Answers return to the asker; cleared on every device | CORE | todo |  | `H/ProjectOutboxService.ts`; changelog `.9` |
+| Outbox | Attention policy: mode, digest interval, dedupe window | IMP | todo |  | `HC` `ProjectHubAttentionPolicy` |
+| Outbox | Quiet hours with timezone; do-not-disturb with pause-until | IMP | todo |  | `HC` `ProjectHubQuietHours` |
+| Outbox | Catch-up brief on return | IMP | todo |  | `HC` `ProjectHubCatchUpBrief` |
+| Outbox | Desktop notifications and dock badge for attention and urgent | CORE | todo |  | changelog `.9` |
+| Outbox | Push-button answers from mobile push | — | out | out: no mobile app and no push relay. Equivalent: desktop notification actions; optional user-supplied webhook (ntfy and the like), NICE | `H/CoordinatorAwarenessPublisher.ts`; changelog `.13` |
+| Outbox | Live PM activity across linked devices over the relay | — | out | out: hosted relay. Covered by the commander's shell stream to every paired device | changelog `.11` |
+| Artifacts | Versioned artifacts: publish, history, pin, archive, restore, tags | CORE | todo |  | `H/ProjectArtifactService.ts` |
+| Artifacts | Kinds: markdown, json, image, code_ref, file_ref rendered natively | CORE | todo |  | `HC` `ProjectArtifactKind` |
+| Artifacts | Publish from an agent by upload or inline | CORE | todo |  | `HM/tools.ts` `project_artifact` |
+| Artifacts | Comments anchored to a text range or the document; reply, resolve | IMP | todo |  | `HW/ArtifactMarkdownAnnotator.tsx`, `HW/ArtifactCommentRail.tsx` |
+| Artifacts | Artifacts tab with expanded review view | CORE | todo |  | `HW/ProjectHubArtifactsTab.tsx`; changelog `.20` |
+| Artifacts | HTML artifacts: open in the system browser from a signed commander URL | IMP | todo | no inline render: no webviews | `H/ProjectArtifactBrowserPreview.ts`; changelog `.20` |
+| Artifacts | Interactive HTML "Artifact Studio" inline, with live data | — | out | out: needs a webview. HTML opens in the browser instead | `HW/ArtifactStudioFrame.tsx` |
+| Artifacts | Public and email-invited share links on hosted pages | — | out | out: hosted (`app.b3hub.dev`, `sandbox.b3tunnels.dev`). Equivalent below | `H/ProjectArtifactShareService.ts`, `HU/shareable-artifacts.md` |
+| Artifacts | LAN or tailnet share link served by the commander, read-only, revocable, secret scan before sharing | NICE | todo | the self-hosted equivalent | FTLL; `HU/shareable-artifacts.md` |
+| Artifacts | External comments synced from shared pages | — | out | out: depends on hosted shares | `H/ProjectArtifactShareSyncService.ts` |
+| Automations | Timers: once, interval, fixed time with weekdays and timezone | CORE | todo |  | `H/ProjectTimerService.ts`, `HC` `ProjectHubTimerSchedule` |
+| Automations | Follow-up timers set by agents, cancel-on-event | IMP | todo |  | `HM/tools.ts` `schedule_timer` |
+| Automations | Pause, resume in place, edit; missed timers fire once | IMP | todo |  | changelog `.14`, `.13` |
+| Automations | Triggers: thread and task events, PR status, webhook | IMP | todo |  | `H/ProjectHubEventFeeders.ts`; T3 `S/scheduledTasks` |
+| Automations | Actions: wake an orchestrator, start a thread from a template, launch a swarm | CORE | todo |  | FTLL §3.6; `Capy:` "Automations and the API" |
+| Automations | Automation tab with a schedule editor | IMP | todo |  | `HW/ProjectHubAutomationTab.tsx`; changelog `.22` |
+| Automations | Durable multi-stage workflows in code | NICE | todo | Rust-native design to be done; not TypeScript | `H/ProjectHubWorkflowBridge.ts`, `skills/t3-workflows` |
+| Captains | Create a captain: name, project, host, model, access | CORE | todo |  | `Capy:` "Create a Captain" |
+| Captains | Promote a thread to a captain; demote, archive, delete | IMP | todo |  | `Capy:` "Create", "Demote or delete" |
+| Captains | Crew: threads a captain starts join; add, release, move between crews | CORE | todo |  | `Capy:` "Manage the crew" |
+| Captains | Captain hears every crew turn end, failure and request | CORE | todo |  | `Capy:` intro |
+| Captains | Drive: `AGENTS.md`, `CREW.md`, `NOTES.md`, `skills/`, `reports/`, revisioned | CORE | todo |  | `Capy:` "Captain Drive" |
+| Captains | `CREW.md` injected into every crew thread each turn | CORE | todo |  | `Capy:` "Captain Drive" |
+| Captains | Issues tracked as Board tasks assigned to crew threads | CORE | todo |  | `Capy:` "Follow the work" |
+| Captains | "Crew runs on": any, one machine or a set; per-thread override | CORE | todo |  | `Capy:` "Projects and machines" |
+| Captains | Captain view: overview, in-progress issues, crew beside the chat, drive | CORE | todo |  | `Capy:` "Follow the work" |
+| Captains | Read-only planner profile for PMs and captains | IMP | todo |  | Capy blog "Captain vs Build" |
+| Captains | Captains read and message each other | NICE | todo |  | `Capy:` "Good to know" |
+| Captains | Filter PRs by captain | NICE | todo | needs the PR unit | `Capy:` "Manage the crew" |
+| Captains | Org sharing, owners and private captains | — | out | out: single user, no accounts | `Capy:` "Share a Captain" |
+| Captains | Cloud machines for captains and crew | — | out | out: no cloud. Satellites are the user's machines | `Capy:` "Projects and machines" |
+| Swarms | `swarm.launch`: items × brief × models, `max_parallel`, placement, retries | CORE | todo |  | FTLL §3.5 |
+| Swarms | Rollup row and view; one inbox event when the batch settles | CORE | todo |  | FTLL §3.5 |
+| Swarms | `collect: review` starts a reviewer per result | NICE | todo |  | FTLL §3.5 |
+| Integrations | Slack bridge over B3's relay with one-click OAuth | — | out | out: hosted relay | `H/slack/SlackRelayTransport.test.ts`; changelog `.31` |
+| Integrations | Slack bridge over Socket Mode with the user's own Slack app: mention a PM, bound threads, Outbox buttons, home alerts | NICE | todo | self-hostable: the commander dials Slack outbound; no FTLL infrastructure | `H/slack/*`, `HU/project-hub-slack.md` |
+| Integrations | B3 Connect relay and tunnels | — | out | out: hosted. LAN, Tailscale, SSH instead | changelog `.28` |
+| Integrations | Hosted web app | — | out | out: native only | changelog `.13` |
+| Integrations | Product analytics and automatic agent feedback | — | out | out: no telemetry service | changelog `.16`, `.21` |
+| Fork upkeep | Upstream scout, merge train, brand overlay, workflow lockdown, i18n merge, TestFlight and devbox release scripts | — | out | out: B3's own fork maintenance, not product | `HS/*` |
+| Fork upkeep | DevOps loops and the upstream-sync watchdog | — | out | out: specific to maintaining a fork. Automations cover the general case | `H/ProjectHubDevOpsLoops.ts` |

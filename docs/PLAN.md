@@ -41,8 +41,8 @@ Each owns its folder from the layout in [ARCHITECTURE.md](ARCHITECTURE.md):
   while running.
 - **Approvals** (`ftll-ui/src/thread`, `approval.respond`): inline approve, always allow, decline.
 - **Sidebar** (`ftll-ui/src/sidebar`): rename, archive, delete, status, search.
-- **Git** (`ftlld` + protocol `git` module): status, diff, commit, worktrees per thread.
-- **Terminal** (`ftlld` + its own stream): PTY per thread.
+- **Git** (satellite + protocol `git` module): status, diff, commit, worktrees per thread.
+- **Terminal** (satellite + a lane of its own): PTY per thread.
 - **Palette and keybindings**, **settings**.
 
 ## M2: The parts that show polish
@@ -66,7 +66,7 @@ Each owns its folder from the layout in [ARCHITECTURE.md](ARCHITECTURE.md):
 
 ## M5: FTLL's own tools
 
-- MCP server in `ftlld` attached to every session.
+- MCP server on the satellite attached to every session (unit C7).
 - First tools: ask the user, open a preview, start a parallel thread.
 
 ## Later

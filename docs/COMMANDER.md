@@ -1,0 +1,1016 @@
+# FTLL around a commander machine
+
+Status: design, 2026-12-08. Written against the spine branch (`feat/spine-first-session` @ `6a06626`),
+B3 Project Hub (`/tmp/b3hub/repo`, changelog through `v0.1.13-nightly.20261208.31`), Capy's Captains
+docs, and the T3 Code inventory (`/tmp/t3code-inventory.md`).
+
+## 0. Direction
+
+The user's direction, verbatim:
+
+> build it aroudn this idea of a commander machine, that will know of all machines and all project managers will live on the commander machine, they can be on the same machine as well, this is sort of like b3 code for long term project management, dreaming, etc, i want u to implement pretty much everything from b3 code as well https://b3hub.dev/ their project hub feature, it assumes local machiines but is tailscale compatible as well, this will make it cleaner in the long run, and then u can hook up as many machines as you want to sort of run threads etc, this commander machine will also have all like context etc, long term context, artifacts, mcp config, skill config, all of that lives on this machine
+>
+> we will eventually sell a commander machine as a hosted service, but yeah we want a self hosted version right now! where we can just have these sort of capy captains feature but that we can long term captains and or swarms that handle features, automations that spawn threads etc! stark difference here but we want sort of this orchestrator capabilities to be a first class feature, FTLL will basically be built around this commander machine,
+>
+> this means we will probabyl end up shipping like an app, and then also a headless CLI, to sort of start servers and host commander machine etc, but yeah then also headless cli for satellite machines etc, and then sort of we can have a machine thats a satellite or commander, but yeah build this out completely, make smart choice, refer to fable for architecture design advice, keep going until we have a usable product please
+
+And the clarification:
+
+> but yeah b3 project hub doesnt have this sort of commander idea, this is my idea, but i want it really bad, but also b3 has a LOT of changes to make sort of these long term orchestrators possible, so yeah we have some original ideas here but also taking some features from open source projects !
+
+Standing decisions that still hold: native Rune only (no webviews, no Electron); no extra
+infrastructure (no hosted relay, cloud or accounts; LAN, Tailscale or SSH); native and fast; OpenCode
+behind the `Backend` trait and no FTLL agent loop; no CLIProxyAPI; account switching is the user's
+choice and auto-rotation is opt-in; the UI never touches a machine; SQLite event log with UI state as
+a fold.
+
+### Where each idea comes from
+
+| Idea | Origin |
+| --- | --- |
+| Commander/satellite topology, one commander that owns every project, captain, memory, artifact and config; satellites that only execute; satellites dial out; the commander as the only thing a client talks to | **FTLL original** (the user's design) |
+| One decision queue across every project, captain and thread on every machine | **FTLL original**, built from B3's Outbox and Capy's "Needs you" |
+| Swarms as a commander primitive with placement across satellites | **FTLL original**, after Capy's captain fan-out |
+| Config (MCP, skills, agent profiles, secrets) owned centrally and pushed to machines | **FTLL original** |
+| Project manager per project, inbox and wake loop, circuit breaker, session rotation, context injection, memory files with revisions, facts vs laws, habits, dreaming, Board, Outbox, attention policy and quiet hours, artifacts with comments, timers, cross-project messages, hub export | **B3 Project Hub** (MIT) |
+| Captains as long-lived owners of a feature or area, crew threads, the captain's Drive (`AGENTS.md`, `CREW.md`, `NOTES.md`), promote/demote a thread, "crew runs on", read-only planner | **Capy** |
+| Event log and projections, shell and thread streams, pairing with scoped tokens, thread transfer as a git bundle, scheduled tasks, `delegate_task`, outside agents over MCP | **T3 Code** (already the spine's model) |
+
+## 1. Roles and topology
+
+### 1.1 Decision: two roles, one headless binary, one app
+
+- **Commander**: the brain. Exactly one per fleet.
+- **Satellite**: the hands. One per machine that runs agents.
+- One headless binary, `ftll`, contains both roles. `ftll up` runs both in one process, `ftll commander`
+  and `ftll satellite` run one each. The GUI is a separate binary, `ftll-desktop`, shipped as
+  `FTLL.app`; it contains no role and embeds a copy of `ftll` to start when nothing is running.
+
+Why one binary: a role is a library (`ftll-commander`, `ftll-satellite`), so "both on one machine" is
+two libraries in one process joined by an in-memory link, and there is one thing to install, version
+and put in a service unit. Why the app is separate: headless machines must not link Rune and a GPU
+stack.
+
+### 1.2 What each role owns
+
+| Commander owns | Satellite owns |
+| --- | --- |
+| Machine and device registry, pairing, tokens | Checkouts and worktrees on its disk |
+| Projects (logical) and which machines hold a checkout of each | Its threads' event log: runs, items, streamed text |
+| Thread directory: which machine has which thread | `opencode serve` and the OpenCode sessions |
+| Project managers, captains, swarms, crew membership | Terminals (PTYs), git, file reads and writes |
+| Hub state: inbox, Board, Outbox, memory, artifacts, dream runs | Provider logins and accounts on that machine |
+| Automations and their scheduler | The local FTLL MCP endpoint its agents call |
+| MCP config, skills, agent profiles, secret store | A cache of the config bundle the commander pushed |
+| A mirror of every satellite's thread log | |
+
+A satellite holds nothing that cannot be rebuilt or re-pushed except its checkouts and its thread log.
+
+### 1.3 Decision: a thread's log lives on its satellite; the commander mirrors it
+
+The **satellite's log is the source of truth for a thread**: its runs, items, title, archive state,
+everything the spine and the four in-flight units already write. Reasons: the agent runs there and
+must keep running when the commander is unreachable; the OpenCode session is there; and that log,
+with receipts and replay cursors, is already built.
+
+The **commander keeps a full mirror** of every satellite log, pulled over the same cursor mechanism
+(`subscribe_log { after }`, §2.1), and applies the same projection fold. Reasons: clients talk only
+to the commander, so it must be able to serve any thread; an offline satellite's threads stay
+readable and searchable; and captains read crew transcripts from the commander without a network
+round trip per read.
+
+The **commander's own log** is the source of truth for everything in the left column above. It never
+contains transcript items.
+
+Stream mapping the client sees:
+
+- **Shell stream** = the commander's log. Satellite events with `in_shell()` are re-emitted into it
+  with a commander `Seq`, so the sidebar is one ordered stream across all machines.
+- **Thread stream** = the mirror of that thread, in the origin satellite's `Seq` space.
+  `ThreadSnapshot` gains `log: LogId` (the origin log). A cursor from another log is void, which is
+  how a client notices a thread moved machines and re-snapshots. This reuses the rule the client
+  already has for `Welcome.log`.
+
+Latency: a text delta goes satellite → commander → client. The commander appends the batch to the
+mirror and publishes in the same step the satellite already does, so the added cost is one loopback
+or LAN hop. Budget: under 2 ms added on LAN, measured in unit C4 (§7).
+
+Rejected: commander as sole source of truth with stateless satellites (a commander restart would
+kill every run, and every delta would need a durable round trip before the agent could continue).
+Rejected: clients merging N satellites themselves, the spine's old plan (offline machines vanish,
+captains have nowhere to live, and a hosted commander could not reach satellites behind NAT).
+
+### 1.4 One machine running both roles
+
+`ftll up` starts commander and satellite in one process. They use the same link code over an
+in-memory duplex instead of a socket: no port, no TLS, no token. The satellite registers as the
+**home satellite**. Data lives side by side: `~/.ftll/commander/` and `~/.ftll/satellite/`
+(`FTLL_DATA_DIR` moves the parent). A fresh install is exactly this, so the single-machine product
+never shows the word "satellite" until a second machine joins.
+
+### 1.5 Decision: the app is a client of the commander only
+
+The app holds one connection target: the commander. It never dials a satellite.
+
+- Chat, sidebar, hub, config: the control connection.
+- Terminals, large diffs, file contents, artifact blobs: **lanes** (§2.5), separate connections to
+  the commander that it relays to the satellite without touching SQLite. A stalled terminal cannot
+  block chat because it is not on the same socket.
+
+Reasons: satellites dial out and may be unreachable from the app (NAT today, hosted commander
+tomorrow); one trust relationship per device instead of one per machine; and with both roles in one
+process the relay is a memory copy. A direct app-to-satellite lane is left possible, not built: the
+`lane.open` reply carries a `route` field that is always `relay` for now.
+
+## 2. Wire and trust
+
+### 2.1 One protocol, two links
+
+`ftll-protocol` stays JSON lines with the existing `Hello`/`Welcome`, `Request`/`Reply`/`Error`,
+`Stream` framing. Version goes to **3**. Changes:
+
+1. `Hello` gains `role: "client" | "satellite"` and `auth` (§2.2). `Welcome` gains `role` of the
+   answerer.
+2. **The satellite link is symmetric.** Either end may send `Request`. The commander sends the
+   existing machine commands down (`thread.create`, `message.send`, `run.interrupt`,
+   `approval.respond`, the composer and sidebar commands, later git and terminal). The satellite
+   sends **uplink requests** up: `hub.tool_call` (an agent's MCP call, §3.7), `config.fetch`,
+   `blob.get`/`blob.put`.
+3. New subscription `subscribe_log { after: Option<Seq> }` on the satellite link: every event in the
+   satellite's log, in order. This is the replication feed for the mirror.
+4. **The client link is the machine protocol plus commander modules.** A client sends the same
+   commands it sends today; the commander routes each to the machine that owns the thread or
+   checkout. This is the migration path in §5: `ftll-client` and `ftll-ui` do not change to keep
+   working.
+5. Additive model fields, all `#[serde(default)]`: `Thread.machine`, `Project.checkouts`
+   (`[{ machine, path }]`), `ThreadSnapshot.log`.
+
+New protocol modules, one file each, each owned by one unit:
+
+| Module | Holds |
+| --- | --- |
+| `link` | `Hello`/`Welcome` extensions, roles, auth, uplink requests |
+| `machine` | `Machine`, `Device`, status, pairing commands and events |
+| `placement` | checkouts, thread placement, `thread.move`, delivery mode |
+| `lane` | `lane.open`, lane kinds, blob ids |
+| `config` | MCP servers, skills, agent profiles, secret refs, bundles, `config.apply`/`config.applied` |
+| `hub/{project,inbox,board,memory,artifact,outbox,dream}` | Project hub commands, events, snapshots |
+| `automation` | timers, triggers, actions |
+| `captain` | captains, crews, swarms, drive files |
+
+To stop parallel units colliding in the `Command` and `Event` enums, unit C4 adds one wrapping variant
+per subject up front (`Command::Hub(hub::Command)`, `Command::Captain(..)`, and so on, with dotted
+wire names `hub.board.create_task`). Later units edit only their own module.
+
+New subscriptions on the client link: `subscribe_hub { project, after }` (hub state for one project,
+snapshot then events) and `subscribe_fleet { after }` (machines, devices, config drift, the decision
+queue). Both read the commander log with the same cursor rules as the shell.
+
+### 2.2 Pairing and auth with no hosted infrastructure
+
+| Link | Encryption | Authentication |
+| --- | --- | --- |
+| In-memory (`ftll up`) | none needed | none needed |
+| Loopback TCP (app on the commander's machine) | none | a token in `~/.ftll/commander/local.token`, mode 0600 |
+| LAN or Tailscale TCP | TLS 1.3 (rustls), self-signed commander certificate, **pinned** by fingerprint at pairing | device token |
+| SSH (`ssh host ftll satellite --stdio`) | SSH | SSH; the link is trusted as the SSH user |
+
+- **Commander identity.** `ftll commander` generates a certificate on first run. Its SHA-256
+  fingerprint is the commander's identity; `Welcome.log` remains the log identity.
+- **Pairing code.** `ftll pair` (or the Machines screen) prints a one-time link and QR:
+  `ftll://<host>:<port>/#<code>.<cert-fingerprint>`, 15-minute TTL, single use, bound to a role
+  (`client` or `satellite`) and, for clients, a scope set. The joiner connects, pins the fingerprint
+  from the link, and sends the code in `Hello.auth`.
+- **Device token.** The commander answers a valid code with a 256-bit token, stores only its hash
+  with the device's name, role, scopes and created/last-seen times, and never shows it again. The
+  device keeps it in the OS keychain (file 0600 where there is none). Later connects send
+  `Hello.auth = token`.
+- **Scopes** for clients, narrowing only, after T3: `read`, `operate` (send, approve, terminals),
+  `admin` (pair, revoke, config, secrets). Satellites have one fixed capability set.
+- **Device approval.** A device that connects with no code (typed address, or found on the tailnet)
+  lands in `pending`. An `admin` client or `ftll devices approve <id>` admits it, after comparing a
+  6-word phrase derived from both sides' keys shown on both screens.
+- **Revocation.** `device.revoke` deletes the token hash and drops that device's live links in the
+  same transaction. A revoked satellite's mirror stays readable; its threads show as stranded and
+  can be transferred if the machine is paired again.
+- **Tailscale.** No special case: bind the listener to the tailnet address (`--listen tailscale`
+  resolves it) and pair as on LAN. Using `tailscale whois` to auto-approve tailnet peers is a later
+  opt-in, not the base.
+- **No accounts.** A hosted commander later puts an account layer in front of the same listener and
+  swaps the self-signed certificate for a real one. Satellites and clients still dial out to it with
+  a token. Nothing in this section changes shape.
+
+### 2.3 Reconnect, resume, offline satellites
+
+- **Satellite → commander**: the satellite owns reconnecting (jittered backoff, as `ftll-client`
+  does today). On `Welcome` the commander re-issues `subscribe_log { after: <mirror cursor> }`. A
+  satellite whose `LogId` changed (wiped data) gets a fresh mirror; the old one is kept read-only.
+- **Runs survive the commander.** A satellite with no uplink keeps running its agents and appending
+  to its log. Nothing is buffered specially: the log is the buffer.
+- **Commands to an offline satellite.** Every routed command carries `delivery`:
+  - `now` (the UI's default): fails fast with a new `ErrorCode::Unreachable`. The UI shows the
+    machine offline and offers "send when it's back" or "move this thread".
+  - `when_online { ttl }` (captains', automations' and swarms' default): stored in the commander's
+    per-machine command outbox with its original `RequestId` and sent on reconnect. The satellite's
+    receipts already make a resend safe.
+- **Hub tool calls while the uplink is down** fail with a retryable MCP error that says so. Agents
+  are told in their instructions to retry or carry on.
+- **Client → commander** is unchanged from the spine: resume shell, fleet, hub and thread
+  subscriptions from cursors, resend unanswered commands.
+- **Machine status** is derived, not stored: `online`, `offline since`, `config drift`, `opencode
+  down`, load (running runs, CPU, memory in a 10-second heartbeat that is not written to the log).
+
+### 2.4 Thread transfer between satellites
+
+Adopted from T3's git-bundle handoff, orchestrated by the commander because satellites never link to
+each other. `thread.move { thread, to }`:
+
+1. **Quiesce** the source: refuse while a run is going unless `interrupt: true`.
+2. **Export** on the source: transcript (the thread's events), a git bundle of the thread's branch
+   with its unpushed commits, uncommitted edits as a temporary commit on a hidden ref (never on the
+   branch), and the OpenCode session from `/api/experimental/session/{id}/export`.
+3. **Carry** the bundle source → commander → destination over a blob lane.
+4. **Import** on the destination: ensure a checkout (clone from the project's remote if none), make
+   a worktree from the bundle, restore uncommitted edits to the working tree, import the transcript
+   under the same `ThreadId`, and import the OpenCode session
+   (`/api/experimental/session/import`). If the session import fails or the destination has a
+   different backend, start a fresh session primed with a handoff brief built from the transcript
+   (T3's portable handoff).
+5. **Flip** `thread.machine` on the commander and emit `thread.moved`. The source marks its copy
+   `moved { to }` and read-only; it is deleted after the destination acknowledges, and its worktree
+   is removed only if clean.
+
+Every step is a command with a receipt, so a move interrupted at any point resumes or rolls back by
+replaying. Session export and import are experimental endpoints in OpenCode 2.4.6; the handoff-brief
+path is the guaranteed one and the import is the upgrade.
+
+### 2.5 Lanes and blobs
+
+A lane is a second connection to the commander, opened with a single-use ticket from `lane.open`
+on the control connection. After the ticket line it carries length-prefixed binary frames, relayed
+to a matching lane on the satellite link, with credit-based backpressure end to end. Kinds:
+`terminal` (PTY bytes and resizes), `blob` (one content-addressed file), `tail` (live command
+output). The commander stores nothing for `terminal` and `tail`.
+
+The commander keeps a content-addressed blob store (`~/.ftll/commander/blobs/<sha256>`) for
+artifacts, attachments, skill files and transfer bundles. Events reference blobs by hash and never
+inline them.
+
+### 2.6 Pushing config to satellites and to OpenCode
+
+The commander owns four kinds of config, each scoped `global`, `project` or `captain`:
+
+| Kind | Stored as | Reaches OpenCode by |
+| --- | --- | --- |
+| MCP servers | rows in the commander log | `PUT /api/experimental/mcp/{server}` at runtime, no restart |
+| Skills | files in the blob store | written to an FTLL-owned config dir the satellite's `opencode serve` is started with (`OPENCODE_CONFIG_DIR`), layered over the user's own |
+| Agent profiles and instructions | rows | `PATCH /api/experimental/config`; per-thread context by session instruction entries (§3.3) |
+| Secrets | commander secret store (OS keychain, else an encrypted file); config holds only `secret://name` | resolved at push time, sent over the encrypted link, held in the satellite's memory and the child's environment, never written to its disk or to any log |
+
+Mechanics: the commander computes one **bundle** per satellite (the union of what its checkouts and
+threads need), with a `rev` and a hash. On link-up and on every change it sends
+`config.apply { rev, bundle }`; skills travel as blob hashes the satellite fetches if missing. The
+satellite applies and answers `config.applied { rev }`. The Machines screen shows any machine whose
+applied `rev` lags as "config drift". An offline satellite converges when it reconnects, and until
+then runs on its cached bundle.
+
+Provider logins are **not** config. OpenCode credentials and Claude config dirs stay on the satellite
+that signed in. The commander lists and activates them through the satellite (`credential.activate`)
+and never copies a subscription login between machines. API keys the user explicitly stores as
+secrets are the only credentials that are distributed. Account switching stays a user action; a
+captain cannot switch accounts unless the user turned rotation on for that provider.
+
+## 3. Orchestration as a first-class feature
+
+### 3.1 The one mechanism
+
+Every orchestrator in FTLL is the same thing: **an OpenCode thread with a role, whose durable state
+lives on the commander and is reached through FTLL's MCP tools**. The thread is disposable: it can be
+rotated to a fresh session or moved to another machine and loses nothing, because nothing lives in
+its context that is not also in the hub.
+
+| Orchestrator | Scope | Lives until | Origin |
+| --- | --- | --- | --- |
+| **Project manager (PM)** | one project, exactly one per hub-enabled project | the hub is turned off | B3's Coordinator |
+| **Captain** | one feature or area inside a project; many per project | the user demotes or deletes it | Capy |
+| **Swarm** | one batch of like tasks | the batch finishes | FTLL, after Capy fan-out |
+| **Dream worker** | one reflection run | `dream_finish` or its time cap | B3 |
+| **Worker / crew thread** | one task | settled | all three |
+
+### 3.2 Where an orchestrator's loop runs
+
+In OpenCode, on a satellite. The commander never runs a model.
+
+- Default host: the home satellite, if it has a checkout of the project; else the first online
+  satellite that does. The user can pin a host per PM or captain (Capy's machine picker).
+- A commander with no co-located satellite (`ftll commander` alone) needs one satellite marked
+  **captain host**. `ftll up` is the recommended commander install for this reason.
+- PM and captain threads run under an OpenCode agent profile named `ftll-captain`, pushed by config:
+  read, search, web and FTLL tools allowed; edit and shell denied. They plan and delegate and cannot
+  do the work inline (Capy's planner rule, enforced by permissions and not by prompt). The user can
+  lift it per captain.
+- Crew and worker threads use the normal profile, in a worktree, on whichever satellite placement
+  picked.
+
+### 3.3 Project hub (per project) — adopted from B3
+
+Turning the hub on for a project creates its PM thread and these stores, all on the commander:
+
+- **Inbox and wake loop.** Things that happen become inbox events (`user_message`,
+  `thread_completed`, `thread_failed`, `task_ready`, `task_completed`, `task_failed`, `task_blocked`,
+  `lease_expired`, `board_mention`, `board_comment`, `timer_fired`, `artifact_published`,
+  `pr_status_changed`, `webhook_received`, `dream_completed`, `cross_project_message`,
+  `manual_wake`). Events coalesce for `inbox_coalesce_ms`, then wake the PM with one batch message.
+  The feeders are commander-side folds over the mirror, so a thread finishing on any satellite
+  wakes the PM.
+- **Circuit breaker.** 50 wakes an hour by default, a tight-loop guard (5 same-source wakes in
+  3 minutes → 5-minute cooldown), and a stop after 5 consecutive failed wakes. Human messages never
+  count as churn. A trip raises an urgent Outbox item with a reset button.
+- **Session rotation.** After 40 turns or 24 hours (configurable) the PM's OpenCode session is
+  replaced by a fresh one that starts from a rotation brief: goal, charter, open tasks, crew, unread
+  Outbox. Model fallback on repeated provider failure, with an Outbox alert.
+- **Context injection.** Before each turn of any thread in a hub project, the satellite sets one
+  session instruction entry (`PUT /api/experimental/session/{id}/instructions/entries/ftll-project`)
+  with a block the commander builds, capped near 3,800 characters: goal, a preview of
+  `INSTRUCTIONS.md` and `MEMORY.md`, the Board summary, the thread's role and claimed task, sibling
+  workers, preferred worker models. Truncated parts name the tool call that reads the rest.
+  Non-hub projects skip this entirely. Using instruction entries instead of B3's prompt prefix keeps
+  the user's message clean in the transcript.
+- **Memory.** Files under `~/.ftll/commander/projects/<id>/memory/`: `INSTRUCTIONS.md` (laws: signed
+  by a human, read-only to dream workers), `MEMORY.md` (a lean index plus open user requests
+  `R-<n>` that only the commander can close), `facts/*.md`, `topics/*.md`, `episodic/*.md`. Every
+  write is a revision in SQLite with actor (`user`, `pm`, `captain`, `worker`, `dream`, `system`)
+  and an `expected_revision` check; any revision can be reverted. **Habits**: agents propose a
+  behavioral rule, it sits on probation, and only a human promotes it into `INSTRUCTIONS.md`.
+- **Board.** Tasks (`waiting`, `ready`, `claimed`, `blocked`, `completed`, `failed`, `canceled`;
+  `#seq` ids, priority, labels, dependencies, leases with renewal, linked branch and PR, an in-review
+  state until landed, a review-round cap of 2 with a human override) and channels with posts
+  (`note`, `status`, `decision`, `handoff`, `question`, `review`), mentions and peer notices between
+  workers with hop and rate limits.
+- **Outbox.** `notify_user` at `silent`, `digest`, `attention` or `urgent`, with 2 to 6 options, one
+  marked recommended, and a free-text "Other". An answer returns to the asker as an inbox event.
+  Attention policy: mode (`quiet`, `balanced`, `active`), digest interval, dedupe window, **quiet
+  hours** with a timezone, do-not-disturb with a pause-until, and a **catch-up brief** when the user
+  comes back (completed and blocked tasks, unread Outbox, decisions, merged PRs).
+- **Artifacts.** Versioned, with slug, kind (`markdown`, `html`, `json`, `code_ref`, `image`,
+  `file_ref`), tags, pin, archive and restore, change notes, and comment threads anchored to a text
+  range or the document. Bodies are blobs. Agents publish from a satellite by `attachment` (a blob
+  put over the uplink) or inline content.
+- **Dreaming.** A background run that consolidates memory. Triggers: manual, idle (`idle_minutes`
+  quiet and at least `min_events` new inputs), and a nightly timer (03:00 by default). The commander
+  starts a **dream worker**: a read-only thread whose only write path is the memory tools, with
+  `dream_inputs` (pages of unprocessed episodic notes, tasks and artifacts, tracked by coverage) and
+  `dream_finish` (summary, proposed tasks, proposed habits). It may edit `facts/`, `topics/` and
+  `MEMORY.md`, never `INSTRUCTIONS.md`. A **code-drift check** flags memory that cites paths no
+  longer in the repo. Every run records the revisions it made and can be reverted as a unit; a run
+  that hits its time cap is kept as `partial`. Dream runs refuse interactive prompts so they never
+  stall.
+- **Cross-project messages.** A PM can post to another project's PM (`message_project`) with a hop
+  cap of 2, a dedupe key and a per-project opt-out. On one commander this is a local write, so B3's
+  peer-link machinery is not needed.
+
+### 3.4 Captains — adopted from Capy, on B3's machinery
+
+A captain is a second kind of orchestrator thread inside a project, for work that outgrows one
+thread but is narrower than the project: a feature, a triage queue, a janitor.
+
+- **Create** from the UI (name, project, host machine, model, "crew runs on"), by **promoting** an
+  existing thread (it keeps its history), or by asking a PM or another captain.
+- **Crew.** Every thread a captain starts joins its crew; existing threads can be added or released.
+  A thread is in at most one crew. The captain's inbox receives a crew thread's every finished turn,
+  failure, question and approval request.
+- **Drive.** `~/.ftll/commander/captains/<id>/`: `AGENTS.md` (the captain's own rules), `CREW.md`
+  (rules injected into every crew thread on every turn, through the same instruction entry as
+  project context), `NOTES.md` (plan and working notes), `skills/`, `reports/`, `handoffs/`.
+  Revisioned exactly like project memory.
+- **Issues are Board tasks.** A captain's work items are tasks on the project Board with
+  `captain: <id>`, so the PM and other captains see them and nothing is tracked twice.
+- **Crew runs on.** Per captain: `any` (placement decides), one named machine, or a set. A captain
+  can name a machine for one thread.
+- It shares the PM's wake loop, circuit breaker, rotation and tool set, scoped to its crew.
+- **PM vs captain.** The PM is the standing manager of the project and owns memory, dreaming and
+  the catch-up brief. Captains own slices and report to the Board. A project can run with a PM and
+  no captains, or captains and no PM.
+
+### 3.5 Swarms — FTLL original
+
+A swarm is a declared batch, a commander primitive that needs no model to fan out:
+
+```
+swarm.launch {
+  project, owner: captain | pm | user,
+  items: [ { key, brief_vars } ],          // one per repo, file, ticket, or model
+  brief: "<template>",
+  model: one | [list]                      // a list fans each item across models
+  placement: any | [machines], max_parallel, worktree: true,
+  collect: none | "report" | "review"      // what happens to each result
+}
+```
+
+The commander creates one Board task and one thread per item, places threads across satellites by
+free capacity (running runs against a per-machine cap) and by which machines hold a checkout,
+starts at most `max_parallel` at a time, retries per policy, and keeps a rollup (queued, running,
+done, failed, needs you) that the UI shows as one row. When every item settles, the owner gets one
+inbox event with the rollup. `collect: review` starts a reviewer thread per result using the
+project's review model. This replaces T3's client-side load balancing: placement is a commander
+function, used by every spawn.
+
+### 3.6 Automations
+
+One scheduler on the commander, merging B3's timers and T3's scheduled tasks.
+
+- **Schedules**: `once { at }`, `interval { every }`, `fixed_time { time_of_day, weekdays, timezone }`.
+  Timers persist, can be paused and resumed in place, and a timer missed while the commander was
+  down fires once on start (never a burst).
+- **Triggers**: thread finished or failed, task changed state, PR status changed (when the git unit
+  lands), a webhook (`POST` to a per-automation path on the commander's listener, authenticated by a
+  per-automation secret; reachable on LAN or tailnet only, by the no-infrastructure rule), and a
+  follow-up timer an agent sets for itself with a cancel-on-event key.
+- **Actions**: wake a PM or captain with a prompt hint, start a new thread from a template (project,
+  brief, model, placement), launch a swarm, or continue an existing thread.
+
+Automations are visible and editable in the project's Automation tab and callable by orchestrators
+(`schedule_timer`). They are the only timers: agents are told not to use cron or the OS.
+
+### 3.7 FTLL's MCP tools
+
+Every OpenCode session on every satellite gets one MCP server named `ftll`. The **satellite** hosts
+it and attaches it to its own `opencode serve` (the client-hosted MCP WebSocket,
+`/api/experimental/client-mcp`, which needs no listening port; a loopback HTTP server registered with
+`PUT /api/experimental/mcp/ftll` is the fallback). Machine-local tools are answered by the
+satellite. Hub and orchestration tools are forwarded up the link as `hub.tool_call`, and the
+commander executes them.
+
+**Identity is attached by the satellite, never taken from arguments.** The satellite knows which
+session made the call and maps it to a thread, and the commander maps the thread to its role and
+project. A worker reaches only its own project's hub; a PM or captain reaches its project and crew;
+cross-project calls need the PM role. How OpenCode identifies the calling session to an MCP server is
+not verified yet and is the first task of unit C7; the fallback is a per-thread capability token
+placed in the thread's instruction entry and required as a tool argument.
+
+Tools are few, each with an `action` argument (B3's shape, which keeps the tool list short):
+
+| Tool | Actions | Who |
+| --- | --- | --- |
+| `ftll_thread` | `launch`, `list`, `read`, `send`, `steer`, `interrupt`, `wait`, `move`, `settle` | any thread for its own children; PM and captain for their scope |
+| `ftll_machines` | `list`, `status` | any |
+| `ftll_swarm` | `launch`, `status`, `cancel` | PM, captain |
+| `project_board` | channels, posts, tasks, leases, `notify_peer` | hub threads |
+| `project_memory` | `list`, `read`, `search`, `history`, `edit`, `append`, `write`, `revert`, habits, requests, `dream_inputs`, `dream_finish` | hub threads; dream actions for the dream worker only |
+| `project_artifact` | `list`, `read`, `history`, `publish`, `pin`, `archive`, `restore`, comments | hub threads |
+| `project_hub` | `status`, timers, `notify_user`, `trigger_dream`, `update_config`, `list_hubs`, `message_project`, `bootstrap_project` | PM, captain; some for the user's outside agents |
+| `captain_drive` | `list`, `read`, `write`, `append`, `history` | the captain and, read-only for `CREW.md` and `skills/`, its crew |
+| `ask_user` | one question with options | any thread |
+
+`ftll_thread launch` across machines is what T3's `delegate_task` and peer links do; here it is one
+call into the commander's placement.
+
+### 3.8 The decision queue — FTLL original
+
+The commander folds four sources into one ordered queue, served on `subscribe_fleet`:
+
+1. Outbox items at `attention` or `urgent` from any PM or captain,
+2. approval requests from any thread on any machine,
+3. agent questions (`ask_user`, OpenCode's question tool) from any thread,
+4. system alerts (circuit breaker tripped, machine offline with queued work, config drift).
+
+Each entry names its source thread, machine, project and captain. Answering in the queue routes the
+answer to wherever it was asked. The app shows the queue as a "Needs you" panel and a dock badge;
+quiet hours and DND apply to notifications, never to the queue itself.
+
+## 4. Binaries and packaging
+
+### 4.1 Names
+
+| Artifact | What |
+| --- | --- |
+| `ftll` | the headless CLI and daemon, both roles |
+| `FTLL.app` (binary `ftll-desktop`) | the Rune GUI; `Contents/MacOS/ftll` is the embedded CLI |
+
+`ftlld` is retired as a name. `apps/desktop`'s binary, currently `ftll`, becomes `ftll-desktop`.
+
+### 4.2 CLI
+
+```
+ftll up                         commander + home satellite in one process (default install)
+ftll commander [--listen lan|tailscale|ADDR] [--port 7420] [--data-dir D]
+ftll satellite [--data-dir D] [--name N] [--no-opencode] [--opencode-bin P]
+ftll satellite --stdio          a satellite speaking the link on stdin/stdout (for SSH)
+
+ftll pair [--role client|satellite] [--ttl 15m] [--scopes ...]   print a pairing link and QR
+ftll join <ftll://link>         pair this machine as a satellite and remember the commander
+ftll machines [add --ssh user@host | rm ID | status]
+ftll devices [approve ID | revoke ID]
+
+ftll service install [--role up|commander|satellite] | uninstall | status | logs
+ftll doctor                     opencode version, ports, link, cert, config drift
+ftll export <dir> | import <dir>      commander state: log, mirror, memory, artifacts, config
+ftll thread <list|read|send> ...      the outside-agent CLI, later
+```
+
+- One listener on the commander (port 7420) serves clients, satellites and lanes; `Hello.role`
+  decides. A joined satellite listens on nothing.
+- `ftll service install` writes a launchd agent (`~/Library/LaunchAgents/dev.ftll.<role>.plist`) on
+  macOS and a systemd **user** unit on Linux (with a hint to `loginctl enable-linger`), both running
+  `ftll <role>` with restart-on-failure. It installs nothing else and needs no root.
+- `ftll machines add --ssh user@host` copies the `ftll` binary for the remote platform to
+  `~/.ftll/bin/` if it is missing or older, then either runs the link over `ssh … ftll satellite
+  --stdio`, or (`--install`) runs `ftll join` and `ftll service install` there so the satellite
+  dials back on its own and survives the SSH session.
+- The app's first run: connect to `127.0.0.1:7420`; if nothing answers, start the embedded
+  `ftll up` detached (as it starts `ftlld` today). "Connect to a commander…" takes a pairing link
+  instead, and the app then runs nothing locally.
+- OpenCode is still found on `PATH` (bundling a pinned build stays in the existing plan, M2).
+
+### 4.3 Toward a hosted commander
+
+The hosted product is `ftll commander` run by us for a customer: same binary, same listener, same
+protocol. It differs in three places, all outside this design's shape: an account and tenancy layer
+in front of the listener, a real certificate, and blob and SQLite storage we back up. Satellites
+already dial out, so customers' machines join a hosted commander as they join a self-hosted one.
+A hosted commander has no home satellite, which the "captain host" rule in §3.2 already covers.
+
+## 5. Crate layout and migration
+
+### 5.1 Target layout
+
+```text
+apps/cli               ftll: argument parsing, service install, doctor. Thin.          (new)
+apps/desktop           ftll-desktop / FTLL.app. Thin Rune host.                        (bin renamed)
+crates/ftll-protocol   the contract; new modules in §2.1
+crates/ftll-link       transports (memory, TCP, TLS, stdio), framing, symmetric RPC,
+                       reconnect, pairing handshake, lanes                             (new)
+crates/ftll-store      the event log, receipts, per-subject migrations, and the thread
+                       projections both roles fold                                     (new, from apps/daemon/src/store)
+crates/ftll-satellite  today's daemon as a library: server, orchestrator, projects,
+                       threads, backends; plus uplink, config apply, MCP host          (moved from apps/daemon/src)
+crates/ftll-commander  registry, auth, mirror, router, placement, config, scheduler,
+                       hub/{inbox,board,memory,artifact,outbox,dream}, captain, swarm   (new)
+crates/ftll-mcp        the FTLL MCP server and tool schemas                            (new)
+crates/ftll-backend    unchanged
+crates/ftll-opencode   + runtime MCP, instruction entries, config patch, session
+                       export/import, agent profiles
+crates/ftll-client     one connection to a commander; unchanged API, + fleet and hub
+                       topics and lanes
+crates/ftll-ui         + machines/, hub/, captains/, queue/, settings/config
+crates/ftll-testkit    dev-only: Fleet (a commander and N satellites), scripted backend (new, from apps/daemon/tests/common)
+```
+
+Dependencies still point down: hosts → `ftll-ui` → `ftll-client` → `ftll-link` → `ftll-protocol`;
+`apps/cli` → `ftll-commander`, `ftll-satellite` → `ftll-store`, `ftll-link`; `ftll-satellite` →
+`ftll-mcp`, backends. `ftll-commander` never depends on a backend, which is how "the commander never
+runs a model" is enforced by the build. `ftll-ui` never depends on either role.
+
+Migrations stop being one shared array: `ftll-store` tracks a version per subject
+(`schema_versions(subject, version)`), so two units adding tables do not conflict.
+
+AGENTS.md rule changes: "ask `ftlld`" becomes "ask the commander through the protocol"; add "the
+commander never depends on a backend crate" and "a hub or captain tool resolves its caller from the
+link, never from arguments".
+
+### 5.2 Keeping the four in-flight units mergeable
+
+What they touch: transcript, approvals and sidebar touch `ftll-protocol`, `ftll-opencode` and
+`ftll-ui`. Only composer touches `apps/daemon` (`store/composer.rs`, `store/mod.rs`,
+`migrations.rs`, `threads.rs`, tests).
+
+1. **Land all four first**, in the order composer → approvals → transcript → sidebar (composer has
+   the only daemon changes; the other three then conflict only in `model.rs`, `command.rs`,
+   `event.rs`, `mapper.rs` and `ftll-ui/src/app`, which the coordinator resolves once).
+2. **Then unit C1 does the move**, as `git mv` with no edits in the same commit:
+   `apps/daemon/src` → `crates/ftll-satellite/src`, `apps/daemon/tests` → `crates/ftll-satellite/tests`.
+   Renames are tracked, so a late fix on an old branch still rebases.
+3. **Nothing the UI depends on changes meaning.** The commander speaks the machine protocol upward
+   and routes it, new fields are defaulted, so `ftll-client::Store`, every scene and every headless
+   UI test pass unchanged against a commander. The acceptance test for C4 is exactly that: the
+   existing UI test suite and `e2e-first-session` green through `ftll up`.
+4. Commander work before C1 lands may only add new files (`ftll-link`, new protocol modules).
+5. If one of the four slips, it rebases over the move; the rename-only commit makes that mechanical.
+   Do not hold C1 for more than one straggler.
+
+Thread organization commands from the sidebar unit (rename, archive, pin and so on) stay where they
+were implemented, on the owning satellite, routed by the commander with `when_online` delivery. They
+are not moved to the commander.
+
+## 6. Feature inventory for docs/PARITY.md
+
+Append under a new heading "Commander, project hub and captains". Same columns as the existing table.
+Source shorthand: `H/` `apps/server/src/projectHub/`, `HM/` `apps/server/src/mcp/toolkits/projectHub/`,
+`HW/` `apps/web/src/components/projectHub/`, `HC` `packages/contracts/src/projectHub.ts`,
+`HS/` `scripts/projectHub/`, `HU/` `docs/user/` (all in the B3 repo); `Capy:` is
+`docs.capy.ai/captains`; `FTLL` is this document.
+
+Existing rows to edit: "Peer links: server-to-server delegation" → `out`, superseded by the commander
+(`ftll_thread` across machines). "Load balancing new threads across machines" → covered by
+"Placement" below. "Desktop-managed SSH", "LAN pairing", "Tailscale route", "Pairing auth" → keep,
+evidence will point at units C3 and P2. "Scheduled tasks" → covered by "Automations" below.
+
+| Area | Feature | Priority | Status | FTLL evidence | Source |
+| --- | --- | --- | --- | --- | --- |
+| Commander | Commander and satellite roles in one `ftll` binary; `ftll up` runs both | CORE | todo |  | FTLL §1 |
+| Commander | Machine registry with live status, load and config drift | CORE | todo |  | FTLL §2.3 |
+| Commander | Satellites dial out; link over memory, TCP+TLS, SSH stdio | CORE | todo |  | FTLL §2.1 |
+| Commander | Pairing links and QR, device tokens, scopes, approval, revocation | CORE | todo |  | FTLL §2.2; T3 `docs/internals/04_environment-auth.md` |
+| Commander | Mirror of every satellite's thread log; threads readable while a machine is offline | CORE | todo |  | FTLL §1.3 |
+| Commander | Routed commands with `now` / `when_online` delivery and a per-machine outbox | CORE | todo |  | FTLL §2.3 |
+| Commander | Logical projects with checkouts on several machines | CORE | todo |  | FTLL §1.2 |
+| Commander | Placement: pick a machine for a new thread by capacity and checkout | IMP | todo |  | FTLL §3.5; T3 `packages/client-runtime/src/load-balancing.ts` |
+| Commander | Lanes: relayed terminal, blob and tail streams with backpressure | CORE | todo |  | FTLL §2.5 |
+| Commander | Thread transfer between satellites (git bundle, session export, handoff brief) | IMP | todo |  | FTLL §2.4; T3 `WC/chat/ThreadHandoffDialog.tsx` |
+| Commander | Central MCP config pushed to every satellite's OpenCode | CORE | todo |  | FTLL §2.6 |
+| Commander | Central skills pushed to satellites | CORE | todo |  | FTLL §2.6 |
+| Commander | Secret store with `secret://` references, resolved at push | IMP | todo |  | FTLL §2.6; T3 `U/secrets.md` |
+| Commander | Agent profiles (`ftll-captain` read-only planner) pushed as OpenCode agents | IMP | todo |  | FTLL §3.2 |
+| Commander | Decision queue: Outbox, approvals, questions and alerts from every machine | CORE | todo |  | FTLL §3.8 |
+| Commander | `ftll service install` (launchd, systemd user unit) | IMP | todo |  | B3 `docs/operations/06_devbox-project-hub.md`; T3 `S/cli/service.ts` |
+| Commander | `ftll machines add --ssh` (push binary, join, install service) | IMP | todo |  | T3 `D/ssh`, `packages/ssh` |
+| Commander | `ftll doctor` | NICE | todo |  | T3 `S/cli/doctor.ts` |
+| Commander | Export and import of commander state; move a commander without two running | IMP | todo |  | `H/ProjectHubTransferService.ts`, B3 `docs/operations/06_devbox-project-hub.md` |
+| Commander | Tailscale `whois` auto-approval of tailnet peers | NICE | todo |  | FTLL §2.2 |
+| Commander | Direct app-to-satellite lanes | NICE | todo | protocol leaves `route` for it | FTLL §1.5 |
+| Commander | Hosted commander (accounts, tenancy) | — | out | out: self-hosted first; §4.3 keeps it possible | FTLL §4.3 |
+| Commander | Several commanders federated | — | out | out: one commander per fleet | `HU/project-hub-federation.md` |
+| MCP tools | `ftll` MCP server on every session, caller identity from the link | CORE | todo |  | FTLL §3.7; `HM/handlers.ts` (`resolveCallerProject`) |
+| MCP tools | `ftll_thread`: launch, list, read, send, steer, interrupt, wait across machines | CORE | todo |  | T3 `S/mcp/OrchestratorMcpService.ts`; FTLL §3.7 |
+| MCP tools | `ask_user` | CORE | todo |  | T3 `user_input_request` |
+| MCP tools | Outside agents: the commander's `/mcp` for the user's other agents, tailnet only | NICE | todo |  | T3 `S/mcp/McpHttpServer.ts`; B3 changelog `.14` "Cloud MCP Hub setup" |
+| Project hub | Enable, open and cleanly turn off a hub per project; entry points in sidebar, palette, settings | CORE | todo |  | `H/ProjectHubService.ts`, `HW/ProjectHubPage.tsx`; changelog `.21`, `.14` |
+| Project hub | Project manager thread with model picker | CORE | todo |  | `H/ProjectHubRuntime.ts`; changelog `.14` |
+| Project hub | Event inbox, coalescing and the wake loop | CORE | todo |  | `H/ProjectInboxService.ts`, `H/ProjectHubEventFeeders.ts` |
+| Project hub | Circuit breaker (hourly budget, tight loop, consecutive failures) with reset | CORE | todo |  | `H/ProjectCircuitBreakerService.ts` |
+| Project hub | Session rotation with a brief, model fallback and failure alert | IMP | todo |  | `H/ProjectCoordinatorRotationService.ts` |
+| Project hub | Per-turn project context injection, capped, zero cost for non-hub projects | CORE | todo |  | `H/ProjectContextBuilder.ts`; changelog `.26` |
+| Project hub | Delegation charter: Board first, workers in worktrees | IMP | todo |  | changelog `.26` |
+| Project hub | Worker model preferences (implementation, review) applied to delegations | IMP | todo |  | `HC` `ProjectHubWorkerModelPreferences`; changelog `.24` |
+| Project hub | Overview tab: metrics, active threads, workers, Outbox on top | CORE | todo |  | `HW/ProjectHubOverviewTab.tsx` |
+| Project hub | Threads tab: Waiting on you, Working, Idle, Reminder set, Settled | IMP | todo |  | `HW/ProjectHubThreadsTab.tsx`; changelog `.25` |
+| Project hub | PM thread view filter (All activity / For me), folded inbox cards | IMP | todo |  | `HW/CoordinatorThreadViewToggle.tsx`; changelog `.24` |
+| Project hub | Hubs section in the sidebar, user-ordered, with status and unread counts | IMP | todo |  | changelog `.13`, `.25` |
+| Project hub | Resizable hub split panes; PM chat beside the hub | IMP | todo |  | `HW/ProjectHubEmbeddedThread.tsx`; changelog `.13` |
+| Project hub | Custom project icon and quick rename in hub views | NICE | todo |  | `HW/ProjectHubIdentityPopover.tsx`; changelog `.16` |
+| Project hub | Several projects on one repository | NICE | todo |  | changelog `.14` |
+| Project hub | Bootstrap a hub in one call (goal, instructions, memory, artifacts, tasks), idempotent | IMP | todo |  | `HM/tools.ts` `bootstrap_project`; `HU/project-hub-federation.md` |
+| Project hub | Self-project bootstrap from a thread | NICE | todo |  | changelog `.21` |
+| Project hub | Cross-project PM messages with hop cap, dedupe and opt-out; `list_hubs` | IMP | todo | local on one commander | `HU/project-hub-federation.md`, `H/projectHubPeers.ts` |
+| Project hub | Usage tagged by role (PM, dream, worker, delegate) | NICE | todo |  | changelog `.23` |
+| Memory | Memory files with revisions, actors, `expected_revision`, revert | CORE | todo |  | `H/ProjectMemoryService.ts` |
+| Memory | Facts vs laws: `INSTRUCTIONS.md` human-signed, `facts/`, `topics/`, `episodic/` | CORE | todo |  | `H/ProjectMemoryService.ts`; changelog `.16` |
+| Memory | Provisional habits: propose, probation, keep, dismiss, promote, prune stale | IMP | todo |  | `HC` `ProjectProvisionalHabit`; changelog `.16` |
+| Memory | Open user requests `R-n` that only the commander closes or reopens | IMP | todo |  | `H/ProjectMemoryRequests.ts` |
+| Memory | Memory search and paged reads | CORE | todo |  | `HM/tools.ts` `project_memory` |
+| Memory | Memory tab: rendered Markdown, history, revert | CORE | todo |  | `HW/ProjectHubMemoryTab.tsx` |
+| Memory | Disk safety: path, symlink and size limits on memory files | IMP | todo |  | `H/ProjectMemoryDiskSafety.test.ts` |
+| Dreaming | Dream runs as a dedicated read-only worker with revision-checked tools | CORE | todo |  | `H/ProjectDreamService.ts`; changelog `.14`, `.16` |
+| Dreaming | Triggers: manual, idle, nightly at a set time | CORE | todo |  | `HC` `ProjectDreamTrigger`, `ProjectHubDreamConfig` |
+| Dreaming | `dream_inputs` coverage and `dream_finish` with proposed tasks and habits | CORE | todo |  | `HM/tools.ts`; `H/ProjectHubDb.ts` `hub_dream_coverage` |
+| Dreaming | Dream run list, per-run revisions, revert a run; `partial` on time cap | IMP | todo |  | `HC` `ProjectDreamRun`; changelog `.15` |
+| Dreaming | Code-drift check on memory citations | NICE | todo |  | `H/ProjectDreamCodeDrift.ts` |
+| Board | Tasks: statuses, `#seq`, priority, labels, dependencies, unblocking | CORE | todo |  | `H/ProjectBoardService.ts` |
+| Board | Leases: claim, renew, release, expiry event | CORE | todo |  | `HM/tools.ts` `project_board` |
+| Board | In-review state until landed; linked branch, head SHA, PR | IMP | todo |  | `HC` `ProjectBoardTaskReview`; changelog `.13`, `.14` |
+| Board | Review-round cap with a human-only grant | IMP | todo |  | `H/projectReviewCap.ts`; changelog `.22` |
+| Board | Channels and posts (note, status, decision, handoff, question, review), mentions | IMP | todo |  | `H/ProjectBoardService.ts` |
+| Board | Peer notices between workers with hop and rate limits | NICE | todo |  | `H/projectHubPeers.ts` |
+| Board | Board tab: Tasks and Posts views, faceted label filter, sort, pagination | CORE | todo |  | `HW/ProjectHubBoardTab.tsx`; changelog `.14`, `.16` |
+| Board | Board grooming: stale, duplicate-label and reprioritize suggestions | NICE | todo |  | `H/ProjectBoardGrooming.ts`, `HW/ProjectHubBoardGroomingDialog.tsx` |
+| Outbox | `notify_user` at four levels, with dedupe | CORE | todo |  | `H/ProjectOutboxService.ts` |
+| Outbox | Questions with 2 to 6 options, a recommended one, free-text Other | CORE | todo |  | `HW/OutboxQuestion.tsx`; changelog `.9`, `.14` |
+| Outbox | Answers return to the asker; cleared on every device | CORE | todo |  | `H/ProjectOutboxService.ts`; changelog `.9` |
+| Outbox | Attention policy: mode, digest interval, dedupe window | IMP | todo |  | `HC` `ProjectHubAttentionPolicy` |
+| Outbox | Quiet hours with timezone; do-not-disturb with pause-until | IMP | todo |  | `HC` `ProjectHubQuietHours` |
+| Outbox | Catch-up brief on return | IMP | todo |  | `HC` `ProjectHubCatchUpBrief` |
+| Outbox | Desktop notifications and dock badge for attention and urgent | CORE | todo |  | changelog `.9` |
+| Outbox | Push-button answers from mobile push | — | out | out: no mobile app and no push relay. Equivalent: desktop notification actions; optional user-supplied webhook (ntfy and the like), NICE | `H/CoordinatorAwarenessPublisher.ts`; changelog `.13` |
+| Outbox | Live PM activity across linked devices over the relay | — | out | out: hosted relay. Covered by the commander's shell stream to every paired device | changelog `.11` |
+| Artifacts | Versioned artifacts: publish, history, pin, archive, restore, tags | CORE | todo |  | `H/ProjectArtifactService.ts` |
+| Artifacts | Kinds: markdown, json, image, code_ref, file_ref rendered natively | CORE | todo |  | `HC` `ProjectArtifactKind` |
+| Artifacts | Publish from an agent by upload or inline | CORE | todo |  | `HM/tools.ts` `project_artifact` |
+| Artifacts | Comments anchored to a text range or the document; reply, resolve | IMP | todo |  | `HW/ArtifactMarkdownAnnotator.tsx`, `HW/ArtifactCommentRail.tsx` |
+| Artifacts | Artifacts tab with expanded review view | CORE | todo |  | `HW/ProjectHubArtifactsTab.tsx`; changelog `.20` |
+| Artifacts | HTML artifacts: open in the system browser from a signed commander URL | IMP | todo | no inline render: no webviews | `H/ProjectArtifactBrowserPreview.ts`; changelog `.20` |
+| Artifacts | Interactive HTML "Artifact Studio" inline, with live data | — | out | out: needs a webview. HTML opens in the browser instead | `HW/ArtifactStudioFrame.tsx` |
+| Artifacts | Public and email-invited share links on hosted pages | — | out | out: hosted (`app.b3hub.dev`, `sandbox.b3tunnels.dev`). Equivalent below | `H/ProjectArtifactShareService.ts`, `HU/shareable-artifacts.md` |
+| Artifacts | LAN or tailnet share link served by the commander, read-only, revocable, secret scan before sharing | NICE | todo | the self-hosted equivalent | FTLL; `HU/shareable-artifacts.md` |
+| Artifacts | External comments synced from shared pages | — | out | out: depends on hosted shares | `H/ProjectArtifactShareSyncService.ts` |
+| Automations | Timers: once, interval, fixed time with weekdays and timezone | CORE | todo |  | `H/ProjectTimerService.ts`, `HC` `ProjectHubTimerSchedule` |
+| Automations | Follow-up timers set by agents, cancel-on-event | IMP | todo |  | `HM/tools.ts` `schedule_timer` |
+| Automations | Pause, resume in place, edit; missed timers fire once | IMP | todo |  | changelog `.14`, `.13` |
+| Automations | Triggers: thread and task events, PR status, webhook | IMP | todo |  | `H/ProjectHubEventFeeders.ts`; T3 `S/scheduledTasks` |
+| Automations | Actions: wake an orchestrator, start a thread from a template, launch a swarm | CORE | todo |  | FTLL §3.6; `Capy:` "Automations and the API" |
+| Automations | Automation tab with a schedule editor | IMP | todo |  | `HW/ProjectHubAutomationTab.tsx`; changelog `.22` |
+| Automations | Durable multi-stage workflows in code | NICE | todo | Rust-native design to be done; not TypeScript | `H/ProjectHubWorkflowBridge.ts`, `skills/t3-workflows` |
+| Captains | Create a captain: name, project, host, model, access | CORE | todo |  | `Capy:` "Create a Captain" |
+| Captains | Promote a thread to a captain; demote, archive, delete | IMP | todo |  | `Capy:` "Create", "Demote or delete" |
+| Captains | Crew: threads a captain starts join; add, release, move between crews | CORE | todo |  | `Capy:` "Manage the crew" |
+| Captains | Captain hears every crew turn end, failure and request | CORE | todo |  | `Capy:` intro |
+| Captains | Drive: `AGENTS.md`, `CREW.md`, `NOTES.md`, `skills/`, `reports/`, revisioned | CORE | todo |  | `Capy:` "Captain Drive" |
+| Captains | `CREW.md` injected into every crew thread each turn | CORE | todo |  | `Capy:` "Captain Drive" |
+| Captains | Issues tracked as Board tasks assigned to crew threads | CORE | todo |  | `Capy:` "Follow the work" |
+| Captains | "Crew runs on": any, one machine or a set; per-thread override | CORE | todo |  | `Capy:` "Projects and machines" |
+| Captains | Captain view: overview, in-progress issues, crew beside the chat, drive | CORE | todo |  | `Capy:` "Follow the work" |
+| Captains | Read-only planner profile for PMs and captains | IMP | todo |  | Capy blog "Captain vs Build" |
+| Captains | Captains read and message each other | NICE | todo |  | `Capy:` "Good to know" |
+| Captains | Filter PRs by captain | NICE | todo | needs the PR unit | `Capy:` "Manage the crew" |
+| Captains | Org sharing, owners and private captains | — | out | out: single user, no accounts | `Capy:` "Share a Captain" |
+| Captains | Cloud machines for captains and crew | — | out | out: no cloud. Satellites are the user's machines | `Capy:` "Projects and machines" |
+| Swarms | `swarm.launch`: items × brief × models, `max_parallel`, placement, retries | CORE | todo |  | FTLL §3.5 |
+| Swarms | Rollup row and view; one inbox event when the batch settles | CORE | todo |  | FTLL §3.5 |
+| Swarms | `collect: review` starts a reviewer per result | NICE | todo |  | FTLL §3.5 |
+| Integrations | Slack bridge over B3's relay with one-click OAuth | — | out | out: hosted relay | `H/slack/SlackRelayTransport.test.ts`; changelog `.31` |
+| Integrations | Slack bridge over Socket Mode with the user's own Slack app: mention a PM, bound threads, Outbox buttons, home alerts | NICE | todo | self-hostable: the commander dials Slack outbound; no FTLL infrastructure | `H/slack/*`, `HU/project-hub-slack.md` |
+| Integrations | B3 Connect relay and tunnels | — | out | out: hosted. LAN, Tailscale, SSH instead | changelog `.28` |
+| Integrations | Hosted web app | — | out | out: native only | changelog `.13` |
+| Integrations | Product analytics and automatic agent feedback | — | out | out: no telemetry service | changelog `.16`, `.21` |
+| Fork upkeep | Upstream scout, merge train, brand overlay, workflow lockdown, i18n merge, TestFlight and devbox release scripts | — | out | out: B3's own fork maintenance, not product | `HS/*` |
+| Fork upkeep | DevOps loops and the upstream-sync watchdog | — | out | out: specific to maintaining a fork. Automations cover the general case | `H/ProjectHubDevOpsLoops.ts` |
+
+## 7. Unit plan
+
+Each unit is about a day for one strong agent, owns the listed modules and nothing else, and is done
+only when its evidence passes and the PARITY rows it finishes are marked `done` with that evidence.
+Every unit also runs `cargo fmt --all`, `cargo lint`, `cargo test --workspace`.
+
+### 7.1 How everything is verified end to end on one Mac
+
+- **`ftll-testkit::Fleet`** (built in C1, grown in C2 and C4): starts a commander and N satellites,
+  either in one process over memory links (fast, for most tests) or as **separate `ftll` child
+  processes with separate `--data-dir`s, `--name`s and port 0** (for anything about links, restarts
+  and pairing). It exposes `fleet.client()`, `fleet.satellite(i).kill()`, `.restart()`,
+  `.partition()` (drops the link without killing the process) and `.backend()`.
+- **Scripted backend** (exists in `apps/daemon/tests/common`): deterministic items, deltas,
+  approvals and tool calls, including scripted MCP calls into `ftll-mcp`. Used for all logic tests.
+- **Real model**: `scripts/e2e/*.sh` run the same flows against real `opencode serve` processes, one
+  per satellite, on `opencode/big-pickle`, which needs no credentials. Marked `#[ignore]` in cargo
+  and run by the script, as `e2e-first-session.sh` is today. Briefs for big-pickle are exact ("Call
+  the tool `ftll_thread` with action `launch` and brief `Reply with exactly: pong`") so results are
+  assertable.
+- **UI**: three layers, all required for a UI unit. Headless `rune::Runtime` tests that fold fleet
+  and hub updates and drive clicks and keys; `--snap` scenes for every new screen and state
+  (checked in under `crates/ftll-ui/snaps/`); and one `--realtime --script` run of the real
+  `ftll-desktop` against a child-process Fleet, asserting on the app's accessibility tree and a
+  final snapshot.
+- **Two satellites on one Mac** differ by data dir and name only. Each has its own `opencode serve`
+  on its own port with its own password, which the spine already does per process.
+
+### 7.2 Units
+
+**Wave 0 — land what is in flight** (coordinator, not a unit): merge composer, approvals,
+transcript, sidebar per §5.2.
+
+**C1 — Role split and the `ftll` CLI.** Depends: wave 0.
+Scope: `git mv` the daemon into `crates/ftll-satellite`; extract `crates/ftll-store` (log, receipts,
+per-subject migrations, thread projections); new `apps/cli` with `ftll satellite` and a temporary
+`ftll up` that runs only the satellite on 7420; rename the desktop binary and its launcher logic;
+move test helpers into `crates/ftll-testkit`. No behavior change.
+Owns: `apps/cli`, `crates/ftll-satellite` (move), `crates/ftll-store`, `crates/ftll-testkit`.
+Evidence: every existing test passes at its new path; `scripts/e2e-first-session.sh` passes through
+`ftll up`; `ftll-desktop --snap` scenes are byte-identical to before.
+
+**C2 — Links.** Depends: C1.
+Scope: `crates/ftll-link`: `Transport` (memory, TCP, stdio), symmetric request/reply framing,
+`Hello.role`, reconnect with backoff, lanes (ticket, binary frames, credits). Protocol v3 `link` and
+`lane` modules. `ftll-client` and the satellite server move onto it.
+Owns: `crates/ftll-link`, `ftll-protocol/src/{link,lane}.rs`, `ftll-client/src/connection.rs`.
+Evidence: property test of framing over all three transports; a 500 MB blob lane runs while a chat
+stream on the control link keeps p99 delta latency under 5 ms; existing reconnect tests pass on
+`ftll-link`.
+
+**C3 — Trust.** Depends: C2. Parallel with C4.
+Scope: TLS with a pinned self-signed certificate, pairing links and QR, device tokens (hashed),
+scopes, pending approval with the comparison phrase, revocation that drops live links;
+`ftll pair`, `ftll join`, `ftll devices`; keychain storage.
+Owns: `ftll-link/src/{tls,pairing}.rs`, `ftll-commander/src/auth.rs`, `ftll-protocol/src/machine.rs`
+(device part), CLI subcommands.
+Evidence: child-process Fleet test: join with a code succeeds; reused, expired and wrong-fingerprint
+codes fail; a `read` client is refused `message.send`; revoking a satellite closes its link within
+1 s and its next connect is refused; a packet capture of the LAN link shows no plaintext token.
+
+**C4 — Commander core.** Depends: C2. Two units, in order.
+*C4a — registry and mirror.* `crates/ftll-commander` with its own log; machine registry and status;
+`subscribe_log` on the satellite; the mirror and its projections; serving `subscribe_thread` from
+the mirror with `ThreadSnapshot.log`; re-emitting shell events. Adds the wrapping `Command`/`Event`
+variants per subject.
+*C4b — routing and placement.* Logical projects and checkouts; `thread.create` with a machine or
+placement; routing of every machine command; `delivery: now | when_online` and the per-machine
+outbox; `ErrorCode::Unreachable`; real `ftll up` (both roles over a memory link) and
+`ftll commander`.
+Owns: `crates/ftll-commander/src/{registry,mirror,router,placement,directory}.rs`,
+`ftll-protocol/src/placement.rs`, `ftll-satellite/src/uplink.rs`.
+Evidence: (a) Fleet of one commander and two satellites: a thread created on satellite 2 through the
+commander streams to the client; kill satellite 2 mid-run and restart it: the mirror ends
+event-for-event equal to the satellite's log, the client saw no duplicate and no gap. (b) With
+satellite 2 down, the thread is still readable, a `now` send fails `Unreachable`, a `when_online`
+send is delivered exactly once after restart. (c) The whole existing `ftll-ui` test suite and
+`e2e-first-session` pass through a commander unchanged. (d) `scripts/e2e/two-satellites.sh` with
+big-pickle on both. (e) Added delta latency through the commander measured and under 2 ms on
+loopback.
+
+**C5 — Fleet UI.** Depends: C3, C4b.
+Scope: Machines screen (status, load, drift, pair with QR, approve, revoke, rename), machine picker
+on a new thread, machine badge and offline state on threads, "send when it's back" and "move"
+prompts, "Connect to a commander…" on first run.
+Owns: `ftll-ui/src/machines/`, `ftll-client` fleet topic.
+Evidence: Runtime tests for each action; snaps for online, offline, pending-approval and drift;
+`--realtime --script` against a child-process Fleet: pair a third satellite from the UI by pasting
+its link, start a thread on it, see the reply.
+
+**C6 — Config push.** Depends: C4b. Parallel with C5, C7, H1.
+Scope: MCP servers, skills, agent profiles and secrets on the commander; bundles with `rev`;
+`config.apply`/`config.applied`; the satellite applies to OpenCode (runtime MCP, config patch,
+FTLL-owned config dir); the commander's content-addressed blob store (skills travel as blobs);
+drift; settings UI for MCP servers, skills and secrets.
+Owns: `ftll-commander/src/config/`, `ftll-commander/src/blobs.rs`, `ftll-satellite/src/config.rs`, `ftll-opencode/src/config.rs`,
+`ftll-protocol/src/config.rs`, `ftll-ui/src/settings/config/`.
+Evidence: add an MCP server in the UI → `GET /api/mcp` on both satellites' OpenCode lists it with no
+restart; add a skill → `/api/skill` lists it and a big-pickle thread activates it; a secret used by
+an MCP server's env never appears in any SQLite file or log under either data dir (grep in the
+test); a satellite that was offline converges on reconnect and shows drift until then.
+
+**C7 — FTLL MCP server and thread tools.** Depends: C4b. Parallel with C5, C6, H1.
+Scope: `crates/ftll-mcp`; hosting on the satellite and attaching to OpenCode; **resolve caller
+identity first** (§3.7) and write down which mechanism was used; `hub.tool_call` uplink; tools
+`ftll_thread`, `ftll_machines`, `ask_user`; a registry other units add tools to.
+Owns: `crates/ftll-mcp`, `ftll-satellite/src/mcp.rs`, `ftll-commander/src/tools/`.
+Evidence: scripted backend: a thread on satellite 1 launches a child on satellite 2, waits, reads
+its transcript; a forged `thread` argument cannot read another project's thread.
+`scripts/e2e/delegate.sh`: big-pickle on satellite 1 is told to launch a thread with brief "Reply
+with exactly: pong"; a thread appears on satellite 2 whose last assistant message is `pong`.
+
+**P1 — Service and app packaging.** Depends: C4b. Parallel with wave C5–C7.
+Scope: `ftll service install|uninstall|status|logs` for launchd and systemd user units;
+`FTLL.app` bundle with the embedded `ftll` and first-run start; `ftll doctor`.
+Owns: `apps/cli/src/{service,doctor}.rs`, `apps/desktop` bundle script.
+Evidence: on this Mac, install the `up` service into a throwaway label and data dir, `launchctl`
+shows it running, kill -9 it and it returns, uninstall removes the plist; generated systemd unit
+checked with `systemd-analyze verify` in a Linux container; the bundled app starts its embedded
+`ftll up` on a clean data dir.
+
+> **Milestone A — multi-machine FTLL.** After C1–C7 and P1: one app, a commander, any number of
+> machines, central MCP and skills, agents that start threads on other machines.
+
+**H1 — Hub core.** Depends: C4b (tools need C7, which may land in parallel; H1 registers into it).
+Scope: hub enable and disable; hub tables; inbox, feeders from the mirror, coalescing, the wake
+loop; circuit breaker; PM thread creation, host choice and the `ftll-captain` profile; rotation and
+fallback; context injection through instruction entries; `subscribe_hub`; the hub page shell with
+Overview and the PM chat beside it; sidebar Hubs section.
+Owns: `ftll-commander/src/hub/{mod,inbox,wake,breaker,rotation,context}.rs`,
+`ftll-protocol/src/hub/{project,inbox}.rs`, `ftll-ui/src/hub/{mod,overview}.rs`.
+Evidence: scripted Fleet: enabling a hub creates a PM thread on the right machine; a worker thread
+finishing on satellite 2 wakes the PM once with a batch that names it; 6 scripted churn wakes in
+3 minutes trip the breaker and raise an alert; turn 41 starts a fresh session whose first message is
+the rotation brief; the instruction entry on a worker's OpenCode session contains the goal and is
+under the cap; a non-hub thread has no entry. Snaps of the hub page. `scripts/e2e/hub.sh` with
+big-pickle: send the PM "Reply with exactly: ack" and get `ack`.
+
+**H2 — Memory.** Depends: H1, C7. Parallel with H3–H6.
+Scope: memory files, revisions, revert, search, disk safety, requests, habits; `project_memory`
+(without dream actions); Memory tab.
+Owns: `ftll-commander/src/hub/memory.rs`, `ftll-protocol/src/hub/memory.rs`, `ftll-ui/src/hub/memory.rs`.
+Evidence: revision conflict on a stale `expected_revision`; a worker cannot write
+`INSTRUCTIONS.md`; a symlink or `..` path is refused; an agent edit that drops an open `R-n` line is
+refused; promote a habit from the UI and it appears in `INSTRUCTIONS.md` with a user-signed
+revision. Runtime tests and snaps for the tab. big-pickle: told to append one exact line to
+`facts/test.md`, and the file has it.
+
+**H3 — Board.** Depends: H1, C7.
+Scope: tasks, dependencies, leases, review state and cap, channels, posts, mentions, peer notices;
+`project_board`; Board tab; the inbox events it feeds.
+Owns: `ftll-commander/src/hub/board.rs`, `ftll-protocol/src/hub/board.rs`, `ftll-ui/src/hub/board.rs`.
+Evidence: two workers on two satellites race to claim one task and exactly one wins; an expired
+lease emits `lease_expired` and wakes the PM; completing a dependency unblocks its dependents; a
+third review round is refused until a user grants it. Runtime tests and snaps.
+
+**H4 — Outbox and the decision queue.** Depends: H1, C7.
+Scope: `notify_user`, options and answers, attention policy, quiet hours, DND, digest, catch-up
+brief; the fleet-wide decision queue folding Outbox, approvals, questions and alerts;
+`subscribe_fleet` queue part; "Needs you" panel, desktop notifications, dock badge.
+Owns: `ftll-commander/src/hub/outbox.rs`, `ftll-commander/src/queue.rs`,
+`ftll-protocol/src/hub/outbox.rs`, `ftll-ui/src/queue/`, `ftll-ui/src/hub/outbox.rs`.
+Evidence: an approval raised on satellite 2 and an Outbox question from a PM both appear in one
+queue in order; answering the approval from the queue resumes the run on satellite 2; an
+`attention` item inside quiet hours raises no notification but is in the queue, and `urgent` does
+notify; the catch-up brief lists what happened during DND. `--realtime --script`: answer a
+question by clicking its recommended option and see the PM's inbox event.
+
+**H5 — Artifacts.** Depends: H1, C7, C6 (blob store), C2 (blob lanes).
+Scope: versioned artifacts on the blob store, kinds, pin, archive, restore, comments with anchors;
+native renderers; "open HTML in browser" from a signed, expiring commander URL; `project_artifact`;
+Artifacts tab.
+Owns: `ftll-commander/src/hub/artifact.rs`,
+`ftll-protocol/src/hub/artifact.rs`, `ftll-ui/src/hub/artifacts/`.
+Evidence: an agent on satellite 2 publishes a 5 MB image by upload and the app on the commander
+renders it; publishing the same slug makes version 2 and version 1 stays readable; a comment
+anchored to a text range survives a new version when the text is still there; an expired preview
+URL returns 403. Snaps per kind.
+
+**H6 — Automations.** Depends: H1, C7.
+Scope: the scheduler, schedules, triggers, actions, pause and resume, missed-fire rule, the webhook
+endpoint; `schedule_timer` and friends in `project_hub`; Automation tab with the schedule editor.
+Owns: `ftll-commander/src/scheduler/`, `ftll-protocol/src/automation.rs`, `ftll-ui/src/hub/automation.rs`.
+Evidence: with an injected clock: a fixed-time timer in another timezone fires at the right instant
+across a DST change; a timer missed during a commander restart fires once; a webhook with the wrong
+secret is refused; a "thread finished" trigger starts a templated thread on the chosen satellite.
+`scripts/e2e/automation.sh`: an interval automation starts a big-pickle thread that replies `pong`.
+
+> **Milestone B — project managers.** After H1–H6: a per-project manager with memory, a Board, a
+> decision queue, artifacts and schedules, across machines.
+
+**H7 — Captains.** Depends: H1, H3, H4.
+Scope: captain entity, create, promote, demote, archive, delete; crew membership and crew events
+into the captain's inbox; the Drive with revisions and `captain_drive`; `CREW.md` injection;
+"crew runs on"; Captain view (overview, issues, crew beside the chat, drive) and a sidebar Captains
+section.
+Owns: `ftll-commander/src/captain/`, `ftll-protocol/src/captain.rs`, `ftll-ui/src/captains/`.
+Evidence: scripted: a captain launches three crew threads restricted to satellite 2 and all three
+run there; each crew turn end reaches the captain's inbox; a crew thread's instruction entry
+contains `CREW.md`; a promoted thread keeps its transcript; a captain cannot edit a file (the
+profile denies it). `scripts/e2e/captain.sh`: a big-pickle captain is told to start one crew thread
+with brief "Reply with exactly: pong" and then report; the crew thread says `pong`. Snaps and one
+`--realtime --script` creating a captain from the UI.
+
+**H8 — Dreaming.** Depends: H2, H3.
+Scope: dream runs, triggers, the dream worker and its read-only profile, coverage, `dream_inputs`
+and `dream_finish`, proposals into the Board and habits, per-run revert, time cap and `partial`,
+code-drift check (runs on a satellite that has a checkout); dream list in the Memory tab.
+Owns: `ftll-commander/src/hub/dream.rs`, `ftll-protocol/src/hub/dream.rs`, `ftll-ui/src/hub/dreams.rs`.
+Evidence: scripted dream edits two facts files and proposes one task and one habit; reverting the
+run restores both files to their prior revisions; the worker's attempt to write `INSTRUCTIONS.md`
+is refused; an idle trigger fires only after `idle_minutes` with `min_events` inputs; a run past its
+cap ends `partial` with its edits kept; a memory line citing a deleted path is flagged.
+
+**H9 — Thread transfer.** Depends: C4b, C2. Parallel with H7, H8.
+Scope: `thread.move` per §2.4 with receipts at each step, session export and import with the
+handoff-brief fallback, cleanup; "Move to machine…" in the UI and `ftll_thread move`.
+Owns: `ftll-commander/src/transfer.rs`, `ftll-satellite/src/transfer.rs`,
+`ftll-opencode/src/session_transfer.rs`.
+Evidence: a thread with one unpushed commit and one uncommitted edit moves from satellite 1 to 2:
+same `ThreadId`, full transcript, commit and edit present in the new worktree, source worktree
+gone; killing the commander between export and import and restarting completes the move once;
+`scripts/e2e/move.sh`: after the move a big-pickle follow-up on satellite 2 answers a question
+whose answer is only in the earlier conversation.
+
+**H10 — Swarms.** Depends: H7, H3.
+Scope: `swarm.launch`, placement by capacity and checkout, `max_parallel`, retries, rollup,
+`collect`, `ftll_swarm`; the rollup row and swarm view.
+Owns: `ftll-commander/src/swarm.rs`, `ftll-ui/src/captains/swarm.rs`.
+Evidence: a 12-item swarm with `max_parallel: 4` over two satellites never has more than 4 running,
+uses both machines, and emits exactly one settled event; killing one satellite mid-swarm
+re-places its queued items and retries its running ones per policy. `scripts/e2e/swarm.sh`: 4 items
+on big-pickle, each replying with its own key.
+
+**P2 — SSH bootstrap.** Depends: C3, P1. Parallel with H7–H9.
+Scope: `ftll machines add --ssh` (push binary, stdio link, `--install`), `--listen tailscale`,
+"Add machine over SSH" in the Machines screen.
+Owns: `apps/cli/src/ssh.rs`, `ftll-link/src/stdio.rs` additions.
+Evidence: against `ssh localhost` with a second data dir: the machine appears online, runs a
+thread, and with `--install` survives the SSH session ending.
+
+**P3 — Export, import, backup.** Depends: H5. Parallel with H10.
+Scope: `ftll export` and `ftll import` of commander state with checksums, a moved-to marker so two
+commanders never run the same fleet, nightly SQLite online backup.
+Owns: `apps/cli/src/transfer.rs`, `ftll-commander/src/backup.rs`.
+Evidence: export from one data dir, import into another, start it: projects, memory revisions,
+artifacts and Board are equal; the source refuses to start as a commander without an override;
+a corrupted bundle is refused by checksum.
+
+**H11 — Hub finish.** Depends: H2–H7.
+Scope: Threads tab with the five groups, PM view filter and folded inbox cards, cross-project
+`message_project` and `list_hubs`, `bootstrap_project`, Board grooming, role tags on usage.
+Owns: `ftll-ui/src/hub/threads.rs`, `ftll-commander/src/hub/{federation,bootstrap,grooming}.rs`.
+Evidence: a message with hop count 3 is refused; a bootstrap retried with the same dedupe key
+creates nothing twice; snaps of both filter modes.
+
+> **Milestone C — captains, swarms and dreaming.** After H7–H11 and P2–P3.
+
+### 7.3 Order and parallelism
+
+```text
+wave 0   merge composer → approvals → transcript → sidebar
+wave 1   C1
+wave 2   C2
+wave 3   C3 ‖ C4a → C4b
+wave 4   C5 ‖ C6 ‖ C7 ‖ H1 ‖ P1                         → Milestone A
+wave 5   H2 ‖ H3 ‖ H4 ‖ H5 ‖ H6                         → Milestone B
+wave 6   H7 ‖ H8 ‖ H9 ‖ P2
+wave 7   H10 ‖ H11 ‖ P3                                 → Milestone C
+```
+
+T3 parity units that are not in this plan (git, terminal, diff pane, palette, settings, accounts)
+run alongside from wave 4 on. They are satellite features and reach the app through the commander's
+routing with no extra work; the terminal unit uses the lanes from C2.
+
+### 7.4 Risks to resolve early
+
+1. **Caller identity for MCP calls** (C7): unverified how OpenCode tells an MCP server which session
+   is calling. The capability-token fallback works regardless.
+2. **Experimental OpenCode endpoints**: runtime MCP, config patch, instruction entries, session
+   export and import are all under `/api/experimental` in 2.4.6. Each use sits behind a
+   `Capabilities` flag in `ftll-opencode` with a fallback (restart with new config; prompt-prefix
+   context; handoff brief), so an OpenCode bump cannot break the build.
+3. **Mirror latency and size** (C4a): measured in the unit; if the mirror write is the bottleneck,
+   publish to subscribers before the commit and commit in batches, as the satellite already does
+   for backend events. The mirror roughly doubles transcript storage; text is small and blobs are
+   not mirrored.
+4. **big-pickle obeying tool-call briefs**: the e2e scripts depend on a free model calling a named
+   tool. Each script retries once and the scripted-backend test is the gate; the real-model script
+   is the proof.

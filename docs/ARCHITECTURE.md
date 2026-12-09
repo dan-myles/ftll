@@ -1,35 +1,52 @@
 # Architecture
 
+FTLL is moving to a commander machine that owns every project, captain and config, with satellites
+that run agents on each machine ([COMMANDER.md](COMMANDER.md)). Today one role exists, the
+satellite, run by the `ftll` binary; the commander arrives in units C4a and C4b.
+
 ## Layers
 
 ```text
-apps/desktop, apps/web, apps/mobile      Rune hosts. No logic of their own.
+apps/desktop (ftll-desktop), apps/web,   Rune hosts. No logic of their own.
+apps/mobile
         │
 crates/ftll-ui                           State, views, scenes. Reaches machines only through ftll-client.
         │
-crates/ftll-client                       One daemon connection: reconnect, resume, and the state fold.
+crates/ftll-client                       One connection: reconnect, resume, and the state fold.
         │
 crates/ftll-protocol                     The contract. Versioned, JSON lines, transport-agnostic.
+
+apps/cli (ftll)                          The headless binary: `ftll up`, `ftll satellite`, `ftll doctor`.
         │
-apps/daemon (ftlld)                      One per machine. Owns everything on that machine.
-        │
-crates/ftll-backend                      The Backend trait and Capabilities.
-        │
-crates/ftll-opencode, (later) others     Each drives one agent harness.
+crates/ftll-satellite                    The satellite role, a library: owns everything on its machine.
+        │                    \
+crates/ftll-store                 crates/ftll-backend      The event log and projections; the Backend trait.
+                                         │
+                                  crates/ftll-opencode, (later) others   Each drives one agent harness.
+
+crates/ftll-link                         Machine links (transports, symmetric framing, reconnect, lanes),
+                                         used by the commander and satellites from unit C2 on.
+crates/ftll-design                       The design system and its gallery.
+crates/ftll-testkit                      Dev-only: scripted backend, test client, a Fleet of child `ftll`s.
 ```
 
 Dependencies point down only. Hosts depend on `ftll-ui` and pick a connection from `ftll-client`;
-`ftll-ui` never depends on the daemon or a backend; backends never depend on each other.
+`ftll-ui` never depends on a role or a backend; backends never depend on each other. `apps/cli`
+depends on the roles; `ftll-satellite` depends on `ftll-store` and the backends. The commander
+(`ftll-commander`, later) depends on `ftll-store` and `ftll-link` and never on a backend crate,
+which is how "the commander never runs a model" is enforced by the build.
 
 ## Rules that keep multi-machine cheap
 
 1. **The UI never touches the machine.** No `std::fs`, git or process calls in `ftll-ui` or the hosts.
-   Everything goes through `ftlld`, including on the local machine. `ftll-client` is the one place
-   an app reaches a machine: it connects, and starts the local `ftlld` when none answers.
+   Everything goes through the protocol, including on the local machine: to the commander once it
+   exists, to `ftll up`'s satellite until then. `ftll-client` is the one place an app reaches a
+   machine: it connects, and starts the local `ftll up` when none answers.
 2. **The protocol assumes a network.** Every connection starts with a version handshake. Events carry a
    `Seq` from the daemon's log, and clients resume from the last one they saw.
-3. **A daemon is an environment.** Projects, threads and accounts belong to one machine. The UI merges
-   many daemons into one view.
+3. **A satellite is an environment.** Checkouts, threads and accounts belong to one machine. The
+   commander merges every satellite into one view, so the app holds one connection
+   ([COMMANDER.md](COMMANDER.md) section 1.3).
 4. **Bulk data gets its own stream.** Terminals and large diffs must not hold up chat events.
 
 ## Protocol
@@ -58,21 +75,42 @@ A subscription (`subscribe_shell`, `subscribe_thread`) answers with a snapshot, 
 events after `after` when that cursor belongs to this log. `Welcome.log` names the log; a client
 whose cursors came from another log (wiped data, another machine) drops them.
 
-## Daemon
+## Binaries
 
-`apps/daemon` (`ftlld`), by subject:
+| Binary | Crate | What |
+| --- | --- | --- |
+| `ftll` | `apps/cli` | The headless binary. `ftll satellite [--stdio] [--port N] [--data-dir D] [--name N]` runs a satellite; `ftll up` runs everything this machine runs (only its satellite until the commander lands, on port 7420); `ftll doctor` checks OpenCode, the data folder and the port; `ftll --version`. `ftll --watchdog` is a mode only a satellite starts. |
+| `ftll-desktop` | `apps/desktop` | The Rune app. |
+
+`ftll satellite --port 0` picks a free port and prints `ftll satellite listening on ADDR` on stdout
+once it listens. `--stdio` serves one client on stdin and stdout (as over SSH), logs to stderr, and
+stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it is
+(the files keep their names, `ftlld.sqlite` and `ftlld.lock`).
+
+## Satellite
+
+`crates/ftll-satellite`, by subject:
 
 | Module | Owns |
 | --- | --- |
-| `server` | TCP on loopback, the handshake, requests, and subscriptions that replay from a cursor then follow live events |
-| `store` | SQLite (`~/.ftll/ftlld.sqlite`, or `FTLL_DATA_DIR`): the event log, projections of projects, threads, runs and items, streamed text (`item_text`, one row per append), backend sessions, command outcomes, and schema migrations |
+| `config` | Flags, environment and the data folder |
+| `server` | TCP on loopback (or one stdio stream), the handshake, requests, and subscriptions that replay from a cursor then follow live events |
+| `store` | The satellite's database (`~/.ftll/ftlld.sqlite`, or `FTLL_DATA_DIR`): `ftll-store`'s log with the satellite's own tables (backend sessions, item keys, message refs) as its own migration subject |
 | `orchestrator` | Commands and backend events in, events out. The only writer; appends and publishes under one lock, on Tokio's blocking pool, so subscribers see log order and async workers never wait on SQLite. Backend events are applied in batches |
 | `projects`, `threads` | Domain rules: folder resolution, ids, how a run's open items close |
 | `backends` | Starting the agent backends (`opencode serve`) |
 | `manage` | Thread and project management: rename and titles, shelves, order, unread, delete, fork, search, scratch folders, and a timer that wakes snoozed threads and settles idle ones |
 
-- **Event log**: every change is an event appended with a `Seq`, and the projections it changes are
-  written in the same transaction. Snapshots come from the projections; replays come from the log.
+- **Event log** (`crates/ftll-store`): every change is an event appended with a `Seq`, and the
+  projections it changes are written in the same transaction (`Store::begin` → `Append`), with any
+  rows of a role's own. The projections of projects, threads, runs and items, streamed text
+  (`item_text`, one row per append), search and command outcomes live there so every role folds
+  the same way; the commander's mirror will reuse them.
+- **Migrations per subject**: `schema_versions (subject, version)`. Each subject (`log` in
+  `ftll-store`, `satellite` in `ftll-satellite`, later the commander's and its hub's) owns its
+  tables and an ordered list of steps that never change once on main. A database from before
+  subjects (`PRAGMA user_version` 1 to 4) maps onto each subject's version once, in place, and then
+  carries `user_version` 100, which older builds refuse. Snapshots come from the projections; replays come from the log.
   The UI's state is a fold over the same events (`ftll_client::Store`), which gives reconnect,
   scrollback and multi-window sync.
 - **Search**: FTS5 indexes of thread titles and finished messages, kept as projections in the
@@ -98,16 +136,17 @@ whose cursors came from another log (wiped data, another machine) drops them.
   with runs still open ends them as interrupted, so nothing stays "running" after a crash.
 - **Backends**: one `opencode serve` per daemon, started with a password generated per process.
   Each thread keeps its OpenCode session, so a conversation continues across daemon restarts.
-- **One daemon per data folder**: `ftlld` holds `ftlld.lock` there while it runs. `opencode serve`
-  runs under `ftlld --watchdog`, a mode of the daemon binary: it starts the server as the leader of
+- **One satellite per data folder**: it holds `ftlld.lock` there while it runs. `opencode serve`
+  runs under `ftll --watchdog`, a mode of the `ftll` binary: it starts the server as the leader of
   a new process group and, when the daemon's pipe closes (however the daemon ends, SIGKILL
   included) or the server exits, stops the whole group, TERM then KILL, until nothing is left, then
   exits. No shell is involved. `opencode.pid` records the server by pid and start time, and a
   daemon that finds that very process still running stops its group before starting its own. If
   the server exits while the daemon runs, the runs it was executing fail with an error item and a
   new server starts with backoff once the old group is gone.
-- **MCP server** (planned): FTLL's agent-facing tools (open a preview, ask the user, start a parallel
-  thread), attached to every session. Every backend speaks MCP, so a tool written once works everywhere.
+- **MCP server** (planned, unit C7): FTLL's agent-facing tools, hosted by the satellite and attached
+  to every session; hub and captain tools are forwarded to the commander. Every backend speaks MCP,
+  so a tool written once works everywhere.
 
 ## Backends
 
@@ -259,7 +298,7 @@ Known costs and limits of the transcript's backend side, to revisit:
 - A call whose events a server's exit took, whose child's period died with that server and ran
   again since, can't be told apart from the later period: its card shows how the child's latest
   period ended.
-- After `ftlld` restarts, no backend session reports what was open, so it all closes as
+- After the satellite restarts, no backend session reports what was open, so it all closes as
   interrupted, subagent cards and their work included.
 
 - A shell's exit names only the shell, so the pump hands it to every session task, and each checks
@@ -279,7 +318,7 @@ simulation below. The OpenAPI spec of the pinned OpenCode version is in
 
 ## Simulation
 
-`apps/daemon/tests/simulation` is the merge gate for the session and run lifecycle. A seeded,
+`crates/ftll-satellite/tests/simulation` is the merge gate for the session and run lifecycle. A seeded,
 in-process OpenCode 2.4.6 (`world`, modelled on its source) drives the real orchestrator (with its
 store inline, `Orchestrator::new_inline`) and the OpenCode backend's session tasks
 (`OpenCode::with_api`) on a single-threaded runtime with a paused clock, so a seed is one exact
@@ -326,27 +365,35 @@ the held bytes stay within their budget after every action. Settling waits until
 server is out and no child's report waits, so a slow read-back can't land after the checks.
 `FTLL_SIM_KEYS` adds backend keys and parents to a replayed seed's trace.
 
-`cargo test -p ftll-daemon --test simulation` runs seeds 0 to 1,999 (about 30 s with 18 threads) plus the scripted
+`cargo test -p ftll-satellite --test simulation` runs seeds 0 to 1,999 (about 30 s with 18 threads) plus the scripted
 regressions in `scenarios.rs`, one per bug found. The eighth review's probes of the session task
 are kept as tests too: `crates/ftll-opencode/tests/probes.rs`, the timed-out interrupt in
-`tests/stream.rs`, and `apps/daemon/tests/sparse_bodies.rs`. `cargo test --release -p ftll-daemon --test
-simulation -- --ignored` runs 50,000 seeds (about 12 minutes in release with 18 threads). `FTLL_SIM_SEEDS`,
+`tests/stream.rs`, and `crates/ftll-satellite/tests/sparse_bodies.rs`. `cargo test --release -p ftll-satellite
+--test simulation -- --ignored` runs 50,000 seeds (about 12 minutes in release with 18 threads). `FTLL_SIM_SEEDS`,
 `FTLL_SIM_FIRST` and `FTLL_SIM_SEED` widen it or replay one seed with its full history;
 `FTLL_SIM_THREADS` sets how many seeds run at once (a third of the cores by default). Add a
 scenario for every bug it finds.
 
+## Test kit
+
+`crates/ftll-testkit` (dev-only) holds what tests across crates share: `Scripted`, a deterministic
+agent backend; `Daemon`, a satellite on it in the test's own process; `Client`, a line-protocol
+client; and `Fleet`, satellites as child `ftll` processes, each with its own data folder, `--name`
+and port 0, for anything about processes, links and restarts. Units C2 and C4 grow `Fleet` into a
+commander and N satellites. The tests that run the `ftll` binary itself live in `apps/cli/tests`.
+
 ## Client
 
-`ftll-client` runs one connection per daemon on a background thread. It reconnects with backoff,
+`ftll-client` runs one connection per machine on a background thread. It reconnects with backoff,
 resubscribes the shell and every watched thread from their cursors, and resends unanswered commands
 with their original ids. Connecting and the handshake have a deadline, and dropping the last handle
 ends the thread even mid-handshake. A welcome from another log clears everything the store held. It reports `Update`s through a callback; the Rune app forwards each with
 `AppHandle::update`, so state changes land on the UI thread and several updates in a frame commit
 once. `Store` is the pure fold the UI reads.
 
-The desktop app connects to `127.0.0.1:7420` (`FTLL_PORT`). When nothing answers, it starts the
-`ftlld` beside its own executable (else on `PATH`) in its own process group. The daemon outlives the
-window: it belongs to the machine, and the next launch reuses it.
+The desktop app connects to `127.0.0.1:7420` (`FTLL_PORT`). When nothing answers, it starts
+`ftll up` from the `ftll` beside its own executable (else on `PATH`), detached in its own process
+group. It outlives the window: it belongs to the machine, and the next launch reuses it.
 
 ## UI
 
@@ -370,8 +417,9 @@ it.
 
 | The feature... | Put it in |
 | --- | --- |
-| needs no agent (worktrees, PRs, usage, costs) | `ftlld` |
-| should be callable by the agent | FTLL's MCP server in `ftlld` |
+| needs no agent and acts on one machine (worktrees, PRs, terminals) | `ftll-satellite` |
+| is fleet-wide state (machines, projects across machines, hub, captains, config) | `ftll-commander` (see [COMMANDER.md](COMMANDER.md)) |
+| should be callable by the agent | FTLL's MCP server (`ftll-mcp`, hosted by the satellite) |
 | exists in only one harness | that backend crate, behind a `Capabilities` flag |
 | is purely visual | `ftll-ui` |
 
@@ -384,10 +432,10 @@ choice. Automatic rotation across accounts to dodge limits is off by default and
 
 ## Connecting machines
 
-1. **Loopback**: the app and `ftlld` on one machine.
-2. **SSH**: the app starts `ftlld` on a remote host and tunnels to it.
-3. **Peer-to-peer** ([iroh](https://github.com/n0-computer/iroh)): dial a daemon by its key, with NAT
-   traversal. Pairing by QR code or pasted key.
+The plan is in [COMMANDER.md](COMMANDER.md) section 2: the app talks only to the commander;
+satellites dial out to it over a memory link (`ftll up`), TCP with TLS (LAN or Tailscale) or SSH
+stdio (`ssh host ftll satellite --stdio`). Today the app and `ftll up` run on one machine over
+loopback.
 
 No extra infrastructure: FTLL runs no hosted services, cloud or relays of its own. Everything runs on
 the user's machines.

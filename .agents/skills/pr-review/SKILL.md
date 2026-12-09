@@ -152,8 +152,8 @@ If there are no violations, say so clearly and include only material residual ri
 Common high-value checks in this repo:
 
 - Dependencies are added to the root `[workspace.dependencies]` and used with `workspace = true`.
-- Crate dependencies point down (hosts → `ftll-ui` → `ftll-protocol`; `ftlld` → backends → `ftll-backend`).
-- `ftll-ui` and the hosts in `apps/` make no filesystem, git or process calls; they go through `ftlld`.
+- Crate dependencies point down (hosts → `ftll-ui` → `ftll-client` → `ftll-protocol`; `apps/cli` → roles → `ftll-store`; `ftll-satellite` → backends → `ftll-backend`). The commander never depends on a backend crate.
+- `ftll-ui` and the Rune hosts in `apps/` make no filesystem, git or process calls; they ask the commander through the protocol.
 - `ftll-protocol` changes bump `PROTOCOL_VERSION` when old peers would misread them.
 - Backend-specific features sit behind `Capabilities`, not new `Backend` methods.
 - The Rune rev changes in `Cargo.toml` and every `[patch.crates-io]` entry together.
