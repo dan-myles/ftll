@@ -25,6 +25,8 @@ pub struct State {
     pub sidebar: crate::sidebar::Sidebar,
     // Transcript
     pub transcript: crate::thread::TranscriptState,
+    // Restyle
+    pub appearance: crate::appearance::Appearance,
 }
 
 impl State {
@@ -68,7 +70,7 @@ impl State {
                 Some(outbox.send(command))
             }
             None => {
-                self.notice = Some("Not connected to ftlld yet.".into());
+                self.notice = Some("Not connected to this machine yet.".into());
                 None
             }
         }

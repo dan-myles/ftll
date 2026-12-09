@@ -4,7 +4,8 @@ use ftll_protocol::{Command, RequestId, ThreadId};
 use rune::{El, Tx};
 
 use crate::app::State;
-use crate::theme::Palette;
+use crate::appearance::TOAST_GLASS;
+use crate::theme::{Theme, glass};
 use crate::widgets;
 
 /// How long a toast stays, in seconds.
@@ -60,7 +61,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
 }
 
-pub fn view(s: &State, p: &Palette) -> Option<El> {
+pub fn view(s: &State, th: &Theme) -> Option<El> {
     let toast = s.sidebar.toast.as_ref()?;
     let undo = toast.undo.is_some().then_some(widgets::ToastAction {
         key: "toast-undo",
@@ -69,5 +70,13 @@ pub fn view(s: &State, p: &Palette) -> Option<El> {
             s.undo();
         },
     });
-    Some(widgets::toast(p, "toast", &toast.message, undo))
+    let th = glass::admitted(th, s.appearance.toast);
+    Some(widgets::toast(
+        &th,
+        "toast",
+        TOAST_GLASS,
+        &toast.message,
+        undo,
+        State::admit_toast,
+    ))
 }

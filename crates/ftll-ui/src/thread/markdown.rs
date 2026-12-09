@@ -10,18 +10,19 @@
 //! optimised). It is already part of Rune, so it adds nothing to the binary; syntect would add its
 //! regex engine and bundled syntax set, tree-sitter a C grammar per language.
 
-use rune::tok::{radius, type_};
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use rune::{El, Tx, col, row, text};
-use rune_kit::{Case, CodeFrame, Highlight, Kit, Markdown, markdown};
+use rune::{El, Tx, col, row};
+use rune_kit::{Case, CodeFrame, Highlight, Kit, Markdown, MarkdownStyle, markdown};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::Intent;
+use super::items::quiet;
 use super::links::{self, LinkTarget};
 use crate::app::State;
-use crate::theme::Palette;
+use crate::sidebar::projects::chevron;
+use crate::theme::{self, Theme, motion, radius, space, text};
 
 /// What find marks in a reply: the query, and whether this reply holds the hit being shown.
 #[derive(Debug, Clone, Copy)]
@@ -171,29 +172,56 @@ fn cut_long_lines<'a>(src: &'a str, query: Option<&str>) -> (Cow<'a, str>, Origi
     (Cow::Owned(shown.join("\n")), originals)
 }
 
+thread_local! {
+    /// The kit and Markdown style for the last theme drawn: building them costs more than a
+    /// streaming frame should spend, and they change only with the theme.
+    static STYLES: std::cell::RefCell<Option<(ThemeKey, Rc<Kit>, MarkdownStyle)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+type ThemeKey = (bool, bool, bool, u32, theme::Texture, bool);
+
+fn styles(th: &Theme) -> (Rc<Kit>, MarkdownStyle) {
+    let key = theme::key(th);
+    STYLES.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        match &*cell {
+            Some((k, kit, style)) if *k == key => (Rc::clone(kit), style.clone()),
+            _ => {
+                let kit = Rc::new(theme::kit::kit(th));
+                let style = theme::kit::markdown(th);
+                *cell = Some((key, Rc::clone(&kit), style.clone()));
+                (kit, style)
+            }
+        }
+    })
+}
+
 /// `src` as Markdown. `marks` highlights find matches when the find bar is open; the first match
 /// of the current hit is keyed [`CURRENT_MATCH`].
-pub fn view(p: &Palette, src: &str, streaming: bool, marks: Option<Marks<'_>>) -> El {
+pub fn view(th: &Theme, src: &str, streaming: bool, marks: Option<Marks<'_>>) -> El {
     let (shown, originals) = cut_long_lines(src, marks.map(|m| m.query));
     let src = shown.as_ref();
-    let frames_key = (p.dark, originals.clone());
+    let frames_key = (theme::key(th), originals.clone());
     let originals = Rc::new(originals);
-    let kit = Kit::neutral(p.dark);
-    let palette = *p;
+    let (kit, style) = styles(th);
+    let theme = *th;
     let mut md = Markdown::new(src)
+        .style(style)
         .streaming(streaming)
         .selectable(true)
-        .code_frame(move |card, frame| code_card(&palette, card, frame, &originals))
+        .code_frame(move |card, frame| code_card(&theme, card, frame, &originals))
         .code_frame_key(frames_key)
-        .code_link(p.accent, |code| links::file_ref(code).map(|file| file.url()))
+        .code_link(th.ink, |code| links::file_ref(code).map(|file| file.url()))
         .on_link_tx(|s: &mut State, url: &str, tx: &mut Tx| s.open_link(url, tx));
     if let Some(marks) = marks.filter(|m| !m.query.trim().is_empty()) {
         let found = markdown::find(src, marks.query.trim(), Case::Insensitive);
         md = md.highlights(found.into_iter().enumerate().map(|(n, ranges)| {
             let mark = match marks.current && n == 0 {
-                true => Highlight::current().key(CURRENT_MATCH),
-                false => Highlight::new(),
-            };
+                true => Highlight::current().key(CURRENT_MATCH).bg(theme.line_strong),
+                false => Highlight::new().bg(theme.select),
+            }
+            .radius(radius::CHIP);
             (ranges, mark)
         }));
     }
@@ -324,16 +352,16 @@ fn details(block: &str) -> Option<Segment<'_>> {
 /// A reply: Markdown with its `<details>` blocks as disclosures, each opened by a press.
 pub fn message(
     s: &State,
-    p: &Palette,
+    th: &Theme,
     owner: &str,
     src: &str,
     streaming: bool,
     marks: Option<Marks<'_>>,
 ) -> El {
     if !src.contains("<details") {
-        return view(p, src, streaming, marks);
+        return view(th, src, streaming, marks);
     }
-    let mut out = col().w_full().gap(8.0);
+    let mut out = col().w_full().gap(space::X2);
     let parts = segments(src);
     let last = parts.len() - 1;
     // Only the first part holding the query carries the current match.
@@ -351,7 +379,7 @@ pub fn message(
         current &= !holds_it;
         out = match part {
             Segment::Markdown(text) => out.child(col().key(format!("md-{n}")).w_full().child(view(
-                p,
+                th,
                 text,
                 streaming && n == last,
                 marks,
@@ -360,23 +388,27 @@ pub fn message(
                 let key = format!("details-{owner}-{n}");
                 let open = s.transcript.is_expanded(&key);
                 let toggle = key.clone();
-                let mut block = col().key(key).w_full().gap(6.0).child(
-                    row()
-                        .role("button")
-                        .label(summary.to_owned())
-                        .focusable(true)
-                        .gap(6.0)
-                        .center_y()
-                        .child(
-                            text(if open { "▾" } else { "▸" })
-                                .font(type_::LABEL)
-                                .color(p.muted),
-                        )
-                        .child(text(summary.to_owned()).font(type_::BODY).color(p.text))
-                        .on_press(move |s: &mut State| s.toggle(&toggle)),
+                let mut block = col().key(key).w_full().gap(space::X2).child(
+                    motion::hover(
+                        row()
+                            .role("button")
+                            .label(summary.to_owned())
+                            .focusable(true)
+                            .hit()
+                            .h(theme::size::TOOL_LINE)
+                            .px(space::X1)
+                            .ml(-space::X1)
+                            .gap(space::X2 + 2.0)
+                            .center_y()
+                            .radius(radius::CHIP),
+                        th.hover,
+                    )
+                    .child(chevron(th, open))
+                    .child(text::line(th, summary.to_owned(), text::UI_STRONG).color(th.ink))
+                    .on_press(move |s: &mut State| s.toggle(&toggle)),
                 );
                 if open {
-                    block = block.child(col().w_full().pl(18.0).child(view(p, body, false, marks)));
+                    block = block.child(col().w_full().pl(space::X5).child(view(th, body, false, marks)));
                 }
                 out.child(block)
             }
@@ -386,38 +418,28 @@ pub fn message(
 }
 
 /// A fenced code block with its language and a Copy button.
-fn code_card(p: &Palette, card: El, frame: &CodeFrame<'_>, originals: &Originals) -> El {
+fn code_card(th: &Theme, card: El, frame: &CodeFrame<'_>, originals: &Originals) -> El {
     // A block with a line cut for drawing copies as written.
     let source = match originals.get(frame.index) {
         Some(Some(original)) => original.clone(),
         _ => frame.source.to_owned(),
     };
     let language = frame.language.unwrap_or("text").to_owned();
-    let copy = row()
-        .key("copy")
-        .role("button")
-        .label("Copy code")
-        .focusable(true)
-        .px(8.0)
-        .h(22.0)
-        .center()
-        .radius(radius::SM)
-        .hover_fill(p.hover)
-        .child(text("Copy").font(type_::LABEL).color(p.muted))
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+    let copy =
+        quiet(th, "copy".into(), "Copy code", "Copy").on_press_tx(move |s: &mut State, tx: &mut Tx| {
             tx.copy(source.clone());
             s.transcript.toast = Some("Copied code".into());
         });
     col()
         .key(format!("code-{}", frame.index))
         .w_full()
-        .gap(2.0)
+        .gap(space::X1)
         .child(
             row()
                 .w_full()
-                .px(4.0)
+                .pl(space::X1)
                 .center_y()
-                .child(text(language).font(type_::LABEL.mono()).color(p.muted).grow(1.0))
+                .child(text::line(th, language, text::CODE).color(th.ink3).grow(1.0))
                 .child(copy),
         )
         .child(card)

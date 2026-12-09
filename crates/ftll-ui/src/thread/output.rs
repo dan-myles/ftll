@@ -8,13 +8,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use ftll_protocol::{ItemStatus, TurnItem, TurnItemBody, TurnItemId};
-use rune::tok::{radius, type_};
-use rune::{El, GrowthSpec, ScrollSpec, Tx, col, memo, row, text};
+use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, memo, row};
 
 use unicode_segmentation::GraphemeCursor;
 
+use super::items::quiet;
+use super::tools::DETAIL_INDENT;
 use crate::app::State;
-use crate::theme::Palette;
+use crate::theme::{self, Theme, glass, radius, space, text};
 
 /// Lines per chunk, and bytes per chunk for output with few line breaks.
 const CHUNK_LINES: usize = 64;
@@ -176,31 +177,22 @@ fn output_of<'a>(s: &'a State, item: &TurnItemId) -> Option<&'a str> {
 }
 
 /// `item`'s whole output in a scroll box that follows the end while the call runs, with Copy.
-pub fn view(s: &State, p: &Palette, item: &TurnItem, output: &str) -> El {
+pub fn view(s: &State, th: &Theme, item: &TurnItem, output: &str) -> El {
     let (count, version) = s.transcript.outputs.count(&item.id, output);
     let running = item.status == ItemStatus::Running;
     let copy = {
         let id = item.id.clone();
-        row()
-            .key("copy-output")
-            .role("button")
-            .label("Copy output")
-            .focusable(true)
-            .px(8.0)
-            .h(22.0)
-            .center()
-            .radius(radius::SM)
-            .hover_fill(p.hover)
-            .child(text("Copy output").font(type_::LABEL).color(p.muted))
-            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+        quiet(th, "copy-output".into(), "Copy output", "Copy output").on_press_tx(
+            move |s: &mut State, tx: &mut Tx| {
                 if let Some(output) = output_of(s, &id) {
                     tx.copy(output.to_owned());
                     s.transcript.toast = Some("Copied the output".into());
                 }
-            })
+            },
+        )
     };
     let (id, key_id) = (item.id.clone(), item.id.clone());
-    let (muted, accent) = (p.muted, p.accent);
+    let theme = *th;
     let chunks = col()
         .key(format!("out-{}", item.id))
         .w_full()
@@ -222,9 +214,11 @@ pub fn view(s: &State, p: &Palette, item: &TurnItem, output: &str) -> El {
                     .and_then(|f| f.output_match(&id))
                     .and_then(|at| at.checked_sub(start))
                     .filter(|&at| at < chunk.len());
-                memo(chunk_key(&id, version, i), (chunk.len(), hit), || {
-                    chunk_view(chunk, hit, muted, accent)
-                })
+                memo(
+                    chunk_key(&id, version, i),
+                    (chunk.len(), hit, theme::key(&theme)),
+                    || chunk_view(&theme, chunk, hit),
+                )
             },
         )
         .virtual_rows_version(version)
@@ -232,18 +226,16 @@ pub fn view(s: &State, p: &Palette, item: &TurnItem, output: &str) -> El {
     col()
         .key("output")
         .w_full()
-        .pl(22.0)
-        .gap(4.0)
-        .child(row().w_full().child(row().grow(1.0)).child(copy))
+        .pl(DETAIL_INDENT)
+        .gap(space::X1)
+        .child(row().w_full().child(el().grow(1.0)).child(copy))
         .child(
-            col()
+            glass::well(th, col(), radius::CONTROL)
                 .key("output-scroll")
                 .w_full()
                 .max_h(HEIGHT)
-                .px(10.0)
-                .py(6.0)
-                .radius(radius::SM)
-                .fill(p.card)
+                .px(space::X3)
+                .py(space::X2)
                 .scroll(ScrollSpec {
                     stick_bottom: running,
                 })
@@ -251,38 +243,40 @@ pub fn view(s: &State, p: &Palette, item: &TurnItem, output: &str) -> El {
         )
 }
 
-fn lines_text(lines: &str, color: rune::Color) -> El {
-    text(lines.strip_suffix('\n').unwrap_or(lines).to_owned())
-        .font(type_::LABEL.mono())
-        .color(color)
-        .wrap()
-        .selectable(true)
+fn lines_text(th: &Theme, lines: &str) -> El {
+    text::para(
+        th,
+        lines.strip_suffix('\n').unwrap_or(lines).to_owned(),
+        text::CODE,
+    )
+    .color(th.ink2)
+    .selectable(true)
 }
 
 /// One chunk of output; when find shows a match in it (`hit`, an offset into the chunk), that
 /// line is drawn on its own, highlighted and keyed, so find can scroll to the very line.
-fn chunk_view(chunk: &str, hit: Option<usize>, muted: rune::Color, accent: rune::Color) -> El {
+fn chunk_view(th: &Theme, chunk: &str, hit: Option<usize>) -> El {
     let Some(at) = hit.filter(|&at| chunk.is_char_boundary(at)) else {
-        return lines_text(chunk, muted);
+        return lines_text(th, chunk);
     };
     let line_start = chunk[..at].rfind('\n').map_or(0, |i| i + 1);
     let line_end = chunk[at..].find('\n').map_or(chunk.len(), |i| at + i + 1);
-    let mut el = col().w_full();
+    let mut e = col().w_full();
     if line_start > 0 {
-        el = el.child(lines_text(&chunk[..line_start], muted));
+        e = e.child(lines_text(th, &chunk[..line_start]));
     }
-    el = el.child(
+    e = e.child(
         col()
             .key(super::markdown::CURRENT_MATCH)
             .w_full()
-            .radius(radius::SM)
-            .fill(accent.alpha(0.28))
-            .child(lines_text(&chunk[line_start..line_end], muted)),
+            .radius(radius::CHIP)
+            .fill(th.line_strong)
+            .child(lines_text(th, &chunk[line_start..line_end])),
     );
     if line_end < chunk.len() {
-        el = el.child(lines_text(&chunk[line_end..], muted));
+        e = e.child(lines_text(th, &chunk[line_end..]));
     }
-    el
+    e
 }
 
 #[cfg(test)]

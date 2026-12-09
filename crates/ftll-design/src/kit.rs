@@ -248,6 +248,10 @@ pub fn markdown(th: &Theme) -> MarkdownStyle {
         .code_block_padding(space::X3, space::X3)
         .quote(th.line_strong, 2.0, space::X3, th.ink2)
         .rule(th.line)
+        // Tables are hairline rules on the ground, as a web page's: rune-kit's outlined table
+        // rounds its frame at 6 pt, off the radius scale.
+        .table_outline(None)
+        .table_rules(th.line)
         .body_font(th.text(text::READ))
         .heading_font(1, th.text(text::TITLE))
         .heading_font(2, th.text(text::TITLE))

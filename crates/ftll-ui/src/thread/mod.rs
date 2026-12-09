@@ -23,60 +23,50 @@ pub mod tools;
 pub use state::{Intent, TranscriptState};
 pub use timeline::ToolVisibility;
 
-use ftll_protocol::ThreadStatus;
-use rune::tok::{radius, type_};
-use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, memo, row, text};
+use ftll_protocol::TurnItemBody;
+use rune::{El, FileDialogOptions, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, el, memo, row};
 
 use crate::app::State;
 use crate::composer;
-use crate::theme::{self, Palette, Tone};
+use crate::theme::parts::{Keys, Look, Tone};
+use crate::theme::{self, Theme, dither, glass, motion, parts, radius, size, space, text};
 use timeline::Row;
 
 /// A row's height before it is measured.
 const ESTIMATED_ROW: f32 = 64.0;
 /// How far a subagent's work sits in from the card above it.
-const NEST_INDENT: f32 = 20.0;
+const NEST_INDENT: f32 = space::X5;
+/// Below this main column width the bar drops the model chip.
+const BAR_FULL: f32 = 1040.0;
 
-pub fn view(s: &State, p: &Palette) -> El {
+pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let Some(id) = &s.selected else {
-        return empty(s, p);
+        return empty(s, th, window);
     };
+    let shell_thread = s.store.shell.thread(id);
     let title = s
         .thread()
         .map(|v| v.thread.title.clone())
-        .or_else(|| s.store.shell.thread(id).map(|t| t.title.clone()))
+        .or_else(|| shell_thread.map(|t| t.title.clone()))
         .unwrap_or_default();
-    let status = if s.running() {
-        ThreadStatus::Running
-    } else {
-        ThreadStatus::Idle
+    let project = shell_thread
+        .and_then(|t| s.store.shell.projects.iter().find(|p| p.id == t.project))
+        .filter(|p| !p.sidebar.scratch)
+        .map(|p| p.name.clone());
+    let model = shell_thread.and_then(|t| t.model.clone());
+    let wide = window.0 - size::SIDEBAR >= BAR_FULL;
+    let label = s.state_label();
+    let bar_of = Bar {
+        title,
+        project,
+        model: model.filter(|_| wide),
+        label,
+        step: s.appearance.decode.step(),
+        mode: s.transcript.timeline.mode(),
+        theme: theme::key(th),
     };
-    let header = row()
-        .key("thread-header")
-        .w_full()
-        .h(44.0)
-        .px(20.0)
-        .gap(8.0)
-        .center_y()
-        .border(1.0, p.border)
-        .child(
-            text(title)
-                .key("thread-title")
-                .font(type_::TITLE)
-                .color(p.text)
-                .truncate()
-                .shrink(),
-        )
-        .children((status == ThreadStatus::Running).then(|| {
-            row()
-                .gap(6.0)
-                .center_y()
-                .child(theme::dot(p.running))
-                .child(text("Working").font(type_::LABEL).color(p.muted))
-        }))
-        .child(row().grow(1.0))
-        .child(visibility(s, p))
-        .child(theme::button(p, "find-open", "Find", Tone::Plain).on_press(|s: &mut State| s.open_find()));
+    // The bar changes only with what it shows, so typing and streaming don't rebuild it.
+    let header = memo("thread-header", hash(&bar_of), || bar(th, bar_of));
 
     let mut thread = col()
         .key("thread")
@@ -89,14 +79,14 @@ pub fn view(s: &State, p: &Palette) -> El {
         thread = thread.child(
             col()
                 .w_full()
-                .px(24.0)
-                .pt(10.0)
+                .px(space::X6)
+                .pt(space::X3)
                 .items_center()
-                .child(find::bar(find, p)),
+                .child(find::bar(find, th)),
         );
     }
-    thread = thread.child(transcript(s, p)).child(footer(s, p));
-    thread.children(images::zoomed(s, p))
+    thread = thread.child(transcript(s, th)).child(footer(s, th));
+    thread.children(images::zoomed(s, th))
 }
 
 /// The app's poll: redraws for finished image decodes.
@@ -138,86 +128,179 @@ impl State {
     }
 }
 
-/// Show all tool calls, hide the successful ones, or hide them all.
-fn visibility(s: &State, p: &Palette) -> El {
-    let current = s.transcript.timeline.mode();
+/// What the thread's bar shows.
+#[derive(Hash)]
+struct Bar {
+    title: String,
+    project: Option<String>,
+    model: Option<String>,
+    label: Option<(theme::Status, &'static str)>,
+    step: u32,
+    mode: ToolVisibility,
+    theme: (bool, bool, bool, u32, theme::Texture, bool),
+}
+
+/// The thread's bar: title, project and model chips, its state in the label voice, the tool
+/// filter and Find. A drag region, a hairline below.
+fn bar(th: &Theme, b: Bar) -> El {
+    let natural = rune::text::measure(&b.title, &[], th.text(text::UI_STRONG), None).0;
+    glass::bar(
+        th,
+        row()
+            .key("thread-header")
+            .window_drag()
+            .w_full()
+            .h(size::BAR)
+            .px(space::X5)
+            .gap(space::X2)
+            .center_y(),
+    )
+    .child(
+        text::clipped(th, b.title, text::UI_STRONG)
+            .key("thread-title")
+            .color(th.ink)
+            .shrink()
+            .min_w(natural.min(parts::TITLE_MIN * th.text_scale)),
+    )
+    .child(el().w(space::X1))
+    .children(b.project.map(|name| parts::chip(th, &name, false, Look::Rest)))
+    .children(b.model.map(|m| parts::chip(th, &m, true, Look::Rest)))
+    .children(
+        b.label
+            .map(|(status, label)| parts::state_at(th, status, label, b.step).ml(space::X2)),
+    )
+    .child(el().grow(1.0))
+    .child(visibility(th, b.mode))
+    .child(
+        theme::button_keys(th, "find-open", "Find", Tone::Quiet, Keys::Text("⌘F"))
+            .on_press(|s: &mut State| s.open_find()),
+    )
+}
+
+fn hash(v: &impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    v.hash(&mut h);
+    h.finish()
+}
+
+/// Show all tool calls, hide the successful ones, or hide them all: pill segments.
+fn visibility(th: &Theme, current: ToolVisibility) -> El {
+    let h = size::CONTROL;
     let mut group = row()
         .key("tool-visibility")
-        .gap(2.0)
+        .role("radiogroup")
+        .h(h)
         .padding(2.0)
-        .radius(radius::SM)
-        .fill(p.control);
+        .gap(2.0)
+        .radius(radius::pill(h))
+        .border(1.0, th.line);
     for mode in ToolVisibility::ALL {
         let on = mode == current;
-        group = group.child(
-            row()
-                .key(format!("tools-{mode:?}"))
-                .role("radio")
-                .label(mode.label())
-                .a11y_selected(on)
-                .focusable(true)
-                .h(24.0)
-                .px(8.0)
-                .center()
-                .radius(radius::SM)
-                .fill(if on { p.card } else { p.control })
-                .child(
-                    text(mode.label())
-                        .font(type_::LABEL)
-                        .color(if on { p.text } else { p.muted })
-                        .nowrap(),
-                )
-                .on_press(move |s: &mut State| s.set_tool_visibility(mode)),
-        );
+        let segment = row()
+            .key(format!("tools-{mode:?}"))
+            .role("radio")
+            .label(mode.label())
+            .a11y_selected(on)
+            .focusable(true)
+            .hit()
+            .h_full()
+            .px(space::X3)
+            .center()
+            .radius(radius::pill(h - 4.0));
+        let segment = if on {
+            glass::lit(th, segment)
+        } else {
+            motion::hover(segment, th.hover)
+        };
+        group =
+            group.child(
+                segment
+                    .child(
+                        text::line(th, mode.label(), if on { text::UI_STRONG } else { text::UI })
+                            .color(if on { th.ink } else { th.ink2 }),
+                    )
+                    .on_press(move |s: &mut State| s.set_tool_visibility(mode)),
+            );
     }
     group
 }
 
-fn transcript(s: &State, p: &Palette) -> El {
+fn transcript(s: &State, th: &Theme) -> El {
     let scroller = col()
         .key("transcript")
         .grow(1.0)
         .shrink()
         .w_full()
-        .px(24.0)
-        .py(20.0)
+        .px(space::X6)
+        .pt(space::X6)
+        .pb(space::X5)
         .items_center()
         .scroll(ScrollSpec { stick_bottom: true })
         .scroll_anchor()
         .on_at_bottom(|s: &mut State, at| s.transcript.at_bottom = at);
-    let placeholder = |label: &str| {
-        text(label.to_owned())
+    let placeholder = |fact: &str, sentence: &str| {
+        col()
             .key("transcript-empty")
-            .font(type_::BODY)
-            .color(p.muted)
+            .w_full()
+            .max_w(size::MEASURE)
+            .gap(space::X2)
+            .child(text::line(th, fact, text::TITLE).color(th.ink))
+            .child(text::para(th, sentence, text::READ).color(th.ink2))
     };
     let Some(view) = s.thread() else {
-        return scroller.child(placeholder("Loading…"));
+        return scroller.child(col().key("transcript-empty").w_full().max_w(size::MEASURE).child(
+            parts::running(th, dither::id::HOST, s.appearance.pacer.tick(), "Loading"),
+        ));
     };
     if view.items.is_empty() {
-        return scroller.child(placeholder("Send a message to start."));
+        return scroller.child(placeholder(
+            "Nothing here yet",
+            "Send a message to start. The agent works in this project's folder on this machine.",
+        ));
     }
     let timeline = &s.transcript.timeline;
-    let palette = *p;
-    scroller.child(
-        col()
-            .key("transcript-items")
+    let theme = *th;
+    let live = s.live().then(|| {
+        let writing = view
+            .items
+            .last()
+            .is_some_and(|i| matches!(i.body, TurnItemBody::AssistantMessage { streaming: true, .. }));
+        row()
+            .key("live")
             .w_full()
-            .max_w(theme::TRANSCRIPT_WIDTH)
-            .growth(GrowthSpec::default())
-            .virtual_rows(
-                timeline.rows.len(),
-                ESTIMATED_ROW,
-                |s: &State, i| s.transcript.timeline.keys[i].as_str().into(),
-                move |s: &State, i| row_view(s, &palette, i),
-            )
-            .virtual_rows_version(timeline.version)
-            .virtual_rows_append_only(),
-    )
+            .max_w(size::MEASURE)
+            .h(size::TOOL_LINE)
+            .center_y()
+            // The bar already says the thread is working; under the reply the strip names only
+            // what it adds: that words are arriving.
+            .child(if writing {
+                parts::running(th, dither::id::HOST, s.appearance.pacer.tick(), "Writing")
+            } else {
+                parts::thinking(th, dither::id::HOST, s.appearance.pacer.tick(), th.ink2)
+            })
+    });
+    scroller
+        .child(
+            col()
+                .key("transcript-items")
+                .w_full()
+                .max_w(size::MEASURE)
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    timeline.rows.len(),
+                    ESTIMATED_ROW,
+                    |s: &State, i| s.transcript.timeline.keys[i].as_str().into(),
+                    move |s: &State, i| row_view(s, &theme, i),
+                )
+                .virtual_rows_version(timeline.version)
+                .virtual_rows_append_only(),
+        )
+        .children(live)
 }
 
 /// One row, rebuilt only when what it shows changed.
-fn row_view(s: &State, p: &Palette, i: usize) -> El {
+fn row_view(s: &State, th: &Theme, i: usize) -> El {
     let Some(view) = s.thread() else { return col() };
     let timeline = &s.transcript.timeline;
     let (Some(row_), Some(key)) = (timeline.rows.get(i), timeline.keys.get(i)) else {
@@ -230,20 +313,20 @@ fn row_view(s: &State, p: &Palette, i: usize) -> El {
     let version = (
         timeline.row_revision(view, row_),
         s.transcript.epoch,
-        p.dark,
+        theme::key(th),
         s.transcript.images.ready(shows),
     );
     memo(key.clone(), version, || {
         s.transcript.row_builds.set(s.transcript.row_builds.get() + 1);
         let (content, depth, tight) = match *row_ {
-            Row::Item { index, depth } => (items::view(s, p, view, index), depth, false),
-            Row::Tool { index, depth, last } => (tools::call(s, p, &view.items[index]), depth, !last),
+            Row::Item { index, depth } => (items::view(s, th, view, index), depth, false),
+            Row::Tool { index, depth, last } => (tools::call(s, th, &view.items[index]), depth, !last),
             Row::Fold { first, hidden, depth } => {
-                (tools::fold(p, &view.items[first].id, hidden), depth, true)
+                (tools::fold(th, &view.items[first].id, hidden), depth, true)
             }
-            Row::TurnEnd(run) => (items::turn_end(s, p, view, &view.runs[run]), 0, false),
+            Row::TurnEnd(run) => (items::turn_end(s, th, view, &view.runs[run]), 0, false),
         };
-        let gap = if tight { 2.0 } else { 14.0 };
+        let gap = if tight { 0.0 } else { space::X4 };
         let open_card = match *row_ {
             Row::Item { index, .. } => {
                 let item = &view.items[index];
@@ -253,36 +336,37 @@ fn row_view(s: &State, p: &Palette, i: usize) -> El {
             _ => false,
         };
         match depth {
-            // An open card runs straight into its work below.
-            0 if open_card => col().w_full().child(content),
+            // An open card's work hangs right under it.
+            0 if open_card => col().w_full().pb(space::X2).child(content),
             0 => col().w_full().pb(gap).child(content),
-            // A subagent's work carries its card's tone, its content aligned with the card's.
-            depth => col()
-                .w_full()
-                .fill(items::group_tone(p))
-                .pl(12.0 + f32::from(depth - 1) * NEST_INDENT)
-                .pr(12.0)
-                .pb(gap)
-                .child(content),
+            // A subagent's work hangs under its card on a hairline, one step in per level.
+            depth => col().w_full().pl(space::X4).child(
+                col()
+                    .w_full()
+                    .pl(space::X4 + f32::from(depth - 1) * NEST_INDENT)
+                    .pb(gap)
+                    .border_sides(glass::LEFT, th.line)
+                    .child(content),
+            ),
         }
     })
 }
 
 /// Jump to latest, the last confirmation, and the composer.
-fn footer(s: &State, p: &Palette) -> El {
+fn footer(s: &State, th: &Theme) -> El {
     let mut footer = col()
         .key("thread-footer")
         .w_full()
-        .px(24.0)
-        .pb(20.0)
-        .gap(8.0)
+        .px(space::X6)
+        .pb(space::X5)
+        .gap(space::X2)
         .items_center();
-    let mut notes = row().key("transcript-notes").gap(8.0).center_y();
+    let mut notes = row().key("transcript-notes").gap(space::X2).center_y();
     let mut any = false;
     if !s.transcript.at_bottom && s.thread().is_some_and(|v| !v.items.is_empty()) {
         any = true;
         notes = notes.child(
-            theme::button(p, "jump-latest", "Jump to latest ↓", Tone::Plain).on_press_tx(
+            theme::button(th, "jump-latest", "Jump to latest ↓", Tone::Secondary).on_press_tx(
                 |s: &mut State, tx: &mut Tx| {
                     s.transcript.at_bottom = true;
                     tx.scroll_to_bottom("transcript");
@@ -293,44 +377,123 @@ fn footer(s: &State, p: &Palette) -> El {
     if let Some(toast) = &s.transcript.toast {
         any = true;
         notes = notes.child(
-            row()
-                .key("toast")
-                .role("status")
-                .h(28.0)
-                .px(12.0)
-                .center_y()
-                .radius(radius::SM)
-                .fill(p.card)
-                .border(1.0, p.border)
-                .child(text(toast.clone()).font(type_::LABEL).color(p.text).nowrap())
-                .on_press(|s: &mut State| s.transcript.toast = None),
+            glass::card(
+                th,
+                row()
+                    .key("toast")
+                    .role("status")
+                    .hit()
+                    .h(size::CONTROL)
+                    .px(space::X3)
+                    .gap(space::X2)
+                    .center_y(),
+            )
+            .child(parts::mark(th, theme::Status::Done))
+            .child(text::line(th, toast.clone(), text::UI).color(th.ink))
+            .on_press(|s: &mut State| s.transcript.toast = None),
         );
     }
     if any {
         footer = footer.child(notes);
     }
-    footer.child(composer::view(s, p))
+    footer.child(composer::view(s, th))
 }
 
-fn empty(s: &State, p: &Palette) -> El {
-    let detail = if s.store.shell.projects.is_empty() {
-        "Add a project folder in the sidebar, then start a thread in it."
+/// No thread open: a bar to hold the window by, and a card whose top band is a dither landscape,
+/// then what to do next.
+fn empty(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    let shell = &s.store.shell;
+    let first_project = shell
+        .projects
+        .iter()
+        .find(|p| !p.sidebar.archived && !p.sidebar.scratch);
+    let (place, fact, detail, action) = if shell.projects.is_empty() {
+        (
+            "Threads",
+            "Start with a project",
+            "Add a project folder in the sidebar, then start a thread in it. Each thread is one agent working in that folder.",
+            theme::button(th, "empty-browse", "Choose folder…", Tone::Primary).on_press_tx(
+                |_: &mut State, tx: &mut Tx| {
+                    let options = FileDialogOptions {
+                        title: "Add a project folder".into(),
+                        ..FileDialogOptions::default()
+                    };
+                    tx.open_folder(options, |s: &mut State, picked, _| {
+                        if let Ok(Some(path)) = picked {
+                            s.add_project(path.to_string_lossy().into_owned());
+                        }
+                    });
+                },
+            ),
+        )
+    } else if !shell.threads.is_empty() {
+        (
+            "Threads",
+            "No thread open",
+            "Pick a thread in the sidebar, or press New beside a project.",
+            theme::button_keys(
+                th,
+                "empty-open",
+                "Open the first thread",
+                Tone::Secondary,
+                Keys::Text("⌘1"),
+            )
+            .on_press(|s: &mut State| s.jump_to(1)),
+        )
     } else {
-        "Pick a thread, or press New beside a project."
+        let project = first_project.map(|p| p.id.clone());
+        (
+            "Threads",
+            "No threads yet",
+            "Pick a thread, or press New beside a project.",
+            theme::button(th, "empty-new", "New thread", Tone::Primary).on_press(move |s: &mut State| {
+                if let Some(project) = &project {
+                    s.new_thread(project.clone());
+                }
+            }),
+        )
     };
+    let width = (window.0 - size::SIDEBAR - 2.0 * space::X8).min(size::MEASURE);
+    let band = parts::empty_band(width, window);
+    let spec = dither::Spec::field(th, 6.0)
+        .intensity(0.9)
+        .reveal(th, theme::motion::FIELD_REVEAL);
+    let card = glass::card(
+        th,
+        col()
+            .key("empty")
+            .w_full()
+            .max_w(size::MEASURE)
+            .clip_rounded(theme::radius::CARD),
+    )
+    .child(parts::band(th, dither::id::EMPTY, spec, band))
+    .child(
+        col()
+            .w_full()
+            .padding(space::X8)
+            .gap(space::X3)
+            .child(parts::label(th, place, th.ink3))
+            .child(text::display(th, fact).key("title").color(th.ink))
+            .child(text::para(th, detail, text::READ).key("detail").color(th.ink2))
+            .child(row().pt(space::X2).child(action)),
+    );
     col()
-        .key("empty")
+        .key("empty-place")
         .grow(1.0)
         .w_full()
-        .center()
-        .gap(8.0)
+        .child(glass::bar(
+            th,
+            row().key("empty-bar").window_drag().w_full().h(size::BAR),
+        ))
         .child(
-            text(crate::APP_NAME)
-                .key("title")
-                .font(type_::TITLE)
-                .color(p.text),
+            col()
+                .w_full()
+                .grow(1.0)
+                .px(space::X8)
+                .pt(space::X12)
+                .items_center()
+                .child(card),
         )
-        .child(text(detail).key("detail").font(type_::BODY).color(p.muted))
 }
 
 #[cfg(test)]

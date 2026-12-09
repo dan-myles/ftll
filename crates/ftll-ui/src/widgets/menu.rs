@@ -1,9 +1,10 @@
-//! A context menu at a point: items that act on the state, separators, and headings.
+//! A context menu at a point: items that act on the state, separators, and headings. It is the
+//! `Float` glass, blurring what lies beneath while it is the window's one transient blur.
 
-use rune::tok::{radius, type_};
-use rune::{Align, El, Side, Tx, col, row, text};
+use rune::{Align, El, Side, Tx, col, row};
 
-use crate::theme::Palette;
+use crate::theme::parts::hairline;
+use crate::theme::{Theme, glass, motion, radius, size, space, text};
 
 pub const MENU_WIDTH: f32 = 220.0;
 
@@ -71,28 +72,28 @@ impl<S> Entry<S> {
     }
 }
 
-/// The menu `key`, opening `at`. Picking an item runs it and then `dismiss`; Escape or a press
-/// outside only dismisses.
+/// The menu `key`, opening `at`, drawn with `th` (the theme its blur admission gives it).
+/// Picking an item runs it and then `dismiss`; Escape or a press outside only dismisses.
+/// `mounted` runs as its glass mounts: admit it to the window's blur there.
 pub fn menu<S: 'static>(
-    p: &Palette,
+    th: &Theme,
     key: &str,
     at: &MenuAt,
     entries: Vec<Entry<S>>,
     dismiss: fn(&mut S),
+    mounted: fn(&mut S),
 ) -> El {
-    let mut list = col()
-        .key(key)
-        .role("menu")
-        .w(MENU_WIDTH)
-        .padding(4.0)
-        .gap(1.0)
-        .radius(radius::MD)
-        .fill(p.card)
-        .border(1.0, p.border)
-        .shadow(6.0, 18.0, p.shadow);
+    let mut list = glass::menu(
+        th,
+        col().key(key).role("menu").w(MENU_WIDTH).padding(space::X1 + 1.0),
+    )
+    .motion(motion::FLOAT_IN)
+    .transition(motion::float_in(th))
+    .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
+    .on_mount(move |s: &mut S, _: &mut Tx| mounted(s));
     list = match at {
         MenuAt::Point(x, y) => list.absolute(*x, *y),
-        MenuAt::Below(anchor) => list.anchored_fit(anchor.clone(), Side::Bottom, Align::End, 4.0),
+        MenuAt::Below(anchor) => list.anchored_fit(anchor.clone(), Side::Bottom, Align::End, space::X1),
     };
     list = list.raise().modal(true, dismiss);
     for entry in entries {
@@ -104,41 +105,43 @@ pub fn menu<S: 'static>(
                 danger,
                 keep_open,
                 action,
-            } => row()
-                .key(key)
-                .role("menuitem")
-                .label(label.clone())
-                .focusable(true)
-                .w_full()
-                .h(26.0)
-                .px(8.0)
-                .gap(8.0)
-                .center_y()
-                .radius(radius::SM)
-                .hover_fill(p.hover)
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                    action(s, tx);
-                    if !keep_open {
-                        dismiss(s);
-                    }
-                })
-                .child(
-                    text(label)
-                        .font(type_::BODY)
-                        .color(if danger { p.danger } else { p.text })
-                        .grow(1.0)
-                        .truncate(),
-                )
-                .children(hint.map(|hint| text(hint).font(type_::LABEL).color(p.muted).nowrap())),
-            Entry::Separator => rune::el().w_full().h(1.0).my(3.0).fill(p.border),
+            } => motion::hover(
+                row()
+                    .key(key)
+                    .role("menuitem")
+                    .label(label.clone())
+                    .focusable(true)
+                    .hit()
+                    .w_full()
+                    .h(size::ROW)
+                    .px(space::X2 + 2.0)
+                    .gap(space::X2)
+                    .center_y()
+                    .radius(radius::CONTROL),
+                th.hover,
+            )
+            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                action(s, tx);
+                if !keep_open {
+                    dismiss(s);
+                }
+            })
+            .child(
+                text::clipped(th, label, text::UI)
+                    .color(if danger { th.fail } else { th.ink })
+                    .grow(1.0)
+                    .shrink(),
+            )
+            .children(hint.map(|hint| text::line(th, hint, text::FIGURE).color(th.ink3))),
+            Entry::Separator => col().w_full().py(space::X1).child(hairline(th)),
             // Headings can explain something, so they wrap rather than cut a sentence short.
             Entry::Heading(title) => row()
                 .w_full()
-                .min_h(22.0)
-                .px(8.0)
-                .py(4.0)
+                .min_h(size::ROW - space::X1)
+                .px(space::X2 + 2.0)
+                .py(space::X1)
                 .center_y()
-                .child(text(title).font(type_::LABEL).color(p.muted).w_full().wrap()),
+                .child(text::para(th, title, text::UI).color(th.ink3).w_full()),
         });
     }
     list

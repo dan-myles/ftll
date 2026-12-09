@@ -3,17 +3,15 @@
 
 use ftll_client::ThreadView;
 use ftll_protocol::{ItemStatus, Run, RunStatus, TodoStatus, TokenUsage, TurnItem, TurnItemBody};
-use rune::tok::{radius, type_};
-use rune::{El, Tx, col, row, text};
+use rune::{El, Tx, col, el, row};
 
 use super::{diff, markdown, tools};
 use crate::app::State;
-use crate::theme::{self, Palette};
+use crate::sidebar::projects::chevron;
+use crate::theme::{Status, Theme, glass, motion, parts, radius, size, space, text};
 
-/// The tone an open subagent card and its work sit on together.
-pub fn group_tone(p: &Palette) -> rune::Color {
-    p.card.alpha(0.55)
-}
+/// The widest a user message runs before it wraps.
+const USER_MESSAGE_MAX: f32 = 540.0;
 
 /// Reasoning shows this many lines while it streams collapsed.
 const THINKING_TAIL: usize = 3;
@@ -27,36 +25,47 @@ fn marks<'a>(s: &'a State, item: &TurnItem) -> Option<markdown::Marks<'a>> {
     })
 }
 
-pub fn view(s: &State, p: &Palette, view: &ThreadView, index: usize) -> El {
+/// A quiet text button inside the transcript: Copy, Open diff, Copy output.
+pub fn quiet(th: &Theme, key: String, label: &str, words: &str) -> El {
+    motion::hover(
+        row()
+            .key(key)
+            .role("button")
+            .label(label.to_owned())
+            .focusable(true)
+            .hit()
+            .px(space::X2)
+            .h(size::CHIP)
+            .center()
+            .radius(radius::CHIP),
+        th.hover,
+    )
+    .child(text::line(th, words, text::UI).color(th.ink3))
+}
+
+pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
     let item = &view.items[index];
     let key = format!("item-{}", item.id);
     match &item.body {
         TurnItemBody::UserMessage { text: body } => {
             let current = s.transcript.find.as_ref().and_then(|f| f.current_item()) == Some(&item.id);
-            let mut bubble = col()
-                .max_w(560.0)
-                .px(14.0)
-                .py(10.0)
-                .radius(radius::LG)
-                .fill(p.card)
+            let mut bubble = glass::card(th, col().max_w(USER_MESSAGE_MAX).px(space::X4).py(space::X3))
                 .child(
-                    text(body.clone())
-                        .font(type_::BODY)
-                        .color(p.text)
-                        .wrap()
+                    text::para(th, body.clone(), text::READ)
+                        .color(th.ink)
                         .selectable(true),
                 );
             if marks(s, item).is_some() {
-                bubble = bubble.border(if current { 2.0 } else { 1.0 }, p.accent);
+                bubble = bubble.border(if current { 2.0 } else { 1.0 }, th.ink);
             }
-            row().key(key).w_full().child(row().grow(1.0)).child(bubble)
+            row().key(key).w_full().child(el().grow(1.0)).child(bubble)
         }
         TurnItemBody::AssistantMessage {
             text: body,
             streaming,
         } => col().key(key).w_full().child(markdown::message(
             s,
-            p,
+            th,
             item.id.as_str(),
             body,
             *streaming,
@@ -65,9 +74,9 @@ pub fn view(s: &State, p: &Palette, view: &ThreadView, index: usize) -> El {
         TurnItemBody::Reasoning {
             text: body,
             streaming,
-        } => reasoning(s, p, item, body, *streaming, marks(s, item)),
-        TurnItemBody::FileChange { path, diffs } => diff::view(s, p, item, path, diffs),
-        TurnItemBody::CommandExecution { .. } | TurnItemBody::Tool { .. } => tools::call(s, p, item),
+        } => reasoning(s, th, item, body, *streaming, marks(s, item)),
+        TurnItemBody::FileChange { path, diffs } => diff::view(s, th, item, path, diffs),
+        TurnItemBody::CommandExecution { .. } | TurnItemBody::Tool { .. } => tools::call(s, th, item),
         TurnItemBody::ApprovalRequest {
             action,
             resources,
@@ -82,71 +91,17 @@ pub fn view(s: &State, p: &Palette, view: &ThreadView, index: usize) -> El {
             };
             col().key(key).w_full().child(tools::line_row(
                 s,
-                p,
+                th,
                 item,
                 label,
                 &format!("{action} {}", resources.join(", ")),
                 None,
             ))
         }
-        TurnItemBody::Error { message } => banner(key, p, p.danger, "Error", message),
-        TurnItemBody::SystemNotice { message } => banner(key, p, p.muted, "Note", message),
-        TurnItemBody::TodoList { todos } => {
-            let done = todos.iter().filter(|t| t.status == TodoStatus::Completed).count();
-            let mut list = col()
-                .key(key)
-                .w_full()
-                .px(12.0)
-                .py(10.0)
-                .gap(4.0)
-                .radius(radius::MD)
-                .border(1.0, p.border)
-                .child(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .child(text("Plan").font(type_::LABEL).color(p.text))
-                        .child(
-                            text(format!("{done} of {} done", todos.len()))
-                                .font(type_::LABEL)
-                                .color(p.muted),
-                        ),
-                );
-            for (n, todo) in todos.iter().enumerate() {
-                let (mark, color) = match todo.status {
-                    TodoStatus::Completed => ("✓", p.muted),
-                    TodoStatus::InProgress => ("●", p.text),
-                    TodoStatus::Pending => ("○", p.text),
-                    TodoStatus::Cancelled => ("✕", p.muted),
-                };
-                list = list.child(
-                    row()
-                        .key(format!("todo-{n}"))
-                        .w_full()
-                        .gap(8.0)
-                        .child(
-                            text(mark)
-                                .font(type_::BODY)
-                                .color(if todo.status == TodoStatus::InProgress {
-                                    p.running
-                                } else {
-                                    p.muted
-                                })
-                                .w(14.0),
-                        )
-                        .child(
-                            text(todo.content.clone())
-                                .font(type_::BODY)
-                                .color(color)
-                                .wrap()
-                                .grow(1.0)
-                                .shrink(),
-                        ),
-                );
-            }
-            list
-        }
-        TurnItemBody::Subagent { .. } => subagent(s, p, view, index),
+        TurnItemBody::Error { message } => notice(key, th, Status::Failed, message),
+        TurnItemBody::SystemNotice { message } => notice(key, th, Status::Idle, message),
+        TurnItemBody::TodoList { todos } => plan(key, th, todos),
+        TurnItemBody::Subagent { .. } => subagent(s, th, view, index),
         TurnItemBody::Compaction { reason, summary } => {
             let label = match item.status {
                 ItemStatus::Running => "Compacting the conversation…".to_owned(),
@@ -155,65 +110,116 @@ pub fn view(s: &State, p: &Palette, view: &ThreadView, index: usize) -> El {
             };
             let toggle = format!("compaction-{}", item.id);
             let open = s.transcript.is_expanded(&toggle);
-            let mut el = col().key(key).w_full().gap(6.0).child(divider(
-                p,
+            let mut e = col().key(key).w_full().gap(space::X2).child(divider(
+                th,
                 &label,
                 summary.is_some().then_some(toggle),
             ));
             if open && let Some(summary) = summary {
-                el = el.child(markdown::view(p, summary, false, None));
+                e = e.child(markdown::view(th, summary, false, None));
             }
-            el
+            e
         }
         TurnItemBody::Usage { .. } => col().key(key),
     }
 }
 
-fn banner(key: String, p: &Palette, color: rune::Color, label: &str, message: &str) -> El {
+/// The agent's plan: a hairline card, the steps as pixels in its head, each step with its mark.
+fn plan(key: String, th: &Theme, todos: &[ftll_protocol::Todo]) -> El {
+    let status = |t: TodoStatus| match t {
+        TodoStatus::Completed => Status::Done,
+        TodoStatus::InProgress => Status::Running,
+        TodoStatus::Pending => Status::Idle,
+        TodoStatus::Cancelled => Status::Offline,
+    };
+    let done = todos.iter().filter(|t| t.status == TodoStatus::Completed).count();
+    let steps: Vec<Status> = todos.iter().map(|t| status(t.status)).collect();
+    let mut list = glass::card(
+        th,
+        col().key(key).w_full().px(space::X4).pt(space::X1).pb(space::X3),
+    )
+    .child(
+        row()
+            .w_full()
+            .h(size::ROW + space::X1)
+            .gap(space::X3)
+            .center_y()
+            .child(parts::label(th, "Plan", th.ink2))
+            .child(parts::plan_bar(th, &steps))
+            .child(el().grow(1.0))
+            .child(text::line(th, format!("{done} of {}", todos.len()), text::FIGURE).color(th.ink3)),
+    );
+    for (n, todo) in todos.iter().enumerate() {
+        let active = todo.status == TodoStatus::InProgress;
+        let gone = matches!(todo.status, TodoStatus::Completed | TodoStatus::Cancelled);
+        list = list.child(
+            row()
+                .key(format!("todo-{n}"))
+                .w_full()
+                .min_h(size::TOOL_LINE)
+                .gap(space::X2 + 2.0)
+                .center_y()
+                .child(parts::mark(th, status(todo.status)))
+                .child(
+                    text::para(
+                        th,
+                        todo.content.clone(),
+                        if active { text::UI_STRONG } else { text::UI },
+                    )
+                    .color(if gone { th.ink3 } else { th.ink })
+                    .grow(1.0)
+                    .shrink(),
+                ),
+        );
+    }
+    list
+}
+
+/// An error or a note from the backend: its mark and its words, in a hairline box.
+fn notice(key: String, th: &Theme, status: Status, message: &str) -> El {
     row()
         .key(key)
         .w_full()
-        .px(12.0)
-        .py(8.0)
-        .gap(8.0)
-        .radius(radius::MD)
-        .fill(color.alpha(0.10))
-        .child(text(label.to_owned()).font(type_::LABEL).color(color).nowrap())
+        .px(space::X3)
+        .py(space::X2 + 2.0)
+        .gap(space::X3)
+        .radius(radius::CONTROL)
+        .border(1.0, th.line)
+        .child(el().pt(space::X1 + 1.0).child(parts::mark(th, status)))
         .child(
-            text(message.to_owned())
-                .font(type_::BODY)
-                .color(p.text)
-                .wrap()
+            text::para(th, message.to_owned(), text::UI)
+                .color(th.ink)
                 .grow(1.0)
                 .shrink()
                 .selectable(true),
         )
 }
 
-/// A thin rule with a label in it; with `toggle`, a press opens what it summarises.
-fn divider(p: &Palette, label: &str, toggle: Option<String>) -> El {
-    let rule = || rune::el().h(1.0).grow(1.0).fill(p.border);
-    let mut el = row()
+/// A hairline with a label in it; with `toggle`, a press opens what it summarises.
+fn divider(th: &Theme, label: &str, toggle: Option<String>) -> El {
+    let rule = || el().h(1.0).grow(1.0).fill(th.line);
+    let mut e = row()
         .w_full()
-        .h(24.0)
-        .gap(10.0)
+        .h(size::TOOL_LINE)
+        .gap(space::X3)
         .center_y()
         .child(rule())
-        .child(text(label.to_owned()).font(type_::LABEL).color(p.muted).nowrap())
+        .child(text::line(th, label.to_owned(), text::UI).color(th.ink3))
         .child(rule());
     if let Some(key) = toggle {
-        el = el
+        e = e
             .role("button")
             .label(label.to_owned())
             .focusable(true)
+            .hit()
             .on_press(move |s: &mut State| s.toggle(&key));
     }
-    el
+    e
 }
 
 fn reasoning(
     s: &State,
-    p: &Palette,
+    th: &Theme,
     item: &TurnItem,
     body: &str,
     streaming: bool,
@@ -226,49 +232,52 @@ fn reasoning(
         (false, Some(took)) => format!("Thought for {took}"),
         (false, None) => "Thought".to_owned(),
     };
-    let header = row()
-        .key(format!("reasoning-toggle-{}", item.id))
-        .role("button")
-        .label(label.clone())
-        .focusable(true)
-        .h(24.0)
-        .gap(6.0)
-        .center_y()
-        .child(text(label).font(type_::LABEL).color(p.muted))
-        .child(
-            text(if open { "▾" } else { "▸" })
-                .font(type_::LABEL)
-                .color(p.muted),
-        )
-        .on_press(move |s: &mut State| s.toggle(&toggle));
-    let mut el = col()
+    let header = motion::hover(
+        row()
+            .key(format!("reasoning-toggle-{}", item.id))
+            .role("button")
+            .label(label.clone())
+            .focusable(true)
+            .hit()
+            .h(size::TOOL_LINE)
+            .px(space::X1)
+            .ml(-space::X1)
+            .gap(space::X2 + 2.0)
+            .center_y()
+            .radius(radius::CHIP),
+        th.hover,
+    )
+    .child(chevron(th, open))
+    .child(text::line(th, label, text::UI).color(th.ink2))
+    .on_press(move |s: &mut State| s.toggle(&toggle));
+    let mut e = col()
         .key(format!("item-{}", item.id))
         .w_full()
-        .gap(4.0)
+        .gap(space::X1)
         .child(header);
     if open {
-        el = el.child(
+        e = e.child(
             col()
                 .w_full()
-                .pl(12.0)
-                .child(markdown::view(p, body, streaming, marks)),
+                .ml(space::X1)
+                .pl(space::X4)
+                .border_sides(glass::LEFT, th.line)
+                .child(markdown::view(th, body, streaming, marks)),
         );
     } else if streaming {
         let lines: Vec<&str> = body.trim_end().lines().collect();
         let tail = lines[lines.len().saturating_sub(THINKING_TAIL)..].join("\n");
-        el = el.child(
-            text(tail)
+        e = e.child(
+            text::para(th, tail, text::UI)
                 .key("thinking-tail")
-                .font(type_::LABEL)
-                .color(p.muted)
-                .wrap()
-                .pl(12.0),
+                .color(th.ink3)
+                .pl(space::X5),
         );
     }
-    el
+    e
 }
 
-fn subagent(s: &State, p: &Palette, view: &ThreadView, index: usize) -> El {
+fn subagent(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
     let item = &view.items[index];
     let TurnItemBody::Subagent {
         agent,
@@ -284,78 +293,54 @@ fn subagent(s: &State, p: &Palette, view: &ThreadView, index: usize) -> El {
     let count = children.map_or(0, Vec::len);
     let toggle = format!("subagent-{}", item.id);
     let open = s.transcript.is_expanded(&toggle);
-    let status = match item.status {
-        ItemStatus::Running => "Working".to_owned(),
-        ItemStatus::Failed => "Failed".to_owned(),
-        ItemStatus::Completed => tools::duration(item).map_or("Done".to_owned(), |d| format!("Done in {d}")),
+    let (status, state) = match item.status {
+        ItemStatus::Running => (Status::Running, "Working".to_owned()),
+        ItemStatus::Failed => (Status::Failed, "Failed".to_owned()),
+        ItemStatus::Completed => (
+            Status::Done,
+            tools::duration(item).map_or("Done".to_owned(), |d| format!("Done in {d}")),
+        ),
     };
+    let agent = if agent.is_empty() {
+        "subagent".to_owned()
+    } else {
+        agent.clone()
+    };
+    let steps = format!("{state} · {count} {}", if count == 1 { "step" } else { "steps" });
     let header = row()
         .key(format!("subagent-header-{}", item.id))
         .role("button")
         .label(format!("Subagent {description}"))
         .focusable(true)
+        .hit()
         .w_full()
-        .gap(8.0)
+        .h(size::ROW)
+        .gap(space::X2 + 2.0)
         .center_y()
-        .child(theme::dot(match item.status {
-            ItemStatus::Running => p.running,
-            ItemStatus::Failed => p.danger,
-            ItemStatus::Completed => p.control,
-        }))
+        .child(parts::mark(th, status))
+        .child(text::line(th, agent, text::CODE).color(th.ink3))
         .child(
-            text(if agent.is_empty() {
-                "subagent".to_owned()
-            } else {
-                agent.clone()
-            })
-            .font(type_::LABEL.mono())
-            .color(p.muted)
-            .nowrap(),
-        )
-        .child(
-            text(description.clone())
-                .font(type_::BODY)
-                .color(p.text)
-                .truncate()
+            text::clipped(th, description.clone(), text::UI_STRONG)
+                .color(th.ink)
                 .grow(1.0)
                 .shrink(),
         )
-        .child(
-            text(format!(
-                "{status} · {count} {}",
-                if count == 1 { "step" } else { "steps" }
-            ))
-            .font(type_::LABEL)
-            .color(p.muted)
-            .nowrap(),
-        )
-        .child(
-            text(if open { "▾" } else { "▸" })
-                .font(type_::LABEL)
-                .color(p.muted),
-        )
+        .child(text::line(th, steps, text::FIGURE).color(th.ink3))
+        .child(chevron(th, open))
         .on_press(move |s: &mut State| s.toggle(&toggle));
-    // Open, the card and its work share one tone, so they read as one group without a box
-    // inside a box; closed, it is a bordered card.
-    let mut card = col()
+    // A hairline card, open or closed; open, its work hangs beneath it on a rule.
+    let card = col()
         .key(format!("item-{}", item.id))
         .w_full()
-        .px(12.0)
-        .py(10.0)
-        .gap(8.0)
-        .radius(radius::MD);
-    card = match open {
-        true => card.fill(group_tone(p)),
-        false => card.border(1.0, p.border),
-    }
-    .child(header);
+        .px(space::X4)
+        .py(space::X2)
+        .gap(space::X2);
+    let mut card = glass::card(th, card).child(header);
     if open && !prompt.is_empty() {
         card = card.child(
-            text(prompt.clone())
+            text::para(th, prompt.clone(), text::UI)
                 .key("subagent-prompt")
-                .font(type_::LABEL)
-                .color(p.muted)
-                .wrap(),
+                .color(th.ink2),
         );
     }
     // An open card shows its work below it: its result is left out only when one of those
@@ -371,7 +356,8 @@ fn subagent(s: &State, p: &Palette, view: &ThreadView, index: usize) -> El {
             col()
                 .key("subagent-result")
                 .w_full()
-                .child(markdown::view(p, result, false, None)),
+                .pb(space::X2)
+                .child(markdown::view(th, result, false, None)),
         );
     }
     card
@@ -398,7 +384,7 @@ pub fn usage_label(usage: &TokenUsage) -> String {
 }
 
 /// Where a turn ended: how, after how long, at what cost, and Copy for its reply.
-pub fn turn_end(s: &State, p: &Palette, view: &ThreadView, run: &Run) -> El {
+pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run) -> El {
     let elapsed = run.ended_at.map(|end| tools::format_ms(end - run.started_at));
     let usage = s
         .transcript
@@ -418,63 +404,47 @@ pub fn turn_end(s: &State, p: &Palette, view: &ThreadView, run: &Run) -> El {
     facts.extend(how.map(str::to_owned));
     facts.extend(elapsed);
     facts.extend(usage);
-    let color = if how.is_some() { p.danger } else { p.muted };
-    let mut el = row()
-        .key(format!("end-{}", run.id))
-        .w_full()
-        .h(26.0)
-        .gap(10.0)
-        .center_y()
-        .child(
-            text(facts.join(" · "))
-                .key("turn-facts")
-                .font(type_::LABEL)
-                .color(color)
-                .nowrap(),
-        );
-    // The reply is gathered when Copy is pressed, so drawing a turn's end never scans the thread.
-    {
-        let run_id = run.id.clone();
-        el = el.child(
-            row()
-                .key(format!("copy-{}", run.id))
-                .role("button")
-                .label("Copy reply")
-                .focusable(true)
-                .px(8.0)
-                .h(22.0)
-                .center()
-                .radius(radius::SM)
-                .hover_fill(p.hover)
-                .child(text("Copy").font(type_::LABEL).color(p.muted))
-                .on_press_tx(move |s: &mut State, tx: &mut Tx| {
-                    let Some(view) = s.thread() else { return };
-                    let reply = view
-                        .items
-                        .iter()
-                        .filter(|i| i.run.as_ref() == Some(&run_id) && i.parent.is_none())
-                        .filter_map(|i| match &i.body {
-                            TurnItemBody::AssistantMessage { text, .. } => Some(text.as_str()),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n\n");
-                    if reply.is_empty() {
-                        s.transcript.toast = Some("This turn has no reply to copy".into());
-                        return;
-                    }
-                    tx.copy(reply);
-                    s.transcript.toast = Some("Copied the reply".into());
-                }),
-        );
-    }
     if how.is_some() {
         return col()
             .key(format!("end-{}", run.id))
             .w_full()
-            .child(divider(p, &facts.join(" · "), None).key("turn-facts"));
+            .child(divider(th, &facts.join(" · "), None).key("turn-facts"));
     }
-    el
+    // The reply is gathered when Copy is pressed, so drawing a turn's end never scans the thread.
+    let run_id = run.id.clone();
+    let copy = quiet(th, format!("copy-{}", run.id), "Copy reply", "Copy").on_press_tx(
+        move |s: &mut State, tx: &mut Tx| {
+            let Some(view) = s.thread() else { return };
+            let reply = view
+                .items
+                .iter()
+                .filter(|i| i.run.as_ref() == Some(&run_id) && i.parent.is_none())
+                .filter_map(|i| match &i.body {
+                    TurnItemBody::AssistantMessage { text, .. } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            if reply.is_empty() {
+                s.transcript.toast = Some("This turn has no reply to copy".into());
+                return;
+            }
+            tx.copy(reply);
+            s.transcript.toast = Some("Copied the reply".into());
+        },
+    );
+    row()
+        .key(format!("end-{}", run.id))
+        .w_full()
+        .h(size::TOOL_LINE)
+        .gap(space::X2)
+        .center_y()
+        .child(
+            text::line(th, facts.join(" · "), text::FIGURE)
+                .key("turn-facts")
+                .color(th.ink3),
+        )
+        .child(copy)
 }
 
 #[cfg(test)]

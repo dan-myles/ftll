@@ -3,19 +3,23 @@
 //! its output as it streams.
 
 use ftll_protocol::{ItemStatus, TurnItem, TurnItemBody, TurnItemId};
-use rune::tok::{radius, type_};
-use rune::{El, col, row, text};
+use rune::{El, col, row};
 use serde_json::Value;
 
 use super::{images, markdown, output, timeline};
 use crate::app::State;
-use crate::theme::{self, Palette};
+use crate::sidebar::projects::chevron;
+use crate::theme::{Status, Theme, glass, motion, parts, radius, size, space, text};
 
 /// A group longer than this shows its last few calls and folds the rest.
 /// Output lines a running command shows, and an expanded call shows before scrolling.
 const LIVE_TAIL: usize = 6;
 /// A line of the live tail is cut at this many characters.
 const TAIL_LINE: usize = 400;
+/// The verb's column, so targets line up down a turn.
+const VERB_WIDTH: f32 = 96.0;
+/// How far a call's details sit in: past its mark, under its verb.
+pub const DETAIL_INDENT: f32 = space::X5;
 
 /// How one call reads in the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,117 +143,130 @@ pub fn format_ms(ms: i64) -> String {
     }
 }
 
-fn status_color(p: &Palette, status: ItemStatus) -> rune::Color {
-    match status {
-        ItemStatus::Running => p.running,
-        ItemStatus::Completed => p.control,
-        ItemStatus::Failed => p.danger,
+fn status(item: &TurnItem) -> Status {
+    match (&item.body, item.status) {
+        (TurnItemBody::ApprovalRequest { decision: None, .. }, ItemStatus::Running) => Status::Waiting,
+        (_, ItemStatus::Running) => Status::Running,
+        (_, ItemStatus::Completed) => Status::Done,
+        (_, ItemStatus::Failed) => Status::Failed,
     }
 }
 
-/// One call's line. `toggle` is the expansion key a press flips, when it has more to show.
+/// One call's line: its pixel mark, the verb, the target in mono, how long it took. `toggle` is
+/// the expansion key a press flips, when it has more to show.
 pub fn line_row(
     s: &State,
-    p: &Palette,
+    th: &Theme,
     item: &TurnItem,
     verb: &str,
     detail: &str,
     toggle: Option<String>,
 ) -> El {
     let open = toggle.as_ref().is_some_and(|k| s.transcript.is_expanded(k));
+    let status = status(item);
+    let active = matches!(status, Status::Running | Status::Waiting);
     let mut line = row()
         .key(format!("line-{}", item.id))
         .w_full()
-        .h(26.0)
-        .px(6.0)
-        .gap(8.0)
+        .h(size::TOOL_LINE)
+        .px(space::X1)
+        .ml(-space::X1)
+        .gap(space::X2 + 2.0)
         .center_y()
-        .radius(radius::SM)
-        .child(theme::dot(status_color(p, item.status)))
-        .child(text(verb.to_owned()).font(type_::LABEL).color(p.muted).nowrap())
+        .radius(radius::CHIP)
+        .child(parts::mark(th, status))
         .child(
-            text(detail.to_owned())
-                .font(type_::LABEL.mono())
-                .color(if item.status == ItemStatus::Failed {
-                    p.danger
+            text::clipped(
+                th,
+                verb.to_owned(),
+                if status == Status::Waiting {
+                    text::UI_STRONG
                 } else {
-                    p.text
+                    text::UI
+                },
+            )
+            .color(if active { th.ink } else { th.ink2 })
+            .w(VERB_WIDTH * th.text_scale),
+        )
+        .child(
+            text::clipped(th, detail.to_owned(), text::CODE)
+                .color(if item.status == ItemStatus::Failed {
+                    th.fail
+                } else {
+                    th.ink2
                 })
-                .truncate()
                 .grow(1.0)
                 .shrink(),
         )
-        .children(duration(item).map(|d| text(d).font(type_::LABEL).color(p.muted).nowrap()));
+        .children(duration(item).map(|d| text::line(th, d, text::FIGURE).color(th.ink3)));
     if let Some(key) = toggle {
-        line = line
-            .role("button")
-            .label(format!("{verb} {detail}"))
-            .focusable(true)
-            .hover_fill(p.hover)
-            .child(
-                text(if open { "▾" } else { "▸" })
-                    .font(type_::LABEL)
-                    .color(p.muted),
-            )
-            .on_press(move |s: &mut State| s.toggle(&key));
+        line = motion::hover(
+            line.role("button")
+                .label(format!("{verb} {detail}"))
+                .focusable(true)
+                .hit(),
+            th.hover,
+        )
+        .child(chevron(th, open))
+        .on_press(move |s: &mut State| s.toggle(&key));
     }
     line
 }
 
 /// The fold control of a long run of calls: how many earlier calls are folded, or "Show fewer".
-pub fn fold(p: &Palette, first: &TurnItemId, hidden: usize) -> El {
+pub fn fold(th: &Theme, first: &TurnItemId, hidden: usize) -> El {
     let key = timeline::fold_key(first);
     let label = match hidden {
         0 => "Show fewer tool calls".to_owned(),
         1 => "1 earlier tool call".to_owned(),
         n => format!("{n} earlier tool calls"),
     };
-    row()
-        .key(format!("fold-tools-{first}"))
-        .role("button")
-        .label(label.clone())
-        .focusable(true)
-        .h(24.0)
-        .px(6.0)
-        .center_y()
-        .gap(8.0)
-        .radius(radius::SM)
-        .hover_fill(p.hover)
-        .child(text(label).font(type_::LABEL).color(p.muted))
-        .child(
-            text(if hidden == 0 { "▾" } else { "▸" })
-                .font(type_::LABEL)
-                .color(p.muted),
-        )
-        .on_press(move |s: &mut State| s.toggle(&key))
+    motion::hover(
+        row()
+            .key(format!("fold-tools-{first}"))
+            .role("button")
+            .label(label.clone())
+            .focusable(true)
+            .hit()
+            .h(size::TOOL_LINE)
+            .px(space::X1)
+            .ml(-space::X1)
+            .center_y()
+            .gap(space::X2 + 2.0)
+            .radius(radius::CHIP),
+        th.hover,
+    )
+    .child(chevron(th, hidden == 0))
+    .child(text::line(th, label, text::UI).color(th.ink3))
+    .on_press(move |s: &mut State| s.toggle(&key))
 }
 
 /// One call: its line, the live tail of a running command, and its details when expanded.
-pub fn call(s: &State, p: &Palette, item: &TurnItem) -> El {
+pub fn call(s: &State, th: &Theme, item: &TurnItem) -> El {
     let line = describe(item);
     let toggle = format!("tool-{}", item.id);
     let open = s.transcript.is_expanded(&toggle);
     let mut el = col().key(format!("item-{}", item.id)).w_full().child(line_row(
         s,
-        p,
+        th,
         item,
         line.verb,
         &line.detail,
         Some(toggle),
     ));
     if open {
-        el = el.child(details(s, p, item));
+        el = el.child(details(s, th, item));
     } else if let TurnItemBody::CommandExecution {
         output: Some(output), ..
     } = &item.body
         && item.status == ItemStatus::Running
     {
-        el = el.child(output_block(p, &tail(output, LIVE_TAIL), "live"));
+        el = el.child(output_block(th, &tail(output, LIVE_TAIL), "live"));
     }
     if let TurnItemBody::Tool { images: shown, .. } = &item.body
         && !shown.is_empty()
     {
-        el = el.child(images::strip(s, p, item.id.as_str(), shown));
+        el = el.child(images::strip(s, th, item.id.as_str(), shown));
     }
     el
 }
@@ -269,42 +286,42 @@ fn tail(text: &str, lines: usize) -> String {
     out.join("\n")
 }
 
-fn output_block(p: &Palette, output: &str, key: &str) -> El {
-    col().key(key.to_owned()).w_full().pl(22.0).child(
-        col()
+fn output_block(th: &Theme, output: &str, key: &str) -> El {
+    col().key(key.to_owned()).w_full().pl(DETAIL_INDENT).child(
+        glass::well(th, col(), radius::CONTROL)
             .w_full()
-            .px(10.0)
-            .py(6.0)
-            .radius(radius::SM)
-            .fill(p.card)
+            .px(space::X3)
+            .py(space::X2)
             .child(
-                text(output.to_owned())
-                    .font(type_::LABEL.mono())
-                    .color(p.muted)
-                    .wrap()
+                text::para(th, output.to_owned(), text::CODE)
+                    .color(th.ink2)
                     .selectable(true),
             ),
     )
 }
 
-fn details(s: &State, p: &Palette, item: &TurnItem) -> El {
-    let mut box_ = col().key("details").w_full().gap(6.0).pb(4.0);
+fn details(s: &State, th: &Theme, item: &TurnItem) -> El {
+    let mut box_ = col()
+        .key("details")
+        .w_full()
+        .gap(space::X2)
+        .pt(space::X1)
+        .pb(space::X2);
     match &item.body {
         TurnItemBody::CommandExecution {
             command,
             output,
             exit_code,
         } => {
-            box_ = box_.child(output_block(p, &format!("$ {command}"), "command"));
+            box_ = box_.child(output_block(th, &format!("$ {command}"), "command"));
             if let Some(output) = output {
-                box_ = box_.child(output::view(s, p, item, output));
+                box_ = box_.child(output::view(s, th, item, output));
             }
             if let Some(code) = exit_code.filter(|c| *c != 0) {
                 box_ = box_.child(
-                    text(format!("exit {code}"))
-                        .font(type_::LABEL.mono())
-                        .color(p.danger)
-                        .ml(22.0),
+                    text::line(th, format!("exit {code}"), text::CODE)
+                        .color(th.fail)
+                        .ml(DETAIL_INDENT),
                 );
             }
         }
@@ -322,8 +339,8 @@ fn details(s: &State, p: &Palette, item: &TurnItem) -> El {
                 box_ = box_.child(
                     col()
                         .w_full()
-                        .pl(22.0)
-                        .child(markdown::view(p, &fenced, false, None)),
+                        .pl(DETAIL_INDENT)
+                        .child(markdown::view(th, &fenced, false, None)),
                 );
                 if let Some(calls) = metadata.get("toolCalls").and_then(Value::as_array) {
                     for (n, nested) in calls.iter().enumerate() {
@@ -331,21 +348,19 @@ fn details(s: &State, p: &Palette, item: &TurnItem) -> El {
                         let state = nested.get("status").and_then(Value::as_str).unwrap_or_default();
                         let args = nested.get("input").map(Value::to_string).unwrap_or_default();
                         box_ = box_.child(
-                            text(format!("{tool}({args})  {state}"))
+                            text::clipped(th, format!("{tool}({args})  {state}"), text::CODE)
                                 .key(format!("nested-{n}"))
-                                .font(type_::LABEL.mono())
-                                .color(p.muted)
-                                .truncate()
-                                .ml(22.0),
+                                .color(th.ink2)
+                                .ml(DETAIL_INDENT),
                         );
                     }
                 }
             } else if !input.is_null() {
                 let pretty = serde_json::to_string_pretty(input).unwrap_or_default();
-                box_ = box_.child(output_block(p, &pretty, "input"));
+                box_ = box_.child(output_block(th, &pretty, "input"));
             }
             if let Some(output) = output {
-                box_ = box_.child(output::view(s, p, item, output));
+                box_ = box_.child(output::view(s, th, item, output));
             }
         }
         _ => {}

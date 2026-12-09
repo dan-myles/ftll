@@ -1,33 +1,37 @@
-//! The app shell: sidebar beside the selected thread, and the connection banner.
+//! The app shell: the window as one flat plane, the sidebar flush left with the FTLL mark and its
+//! trail, the selected thread beside it, and the connection banner.
 
 mod state;
 
 pub use state::State;
 
 use ftll_client::Connection;
-use rune::tok::type_;
-use rune::{Cx, El, KeyEvent, Tx, col, row, text};
+use rune::{Cx, El, KeyEvent, Tx, col, row};
 
-use crate::theme::{self, Palette};
+use crate::theme::{self, Status, Theme, glass, parts, space, text};
 use crate::{sidebar, thread};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let p = theme::palette(cx.system_dark());
-    row()
-        .w_full()
+    let th = s.theme(cx);
+    ftll_design::theme::install(&th, cx);
+    let window = cx.window_size();
+    let main = col()
+        .key("main")
+        .grow(1.0)
+        .shrink()
+        .w(0.0)
         .h_full()
-        .fill(p.bg)
-        .child(sidebar::view(s, &p))
-        .child(
-            col()
-                .key("main")
-                .grow(1.0)
-                .h_full()
-                .children(banner(s, &p))
-                .child(thread::view(s, &p)),
-        )
-        // Sidebar & thread management
-        .children(sidebar::overlays(s, &p))
+        .children(banner(s, &th))
+        .child(thread::view(s, &th, window));
+    // Sidebar & thread management
+    let overlays = sidebar::overlays(s, &th);
+    parts::window(
+        &th,
+        Default::default(),
+        Some(sidebar::view(s, &th)),
+        main,
+        overlays,
+    )
 }
 
 /// App-wide keys the focused control didn't use.
@@ -44,11 +48,13 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let sidebar = sidebar::poll(s, now, tx);
     // Transcript: finished image decodes.
     let thread = thread::poll(s, now, tx);
-    sidebar || thread
+    // Restyle: the live dither's 12 fps step, the bar's state label, and the transient blur.
+    let motion = s.poll_motion(now, tx);
+    sidebar || thread || motion
 }
 
 /// One line about the connection or the last failure, when there is something to say.
-fn banner(s: &State, p: &Palette) -> Option<El> {
+fn banner(s: &State, th: &Theme) -> Option<El> {
     let message = match (&s.store.connection, &s.notice, &s.store.last_error) {
         (Connection::Disconnected { reason }, _, _) => reason.clone(),
         (_, Some(notice), _) => notice.clone(),
@@ -59,9 +65,13 @@ fn banner(s: &State, p: &Palette) -> Option<El> {
         row()
             .key("banner")
             .w_full()
-            .px(16.0)
-            .py(8.0)
-            .fill(p.card)
-            .child(text(message).font(type_::LABEL).color(p.danger).wrap()),
+            .min_h(theme::size::BAR)
+            .px(space::X5)
+            .py(space::X2)
+            .gap(space::X3)
+            .center_y()
+            .border_sides(glass::BOTTOM, th.line)
+            .child(parts::mark(th, Status::Failed))
+            .child(text::para(th, message, text::UI).color(th.ink).grow(1.0).shrink()),
     )
 }

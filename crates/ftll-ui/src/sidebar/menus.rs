@@ -5,8 +5,9 @@ use rune::{El, Tx};
 
 use super::{MenuPage, Target};
 use crate::app::State;
-use crate::theme::Palette;
-use crate::widgets::{self, Entry};
+use crate::appearance::{CONFIRM_GLASS, MENU_GLASS};
+use crate::theme::{Theme, glass};
+use crate::widgets::{self, Entry, Question};
 
 fn close(s: &mut State) {
     s.sidebar.menu = None;
@@ -183,7 +184,7 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
 }
 
 /// The open context menu, if any.
-pub fn view(s: &State, p: &Palette) -> Option<El> {
+pub fn view(s: &State, th: &Theme) -> Option<El> {
     let menu = s.sidebar.menu.as_ref()?;
     let entries = match &menu.target {
         Target::Thread(id) => thread_entries(s, id, menu.page),
@@ -192,23 +193,43 @@ pub fn view(s: &State, p: &Palette) -> Option<El> {
     if entries.is_empty() {
         return None;
     }
-    Some(widgets::menu(p, "context-menu", &menu.at, entries, close))
+    let th = glass::admitted(th, s.appearance.menu);
+    Some(widgets::menu(
+        &th,
+        MENU_GLASS,
+        &menu.at,
+        entries,
+        close,
+        State::admit_menu,
+    ))
 }
 
-/// The delete question, while one is asked.
-pub fn confirm(s: &State, p: &Palette) -> Option<El> {
-    let thread = s.sidebar.confirm_delete.as_ref()?;
-    let title = s
-        .store
-        .shell
-        .thread(thread)
-        .map_or_else(|| thread.to_string(), |t| t.title.clone());
+/// The delete question's layer: the question while one is asked, and its glass as it leaves.
+pub fn confirm(s: &State, th: &Theme) -> Option<El> {
+    let question = s.sidebar.confirm_delete.as_ref().map(|thread| {
+        s.store
+            .shell
+            .thread(thread)
+            .map_or_else(|| thread.to_string(), |t| t.title.clone())
+    });
+    // The layer covers the window, so it stays mounted only while it asks or while its glass is
+    // still leaving with the blur.
+    let leaving = s.appearance.blur.holder() == Some(CONFIRM_GLASS);
+    if question.is_none() && !leaving {
+        return None;
+    }
+    let title = question.map(|title| format!("Delete “{title}”?"));
+    let th = glass::admitted(th, s.appearance.confirm);
     Some(widgets::confirm(
-        p,
+        &th,
         "confirm-delete",
-        &format!("Delete “{title}”?"),
-        "The thread and its OpenCode session are deleted. This can't be undone.",
-        ("Delete", State::confirm_delete),
-        State::cancel_delete,
+        CONFIRM_GLASS,
+        title.as_deref().map(|title| Question {
+            title,
+            body: "The thread and its OpenCode session are deleted. This can't be undone.",
+            yes: ("Delete", State::confirm_delete),
+            no: State::cancel_delete,
+        }),
+        State::admit_confirm,
     ))
 }

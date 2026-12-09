@@ -2,15 +2,17 @@
 //! numbers, and "Open diff" for the Git pane.
 
 use ftll_protocol::{FilePatch, ItemStatus, TurnItem};
-use rune::tok::{radius, type_};
-use rune::{Color, El, col, row, text};
+use rune::{El, col, row};
 
+use super::items::quiet;
 use super::{Intent, tools};
 use crate::app::State;
-use crate::theme::Palette;
+use crate::theme::{Theme, glass, motion, radius, size, space, text};
 
 /// Lines shown before "Show all" on a long patch.
 const PREVIEW_LINES: usize = 14;
+/// The line number column: five digits of `CODE`.
+const NUMBER_WIDTH: f32 = 36.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineKind {
@@ -88,23 +90,11 @@ pub fn lines(patch: &str) -> Vec<Line<'_>> {
 }
 
 /// `+3 −1`, in the colours the lines use.
-pub fn counts(p: &Palette, additions: u32, deletions: u32) -> El {
+pub fn counts(th: &Theme, additions: u32, deletions: u32) -> El {
     row()
-        .gap(6.0)
-        .child(
-            text(format!("+{additions}"))
-                .font(type_::LABEL.mono())
-                .color(added(p)),
-        )
-        .child(
-            text(format!("−{deletions}"))
-                .font(type_::LABEL.mono())
-                .color(p.danger),
-        )
-}
-
-fn added(p: &Palette) -> Color {
-    p.running
+        .gap(space::X2)
+        .child(text::line(th, format!("+{additions}"), text::FIGURE).color(th.ok))
+        .child(text::line(th, format!("−{deletions}"), text::FIGURE).color(th.fail))
 }
 
 /// A path as its file name and, when it has one, the folder it is in.
@@ -117,7 +107,7 @@ fn name_and_folder(path: &str) -> (&str, Option<&str>) {
 }
 
 /// A `file_change` item: one card per changed file, each with its diff.
-pub fn view(s: &State, p: &Palette, item: &TurnItem, path: &str, diffs: &[FilePatch]) -> El {
+pub fn view(s: &State, th: &Theme, item: &TurnItem, path: &str, diffs: &[FilePatch]) -> El {
     let key = format!("item-{}", item.id);
     if diffs.is_empty() {
         let verb = match item.status {
@@ -128,16 +118,16 @@ pub fn view(s: &State, p: &Palette, item: &TurnItem, path: &str, diffs: &[FilePa
         return col()
             .key(key)
             .w_full()
-            .child(tools::line_row(s, p, item, verb, path, None));
+            .child(tools::line_row(s, th, item, verb, path, None));
     }
-    let mut cards = col().key(key).w_full().gap(8.0);
+    let mut cards = col().key(key).w_full().gap(space::X2);
     for (index, diff) in diffs.iter().enumerate() {
-        cards = cards.child(file_card(s, p, item, index, diff));
+        cards = cards.child(file_card(s, th, item, index, diff));
     }
     cards
 }
 
-fn file_card(s: &State, p: &Palette, item: &TurnItem, index: usize, diff: &FilePatch) -> El {
+fn file_card(s: &State, th: &Theme, item: &TurnItem, index: usize, diff: &FilePatch) -> El {
     let (name, folder) = name_and_folder(&diff.path);
     let expand_key = format!("diff-{}-{index}", item.id);
     let expanded = s.transcript.expanded.contains(&expand_key);
@@ -149,68 +139,61 @@ fn file_card(s: &State, p: &Palette, item: &TurnItem, index: usize, diff: &FileP
     };
     let open = {
         let (item, path) = (item.id.clone(), diff.path.clone());
-        row()
-            .key(format!("open-diff-{}-{index}", item))
-            .role("button")
-            .label("Open diff")
-            .focusable(true)
-            .px(8.0)
-            .h(22.0)
-            .center()
-            .radius(radius::SM)
-            .hover_fill(p.hover)
-            .child(text("Open diff").font(type_::LABEL).color(p.muted))
-            .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
-                s.emit_intent(
-                    Intent::OpenDiff {
-                        item: item.clone(),
-                        path: path.clone(),
-                    },
-                    tx,
-                )
-            })
+        quiet(
+            th,
+            format!("open-diff-{}-{index}", item),
+            "Open diff",
+            "Open diff",
+        )
+        .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
+            s.emit_intent(
+                Intent::OpenDiff {
+                    item: item.clone(),
+                    path: path.clone(),
+                },
+                tx,
+            )
+        })
     };
     let header = row()
         .w_full()
-        .h(32.0)
-        .px(10.0)
-        .gap(8.0)
+        .h(size::BAR - space::X3)
+        .pl(space::X3)
+        .pr(space::X1)
+        .gap(space::X2)
         .center_y()
-        .child(text(name.to_owned()).font(type_::LABEL).color(p.text).nowrap())
+        .border_sides(glass::BOTTOM, th.line)
+        .child(text::line(th, name.to_owned(), text::CODE).color(th.ink))
         .child(
-            text(folder.unwrap_or_default().to_owned())
-                .font(type_::LABEL)
-                .color(p.muted)
-                .truncate()
+            text::clipped(th, folder.unwrap_or_default().to_owned(), text::CODE)
+                .color(th.ink3)
                 .grow(1.0)
                 .shrink(),
         )
-        .child(counts(p, diff.additions, diff.deletions))
+        .child(counts(th, diff.additions, diff.deletions))
         .child(open);
     let hit = s
         .transcript
         .find
         .as_ref()
         .and_then(|f| f.patch_match(&item.id, index));
-    let mut body = col().w_full().py(4.0);
+    let mut body = col().w_full().py(space::X1);
     for (n, line) in all[..shown].iter().enumerate() {
-        let drawn = line_view(p, line);
+        let drawn = line_view(th, line);
         body = body.child(match hit == Some(n) {
-            true => drawn
-                .key(super::markdown::CURRENT_MATCH)
-                .fill(p.accent.alpha(0.28)),
+            true => drawn.key(super::markdown::CURRENT_MATCH).fill(th.line_strong),
             false => drawn,
         });
     }
-    let mut card = col()
-        .key(format!("diff-card-{}-{index}", item.id))
-        .w_full()
-        .radius(radius::MD)
-        .border(1.0, p.border)
-        .fill(p.card)
-        .clip_rounded(radius::MD)
-        .child(header)
-        .child(body);
+    let mut card = glass::card(
+        th,
+        col()
+            .key(format!("diff-card-{}-{index}", item.id))
+            .w_full()
+            .clip_rounded(radius::CARD),
+    )
+    .child(header)
+    .child(body);
     if all.len() > PREVIEW_LINES {
         let label = if expanded {
             "Show less".to_owned()
@@ -218,62 +201,59 @@ fn file_card(s: &State, p: &Palette, item: &TurnItem, index: usize, diff: &FileP
             format!("Show all {} lines", all.len())
         };
         card = card.child(
-            row()
-                .key(format!("toggle-{expand_key}"))
-                .role("button")
-                .label(label.clone())
-                .w_full()
-                .h(26.0)
-                .px(10.0)
-                .center_y()
-                .hover_fill(p.hover)
-                .child(text(label).font(type_::LABEL).color(p.muted))
-                .on_press(move |s: &mut State| s.toggle(&expand_key)),
+            motion::hover(
+                row()
+                    .key(format!("toggle-{expand_key}"))
+                    .role("button")
+                    .label(label.clone())
+                    .hit()
+                    .w_full()
+                    .h(size::TOOL_LINE)
+                    .px(space::X3)
+                    .center_y()
+                    .border_sides(glass::TOP, th.line),
+                th.hover,
+            )
+            .child(text::line(th, label, text::UI).color(th.ink3))
+            .on_press(move |s: &mut State| s.toggle(&expand_key)),
         );
     }
     card
 }
 
-fn line_view(p: &Palette, line: &Line<'_>) -> El {
+fn line_view(th: &Theme, line: &Line<'_>) -> El {
     let (fill, sign, color) = match line.kind {
-        LineKind::Added => (Some(added(p).alpha(0.14)), "+", p.text),
-        LineKind::Removed => (Some(p.danger.alpha(0.14)), "−", p.text),
-        LineKind::Context => (None, " ", p.muted),
+        LineKind::Added => (Some(th.add_bg), "+", th.ink),
+        LineKind::Removed => (Some(th.del_bg), "−", th.ink),
+        LineKind::Context => (None, " ", th.ink2),
         LineKind::Hunk => {
             return row()
                 .w_full()
-                .h(18.0)
-                .px(10.0)
+                .h(space::X5)
+                .px(space::X3)
                 .center_y()
-                .child(text("⋯").font(type_::LABEL.mono()).color(p.muted));
+                .fill(th.well)
+                .child(text::line(th, "⋯", text::CODE).color(th.ink3));
         }
     };
     let number = line.number.map(|n| n.to_string()).unwrap_or_default();
-    let mut el = row()
+    let mut e = row()
         .w_full()
-        .px(10.0)
-        .gap(8.0)
+        .px(space::X3)
+        .gap(space::X2)
+        .child(text::line(th, number, text::CODE).color(th.ink3).w(NUMBER_WIDTH))
+        .child(text::line(th, sign, text::CODE).color(th.ink3).w(space::X2 + 2.0))
         .child(
-            text(number)
-                .font(type_::LABEL.mono())
-                .color(p.muted)
-                .w(34.0)
-                .nowrap(),
-        )
-        .child(text(sign).font(type_::LABEL.mono()).color(p.muted).w(10.0))
-        .child(
-            text(line.text.to_owned())
-                .font(type_::LABEL.mono())
+            text::clipped(th, line.text.to_owned(), text::CODE)
                 .color(color)
-                .truncate()
                 .grow(1.0)
                 .shrink()
                 .selectable(true),
         );
     if let Some(fill) = fill {
-        el = el.fill(fill);
+        e = e.fill(fill);
     }
-    el
+    e
 }
 
 #[cfg(test)]

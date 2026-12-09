@@ -1,48 +1,46 @@
-//! The composer: a multiline field with Send, or Stop while the agent runs.
+//! The composer: a multiline field with Send, or Stop while the agent runs. A card in the dock,
+//! with the round send button.
 
-use rune::tok::{radius, type_};
-use rune::{El, col, row, text_input};
+use rune::{El, col, el, row, text_input};
 
 use crate::app::State;
-use crate::theme::{self, Palette, Tone};
+use crate::theme::{Theme, glass, parts, size, space, text};
 
-pub fn view(s: &State, p: &Palette) -> El {
+pub fn view(s: &State, th: &Theme) -> El {
     let running = s.running();
-    let field = text_input(&s.composer, type_::BODY)
+    let field = text_input(&s.composer, th.text(text::READ))
         .key("composer-input")
         .label("Message")
         .placeholder(
             "Ask the agent… (Return sends, Shift+Return breaks a line)",
-            p.muted,
+            th.ink3,
         )
-        .color(p.text)
+        .color(th.ink)
         .w_full()
-        .min_h(44.0)
+        .min_h(space::X12)
         .max_h(220.0)
-        .padding(10.0)
+        .px(space::X4)
+        .pt(space::X3)
         .on_edit(|s: &mut State| &mut s.composer)
         .on_submit(|s: &mut State, _| s.send_message());
+    let empty = s.composer.text.trim().is_empty();
     let action = if running {
-        theme::button(p, "stop", "Stop", Tone::Danger).on_press(|s: &mut State| s.stop())
+        parts::send_button(th, true, false)
+            .key("stop")
+            .on_press(|s: &mut State| s.stop())
     } else {
-        theme::button(p, "send", "Send", Tone::Primary)
-            .disabled(s.composer.text.trim().is_empty())
+        parts::send_button(th, false, empty)
+            .key("send")
             .on_press(|s: &mut State| s.send_message())
     };
-    col()
-        .key("composer")
-        .w_full()
-        .max_w(theme::TRANSCRIPT_WIDTH)
-        .radius(radius::LG)
-        .fill(p.card)
-        .border(1.0, p.border)
+    glass::dock(th, col().key("composer").w_full().max_w(size::MEASURE))
         .child(field)
         .child(
             row()
                 .w_full()
-                .px(10.0)
-                .pb(10.0)
-                .child(row().grow(1.0))
+                .px(space::X3)
+                .pb(space::X3)
+                .child(el().grow(1.0))
                 .child(action),
         )
 }

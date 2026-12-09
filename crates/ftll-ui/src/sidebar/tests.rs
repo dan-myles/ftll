@@ -543,15 +543,15 @@ fn big_shell(threads: usize) -> State {
 #[test]
 fn a_sidebar_of_500_threads_builds_in_under_2_ms() {
     let s = big_shell(500);
-    let p = theme::palette(true);
+    let th = theme::Theme::new(true);
     for _ in 0..3 {
-        drop(crate::sidebar::view(&s, &p));
+        drop(crate::sidebar::view(&s, &th));
     }
     // The fastest of several builds: what the code costs, without the scheduler's noise.
     let each = (0..20)
         .map(|_| {
             let started = Instant::now();
-            drop(crate::sidebar::view(&s, &p));
+            drop(crate::sidebar::view(&s, &th));
             started.elapsed()
         })
         .min()

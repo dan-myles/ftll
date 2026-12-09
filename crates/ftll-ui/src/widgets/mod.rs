@@ -5,6 +5,6 @@ mod confirm;
 mod menu;
 mod toast;
 
-pub use confirm::confirm;
+pub use confirm::{Question, confirm};
 pub use menu::{Entry, MenuAt, menu};
 pub use toast::{ToastAction, toast};

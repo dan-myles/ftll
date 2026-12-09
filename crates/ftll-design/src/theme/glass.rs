@@ -90,12 +90,13 @@ impl Surface {
     }
 }
 
-/// Which sides of a region carry its hairline, `[left, top, right, bottom]`.
+/// Which sides of a region carry its hairline, in Rune's `border_sides` order: `[top, right,
+/// bottom, left]`.
 pub type Sides = [f32; 4];
-pub const RIGHT: Sides = [0.0, 0.0, 1.0, 0.0];
-pub const LEFT: Sides = [1.0, 0.0, 0.0, 0.0];
-pub const BOTTOM: Sides = [0.0, 0.0, 0.0, 1.0];
-pub const TOP: Sides = [0.0, 1.0, 0.0, 0.0];
+pub const TOP: Sides = [1.0, 0.0, 0.0, 0.0];
+pub const RIGHT: Sides = [0.0, 1.0, 0.0, 0.0];
+pub const BOTTOM: Sides = [0.0, 0.0, 1.0, 0.0];
+pub const LEFT: Sides = [0.0, 0.0, 0.0, 1.0];
 
 /// A region of the window's plane: `base`, and a hairline on `sides`. No radius, no shadow.
 pub fn pane(th: &Theme, e: El, sides: Sides) -> El {
@@ -297,4 +298,19 @@ pub fn float_layer(th: &Theme, key: &str, glass: Option<El>, place: impl FnOnce(
         .h_full()
         .children(scrim)
         .child(place(rune::col().key(format!("{key}-place")).children(glass)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Rune draws `border_sides` as `[top, right, bottom, left]`; each constant names its side.
+    #[test]
+    fn each_side_is_the_side_it_names() {
+        let at = |s: Sides| s.iter().position(|&w| w > 0.0);
+        assert_eq!(
+            (at(TOP), at(RIGHT), at(BOTTOM), at(LEFT)),
+            (Some(0), Some(1), Some(2), Some(3))
+        );
+    }
 }

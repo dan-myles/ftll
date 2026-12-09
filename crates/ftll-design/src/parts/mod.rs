@@ -97,29 +97,61 @@ pub fn mark(th: &Theme, s: Status) -> El {
 }
 
 /// A status mark in `c`: on a filled control, where the status colour would fight its fill.
+///
+/// Every sidebar row and tool line draws one, so it is built from as few elements as the
+/// bitmap allows: runs of pixels merge down the rows they repeat on, and the waiting ring is the
+/// box's own border.
 pub fn mark_in(s: Status, c: Color) -> El {
     let p = size::PIXEL;
-    let mut m = el().size(size::MARK, size::MARK).role("icon").label(s.name());
-    for (r, line) in s.bitmap().iter().enumerate() {
+    let m = el().size(size::MARK, size::MARK).role("icon").label(s.name());
+    if s == Status::Waiting {
+        return m
+            .border(p, c)
+            .child(el().absolute(2.0 * p, 2.0 * p).size(p, p).fill(c));
+    }
+    let (rects, n) = mark_rects(s);
+    rects[..n].iter().fold(m, |m, &[x, y, w, h]| {
+        m.child(
+            el().absolute(f32::from(x) * p, f32::from(y) * p)
+                .size(f32::from(w) * p, f32::from(h) * p)
+                .fill(c),
+        )
+    })
+}
+
+/// `s`'s bitmap as rectangles `[x, y, w, h]` in pixels: each row's runs, merged with the same
+/// run on the rows below. A fixed array and its length: no allocation, since every row of a
+/// long list draws a mark.
+fn mark_rects(s: Status) -> ([[u8; 4]; 13], usize) {
+    let mut out = [[0u8; 4]; 13];
+    let mut n = 0;
+    for (y, line) in s.bitmap().iter().enumerate() {
         let b = line.as_bytes();
         let mut x = 0;
-        while x < 5 {
+        while x < b.len() {
             if b[x] != b'#' {
                 x += 1;
                 continue;
             }
             let start = x;
-            while x < 5 && b[x] == b'#' {
+            while x < b.len() && b[x] == b'#' {
                 x += 1;
             }
-            m = m.child(
-                el().absolute(start as f32 * p, r as f32 * p)
-                    .size((x - start) as f32 * p, p)
-                    .fill(c),
-            );
+            let (x0, w, y) = (start as u8, (x - start) as u8, y as u8);
+            // The same run ending on the row above grows down; anything else starts a rectangle.
+            match out[..n]
+                .iter_mut()
+                .find(|r| r[0] == x0 && r[2] == w && r[1] + r[3] == y)
+            {
+                Some(r) => r[3] += 1,
+                None => {
+                    out[n] = [x0, y, w, 1];
+                    n += 1;
+                }
+            }
         }
     }
-    m
+    (out, n)
 }
 
 /// Four L-shaped ticks just outside `e`'s corners: keyboard focus, and the thing `↵` answers.
@@ -209,4 +241,31 @@ pub fn marked(th: &Theme, s: Status, label: &str) -> El {
         .center_y()
         .child(mark(th, s))
         .child(text::line(th, label, text::UI).color(th.ink))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The merged rectangles cover exactly the bitmap's pixels, each once.
+    #[test]
+    fn mark_rects_cover_the_bitmap() {
+        for s in Status::ALL {
+            let mut grid = [[0u8; 5]; 5];
+            let (rects, n) = mark_rects(s);
+            for &[x, y, w, h] in &rects[..n] {
+                for row in grid.iter_mut().skip(y.into()).take(h.into()) {
+                    for cell in row.iter_mut().skip(x.into()).take(w.into()) {
+                        *cell += 1;
+                    }
+                }
+            }
+            for (y, line) in s.bitmap().iter().enumerate() {
+                for (x, b) in line.bytes().enumerate() {
+                    assert_eq!(grid[y][x], u8::from(b == b'#'), "{s:?} at {x},{y}");
+                }
+            }
+        }
+        assert_eq!(mark_rects(Status::Running).1, 1);
+    }
 }

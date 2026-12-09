@@ -18,6 +18,8 @@ pub type Scene = (&'static str, fn(&mut State));
 
 pub const SCENES: &[Scene] = &[
     ("empty", empty),
+    // Restyle: Settings' Texture Off, which draws a flat well where the empty state's band was.
+    ("empty-texture-off", empty_texture_off),
     ("projects", projects),
     ("streaming", streaming),
     ("demo", streaming),
@@ -61,6 +63,11 @@ pub fn empty(s: &mut State) {
             threads: vec![],
         }),
     });
+}
+
+pub fn empty_texture_off(s: &mut State) {
+    empty(s);
+    s.appearance.texture = crate::theme::Texture::Off;
 }
 
 fn project(id: &str, name: &str) -> Project {

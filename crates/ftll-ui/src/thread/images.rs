@@ -12,11 +12,11 @@ use std::hash::{Hash, Hasher};
 
 use base64::Engine;
 use ftll_protocol::{ImagePart, TurnItemBody};
-use rune::tok::{radius, type_};
-use rune::{El, Image, ImageCache, SurfaceFit, col, el, row, text};
+use rune::{El, Image, ImageCache, SurfaceFit, col, el, row};
 
+use super::tools::DETAIL_INDENT;
 use crate::app::State;
-use crate::theme::Palette;
+use crate::theme::{Theme, glass, radius, size, space, text};
 
 const THUMB: f32 = 112.0;
 /// Device pixels per point thumbnails decode for.
@@ -215,8 +215,12 @@ impl Images {
 }
 
 /// A strip of thumbnails; a press opens one full size.
-pub fn strip(s: &State, p: &Palette, owner: &str, images: &[ImagePart]) -> El {
-    let mut strip = row().key(format!("images-{owner}")).gap(8.0).pt(6.0);
+pub fn strip(s: &State, th: &Theme, owner: &str, images: &[ImagePart]) -> El {
+    let mut strip = row()
+        .key(format!("images-{owner}"))
+        .gap(space::X2)
+        .pt(space::X2)
+        .pl(DETAIL_INDENT);
     for (index, image) in images.iter().enumerate() {
         let uri = image.uri.clone();
         let label = image.name.clone().unwrap_or_else(|| image.mime.clone());
@@ -225,11 +229,12 @@ pub fn strip(s: &State, p: &Palette, owner: &str, images: &[ImagePart]) -> El {
             .role("button")
             .label(format!("Open {label}"))
             .focusable(true)
+            .hit()
             .size(THUMB, THUMB)
-            .radius(radius::MD)
-            .clip_rounded(radius::MD)
-            .border(1.0, p.border)
-            .fill(p.card)
+            .radius(radius::CONTROL)
+            .clip_rounded(radius::CONTROL)
+            .border(1.0, th.line)
+            .fill(th.well)
             .on_press(move |s: &mut State| s.transcript.zoom(Some(uri.clone())));
         let picture = s
             .transcript
@@ -240,19 +245,20 @@ pub fn strip(s: &State, p: &Palette, owner: &str, images: &[ImagePart]) -> El {
             Some(picture) => thumb.child(
                 el().w_full()
                     .h_full()
-                    .pixels_fit(picture.pixels(), SurfaceFit::Fit),
+                    .pixels_fit(picture.pixels(), SurfaceFit::Fit), // design: an attached picture, not texture
             ),
             None => thumb
                 .center()
-                .child(text(label).font(type_::LABEL).color(p.muted).truncate()),
+                .px(space::X2)
+                .child(text::clipped(th, label, text::FIGURE).color(th.ink3)),
         };
         strip = strip.child(thumb);
     }
     strip
 }
 
-/// The zoomed image over the transcript; a press anywhere closes it.
-pub fn zoomed(s: &State, p: &Palette) -> Option<El> {
+/// The zoomed image over the transcript, on the scrim; a press anywhere closes it.
+pub fn zoomed(s: &State, th: &Theme) -> Option<El> {
     let uri = s.transcript.zoomed.as_ref()?;
     let picture = s
         .transcript
@@ -263,16 +269,15 @@ pub fn zoomed(s: &State, p: &Palette) -> Option<El> {
     let content = match picture {
         Some(picture) => {
             let [w, h] = picture.intrinsic_size().unwrap_or([480.0, 360.0]);
-            let scale = (720.0 / w).min(520.0 / h).min(4.0);
+            let scale = (size::MEASURE / w).min(520.0 / h).min(4.0);
             el().key("zoomed-image")
                 .size(w * scale, h * scale)
-                .radius(radius::MD)
-                .clip_rounded(radius::MD)
-                .pixels_fit(picture.pixels(), SurfaceFit::Fit)
+                .radius(radius::CARD)
+                .clip_rounded(radius::CARD)
+                .border(1.0, th.line_strong)
+                .pixels_fit(picture.pixels(), SurfaceFit::Fit) // design: an attached picture, not texture
         }
-        None => text("This image could not be shown.")
-            .font(type_::BODY)
-            .color(p.muted),
+        None => text::line(th, "This image could not be shown.", text::UI).color(th.ink2),
     };
     Some(
         col()
@@ -283,11 +288,14 @@ pub fn zoomed(s: &State, p: &Palette) -> Option<El> {
             .w_full()
             .h_full()
             .center()
-            .gap(10.0)
-            .fill(p.bg.alpha(0.92))
+            .gap(space::X3)
+            .fill(th.scrim)
             .on_press(|s: &mut State| s.transcript.zoom(None))
             .child(content)
-            .child(text("Click anywhere to close").font(type_::LABEL).color(p.muted)),
+            .child(
+                glass::card(th, row().px(space::X3).h(size::CHIP).center())
+                    .child(text::line(th, "Click anywhere to close", text::UI).color(th.ink2)),
+            ),
     )
 }
 

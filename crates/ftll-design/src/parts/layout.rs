@@ -93,6 +93,12 @@ pub const BRAND_HEADER: f32 = 36.0;
 /// where `place` puts it, `list` scrolling beneath, and `foot` pinned to the bottom (machines,
 /// settings).
 pub fn sidebar(th: &Theme, place: BrandPlace, list: El, foot: El) -> El {
+    sidebar_with(th, place, None, list, foot)
+}
+
+/// [`sidebar`] with `head` held still between the brand and the scrolling `list`: a search
+/// field that stays in reach however far the list scrolls.
+pub fn sidebar_with(th: &Theme, place: BrandPlace, head: Option<El>, list: El, foot: El) -> El {
     let title = row()
         .key("sidebar-title")
         .window_drag()
@@ -132,6 +138,15 @@ pub fn sidebar(th: &Theme, place: BrandPlace, list: El, foot: El) -> El {
         .h_full()
         .child(title)
         .children(header)
+        .children(head.map(|h| {
+            col()
+                .key("sidebar-head")
+                .w_full()
+                .px(space::X2)
+                .pt(space::X1)
+                .pb(space::X2)
+                .child(h)
+        }))
         .child(
             col()
                 .key("sidebar-list")

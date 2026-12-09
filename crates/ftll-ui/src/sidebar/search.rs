@@ -3,12 +3,11 @@
 //! already has stand in, so typing never waits on the network.
 
 use ftll_protocol::{Command, RequestId, SearchHit, Shelf};
-use rune::tok::{radius, type_};
-use rune::{El, Key, KeyEvent, Tx, col, icon, row, text, text_input};
-use rune_kit::glyphs;
+use rune::{El, Key, KeyEvent, Tx, col, row, text_input};
 
 use crate::app::State;
-use crate::theme::Palette;
+use crate::theme::parts::{Glyph, Keys, glyph, key_cap};
+use crate::theme::{Theme, glass, motion, radius, size, space, text};
 
 pub const RESULT_LIMIT: u32 = 50;
 
@@ -118,43 +117,51 @@ fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
     true
 }
 
-pub fn field(s: &State, p: &Palette) -> El {
+/// The search field: a hairline box with the glass, the query, and the key that focuses it.
+pub fn field(s: &State, th: &Theme) -> El {
     row()
         .w_full()
-        .h(30.0)
-        .px(8.0)
-        .gap(6.0)
+        .h(size::CONTROL)
+        .pl(space::X2 + 2.0)
+        .pr(space::X1)
+        .gap(space::X2)
         .center_y()
-        .radius(radius::SM)
-        .fill(p.card)
-        .child(icon(&glyphs::SEARCH, 13.0).color(p.muted))
+        .radius(radius::CONTROL)
+        .border(1.0, th.line)
+        .child(glyph(Glyph::Search, th.ink3))
         .child(
-            text_input(&s.sidebar.search.query, type_::BODY)
+            text_input(&s.sidebar.search.query, th.text(text::UI))
                 .key("sidebar-search")
                 .label("Search threads")
-                .placeholder("Search threads", p.muted)
-                .color(p.text)
+                .placeholder("Search threads", th.ink3)
+                .color(th.ink)
                 .single_line()
                 .grow(1.0)
                 .on_edit(|s: &mut State| &mut s.sidebar.search.query)
                 .on_input_key(on_key),
         )
+        .children((!s.sidebar.search.active()).then(|| key_cap(th, Keys::Text("⌘⇧F"))))
 }
 
-pub fn view(s: &State, p: &Palette) -> El {
+pub fn view(s: &State, th: &Theme) -> El {
     let results = results(s);
-    let mut list = col().key("search-results").w_full().gap(1.0);
+    let mut list = col().key("search-results").w_full();
     if results.is_empty() {
         let waiting = s.sidebar.search.pending.is_some();
         list = list.child(
-            text(if waiting {
-                "Searching…"
-            } else {
-                "No threads match."
-            })
+            text::line(
+                th,
+                if waiting {
+                    "Searching…"
+                } else {
+                    "No threads match."
+                },
+                text::UI,
+            )
             .key("search-empty")
-            .font(type_::BODY)
-            .color(p.muted),
+            .color(th.ink2)
+            .px(space::X2 + 2.0)
+            .py(space::X2),
         );
     }
     for (index, hit) in results.iter().enumerate() {
@@ -168,41 +175,44 @@ pub fn view(s: &State, p: &Palette) -> El {
             .map(|p| p.name.clone())
             .unwrap_or_default();
         let open = hit.thread.clone();
+        let item = col()
+            .key(format!("hit-{}", hit.thread))
+            .role("option")
+            .label(hit.title.clone())
+            .focusable(true)
+            .hit()
+            .w_full()
+            .min_h(size::ROW)
+            .px(space::X2 + 2.0)
+            .py(space::X1 + 1.0)
+            .radius(radius::CONTROL);
+        let item = if current {
+            glass::lit(th, item)
+        } else {
+            motion::hover(item, th.hover)
+        };
         list = list.child(
-            col()
-                .key(format!("hit-{}", hit.thread))
-                .role("option")
-                .label(hit.title.clone())
-                .focusable(true)
-                .w_full()
-                .px(8.0)
-                .py(5.0)
-                .gap(2.0)
-                .radius(radius::SM)
-                .fill(if current { p.card } else { p.sidebar })
-                .hover_fill(p.hover)
-                .on_press(move |s: &mut State| {
-                    s.clear_search();
-                    s.open_thread(open.clone());
-                })
-                .child(
-                    row()
-                        .w_full()
-                        .gap(6.0)
-                        .child(
-                            text(hit.title.clone())
-                                .font(type_::BODY)
-                                .color(p.text)
-                                .grow(1.0)
-                                .truncate(),
-                        )
-                        .child(text(project).font(type_::LABEL).color(p.muted).nowrap()),
-                )
-                .children(
-                    hit.snippet
-                        .clone()
-                        .map(|snippet| text(snippet).font(type_::LABEL).color(p.muted).truncate()),
-                ),
+            item.on_press(move |s: &mut State| {
+                s.clear_search();
+                s.open_thread(open.clone());
+            })
+            .child(
+                row()
+                    .w_full()
+                    .gap(space::X2)
+                    .child(
+                        text::clipped(th, hit.title.clone(), text::UI_STRONG)
+                            .color(th.ink)
+                            .grow(1.0)
+                            .shrink(),
+                    )
+                    .child(text::line(th, project, text::UI).color(th.ink3)),
+            )
+            .children(
+                hit.snippet
+                    .clone()
+                    .map(|snippet| text::clipped(th, snippet, text::UI).color(th.ink2)),
+            ),
         );
     }
     list

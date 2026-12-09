@@ -80,3 +80,7 @@ opt-level = 2
 # 500-thread sidebar takes 2.2 ms to build on CI; at 1 it takes about what release does.
 [profile.dev.package.ftll-ui]
 opt-level = 1
+
+# The design system's parts build every row ftll-ui draws, so they get the same treatment.
+[profile.dev.package.ftll-design]
+opt-level = 1

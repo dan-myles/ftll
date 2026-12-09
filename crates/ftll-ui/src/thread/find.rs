@@ -4,13 +4,13 @@ use std::collections::HashSet;
 
 use ftll_client::ThreadView;
 use ftll_protocol::{TurnItem, TurnItemBody, TurnItemId};
-use rune::tok::{radius, type_};
-use rune::{El, TextEdit, row, text, text_input};
+use rune::{El, TextEdit, row, text_input};
 
 use super::timeline::{self, ToolVisibility};
 use super::{markdown, output};
 use crate::app::State;
-use crate::theme::{self, Palette, Tone};
+use crate::theme::parts::{Glyph, Keys, Tone, glyph};
+use crate::theme::{self, Theme, glass, size, space, text};
 
 #[derive(Debug, Default)]
 pub struct Find {
@@ -328,8 +328,8 @@ fn details_with(item: &TurnItem, text: &str, query: &str) -> Vec<String> {
         .collect()
 }
 
-/// The find bar above the transcript.
-pub fn bar(find: &Find, p: &Palette) -> El {
+/// The find bar above the transcript: a hairline card with the query, the count, and the keys.
+pub fn bar(find: &Find, th: &Theme) -> El {
     let stale = find
         .searched
         .as_ref()
@@ -340,44 +340,47 @@ pub fn bar(find: &Find, p: &Palette) -> El {
         (0, false) => "No results".into(),
         (n, false) => format!("{} of {n}", find.current + 1),
     };
-    let field = text_input(&find.query, type_::BODY)
+    let field = text_input(&find.query, th.text(text::UI))
         .key("find-input")
         .label("Find in thread")
-        .placeholder("Find in thread", p.muted)
-        .color(p.text)
+        .placeholder("Find in thread", th.ink3)
+        .color(th.ink)
+        .single_line()
         .grow(1.0)
-        .px(8.0)
-        .py(5.0)
+        .px(space::X1)
         .on_edit_opt(|s: &mut State| s.transcript.find.as_mut().map(|find| &mut find.query))
         .on_submit(|s: &mut State, tx| s.find_step(false, tx))
         .on_escape(|s: &mut State, _| s.close_find())
         .autofocus();
-    row()
-        .key("find-bar")
-        .w_full()
-        .max_w(theme::TRANSCRIPT_WIDTH)
-        .h(40.0)
-        .px(8.0)
-        .gap(6.0)
-        .center_y()
-        .radius(radius::MD)
-        .fill(p.card)
-        .border(1.0, p.border)
-        .child(field)
-        .child(
-            text(count)
-                .key("find-count")
-                .font(type_::LABEL)
-                .color(p.muted)
-                .nowrap(),
-        )
-        .child(
-            theme::button(p, "find-prev", "Previous", Tone::Plain)
-                .on_press_tx(|s: &mut State, tx| s.find_step(true, tx)),
-        )
-        .child(
-            theme::button(p, "find-next", "Next", Tone::Plain)
-                .on_press_tx(|s: &mut State, tx| s.find_step(false, tx)),
-        )
-        .child(theme::button(p, "find-close", "Done", Tone::Plain).on_press(|s: &mut State| s.close_find()))
+    glass::card(
+        th,
+        row()
+            .key("find-bar")
+            .w_full()
+            .max_w(size::MEASURE)
+            .h(size::BAR - space::X1)
+            .pl(space::X3)
+            .pr(space::X2)
+            .gap(space::X2)
+            .center_y(),
+    )
+    .child(glyph(Glyph::Search, th.ink3))
+    .child(field)
+    .child(
+        text::line(th, count, text::FIGURE)
+            .key("find-count")
+            .color(th.ink3),
+    )
+    .child(
+        theme::button(th, "find-prev", "Previous", Tone::Quiet)
+            .on_press_tx(|s: &mut State, tx| s.find_step(true, tx)),
+    )
+    .child(
+        theme::button_keys(th, "find-next", "Next", Tone::Quiet, Keys::Return)
+            .on_press_tx(|s: &mut State, tx| s.find_step(false, tx)),
+    )
+    .child(
+        theme::button_keys(th, "find-close", "Done", Tone::Secondary, Keys::Text("esc"))
+            .on_press(|s: &mut State| s.close_find()),
+    )
 }

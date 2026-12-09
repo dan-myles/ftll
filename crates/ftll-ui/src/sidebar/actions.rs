@@ -177,7 +177,7 @@ impl State {
         match &self.outbox {
             Some(outbox) => Some(outbox.send(command)),
             None => {
-                self.notice = Some("Not connected to ftlld yet.".into());
+                self.notice = Some("Not connected to this machine yet.".into());
                 None
             }
         }

@@ -1177,6 +1177,7 @@ version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
  "ftll-client",
+ "ftll-design",
  "ftll-protocol",
  "rune",
  "rune-kit",

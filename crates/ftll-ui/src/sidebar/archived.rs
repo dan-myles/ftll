@@ -1,15 +1,16 @@
 //! The archived list: threads and projects out of the sidebar, to restore or delete.
 
 use ftll_protocol::Shelf;
-use rune::tok::{radius, type_};
-use rune::{El, col, icon, row, text};
+use rune::{El, col, icon, row};
 use rune_kit::glyphs;
 
 use super::Pane;
+use super::projects::icon_button;
 use crate::app::State;
-use crate::theme::{self, Palette, Tone};
+use crate::theme::parts::{self, Tone};
+use crate::theme::{self, Theme, glass, size, space, text};
 
-pub fn view(s: &State, p: &Palette) -> El {
+pub fn view(s: &State, th: &Theme) -> El {
     let threads: Vec<_> = s
         .store
         .shell
@@ -24,55 +25,60 @@ pub fn view(s: &State, p: &Palette) -> El {
         .iter()
         .filter(|p| p.sidebar.archived)
         .collect();
-    let mut list = col().key("archived").w_full().gap(4.0).child(
+    let mut list = col().key("archived").w_full().child(
         row()
             .w_full()
-            .gap(6.0)
+            .h(size::ROW)
+            .pl(space::X1)
+            .gap(space::X1)
             .center_y()
             .child(
-                row()
-                    .key("archived-back")
-                    .role("button")
-                    .label("Back to threads")
-                    .focusable(true)
-                    .size(22.0, 22.0)
-                    .center()
-                    .radius(radius::SM)
-                    .hover_fill(p.hover)
-                    .on_press(|s: &mut State| s.show_pane(Pane::Threads))
-                    .child(icon(&glyphs::CHEVRON_LEFT, 12.0).color(p.muted)),
+                icon_button(
+                    th,
+                    "archived-back".into(),
+                    "Back to threads",
+                    icon(&glyphs::CHEVRON_LEFT, 12.0).color(th.ink3),
+                )
+                .on_press(|s: &mut State| s.show_pane(Pane::Threads)),
             )
-            .child(text("Archived").font(type_::TITLE).color(p.text)),
+            .child(parts::label(th, "Archived", th.ink3)),
     );
     if threads.is_empty() && projects.is_empty() {
         list = list.child(
-            text("Nothing is archived.")
+            text::line(th, "Nothing is archived.", text::UI)
                 .key("archived-empty")
-                .font(type_::BODY)
-                .color(p.muted),
+                .color(th.ink2)
+                .px(space::X2 + 2.0)
+                .py(space::X2),
         );
     }
+    let row_of = |key: String| {
+        row()
+            .key(key)
+            .w_full()
+            .min_h(size::ROW + space::X3)
+            .px(space::X2 + 2.0)
+            .py(space::X1)
+            .gap(space::X2)
+            .center_y()
+            .border_sides(glass::BOTTOM, th.line)
+    };
     for project in projects {
         let id = project.id.clone();
         list = list.child(
-            row()
-                .key(format!("archived-project-{}", project.id))
-                .w_full()
-                .gap(6.0)
-                .center_y()
+            row_of(format!("archived-project-{}", project.id))
                 .child(
-                    text(project.name.clone())
-                        .font(type_::BODY)
-                        .color(p.text)
+                    text::clipped(th, project.name.clone(), text::UI_STRONG)
+                        .color(th.ink)
                         .grow(1.0)
-                        .truncate(),
+                        .shrink(),
                 )
                 .child(
                     theme::button(
-                        p,
+                        th,
                         &format!("unarchive-project-{}", project.id),
                         "Restore",
-                        Tone::Plain,
+                        Tone::Secondary,
                     )
                     .on_press(move |s: &mut State| s.archive_project(id.clone(), false)),
                 ),
@@ -89,36 +95,37 @@ pub fn view(s: &State, p: &Palette) -> El {
             .unwrap_or_default();
         let (restore, delete) = (thread.id.clone(), thread.id.clone());
         list = list.child(
-            row()
+            col()
                 .key(format!("archived-{}", thread.id))
                 .w_full()
-                .py(4.0)
-                .gap(6.0)
-                .center_y()
+                .px(space::X2 + 2.0)
+                .py(space::X2)
+                .gap(space::X1)
+                .border_sides(glass::BOTTOM, th.line)
+                .child(text::clipped(th, thread.title.clone(), text::UI_STRONG).color(th.ink))
+                .child(text::clipped(th, project, text::UI).color(th.ink3))
                 .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
+                    row()
+                        .pt(space::X1)
+                        .gap(space::X1)
                         .child(
-                            text(thread.title.clone())
-                                .font(type_::BODY)
-                                .color(p.text)
-                                .truncate(),
+                            theme::button(
+                                th,
+                                &format!("unarchive-{}", thread.id),
+                                "Restore",
+                                Tone::Secondary,
+                            )
+                            .on_press(move |s: &mut State| s.shelve(restore.clone(), Shelf::Active)),
                         )
-                        .child(text(project).font(type_::LABEL).color(p.muted).truncate()),
-                )
-                .child(
-                    theme::button(p, &format!("unarchive-{}", thread.id), "Restore", Tone::Plain)
-                        .on_press(move |s: &mut State| s.shelve(restore.clone(), Shelf::Active)),
-                )
-                .child(
-                    theme::button(
-                        p,
-                        &format!("archived-delete-{}", thread.id),
-                        "Delete",
-                        Tone::Plain,
-                    )
-                    .on_press(move |s: &mut State| s.ask_delete(delete.clone())),
+                        .child(
+                            theme::button(
+                                th,
+                                &format!("archived-delete-{}", thread.id),
+                                "Delete",
+                                Tone::Quiet,
+                            )
+                            .on_press(move |s: &mut State| s.ask_delete(delete.clone())),
+                        ),
                 ),
         );
     }
