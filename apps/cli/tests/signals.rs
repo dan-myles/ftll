@@ -1,5 +1,5 @@
-//! Ctrl-C in a terminal sends SIGINT to the whole foreground process group. `ftlld` stops in
-//! order, and nothing it started outlives it: the watchdog runs in a group of its own, so the
+//! Ctrl-C in a terminal sends SIGINT to the whole foreground process group. `ftll satellite`
+//! stops in order, and nothing it started outlives it: the watchdog runs in a group of its own, so the
 //! signal can't kill it before it stops the server.
 
 #![cfg(unix)]
@@ -66,8 +66,8 @@ fn ctrl_c_to_the_daemons_group_leaves_nothing_running() {
     std::fs::write(&server, "#!/bin/sh\nexec sleep 60\n").unwrap();
     std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
     let data = root.path().join("data");
-    let mut daemon = Command::new(env!("CARGO_BIN_EXE_ftlld"))
-        .args(["--port", &free_port().to_string(), "--data-dir"])
+    let mut daemon = Command::new(env!("CARGO_BIN_EXE_ftll"))
+        .args(["satellite", "--port", &free_port().to_string(), "--data-dir"])
         .arg(&data)
         .arg("--opencode-bin")
         .arg(&server)

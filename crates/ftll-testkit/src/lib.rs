@@ -1,6 +1,13 @@
-//! A daemon on a scripted backend, and a line-protocol client to drive it.
+//! Test helpers shared across FTLL's crates. Dev-only: nothing ships with it.
+//!
+//! - [`Scripted`]: a deterministic agent backend.
+//! - [`Daemon`]: a satellite on that backend, in this process, on a loopback port.
+//! - [`Client`]: a line-protocol client to drive a satellite.
+//! - [`fleet`]: satellites as child `ftll` processes, each with its own data folder and port.
 
-#![allow(dead_code, reason = "each test file uses a different part")]
+pub mod fleet;
+
+pub use fleet::Fleet;
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -12,12 +19,12 @@ use ftll_backend::{
     Backend, BackendError, BackendEvent, BackendEventKind, Capabilities, EventSink, ForkPoint, Forked,
     MessageRef, Result, SessionId, StartSession,
 };
-use ftll_daemon::Orchestrator;
-use ftll_daemon::store::Store;
 use ftll_protocol::{
     ApprovalDecision, ApprovalId, ClientMessage, Command, DaemonMessage, ItemStatus, PROTOCOL_VERSION, Reply,
     Request, RequestId, RpcError, RunId, RunOutcome, StreamItem, TurnItemBody, decode, encode,
 };
+use ftll_satellite::Orchestrator;
+use ftll_satellite::store::Store;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
@@ -359,11 +366,11 @@ pub struct Daemon {
 
 impl Daemon {
     pub async fn start(data: &Path) -> Self {
-        Self::start_with(data, ftll_daemon::manage::Options::default()).await
+        Self::start_with(data, ftll_satellite::manage::Options::default()).await
     }
 
-    pub async fn start_with(data: &Path, options: ftll_daemon::manage::Options) -> Self {
-        let store = Store::open(&data.join("ftlld.sqlite")).unwrap();
+    pub async fn start_with(data: &Path, options: ftll_satellite::manage::Options) -> Self {
+        let store = Store::open(&data.join(ftll_satellite::config::DATABASE)).unwrap();
         let (sink, events) = tokio::sync::mpsc::unbounded_channel();
         let backend = Arc::new(Scripted {
             sink,
@@ -389,7 +396,7 @@ impl Daemon {
         let titles = tokio::spawn(orchestrator.clone().keep_titles());
         let serving = orchestrator.clone();
         let serve = tokio::spawn(async move {
-            let _ = ftll_daemon::serve(listener, "test".into(), serving).await;
+            let _ = ftll_satellite::serve(listener, "test".into(), serving).await;
         });
         Self {
             addr,

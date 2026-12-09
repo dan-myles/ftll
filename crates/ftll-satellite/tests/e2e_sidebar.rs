@@ -7,20 +7,18 @@
 
 #![cfg(unix)]
 
-mod common;
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use common::Client;
 use ftll_backend::SessionId;
-use ftll_daemon::Orchestrator;
-use ftll_daemon::manage::Options;
-use ftll_daemon::store::Store;
 use ftll_opencode::{OpenCode, ServerConfig};
 use ftll_protocol::{
     Command, Event, Reply, Request, RunOutcome, StreamItem, Thread, ThreadId, ThreadSnapshot, TurnItemBody,
 };
+use ftll_satellite::Orchestrator;
+use ftll_satellite::manage::Options;
+use ftll_satellite::store::Store;
+use ftll_testkit::Client;
 
 const MODEL: &str = "opencode/big-pickle";
 const WAIT: Duration = Duration::from_secs(180);
@@ -115,7 +113,7 @@ async fn opencode_titles_forks_and_deletes_sessions() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let serving = orchestrator.clone();
-    tokio::spawn(async move { ftll_daemon::serve(listener, "e2e".into(), serving).await });
+    tokio::spawn(async move { ftll_satellite::serve(listener, "e2e".into(), serving).await });
     let mut client = Client::connect(addr).await;
 
     let Reply::Project { project } = command(
@@ -270,8 +268,8 @@ async fn opencode_titles_forks_and_deletes_sessions() {
 #[ignore = "needs opencode 2.x on PATH and network access"]
 async fn a_fork_after_a_failed_send_keeps_only_the_turns_shown() {
     use ftll_backend::{Backend, StartSession};
-    use ftll_daemon::store::Batch;
     use ftll_protocol::{ItemStatus, Project, TurnItem};
+    use ftll_satellite::store::Batch;
 
     let data = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
@@ -327,7 +325,7 @@ async fn a_fork_after_a_failed_send_keeps_only_the_turns_shown() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let serving = orchestrator.clone();
-    tokio::spawn(async move { ftll_daemon::serve(listener, "e2e".into(), serving).await });
+    tokio::spawn(async move { ftll_satellite::serve(listener, "e2e".into(), serving).await });
     let mut client = Client::connect(addr).await;
 
     let source: ThreadId = "t1".into();

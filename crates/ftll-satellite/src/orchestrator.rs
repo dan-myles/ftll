@@ -315,7 +315,7 @@ impl<B: Backend> Orchestrator<B> {
     pub(crate) fn backend(&self) -> Result<&Arc<B>, RpcError> {
         self.backend
             .as_ref()
-            .ok_or_else(|| RpcError::new(ErrorCode::Backend, "this ftlld runs without an agent backend"))
+            .ok_or_else(|| RpcError::new(ErrorCode::Backend, "this satellite runs without an agent backend"))
     }
 
     pub(crate) async fn session(&self, thread: &ThreadId) -> Result<SessionId, RpcError> {

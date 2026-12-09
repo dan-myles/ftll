@@ -1,4 +1,5 @@
-//! `ftlld`, the daemon that runs on every machine FTLL controls.
+//! The satellite role: runs on every machine FTLL controls, as `ftll satellite` (and, for now,
+//! `ftll up`).
 //!
 //! It owns that machine's projects, threads, event log and agent backends, and serves them to any
 //! number of clients over `ftll-protocol`. Clients never touch the machine directly.
@@ -20,13 +21,14 @@ pub mod server;
 pub mod store;
 pub mod threads;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use ftll_backend::Backend;
 use ftll_protocol::MachineId;
 use tokio::net::TcpListener;
 
-pub use config::{Config, DEFAULT_PORT};
+pub use config::{Config, DEFAULT_PORT, Listen};
 pub use orchestrator::Orchestrator;
 pub use server::Server;
 
@@ -47,19 +49,46 @@ pub async fn serve<B: Backend>(
     .await
 }
 
-/// Runs the daemon `config` describes until the listener fails.
-pub async fn run(config: Config) -> std::io::Result<()> {
+/// Serves one client on `read` and `write` (stdin and stdout, say) until it hangs up.
+pub async fn serve_stream<B: Backend>(
+    read: impl tokio::io::AsyncRead + Unpin + Send + 'static,
+    write: impl tokio::io::AsyncWrite + Unpin + Send + 'static,
+    machine: MachineId,
+    orchestrator: Arc<Orchestrator<B>>,
+) -> std::io::Result<()> {
+    Arc::new(Server {
+        machine,
+        orchestrator,
+    })
+    .connection(read, write)
+    .await
+}
+
+/// Runs the satellite `config` describes until its listener fails or, with [`Listen::Stdio`],
+/// its one client hangs up. `listening` is told the address once TCP is bound.
+pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
     std::fs::create_dir_all(&config.data_dir)?;
-    // One daemon per data folder. Held for the daemon's life; the OS releases it however we exit.
+    // One satellite per data folder. Held for its life; the OS releases it however we exit.
     let lock = std::fs::File::create(config.data_dir.join(config::LOCK))?;
     lock.try_lock().map_err(|_| {
-        std::io::Error::other(format!("another ftlld is using {}", config.data_dir.display()))
+        std::io::Error::other(format!(
+            "another ftll satellite is using {}",
+            config.data_dir.display()
+        ))
     })?;
 
     // Loopback only until clients authenticate. Remote machines arrive over SSH or peer-to-peer.
-    // Bound before OpenCode starts, so a client that started this daemon can connect meanwhile.
-    let listener = TcpListener::bind(("127.0.0.1", config.port)).await?;
-    tracing::info!(addr = %listener.local_addr()?, data = %config.data_dir.display(), "ftlld listening");
+    // Bound before OpenCode starts, so a client that started this satellite can connect meanwhile.
+    let listener = match config.listen {
+        Listen::Port(port) => {
+            let listener = TcpListener::bind(("127.0.0.1", port)).await?;
+            let addr = listener.local_addr()?;
+            tracing::info!(%addr, data = %config.data_dir.display(), "ftll satellite listening");
+            listening(addr);
+            Some(listener)
+        }
+        Listen::Stdio => None,
+    };
 
     let store = store::Store::open(&config.data_dir.join(config::DATABASE)).map_err(std::io::Error::other)?;
     let (sink, events) = backends::channel();
@@ -88,7 +117,11 @@ pub async fn run(config: Config) -> std::io::Result<()> {
     tokio::spawn(orchestrator.clone().follow_backend(events));
     tokio::spawn(orchestrator.clone().keep_shelves(SHELF_TICK));
     tokio::spawn(orchestrator.clone().keep_titles());
-    let served = serve(listener, MachineId(config.machine), orchestrator).await;
+    let machine = MachineId(config.machine);
+    let served = match listener {
+        Some(listener) => serve(listener, machine, orchestrator).await,
+        None => serve_stream(tokio::io::stdin(), tokio::io::stdout(), machine, orchestrator).await,
+    };
     drop(lock);
     served
 }

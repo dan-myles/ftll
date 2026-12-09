@@ -9,14 +9,14 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use ftll_backend::{BackendEvent, SessionId};
-use ftll_daemon::Orchestrator;
-use ftll_daemon::store::{Batch, Store};
 use ftll_opencode::OpenCode;
 use ftll_opencode::session::{Options, Shared};
 use ftll_protocol::{
     ApprovalDecision, Command, Event, ItemStatus, Project, Reply, RequestId, RpcError, RunId, RunOutcome,
     Seq, Thread, ThreadId, ThreadStatus, TitleSource, TurnItem, TurnItemBody, TurnItemId,
 };
+use ftll_satellite::Orchestrator;
+use ftll_satellite::store::{Batch, Store};
 use tokio::sync::mpsc;
 
 use crate::rng::Rng;

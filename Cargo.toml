@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
 members = [
+    "apps/cli",
     "apps/desktop",
-    "apps/daemon",
     "crates/ftll-protocol",
     "crates/ftll-backend",
     "crates/ftll-opencode",
@@ -10,6 +10,8 @@ members = [
     "crates/ftll-ui",
     "crates/ftll-design",
     "crates/ftll-link",
+    "crates/ftll-satellite",
+    "crates/ftll-testkit",
 ]
 
 [workspace.package]
@@ -26,6 +28,9 @@ ftll-opencode = { path = "crates/ftll-opencode" }
 ftll-client = { path = "crates/ftll-client" }
 ftll-ui = { path = "crates/ftll-ui" }
 ftll-design = { path = "crates/ftll-design" }
+ftll-link = { path = "crates/ftll-link" }
+ftll-satellite = { path = "crates/ftll-satellite" }
+ftll-testkit = { path = "crates/ftll-testkit" }
 
 # Rune is pre-release and git-only. Bump `rev` on rune, rune-kit and every [patch.crates-io] entry
 # below together: Cargo treats each (url, rev) pair as a separate source.

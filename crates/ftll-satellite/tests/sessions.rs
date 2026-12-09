@@ -1,12 +1,10 @@
 //! Projects, threads and runs through the protocol, on a scripted backend.
 
-mod common;
-
-use common::{Client, Daemon};
 use ftll_protocol::{
     Command, ErrorCode, Event, ItemStatus, Project, Reply, Request, RunOutcome, RunStatus, Seq, StreamItem,
     Thread, ThreadStatus, TurnItemBody,
 };
+use ftll_testkit::{Client, Daemon};
 
 async fn add_project(client: &mut Client, path: &std::path::Path) -> Project {
     match client

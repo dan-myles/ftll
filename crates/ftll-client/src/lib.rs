@@ -4,7 +4,7 @@
 //! - [`connection`]: a [`Client`] that keeps one daemon connection alive on a background thread,
 //!   resuming from cursors, and reports [`Update`]s through a callback. A Rune app forwards them
 //!   with `AppHandle::update`, so they land on the UI thread.
-//! - [`local`]: starts this machine's `ftlld` when none is running.
+//! - [`local`]: starts this machine's FTLL (`ftll up`) when none is running.
 //!
 //! The UI never touches the machine; this crate is how it reaches one.
 
@@ -16,7 +16,7 @@ pub use connection::{Client, ClientConfig, Outbox, new_request_id};
 pub use local::LocalDaemon;
 pub use store::{Connection, Shell, Store, ThreadView, Topic, Update};
 
-/// Where the local `ftlld` listens unless told otherwise.
+/// Where the local FTLL listens unless told otherwise.
 pub const DEFAULT_PORT: u16 = 7420;
 
 /// A client for this machine's daemon, starting one if none answers. `FTLL_PORT` overrides the port.

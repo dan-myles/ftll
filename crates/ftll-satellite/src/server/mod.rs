@@ -1,4 +1,5 @@
-//! The transport: JSON lines over TCP on loopback, one task per connection.
+//! The transport: JSON lines over TCP on loopback (or one stream, such as stdio), one task per
+//! connection.
 
 mod subscriptions;
 
@@ -10,7 +11,7 @@ use ftll_protocol::{
     ClientMessage, DaemonMessage, ErrorCode, MachineId, PROTOCOL_VERSION, Reply, Request, RequestId,
     RpcError, decode, encode,
 };
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -56,7 +57,16 @@ impl<B: Backend> Server<B> {
 
     async fn client(self: Arc<Self>, stream: TcpStream) -> std::io::Result<()> {
         stream.set_nodelay(true)?;
-        let (read, mut write) = stream.into_split();
+        let (read, write) = stream.into_split();
+        self.connection(read, write).await
+    }
+
+    /// Serves one client on a byte stream until it hangs up.
+    pub async fn connection(
+        self: Arc<Self>,
+        read: impl AsyncRead + Unpin + Send + 'static,
+        mut write: impl AsyncWrite + Unpin + Send + 'static,
+    ) -> std::io::Result<()> {
         let (out, mut outbox) = mpsc::channel::<DaemonMessage>(OUTBOX);
         let mut writer = tokio::spawn(async move {
             while let Some(message) = outbox.recv().await {
@@ -105,7 +115,7 @@ impl<B: Backend> Server<B> {
                     tracing::info!(%client, "client connected");
                     let welcome = DaemonMessage::Welcome {
                         protocol: PROTOCOL_VERSION,
-                        daemon: concat!("ftlld ", env!("CARGO_PKG_VERSION")).to_string(),
+                        daemon: concat!("ftll ", env!("CARGO_PKG_VERSION")).to_string(),
                         machine: self.machine.clone(),
                         log: self.orchestrator.log().clone(),
                     };

@@ -7,35 +7,39 @@
 
 #![cfg(unix)]
 
-mod common;
-
 use std::process::{Child, Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
-use common::Client;
 use ftll_protocol::{Command, Event, Reply, Request, RunOutcome, StreamItem, TurnItemBody};
+use ftll_testkit::Client;
 
 const MODEL: &str = "opencode/big-pickle";
 const PROMPT: &str = "list the files here and show me the first 5 lines of Cargo.toml";
 
-struct Ftlld {
+struct Up {
     child: Child,
     port: u16,
 }
 
-impl Ftlld {
+impl Up {
     fn start(data: &std::path::Path) -> Self {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
             .unwrap()
             .port();
-        let child = Process::new(env!("CARGO_BIN_EXE_ftlld"))
-            .args(["--port", &port.to_string(), "--data-dir", data.to_str().unwrap()])
+        let child = Process::new(env!("CARGO_BIN_EXE_ftll"))
+            .args([
+                "up",
+                "--port",
+                &port.to_string(),
+                "--data-dir",
+                data.to_str().unwrap(),
+            ])
             .env("RUST_LOG", "warn")
             .stdin(Stdio::null())
             .spawn()
-            .expect("ftlld starts");
+            .expect("ftll up starts");
         Self { child, port }
     }
 
@@ -45,7 +49,7 @@ impl Ftlld {
             .await
             .is_err()
         {
-            assert!(Instant::now() < deadline, "ftlld never listened");
+            assert!(Instant::now() < deadline, "ftll up never listened");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         Client::connect(([127, 0, 0, 1], self.port).into()).await
@@ -105,8 +109,8 @@ async fn a_tool_using_run_produces_only_known_items() {
     )
     .unwrap();
 
-    let ftlld = Ftlld::start(data.path());
-    let mut client = ftlld.connect().await;
+    let up = Up::start(data.path());
+    let mut client = up.connect().await;
     let Reply::Project { project } = command(
         &mut client,
         Command::ProjectAdd {
@@ -164,12 +168,12 @@ async fn a_tool_using_run_produces_only_known_items() {
     };
     if free_tier_spent(&outcome) {
         println!("skipped: free tier limit ({outcome:?})");
-        ftlld.stop();
+        up.stop();
         return;
     }
     assert_eq!(outcome, RunOutcome::Completed);
 
-    let mut fresh = ftlld.connect().await;
+    let mut fresh = up.connect().await;
     fresh
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
@@ -196,5 +200,5 @@ async fn a_tool_using_run_produces_only_known_items() {
         .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/e2e-transcript.json").into());
     std::fs::write(&out, serde_json::to_string_pretty(&snapshot).unwrap()).unwrap();
     println!("snapshot -> {out}");
-    ftlld.stop();
+    up.stop();
 }

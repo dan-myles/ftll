@@ -1,7 +1,5 @@
-mod common;
-
-use common::{Client, Daemon};
 use ftll_protocol::{ClientMessage, DaemonMessage, PROTOCOL_VERSION};
+use ftll_testkit::{Client, Daemon};
 
 #[tokio::test]
 async fn hello_then_ping() {

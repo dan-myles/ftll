@@ -1,19 +1,17 @@
 //! The first session end to end, against a real `opencode serve` and a free OpenCode model:
-//! add a folder, create a thread, stream a reply, restart ftlld, find it all again.
+//! add a folder, create a thread, stream a reply, restart `ftll up`, find it all again.
 //!
 //! Needs `opencode` 2.x on `PATH` and network access, so it's ignored by default:
 //! `scripts/e2e-first-session.sh`, or
-//! `cargo test -p ftll-daemon --test e2e_first_session -- --ignored --nocapture`.
+//! `cargo test -p ftll-cli --test e2e_first_session -- --ignored --nocapture`.
 
 #![cfg(unix)]
-
-mod common;
 
 use std::process::{Child, Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
-use common::Client;
 use ftll_protocol::{Command, Event, Reply, Request, RunOutcome, StreamItem, TurnItemBody};
+use ftll_testkit::Client;
 
 const MODEL: &str = "opencode/big-pickle";
 const PROMPT: &str = "Reply with exactly: pong";
@@ -26,25 +24,31 @@ fn free_tier_spent(outcome: &RunOutcome) -> bool {
 /// How long to wait for each stream item from a real model. A free model can be slow.
 const MODEL_WAIT: Duration = Duration::from_secs(180);
 
-struct Ftlld {
+struct Up {
     child: Child,
     port: u16,
 }
 
-impl Ftlld {
+impl Up {
     fn start(data: &std::path::Path) -> Self {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
             .unwrap()
             .port();
-        let child = Process::new(env!("CARGO_BIN_EXE_ftlld"))
-            .args(["--port", &port.to_string(), "--data-dir", data.to_str().unwrap()])
+        let child = Process::new(env!("CARGO_BIN_EXE_ftll"))
+            .args([
+                "up",
+                "--port",
+                &port.to_string(),
+                "--data-dir",
+                data.to_str().unwrap(),
+            ])
             .env("RUST_LOG", "warn")
             .stdin(Stdio::null())
             .spawn()
-            .expect("ftlld starts");
-        println!("started ftlld pid {} on port {port}", child.id());
+            .expect("ftll up starts");
+        println!("started ftll up pid {} on port {port}", child.id());
         Self { child, port }
     }
 
@@ -57,14 +61,15 @@ impl Ftlld {
             {
                 return Client::connect(([127, 0, 0, 1], self.port).into()).await;
             }
-            assert!(Instant::now() < deadline, "ftlld never listened");
+            assert!(Instant::now() < deadline, "ftll up never listened");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
 
     /// SIGKILL: no destructors run. The `opencode serve` it started must die anyway.
     async fn crash(mut self, data: &std::path::Path) {
-        let record = std::fs::read_to_string(data.join("opencode.pid")).expect("ftlld records its opencode");
+        let record =
+            std::fs::read_to_string(data.join("opencode.pid")).expect("ftll up records its opencode");
         let record: serde_json::Value = serde_json::from_str(&record).expect("the record is JSON");
         let opencode = record["pid"]
             .as_u64()
@@ -86,7 +91,7 @@ impl Ftlld {
                 .unwrap()
                 .success()
         );
-        println!("killed ftlld pid {pid}: {}", self.child.wait().unwrap());
+        println!("killed ftll up pid {pid}: {}", self.child.wait().unwrap());
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let alive = Process::new("kill")
@@ -101,24 +106,24 @@ impl Ftlld {
             }
             assert!(
                 Instant::now() < deadline,
-                "opencode serve {opencode} outlived a killed ftlld"
+                "opencode serve {opencode} outlived a killed ftll up"
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
 
-    /// SIGTERM, so ftlld stops its `opencode serve` on the way out.
+    /// SIGTERM, so ftll up stops its `opencode serve` on the way out.
     fn stop(mut self) {
         let pid = self.child.id().to_string();
         let status = Process::new("kill").args(["-TERM", &pid]).status().unwrap();
         assert!(status.success());
         let status = self.child.wait().unwrap();
-        println!("stopped ftlld pid {pid}: {status}");
+        println!("stopped ftll up pid {pid}: {status}");
     }
 }
 
 /// A failed assertion mustn't leave a daemon (and its `opencode serve`) running behind the test.
-impl Drop for Ftlld {
+impl Drop for Up {
     fn drop(&mut self) {
         if let Ok(None) = self.child.try_wait() {
             let _ = Process::new("kill")
@@ -150,8 +155,8 @@ async fn first_session_survives_a_restart() {
     let data = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
 
-    let ftlld = Ftlld::start(data.path());
-    let mut client = ftlld.connect().await;
+    let up = Up::start(data.path());
+    let mut client = up.connect().await;
 
     let Reply::Project { project } = command(
         &mut client,
@@ -239,10 +244,10 @@ async fn first_session_survives_a_restart() {
     assert!(streamed.to_lowercase().contains("pong"), "streamed {streamed:?}");
 
     drop(client);
-    ftlld.crash(data.path()).await;
+    up.crash(data.path()).await;
 
-    let ftlld = Ftlld::start(data.path());
-    let mut client = ftlld.connect().await;
+    let up = Up::start(data.path());
+    let mut client = up.connect().await;
     client
         .request(Request::SubscribeShell { after: None })
         .await
@@ -311,5 +316,5 @@ async fn first_session_survives_a_restart() {
     }
     assert_eq!(outcome, RunOutcome::Completed);
     assert!(streamed.to_lowercase().contains("ping"), "streamed {streamed:?}");
-    ftlld.stop();
+    up.stop();
 }

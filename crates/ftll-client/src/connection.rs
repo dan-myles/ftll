@@ -37,7 +37,7 @@ pub trait Outbox: Send + Sync {
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
     pub addr: SocketAddr,
-    /// Start `ftlld` here when nothing answers at `addr`.
+    /// Start `ftll up` here when nothing answers at `addr`.
     pub launch: Option<LocalDaemon>,
     /// Shown in the daemon's logs.
     pub name: String,
@@ -135,11 +135,11 @@ async fn run(config: ClientConfig, mut ops: mpsc::UnboundedReceiver<Op>, on_upda
                     Some(local) if !launched => {
                         launched = true;
                         match local.spawn() {
-                            Ok(()) => format!("starting ftlld on {}", config.addr),
-                            Err(error) => format!("could not start ftlld: {error}"),
+                            Ok(()) => format!("starting ftll up on {}", config.addr),
+                            Err(error) => format!("could not start ftll up: {error}"),
                         }
                     }
-                    _ => format!("ftlld at {} is not answering: {error}", config.addr),
+                    _ => format!("FTLL at {} is not answering: {error}", config.addr),
                 };
                 on_update(Update::Disconnected { reason });
                 if !wait(&mut ops, &mut session, backoff).await {
@@ -247,12 +247,12 @@ async fn connection(
         None => return Ended::Closed,
         Some(Err(_)) => {
             return Ended::Lost(format!(
-                "ftlld did not answer the handshake within {:.1}s",
+                "FTLL did not answer the handshake within {:.1}s",
                 config.handshake_timeout.as_secs_f32()
             ));
         }
         Some(Ok(Ok(Some(line)))) => decode::<DaemonMessage>(&line),
-        Some(Ok(Ok(None))) => return Ended::Lost("ftlld closed the connection".into()),
+        Some(Ok(Ok(None))) => return Ended::Lost("FTLL closed the connection".into()),
         Some(Ok(Err(error))) => return lost(error),
     };
     match welcome {
@@ -333,12 +333,12 @@ async fn connection(
             line = lines.next_line() => {
                 let line = match line {
                     Ok(Some(line)) => line,
-                    Ok(None) => return Ended::Lost("ftlld closed the connection".into()),
+                    Ok(None) => return Ended::Lost("FTLL closed the connection".into()),
                     Err(error) => return lost(error),
                 };
                 match decode::<DaemonMessage>(&line) {
                     Ok(message) => receive(message, session, &mut live, on_update),
-                    Err(error) => tracing::warn!(%error, "skipped an unreadable message from ftlld"),
+                    Err(error) => tracing::warn!(%error, "skipped an unreadable message from FTLL"),
                 }
             }
         }

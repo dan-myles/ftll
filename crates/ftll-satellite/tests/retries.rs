@@ -1,14 +1,12 @@
 //! Repeated and overlapping requests, failed sends, and connections that end abruptly.
 
-mod common;
-
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use common::{Client, Daemon};
 use ftll_protocol::{
     Command, ErrorCode, Event, Project, Reply, Request, RunOutcome, StreamItem, Thread, TurnItemBody,
 };
+use ftll_testkit::{Client, Daemon};
 
 async fn project_in(client: &mut Client, folder: &std::path::Path) -> Project {
     match client

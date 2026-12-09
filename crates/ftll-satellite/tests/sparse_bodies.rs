@@ -46,7 +46,7 @@ fn file_change_identity_survives_settled_cache_eviction() {
     let K::Item { body, .. } = mapped[0].kind.clone() else {
         panic!("item expected")
     };
-    let merged = ftll_daemon::threads::merge_body(before.clone(), body);
+    let merged = ftll_satellite::threads::merge_body(before.clone(), body);
     assert_eq!(
         merged, before,
         "sparse terminal erased the durable file path after cache eviction"
@@ -80,5 +80,5 @@ fn command_details_survive_sparse_terminal_after_cache_eviction() {
     let K::Item { body, .. } = mapped[0].kind.clone() else {
         panic!("item expected")
     };
-    assert_eq!(ftll_daemon::threads::merge_body(before.clone(), body), before);
+    assert_eq!(ftll_satellite::threads::merge_body(before.clone(), body), before);
 }

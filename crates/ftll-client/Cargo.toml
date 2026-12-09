@@ -1,6 +1,6 @@
 [package]
 name = "ftll-client"
-description = "Connects an FTLL app to ftlld and folds its streams into state the UI reads"
+description = "Connects an FTLL app to a machine and folds its streams into state the UI reads"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

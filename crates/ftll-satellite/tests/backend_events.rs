@@ -1,17 +1,15 @@
 //! Backend events that repeat or arrive late, as they do when OpenCode's event stream drops and
 //! FTLL reads a run back: each item lands once, in its run, and a closed item stays closed.
 
-mod common;
-
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use common::{Client, Daemon};
 use ftll_backend::{BackendEvent, BackendEventKind, SessionId};
 use ftll_protocol::{
     Command, ItemStatus, Reply, RunId, RunOutcome, RunStatus, ThreadId, ThreadSnapshot, TurnItem,
     TurnItemBody,
 };
+use ftll_testkit::{Client, Daemon};
 
 /// A thread with a run going on the scripted backend, its session and its run.
 async fn running(daemon: &Daemon) -> (ThreadId, SessionId, RunId) {

@@ -1,25 +1,36 @@
-//! `ftlld [--port N] [--data-dir PATH] [--no-opencode] [--opencode-bin PATH]`
+//! `ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode]
+//! [--opencode-bin PATH]`
 //!
-//! Environment: `FTLL_PORT`, `FTLL_DATA_DIR` (default `~/.ftll`), `FTLL_MACHINE`,
-//! `FTLL_AUTO_SETTLE_DAYS` (default 7; 0 never settles).
+//! Environment: `FTLL_PORT`, `FTLL_DATA_DIR` (default `~/.ftll`), `FTLL_MACHINE` (what `--name`
+//! sets), `FTLL_AUTO_SETTLE_DAYS` (default 7; 0 never settles).
 
 use std::path::PathBuf;
 
 use ftll_opencode::ServerConfig;
 
 pub const DEFAULT_PORT: u16 = 7420;
+/// The file names keep the retired `ftlld` name, so existing data folders open as they are.
 pub const DATABASE: &str = "ftlld.sqlite";
-/// Held while a daemon runs, so two never share a data folder.
+/// Held while a satellite runs, so two never share a data folder.
 pub const LOCK: &str = "ftlld.lock";
-/// The `opencode serve` this daemon runs, so the next one can stop it if it survived.
+/// The `opencode serve` this satellite runs, so the next one can stop it if it survived.
 pub const OPENCODE_PIDFILE: &str = "opencode.pid";
 /// Under the data directory: one folder per scratch thread.
 pub const SCRATCH: &str = "scratch";
 const AUTO_SETTLE_DAYS: u64 = 7;
 
+/// Where a satellite takes its clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listen {
+    /// TCP on loopback; port 0 picks a free one.
+    Port(u16),
+    /// One connection on stdin and stdout, as over SSH. The satellite stops when it closes.
+    Stdio,
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
-    pub port: u16,
+    pub listen: Listen,
     pub data_dir: PathBuf,
     pub machine: String,
     /// How to start `opencode serve`, or `None` to run without an agent backend.
@@ -28,10 +39,12 @@ pub struct Config {
     pub settle_after: Option<std::time::Duration>,
 }
 
+pub const USAGE: &str = "ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH]";
+
 fn usage(message: &str) -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::InvalidInput,
-        format!("{message}\nusage: ftlld [--port N] [--data-dir PATH] [--no-opencode] [--opencode-bin PATH]"),
+        format!("{message}\nusage: {USAGE}"),
     )
 }
 
@@ -59,7 +72,7 @@ impl Config {
             Err(_) => AUTO_SETTLE_DAYS,
         };
         let mut config = Config {
-            port,
+            listen: Listen::Port(port),
             data_dir: default_data_dir()?,
             machine: std::env::var("FTLL_MACHINE")
                 .or_else(|_| std::env::var("HOSTNAME"))
@@ -71,11 +84,14 @@ impl Config {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--port" => {
-                    config.port = args
-                        .next()
-                        .and_then(|p| p.parse().ok())
-                        .ok_or_else(|| usage("--port needs a number"))?
+                    config.listen = Listen::Port(
+                        args.next()
+                            .and_then(|p| p.parse().ok())
+                            .ok_or_else(|| usage("--port needs a number"))?,
+                    )
                 }
+                "--stdio" => config.listen = Listen::Stdio,
+                "--name" => config.machine = args.next().ok_or_else(|| usage("--name needs a name"))?,
                 "--data-dir" => {
                     config.data_dir = args
                         .next()

@@ -781,7 +781,7 @@ impl<B: Backend> Orchestrator<B> {
             .options
             .scratch_dir
             .as_ref()
-            .ok_or_else(|| unsupported("this ftlld has no scratch folder configured"))?;
+            .ok_or_else(|| unsupported("this satellite has no scratch folder configured"))?;
         let backend = self.backend()?;
         let at = now();
         let id = uuid::Uuid::new_v4().simple().to_string();

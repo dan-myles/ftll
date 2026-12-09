@@ -1,11 +1,9 @@
 //! Transcript items through the daemon on a scripted backend: a child session's work points at its
 //! subagent item, and items carry when they started and stopped.
 
-mod common;
-
-use common::{Client, Daemon};
 use ftll_backend::{BackendEvent, BackendEventKind, SessionId};
 use ftll_protocol::{Command, Event, ItemStatus, Reply, Request, StreamItem, TurnItem, TurnItemBody};
+use ftll_testkit::{Client, Daemon};
 
 async fn run(text: &str) -> Vec<TurnItem> {
     let data = tempfile::tempdir().unwrap();

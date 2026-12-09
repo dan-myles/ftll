@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A tool-using session end to end against a real `opencode serve`: real ftlld, "list the files here
+# A tool-using session end to end against a real `opencode serve`: real `ftll up`, "list the files here
 # and show me the first 5 lines of Cargo.toml" on opencode/big-pickle, then the transcript draws
 # every item of that very run. Needs `opencode` 2.x on PATH and network access. When OpenCode's
 # free tier is spent for the day, the run says "skipped: free tier limit" and draws nothing.
@@ -10,7 +10,7 @@ export FTLL_E2E_SNAPSHOT="$PWD/target/e2e-transcript.json"
 rm -f "$FTLL_E2E_SNAPSHOT"
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
-cargo test -p ftll-daemon --test e2e_transcript -- --ignored --nocapture 2>&1 | tee "$log"
+cargo test -p ftll-cli --test e2e_transcript -- --ignored --nocapture 2>&1 | tee "$log"
 if grep -q "skipped: free tier limit" "$log"; then
   echo "e2e-transcript: skipped: free tier limit (OpenCode's free models are rate-limited until the daily reset)"
   exit 0

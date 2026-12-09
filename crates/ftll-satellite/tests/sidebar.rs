@@ -1,14 +1,12 @@
 //! Thread management and search through the protocol, on a scripted backend.
 
-mod common;
-
 use std::time::Duration;
 
-use common::{Client, Daemon};
 use ftll_protocol::{
     Command, ErrorCode, Project, Reply, Request, SearchHit, Shelf, StreamItem, Thread, ThreadId,
     ThreadStatus, TurnItemBody,
 };
+use ftll_testkit::{Client, Daemon};
 
 async fn add_project(client: &mut Client, path: &std::path::Path) -> Project {
     match client
@@ -348,7 +346,7 @@ async fn a_reply_is_unread_and_new_activity_wakes_a_snoozed_thread() {
 #[tokio::test]
 async fn scratch_threads_get_a_folder_that_can_become_a_project() {
     let data = tempfile::tempdir().unwrap();
-    let options = ftll_daemon::manage::Options {
+    let options = ftll_satellite::manage::Options {
         scratch_dir: Some(data.path().join("scratch")),
         settle_after: None,
         database: None,
@@ -460,7 +458,7 @@ async fn shell_events(daemon: &Daemon) -> Vec<ftll_protocol::Event> {
 }
 
 /// The ids the user messages of `snapshot` were sent under.
-fn user_ids(backend: &common::Scripted, snapshot: &ftll_protocol::ThreadSnapshot) -> Vec<String> {
+fn user_ids(backend: &ftll_testkit::Scripted, snapshot: &ftll_protocol::ThreadSnapshot) -> Vec<String> {
     let prompts = backend.prompts.lock().unwrap();
     snapshot
         .items
@@ -787,7 +785,7 @@ async fn title_generation_and_forks_are_refused_where_the_backend_cannot() {
 #[tokio::test]
 async fn an_empty_scratch_folder_goes_with_its_last_thread_and_a_used_one_stays() {
     let data = tempfile::tempdir().unwrap();
-    let options = ftll_daemon::manage::Options {
+    let options = ftll_satellite::manage::Options {
         scratch_dir: Some(data.path().join("scratch")),
         settle_after: None,
         database: None,
@@ -1015,7 +1013,7 @@ async fn a_thread_from_before_forks_says_so_instead_of_forking() {
     let data = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
     {
-        let mut store = ftll_daemon::store::Store::open(&data.path().join("ftlld.sqlite")).unwrap();
+        let mut store = ftll_satellite::store::Store::open(&data.path().join("ftlld.sqlite")).unwrap();
         let project: Project = serde_json::from_value(serde_json::json!({
             "id": "p1", "name": "old", "path": folder.path().to_str().unwrap(), "created_at": 1
         }))
@@ -1027,7 +1025,7 @@ async fn a_thread_from_before_forks_says_so_instead_of_forking() {
         }))
         .unwrap();
         store
-            .append(ftll_daemon::store::Batch {
+            .append(ftll_satellite::store::Batch {
                 events: vec![
                     ftll_protocol::Event::ProjectAdded { project },
                     ftll_protocol::Event::ThreadCreated { thread },
@@ -1037,7 +1035,7 @@ async fn a_thread_from_before_forks_says_so_instead_of_forking() {
                     "scripted".into(),
                     ftll_backend::SessionId("ses_old".into()),
                 )),
-                ..ftll_daemon::store::Batch::default()
+                ..ftll_satellite::store::Batch::default()
             })
             .unwrap();
     }
@@ -1051,7 +1049,7 @@ async fn a_thread_from_before_forks_says_so_instead_of_forking() {
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::Unsupported);
-    assert_eq!(refused.message, ftll_daemon::manage::PREDATES_FORKS);
+    assert_eq!(refused.message, ftll_satellite::manage::PREDATES_FORKS);
     assert!(
         daemon.backend.forked.lock().unwrap().is_empty(),
         "nothing is guessed"
@@ -1066,7 +1064,7 @@ async fn an_upgrade_keeps_a_named_threads_title_and_lets_an_unnamed_one_take_the
     let folder = tempfile::tempdir().unwrap();
     let path = data.path().join("ftlld.sqlite");
     {
-        let mut store = ftll_daemon::store::Store::open(&path).unwrap();
+        let mut store = ftll_satellite::store::Store::open(&path).unwrap();
         let project: Project = serde_json::from_value(serde_json::json!({
             "id": "p1", "name": "old", "path": folder.path().to_str().unwrap(), "created_at": 1
         }))
@@ -1079,7 +1077,7 @@ async fn an_upgrade_keeps_a_named_threads_title_and_lets_an_unnamed_one_take_the
             .unwrap()
         };
         store
-            .append(ftll_daemon::store::Batch {
+            .append(ftll_satellite::store::Batch {
                 events: vec![
                     ftll_protocol::Event::ProjectAdded { project },
                     ftll_protocol::Event::ThreadCreated {
@@ -1089,7 +1087,7 @@ async fn an_upgrade_keeps_a_named_threads_title_and_lets_an_unnamed_one_take_the
                         thread: thread("unnamed", "New thread"),
                     },
                 ],
-                ..ftll_daemon::store::Batch::default()
+                ..ftll_satellite::store::Batch::default()
             })
             .unwrap();
     }
@@ -1148,9 +1146,9 @@ async fn renaming_to_the_backends_own_title_still_makes_it_the_users() {
 async fn a_failed_title_write_is_tried_again_later_with_longer_waits_until_it_takes() {
     let data = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
-    let options = ftll_daemon::manage::Options {
+    let options = ftll_satellite::manage::Options {
         title_retry: Some(Duration::from_millis(40)),
-        ..ftll_daemon::manage::Options::default()
+        ..ftll_satellite::manage::Options::default()
     };
     let daemon = Daemon::start_with(data.path(), options).await;
     let mut client = Client::connect(daemon.addr).await;

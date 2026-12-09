@@ -1049,30 +1049,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "ftll-cli"
+version = "0.0.1"
+dependencies = [
+ "ftll-opencode",
+ "ftll-protocol",
+ "ftll-satellite",
+ "ftll-testkit",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "ftll-client"
 version = "0.0.1"
 dependencies = [
  "ftll-protocol",
  "tokio",
  "tracing",
- "uuid",
-]
-
-[[package]]
-name = "ftll-daemon"
-version = "0.0.1"
-dependencies = [
- "ftll-backend",
- "ftll-opencode",
- "ftll-protocol",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-subscriber",
  "uuid",
 ]
 
@@ -1129,6 +1126,35 @@ version = "0.0.1"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ftll-satellite"
+version = "0.0.1"
+dependencies = [
+ "ftll-backend",
+ "ftll-opencode",
+ "ftll-protocol",
+ "ftll-testkit",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ftll-testkit"
+version = "0.0.1"
+dependencies = [
+ "ftll-backend",
+ "ftll-protocol",
+ "ftll-satellite",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

@@ -1,13 +1,9 @@
 [package]
-name = "ftll-daemon"
-description = "ftlld: runs on every machine, owns its projects, threads and agent backends"
+name = "ftll-satellite"
+description = "The satellite role: runs on every machine, owns its projects, threads and agent backends"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-
-[[bin]]
-name = "ftlld"
-path = "src/main.rs"
 
 [dependencies]
 ftll-backend.workspace = true
@@ -17,12 +13,12 @@ rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-std"] }
 tracing.workspace = true
-tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+ftll-testkit.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
