@@ -1,0 +1,22 @@
+[package]
+name = "ftll-design"
+description = "FTLL's design system: tokens, glass materials, motion, fonts, the rune-kit bridge and the gallery"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ftll-gallery"
+path = "src/bin/gallery/main.rs"
+
+[dependencies]
+rune.workspace = true
+rune-kit = { workspace = true, features = ["markdown"] }
+
+[lints]
+workspace = true
+
+[features]
+# Rune's headless and tracing flags (`--snap`, `--trace`, `--native`) in release builds of the
+# gallery. Debug builds always have them.
+tooling = ["rune/tooling"]

@@ -1,0 +1,812 @@
+use std::path::Path;
+use std::time::Instant;
+
+use ftll_design::audit::{contrast, render, source};
+use ftll_design::gallery::{self, G, SCENES};
+use ftll_design::theme::Theme;
+use ftll_design::window::{FAMILIES, FONTS, TRAFFIC_LIGHTS, traffic_light_rects};
+use rune::{Env, Key, KeyEvent, Runtime};
+
+fn open(scene: &str, dark: bool) -> Runtime<G> {
+    let setter = SCENES
+        .iter()
+        .find(|(name, _)| *name == scene)
+        .unwrap_or_else(|| panic!("no scene {scene}"))
+        .1;
+    let mut rt = gallery::app(G::default, Default::default())
+        .headless_runtime(gallery::size(scene), Env::new(dark, 2.0));
+    setter(&mut rt.state);
+    rt.invalidate();
+    rt.frame(0.0);
+    rt
+}
+
+fn render(scene: &str, size: (f32, f32), scale: f32, solid: bool) -> Runtime<G> {
+    let setter = SCENES
+        .iter()
+        .find(|(n, _)| *n == scene)
+        .unwrap_or_else(|| panic!("no scene {scene}"))
+        .1;
+    let mut rt = gallery::app(G::default, Default::default()).headless_runtime(size, Env::new(true, 2.0));
+    rt.set_system_text_scale(scale);
+    rt.set_system_reduced_transparency(solid);
+    setter(&mut rt.state);
+    rt.invalidate();
+    rt.frame(0.0);
+    settle(&mut rt);
+    rt
+}
+
+fn settle(rt: &mut Runtime<G>) {
+    rt.settle_all();
+    for _ in 0..90 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn theme(dark: bool) -> Theme {
+    Theme::new(dark)
+}
+
+#[test]
+fn source_uses_tokens_only() {
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let report = source::lint_crate(crate_dir, &["theme/", "audit/"]).expect("read the crate's sources");
+    for hit in &report.opt_outs {
+        println!("opt-out: {hit}");
+    }
+    assert!(
+        report.files > 10,
+        "linted {} files: the walk found the sources",
+        report.files
+    );
+    let lines: Vec<String> = report.violations.iter().map(ToString::to_string).collect();
+    assert!(
+        lines.is_empty(),
+        "styling outside the token layer:\n{}",
+        lines.join("\n")
+    );
+}
+
+#[test]
+fn every_scene_renders_with_tokens_only() {
+    let mut problems = Vec::new();
+    for (scene, _) in SCENES {
+        for dark in [true, false] {
+            let mut rt = open(scene, dark);
+            settle(&mut rt);
+            let size = gallery::size(scene);
+            let specimen = size != (1440.0, 900.0);
+            for p in render::lint(&theme(dark), &rt.elements(), size, specimen) {
+                problems.push(format!("{scene} ({}): {p}", if dark { "dark" } else { "light" }));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "{} problems:\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn the_rendered_lint_catches_foreign_colours() {
+    let mut rt = open("screen/thread", true);
+    settle(&mut rt);
+    let elements = rt.elements();
+    assert!(
+        elements.len() > 300,
+        "the thread draws its whole layout: {} elements",
+        elements.len()
+    );
+    assert!(render::lint(&theme(true), &elements, (1440.0, 900.0), false).is_empty());
+    let wrong = render::lint(&theme(false), &elements, (1440.0, 900.0), false);
+    assert!(
+        wrong.len() > 50,
+        "only {} problems when every colour is from the other appearance",
+        wrong.len()
+    );
+}
+
+#[test]
+fn text_is_legible_on_glass() {
+    let mut fails = Vec::new();
+    for dark in [true, false] {
+        for m in contrast::table(&theme(dark)) {
+            println!(
+                "{} {:?} over {:?}: {} {:.1} (floor {})",
+                if dark { "dark" } else { "light" },
+                m.material,
+                m.ground,
+                m.role,
+                m.ratio,
+                m.floor
+            );
+            if !m.passes() {
+                fails.push(format!(
+                    "{} {:?} over {:?}: {} is {:.2}, floor {}",
+                    if dark { "dark" } else { "light" },
+                    m.material,
+                    m.ground,
+                    m.role,
+                    m.ratio,
+                    m.floor
+                ));
+            }
+        }
+    }
+    assert!(
+        fails.is_empty(),
+        "under the contrast floor:\n{}",
+        fails.join("\n")
+    );
+}
+
+const RELEASE_P99_MS: f64 = 2.0;
+const STREAM_FRAMES: usize = 360;
+const TIMED_RUNS: usize = 5;
+
+/// One streaming run: 30 frames to warm up, then `STREAM_FRAMES` at 120 fps, each frame's wall
+/// time and whether it drew.
+fn stream_run() -> (Vec<f64>, usize) {
+    let mut rt = open("perf/thread-streaming", true);
+    for _ in 0..30 {
+        rt.frame(1.0 / 120.0);
+    }
+    let mut drew = 0;
+    let ms = (0..STREAM_FRAMES)
+        .map(|_| {
+            let t = Instant::now();
+            drew += rt.frame(1.0 / 120.0) as usize;
+            t.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    assert!(
+        rt.state.reply.words() > 100,
+        "the reply streamed during the run: {:?}",
+        rt.state.reply
+    );
+    (ms, drew)
+}
+
+#[test]
+fn streaming_thread_draws_every_frame() {
+    let (_, drew) = stream_run();
+    assert_eq!(
+        drew, STREAM_FRAMES,
+        "the stream animates on every frame of the run"
+    );
+}
+
+/// DESIGN.md section 7.1's CPU budget, on the wall clock. It needs optimised code and a quiet
+/// machine, so it runs in release builds only: `cargo test --release -p ftll-design --test
+/// design streaming`. It reports every run and judges the median run's p99.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-design --test design streaming"
+)]
+fn streaming_thread_fits_the_frame_budget() {
+    let mut p99s = Vec::new();
+    for run in 1..=TIMED_RUNS {
+        let p = gallery::meter::percentiles(&stream_run().0).expect("frames");
+        println!(
+            "perf/thread-streaming run {run}: {} frames, cpu p50 {:.3} ms, p95 {:.3} ms, p99 {:.3} ms, max {:.3} ms",
+            p.n, p.p50, p.p95, p.p99, p.max
+        );
+        p99s.push(p.p99);
+    }
+    p99s.sort_by(f64::total_cmp);
+    let median = p99s[TIMED_RUNS / 2];
+    println!("perf/thread-streaming: median run p99 {median:.3} ms, budget {RELEASE_P99_MS} ms");
+    assert!(
+        median < RELEASE_P99_MS,
+        "the median run's cpu p99, {median:.3} ms, is over {RELEASE_P99_MS} ms: {p99s:?}"
+    );
+}
+
+#[test]
+fn idle_scenes_draw_nothing() {
+    let (mut busy, mut still, mut breathing) = (Vec::new(), 0, 0);
+    for (scene, _) in SCENES {
+        if scene.ends_with("streaming") {
+            continue;
+        }
+        let mut rt = open(scene, true);
+        settle(&mut rt);
+        let loops = rt.elements().iter().filter(|e| e.loop_phase.is_some()).count();
+        let mut drawn = 0;
+        for _ in 0..300 {
+            if rt.frame(1.0 / 60.0) {
+                drawn += 1;
+            }
+        }
+        assert!(
+            *scene != "perf/idle" || loops == 0,
+            "perf/idle has nothing breathing"
+        );
+        if loops == 0 {
+            still += 1;
+        } else {
+            breathing += 1;
+        }
+        if loops == 0 && (drawn > 0 || rt.next_wake().is_some()) {
+            busy.push(format!(
+                "{scene}: {drawn} frames in 5 s, next wake {:?}",
+                rt.next_wake()
+            ));
+        }
+    }
+    println!("{still} still scenes drew nothing; {breathing} scenes breathe");
+    assert!(
+        still > 60 && breathing > 5,
+        "the check covered {still} still and {breathing} breathing scenes"
+    );
+    assert!(
+        busy.is_empty(),
+        "still scenes that kept drawing:\n{}",
+        busy.join("\n")
+    );
+}
+
+#[test]
+fn geist_is_registered_and_used() {
+    let mut rt = open("transcript/tool-line/done", true);
+    let registered: Vec<Vec<String>> = FONTS.iter().map(|f| rt.add_font(f.to_vec())).collect();
+    assert_eq!(
+        registered,
+        [vec![FAMILIES.0.to_string()], vec![FAMILIES.1.to_string()]]
+    );
+    assert_eq!(rt.font_families(), FAMILIES);
+    settle(&mut rt);
+    let family_of = |text: &str| {
+        let els = rt.elements();
+        let e = els
+            .iter()
+            .find(|e| e.text.as_deref() == Some(text))
+            .unwrap_or_else(|| panic!("{text:?} is drawn"));
+        e.text_style.as_ref().and_then(|s| s.family.clone())
+    };
+    assert_eq!(family_of("Edited").as_deref(), Some("Geist"), "a UI line");
+    assert_eq!(
+        family_of("crates/ftll-commander/src/outbox.rs").as_deref(),
+        Some("Geist Mono"),
+        "a CODE line"
+    );
+}
+
+#[test]
+fn nothing_is_drawn_near_the_traffic_lights() {
+    let zone = traffic_light_rects()
+        .iter()
+        .fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |z, r| {
+            [
+                z[0].min(r[0] - 4.0),
+                z[1].min(r[1] - 4.0),
+                z[2].max(r[0] + r[2] + 4.0),
+                z[3].max(r[1] + r[3] + 4.0),
+            ]
+        });
+    assert_eq!(zone[0], TRAFFIC_LIGHTS.0 - 4.0);
+    let screens = [
+        "screen/fleet",
+        "screen/thread",
+        "screen/captain",
+        "screen/project",
+        "screen/palette",
+    ];
+    let sizes = [(1440.0, 900.0), (900.0, 600.0), (819.0, 600.0), (720.0, 480.0)];
+    for (scene, size) in screens.into_iter().flat_map(|s| sizes.map(|z| (s, z))) {
+        let rt = render(scene, size, 1.0, false);
+        for e in rt.elements() {
+            let drawn = e.text.as_deref().is_some_and(|t| !t.is_empty())
+                || matches!(e.role, "icon" | "button" | "textbox");
+            let v = e.visible;
+            let hits = v[0] < zone[2] && v[0] + v[2] > zone[0] && v[1] < zone[3] && v[1] + v[3] > zone[1];
+            assert!(
+                !(drawn && e.opacity > 0.01 && hits),
+                "{scene} at {size:?}: {} at {:?} is within 4 pt of the traffic lights",
+                e.path,
+                e.visible
+            );
+        }
+    }
+}
+
+fn press(rt: &mut Runtime<G>, key: Key) {
+    rt.key(KeyEvent {
+        key,
+        mods: Default::default(),
+    });
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn the_palette_opens_with_its_glass_intact() {
+    let mut rt = open("motion/palette/open", true);
+    settle(&mut rt);
+    assert!(rt.find("palette").is_none());
+    press(&mut rt, Key::Text("k".into()));
+    for frame in 0..20 {
+        let els = rt.elements();
+        let panel = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("palette"))
+            .expect("the palette is drawn");
+        assert!(
+            panel.backdrop_blur > 0.0,
+            "frame {frame}: the palette blurs while it enters"
+        );
+        let place = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("palette-place"))
+            .expect("its placement");
+        assert_eq!(
+            place.opacity, 1.0,
+            "frame {frame}: no ancestor of the glass fades"
+        );
+        let problems = render::lint(&theme(true), &els, gallery::size("motion/palette/open"), false);
+        assert!(problems.is_empty(), "entry frame {frame}: {problems:?}");
+        rt.frame(1.0 / 60.0);
+    }
+    press(&mut rt, Key::Escape);
+    for frame in 0..12 {
+        let problems = render::lint(
+            &theme(true),
+            &rt.elements(),
+            gallery::size("motion/palette/open"),
+            false,
+        );
+        assert!(problems.is_empty(), "exit frame {frame}: {problems:?}");
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    assert!(rt.find("palette").is_none(), "Escape closes it");
+}
+
+#[test]
+fn the_approval_arrives_in_the_dock() {
+    let mut rt = open("motion/approval/arrive", true);
+    settle(&mut rt);
+    assert!(!rt.state.approval);
+    press(&mut rt, Key::Text("a".into()));
+    settle(&mut rt);
+    let els = rt.elements();
+    let card = els
+        .iter()
+        .find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("approval-")))
+        .expect("the approval is drawn");
+    let composer = els
+        .iter()
+        .find(|e| e.key.as_deref() == Some("composer"))
+        .expect("the composer is drawn");
+    assert!(
+        card.rect[1] + card.rect[3] <= composer.rect[1],
+        "the approval sits above the composer"
+    );
+    assert_eq!(card.opacity, 1.0);
+}
+
+#[test]
+fn screens_hold_narrow_and_at_large_text() {
+    let mut problems = Vec::new();
+    let screens = [
+        "screen/fleet",
+        "screen/thread",
+        "screen/captain",
+        "screen/project",
+        "screen/palette",
+        "screen/thread-narrow-panel",
+    ];
+    let cases = [
+        ((900.0, 600.0), 1.0, false),
+        ((1100.0, 900.0), 1.0, false),
+        ((720.0, 480.0), 1.0, false),
+        ((1440.0, 900.0), 1.3, false),
+        ((900.0, 600.0), 1.3, false),
+        ((1440.0, 900.0), 1.0, true),
+    ];
+    for scene in screens {
+        for (size, scale, solid) in cases {
+            let rt = render(scene, size, scale, solid);
+            let els = rt.elements();
+            let label = format!("{scene} at {}x{}, text {scale}, solid {solid}", size.0, size.1);
+            for p in render::layout(&els, size) {
+                problems.push(format!("{label}: {p}"));
+            }
+            let th = theme(true).text_scale(scale).solid(solid);
+            for p in render::lint(&th, &els, size, false) {
+                problems.push(format!("{label}: {p}"));
+            }
+            if solid {
+                assert!(
+                    els.iter().all(|e| e.backdrop_blur == 0.0),
+                    "{label}: reduced transparency draws no blur"
+                );
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "{} problems:\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn the_thread_keeps_its_controls_at_every_width() {
+    let mut problems = Vec::new();
+    for scale in [1.0, 1.3] {
+        for width in (720..=1440).step_by(20) {
+            let size = (width as f32, 900.0);
+            let rt = render("screen/thread", size, scale, false);
+            let els = rt.elements();
+            let label = format!("thread at {width} pt, text {scale}");
+            for p in render::layout(&els, size) {
+                problems.push(format!("{label}: {p}"));
+            }
+            for p in render::lint(&theme(true).text_scale(scale), &els, size, false) {
+                problems.push(format!("{label}: {p}"));
+            }
+            let visible =
+                |e: &rune::ElementInfo| e.visible[2] >= 1.0 && e.visible[3] >= 1.0 && e.opacity > 0.01;
+            for text in ["Allow once", "Always in this thread", "Deny"] {
+                if !els.iter().any(|e| e.text.as_deref() == Some(text) && visible(e)) {
+                    problems.push(format!("{label}: {text:?} is not visible"));
+                }
+            }
+            for key in ["send", "state-pill", "composer"] {
+                if !els.iter().any(|e| e.key.as_deref() == Some(key) && visible(e)) {
+                    problems.push(format!("{label}: {key} is not visible"));
+                }
+            }
+            if width == 1440 && scale == 1.0 {
+                let blurred = els.iter().filter(|e| e.backdrop_blur > 0.0).count();
+                assert_eq!(
+                    blurred, 3,
+                    "the reference layout blurs its bar, approval and composer"
+                );
+            }
+            let title = els.iter().find(|e| {
+                e.text.as_deref() == Some("Outbox answers reach the captain") && e.path.contains("top-bar")
+            });
+            if !title.is_some_and(|e| e.visible[2] >= 48.0) {
+                problems.push(format!(
+                    "{label}: the thread title has {:?}",
+                    title.map(|e| e.visible)
+                ));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "{} problems:\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}
+
+const NARROW: (f32, f32) = (1000.0, 760.0);
+
+fn render_at(scene: &str, size: (f32, f32)) -> Runtime<G> {
+    render(scene, size, 1.0, false)
+}
+
+/// Lints `frames` frames as they play, after `key`.
+fn lint_frames(rt: &mut Runtime<G>, key: Key, frames: usize, size: (f32, f32), what: &str) {
+    press(rt, key);
+    for frame in 0..frames {
+        let els = rt.elements();
+        let problems = render::lint(&theme(true), &els, size, false);
+        assert!(problems.is_empty(), "{what}, frame {frame}: {problems:?}");
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+#[test]
+fn the_side_panel_keeps_its_glass_while_it_comes_and_goes() {
+    let mut rt = render_at("screen/thread", NARROW);
+    assert!(rt.find("side-overlay").is_none());
+    lint_frames(&mut rt, Key::Text("p".into()), 30, NARROW, "panel entry");
+    assert!(rt.state.panel_open && rt.find("side-overlay").is_some());
+    press(&mut rt, Key::Escape);
+    assert!(!rt.state.panel_open, "Escape closes the panel");
+    let mut exiting = 0;
+    for frame in 0..30 {
+        let els = rt.elements();
+        let place = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("side-overlay-place"))
+            .expect("the placement stays mounted");
+        assert_eq!(
+            place.opacity, 1.0,
+            "exit frame {frame}: the placement never fades"
+        );
+        exiting += els
+            .iter()
+            .any(|e| e.key.as_deref() == Some("side-overlay") && e.exiting && e.backdrop_blur > 0.0)
+            as usize;
+        let problems = render::lint(&theme(true), &els, NARROW, false);
+        assert!(problems.is_empty(), "panel exit, frame {frame}: {problems:?}");
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(exiting > 0, "the panel leaves with its blur");
+    settle(&mut rt);
+    assert!(rt.find("side-overlay").is_none());
+}
+
+#[test]
+fn the_palette_over_the_side_panel_keeps_one_transient_blur() {
+    let mut rt = render_at("motion/palette/open", NARROW);
+    press(&mut rt, Key::Text("p".into()));
+    settle(&mut rt);
+    lint_frames(
+        &mut rt,
+        Key::Text("k".into()),
+        30,
+        NARROW,
+        "palette entry over the panel",
+    );
+    settle(&mut rt);
+    let blurs = |rt: &Runtime<G>| {
+        rt.elements()
+            .iter()
+            .filter(|e| e.backdrop_blur >= 26.0 && e.opacity > 0.0)
+            .filter_map(|e| e.key.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        blurs(&rt),
+        vec!["side-overlay".to_string()],
+        "the palette draws solid over the panel"
+    );
+    lint_frames(&mut rt, Key::Escape, 30, NARROW, "palette exit over the panel");
+    assert!(
+        !rt.state.palette && rt.state.panel_open,
+        "the first Escape closes the palette"
+    );
+    lint_frames(&mut rt, Key::Escape, 30, NARROW, "panel exit");
+    assert!(!rt.state.panel_open, "the second closes the panel");
+    settle(&mut rt);
+    press(&mut rt, Key::Text("k".into()));
+    settle(&mut rt);
+    assert_eq!(
+        blurs(&rt),
+        vec!["palette".to_string()],
+        "alone, the palette blurs"
+    );
+}
+
+fn focused_path(rt: &Runtime<G>) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.focused).map(|e| e.path)
+}
+
+/// Opens an overlay with `open`, checks Tab stays inside the element keyed `inside`, closes it
+/// with Escape and checks focus returns to where it was.
+fn holds_focus(scene: &str, open: &str, inside: &str) {
+    let mut rt = render_at(scene, NARROW);
+    press(&mut rt, Key::Tab);
+    let before = focused_path(&rt).expect("Tab focuses something in the window");
+    press(&mut rt, Key::Text(open.into()));
+    settle(&mut rt);
+    for tab in 0..12 {
+        let path = focused_path(&rt).unwrap_or_default();
+        assert!(
+            path.split('/').any(|seg| seg == inside),
+            "{scene}: Tab {tab} left the {inside}: focus on {path:?}"
+        );
+        press(&mut rt, Key::Tab);
+    }
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert_eq!(
+        focused_path(&rt),
+        Some(before),
+        "{scene}: closing the {inside} gives focus back"
+    );
+}
+
+#[test]
+fn overlays_hold_focus_and_give_it_back() {
+    holds_focus("motion/palette/open", "k", "palette");
+    holds_focus("screen/thread", "p", "side-overlay");
+}
+
+#[test]
+fn the_palette_opens_into_its_query() {
+    let mut rt = render_at("motion/palette/open", NARROW);
+    press(&mut rt, Key::Text("k".into()));
+    settle(&mut rt);
+    assert_eq!(rt.presented_focus_key(), Some("palette-query"));
+    let before = rt.state.query.text.clone();
+    press(&mut rt, Key::Text("k".into()));
+    assert!(
+        rt.state.palette,
+        "typing goes to the query, not the window's keys"
+    );
+    assert_eq!(rt.state.query.text, format!("{before}k"));
+}
+
+/// The keys of the surfaces blurring as floats this frame.
+fn floats_blurring(rt: &Runtime<G>) -> Vec<String> {
+    rt.elements()
+        .iter()
+        .filter(|e| e.backdrop_blur >= 26.0 && e.opacity > 0.0)
+        .filter_map(|e| e.key.clone())
+        .collect()
+}
+
+/// Lints `frames` frames as they play.
+fn lint_each(rt: &mut Runtime<G>, frames: usize, size: (f32, f32), what: &str) {
+    for frame in 0..frames {
+        let problems = render::lint(&theme(true), &rt.elements(), size, false);
+        assert!(problems.is_empty(), "{what}, frame {frame}: {problems:?}");
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+/// The gallery with its animation clock slowed to a tenth, so exits outlast any deadline.
+fn slowed(s: &G, cx: &mut rune::Cx<G>) -> rune::El {
+    cx.time_scale(0.1);
+    gallery::view(s, cx)
+}
+
+fn slow_runtime(scene: &'static str, size: (f32, f32)) -> Runtime<G> {
+    let spec = rune::AppSpec::<G> {
+        scenes: SCENES,
+        fonts: FONTS,
+        families: FAMILIES,
+        poll: Some(gallery::poll),
+        on_key: Some(gallery::on_key),
+        ..rune::AppSpec::new("slowed", size, G::default, slowed)
+    };
+    let mut rt = rune::App::new(spec).headless_runtime(size, Env::new(true, 2.0));
+    rt.state.open(scene);
+    rt.invalidate();
+    rt.frame(0.0);
+    settle(&mut rt);
+    rt
+}
+
+/// Opens `first`, closes it with Escape, and opens `second` on the very next frame, linting
+/// every frame until both have settled: the one leaving keeps the blur, the newcomer is solid.
+fn rapid(mut rt: Runtime<G>, first: &str, second: &str, frames: usize) {
+    press(&mut rt, Key::Text(first.into()));
+    settle(&mut rt);
+    press(&mut rt, Key::Escape);
+    press(&mut rt, Key::Text(second.into()));
+    let mut overlapping = 0;
+    for frame in 0..frames {
+        let els = rt.elements();
+        overlapping += (els
+            .iter()
+            .any(|e| e.exiting && e.opacity > 0.0 && e.backdrop_blur > 0.0)
+            && els.iter().any(|e| {
+                !e.exiting
+                    && e.opacity > 0.0
+                    && e.key
+                        .as_deref()
+                        .is_some_and(|k| k == "palette" || k == "side-overlay")
+            })) as usize;
+        let problems = render::lint(&theme(true), &els, NARROW, false);
+        assert!(
+            problems.is_empty(),
+            "{first}, Escape, {second}: frame {frame}: {problems:?}"
+        );
+        rt.frame(1.0 / 60.0);
+    }
+    assert!(
+        overlapping > 0,
+        "{first}, Escape, {second}: the exit and the entry overlap"
+    );
+}
+
+#[test]
+fn a_surface_opened_while_another_leaves_gives_way_on_every_frame() {
+    for (first, second) in [("p", "k"), ("k", "p")] {
+        rapid(render_at("motion/palette/open", NARROW), first, second, 90);
+    }
+}
+
+#[test]
+fn the_slot_holds_until_the_exit_is_drawn_whatever_the_clock() {
+    for (first, second) in [("p", "k"), ("k", "p")] {
+        rapid(slow_runtime("motion/palette/open", NARROW), first, second, 400);
+    }
+}
+
+#[test]
+fn a_panel_narrowed_into_an_overlay_is_a_new_admission() {
+    let wide = (1440.0, 900.0);
+    let mut rt = render_at("motion/palette/open", NARROW);
+    press(&mut rt, Key::Text("p".into()));
+    settle(&mut rt);
+    rt.set_viewport(wide, 2.0);
+    settle(&mut rt);
+    assert!(
+        rt.find("side-pane").is_some(),
+        "the panel docks when the window widens"
+    );
+    press(&mut rt, Key::Text("k".into()));
+    settle(&mut rt);
+    assert_eq!(floats_blurring(&rt), vec!["palette".to_string()]);
+    press(&mut rt, Key::Escape);
+    rt.set_viewport(NARROW, 2.0);
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("palette") && e.exiting && e.opacity > 0.0),
+        "the panel turns overlay while the palette still leaves"
+    );
+    lint_each(&mut rt, 90, NARROW, "narrowed while the palette leaves");
+    settle(&mut rt);
+    assert!(
+        floats_blurring(&rt).is_empty(),
+        "the panel, admitted while the palette held the slot, stays solid"
+    );
+}
+
+#[test]
+fn of_two_admitted_in_one_frame_the_first_blurs() {
+    let mut rt = render_at("motion/palette/open", NARROW);
+    for key in ["p", "k"] {
+        rt.key(KeyEvent {
+            key: Key::Text(key.into()),
+            mods: Default::default(),
+        });
+    }
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.panel_open && rt.state.palette,
+        "both opened in that frame"
+    );
+    lint_each(&mut rt, 60, NARROW, "both admitted in one frame");
+    settle(&mut rt);
+    assert_eq!(
+        floats_blurring(&rt),
+        vec!["side-overlay".to_string()],
+        "the panel, mounted first, blurs"
+    );
+}
+
+#[test]
+fn a_lone_overlay_blurs_at_its_next_admission_once_its_predecessor_is_gone() {
+    let mut rt = render_at("motion/palette/open", NARROW);
+    press(&mut rt, Key::Text("p".into()));
+    settle(&mut rt);
+    press(&mut rt, Key::Escape);
+    press(&mut rt, Key::Text("k".into()));
+    settle(&mut rt);
+    assert!(
+        floats_blurring(&rt).is_empty(),
+        "admitted while the panel left, the palette stays solid"
+    );
+    press(&mut rt, Key::Escape);
+    settle(&mut rt);
+    press(&mut rt, Key::Text("k".into()));
+    settle(&mut rt);
+    assert_eq!(
+        floats_blurring(&rt),
+        vec!["palette".to_string()],
+        "admitted again alone, it blurs"
+    );
+}
+
+#[test]
+fn every_rapid_toggle_sequence_keeps_one_transient_blur() {
+    for pattern in 0..64u32 {
+        let mut rt = render_at("motion/palette/open", NARROW);
+        let keys: Vec<&str> = (0..6)
+            .map(|bit| if pattern >> bit & 1 == 1 { "k" } else { "p" })
+            .collect();
+        for (step, key) in keys.iter().enumerate() {
+            press(&mut rt, Key::Text((*key).into()));
+            let problems = render::lint(&theme(true), &rt.elements(), NARROW, false);
+            assert!(problems.is_empty(), "{keys:?}, step {step}: {problems:?}");
+        }
+        lint_each(&mut rt, 60, NARROW, &format!("after {keys:?}"));
+    }
+}
