@@ -1,0 +1,31 @@
+[package]
+name = "ftll-commander"
+description = "The commander role: the machine registry, the mirror of every satellite's log, and (later) routing, hubs and captains"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Never a backend crate (ftll-backend, ftll-opencode): the commander runs no model.
+# `tests/dependencies.rs` holds the build to that. Tests may use them, through scripted satellites.
+[dependencies]
+ftll-link.workspace = true
+ftll-protocol.workspace = true
+ftll-store.workspace = true
+futures-util.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+ftll-backend.workspace = true
+ftll-client.workspace = true
+ftll-satellite.workspace = true
+ftll-store.workspace = true
+ftll-testkit.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

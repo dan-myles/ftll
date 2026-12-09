@@ -91,11 +91,17 @@ impl<B: Backend> Server<B> {
         let Some(stream) = turn_away_json_lines(stream, &config).await? else {
             return Ok(());
         };
-        // Only apps for now. Satellites and commanders link once the commander exists (unit C4).
+        // Only apps dial a satellite; its commander is reached the other way round ([`crate::uplink`]).
         // Loopback TCP and stdio vouch for the other end until pairing and tokens (unit C3).
         let admit = Trusted::roles([Role::Client]);
-        let (link, mut incoming, accepted) = Link::accept(stream, config, &admit).await?;
+        let (link, incoming, accepted) = Link::accept(stream, config, &admit).await?;
         tracing::info!(client = %accepted.hello.name, peer = %link.remote().peer, "client linked");
+        self.serve_link(link, incoming).await
+    }
+
+    /// Answers the other side's requests on `link` until it closes: a client's on a link it
+    /// dialed, or the commander's on the uplink this satellite dialed.
+    pub async fn serve_link(&self, link: Link, mut incoming: ftll_link::Incoming) -> Result<(), LinkError> {
         let mut subscriptions = Subscriptions::default();
         while let Some(inbound) = incoming.next().await {
             match inbound {
@@ -168,6 +174,11 @@ impl<B: Backend> Server<B> {
             }
             Request::SubscribeShell { after } => (Topic::Shell, after),
             Request::SubscribeThread { thread, after } => (Topic::Thread(thread), after),
+            // Commander
+            Request::SubscribeLog { after } => {
+                self.subscribe_log(incoming, link, subscriptions, id, after).await;
+                return;
+            }
         };
         if subscriptions.contains_key(&id) {
             let error = RpcError::new(
@@ -221,6 +232,52 @@ impl<B: Backend> Server<B> {
                 None => follow.await,
             }
         });
+        subscriptions.insert(id, task.abort_handle());
+    }
+}
+
+impl<B: Backend> Server<B> {
+    // Commander
+    /// Starts the replication feed: only for the commander this satellite dialed.
+    async fn subscribe_log(
+        &self,
+        incoming: IncomingRequest,
+        link: &Link,
+        subscriptions: &mut HashMap<RequestId, AbortHandle>,
+        id: RequestId,
+        after: Option<ftll_protocol::Seq>,
+    ) {
+        if link.remote().role != Role::Commander {
+            let error = RpcError::new(ErrorCode::BadRequest, "only a commander may follow this log");
+            let _ = incoming.fail(error);
+            return;
+        }
+        if subscriptions.contains_key(&id) {
+            let error = RpcError::new(
+                ErrorCode::Conflict,
+                "that request id already names a subscription",
+            );
+            let _ = incoming.fail(error);
+            return;
+        }
+        let live = self.orchestrator.live();
+        let cursor = match subscriptions::start_log(&self.orchestrator, after).await {
+            Ok(cursor) => cursor,
+            Err(error) => {
+                let _ = incoming.fail(error);
+                return;
+            }
+        };
+        if incoming.reply(&Reply::Subscribed).is_err() {
+            return;
+        }
+        let task = tokio::spawn(subscriptions::follow_log(
+            self.orchestrator.clone(),
+            live,
+            id.clone(),
+            cursor,
+            link.clone(),
+        ));
         subscriptions.insert(id, task.abort_handle());
     }
 }

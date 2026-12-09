@@ -182,6 +182,13 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
             }
             tx.execute("DELETE FROM threads WHERE id = ?1", [thread.as_str()])?;
         }
+        // Commander: its subjects project into tables of their own, in the same transaction.
+        Event::Machine(_)
+        | Event::Placement(_)
+        | Event::Config(_)
+        | Event::Hub(_)
+        | Event::Automation(_)
+        | Event::Captain(_) => {}
     }
     Ok(())
 }

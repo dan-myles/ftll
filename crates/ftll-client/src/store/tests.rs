@@ -124,6 +124,7 @@ fn a_thread_folds_streamed_text_into_its_message() {
             thread: thread("t1"),
             runs: vec![],
             items: vec![],
+            log: None,
         }),
     );
     let run = Run {
@@ -183,6 +184,7 @@ fn a_late_item_lands_in_ordinal_order() {
         thread: thread("t1"),
         runs: vec![],
         items: vec![message("a", 0, "first", false), message("c", 2, "third", false)],
+        log: None,
     });
     view.apply(&EventRecord {
         seq: Seq(1),
@@ -246,6 +248,7 @@ fn a_new_log_drops_everything_from_the_old_one() {
             thread: running,
             runs: vec![],
             items: vec![],
+            log: None,
         }),
     );
 

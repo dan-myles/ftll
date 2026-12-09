@@ -52,6 +52,21 @@ pub enum Event {
     ThreadUnreadSet { thread: ThreadId, unread: bool },
     #[serde(rename = "thread.deleted")]
     ThreadDeleted { thread: ThreadId },
+    // Commander
+    // One variant per subject, as in [`crate::Command`]: untagged, last, each wrapping the
+    // subject's own enum with dotted names. These live in the commander's log only.
+    #[serde(untagged)]
+    Machine(crate::machine::Event),
+    #[serde(untagged)]
+    Placement(crate::placement::Event),
+    #[serde(untagged)]
+    Config(crate::config::Event),
+    #[serde(untagged)]
+    Hub(crate::hub::Event),
+    #[serde(untagged)]
+    Automation(crate::automation::Event),
+    #[serde(untagged)]
+    Captain(crate::captain::Event),
 }
 
 impl Event {
@@ -71,12 +86,35 @@ impl Event {
             | Event::ThreadTitled { thread, .. }
             | Event::ThreadUnreadSet { thread, .. }
             | Event::ThreadDeleted { thread } => Some(thread),
+            // Commander
+            Event::Machine(_)
+            | Event::Placement(_)
+            | Event::Config(_)
+            | Event::Hub(_)
+            | Event::Automation(_)
+            | Event::Captain(_) => None,
         }
+    }
+
+    /// Whether this event belongs to a subject of the commander's own (machines, hubs and so on)
+    /// rather than to a machine's projects and threads.
+    pub fn is_commander_event(&self) -> bool {
+        matches!(
+            self,
+            Event::Machine(_)
+                | Event::Placement(_)
+                | Event::Config(_)
+                | Event::Hub(_)
+                | Event::Automation(_)
+                | Event::Captain(_)
+        )
     }
 
     /// Whether the shell (sidebar) stream carries this event. Transcript detail stays out of it.
     pub fn in_shell(&self) -> bool {
+        // Commander subjects reach clients on streams of their own (fleet, hub), not the shell.
         !matches!(self, Event::ItemUpserted { .. } | Event::ItemTextAppended { .. })
+            && !self.is_commander_event()
     }
 }
 

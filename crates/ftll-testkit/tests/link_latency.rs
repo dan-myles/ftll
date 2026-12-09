@@ -5,7 +5,8 @@
 //! `delta_latency` is a measurement, run by hand:
 //! `cargo test --release -p ftll-testkit --test link_latency -- --ignored --nocapture`.
 //! `chat_stays_fast_while_a_100_mb_blob_moves_on_the_same_link` is the guarantee lanes make: bulk
-//! bytes never hold up chat.
+//! bytes never hold up chat. Its budget is on the wall clock, so it runs in release builds only:
+//! `cargo test --release -p ftll-testkit --test link_latency -- --nocapture`.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -187,6 +188,10 @@ async fn delta_latency() {
 
 // Links
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-testkit --test link_latency"
+)]
 async fn chat_stays_fast_while_a_100_mb_blob_moves_on_the_same_link() {
     let bench = Bench::start().await;
     let size = 100 * 1024 * 1024;

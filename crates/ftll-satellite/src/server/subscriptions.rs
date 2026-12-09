@@ -193,3 +193,88 @@ pub async fn follow<B: Backend>(
         }
     }
 }
+
+// Commander
+/// Events a log subscription reads from the store at a time while it catches up.
+const LOG_PAGE: usize = 512;
+
+/// Where a log subscription starts: `after`, or the beginning. Refused when `after` is past the
+/// end of this log: the subscriber holds a cursor this log never issued.
+pub async fn start_log<B: Backend>(
+    orchestrator: &Orchestrator<B>,
+    after: Option<Seq>,
+) -> Result<Seq, RpcError> {
+    let after = after.unwrap_or_default();
+    let last = orchestrator
+        .read(|store| store.last_seq())
+        .await
+        .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?;
+    if after > last {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            format!("this log ends at {}, before the cursor {}", last.0, after.0),
+        ));
+    }
+    Ok(after)
+}
+
+/// Sends every event after `cursor` in order, then live events, until the subscriber goes away:
+/// the replication feed a commander mirrors this log from. `live` was subscribed before `cursor`
+/// was read, so catching up from the store and then following it leaves no gap; anything at or
+/// before the cursor is a repeat and skipped.
+pub async fn follow_log<B: Backend>(
+    orchestrator: Arc<Orchestrator<B>>,
+    mut live: broadcast::Receiver<EventRecord>,
+    id: RequestId,
+    mut cursor: Seq,
+    link: Link,
+) {
+    'catch_up: loop {
+        loop {
+            let after = cursor;
+            let page = match orchestrator
+                .read(move |store| store.log_after(after, LOG_PAGE))
+                .await
+            {
+                Ok(page) => page,
+                Err(error) => {
+                    tracing::error!(%error, "could not read the log for a subscriber");
+                    return;
+                }
+            };
+            let Some(last) = page.last().map(|record| record.seq) else {
+                break;
+            };
+            for record in page {
+                if !send_event(&link, &id, record).await {
+                    return;
+                }
+            }
+            cursor = last;
+        }
+        loop {
+            let record = match live.recv().await {
+                Ok(record) => record,
+                Err(broadcast::error::RecvError::Lagged(_)) => continue 'catch_up,
+                Err(broadcast::error::RecvError::Closed) => return,
+            };
+            if record.seq <= cursor {
+                continue;
+            }
+            cursor = record.seq;
+            if !send_event(&link, &id, record).await {
+                return;
+            }
+        }
+    }
+}
+
+async fn send_event(link: &Link, id: &RequestId, record: EventRecord) -> bool {
+    match notification(id, StreamItem::Event(record)) {
+        Ok(payload) => send(link, payload).await,
+        Err(error) => {
+            tracing::error!(%error, "could not encode an event");
+            false
+        }
+    }
+}

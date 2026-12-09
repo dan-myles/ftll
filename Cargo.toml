@@ -12,6 +12,7 @@ members = [
     "crates/ftll-link",
     "crates/ftll-store",
     "crates/ftll-satellite",
+    "crates/ftll-commander",
     "crates/ftll-testkit",
 ]
 
@@ -32,6 +33,7 @@ ftll-design = { path = "crates/ftll-design" }
 ftll-link = { path = "crates/ftll-link" }
 ftll-store = { path = "crates/ftll-store" }
 ftll-satellite = { path = "crates/ftll-satellite" }
+ftll-commander = { path = "crates/ftll-commander" }
 ftll-testkit = { path = "crates/ftll-testkit" }
 
 # Rune is pre-release and git-only. Bump `rev` on rune, rune-kit and every [patch.crates-io] entry

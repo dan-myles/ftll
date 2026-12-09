@@ -1,0 +1,80 @@
+//! The commander role: the one machine in a fleet that knows every other, as `ftll commander`.
+//! See `docs/COMMANDER.md`.
+//!
+//! Satellites dial in and register; the commander keeps a registry of them and a **mirror** of
+//! each one's event log, pulled over `subscribe_log` and folded into the same projections the
+//! satellite keeps. Clients talk only to the commander: their shell stream is the commander's own
+//! log, into which every satellite's shell events are re-emitted, and their thread streams are
+//! served from the mirrors, also while a satellite is offline.
+//!
+//! - [`config`]: flags, environment and the data folder (`~/.ftll/commander`).
+//! - [`auth`]: who may link: the seam pairing (unit C3) fills; trust loopback until then.
+//! - [`core`]: the state and every change to it, in SQLite, synchronous.
+//! - [`registry`]: machines, their status and load.
+//! - [`mirror`]: one satellite log's mirror.
+//! - [`server`]: the listener, and clients' and satellites' links.
+//!
+//! The commander never depends on an agent backend: it runs no model (`tests/dependencies.rs`).
+
+pub mod auth;
+pub mod config;
+pub mod core;
+pub mod mirror;
+pub mod registry;
+pub mod schema;
+pub mod server;
+
+use std::net::SocketAddr;
+
+use ftll_link::transport::tcp::TcpListener;
+use ftll_protocol::LogId;
+
+pub use config::{Config, DEFAULT_PORT};
+pub use core::{Core, Generation, Registered};
+pub use server::Commander;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Store(#[from] ftll_store::StoreError),
+    #[error("database: {0}")]
+    Sql(#[from] rusqlite::Error),
+    #[error("stored JSON: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    #[error("{0} is not a log id this commander can keep a mirror for")]
+    BadLog(LogId),
+    #[error("no mirror of {0}")]
+    NoMirror(LogId),
+    /// The link is no longer the one feeding this mirror: a newer link of the machine took over.
+    #[error("a newer link feeds this mirror")]
+    Superseded,
+    /// A test seam stopped an ingest after its mirror commit ([`Core::crash_after_next_mirror`]).
+    #[error("stopped after the mirror commit, as a crash would")]
+    Crashed,
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Runs the commander `config` describes until its listener fails. `listening` is told the
+/// address once it is bound, after the commander's data is open and recovered.
+pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
+    std::fs::create_dir_all(&config.data_dir)?;
+    // One commander per data folder. Held for its life; the OS releases it however we exit.
+    let lock = std::fs::File::create(config.data_dir.join(config::LOCK))?;
+    lock.try_lock().map_err(|_| {
+        std::io::Error::other(format!(
+            "another ftll commander is using {}",
+            config.data_dir.display()
+        ))
+    })?;
+    let commander = Commander::open(&config.data_dir, config.name.clone()).await?;
+    let listener = TcpListener::bind((config.listen.as_str(), config.port)).await?;
+    let addr = listener.local_addr()?;
+    tracing::info!(%addr, data = %config.data_dir.display(), log = %commander.log(), "ftll commander listening");
+    listening(addr);
+    let served = commander.serve(listener).await;
+    drop(lock);
+    served
+}

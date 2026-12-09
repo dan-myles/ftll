@@ -12,6 +12,7 @@
 //! - [`backends`]: starting the agent backends.
 //! - [`manage`]: thread and project management, search, and shelf upkeep.
 //! - [`git`]: git status, branches, per-thread worktrees, checkpoints and diffs.
+//! - [`uplink`]: dialing the commander, registering, and serving it this machine's log.
 
 pub mod backends;
 pub mod config;
@@ -22,6 +23,7 @@ pub mod projects;
 pub mod server;
 pub mod store;
 pub mod threads;
+pub mod uplink;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -61,6 +63,37 @@ pub async fn serve_stream<B: Backend>(
 /// Runs the satellite `config` describes until its listener fails or, with [`Listen::Stdio`],
 /// its one client hangs up. `listening` is told the address once TCP is bound.
 pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
+    let opencode = config
+        .opencode
+        .clone()
+        .map(|opencode| ftll_opencode::ServerConfig {
+            pidfile: Some(config.data_dir.join(config::OPENCODE_PIDFILE)),
+            ..opencode
+        });
+    run_with(config, listening, |sessions, sink| async move {
+        let backend = backends::start(opencode.as_ref(), sink)
+            .await
+            .map_err(std::io::Error::other)?;
+        if let Some(backend) = &backend {
+            // Every thread's session is kept up to date, from the start.
+            backend.know(sessions);
+        }
+        Ok(backend)
+    })
+    .await
+}
+
+/// As [`run`], with the agent backend `start` makes from the sessions this satellite's threads
+/// already have and the sink its events go to. `None` runs without one.
+pub async fn run_with<B, F>(
+    config: Config,
+    listening: impl FnOnce(SocketAddr),
+    start: impl FnOnce(Vec<ftll_backend::SessionId>, backends::Sink) -> F,
+) -> std::io::Result<()>
+where
+    B: Backend,
+    F: Future<Output = std::io::Result<Option<Arc<B>>>>,
+{
     std::fs::create_dir_all(&config.data_dir)?;
     // One satellite per data folder. Held for its life; the OS releases it however we exit.
     let lock = std::fs::File::create(config.data_dir.join(config::LOCK))?;
@@ -86,21 +119,8 @@ pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io:
 
     let store = store::Store::open(&config.data_dir.join(config::DATABASE)).map_err(std::io::Error::other)?;
     let (sink, events) = backends::channel();
-    let opencode = config
-        .opencode
-        .clone()
-        .map(|opencode| ftll_opencode::ServerConfig {
-            pidfile: Some(config.data_dir.join(config::OPENCODE_PIDFILE)),
-            ..opencode
-        });
-    let backend = backends::start(opencode.as_ref(), sink)
-        .await
-        .map_err(std::io::Error::other)?;
-    if let Some(backend) = &backend {
-        // Every thread's session is kept up to date, from the start.
-        let sessions = store.sessions().map_err(std::io::Error::other)?;
-        backend.know(sessions.into_iter().map(|(_, session)| session));
-    }
+    let sessions = store.sessions().map_err(std::io::Error::other)?;
+    let backend = start(sessions.into_iter().map(|(_, session)| session).collect(), sink).await?;
     let options = manage::Options {
         scratch_dir: Some(config.data_dir.join(config::SCRATCH)),
         settle_after: config.settle_after,
@@ -121,6 +141,10 @@ pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io:
     let server = Arc::new(
         Server::new(MachineId(config.machine), orchestrator).with_blobs(config.data_dir.join(config::BLOBS)),
     );
+    // Commander: dial out to it beside serving clients. Refused for good, the satellite still runs.
+    if let Some(commander) = config.commander.clone() {
+        tokio::spawn(uplink::run(server.clone(), commander, std::future::pending()));
+    }
     let served = match listener {
         Some(listener) => server.serve(listener).await,
         None => server

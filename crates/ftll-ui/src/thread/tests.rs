@@ -1250,6 +1250,7 @@ fn a_snapshot_replacing_an_output_draws_the_new_text() {
         thread: view.thread.clone(),
         runs: view.runs.clone(),
         items: view.items.clone(),
+        log: None,
     };
     snapshot.items[0].body = scenes::command("test", &format!("{header}new result\n"), None);
     rt.update(move |s, _| {

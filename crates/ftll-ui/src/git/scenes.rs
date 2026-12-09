@@ -350,6 +350,7 @@ pub fn workspace_menu(s: &mut State) {
                 thread: s.store.shell.thread(&thread).cloned().unwrap(),
                 runs: vec![],
                 items: vec![],
+                log: None,
             }),
         });
         s.apply(Update::Stream {

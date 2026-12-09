@@ -41,7 +41,7 @@ async fn another_protocol_version_is_refused() {
 }
 
 #[tokio::test]
-async fn satellites_and_commanders_are_refused_until_the_commander_exists() {
+async fn only_apps_dial_a_satellite_which_dials_its_commander_itself() {
     let data = tempfile::tempdir().unwrap();
     let daemon = Daemon::start(data.path()).await;
     for role in [Role::Satellite, Role::Commander] {

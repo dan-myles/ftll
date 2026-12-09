@@ -3,9 +3,12 @@
 //! - [`Scripted`]: a deterministic agent backend.
 //! - [`Daemon`]: a satellite on that backend, in this process, on a loopback port.
 //! - [`Client`]: a client on `ftll-link` to drive a satellite.
-//! - [`fleet`]: satellites as child `ftll` processes, each with its own data folder and port.
+//! - [`fleet`]: a commander and satellites as child processes, each with its own data folder and
+//!   port.
+//! - [`scripted`]: a satellite on the scripted backend as a process of its own.
 
 pub mod fleet;
+pub mod scripted;
 
 pub use fleet::Fleet;
 
@@ -31,7 +34,8 @@ use tokio::task::JoinHandle;
 
 /// Answers every message with "pong" in two deltas, unless the message says "hang" (it starts a
 /// reply and waits for an interrupt) or "fail" (the send fails). Sessions for folders named
-/// `slow*` take 300 ms to start. "say WORDS" answers with WORDS.
+/// `slow*` take 300 ms to start. "say WORDS" answers with WORDS. "drip N" answers with N deltas
+/// `0 1 2 …`, one every [`DRIP`], and then finishes, so a run can be caught mid-stream.
 pub struct Scripted {
     sink: EventSink,
     pub sent: Mutex<Vec<String>>,
@@ -56,7 +60,67 @@ pub struct Scripted {
     pub title_delay: std::sync::atomic::AtomicU64,
 }
 
+/// How far apart a "drip" reply's deltas come.
+pub const DRIP: Duration = Duration::from_millis(5);
+
 impl Scripted {
+    pub fn new(sink: EventSink) -> Arc<Self> {
+        Arc::new(Scripted {
+            sink,
+            sent: Mutex::default(),
+            prompts: Mutex::default(),
+            sessions_started: AtomicUsize::new(0),
+            interrupts: AtomicUsize::new(0),
+            deleted: Mutex::default(),
+            forked: Mutex::default(),
+            titles: Mutex::default(),
+            delete_timeouts: AtomicUsize::new(0),
+            hold_titles: std::sync::atomic::AtomicBool::new(false),
+            generating: tokio::sync::Notify::new(),
+            release_title: tokio::sync::Notify::new(),
+            abilities: std::sync::atomic::AtomicBool::new(true),
+            title_failures: AtomicUsize::new(0),
+            title_delay: std::sync::atomic::AtomicU64::new(0),
+        })
+    }
+
+    // Commander
+    /// A reply of `count` deltas, one every [`DRIP`], then the run's end. Runs on its own task.
+    fn drip(&self, session: &SessionId, run: &RunId, key: String, count: usize) {
+        let (sink, session, run) = (self.sink.clone(), session.clone(), run.clone());
+        tokio::spawn(async move {
+            let emit = |kind| {
+                let _ = sink.send(BackendEvent {
+                    session: session.clone(),
+                    run: Some(run.clone()),
+                    kind,
+                });
+            };
+            let mut text = String::new();
+            for index in 0..count {
+                tokio::time::sleep(DRIP).await;
+                let delta = format!("{index} ");
+                text.push_str(&delta);
+                emit(BackendEventKind::TextDelta {
+                    key: key.clone(),
+                    text: delta,
+                });
+            }
+            emit(BackendEventKind::Item {
+                key,
+                status: ItemStatus::Completed,
+                body: TurnItemBody::AssistantMessage {
+                    text,
+                    streaming: false,
+                },
+                parent: None,
+            });
+            emit(BackendEventKind::RunFinished {
+                outcome: RunOutcome::Completed,
+            });
+        });
+    }
+
     /// An event about the session as a whole, not one run of it (a rename, say).
     pub fn emit_any(&self, session: &SessionId, kind: BackendEventKind) {
         let _ = self.sink.send(BackendEvent {
@@ -247,6 +311,14 @@ impl Backend for Scripted {
         if text.contains("hang") {
             return Ok(());
         }
+        // Commander
+        if let Some(count) = text
+            .strip_prefix("drip ")
+            .and_then(|count| count.trim().parse().ok())
+        {
+            self.drip(session, run, key, count);
+            return Ok(());
+        }
         for delta in ["po", "ng"] {
             self.emit(
                 session,
@@ -371,23 +443,7 @@ impl Daemon {
     pub async fn start_with(data: &Path, options: ftll_satellite::manage::Options) -> Self {
         let store = Store::open(&data.join(ftll_satellite::config::DATABASE)).unwrap();
         let (sink, events) = tokio::sync::mpsc::unbounded_channel();
-        let backend = Arc::new(Scripted {
-            sink,
-            sent: Mutex::default(),
-            prompts: Mutex::default(),
-            sessions_started: AtomicUsize::new(0),
-            interrupts: AtomicUsize::new(0),
-            deleted: Mutex::default(),
-            forked: Mutex::default(),
-            titles: Mutex::default(),
-            delete_timeouts: AtomicUsize::new(0),
-            hold_titles: std::sync::atomic::AtomicBool::new(false),
-            generating: tokio::sync::Notify::new(),
-            release_title: tokio::sync::Notify::new(),
-            abilities: std::sync::atomic::AtomicBool::new(true),
-            title_failures: AtomicUsize::new(0),
-            title_delay: std::sync::atomic::AtomicU64::new(0),
-        });
+        let backend = Scripted::new(sink);
         let orchestrator = Orchestrator::with_options(store, Some(backend.clone()), options).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -410,6 +466,28 @@ impl Daemon {
         for task in self.tasks {
             task.abort();
         }
+    }
+
+    // Commander
+    /// Dials the commander at `addr` as machine `name`, and keeps the uplink up until the returned
+    /// task is aborted (or the daemon stops). `heartbeat` paces load reports.
+    pub fn dial_commander(
+        &mut self,
+        name: &str,
+        addr: std::net::SocketAddr,
+        heartbeat: Duration,
+    ) -> tokio::task::AbortHandle {
+        let server = Arc::new(ftll_satellite::Server::new(
+            name.into(),
+            self.orchestrator.clone(),
+        ));
+        let uplink = tokio::spawn(async move {
+            ftll_satellite::uplink::run_with(server, addr.to_string(), heartbeat, std::future::pending())
+                .await;
+        });
+        let handle = uplink.abort_handle();
+        self.tasks.push(uplink);
+        handle
     }
 }
 

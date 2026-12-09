@@ -1,8 +1,10 @@
 # Architecture
 
 FTLL is moving to a commander machine that owns every project, captain and config, with satellites
-that run agents on each machine ([COMMANDER.md](COMMANDER.md)). Today one role exists, the
-satellite, run by the `ftll` binary; the commander arrives in units C4a and C4b.
+that run agents on each machine ([COMMANDER.md](COMMANDER.md)). Both roles exist in the `ftll`
+binary. The commander (unit C4a) keeps a registry of its satellites and a mirror of each one's log,
+and serves clients from it; routing clients' commands to satellites, and `ftll up` running both
+roles, are unit C4b.
 
 ## Layers
 
@@ -18,16 +20,19 @@ crates/ftll-link                         Machine links: transports (memory, TCP,
         │                                framing, reconnect with backoff, lanes. Used by apps and roles.
 crates/ftll-protocol                     The contract. Versioned JSON payloads, transport-agnostic.
 
-apps/cli (ftll)                          The headless binary: `ftll up`, `ftll satellite`, `ftll doctor`.
-        │
+apps/cli (ftll)                          The headless binary: `ftll up`, `ftll satellite`, `ftll commander`,
+        │                                `ftll doctor`.
+crates/ftll-commander                    The commander role, a library: the machine registry and a mirror
+        │                                of every satellite's log. Never depends on a backend.
 crates/ftll-satellite                    The satellite role, a library: owns everything on its machine.
-        │                    \           Serves apps over ftll-link.
+        │                    \           Serves apps over ftll-link and dials its commander.
 crates/ftll-store                 crates/ftll-backend      The event log and projections; the Backend trait.
                                          │
                                   crates/ftll-opencode, (later) others   Each drives one agent harness.
 
 crates/ftll-design                       The design system and its gallery.
-crates/ftll-testkit                      Dev-only: scripted backend, test client, a Fleet of child `ftll`s.
+crates/ftll-testkit                      Dev-only: scripted backend, test client, a Fleet of child `ftll`s
+                                         (a commander and satellites, scripted ones included).
 ```
 
 Dependencies point down only. Hosts depend on `ftll-ui` and pick a connection from `ftll-client`;
@@ -81,10 +86,12 @@ whose cursors came from another log (wiped data, another machine) drops them.
 
 ### Links and lanes
 
-Apps and satellites talk over `ftll-link` (protocol 7). A link is one byte stream (loopback TCP
-today, a satellite's stdin and stdout over SSH, in-memory for `ftll up` once the commander exists)
-carrying length-prefixed frames after the `FTLL-LINK/1` preamble. The dialer's `Hello` names its
-role; a satellite takes `client` links only until the commander exists, and refuses other versions.
+Apps, satellites and the commander talk over `ftll-link` (protocol 9). A link is one byte stream
+(loopback TCP today, a satellite's stdin and stdout over SSH, in-memory for `ftll up` once it runs
+both roles) carrying length-prefixed frames after the `FTLL-LINK/1` preamble. The dialer's `Hello`
+names its role. A satellite takes `client` links and dials its commander itself; the commander takes
+`client` and `satellite` links, from loopback only until pairing (unit C3). Both refuse other
+versions.
 Each `ClientRequest` is a link request: the link's own request id correlates the reply on that link,
 while the `RequestId` inside stays the idempotency key across links. Each request has a deadline;
 `ftll-client` sends a command again under the same `RequestId` when its deadline passes, which the
@@ -106,13 +113,41 @@ update.
 
 | Binary | Crate | What |
 | --- | --- | --- |
-| `ftll` | `apps/cli` | The headless binary. `ftll satellite [--stdio] [--port N] [--data-dir D] [--name N]` runs a satellite; `ftll up` runs everything this machine runs (only its satellite until the commander lands, on port 7420); `ftll doctor` checks OpenCode, the data folder and the port; `ftll --version`. `ftll --watchdog` is a mode only a satellite starts. |
+| `ftll` | `apps/cli` | The headless binary. `ftll satellite [--stdio] [--port N] [--data-dir D] [--name N] [--commander ADDR]` runs a satellite, dialing a commander when given one; `ftll commander [--listen ADDR] [--port N] [--data-dir D] [--name N]` runs a commander (data in `~/.ftll/commander`); `ftll up` runs everything this machine runs (only its satellite until the commander lands, on port 7420); `ftll doctor` checks OpenCode, the data folder and the port; `ftll --version`. `ftll --watchdog` is a mode only a satellite starts. |
 | `ftll-desktop` | `apps/desktop` | The Rune app. |
 
 `ftll satellite --port 0` picks a free port and prints `ftll satellite listening on ADDR` on stdout
 once it listens. `--stdio` serves one link on stdin and stdout (as over SSH), logs to stderr, and
 stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it is
 (the files keep their names, `ftlld.sqlite` and `ftlld.lock`).
+
+## Commander
+
+`crates/ftll-commander`, by subject ([COMMANDER.md](COMMANDER.md) §1.3, §2.1, §2.3):
+
+| Module | Owns |
+| --- | --- |
+| `config` | Flags, environment and the data folder (`~/.ftll/commander`) |
+| `auth` | Who may link: the `Authenticator` every link passes. Trust loopback until pairing (C3) |
+| `core` | All state and every change to it, synchronous SQLite behind one lock on the blocking pool: the commander's log (`commander.sqlite`), the mirrors, the thread directory, and which link generation may feed each mirror |
+| `registry` | Machines from the `machine.*` events: id, name, OS, build, log, online or offline with last seen; load from heartbeats, in memory |
+| `mirror` | One satellite log's mirror (`mirrors/<log>.sqlite`): the same events at the same seqs, folded into the same projections (`ftll_store::Append::mirror`) |
+| `server` | The listener; clients (shell and thread subscriptions served from the commander's log and the mirrors) and satellites (registration, `subscribe_log` from the mirror's cursor, batched ingest, heartbeats, going offline) |
+
+- **The feed.** A satellite registers on every link; the commander subscribes to its log after
+  the mirror's last seq and mirrors what arrives in batches (whatever came in while the last batch
+  was written). Only a machine's newest link may feed its mirror, so an old link still draining
+  can't leave a gap behind the new one. A wiped satellite (a new log) gets a new mirror; the old
+  one stays readable.
+- **The shell.** Satellite shell events are re-emitted (`Append::relay`) into the commander's log
+  with its own seqs, so a client's sidebar is one stream across machines; a shell snapshot is the
+  union of the mirrors' projections. A batch is mirrored, then relayed, under one lock; a crash
+  between the two commits is finished when the commander next opens, before it serves anything.
+- **Threads** are served from the mirror in the satellite's seq space, also while it is offline;
+  `ThreadSnapshot.log` names the log.
+- The deterministic mirror simulation (`crates/ftll-commander/tests/simulation.rs`, same knobs as
+  the satellite's) drops and re-links satellites, restarts and crashes the commander, wipes
+  satellites and follows threads and the shell through it all.
 
 ## Satellite
 
@@ -128,14 +163,15 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
 | `backends` | Starting the agent backends (`opencode serve`) |
 | `manage` | Thread and project management: rename and titles, shelves, order, unread, delete, fork, search, scratch folders, and a timer that wakes snoozed threads and settles idle ones |
 | `git` | Source control: status pushed to thread subscriptions, branches, per-thread worktrees, checkpoints and diffs (below) |
+| `uplink` | Dialing the commander with backoff, registering, serving it the log (`subscribe_log`) and a load heartbeat |
 
 - **Event log** (`crates/ftll-store`): every change is an event appended with a `Seq`, and the
   projections it changes are written in the same transaction (`Store::begin` → `Append`), with any
   rows of a role's own. The projections of projects, threads, runs and items, streamed text
   (`item_text`, one row per append), search and command outcomes live there so every role folds
-  the same way; the commander's mirror will reuse them.
+  the same way; the commander's mirrors reuse them.
 - **Migrations per subject**: `schema_versions (subject, version)`. Each subject (`log` in
-  `ftll-store`, `satellite` in `ftll-satellite`, later the commander's and its hub's) owns its
+  `ftll-store`, `satellite` in `ftll-satellite`, `commander` in `ftll-commander`, later its hub's) owns its
   tables and an ordered list of steps that never change once on main. A database from before
   subjects (`PRAGMA user_version` 1 to 4) maps onto each subject's version once, in place, and then
   carries `user_version` 100, which older builds refuse. Snapshots come from the projections; replays come from the log.

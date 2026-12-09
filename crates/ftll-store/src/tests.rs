@@ -209,3 +209,75 @@ fn error_outcomes_are_remembered_and_the_first_one_stays() {
     store.save_receipt(&"r-err".into(), &Ok(Reply::Accepted)).unwrap();
     assert_eq!(store.receipt(&"r-err".into()).unwrap(), Some(refused));
 }
+
+// Commander
+#[test]
+fn a_mirror_holds_the_same_log_and_serves_the_same_snapshots() {
+    let mut origin = Store::open_in_memory(&[]).unwrap();
+    origin
+        .append_events(vec![
+            Event::ProjectAdded { project: project() },
+            Event::ThreadCreated { thread: thread() },
+        ])
+        .unwrap();
+    origin.append_events(reply_streaming()).unwrap();
+
+    let mut mirror = Store::open_mirror_in_memory(origin.log()).unwrap();
+    assert_eq!(mirror.log(), origin.log());
+    // In two pages, as a replication feed sends them.
+    let mut after = Seq(0);
+    loop {
+        let page = origin.log_after(after, 2).unwrap();
+        let Some(last) = page.last() else { break };
+        after = last.seq;
+        let mut append = mirror.begin().unwrap();
+        for record in page {
+            append.mirror(record).unwrap();
+        }
+        append.commit().unwrap();
+    }
+    assert_eq!(
+        mirror.log_after(Seq(0), 100).unwrap(),
+        origin.log_after(Seq(0), 100).unwrap()
+    );
+    assert_eq!(mirror.last_seq().unwrap(), origin.last_seq().unwrap());
+    let snapshot = mirror.thread_snapshot(&"t1".into()).unwrap().unwrap();
+    assert_eq!(snapshot, origin.thread_snapshot(&"t1".into()).unwrap().unwrap());
+    assert_eq!(snapshot.log.as_ref(), Some(origin.log()));
+    assert_eq!(mirror.shell_snapshot().unwrap(), origin.shell_snapshot().unwrap());
+}
+
+#[test]
+fn a_mirror_refuses_an_event_it_already_has_or_another_log() {
+    let mut origin = Store::open_in_memory(&[]).unwrap();
+    origin
+        .append_events(vec![Event::ProjectAdded { project: project() }])
+        .unwrap();
+    let record = origin.log_after(Seq(0), 1).unwrap().remove(0);
+    let mut mirror = Store::open_mirror_in_memory(origin.log()).unwrap();
+    let mut append = mirror.begin().unwrap();
+    append.mirror(record.clone()).unwrap();
+    append.commit().unwrap();
+    let mut append = mirror.begin().unwrap();
+    assert!(append.mirror(record).is_err());
+    drop(append);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mirror.sqlite");
+    drop(Store::open_mirror(&path, &"log_a".into()).unwrap());
+    assert!(Store::open_mirror(&path, &"log_a".into()).is_ok());
+    assert!(Store::open_mirror(&path, &"log_b".into()).is_err());
+}
+
+#[test]
+fn a_relayed_event_takes_this_logs_next_seq_and_changes_no_projection() {
+    let mut store = Store::open_in_memory(&[]).unwrap();
+    let mut append = store.begin().unwrap();
+    append
+        .relay(Event::ProjectAdded { project: project() }, 42)
+        .unwrap();
+    let records = append.commit().unwrap();
+    assert_eq!((records[0].seq, records[0].at), (Seq(1), 42));
+    assert!(store.projects().unwrap().is_empty());
+    assert_eq!(store.events_after(Seq(0), None).unwrap(), records);
+}

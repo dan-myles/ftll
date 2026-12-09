@@ -85,6 +85,7 @@ impl Script {
                 },
                 runs: std::mem::take(&mut self.runs),
                 items: std::mem::take(&mut self.items),
+                log: None,
             }),
         });
     }

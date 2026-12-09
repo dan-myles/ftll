@@ -57,6 +57,14 @@ pub enum Request {
         size: u64,
         ticket: LaneTicket,
     },
+    // Commander
+    /// Every event in the machine's log after `after` (from the start when `None`), in order,
+    /// then live: the commander's replication feed for its mirror. Only a commander may ask, on
+    /// the link its satellite dialed. Items are [`StreamItem::Event`]s; a cursor this log has not
+    /// reached is refused with [`ErrorCode::Conflict`].
+    SubscribeLog {
+        after: Option<Seq>,
+    },
 }
 
 /// The payload of every link notification a machine sends a client.

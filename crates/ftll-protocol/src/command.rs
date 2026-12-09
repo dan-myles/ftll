@@ -144,6 +144,38 @@ pub enum Command {
     /// at most).
     #[serde(rename = "git.commits")]
     GitCommits { thread: ThreadId, limit: u32 },
+    // Commander
+    // One variant per subject, each wrapping that subject's own enum, whose variants carry their
+    // dotted wire names (`machine.list`, `hub.board.create_task`). Untagged here, so the wire has
+    // no extra level: a command name the variants above don't know is tried against each subject.
+    // They stay last: serde tries untagged variants only after every tagged one.
+    #[serde(untagged)]
+    Machine(crate::machine::Command),
+    #[serde(untagged)]
+    Placement(crate::placement::Command),
+    #[serde(untagged)]
+    Config(crate::config::Command),
+    #[serde(untagged)]
+    Hub(crate::hub::Command),
+    #[serde(untagged)]
+    Automation(crate::automation::Command),
+    #[serde(untagged)]
+    Captain(crate::captain::Command),
+}
+
+impl Command {
+    /// Whether a machine (a satellite) runs this command, rather than the commander itself.
+    pub fn is_machine_command(&self) -> bool {
+        !matches!(
+            self,
+            Command::Machine(_)
+                | Command::Placement(_)
+                | Command::Config(_)
+                | Command::Hub(_)
+                | Command::Automation(_)
+                | Command::Captain(_)
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -197,5 +229,10 @@ pub enum Reply {
     },
     Commits {
         commits: Vec<Commit>,
+    },
+    // Commander
+    /// The answer to [`crate::machine::Command::List`].
+    Machines {
+        machines: Vec<crate::machine::Machine>,
     },
 }

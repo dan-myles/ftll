@@ -15,7 +15,8 @@ FTLL is written in Rust on [Rune](https://github.com/anomalyco/rune), Anomaly's 
  FTLL app (ftll-desktop; web and mobile later)
     │  ftll-client ── ftll-link: loopback TCP today
     ▼
- commander (one per fleet; planned)   projects, captains, hub, config, a mirror of every thread
+ commander (one per fleet; `ftll commander`)   machines, a mirror of every thread; later projects,
+    │                                          captains, hub and config
     │  ftll-link: memory (ftll up), TCP+TLS on LAN or Tailscale, SSH stdio
     ▼
  satellite (one per machine; `ftll satellite`)
@@ -26,14 +27,16 @@ FTLL is written in Rust on [Rune](https://github.com/anomalyco/rune), Anomaly's 
 
 The app never touches a machine directly. Files, git, terminals and agents all go through the
 protocol, so a remote machine works the same as the local one. Today `ftll up` runs only the
-satellite and the app talks to it directly; the commander is next. See
+satellite and the app talks to it directly. `ftll commander` runs the commander on its own:
+satellites started with `--commander ADDR` dial it, and it mirrors their logs and serves their
+threads; routing commands through it, and `ftll up` running both, come next. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/COMMANDER.md](docs/COMMANDER.md).
 
 ## Repository
 
 ```text
 apps/desktop          ftll-desktop: the macOS, Windows and Linux app (a thin Rune host)
-apps/cli              ftll: the headless binary (up, satellite, doctor)
+apps/cli              ftll: the headless binary (up, satellite, commander, doctor)
 apps/web              the app on WebGPU, connecting to a commander (planned)
 apps/mobile           iOS and Android hosts (planned)
 apps/www              the website (planned)
@@ -43,8 +46,9 @@ crates/ftll-design    the design system: tokens, dither, motion, fonts, the rune
 crates/ftll-protocol  messages between apps and machines
 crates/ftll-link      machine links: transports, symmetric framing, reconnect, lanes
 crates/ftll-satellite the satellite role: a machine's projects, threads and agent backends
+crates/ftll-commander the commander role: the machine registry and a mirror of every satellite's log
 crates/ftll-store     the event log, its projections and receipts, per-subject migrations
-crates/ftll-testkit   test helpers: scripted backend, test client, a Fleet of child ftll processes
+crates/ftll-testkit   test helpers: scripted backend, test client, a Fleet of a commander and satellites
 crates/ftll-backend   the interface agent backends implement
 crates/ftll-opencode  OpenCode as a backend
 scripts               end-to-end checks
@@ -61,10 +65,23 @@ cargo desktop                                   # open the app; it starts `ftll 
 cargo desktop -- --snap ftll.png --scene streaming   # render a scene headless (`--list-scenes` names them)
 cargo ftll up                                   # run this machine's FTLL on 127.0.0.1:7420 with `opencode serve`
 cargo ftll up --no-opencode                     # ...without an agent backend
+cargo ftll commander --port 7421                # a commander alone (data in ~/.ftll/commander)
+cargo ftll satellite --commander 127.0.0.1:7421 # a satellite that dials it
 cargo ftll doctor                               # check OpenCode, the data folder and the port
 cargo test --workspace
 cargo lint
 scripts/e2e-first-session.sh                    # a real session against `opencode` 2.x on PATH
+```
+
+### Performance budgets
+
+Budgets on the wall clock need optimised code and a quiet machine, so their tests are ignored in
+debug builds and run in release:
+
+```sh
+cargo test --release -p ftll-design --test design streaming -- --nocapture   # a streaming thread's frame budget
+cargo test --release -p ftll-testkit --test link_latency -- --nocapture      # chat p99 under 5 ms while a 100 MB blob moves
+cargo test --release -p ftll-commander --test latency -- --nocapture         # the commander adds under 2 ms at p99
 ```
 
 `ftll` keeps its data in `~/.ftll` (`FTLL_DATA_DIR` overrides it) and listens on port 7420

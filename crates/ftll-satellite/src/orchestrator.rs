@@ -548,6 +548,11 @@ impl<B: Backend> Orchestrator<B> {
             | Command::GitWorktreeRemove { .. }
             | Command::GitDiff { .. }
             | Command::GitCommits { .. }) => self.git_command(command).await,
+            // Commander: its subjects' commands (machines, hubs, captains…) run there, not here.
+            _ => Err(RpcError::new(
+                ErrorCode::Unsupported,
+                "that command is for the commander, not a machine",
+            )),
         }
     }
 

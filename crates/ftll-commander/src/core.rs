@@ -1,0 +1,471 @@
+//! The commander's state and every change to it, synchronous and in SQLite: its own log with the
+//! machine registry, a mirror per satellite log, and the thread directory (which mirror holds
+//! which thread). The server ([`crate::server`]) runs it behind one lock on the blocking pool;
+//! the mirror simulation drives it directly.
+//!
+//! The commander's log is the shell stream clients follow. It holds the registry's events and a
+//! copy of every satellite shell event (`Event::in_shell`), re-emitted with a commander
+//! [`Seq`] so the sidebar is one ordered stream across machines. Those copies are relayed: they
+//! change no projection here, because the mirrors already hold that state. A shell snapshot is
+//! the union of the mirrors' projects and threads at the commander's last seq, which they match
+//! because a batch is mirrored and relayed under the same lock, and [`Core::open`] relays what a
+//! crash between the two commits left behind before anything is served.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+
+use ftll_protocol::machine::{self, Load, Machine, Registration};
+use ftll_protocol::{
+    Event, EventRecord, LogId, MachineId, Millis, Project, Seq, ShellSnapshot, Thread, ThreadId,
+};
+use ftll_store::{Append, RawThread};
+use rusqlite::params;
+use tokio::sync::broadcast;
+
+use crate::mirror::{LIVE_BUFFER, Mirror};
+use crate::registry::Registry;
+use crate::schema::COMMANDER;
+use crate::{Error, Result};
+
+/// The commander's database, under its data folder.
+pub const DATABASE: &str = "commander.sqlite";
+/// Mirrors, one file per satellite log, under the data folder.
+pub const MIRRORS: &str = "mirrors";
+
+/// How a shell subscription starts.
+pub enum ShellStart {
+    /// The events after the subscriber's cursor.
+    Events(Vec<EventRecord>),
+    Snapshot(ShellSnapshot),
+}
+
+/// How a thread subscription starts.
+pub enum ThreadStart {
+    /// The thread's events after the subscriber's cursor.
+    Events(Vec<EventRecord>),
+    /// Rows to fold into a snapshot once the lock is released.
+    Raw(Box<RawThread>),
+}
+
+/// A thread subscription's start: the mirror it follows, its live feed (subscribed before the
+/// read, so nothing falls between), the first items and the cursor they leave it at.
+pub struct ThreadFeed {
+    pub log: LogId,
+    pub live: broadcast::Receiver<EventRecord>,
+    pub start: ThreadStart,
+    pub cursor: Seq,
+}
+
+/// What one ingested batch changed.
+#[derive(Debug, Default)]
+pub struct Ingested {
+    /// New to the mirror, with the satellite's seqs.
+    pub mirrored: Vec<EventRecord>,
+    /// Re-emitted into the commander's log, with its seqs.
+    pub relayed: Vec<EventRecord>,
+}
+
+pub struct Core {
+    dir: PathBuf,
+    store: ftll_store::Store,
+    registry: Registry,
+    mirrors: BTreeMap<LogId, Mirror>,
+    directory: HashMap<ThreadId, LogId>,
+    /// Every event the commander's log commits, for shell subscribers.
+    shell_live: broadcast::Sender<EventRecord>,
+    /// Links: the newest link generation of each online machine, and the one feeding each
+    /// mirror. Only those may write: an older link of the same machine still draining what it had
+    /// received would leave a gap behind the newer link's feed.
+    links: HashMap<MachineId, Generation>,
+    feeds: HashMap<LogId, Generation>,
+    next_generation: u64,
+    /// A test seam: the next ingest stops after its mirror commit, as a crash there would.
+    crash_after_mirror: bool,
+}
+
+/// One satellite link's turn, from its registration to its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Generation(pub u64);
+
+/// A registered link: its generation, and where its replication feed resumes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Registered {
+    pub generation: Generation,
+    pub cursor: Seq,
+}
+
+impl Core {
+    /// Opens the commander's data in `dir`, creating it if needed, and finishes what a crash left:
+    /// shell events mirrored but not yet relayed are relayed, and machines the log still shows
+    /// online go offline, since no link survives a restart.
+    pub fn open(dir: &Path) -> Result<Self> {
+        std::fs::create_dir_all(dir.join(MIRRORS))?;
+        let store = ftll_store::Store::open(&dir.join(DATABASE), &[&COMMANDER])?;
+        let registry = Registry::load(store.conn())?;
+        let rows: Vec<(String, String, i64)> = {
+            let mut statement = store
+                .conn()
+                .prepare("SELECT log, machine, relayed FROM mirrors ORDER BY log")?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut mirrors = BTreeMap::new();
+        let mut directory = HashMap::new();
+        for (log, machine, relayed) in rows {
+            let log = LogId(log);
+            let relayed = Seq(u64::try_from(relayed).unwrap_or_default());
+            let mirror = Mirror::open(&dir.join(MIRRORS), &log, MachineId(machine), relayed)?;
+            for thread in mirror.store.threads()? {
+                directory.insert(thread.id, log.clone());
+            }
+            mirrors.insert(log, mirror);
+        }
+        let mut core = Self {
+            dir: dir.to_owned(),
+            store,
+            registry,
+            mirrors,
+            directory,
+            shell_live: broadcast::channel(LIVE_BUFFER).0,
+            links: HashMap::new(),
+            feeds: HashMap::new(),
+            next_generation: 1,
+            crash_after_mirror: false,
+        };
+        core.recover()?;
+        Ok(core)
+    }
+
+    fn recover(&mut self) -> Result<()> {
+        let behind: Vec<LogId> = self
+            .mirrors
+            .iter()
+            .filter(|(_, mirror)| mirror.relayed < mirror.last && mirror.unrelayed)
+            .map(|(log, _)| log.clone())
+            .collect();
+        for log in behind {
+            let mirror = &self.mirrors[&log];
+            let (from, through) = (mirror.relayed, mirror.last);
+            let shell = mirror.store.events_after(from, None)?;
+            tracing::info!(%log, from = from.0, through = through.0, "relaying shell events a restart left behind");
+            self.relay(&log, shell, through)?;
+        }
+        let online: Vec<(MachineId, Millis)> = self
+            .registry
+            .online()
+            .map(|machine| (machine.id.clone(), machine.last_seen))
+            .collect();
+        if !online.is_empty() {
+            let events = online
+                .into_iter()
+                .map(|(machine, last_seen)| machine::Event::Offline { machine, last_seen })
+                .collect();
+            self.write_machine(events, ftll_store::now(), |_| Ok(()))?;
+        }
+        Ok(())
+    }
+
+    pub fn log(&self) -> &LogId {
+        self.store.log()
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Appends registry `events` and whatever `more` writes, in one transaction, and publishes
+    /// them to shell subscribers. The registry changes only if it commits.
+    fn write_machine(
+        &mut self,
+        events: Vec<machine::Event>,
+        at: Millis,
+        more: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<()>,
+    ) -> Result<Vec<EventRecord>> {
+        let mut registry = self.registry.clone();
+        let mut append = self.store.begin()?;
+        for event in events {
+            registry.apply(append.tx(), &event, at)?;
+            append.event(Event::Machine(event))?;
+        }
+        more(append.tx())?;
+        let records = append.commit()?;
+        self.registry = registry;
+        self.publish(&records);
+        Ok(records)
+    }
+
+    fn publish(&self, records: &[EventRecord]) {
+        for record in records {
+            let _ = self.shell_live.send(record.clone());
+        }
+    }
+
+    /// A satellite's link is up and it said who it is. Records it in the registry, starts a
+    /// mirror for a log not seen before, and makes this link the machine's newest and its log's
+    /// feed. Returns the link's generation and where its replication feed resumes.
+    pub fn register(&mut self, registration: Registration, name: String, now: Millis) -> Result<Registered> {
+        let machine = registration.machine.clone();
+        let log = registration.log.clone();
+        let event = self.registry.register(registration, name, now);
+        let opened = match self.mirrors.get(&log) {
+            Some(_) => None,
+            None => Some(Mirror::open(
+                &self.dir.join(MIRRORS),
+                &log,
+                machine.clone(),
+                Seq(0),
+            )?),
+        };
+        let (row_log, row_machine) = (log.clone(), machine.clone());
+        self.write_machine(vec![event], now, move |tx| {
+            // A new mirror, or a log that changed hands (the machine was renamed).
+            tx.execute(
+                "INSERT INTO mirrors (log, machine) VALUES (?1, ?2)
+                 ON CONFLICT (log) DO UPDATE SET machine = excluded.machine",
+                params![row_log.as_str(), row_machine.as_str()],
+            )?;
+            Ok(())
+        })?;
+        if let Some(mirror) = opened {
+            self.mirrors.insert(log.clone(), mirror);
+        }
+        let mirror = self.mirrors.get_mut(&log).expect("registered above");
+        mirror.machine = machine.clone();
+        let cursor = mirror.last;
+        let generation = Generation(self.next_generation);
+        self.next_generation += 1;
+        self.links.insert(machine, generation);
+        self.feeds.insert(log, generation);
+        Ok(Registered { generation, cursor })
+    }
+
+    /// Whether `generation` is the newest link of `machine`.
+    pub fn is_current(&self, machine: &MachineId, generation: Generation) -> bool {
+        self.links.get(machine) == Some(&generation)
+    }
+
+    /// Link `generation` of `machine`, which fed `log`, ended. Takes the machine offline unless a
+    /// newer link has taken over. Returns whether it did.
+    pub fn disconnect(
+        &mut self,
+        machine: &MachineId,
+        log: &LogId,
+        generation: Generation,
+        now: Millis,
+    ) -> Result<bool> {
+        if self.feeds.get(log) == Some(&generation) {
+            self.feeds.remove(log);
+        }
+        if self.links.get(machine) != Some(&generation) {
+            return Ok(false);
+        }
+        self.links.remove(machine);
+        self.offline(machine, now)?;
+        Ok(true)
+    }
+
+    /// Records `machine` offline. Nothing if it was not online.
+    fn offline(&mut self, machine: &MachineId, now: Millis) -> Result<Vec<EventRecord>> {
+        let online = self
+            .registry
+            .get(machine)
+            .is_some_and(|known| known.status == machine::MachineStatus::Online);
+        if !online {
+            return Ok(Vec::new());
+        }
+        let event = machine::Event::Offline {
+            machine: machine.clone(),
+            last_seen: now,
+        };
+        self.write_machine(vec![event], now, |_| Ok(()))
+    }
+
+    pub fn set_load(&mut self, machine: &MachineId, load: Load) {
+        self.registry.set_load(machine, load);
+    }
+
+    pub fn machines(&self) -> Vec<Machine> {
+        self.registry.machines()
+    }
+
+    /// Mirrors `records` from `log`'s replication feed on link `generation`, then relays their
+    /// shell events into the commander's log. Records the mirror already has are skipped, so a
+    /// resumed feed that repeats some is harmless. A link that is no longer the log's feed is
+    /// refused with [`Error::Superseded`].
+    pub fn ingest(
+        &mut self,
+        log: &LogId,
+        generation: Generation,
+        records: Vec<EventRecord>,
+    ) -> Result<Ingested> {
+        if self.feeds.get(log) != Some(&generation) {
+            return Err(Error::Superseded);
+        }
+        let mirror = self
+            .mirrors
+            .get_mut(log)
+            .ok_or_else(|| Error::NoMirror(log.clone()))?;
+        let mirrored = mirror.append(records)?;
+        for record in &mirrored {
+            match &record.event {
+                Event::ThreadCreated { thread } => {
+                    self.directory.insert(thread.id.clone(), log.clone());
+                }
+                Event::ThreadDeleted { thread } => {
+                    self.directory.remove(thread);
+                }
+                _ => {}
+            }
+        }
+        // Set before the relay and cleared once it commits, so a relay that failed is retried
+        // with the next batch instead of being skipped.
+        mirror.unrelayed |= mirrored.iter().any(|record| record.event.in_shell());
+        if std::mem::take(&mut self.crash_after_mirror) {
+            return Err(Error::Crashed);
+        }
+        let relayed = if mirror.unrelayed {
+            let (from, through) = (mirror.relayed, mirror.last);
+            let shell = mirror.store.events_after(from, None)?;
+            self.relay(log, shell, through)?
+        } else {
+            Vec::new()
+        };
+        Ok(Ingested { mirrored, relayed })
+    }
+
+    /// Re-emits `records` (shell events of `log`, in order) into the commander's log and marks
+    /// the mirror relayed through `through`, in one transaction.
+    fn relay(&mut self, log: &LogId, records: Vec<EventRecord>, through: Seq) -> Result<Vec<EventRecord>> {
+        let mut append: Append<'_> = self.store.begin()?;
+        for record in records {
+            append.relay(record.event, record.at)?;
+        }
+        append.tx().execute(
+            "UPDATE mirrors SET relayed = ?2 WHERE log = ?1",
+            params![log.as_str(), i64::try_from(through.0).unwrap_or(i64::MAX)],
+        )?;
+        let relayed = append.commit()?;
+        if let Some(mirror) = self.mirrors.get_mut(log) {
+            mirror.relayed = through;
+            mirror.unrelayed = false;
+        }
+        self.publish(&relayed);
+        Ok(relayed)
+    }
+
+    /// Makes the next [`Core::ingest`] stop after its mirror commit and fail, as a crash between
+    /// the mirror's commit and the relay's would. For simulations and tests.
+    #[doc(hidden)]
+    pub fn crash_after_next_mirror(&mut self) {
+        self.crash_after_mirror = true;
+    }
+
+    // Reads
+
+    /// Every project on every mirrored machine.
+    pub fn projects(&self) -> Result<Vec<Project>> {
+        let mut projects = Vec::new();
+        for mirror in self.mirrors.values() {
+            projects.extend(mirror.store.projects()?);
+        }
+        Ok(projects)
+    }
+
+    fn threads(&self) -> Result<Vec<Thread>> {
+        let mut threads = Vec::new();
+        for mirror in self.mirrors.values() {
+            threads.extend(mirror.store.threads()?);
+        }
+        threads.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.id.cmp(&b.id)));
+        Ok(threads)
+    }
+
+    pub fn shell_snapshot(&self) -> Result<ShellSnapshot> {
+        Ok(ShellSnapshot {
+            seq: self.store.last_seq()?,
+            projects: self.projects()?,
+            threads: self.threads()?,
+        })
+    }
+
+    /// A shell subscription's live feed and first items: the events after `after` when it is a
+    /// cursor of this log, else a snapshot. Returns the cursor they leave it at.
+    pub fn shell_start(
+        &self,
+        after: Option<Seq>,
+    ) -> Result<(broadcast::Receiver<EventRecord>, ShellStart, Seq)> {
+        let live = self.shell_live.subscribe();
+        let last = self.store.last_seq()?;
+        let start = match after.filter(|after| *after <= last) {
+            Some(after) => ShellStart::Events(self.store.events_after(after, None)?),
+            None => ShellStart::Snapshot(self.shell_snapshot()?),
+        };
+        Ok((live, start, last))
+    }
+
+    /// Shell events after `after`, for a subscriber that fell behind.
+    pub fn shell_after(&self, after: Seq) -> Result<Vec<EventRecord>> {
+        Ok(self.store.events_after(after, None)?)
+    }
+
+    /// The mirror holding `thread`, if any does.
+    pub fn thread_log(&self, thread: &ThreadId) -> Option<&LogId> {
+        self.directory.get(thread)
+    }
+
+    /// A thread subscription's start from the mirror that holds it; `None` when none does.
+    pub fn thread_start(&self, thread: &ThreadId, after: Option<Seq>) -> Result<Option<ThreadFeed>> {
+        let Some(log) = self.directory.get(thread) else {
+            return Ok(None);
+        };
+        let mirror = &self.mirrors[log];
+        let live = mirror.live.subscribe();
+        let last = mirror.last;
+        let start = match after.filter(|after| *after <= last) {
+            Some(after) => ThreadStart::Events(mirror.store.events_after(after, Some(thread))?),
+            None => match mirror.store.thread_snapshot_raw(thread)? {
+                Some(raw) => ThreadStart::Raw(Box::new(raw)),
+                None => return Ok(None),
+            },
+        };
+        Ok(Some(ThreadFeed {
+            log: log.clone(),
+            live,
+            start,
+            cursor: last,
+        }))
+    }
+
+    /// `thread`'s events in mirror `log` after `after`, for a subscriber that fell behind.
+    pub fn thread_after(&self, log: &LogId, thread: &ThreadId, after: Seq) -> Result<Vec<EventRecord>> {
+        let mirror = self
+            .mirrors
+            .get(log)
+            .ok_or_else(|| Error::NoMirror(log.clone()))?;
+        Ok(mirror.store.events_after(after, Some(thread))?)
+    }
+
+    /// Where `log`'s replication feed resumes.
+    pub fn mirror_cursor(&self, log: &LogId) -> Option<Seq> {
+        self.mirrors.get(log).map(|mirror| mirror.last)
+    }
+
+    /// Every event in the mirror of `log`, in order, for checks.
+    pub fn mirror_events(&self, log: &LogId) -> Result<Vec<EventRecord>> {
+        let mirror = self
+            .mirrors
+            .get(log)
+            .ok_or_else(|| Error::NoMirror(log.clone()))?;
+        Ok(mirror.store.log_after(Seq(0), usize::MAX)?)
+    }
+
+    /// The mirror of `log`, for reads.
+    pub fn mirror_store(&self, log: &LogId) -> Option<&ftll_store::Store> {
+        self.mirrors.get(log).map(|mirror| &mirror.store)
+    }
+
+    /// Every event in the commander's own log, in order, for checks.
+    pub fn events(&self) -> Result<Vec<EventRecord>> {
+        Ok(self.store.log_after(Seq(0), usize::MAX)?)
+    }
+}

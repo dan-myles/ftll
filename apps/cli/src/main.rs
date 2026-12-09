@@ -3,12 +3,15 @@
 //! ```text
 //! ftll up [--port N] [--data-dir D] [--name N] [--no-opencode] [--opencode-bin P]
 //! ftll satellite [--stdio] [--port N] [--data-dir D] [--name N] [--no-opencode] [--opencode-bin P]
+//!                [--commander ADDR]
+//! ftll commander [--listen ADDR] [--port N] [--data-dir D] [--name N]
 //! ftll doctor [--port N] [--data-dir D] [--opencode-bin P]
 //! ftll --version
 //! ```
 //!
 //! `ftll up` runs only the satellite for now, on port 7420; it runs the commander beside it once
-//! the commander exists. Satellites start `opencode serve` (from `PATH` unless `--opencode-bin`)
+//! routing lands (unit C4b). `ftll commander` runs the commander alone; satellites join it with
+//! `ftll satellite --commander ADDR`. Satellites start `opencode serve` (from `PATH` unless `--opencode-bin`)
 //! under `ftll --watchdog`, a mode of this same binary that only a satellite starts.
 
 mod doctor;
@@ -26,10 +29,12 @@ usage: ftll <command> [options]
 commands:
   up          run this machine's FTLL (for now, only its satellite) on port 7420
   satellite   run a satellite: the role that owns this machine's projects, threads and agents
+  commander   run a commander: the role that knows every machine and mirrors their threads
   doctor      check that this machine can run FTLL
   --version   print the version
 
-ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH]
+ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--commander ADDR]
+ftll commander [--listen ADDR] [--port N] [--data-dir PATH] [--name NAME]
 ftll up [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH]
 ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH]";
 
@@ -52,6 +57,7 @@ fn main() -> ExitCode {
         }
         "satellite" => role(Role::Satellite, rest),
         "up" => role(Role::Up, rest),
+        "commander" => commander(rest),
         "doctor" => doctor::run(rest),
         other => {
             eprintln!("ftll: unknown command {other}\n{USAGE}");
@@ -111,6 +117,45 @@ async fn satellite(config: ftll_satellite::Config) -> std::io::Result<()> {
     // Returning drops the backends, which stops `opencode serve`.
     tokio::select! {
         result = ftll_satellite::run(config, listening) => result,
+        _ = tokio::signal::ctrl_c() => {
+            tracing::info!("shutting down");
+            Ok(())
+        }
+        _ = terminated() => {
+            tracing::info!("terminated; shutting down");
+            Ok(())
+        }
+    }
+}
+
+fn commander(args: Vec<String>) -> ExitCode {
+    let config = match ftll_commander::Config::from_args(args) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("ftll: {error}");
+            return ExitCode::from(2);
+        }
+    };
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    tracing_subscriber::fmt().with_env_filter(filter).init();
+    match run_commander(config) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("ftll: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[tokio::main]
+async fn run_commander(config: ftll_commander::Config) -> std::io::Result<()> {
+    let listening = |addr| {
+        let mut stdout = std::io::stdout().lock();
+        let _ = writeln!(stdout, "ftll commander listening on {addr}");
+        let _ = stdout.flush();
+    };
+    tokio::select! {
+        result = ftll_commander::run(config, listening) => result,
         _ = tokio::signal::ctrl_c() => {
             tracing::info!("shutting down");
             Ok(())

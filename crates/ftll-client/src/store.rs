@@ -146,6 +146,13 @@ impl Shell {
             | Event::ThreadsReordered { .. }
             | Event::ThreadUnreadSet { .. }
             | Event::ThreadDeleted { .. } => self.apply_sidebar(&record.event, record.at),
+            // Commander: its subjects reach the app on streams of their own.
+            Event::Machine(_)
+            | Event::Placement(_)
+            | Event::Config(_)
+            | Event::Hub(_)
+            | Event::Automation(_)
+            | Event::Captain(_) => {}
         }
     }
 }
@@ -248,6 +255,13 @@ impl ThreadView {
             }
             Event::ThreadUnreadSet { unread, .. } => self.thread.sidebar.unread = *unread,
             Event::ProjectUpdated { .. } | Event::ThreadsReordered { .. } | Event::ThreadDeleted { .. } => {}
+            // Commander: its subjects reach the app on streams of their own.
+            Event::Machine(_)
+            | Event::Placement(_)
+            | Event::Config(_)
+            | Event::Hub(_)
+            | Event::Automation(_)
+            | Event::Captain(_) => {}
         }
     }
 }

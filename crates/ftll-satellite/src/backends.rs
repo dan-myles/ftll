@@ -11,6 +11,9 @@ pub type Events = (
     mpsc::UnboundedReceiver<BackendEvent>,
 );
 
+/// Where a backend sends its events.
+pub type Sink = mpsc::UnboundedSender<BackendEvent>;
+
 pub fn channel() -> Events {
     mpsc::unbounded_channel()
 }

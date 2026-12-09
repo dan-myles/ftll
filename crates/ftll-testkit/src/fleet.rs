@@ -1,11 +1,17 @@
-//! Satellites as child `ftll` processes, each with its own data folder, name and port 0.
+//! A commander and satellites as child processes, each with its own data folder, name and port 0.
 //!
 //! For anything about processes, links and restarts. Logic tests use [`crate::Daemon`], which runs
 //! in the test's own process. Only a crate that builds the `ftll` binary knows where it is
 //! (`env!("CARGO_BIN_EXE_ftll")`), so the caller passes its path.
 //!
-//! Every client speaks `ftll-link`, as the app does. Grows into a commander and N satellites (C4).
+//! Satellites run `ftll satellite --no-opencode` by default. A test that needs runs gives the fleet
+//! a [`Launcher::Scripted`]: the test binary itself, which plays a satellite on the scripted
+//! backend when started that way ([`crate::scripted`]). With [`Fleet::with_commander`], every
+//! satellite dials the fleet's `ftll commander`.
+//!
+//! Every client speaks `ftll-link`, as the app does.
 
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -17,78 +23,232 @@ use crate::Client;
 
 /// The line `ftll satellite` prints on stdout once it listens, followed by the address.
 pub const LISTENING: &str = "ftll satellite listening on ";
+/// The line `ftll commander` prints on stdout once it listens, followed by the address.
+pub const COMMANDER_LISTENING: &str = "ftll commander listening on ";
 
-/// How long a satellite may take to start listening.
+/// How long a machine may take to start listening.
 const START: Duration = Duration::from_secs(20);
-/// How long a satellite may take to stop after SIGTERM.
+/// How long a machine may take to stop after SIGTERM.
 const STOP: Duration = Duration::from_secs(10);
 
-/// One `ftll satellite` child process.
+/// How a fleet starts its satellites.
+#[derive(Debug, Clone)]
+pub enum Launcher {
+    /// `ftll satellite … --no-opencode`.
+    Ftll(PathBuf),
+    /// `program args…` with the satellite's flags in [`crate::scripted::ENV`]: a test binary
+    /// whose [`crate::scripted::satellite_entry`] runs a satellite on the scripted backend.
+    Scripted { program: PathBuf, args: Vec<OsString> },
+}
+
+impl Launcher {
+    /// This test binary, as a scripted satellite. `entry` names the test that calls
+    /// [`crate::scripted::satellite_entry`].
+    pub fn this_test_binary(entry: &str) -> Self {
+        Launcher::Scripted {
+            program: std::env::current_exe().expect("the test binary's path"),
+            args: ["--exact", entry, "--nocapture", "--test-threads=1"]
+                .map(OsString::from)
+                .into(),
+        }
+    }
+
+    fn command(&self, flags: &[OsString]) -> Command {
+        match self {
+            Launcher::Ftll(binary) => {
+                let mut command = Command::new(binary);
+                command.arg("satellite").args(flags).arg("--no-opencode");
+                command
+            }
+            Launcher::Scripted { program, args } => {
+                let mut command = Command::new(program);
+                command
+                    .args(args)
+                    .env(crate::scripted::ENV, crate::scripted::join(flags));
+                command
+            }
+        }
+    }
+}
+
+/// Starts `command`, waits for the line starting with `prefix` and returns the address after it.
+fn spawn(mut command: Command, prefix: &'static str, what: &str) -> std::io::Result<(Child, SocketAddr)> {
+    let mut child = command
+        .env(
+            "RUST_LOG",
+            std::env::var("FTLL_FLEET_LOG").unwrap_or_else(|_| "warn".into()),
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()?;
+    let stdout = child.stdout.take().expect("stdout is piped");
+    // Read lines on a thread of its own, and keep reading after the address so the child never
+    // blocks on a full pipe.
+    let (found, address) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut found = Some(found);
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            // Anywhere in the line: a test binary playing a satellite prints its harness's
+            // "test NAME ... " first.
+            if let Some(at) = line.find(prefix)
+                && let Some(found) = found.take()
+            {
+                let _ = found.send(line[at + prefix.len()..].trim().to_owned());
+            }
+        }
+    });
+    let addr = match address.recv_timeout(START) {
+        Ok(addr) => addr,
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::other(format!(
+                "{what} did not print its address within {}s",
+                START.as_secs()
+            )));
+        }
+    };
+    let addr = addr
+        .parse()
+        .map_err(|error| std::io::Error::other(format!("unreadable address {addr:?}: {error}")))?;
+    Ok((child, addr))
+}
+
+/// SIGTERM, then waits for `child` to exit.
+fn terminate(child: &mut Child, what: &str) -> std::io::Result<ExitStatus> {
+    if let Some(status) = child.try_wait()? {
+        return Ok(status);
+    }
+    signal(child.id(), "TERM");
+    let deadline = Instant::now() + STOP;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            child.kill()?;
+            let _ = child.wait();
+            return Err(std::io::Error::other(format!(
+                "{what} did not stop within {}s of SIGTERM",
+                STOP.as_secs()
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// One satellite child process.
 pub struct Satellite {
     child: Child,
     pub name: String,
     pub data_dir: PathBuf,
     pub addr: SocketAddr,
+    launcher: Launcher,
+    commander: Option<SocketAddr>,
 }
 
 impl Satellite {
     /// Starts `binary satellite --data-dir DATA --name NAME --port 0 --no-opencode` and waits until
     /// it listens.
     pub fn start(binary: &Path, data_dir: &Path, name: &str) -> std::io::Result<Self> {
-        Self::start_on(binary, data_dir, name, 0)
+        Self::launch(&Launcher::Ftll(binary.to_owned()), data_dir, name, 0, None)
     }
 
     /// As [`Satellite::start`], on `port`.
     pub fn start_on(binary: &Path, data_dir: &Path, name: &str, port: u16) -> std::io::Result<Self> {
-        let port = port.to_string();
-        let mut child = Command::new(binary)
-            .args([
-                "satellite",
-                "--port",
-                &port,
-                "--no-opencode",
-                "--name",
-                name,
-                "--data-dir",
-            ])
-            .arg(data_dir)
-            .env("RUST_LOG", "warn")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()?;
-        let stdout = child.stdout.take().expect("stdout is piped");
-        // Read lines on a thread of its own, and keep reading after the address so the child
-        // never blocks on a full pipe.
-        let (found, address) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut found = Some(found);
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                if let Some(addr) = line.strip_prefix(LISTENING)
-                    && let Some(found) = found.take()
-                {
-                    let _ = found.send(addr.trim().to_owned());
-                }
-            }
-        });
-        let addr = match address.recv_timeout(START) {
-            Ok(addr) => addr,
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(std::io::Error::other(format!(
-                    "ftll satellite {name} did not print its address within {}s",
-                    START.as_secs()
-                )));
-            }
-        };
-        let addr = addr
-            .parse()
-            .map_err(|error| std::io::Error::other(format!("unreadable address {addr:?}: {error}")))?;
+        Self::launch(&Launcher::Ftll(binary.to_owned()), data_dir, name, port, None)
+    }
+
+    /// Starts a satellite with `launcher` on `port`, dialing `commander` when given.
+    pub fn launch(
+        launcher: &Launcher,
+        data_dir: &Path,
+        name: &str,
+        port: u16,
+        commander: Option<SocketAddr>,
+    ) -> std::io::Result<Self> {
+        let mut flags: Vec<OsString> = vec![
+            "--port".into(),
+            port.to_string().into(),
+            "--name".into(),
+            name.into(),
+            "--data-dir".into(),
+            data_dir.into(),
+        ];
+        if let Some(commander) = commander {
+            flags.extend(["--commander".into(), commander.to_string().into()]);
+        }
+        let what = format!("ftll satellite {name}");
+        let (child, addr) = spawn(launcher.command(&flags), LISTENING, &what)?;
         Ok(Self {
             child,
             name: name.to_owned(),
+            data_dir: data_dir.to_owned(),
+            addr,
+            launcher: launcher.clone(),
+            commander,
+        })
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// A client linked to it directly.
+    pub async fn client(&self) -> Client {
+        Client::connect(self.addr).await
+    }
+
+    /// SIGTERM, then waits for it to exit. The exit status says whether it stopped cleanly.
+    pub fn stop(mut self) -> std::io::Result<ExitStatus> {
+        let what = format!("ftll satellite {}", self.name);
+        terminate(&mut self.child, &what)
+    }
+
+    /// SIGKILL: no destructors run.
+    pub fn kill(mut self) -> std::io::Result<ExitStatus> {
+        self.child.kill()?;
+        self.child.wait()
+    }
+}
+
+/// A failed assertion mustn't leave a satellite running behind the test.
+impl Drop for Satellite {
+    fn drop(&mut self) {
+        if let Ok(None) = self.child.try_wait() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+/// The fleet's `ftll commander` child process.
+pub struct Commander {
+    child: Child,
+    pub data_dir: PathBuf,
+    pub addr: SocketAddr,
+}
+
+impl Commander {
+    /// Starts `binary commander --port PORT --data-dir DATA --name commander` and waits until it
+    /// listens.
+    pub fn start(binary: &Path, data_dir: &Path, port: u16) -> std::io::Result<Self> {
+        let mut command = Command::new(binary);
+        command
+            .args([
+                "commander",
+                "--port",
+                &port.to_string(),
+                "--name",
+                "commander",
+                "--data-dir",
+            ])
+            .arg(data_dir);
+        let (child, addr) = spawn(command, COMMANDER_LISTENING, "ftll commander")?;
+        Ok(Self {
+            child,
             data_dir: data_dir.to_owned(),
             addr,
         })
@@ -102,44 +262,9 @@ impl Satellite {
     pub async fn client(&self) -> Client {
         Client::connect(self.addr).await
     }
-
-    /// SIGTERM, then waits for it to exit. The exit status says whether it stopped cleanly.
-    pub fn stop(mut self) -> std::io::Result<ExitStatus> {
-        self.terminate()
-    }
-
-    /// SIGKILL: no destructors run.
-    pub fn kill(mut self) -> std::io::Result<ExitStatus> {
-        self.child.kill()?;
-        self.child.wait()
-    }
-
-    fn terminate(&mut self) -> std::io::Result<ExitStatus> {
-        if let Some(status) = self.child.try_wait()? {
-            return Ok(status);
-        }
-        signal(self.child.id(), "TERM");
-        let deadline = Instant::now() + STOP;
-        loop {
-            if let Some(status) = self.child.try_wait()? {
-                return Ok(status);
-            }
-            if Instant::now() >= deadline {
-                self.child.kill()?;
-                let _ = self.child.wait();
-                return Err(std::io::Error::other(format!(
-                    "ftll satellite {} did not stop within {}s of SIGTERM",
-                    self.name,
-                    STOP.as_secs()
-                )));
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
 }
 
-/// A failed assertion mustn't leave a satellite running behind the test.
-impl Drop for Satellite {
+impl Drop for Commander {
     fn drop(&mut self) {
         if let Ok(None) = self.child.try_wait() {
             let _ = self.child.kill();
@@ -158,21 +283,40 @@ fn signal(pid: u32, signal: &str) {
 #[cfg(not(unix))]
 fn signal(_pid: u32, _signal: &str) {}
 
-/// Satellites as child processes under one temporary root, one data folder each.
+/// A commander, if any, and satellites as child processes under one temporary root, one data
+/// folder each.
 pub struct Fleet {
     binary: PathBuf,
     root: PathBuf,
+    launcher: Launcher,
+    commander: Option<Commander>,
     satellites: Vec<Satellite>,
 }
 
 impl Fleet {
-    /// An empty fleet whose machines keep their data under `root`.
+    /// An empty fleet of `ftll` satellites with no commander, keeping their data under `root`.
     pub fn new(binary: impl Into<PathBuf>, root: impl Into<PathBuf>) -> Self {
+        let binary = binary.into();
         Self {
-            binary: binary.into(),
+            launcher: Launcher::Ftll(binary.clone()),
+            binary,
             root: root.into(),
+            commander: None,
             satellites: Vec::new(),
         }
+    }
+
+    /// A fleet with `ftll commander` running in `root/commander`. Satellites added after dial it.
+    pub fn with_commander(binary: impl Into<PathBuf>, root: impl Into<PathBuf>) -> std::io::Result<Self> {
+        let mut fleet = Self::new(binary, root);
+        fleet.commander = Some(Commander::start(&fleet.binary, &fleet.root.join("commander"), 0)?);
+        Ok(fleet)
+    }
+
+    /// Starts satellites added from now on with `launcher`.
+    pub fn launch_with(mut self, launcher: Launcher) -> Self {
+        self.launcher = launcher;
+        self
     }
 
     /// Starts satellite `sat-N` in `root/sat-N` and returns its index.
@@ -180,13 +324,18 @@ impl Fleet {
         let index = self.satellites.len();
         let name = format!("sat-{index}");
         let data_dir = self.root.join(&name);
+        let commander = self.commander.as_ref().map(|commander| commander.addr);
         self.satellites
-            .push(Satellite::start(&self.binary, &data_dir, &name)?);
+            .push(Satellite::launch(&self.launcher, &data_dir, &name, 0, commander)?);
         Ok(index)
     }
 
     pub fn satellite(&self, index: usize) -> &Satellite {
         &self.satellites[index]
+    }
+
+    pub fn commander(&self) -> &Commander {
+        self.commander.as_ref().expect("a fleet made with_commander")
     }
 
     /// SIGKILLs satellite `index` and keeps its place, name, data folder and port for
@@ -200,8 +349,30 @@ impl Fleet {
     /// Starts satellite `index` again on its data folder and port, after [`Fleet::kill`].
     pub fn restart(&mut self, index: usize) -> std::io::Result<()> {
         let old = &self.satellites[index];
-        let restarted = Satellite::start_on(&self.binary, &old.data_dir, &old.name, old.addr.port())?;
+        let restarted = Satellite::launch(
+            &old.launcher,
+            &old.data_dir,
+            &old.name,
+            old.addr.port(),
+            old.commander,
+        )?;
         self.satellites[index] = restarted;
+        Ok(())
+    }
+
+    /// SIGKILLs the commander, keeping its data folder and port for [`Fleet::restart_commander`].
+    pub fn kill_commander(&mut self) -> std::io::Result<ExitStatus> {
+        let commander = self.commander.as_mut().expect("a fleet made with_commander");
+        commander.child.kill()?;
+        commander.child.wait()
+    }
+
+    /// Starts the commander again on its data folder and port, after [`Fleet::kill_commander`].
+    /// Satellites find it again on their own.
+    pub fn restart_commander(&mut self) -> std::io::Result<()> {
+        let old = self.commander.as_ref().expect("a fleet made with_commander");
+        let restarted = Commander::start(&self.binary, &old.data_dir, old.addr.port())?;
+        self.commander = Some(restarted);
         Ok(())
     }
 
@@ -210,7 +381,8 @@ impl Fleet {
         self.satellites.remove(index)
     }
 
-    /// Stops every satellite with SIGTERM; the first failure to stop cleanly is the error.
+    /// Stops every satellite, then the commander, with SIGTERM; the first failure to stop
+    /// cleanly is the error.
     pub fn stop(self) -> std::io::Result<()> {
         let mut first = Ok(());
         for satellite in self.satellites {
@@ -221,6 +393,20 @@ impl Fleet {
                 } else {
                     Err(std::io::Error::other(format!(
                         "ftll satellite {name} exited with {status}"
+                    )))
+                }
+            });
+            if first.is_ok() {
+                first = result;
+            }
+        }
+        if let Some(mut commander) = self.commander {
+            let result = terminate(&mut commander.child, "ftll commander").and_then(|status| {
+                if status.success() {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::other(format!(
+                        "ftll commander exited with {status}"
                     )))
                 }
             });

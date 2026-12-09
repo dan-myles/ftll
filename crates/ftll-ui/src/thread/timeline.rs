@@ -424,6 +424,7 @@ mod tests {
                 })
                 .collect(),
             items,
+            log: None,
         })
     }
 

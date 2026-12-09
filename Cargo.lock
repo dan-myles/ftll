@@ -1089,11 +1089,14 @@ dependencies = [
 name = "ftll-cli"
 version = "0.0.1"
 dependencies = [
+ "ftll-backend",
  "ftll-client",
+ "ftll-commander",
  "ftll-link",
  "ftll-opencode",
  "ftll-protocol",
  "ftll-satellite",
+ "ftll-store",
  "ftll-testkit",
  "serde_json",
  "tempfile",
@@ -1112,6 +1115,26 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "ftll-commander"
+version = "0.0.1"
+dependencies = [
+ "ftll-backend",
+ "ftll-client",
+ "ftll-link",
+ "ftll-protocol",
+ "ftll-satellite",
+ "ftll-store",
+ "ftll-testkit",
+ "futures-util",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -13,17 +13,26 @@
 //! - [`thread`]: one thread's stream: its runs and turn items, as a snapshot then events.
 //! - [`sidebar`]: where threads and projects sit in the sidebar, and thread search.
 //! - [`git`]: where a thread works, its git status, branches, worktrees and diffs.
+//! - The commander's subjects, one module each: [`machine`] (the registry and the satellite
+//!   uplink), [`placement`], [`config`], [`hub`], [`automation`], [`captain`]. Each has its own
+//!   `Command` and `Event`, wrapped by [`Command`] and [`Event`].
 //!
 //! Events carry a [`Seq`] from the daemon's log, so a client that reconnects asks for everything
 //! after the last one it saw instead of starting over.
 
+pub mod automation;
+pub mod captain;
 pub mod command;
+pub mod config;
 pub mod event;
 pub mod git;
+pub mod hub;
 pub mod ids;
 pub mod lane;
 pub mod link;
+pub mod machine;
 pub mod model;
+pub mod placement;
 pub mod rpc;
 pub mod shell;
 pub mod sidebar;
@@ -50,7 +59,9 @@ use serde::{Deserialize, Serialize};
 /// usage items; item times and parents (5 is taken by another branch). 7: clients and satellites
 /// talk over `ftll-link` (framing `FTLL-LINK/1`) instead of JSON lines; blobs travel on lanes.
 /// 8: git: thread workspaces, `git.*` commands and git status on thread streams.
-pub const PROTOCOL_VERSION: u32 = 8;
+/// 9: the commander: satellites register and stream their log to it (`subscribe_log`), thread
+/// snapshots name their log, and commands and events gain a variant per commander subject.
+pub const PROTOCOL_VERSION: u32 = 9;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

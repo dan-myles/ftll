@@ -219,6 +219,7 @@ pub fn streaming(s: &mut State) {
                 ended_at: None,
             }],
             items,
+            log: None,
         }),
     });
 }

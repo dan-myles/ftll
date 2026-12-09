@@ -1,5 +1,5 @@
 //! `ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode]
-//! [--opencode-bin PATH]`
+//! [--opencode-bin PATH] [--commander ADDR]`
 //!
 //! Environment: `FTLL_PORT`, `FTLL_DATA_DIR` (default `~/.ftll`), `FTLL_MACHINE` (what `--name`
 //! sets), `FTLL_AUTO_SETTLE_DAYS` (default 7; 0 never settles).
@@ -41,9 +41,12 @@ pub struct Config {
     pub opencode: Option<ServerConfig>,
     /// Settle threads idle this long; `None` never does.
     pub settle_after: Option<std::time::Duration>,
+    // Commander
+    /// The commander to dial and register with, as `host:port`; `None` runs on its own.
+    pub commander: Option<String>,
 }
 
-pub const USAGE: &str = "ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH]";
+pub const USAGE: &str = "ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--commander ADDR]";
 
 fn usage(message: &str) -> std::io::Error {
     std::io::Error::new(
@@ -83,6 +86,7 @@ impl Config {
                 .unwrap_or_else(|_| "this-machine".into()),
             opencode: Some(ServerConfig::default()),
             settle_after: (settle_days > 0).then(|| std::time::Duration::from_secs(settle_days * 86_400)),
+            commander: None,
         };
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -109,6 +113,14 @@ impl Config {
                         binary: binary.into(),
                         ..ServerConfig::default()
                     });
+                }
+                // Commander
+                "--commander" => {
+                    config.commander = Some(
+                        args.next()
+                            .filter(|addr| !addr.is_empty())
+                            .ok_or_else(|| usage("--commander needs an address, such as 127.0.0.1:7420"))?,
+                    )
                 }
                 other => return Err(usage(&format!("unknown argument {other}"))),
             }
