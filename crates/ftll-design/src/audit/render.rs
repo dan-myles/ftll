@@ -4,26 +4,22 @@ use std::fmt;
 
 use rune::{Color, ElementInfo, ResolvedTextStyle, TextStyle};
 
+use crate::theme::dither::{TRACE, TRACE_HOLE, TRACE_ONBOARDING};
 use crate::theme::glass::Surface;
+use crate::theme::text::{LABEL, LABEL_TRACE};
 use crate::theme::{Theme, blur, over, radius, text};
 
-/// DESIGN.md section 7.2 rule 2: at most three persistent blurred surfaces and one transient.
-pub const MAX_PERSISTENT_BLURS: usize = 3;
+/// Nothing persistent blurs: bars, panes, cards and the dock are flat or opaque.
+pub const MAX_PERSISTENT_BLURS: usize = 0;
+/// One transient float blurs at a time.
 pub const MAX_TRANSIENT_BLURS: usize = 1;
-/// At most this many elements carry a loop.
-pub const MAX_LOOPS: usize = 6;
+/// Nothing loops: the only motion at rest is none.
+pub const MAX_LOOPS: usize = 0;
 /// No blurred surface spans this share of the window or more.
 pub const MAX_BLUR_SPAN: f32 = 0.5;
-
-/// Radii a frame may draw besides the scale: concentric insets of it (a chip's 7, a palette
-/// item's 10, a board card's 11, the tab trough's 12), the onboarding card, and zero.
-pub const CONCENTRIC: [f32; 5] = [
-    radius::CHIP + 1.0,
-    radius::CONTROL + 1.0,
-    radius::BOARD_CARD,
-    radius::CONTROL + 3.0,
-    radius::ONBOARDING,
-];
+/// In-app dither slots together cover less than this share of the window. Only onboarding has a
+/// full-width field.
+pub const MAX_DITHER_SHARE: f32 = 0.10;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
@@ -47,10 +43,9 @@ enum Blurred {
 
 fn classify(e: &ElementInfo) -> Blurred {
     match (Surface::of(e), e.backdrop_blur) {
-        (Some(Surface::Bar), b) if near(b, blur::BAR) => Blurred::Persistent,
-        (Some(Surface::Toast), b) if near(b, blur::BAR) => Blurred::Transient,
-        (Some(Surface::Float), b) if near(b, blur::FLOAT) => Blurred::Transient,
+        (Some(Surface::Toast | Surface::Float), b) if near(b, blur::FLOAT) => Blurred::Transient,
         (None, b) if near(b, blur::FLOAT) => Blurred::Transient,
+        (Some(Surface::Bar | Surface::Pane | Surface::Card), _) => Blurred::Persistent,
         _ => Blurred::Stray,
     }
 }
@@ -59,8 +54,32 @@ fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 0.01
 }
 
+/// Whether `e` is a dither slot, and an in-app one.
+fn slot(e: &ElementInfo) -> Option<bool> {
+    match e.trace_name {
+        Some(TRACE) => Some(true),
+        Some(TRACE_ONBOARDING) => Some(false),
+        _ => None,
+    }
+}
+
+fn intersect(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
+    let x0 = a[0].max(b[0]);
+    let y0 = a[1].max(b[1]);
+    let x1 = (a[0] + a[2]).min(b[0] + b[2]);
+    let y1 = (a[1] + a[3]).min(b[1] + b[3]);
+    (x1 - x0 > 0.5 && y1 - y0 > 0.5).then_some([x0, y0, x1 - x0, y1 - y0])
+}
+
+fn inside(inner: [f32; 4], outer: [f32; 4]) -> bool {
+    inner[0] >= outer[0] - 0.5
+        && inner[1] >= outer[1] - 0.5
+        && inner[0] + inner[2] <= outer[0] + outer[2] + 0.5
+        && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
+}
+
 /// Everything wrong with one frame of `elements`, drawn with `th` in a `viewport` window. A
-/// `specimen` is a component shown alone, not a window, so the blurred-area cap doesn't apply.
+/// `specimen` is a component shown alone, not a window, so the window-share caps don't apply.
 /// Elements playing an exit are checked too: a fading ancestor, an element blur and the blur
 /// budget hold on those frames as much as on any other, since exiting glass still blurs until
 /// it is gone.
@@ -74,12 +93,28 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
         })
     };
     let shown = |e: &&ElementInfo| e.opacity > 0.0 && e.visible[2] > 0.0 && e.visible[3] > 0.0;
-    let fading_ancestor = |e: &ElementInfo| {
+    let ancestors = |e: &ElementInfo| {
         std::iter::successors(e.parent, |&i| elements.get(i).and_then(|p| p.parent))
-            .filter_map(|i| elements.get(i))
+            .filter_map(|i| elements.get(i).map(|a| (i, a)))
+            .collect::<Vec<_>>()
+    };
+    let fading_ancestor = |e: &ElementInfo| {
+        ancestors(e)
+            .into_iter()
+            .map(|(_, a)| a)
             .find(|a| a.opacity < 0.999 || a.layer_opacity < 0.999)
     };
-    for e in elements.iter().filter(shown) {
+    let slots: Vec<(usize, &ElementInfo)> = elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| shown(e) && !e.exiting && slot(e).is_some())
+        .collect();
+    let holes: Vec<(usize, [f32; 4])> = elements
+        .iter()
+        .filter(|e| e.trace_name == Some(TRACE_HOLE))
+        .filter_map(|e| e.parent.map(|p| (p, e.visible)))
+        .collect();
+    for (index, e) in elements.iter().enumerate().filter(|(_, e)| shown(e)) {
         if e.blur > 0.0 {
             problem(
                 e,
@@ -99,11 +134,13 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
                     ),
                 );
             }
-            if classify(e) == Blurred::Stray {
-                problem(
+            match classify(e) {
+                Blurred::Stray => problem(e, format!("blurs at {} outside the float glass", e.backdrop_blur)),
+                Blurred::Persistent => problem(
                     e,
-                    format!("blurs at {} outside the bar and float glass", e.backdrop_blur),
-                );
+                    "is a persistent surface that blurs; only floats over moving content blur".into(),
+                ),
+                Blurred::Transient => {}
             }
             let span = e.visible[2] * e.visible[3] / (viewport.0 * viewport.1);
             if span >= MAX_BLUR_SPAN {
@@ -136,22 +173,54 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
         if e.fill.a > 0.0 && !palette.allows(e.fill) {
             problem(e, format!("fill {} is not a theme colour", hex(e.fill)));
         }
-        if let Some(c) = e
-            .text_color
-            .filter(|c| c.a > 0.0 && e.text.as_deref().is_some_and(|t| !t.trim().is_empty()))
+        let has_text = e.text.as_deref().is_some_and(|t| !t.trim().is_empty());
+        if let Some(c) = e.text_color.filter(|c| c.a > 0.0 && has_text)
             && !palette.allows(c)
         {
             problem(e, format!("text colour {} is not a theme colour", hex(c)));
         }
-        if let Some(style) = e
-            .text_style
-            .as_ref()
-            .filter(|_| e.text.as_deref().is_some_and(|t| !t.trim().is_empty()))
-            && !text::SIZES
+        if let Some(style) = e.text_style.as_ref().filter(|_| has_text) {
+            if !text::SIZES
                 .iter()
                 .any(|&size| (size * th.text_scale - style.size).abs() < 0.05)
-        {
-            problem(e, format!("text size {} is off the type scale", style.size));
+            {
+                problem(e, format!("text size {} is off the type scale", style.size));
+            }
+            let labelled = e.trace_name == Some(LABEL_TRACE);
+            if style.tracking > 0.01 && !labelled {
+                problem(
+                    e,
+                    "is tracked out without being a label: mono capitals only through `label()`".into(),
+                );
+            }
+            if labelled && (style.size - LABEL.size * th.text_scale).abs() > 0.05 {
+                problem(e, format!("is a label at {} pt, not LABEL", style.size));
+            }
+            for (si, s) in &slots {
+                if *si > index || ancestors(e).iter().any(|(i, _)| i == si) {
+                    continue;
+                }
+                let Some(over_slot) = intersect(e.visible, s.visible) else {
+                    continue;
+                };
+                let in_hole = holes
+                    .iter()
+                    .any(|(parent, h)| parent == si && inside(over_slot, *h));
+                // An opaque surface painted after the slot hides it; so does a float, which
+                // blurs what lies beneath it into a smear.
+                let shielded = ancestors(e).iter().any(|(i, a)| {
+                    *i > *si && (a.fill.a >= 0.999 || a.backdrop_blur > 0.0) && inside(over_slot, a.visible)
+                });
+                if !in_hole && !shielded {
+                    problem(
+                        e,
+                        format!(
+                            "sits over the dither slot {} with no opaque surface or hole between",
+                            s.path
+                        ),
+                    );
+                }
+            }
         }
         if !radius_allowed(e) {
             problem(e, format!("radius {} is off the scale", e.radius));
@@ -190,18 +259,37 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
     if loops > MAX_LOOPS {
         tally(format!("{loops} elements loop, more than {MAX_LOOPS}"));
     }
-    let area: f32 = persistent.iter().map(|e| e.visible[2] * e.visible[3]).sum();
-    let cap = blur::PERSISTENT_SHARE * viewport.0 * viewport.1;
-    if !specimen && area > cap {
+    let dither: f32 = slots
+        .iter()
+        .filter(|(_, s)| slot(s) == Some(true))
+        .map(|(_, s)| s.visible[2] * s.visible[3])
+        .sum();
+    let window = viewport.0 * viewport.1;
+    if !specimen && dither >= MAX_DITHER_SHARE * window {
         tally(format!(
-            "persistent blur covers {:.1}% of the {}x{} window, more than {:.0}%",
-            area / (viewport.0 * viewport.1) * 100.0,
-            viewport.0,
-            viewport.1,
-            blur::PERSISTENT_SHARE * 100.0
+            "in-app dither covers {:.1}% of the window, {:.0}% or more",
+            dither / window * 100.0,
+            MAX_DITHER_SHARE * 100.0
         ));
     }
     out
+}
+
+/// What a frame draws in `signal` or its wash: fills, borders and text. Amber means "waiting on
+/// you", so a frame with nothing waiting returns nothing.
+pub fn amber(th: &Theme, elements: &[ElementInfo]) -> Vec<String> {
+    let is = |c: Color| c.a > 0.0 && (near_rgb(c, th.signal) || near_rgb(c, th.signal_mark));
+    elements
+        .iter()
+        .filter(|e| e.opacity > 0.0 && e.visible[2] > 0.0 && e.visible[3] > 0.0 && !e.exiting)
+        .filter(|e| {
+            is(e.fill)
+                || e.border_color.is_some_and(is)
+                || e.text_color
+                    .is_some_and(|c| is(c) && e.text.as_deref().is_some_and(|t| !t.trim().is_empty()))
+        })
+        .map(|e| e.path.clone())
+        .collect()
 }
 
 fn near_rgb(a: Color, b: Color) -> bool {
@@ -213,7 +301,7 @@ fn radius_allowed(e: &ElementInfo) -> bool {
     let r = e.radius;
     let near = |x: f32| (r - x).abs() < 0.01;
     let round = 2.0 * r + 0.01 >= e.rect[2].min(e.rect[3]);
-    near(0.0) || round || radius::SCALE.iter().any(|&s| near(s)) || CONCENTRIC.iter().any(|&s| near(s))
+    round || radius::SCALE.iter().any(|&s| near(s))
 }
 
 struct Palette {

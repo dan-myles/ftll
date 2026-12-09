@@ -1,17 +1,17 @@
 use rune::{El, TextEdit, col, el, row};
 
-use super::{Button, Glyph, Keys, Tone, glyph, key_cap, live_mark, mark};
+use super::{Button, Glyph, Keys, Tone, cursor, glyph, key_cap, label, mark, ticks};
 use crate::theme::{
-    self, Status, Theme, elevation, glass, motion, radius, size, space,
+    Status, Theme, elevation, glass, motion, radius, size, space,
     text::{self, clipped, line, para},
 };
 
 /// The least a bar's title keeps before the bar's chips must go.
 pub const TITLE_MIN: f32 = 120.0;
 
-/// A view's top bar: `Bar` glass, 44 pt, floating over whatever scrolls beneath, a window drag
-/// region. The title truncates first but keeps `TITLE_MIN`; leave the chips out when
-/// [`crate::parts::Room::main_width`] is short.
+/// A view's bar: flat `base`, 48 pt, a hairline below, a window drag region. The title truncates
+/// first but keeps `TITLE_MIN`; leave the chips out when [`crate::parts::Room::main_width`] is
+/// short.
 pub fn top_bar(th: &Theme, title: &str, detail: Vec<El>) -> El {
     glass::bar(
         th,
@@ -19,31 +19,32 @@ pub fn top_bar(th: &Theme, title: &str, detail: Vec<El>) -> El {
             .key("top-bar")
             .window_drag()
             .w_full()
-            .h(size::BAR - size::GUTTER)
-            .pl(space::X4)
-            .pr(space::X2 + 2.0)
+            .h(size::BAR)
+            .px(space::X5)
             .center_y()
             .gap(space::X2)
-            .child(
+            .child({
+                let style = th.text(text::UI_STRONG);
+                let natural = rune::text::measure(title, &[], style, None).0;
                 clipped(th, title, text::UI_STRONG)
                     .color(th.ink)
                     .shrink()
-                    .min_w(TITLE_MIN * th.text_scale),
-            )
+                    .min_w(natural.min(TITLE_MIN * th.text_scale))
+            })
             .child(el().w(space::X1))
             .children(detail),
     )
 }
 
-/// A section heading on the field: `TITLE` and an `ink3` note.
-pub fn heading(th: &Theme, title: &str, note: &str) -> El {
+/// A section's name in the label voice and a mono note.
+pub fn heading(th: &Theme, name: &str, note: &str) -> El {
     row()
         .w_full()
         .center_y()
         .gap(space::X3)
         .pb(space::X3)
-        .child(line(th, title, text::TITLE).color(th.ink))
-        .child(line(th, note, text::UI).color(th.ink3))
+        .child(label(th, name, th.ink2))
+        .child(line(th, note, text::FIGURE).color(th.ink3))
 }
 
 /// What a user message is doing.
@@ -58,18 +59,16 @@ pub enum MessageState {
     Queued,
 }
 
-/// A user message: right-aligned, at most 560 pt, the select fill at `PANE` radius, no glass.
+/// A user message: a `raised` hairline card on the right, at most 540 pt.
 pub fn user_message(th: &Theme, body: &str, state: MessageState) -> El {
     let bubble = col()
         .key("user-message")
-        .max_w(560.0)
+        .max_w(540.0)
         .px(space::X4)
         .py(space::X3)
-        .gap(space::X2)
-        .radius(radius::PANE)
-        .continuous_corners();
+        .gap(space::X2);
     let bubble = match state {
-        MessageState::Editing => theme::focus_ring(th, bubble.fill(th.well))
+        MessageState::Editing => crate::theme::focus_ring(th, glass::well(th, bubble, radius::CARD))
             .child(para(th, body, text::READ).color(th.ink))
             .child(
                 row()
@@ -84,17 +83,16 @@ pub fn user_message(th: &Theme, body: &str, state: MessageState) -> El {
                     )
                     .child(
                         Button::new("Send edit")
-                            .tone(Tone::Action)
+                            .tone(Tone::Primary)
                             .keys(Keys::Return)
                             .build(th),
                     ),
             ),
         MessageState::Queued => bubble
-            .fill(th.hover)
+            .radius(radius::CARD)
+            .border(1.0, th.line)
             .child(para(th, body, text::READ).color(th.ink2)),
-        _ => bubble
-            .fill(th.select)
-            .child(para(th, body, text::READ).color(th.ink)),
+        _ => glass::card(th, bubble).child(para(th, body, text::READ).color(th.ink)),
     };
     let mut c = col().w_full().items_end().gap(space::X1).child(bubble);
     match state {
@@ -119,17 +117,25 @@ pub fn user_message(th: &Theme, body: &str, state: MessageState) -> El {
     c
 }
 
-/// The approval card in the dock: `Bar` glass at `PANE` radius with the amber rim, the command in
-/// a `well`, then `actions` ([`approval_actions`] gives the standard three), wrapping when the
-/// dock is narrow. An expired card says so in place of its actions.
+/// The approval in the dock: a solid `raised` card at `FLOAT` radius (nothing passes beneath it),
+/// an amber `WAITING ON YOU` label and its source, the question in `TITLE`, the command in a
+/// `well`, then `actions` ([`approval_actions`] gives the standard three), wrapping when the
+/// dock is narrow. Focused, amber corner ticks mark what `↵` answers. An expired card says so in
+/// place of its actions, with no amber.
 pub fn approval_card(
     th: &Theme,
     title: &str,
     source: &str,
     command: &str,
     actions: Vec<El>,
+    focused: bool,
     expired: bool,
 ) -> El {
+    let (state, ink) = if expired {
+        ("No longer waiting", th.ink3)
+    } else {
+        ("Waiting on you", th.signal)
+    };
     let foot = if expired {
         row().w_full().child(
             para(
@@ -145,40 +151,45 @@ pub fn approval_card(
             .flex_wrap()
             .center_y()
             .gap(space::X2)
+            .pt(space::X1)
             .children(actions)
     };
     let card = col()
         .key(format!("approval-{title}"))
         .w_full()
-        .padding(space::X4)
+        .padding(space::X5)
         .gap(space::X3)
         .child(
             row()
                 .w_full()
                 .center_y()
-                .gap(space::X2 + 2.0)
-                .child(mark(th, if expired { Status::Offline } else { Status::Waiting }))
-                .child(clipped(th, title, text::READ_STRONG).color(th.ink).shrink())
+                .gap(space::X2)
+                .child(label(th, state, ink))
                 .child(el().grow(1.0))
-                .child(line(th, source, text::UI).color(th.ink3)),
+                .child(clipped(th, source, text::UI).color(th.ink3).shrink()),
         )
+        .child(para(th, title, text::TITLE).color(th.ink))
         .child(
             glass::well(th, col(), radius::CONTROL)
                 .w_full()
                 .px(space::X3)
-                .py(space::X2 + 2.0)
+                .py(space::X2 - 2.0)
                 .child(para(th, command, text::CODE).color(th.ink)),
         )
         .child(foot);
-    let card = glass::dock(th, card);
-    let card = if expired { card } else { glass::waiting(th, card) };
+    let card = glass::approval(th, card);
+    let card = if focused && !expired {
+        ticks(card, th.signal, "answer")
+    } else {
+        card
+    };
     motion::rise(card)
 }
 
-/// "Allow once", "Always in this thread" and "Deny". On the focused card the first is `Signal`
-/// and all three carry their keys; attach handlers with `El::on_press`.
+/// "Allow once", "Always in this thread" and "Deny". On the focused card the first is the
+/// primary pill and all three carry their keys; attach handlers with `El::on_press`.
 pub fn approval_actions(th: &Theme, focused: bool) -> Vec<El> {
-    let allow = Button::new("Allow once").tone(if focused { Tone::Signal } else { Tone::Plain });
+    let allow = Button::new("Allow once").tone(if focused { Tone::Primary } else { Tone::Secondary });
     let always = Button::new("Always in this thread");
     let deny = Button::new("Deny").tone(Tone::Quiet);
     let (allow, always, deny) = if focused {
@@ -193,8 +204,8 @@ pub fn approval_actions(th: &Theme, focused: bool) -> Vec<El> {
     vec![allow.build(th), always.build(th), el().grow(1.0), deny.build(th)]
 }
 
-/// An approval once answered: it collapses to the tool line it became.
-/// A denial is the commander's choice, not a failure: it takes the still `ink3` ring.
+/// An approval once answered: it collapses to the tool line it became. A denial is your choice,
+/// not a failure: it takes the still `ink3` ring.
 pub fn answered_line(th: &Theme, allowed: bool, command: &str) -> El {
     row()
         .key("answered")
@@ -203,7 +214,11 @@ pub fn answered_line(th: &Theme, allowed: bool, command: &str) -> El {
         .center_y()
         .gap(space::X2 + 2.0)
         .child(mark(th, if allowed { Status::Done } else { Status::Offline }))
-        .child(line(th, if allowed { "Allowed once" } else { "Denied" }, text::UI).color(th.ink2))
+        .child(
+            line(th, if allowed { "Allowed once" } else { "Denied" }, text::UI)
+                .color(th.ink2)
+                .w(96.0 * th.text_scale),
+        )
         .child(clipped(th, command, text::CODE).color(th.ink2).grow(1.0))
         .child(line(th, "by you, just now", text::UI).color(th.ink3))
 }
@@ -212,18 +227,20 @@ pub fn answered_line(th: &Theme, allowed: bool, command: &str) -> El {
 /// changed underneath it can't misreport what was chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer<'a> {
-    /// Not answered; `chosen` lights an option while the commander decides.
-    Pending { chosen: Option<usize> },
+    /// Not answered; `chosen` lights an option while you decide, and `typed` says the own-words
+    /// field holds an answer. Either offers `submit`.
+    Pending { chosen: Option<usize>, typed: bool },
     /// Answered with one of the options, by its title.
     Chose(&'a str),
-    /// Answered in the commander's own words.
+    /// Answered in your own words.
     Wrote(&'a str),
 }
 
-/// A question the agent asks: the approval's frame, options as 38 pt rows, free text last.
-/// `option` dresses each option's row, given its index: the host adds its press. `own_words` is
-/// the free-text field ([`question_field`]); without one the well shows its placeholder.
-/// `submit` shows once an option is lit.
+/// A question the agent asks: the approval's frame, options as rows with their number keys,
+/// free text last. `option` dresses each option's row, given its index: the host adds its press.
+/// `own_words` is the free-text field ([`question_field`]); without one the well shows its
+/// placeholder. `submit` shows once an option is lit or an answer is typed. The lit option has
+/// the amber ticks: it is what `↵` sends.
 pub fn question_card(
     th: &Theme,
     question: &str,
@@ -233,32 +250,31 @@ pub fn question_card(
     submit: Option<El>,
     option: impl Fn(usize, El) -> El,
 ) -> El {
-    let head = |s: Status| {
-        row()
-            .w_full()
-            .center_y()
-            .gap(space::X2 + 2.0)
-            .child(mark(th, s))
-            .child(clipped(th, question, text::READ_STRONG).color(th.ink).shrink())
-    };
-    let given = |prefix: &str, text: &str| {
+    let given = |prefix: &str, said: &str| {
         let card = col()
             .key("question")
             .w_full()
-            .padding(space::X4)
+            .padding(space::X5)
             .gap(space::X2)
-            .child(head(Status::Done))
             .child(
-                para(th, format!("{prefix} {text}"), text::UI)
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(space::X2 + 2.0)
+                    .child(mark(th, Status::Done))
+                    .child(clipped(th, question, text::READ_STRONG).color(th.ink).shrink()),
+            )
+            .child(
+                para(th, format!("{prefix} {said}"), text::UI)
                     .color(th.ink2)
-                    .pl(22.0),
+                    .pl(20.0),
             );
-        glass::dock(th, card)
+        glass::approval(th, card)
     };
-    let chosen = match answer {
+    let (chosen, typed) = match answer {
         Answer::Chose(title) => return given("You chose", title),
-        Answer::Wrote(text) => return given("You answered:", text),
-        Answer::Pending { chosen } => chosen.filter(|&i| i < options.len()),
+        Answer::Wrote(said) => return given("You answered:", said),
+        Answer::Pending { chosen, typed } => (chosen.filter(|&i| i < options.len()), typed),
     };
     let row_of = |i: usize, (title, detail): (&str, &str)| {
         let on = chosen == Some(i);
@@ -268,15 +284,15 @@ pub fn question_card(
             .label(title.to_string())
             .hit()
             .w_full()
-            .min_h(size::ITEM)
-            .px(space::X3)
-            .py(space::X2)
+            .min_h(size::ITEM + 8.0)
+            .px(space::X4)
+            .py(space::X2 + 2.0)
             .gap(space::X3)
             .center_y()
-            .radius(radius::CONTROL)
-            .continuous_corners();
+            .radius(radius::CARD)
+            .border(1.0, if on { th.line_strong } else { th.line });
         let r = if on {
-            glass::lit(th, r)
+            ticks(glass::lit(th, r), th.signal, "answer")
         } else {
             motion::hover(r, th.hover)
         };
@@ -297,9 +313,10 @@ pub fn question_card(
     let mut card = col()
         .key("question")
         .w_full()
-        .padding(space::X4)
-        .gap(space::X2)
-        .child(head(Status::Waiting))
+        .padding(space::X5)
+        .gap(space::X3)
+        .child(label(th, "Waiting on you", th.signal))
+        .child(para(th, question, text::TITLE).color(th.ink))
         .children(options.iter().enumerate().map(|(i, o)| row_of(i, *o)))
         .child(
             glass::well(th, row(), radius::CONTROL)
@@ -309,10 +326,10 @@ pub fn question_card(
                 .center_y()
                 .child(own_words.grow(1.0).shrink().min_w(0.0)),
         );
-    if let Some(submit) = submit.filter(|_| chosen.is_some()) {
+    if let Some(submit) = submit.filter(|_| chosen.is_some() || typed) {
         card = card.child(row().w_full().justify_end().child(submit));
     }
-    glass::waiting(th, glass::dock(th, card))
+    motion::rise(glass::approval(th, card))
 }
 
 /// The question's free-text field showing `edit`. Route edits back with
@@ -342,9 +359,9 @@ pub enum ComposerState {
 }
 
 /// What the composer holds. Its controls are slots, so the host wires them: `editor` (the
-/// field, [`composer_field`]), `pickers` (model, effort, mode, machine; [`picker`] draws one),
-/// `above` (attachments, a queued message), and `send` ([`send_button`]). Without an `editor`
-/// it shows `value` or `placeholder` as a still, for specimens.
+/// field, [`composer_field`]), `pickers` (model, effort, mode, machine; [`super::picker`] draws
+/// one), `above` (attachments, a queued message), and `send` ([`super::send_button`]). Without
+/// an `editor` it shows `value` or `placeholder` as a still, for specimens.
 pub struct Composer<'a> {
     pub placeholder: &'a str,
     pub value: &'a str,
@@ -355,8 +372,8 @@ pub struct Composer<'a> {
     pub send: El,
 }
 
-/// The composer: `Bar` glass at `PANE` radius. `READ` text, at least 52 pt; the pickers wrap
-/// beside the send control when the dock is narrow.
+/// The composer: a card. `READ` text, at least 50 pt; the pickers wrap beside the send control
+/// when the dock is narrow. Typing shows the block cursor.
 pub fn composer(th: &Theme, c: Composer) -> El {
     if c.state == ComposerState::DragOver {
         let target = row()
@@ -364,8 +381,7 @@ pub fn composer(th: &Theme, c: Composer) -> El {
             .min_h(84.0)
             .center()
             .gap(space::X2)
-            .radius(radius::PANE - space::X2)
-            .continuous_corners()
+            .radius(radius::CONTROL)
             .fill(th.select)
             .child(glyph(Glyph::Paperclip, th.ink2))
             .child(line(th, "Drop to attach", text::UI_STRONG).color(th.ink));
@@ -378,8 +394,10 @@ pub fn composer(th: &Theme, c: Composer) -> El {
         (Some(editor), _) => row().w_full().child(editor.grow(1.0).shrink().min_w(0.0)),
         (None, ComposerState::Typing) => row()
             .w_full()
+            .gap(1.0)
+            .center_y()
             .child(para(th, c.value, text::READ).color(th.ink).shrink())
-            .child(el().w(1.5).h(22.0).fill(th.ink)),
+            .child(cursor(th, 18.0)),
         (None, _) => row()
             .w_full()
             .child(para(th, c.placeholder, text::READ).color(th.ink3)),
@@ -391,8 +409,8 @@ pub fn composer(th: &Theme, c: Composer) -> El {
     let foot = row()
         .w_full()
         .pl(space::X2)
-        .pr(space::X2 + 2.0)
-        .pb(space::X2 + 2.0)
+        .pr(space::X2)
+        .pb(space::X2)
         .gap(space::X2)
         .items_end()
         .child(
@@ -415,7 +433,7 @@ pub fn composer(th: &Theme, c: Composer) -> El {
             .child(
                 row()
                     .w_full()
-                    .min_h(52.0)
+                    .min_h(50.0)
                     .px(space::X4)
                     .pt(space::X3 + 2.0)
                     .child(shown),
@@ -439,19 +457,7 @@ pub fn composer_field(th: &Theme, edit: &TextEdit, placeholder: &str) -> El {
 /// actions move below it.
 pub const DECISION_BODY_MIN: f32 = 280.0;
 
-/// A decision on Fleet: a `Card` with the mark, who, where and when, the ask in `READ`, a
-/// command in a `well`, actions on the right, or below when the text would get narrower than
-/// [`DECISION_BODY_MIN`]. Who and where go on two lines before either is cut. The focused one
-/// has the amber rim.
-pub fn decision_card(
-    th: &Theme,
-    focused: bool,
-    who: &str,
-    place: &str,
-    ask: &str,
-    code: Option<&str>,
-    actions: Vec<El>,
-) -> El {
+fn decision_body(th: &Theme, who: &str, place: &str, ask: &str, code: Option<&str>) -> El {
     let line_h = th.text(text::UI).line_px();
     let head = row()
         .w_full()
@@ -477,189 +483,123 @@ pub fn decision_card(
         .grow(1.0)
         .shrink()
         .min_w(DECISION_BODY_MIN * th.text_scale.max(1.0))
-        .gap(space::X1 + 2.0)
-        .child(head);
-    body = body.child(para(th, ask, text::READ).color(th.ink).pl(22.0));
+        .gap(space::X2)
+        .child(head)
+        .child(para(th, ask, text::READ).color(th.ink).pl(20.0));
     if let Some(code) = code {
         body = body.child(
-            row().w_full().pl(22.0).pt(2.0).child(
+            row().w_full().pl(20.0).pt(2.0).child(
                 glass::well(th, row(), radius::CONTROL)
                     .shrink()
                     .min_w(0.0)
-                    .px(space::X2 + 2.0)
-                    .min_h(size::TOOL_LINE)
+                    .px(space::X3)
+                    .min_h(32.0)
                     .center_y()
-                    .child(clipped(th, code, text::CODE).color(th.ink2).shrink()),
+                    .child(clipped(th, code, text::CODE).color(th.ink).shrink()),
             ),
         );
     }
+    body
+}
+
+/// A decision as a row of Fleet's decisions table ([`decisions`]): the pixel mark, who, where and
+/// when, the ask in `READ`, a command in a `well`, actions on the right or below. The focused one
+/// takes the amber wash and the amber ticks.
+pub fn decision_row(
+    th: &Theme,
+    focused: bool,
+    who: &str,
+    place: &str,
+    ask: &str,
+    code: Option<&str>,
+    actions: Vec<El>,
+) -> El {
+    let r = row()
+        .key(format!("decision-{who}"))
+        .w_full()
+        .px(space::X5)
+        .py(space::X4)
+        .flex_wrap()
+        .gap(space::X5)
+        .child(decision_body(th, who, place, ask, code))
+        .child(row().flex_wrap().gap(space::X2).items_start().children(actions));
+    if focused {
+        ticks(r.fill(th.signal_wash), th.signal, "answer")
+    } else {
+        r
+    }
+}
+
+/// Decisions as one card with hairline rows, never a card per row.
+pub fn decisions(th: &Theme, rows: Vec<El>) -> El {
+    let n = rows.len();
+    glass::card(
+        th,
+        col()
+            .key("decisions")
+            .w_full()
+            .children(rows.into_iter().enumerate().map(|(i, r)| {
+                // A row's wash follows the card's corners; the ticks stay unclipped outside it.
+                let (top, bottom) = (
+                    if i == 0 { radius::CARD } else { 0.0 },
+                    if i + 1 == n { radius::CARD } else { 0.0 },
+                );
+                let r = r.corners([top, top, bottom, bottom]);
+                if i + 1 < n {
+                    r.border_sides(glass::BOTTOM, th.line)
+                } else {
+                    r
+                }
+            })),
+    )
+}
+
+/// A decision on its own card, as Needs you lists them. The focused one has the amber edge and
+/// the amber ticks.
+pub fn decision_card(
+    th: &Theme,
+    focused: bool,
+    who: &str,
+    place: &str,
+    ask: &str,
+    code: Option<&str>,
+    actions: Vec<El>,
+) -> El {
     let card = glass::card(
         th,
         row()
             .key(format!("decision-{who}"))
             .w_full()
-            .px(space::X4)
-            .py(space::X3 + 2.0)
+            .px(space::X5)
+            .py(space::X4)
             .flex_wrap()
-            .gap(space::X4)
-            .child(body)
+            .gap(space::X5)
+            .child(decision_body(th, who, place, ask, code))
             .child(row().flex_wrap().gap(space::X2).items_start().children(actions)),
     );
-    let card = if focused { glass::waiting(th, card) } else { card };
+    let card = if focused {
+        ticks(glass::waiting_edge(th, card), th.signal, "answer")
+    } else {
+        card
+    };
     motion::arrive(card)
 }
 
-/// A decision once answered: one `UI` line under "Answered today".
+/// A decision once answered: one `UI` line under "Answered today", a hairline below.
 pub fn decision_record(th: &Theme, who: &str, answer: &str, when: &str) -> El {
     row()
         .key(format!("answered-{who}"))
         .w_full()
-        .h(size::ROW)
+        .h(size::ROW + 2.0)
         .px(space::X4)
-        .gap(space::X2 + 2.0)
+        .gap(space::X3)
         .center_y()
+        .border_sides(glass::BOTTOM, th.line)
         .child(mark(th, Status::Done))
-        .child(clipped(th, who, text::UI).color(th.ink2).shrink())
-        .child(line(th, answer, text::UI).color(th.ink3))
+        .child(clipped(th, who, text::UI_STRONG).color(th.ink2).shrink())
+        .child(clipped(th, answer, text::UI).color(th.ink3).shrink())
         .child(el().grow(1.0))
-        .child(line(th, when, text::UI).color(th.ink3))
-}
-
-/// A meter: a 4 pt `well` track with an `ink2` fill, `signal` above 85%.
-pub fn meter(th: &Theme, label: &str, value: &str, frac: f32) -> El {
-    let hot = frac > 0.85;
-    col()
-        .grow(1.0)
-        .shrink()
-        .gap(6.0)
-        .child(
-            row()
-                .w_full()
-                .child(line(th, label, text::UI).color(th.ink3))
-                .child(el().grow(1.0))
-                .child(line(th, value, text::UI).color(th.ink2)),
-        )
-        .child(
-            glass::well(th, row(), radius::round(4.0))
-                .w_full()
-                .h(4.0)
-                .child(el().grow(frac).h_full().radius(radius::round(4.0)).fill(if hot {
-                    th.signal
-                } else {
-                    th.ink2
-                }))
-                .child(el().grow(1.0 - frac)),
-        )
-}
-
-/// What a machine is doing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MachineState {
-    Online,
-    Busy,
-    Offline,
-    /// Its ftlld speaks another protocol version.
-    Mismatch,
-    /// Joining: the code on both screens must match.
-    Pairing,
-}
-
-/// A machine as a tile shows it. Online and busy tiles show the meters and a still mark per live
-/// thread; the others show `note`, the pairing `code`, and an `action`.
-pub struct Machine<'a> {
-    pub name: &'a str,
-    pub kind: &'a str,
-    pub state: MachineState,
-    pub threads: &'a [Status],
-    pub cpu: f32,
-    pub memory: (f32, &'a str),
-    pub note: &'a str,
-    pub code: Option<&'a str>,
-    pub action: Option<El>,
-}
-
-/// A machine tile: a `Card` with its mark, name and kind over its state. Hovering lifts it,
-/// because it opens.
-pub fn machine_tile(th: &Theme, m: Machine) -> El {
-    let (status, ink) = match m.state {
-        MachineState::Offline => (Status::Offline, th.ink2),
-        MachineState::Mismatch => (Status::Failed, th.ink),
-        MachineState::Pairing => (Status::Waiting, th.ink),
-        _ => (Status::Online, th.ink),
-    };
-    let head = row()
-        .w_full()
-        .center_y()
-        .gap(space::X2 + 2.0)
-        .child(mark(th, status))
-        .child(line(th, m.name, text::UI_STRONG).color(ink))
-        .child(el().grow(1.0))
-        .child(clipped(th, m.kind, text::UI).color(th.ink3).shrink());
-    let mut c = col()
-        .key(format!("machine-{}", m.name))
-        .role("button")
-        .label(m.name.to_string())
-        .hit()
-        .w_full()
-        .padding(space::X4)
-        .gap(space::X3 + 2.0)
-        .child(head);
-    if matches!(m.state, MachineState::Online | MachineState::Busy) {
-        let percent = format!("{}%", (m.cpu * 100.0).round());
-        c = c
-            .child(
-                row()
-                    .w_full()
-                    .gap(space::X5)
-                    .child(meter(th, "CPU", &percent, m.cpu))
-                    .child(meter(th, "Memory", m.memory.1, m.memory.0)),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(space::X2)
-                    .child(line(th, format!("{} threads", m.threads.len()), text::UI).color(th.ink3))
-                    .child(el().grow(1.0))
-                    .children(m.threads.iter().map(|s| mark(th, *s))),
-            );
-    } else {
-        let note_ink = if m.state == MachineState::Offline {
-            th.ink3
-        } else {
-            th.ink2
-        };
-        c = c.child(para(th, m.note, text::UI).color(note_ink));
-        if m.code.is_some() || m.action.is_some() {
-            let mut foot = row().w_full().flex_wrap().gap(space::X3).center_y();
-            if let Some(code) = m.code {
-                foot = foot
-                    .child(line(th, code, text::TITLE).color(th.ink))
-                    .child(el().grow(1.0));
-            }
-            c = c.child(foot.children(m.action));
-        }
-    }
-    let tile = glass::card(th, c);
-    let tile = if m.state == MachineState::Pairing {
-        glass::waiting(th, tile)
-    } else {
-        tile
-    };
-    motion::lift_on_hover(tile, motion::TILE_HOVER_SCALE)
-}
-
-/// A captain's plan as segments: one 18 by 4 pt bar per step.
-pub fn plan_bar(th: &Theme, steps: &[Status]) -> El {
-    row().gap(3.0).children(steps.iter().map(|s| {
-        el().size(18.0, 4.0).radius(radius::round(4.0)).fill(match s {
-            Status::Done => th.ink3,
-            Status::Running => th.live,
-            Status::Waiting => th.signal,
-            Status::Failed => th.fail,
-            _ => th.select,
-        })
-    }))
+        .child(line(th, when, text::FIGURE).color(th.ink3))
 }
 
 /// What a board card shows.
@@ -671,8 +611,8 @@ pub enum BoardLook {
     Dragging,
 }
 
-/// A board card: a `Card` at `CONTROL` radius with title, owner and a reference. Waiting takes
-/// the amber rim; done drops the title to `ink2`; dragging lifts it to `lift.3`.
+/// A board card: a card at `BOARD` radius with title, owner and a reference. Waiting takes the
+/// amber edge; done drops the title to `ink2`; hover is a fill; dragging lifts it as a float.
 pub fn board_card(th: &Theme, s: Status, title: &str, who: &str, tag: &str, look: BoardLook) -> El {
     let mut foot = row().w_full().gap(space::X2).center_y();
     if s != Status::Idle {
@@ -681,34 +621,32 @@ pub fn board_card(th: &Theme, s: Status, title: &str, who: &str, tag: &str, look
     foot = foot
         .child(clipped(th, who, text::UI).color(th.ink2).shrink())
         .child(el().grow(1.0))
-        .child(line(th, tag, text::UI).color(th.ink3));
-    let c = glass::small_card(
-        th,
-        col()
-            .key(format!("card-{title}"))
-            .role("button")
-            .label(title.to_string())
-            .hit()
-            .w_full()
-            .padding(space::X3)
-            .gap(space::X2 + 2.0)
-            .child(para(th, title, text::UI_STRONG).color(if s == Status::Done { th.ink2 } else { th.ink }))
-            .child(foot),
-    );
+        .child(line(th, tag, text::FIGURE).color(th.ink3));
+    let body = col()
+        .key(format!("card-{title}"))
+        .role("button")
+        .label(title.to_string())
+        .hit()
+        .w_full()
+        .padding(space::X3 + 2.0)
+        .gap(space::X3)
+        .child(para(th, title, text::UI_STRONG).color(if s == Status::Done { th.ink2 } else { th.ink }))
+        .child(foot);
+    let c = glass::small_card(th, body);
     let c = if s == Status::Waiting {
-        glass::waiting(th, c)
+        glass::waiting_edge(th, c)
     } else {
         c
     };
     match look {
-        BoardLook::Rest => motion::lift_on_hover(c, motion::BOARD_HOVER_SCALE),
-        BoardLook::Hover => c.scale(motion::BOARD_HOVER_SCALE),
-        BoardLook::Dragging => elevation::lift(th, c, elevation::Lift::Three).scale(1.02),
+        BoardLook::Rest => motion::hover(c, th.hover),
+        BoardLook::Hover => c.fill(crate::theme::over(th.hover, th.raised)),
+        BoardLook::Dragging => elevation::lift(th, c, elevation::Lift::Three),
     }
 }
 
-/// A board lane: a heading, a count and an add control over a stack, with no fill. It takes the
-/// select fill only while a card is dragged over it.
+/// A board lane: its name in the label voice, a mono count and an add control over a stack, no
+/// fill. It takes the select fill only while a card is dragged over it.
 pub fn lane(th: &Theme, name: &str, count: usize, cards: Vec<El>, drop_target: bool) -> El {
     let l = col()
         .key(format!("lane-{name}"))
@@ -723,8 +661,8 @@ pub fn lane(th: &Theme, name: &str, count: usize, cards: Vec<El>, drop_target: b
                 .px(space::X1)
                 .center_y()
                 .gap(space::X2)
-                .child(line(th, name, text::UI_STRONG).color(th.ink))
-                .child(line(th, count.to_string(), text::UI).color(th.ink3))
+                .child(label(th, name, th.ink2))
+                .child(line(th, count.to_string(), text::FIGURE).color(th.ink3))
                 .child(el().grow(1.0))
                 .child(glyph(Glyph::Plus, th.ink3)),
         )
@@ -733,36 +671,39 @@ pub fn lane(th: &Theme, name: &str, count: usize, cards: Vec<El>, drop_target: b
         l.padding(space::X1)
             .ml(-space::X1)
             .radius(radius::CARD)
-            .continuous_corners()
             .fill(th.select)
     } else {
         l
     }
 }
 
-/// A palette group's name.
-pub fn list_group(th: &Theme, label: &str) -> El {
+/// A palette group's name, in the label voice.
+pub fn list_group(th: &Theme, name: &str) -> El {
     row()
         .w_full()
-        .h(26.0)
+        .h(28.0)
         .px(space::X3)
+        .pt(space::X1)
         .center_y()
-        .child(line(th, label, text::UI).color(th.ink3))
+        .child(label(th, name, th.ink3))
 }
 
-/// The palette's query as a still, for specimens: the placeholder with a caret, or `query`.
+/// The palette's query as a still, for specimens: the placeholder with the block cursor, or
+/// `query` and the cursor.
 pub fn palette_query(th: &Theme, query: &str) -> El {
-    let caret = || el().w(1.5).h(19.0 * th.text_scale).fill(th.ink);
+    let h = 18.0 * th.text_scale;
     if query.is_empty() {
         row()
             .center_y()
-            .child(caret())
+            .gap(space::X1)
+            .child(cursor(th, h))
             .child(line(th, "Search threads, captains, commands", text::READ).color(th.ink3))
     } else {
         row()
             .center_y()
+            .gap(1.0)
             .child(line(th, query, text::READ).color(th.ink))
-            .child(caret())
+            .child(cursor(th, h))
     }
 }
 
@@ -778,18 +719,18 @@ pub fn palette_field(th: &Theme, edit: &TextEdit) -> El {
         .caret(th.ink, th.select)
 }
 
-/// The command palette: `Float` glass, 660 pt, over a scrim that never blurs. `input` is the
-/// query: [`palette_field`] in an app, [`palette_query`] in a specimen; `items` the groups and
-/// rows below it, scrolling so the palette never covers more than `MAX_FLOAT_SHARE` of a
-/// `window`; `count` the number of results. With none, the footer offers what `↵` does with
-/// the text.
+/// The command palette: the one glass surface in normal use. `Float`, 640 pt, over a scrim that
+/// never blurs. `input` is the query: [`palette_field`] in an app, [`palette_query`] in a
+/// specimen; `items` the groups and rows below it, scrolling so the palette never covers more
+/// than `MAX_FLOAT_SHARE` of a `window`; `count` the number of results. With none, the footer
+/// offers what `↵` does with the text.
 pub fn palette(th: &Theme, input: El, items: Vec<El>, count: usize, window: (f32, f32)) -> El {
     let (window_w, window_h) = window;
-    let rule = || el().w_full().h(1.0).fill(th.edge_lo);
+    let rule = || el().w_full().h(1.0).fill(th.line);
     let input = row()
         .w_full()
-        .min_h(56.0)
-        .px(space::X4 + 2.0)
+        .min_h(54.0)
+        .px(space::X5)
         .center_y()
         .gap(space::X3)
         .child(glyph(Glyph::Search, th.ink2))
@@ -802,7 +743,7 @@ pub fn palette(th: &Theme, input: El, items: Vec<El>, count: usize, window: (f32
             .child(key_cap(th, k))
             .child(line(th, what, text::UI).color(th.ink3))
     };
-    let foot = row().w_full().min_h(40.0).px(space::X4).center_y().gap(space::X4);
+    let foot = row().w_full().min_h(40.0).px(space::X5).center_y().gap(space::X4);
     let foot = if count == 0 {
         foot.child(hint(Keys::Return, "New thread with this text"))
     } else {
@@ -814,7 +755,7 @@ pub fn palette(th: &Theme, input: El, items: Vec<El>, count: usize, window: (f32
         foot.child(hint(Keys::Return, "Open"))
             .child(hint(Keys::CmdReturn, "Open beside"))
             .child(el().grow(1.0))
-            .child(line(th, results, text::UI).color(th.ink3))
+            .child(line(th, results, text::FIGURE).color(th.ink3))
     };
     let top = PALETTE_TOP.min(window_h * 0.15);
     let width = size::PALETTE.min(window_w - 2.0 * space::X4);
@@ -870,7 +811,7 @@ pub fn palette_layer<S: 'static>(
 }
 
 /// The palette's top edge in a window tall enough for it.
-pub const PALETTE_TOP: f32 = 120.0;
+pub const PALETTE_TOP: f32 = 112.0;
 /// A floating surface covers at most this share of the window, so glass never fills it.
 pub const MAX_FLOAT_SHARE: f32 = 0.45;
 
@@ -912,7 +853,7 @@ pub fn submenu(th: &Theme, key: &str, rows: Vec<El>) -> El {
 }
 
 /// A dialog: `Float` glass, 480 pt, at `FLOAT` radius, on the scrim. Title in `TITLE`, body in
-/// `READ`, actions bottom right.
+/// `READ`, large pill actions bottom right.
 pub fn dialog(th: &Theme, title: &str, body: &str, actions: Vec<El>) -> El {
     let panel = glass::float(
         th,
@@ -923,7 +864,7 @@ pub fn dialog(th: &Theme, title: &str, body: &str, actions: Vec<El>) -> El {
             .w(size::DIALOG)
             .padding(space::X6)
             .gap(space::X3)
-            .child(line(th, title, text::TITLE).color(th.ink))
+            .child(para(th, title, text::TITLE).color(th.ink))
             .child(para(th, body, text::READ).color(th.ink2))
             .child(
                 row()
@@ -949,8 +890,8 @@ pub enum ToastKind {
     Decision,
 }
 
-/// A toast: `Bar` glass, 360 pt, bottom right of main. One line, an optional second, one quiet
-/// action. A mark tells its kind.
+/// A toast: `Float` glass, 360 pt, bottom right of main. One line, an optional second, one quiet
+/// action. A pixel mark tells its kind.
 pub fn toast(th: &Theme, kind: ToastKind, title: &str, detail: &str, action: &str) -> El {
     let s = match kind {
         ToastKind::Info => Status::Done,
@@ -980,24 +921,4 @@ pub fn toast(th: &Theme, kind: ToastKind, title: &str, detail: &str, action: &st
             .child(Button::new(action).tone(Tone::Quiet).build(th)),
     );
     motion::rise(t)
-}
-
-/// An empty state, left-aligned on the field: the fact in `TITLE`, one sentence, one button.
-pub fn empty_state(th: &Theme, fact: &str, sentence: &str, action: El) -> El {
-    col()
-        .key("empty")
-        .max_w(size::PROSE)
-        .gap(space::X2)
-        .child(line(th, fact, text::TITLE).color(th.ink))
-        .child(para(th, sentence, text::READ).color(th.ink2))
-        .child(row().pt(space::X3).child(action))
-}
-
-/// The breathing mark and a word: what a busy region shows.
-pub fn running(th: &Theme, label: &str) -> El {
-    row()
-        .gap(space::X2)
-        .center_y()
-        .child(live_mark(th, Status::Running))
-        .child(line(th, label, text::UI).color(th.ink2))
 }

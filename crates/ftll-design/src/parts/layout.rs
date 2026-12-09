@@ -1,60 +1,38 @@
 use rune::{El, ScrollSpec, Transition, col, el, row};
 
-use crate::theme::{self, Theme, blur, glass, motion, radius, size, space};
+use super::brand;
+use crate::theme::{Theme, dither, glass, mark, motion, size, space};
 use crate::window::{TITLE_INSET, WindowLook};
 
-/// The whole window: the field, then `sidebar`, `main` and `overlays` over it.
+/// The whole window as one flat plane divided by hairlines: the sidebar flush to the left edge
+/// on `base` with a hairline on its right, then `main`, then `overlays` above both.
 ///
-/// With a translucent window the sidebar becomes a native material flush with the window's left
-/// edge (the desktop shows through it), and the field starts where it ends: a material sits
-/// under the window's pixels, so nothing Rune paints may cover it.
+/// With a translucent window the sidebar becomes a native material (the desktop shows through
+/// it); everything else stays `base`.
 pub fn window(th: &Theme, look: WindowLook, sidebar: Option<El>, main: El, overlays: Vec<El>) -> El {
+    let root = el().key("window").w_full().h_full().fill(th.base);
     let Some(sidebar) = sidebar else {
-        return el()
-            .key("window")
+        return root.child(row().w_full().h_full().child(main)).children(overlays);
+    };
+    let side = el().key("sidebar").w(size::SIDEBAR).h_full();
+    let side = if look.translucent {
+        glass::vibrant_pane(th, side)
+    } else {
+        glass::pane(th, side, glass::RIGHT)
+    };
+    root.child(
+        row()
             .w_full()
             .h_full()
-            .child(theme::field(th))
-            .child(row().w_full().h_full().pl(size::GUTTER).child(main))
-            .children(overlays);
-    };
-    let root = el().key("window").w_full().h_full();
-    let root = if look.translucent {
-        let side = glass::vibrant_pane(th, sidebar.w_full().h_full())
-            .key("sidebar")
-            .w(size::SIDEBAR + size::GUTTER)
-            .h_full()
-            .radius(radius::NONE);
-        let rest = el()
-            .key("main-region")
-            .grow(1.0)
-            .shrink()
-            .h_full()
-            .child(theme::field(th))
-            .child(row().w_full().h_full().child(main));
-        root.child(row().w_full().h_full().child(side).child(rest))
-    } else {
-        root.child(theme::field(th)).child(
-            row()
-                .w_full()
-                .h_full()
-                .child(
-                    el().key("sidebar-slot")
-                        .w(size::SIDEBAR + size::GUTTER)
-                        .h_full()
-                        .pl(size::GUTTER)
-                        .py(size::GUTTER)
-                        .child(glass::pane(th, sidebar.key("sidebar").w_full().h_full())),
-                )
-                .child(main),
-        )
-    };
-    root.children(overlays)
+            .child(side.child(sidebar.w_full().h_full()))
+            .child(main),
+    )
+    .children(overlays)
 }
 
-/// What a window `width` points wide has room for (DESIGN.md section 4). The main column always
-/// keeps `size::MAIN_MIN`: the sidebar closes first below `SIDEBAR_FROM`, and the right panel
-/// shrinks to `PANEL_MIN` before it stops docking and opens only as an overlay.
+/// What a window `width` points wide has room for. The main column always keeps
+/// `size::MAIN_MIN`: the sidebar closes first below `SIDEBAR_FROM`, and the right panel shrinks
+/// to `PANEL_MIN` before it stops docking and opens only as an overlay.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Room {
     pub sidebar: bool,
@@ -70,15 +48,16 @@ pub enum Panel {
 }
 
 impl Room {
-    /// The main column's width in a window `width` points wide.
+    /// The main column's width in a window `width` points wide, on a screen with no panel.
+    pub fn main_width_alone(&self, width: f32) -> f32 {
+        width - if self.sidebar { size::SIDEBAR } else { 0.0 }
+    }
+
+    /// The main column's width in a window `width` points wide, beside a docked panel.
     pub fn main_width(&self, width: f32) -> f32 {
-        let side = if self.sidebar {
-            size::SIDEBAR + size::GUTTER
-        } else {
-            size::GUTTER
-        };
+        let side = if self.sidebar { size::SIDEBAR } else { 0.0 };
         let panel = match self.panel {
-            Panel::Docked(w) => w + size::GUTTER,
+            Panel::Docked(w) => w,
             Panel::Overlay => 0.0,
         };
         width - side - panel
@@ -86,13 +65,9 @@ impl Room {
 }
 
 pub fn room(width: f32) -> Room {
-    let sidebar = width >= size::SIDEBAR_FROM.max(size::SIDEBAR + size::GUTTER + size::MAIN_MIN);
-    let used = if sidebar {
-        size::SIDEBAR + size::GUTTER
-    } else {
-        size::GUTTER
-    };
-    let spare = width - used - size::MAIN_MIN - size::GUTTER;
+    let sidebar = width >= size::SIDEBAR_FROM.max(size::SIDEBAR + size::MAIN_MIN);
+    let used = if sidebar { size::SIDEBAR } else { 0.0 };
+    let spare = width - used - size::MAIN_MIN;
     let panel = if spare >= size::PANEL_MIN {
         Panel::Docked(spare.min(size::PANEL))
     } else {
@@ -101,24 +76,62 @@ pub fn room(width: f32) -> Room {
     Room { sidebar, panel }
 }
 
-/// The sidebar's inside: a title row past the traffic lights (a drag region), `list` scrolling
-/// beneath it, and `foot` pinned to the bottom (machines, settings).
-pub fn sidebar(title: El, list: El, foot: El) -> El {
+/// Where the sidebar shows the FTLL mark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BrandPlace {
+    /// In its own header row under the traffic lights, aligned with the content's left edge.
+    #[default]
+    Header,
+    /// In the title row, just past the traffic lights.
+    TitleRow,
+}
+
+/// The sidebar's height for its brand header.
+pub const BRAND_HEADER: f32 = 36.0;
+
+/// The sidebar's inside: the title row past the traffic lights (a drag region) with the brand
+/// where `place` puts it, `list` scrolling beneath, and `foot` pinned to the bottom (machines,
+/// settings).
+pub fn sidebar(th: &Theme, place: BrandPlace, list: El, foot: El) -> El {
+    let title = row()
+        .key("sidebar-title")
+        .window_drag()
+        .w_full()
+        .h(if place == BrandPlace::Header {
+            size::BAR - space::X2
+        } else {
+            size::BAR
+        })
+        .pl(TITLE_INSET)
+        .pr(space::X3)
+        .center_y();
+    let (title, header) = match place {
+        BrandPlace::TitleRow => (title.child(brand(th)), None),
+        BrandPlace::Header => (
+            title,
+            Some(
+                row()
+                    .key("sidebar-brand")
+                    .window_drag()
+                    .w_full()
+                    .h(BRAND_HEADER)
+                    .px(space::X2 + 10.0)
+                    .center_y()
+                    .child(
+                        row().w_full().items_end().child(brand(th)).child(
+                            dither::slot(th, dither::id::TRAIL, dither::Spec::trail(th, mark::SMALL))
+                                .grow(1.0)
+                                .h(2.0 * mark::SMALL),
+                        ),
+                    ),
+            ),
+        ),
+    };
     col()
         .w_full()
         .h_full()
-        .child(
-            row()
-                .key("sidebar-title")
-                .window_drag()
-                .w_full()
-                .h(size::BAR)
-                .pl(TITLE_INSET - size::GUTTER)
-                .pr(space::X3)
-                .center_y()
-                .gap(space::X2)
-                .child(title),
-        )
+        .child(title)
+        .children(header)
         .child(
             col()
                 .key("sidebar-list")
@@ -140,15 +153,15 @@ pub fn sidebar(title: El, list: El, foot: El) -> El {
         )
 }
 
-/// The main column: content on the field, scrolling under a floating bar, with an optional dock
-/// floating at its foot. The scroll content is padded by both so nothing rests beneath glass, and
-/// it is clipped at the bar's top edge so nothing shows in the gutter above it.
+/// The main column: the bar in flow at the top, content scrolling beneath it on `base`, and an
+/// optional dock at the foot (the approval and the composer), centred at the measure.
 pub struct Stage {
     top: El,
     body: El,
-    dock: Option<(El, f32)>,
+    dock: Option<El>,
     pinned: bool,
     clear_traffic_lights: bool,
+    above: Option<El>,
 }
 
 impl Stage {
@@ -159,12 +172,13 @@ impl Stage {
             dock: None,
             pinned: false,
             clear_traffic_lights: false,
+            above: None,
         }
     }
 
-    /// A dock at the foot, with `room` points of scroll padding so the last line clears it.
-    pub fn dock(mut self, dock: El, room: f32) -> Stage {
-        self.dock = Some((dock, room));
+    /// A dock at the foot.
+    pub fn dock(mut self, dock: El) -> Stage {
+        self.dock = Some(dock);
         self
     }
 
@@ -180,56 +194,60 @@ impl Stage {
         self
     }
 
+    /// Something drawn at the top of the scrolling content, full width, under the bar: a screen's
+    /// dither band. It scrolls away with the content.
+    pub fn above(mut self, e: El) -> Stage {
+        self.above = Some(e);
+        self
+    }
+
     pub fn build(self) -> El {
-        let dock_room = self.dock.as_ref().map_or(space::X8, |(_, r)| *r);
-        let clip_top = if self.clear_traffic_lights {
-            size::BAR
+        let top = if self.clear_traffic_lights {
+            row().w_full().pl(TITLE_INSET - space::X5).child(self.top)
         } else {
-            size::GUTTER
+            self.top
         };
+        let content = col().w_full().children(self.above).child(
+            col()
+                .w_full()
+                .px(space::X8)
+                .pt(space::X8)
+                .pb(space::X8)
+                .child(self.body),
+        );
         let scroll = col()
             .key("stage-scroll")
-            .pin(Some(0.0), Some(clip_top), Some(0.0), Some(0.0))
-            .clip_rounded(radius::CARD)
+            .w_full()
+            .grow(1.0)
+            .shrink()
+            .min_h(0.0)
+            .clip_soft(0.0)
             .scroll(ScrollSpec {
                 stick_bottom: self.pinned,
             })
-            .child(
-                col()
-                    .w_full()
-                    .px(space::X8)
-                    .pt(size::BAR + space::X4 - (clip_top - size::GUTTER))
-                    .pb(dock_room)
-                    .child(self.body),
-            );
-        let bar_left = if self.clear_traffic_lights {
-            TITLE_INSET - size::GUTTER
-        } else {
-            size::GUTTER
-        };
-        let mut st = el()
+            .child(content);
+        let mut st = col()
             .key("stage")
             .grow(1.0)
             .shrink()
+            .w(0.0)
             .min_w(size::MAIN_MIN)
             .h_full()
-            .clip_soft(0.0)
-            .child(scroll)
-            .child(
-                el().pin(Some(bar_left), Some(size::GUTTER), Some(size::GUTTER), None)
-                    .child(self.top),
-            );
-        if let Some((d, _)) = self.dock {
+            .child(top)
+            .child(scroll);
+        if let Some(d) = self.dock {
             st = st.child(
                 col()
                     .key("dock")
-                    .pin(Some(space::X8), None, Some(space::X8), Some(space::X4))
+                    .w_full()
+                    .px(space::X8)
+                    .pb(space::X5)
                     .items_center()
                     .child(
                         col()
                             .w_full()
-                            .max_w(size::MEASURE + space::X8)
-                            .gap(space::X2 + 2.0)
+                            .max_w(size::MEASURE + 2.0 * space::X5)
+                            .gap(space::X3)
                             .child(d),
                     ),
             );
@@ -238,29 +256,29 @@ impl Stage {
     }
 }
 
-/// The right pane, docked: `Pane` glass, `w` wide, inset 8 from the window and from main.
+/// The right panel, docked: the window's plane, `w` wide, a hairline on its left.
 pub fn side_pane(th: &Theme, w: f32, inner: El) -> El {
-    el().key("side-pane")
-        .w(w + size::GUTTER)
-        .h_full()
-        .pr(size::GUTTER)
-        .py(size::GUTTER)
-        .child(glass::pane(th, inner.w_full().h_full().clip_soft(0.0)))
+    glass::pane(
+        th,
+        col().key("side-pane").w(w).h_full().clip_soft(0.0),
+        glass::LEFT,
+    )
+    .child(inner.w_full().h_full())
 }
 
-/// A pane's top band: tabs and a note, 52 pt. The note gives way first: it truncates, so pass
-/// a line whose start says the most.
-pub fn pane_head(tabs: El, note: El) -> El {
+/// A pane's top band: tabs and a note, 48 pt, a hairline below. The note gives way first: it
+/// truncates, so pass a line whose start says the most.
+pub fn pane_head(th: &Theme, tabs: El, note: El) -> El {
     row()
         .w_full()
         .h(size::BAR)
-        .px(space::X2 + 1.0)
+        .px(space::X5)
         .center_y()
         .gap(space::X2)
+        .border_sides(glass::BOTTOM, th.line)
         .child(tabs)
         .child(el().grow(1.0))
         .child(note.truncate().shrink().min_w(0.0))
-        .child(el().w(space::X1))
 }
 
 /// The right pane with no room to dock: `Float` glass over main from the right edge, gliding in.
@@ -288,28 +306,6 @@ pub fn side_overlay<S: 'static>(
             .on_mount(mounted)
     });
     el().key("side-overlay-place")
-        .pin(None, Some(size::GUTTER), Some(size::GUTTER), Some(size::GUTTER))
+        .pin(None, Some(space::X2), Some(space::X2), Some(space::X2))
         .children(pane)
-}
-
-/// The themes the dock's surfaces draw with, in order, after the bar: each blurs while the bar
-/// and the surfaces before it leave room in the window's blur budget
-/// (`blur::PERSISTENT_SHARE`), and takes the solid tint past it. `heights` are the surfaces'
-/// heights at text size 1.0; they grow with the text.
-pub fn dock_glass(th: &Theme, window: (f32, f32), main_width: f32, heights: &[f32]) -> Vec<Theme> {
-    let budget = blur::PERSISTENT_SHARE * window.0 * window.1;
-    let dock_width = (main_width - 2.0 * space::X8).min(size::MEASURE + space::X8);
-    let mut used = (size::BAR - size::GUTTER) * (main_width - 2.0 * size::GUTTER);
-    heights
-        .iter()
-        .map(|h| {
-            let area = h * th.text_scale.max(1.0) * dock_width;
-            if th.blur && used + area <= budget {
-                used += area;
-                *th
-            } else {
-                th.solid(true)
-            }
-        })
-        .collect()
 }

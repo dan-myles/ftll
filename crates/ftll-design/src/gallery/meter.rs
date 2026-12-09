@@ -1,4 +1,4 @@
-//! The native frame budget of DESIGN.md section 7.1, judged from what a window reports: each
+//! The native frame budget of DESIGN-v3 section 8, judged from what a window reports: each
 //! encoded frame (`App::on_frame_encoded`) and each presentation (`App::on_frame_presented`).
 //! The binary collects; this decides, so the verdict is tested without a display.
 
@@ -36,8 +36,8 @@ pub enum Kind {
     Palette { at: f64 },
     /// Nothing running: no frame after warm-up.
     Idle,
-    /// Only marks breathing.
-    Breathing,
+    /// Only live dither stepping (thinking, a download's edge).
+    Live,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -51,13 +51,14 @@ pub struct Run {
     pub planned: Option<f64>,
 }
 
-/// The budget, DESIGN.md section 7.1.
+/// The budget, DESIGN-v3 section 8.
 pub const WARMUP_S: f64 = 1.0;
 pub const REFRESH_HZ: f64 = 120.0;
 pub const CPU_P99_MS: f64 = 2.0;
 pub const PRESENT_P99_MS: f64 = 1000.0 / REFRESH_HZ + 1.0;
 pub const PALETTE_WORST_MS: f64 = 8.0;
-pub const BREATH_FPS: f64 = 24.5;
+/// Live dither steps at 12 fps; a run with only that drawing stays under this.
+pub const LIVE_FPS: f64 = 12.5;
 /// A run that ends this much before its plan ended early.
 pub const EARLY_S: f64 = 0.25;
 /// A drawing run's measured frames leave no gap longer than this, from the end of warm-up to the
@@ -188,10 +189,10 @@ pub fn verdict(run: &Run, kind: Kind) -> Verdict {
     times.sort_by(|a, b| a.1.total_cmp(&b.1));
     let intervals: Vec<f64> = times.windows(2).map(|w| (w[1].1 - w[0].1) * 1000.0).collect();
     v.present_interval = percentiles(&intervals);
-    if kind == Kind::Breathing {
-        if v.fps > BREATH_FPS {
+    if kind == Kind::Live {
+        if v.fps > LIVE_FPS {
             v.failures.push(format!(
-                "{:.1} frames a second with only marks breathing, more than 24",
+                "{:.1} frames a second with only live dither stepping, more than 12",
                 v.fps
             ));
         }
@@ -399,19 +400,19 @@ mod tests {
     }
 
     #[test]
-    fn breathing_faster_than_24_fps_fails() {
+    fn live_dither_faster_than_12_fps_fails() {
         assert!(
-            verdict(&steady(120.0, 10.0, 0.2), Kind::Breathing)
+            verdict(&steady(120.0, 10.0, 0.2), Kind::Live)
                 .failures
                 .iter()
-                .any(|f| f.contains("breathing"))
+                .any(|f| f.contains("live dither"))
         );
         let mut slow = steady(120.0, 10.0, 0.2);
-        slow.frames.retain(|f| f.seq % 5 == 0);
+        slow.frames.retain(|f| f.seq % 10 == 0);
         assert!(
-            verdict(&slow, Kind::Breathing).passes(),
+            verdict(&slow, Kind::Live).passes(),
             "{:?}",
-            verdict(&slow, Kind::Breathing).failures
+            verdict(&slow, Kind::Live).failures
         );
     }
 

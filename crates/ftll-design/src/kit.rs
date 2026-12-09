@@ -1,8 +1,8 @@
 //! The rune-kit bridge: rune-kit's components, drawn in FTLL's tokens.
 //!
 //! [`kit`] maps every `Kit` token onto a [`Theme`] role: radii onto the scale, elevations onto
-//! `lift`, overlay surfaces onto the `Float` glass with its blur, type onto Geist at the five
-//! sizes, springs onto the motion classes. [`markdown`] does the same for Markdown, code fences
+//! `lift`, overlay surfaces onto the `Float` glass with its blur, buttons onto pills, type onto
+//! Geist, springs onto the motion classes. [`markdown`] does the same for Markdown, code fences
 //! and diffs. Views take both from here and never start from `Kit::neutral`.
 //!
 //! Colour stays meaningful through the bridge: the kit's accent (links, checks, focus, the
@@ -55,7 +55,7 @@ pub fn kit(th: &Theme) -> Kit {
         bg_button_neutral: th.select,
         bg_icon_button_contrast: th.action,
         bg_accent: th.action,
-        submit_highlight: th.edge_hi,
+        submit_highlight: th.line_strong,
         submit_hover: th.on_action.alpha(tint::ON_ACTION_HOVER),
         submit_fg: th.on_action,
         submit_icon: th.on_action,
@@ -71,8 +71,8 @@ pub fn kit(th: &Theme) -> Kit {
         icon_inverse: th.on_action,
         icon_contrast: th.on_action,
         icon_accent: th.ink,
-        border_muted: th.select,
-        border_base: th.press,
+        border_muted: th.line,
+        border_base: th.line_strong,
         border_strong: th.ink3,
         border_focus: focus,
         hover: th.hover,
@@ -80,12 +80,12 @@ pub fn kit(th: &Theme) -> Kit {
         contrast_hover: th.on_action.alpha(tint::ON_ACTION_HOVER),
         contrast_pressed: th.on_action.alpha(tint::ON_ACTION_PRESS),
         scrim: th.scrim,
-        depth_top: th.edge_hi,
-        depth_bottom: th.edge_lo,
-        white: if th.dark { th.action } else { th.card },
+        depth_top: th.line_strong,
+        depth_bottom: th.line,
+        white: if th.dark { th.action } else { th.raised },
         black: if th.dark { th.on_action } else { th.ink },
-        knob: if th.dark { th.ink } else { th.card },
-        knob_on: if th.dark { th.ink } else { th.card },
+        knob: if th.dark { th.ink } else { th.raised },
+        knob_on: if th.dark { th.ink } else { th.raised },
         success: state(th.ok),
         warning: state(th.signal),
         danger: state(th.fail),
@@ -93,20 +93,20 @@ pub fn kit(th: &Theme) -> Kit {
         surface_base: th.select,
         surface_weak: th.hover,
         surface_hover: th.hover,
-        surface_raised: th.card,
-        surface_raised_base: th.card,
-        surface_raised_hover: over(th.hover, th.card),
+        surface_raised: th.raised,
+        surface_raised_base: th.raised,
+        surface_raised_hover: over(th.hover, th.raised),
         surface_float: th.float,
         surface_disabled: th.hover,
-        border_weak: th.select,
-        border_hover: th.press,
+        border_weak: th.line,
+        border_hover: th.line_strong,
         border_active: focus,
         border_disabled: th.hover,
         text_strong: th.ink,
         text_weak: th.ink2,
         text_invert_strong: th.on_action,
         icon_weaker: th.ink3,
-        std_border: th.select,
+        std_border: th.line,
         std_icon: th.ink2,
         std_icon_invert: th.on_action,
         std_icon_strong: th.ink,
@@ -140,7 +140,7 @@ pub fn kit(th: &Theme) -> Kit {
     let button = |height: f32, padding_x: f32| ButtonMetrics {
         height,
         padding_x,
-        radius: radius::CONTROL,
+        radius: radius::pill(height),
         icon: size::GLYPH,
     };
     let icon_button = |size: f32| IconButtonMetrics {
@@ -186,10 +186,10 @@ pub fn kit(th: &Theme) -> Kit {
     };
     k.metrics.button = Some(BySize {
         mini: button(size::CHIP, space::X2),
-        small: button(size::PILL, space::X2 + 2.0),
-        regular: button(size::CONTROL, space::X3),
-        large: button(size::CONTROL, space::X3),
-        extra_large: button(size::FIELD, space::X4),
+        small: button(size::PILL, space::X3),
+        regular: button(size::CONTROL, space::X3 + 2.0),
+        large: button(size::CONTROL, space::X3 + 2.0),
+        extra_large: button(size::CONTROL_LG, space::X5),
     });
     k.metrics.icon_button = Some(BySize {
         mini: icon_button(size::CHIP),
@@ -210,9 +210,9 @@ pub fn kit(th: &Theme) -> Kit {
         height: size::KEY_CAP,
         padding_x: 5.0,
         radius: radius::CHIP,
-        border_width: 0.0,
-        border_color: th.press,
-        label: text::UI,
+        border_width: 1.0,
+        border_color: th.line_strong,
+        label: text::FIGURE,
     });
     k.metrics.dialog = Some(DialogMetrics {
         radius: radius::FLOAT,
@@ -242,12 +242,12 @@ pub fn markdown(th: &Theme) -> MarkdownStyle {
         .inline_code_bg(th.select)
         .inline_code_text(th.ink)
         .inline_code_font(text::CODE.size / text::READ.size, 400.0)
-        .code_block(th.well, Color::TRANSPARENT)
+        .code_block(th.well, th.line)
         .code_block_font(th.text(text::CODE))
         .code_block_radius(radius::CONTROL)
         .code_block_padding(space::X3, space::X3)
-        .quote(th.select, 2.0, space::X3, th.ink2)
-        .rule(th.select)
+        .quote(th.line_strong, 2.0, space::X3, th.ink2)
+        .rule(th.line)
         .body_font(th.text(text::READ))
         .heading_font(1, th.text(text::TITLE))
         .heading_font(2, th.text(text::TITLE))
@@ -302,8 +302,8 @@ pub fn diff_look(th: &Theme) -> DiffLook {
         .text(th.ink)
         .muted(th.ink2)
         .faint(th.ink3)
-        .border(th.select)
-        .header(th.select)
+        .border(th.line)
+        .header(th.base)
         .hover(th.hover)
         .added(th.add_bg, th.add_bg, th.ok.alpha(tint::CHANGED_WORDS))
         .added_bar(Color::TRANSPARENT)
@@ -314,7 +314,7 @@ pub fn diff_look(th: &Theme) -> DiffLook {
         .removed_number(th.ink3)
         .removed_count(th.fail)
         .gap(th.well)
-        .separator(th.select)
+        .separator(th.line)
         .empty(th.well)
         .selected(th.select, th.select)
         .selection(th.select)

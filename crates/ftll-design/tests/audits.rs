@@ -1,16 +1,24 @@
 use ftll_design::audit::render;
-use ftll_design::theme::{Theme, glass, motion, text};
-use rune::{App, AppSpec, Cx, El, Env, Key, KeyEvent, Runtime, ScrollSpec, Transition, Tx, col, el, row};
+use ftll_design::theme::dither::{self, Spec};
+use ftll_design::theme::{Theme, blur, glass, motion, text};
+use rune::{
+    App, AppSpec, Cx, El, Env, Key, KeyEvent, LoopSpec, Runtime, ScrollSpec, Transition, Tx, col, el, row,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Probe {
-    FourBars,
+    BlurredBar,
+    TextOverDither,
+    TextOnACardOverDither,
+    TextInAHole,
+    WideDither,
+    TrackedText,
+    Looping,
     TwoFloats,
     FullWindowFloat,
     TranslucentCard,
     ScaledAncestor,
     FadingAncestor,
-    WideBlur,
     ElementBlur,
     BlurTransition { shown: bool },
     BareFloatTint,
@@ -31,20 +39,49 @@ fn th() -> Theme {
 fn view(p: &Probe, _: &mut Cx<Probe>) -> El {
     let th = th();
     let bar = |key: &str, w: f32, h: f32| glass::bar(&th, el().key(key.to_string()).size(w, h));
+    let field = |id: u32, spec: Spec| dither::slot(&th, id, spec).absolute(0.0, 0.0).size(400.0, 200.0);
     match *p {
-        Probe::FourBars => col().children((0..4).map(|i| bar(&format!("bar{i}"), 100.0, 30.0))),
+        Probe::BlurredBar => bar("bar", 200.0, 30.0).backdrop_blur(blur::FLOAT),
+        Probe::TextOverDither => el()
+            .size(400.0, 200.0)
+            .child(field(9001, Spec::field(&th, 1.0)))
+            .child(text::line(&th, "Read me", text::UI).absolute(20.0, 20.0)),
+        Probe::TextOnACardOverDither => el()
+            .size(400.0, 200.0)
+            .child(field(9002, Spec::field(&th, 1.0)))
+            .child(glass::card(
+                &th,
+                el().absolute(10.0, 10.0)
+                    .size(200.0, 80.0)
+                    .child(text::line(&th, "Read me", text::UI).absolute(10.0, 10.0)),
+            )),
+        Probe::TextInAHole => el()
+            .size(400.0, 200.0)
+            .child(field(9003, Spec::field(&th, 1.0).hole([0.0, 0.0, 200.0, 60.0])))
+            .child(text::line(&th, "Read me", text::UI).absolute(20.0, 20.0)),
+        Probe::WideDither => col().child(dither::slot(&th, 9004, Spec::field(&th, 1.0)).size(1440.0, 200.0)),
+        Probe::TrackedText => rune::text("SPACED OUT").font(text::LABEL),
+        Probe::Looping => el()
+            .size(20.0, 20.0)
+            .fill(th.ink)
+            .looping(LoopSpec::opacity(2.0, 0.0, 0.2, 1.0)),
         Probe::TwoFloats => col()
             .children((0..2).map(|i| glass::float(&th, el().key(format!("float{i}")).size(100.0, 100.0)))),
         Probe::FullWindowFloat => glass::float(&th, el().key("float").w_full().h_full()),
         Probe::TranslucentCard => glass::card(&th, el().key("card").size(200.0, 200.0)).opacity(0.5),
-        Probe::ScaledAncestor => el().key("scaled").scale(0.9).child(bar("bar", 200.0, 30.0)),
-        Probe::FadingAncestor => el().key("fading").opacity(0.5).child(bar("bar", 200.0, 30.0)),
-        Probe::WideBlur => col().children((0..3).map(|i| bar(&format!("bar{i}"), 500.0, 100.0))),
-        Probe::ElementBlur => el().key("blurred").size(100.0, 100.0).fill(th.card).blur(4.0),
+        Probe::ScaledAncestor => el()
+            .key("scaled")
+            .scale(0.9)
+            .child(glass::float(&th, el().key("float").size(200.0, 100.0))),
+        Probe::FadingAncestor => el()
+            .key("fading")
+            .opacity(0.5)
+            .child(glass::float(&th, el().key("float").size(200.0, 100.0))),
+        Probe::ElementBlur => el().key("blurred").size(100.0, 100.0).fill(th.raised).blur(4.0),
         Probe::BlurTransition { shown } => col().children(shown.then(|| {
             el().key("entering")
                 .size(100.0, 100.0)
-                .fill(th.card)
+                .fill(th.raised)
                 .motion(motion::SETTLE)
                 .transition(Transition::blur(8.0))
         })),
@@ -153,8 +190,43 @@ fn assert_caught(p: Probe, size: (f32, f32), expected: &str) {
 const WINDOW: (f32, f32) = (1440.0, 900.0);
 
 #[test]
-fn four_persistent_bars_are_one_too_many() {
-    assert_caught(Probe::FourBars, WINDOW, "4 persistent surfaces blur, more than 3");
+fn a_blurred_bar_is_caught() {
+    assert_caught(Probe::BlurredBar, WINDOW, "is a persistent surface that blurs");
+    assert_caught(
+        Probe::BlurredBar,
+        WINDOW,
+        "1 persistent surfaces blur, more than 0",
+    );
+    assert_eq!(problems(Probe::OneBar, WINDOW), Vec::<String>::new());
+}
+
+#[test]
+fn text_over_dither_is_caught_unless_a_card_or_a_hole_is_between() {
+    assert_caught(Probe::TextOverDither, WINDOW, "sits over the dither slot");
+    assert_eq!(
+        problems(Probe::TextOnACardOverDither, WINDOW),
+        Vec::<String>::new()
+    );
+    assert_eq!(problems(Probe::TextInAHole, WINDOW), Vec::<String>::new());
+}
+
+#[test]
+fn dither_over_a_tenth_of_the_window_is_caught() {
+    assert_caught(
+        Probe::WideDither,
+        WINDOW,
+        "in-app dither covers 22.2% of the window",
+    );
+}
+
+#[test]
+fn tracked_capitals_outside_label_are_caught() {
+    assert_caught(Probe::TrackedText, WINDOW, "mono capitals only through `label()`");
+}
+
+#[test]
+fn a_loop_is_caught() {
+    assert_caught(Probe::Looping, WINDOW, "1 elements loop, more than 0");
 }
 
 #[test]
@@ -188,16 +260,6 @@ fn a_translucent_content_card_is_caught() {
 fn a_fading_ancestor_under_glass_is_caught_and_a_scaled_one_is_not() {
     assert_caught(Probe::FadingAncestor, WINDOW, "blurs inside the fading ancestor");
     assert_eq!(problems(Probe::ScaledAncestor, WINDOW), Vec::<String>::new());
-}
-
-#[test]
-fn persistent_blur_is_priced_against_the_actual_window() {
-    assert_caught(
-        Probe::WideBlur,
-        (900.0, 600.0),
-        "persistent blur covers 27.8% of the 900x600 window",
-    );
-    assert_eq!(problems(Probe::OneBar, (900.0, 600.0)), Vec::<String>::new());
 }
 
 #[test]

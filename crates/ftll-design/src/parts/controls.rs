@@ -1,26 +1,24 @@
 use rune::{Color, El, el, row};
 
-use super::{Glyph, Look, glyph, glyph_sized, live_mark, live_mark_in, mark};
+use super::{Glyph, Look, ellipsis, glyph, glyph_sized, label, mark};
 use crate::theme::{
     self, Status, Theme, glass, motion, over, radius, size, space,
     text::{self, line},
     tint,
 };
 
-/// What a button does on its surface.
+/// What a button does on its surface. Buttons are pills; amber never fills one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tone {
-    /// The one filled button on a surface: white on dark, near-black on light.
-    Action,
-    /// Answers something that waits on the commander. At most one on a screen.
-    Signal,
-    /// The select fill with a rim.
-    Plain,
-    /// No fill, `ink2`.
+    /// The one filled action on a surface: an ink pill.
+    Primary,
+    /// A hairline pill.
+    Secondary,
+    /// Text only, `ink2`.
     Quiet,
 }
 
-/// The keys a button or cap shows: `Return`, `Shift Return`, or text such as `esc` or `⌘ 2`.
+/// The keys a button or cap shows: `Return`, `Shift Return`, or text such as `esc` or `⌘2`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Keys {
     Return,
@@ -41,28 +39,33 @@ fn keys_row(th: &Theme, k: Keys, c: Color) -> El {
         Keys::CmdReturn => row()
             .gap(1.0)
             .center_y()
-            .child(line(th, "⌘", text::UI).color(c))
+            .child(line(th, "⌘", text::FIGURE).color(c))
             .child(cap(Glyph::Return)),
-        Keys::Text(t) => row().center_y().child(line(th, t, text::UI).color(c)),
+        Keys::Text(t) => row().center_y().child(line(th, t, text::FIGURE).color(c)),
     }
 }
 
-/// A 30 pt button: `UI_STRONG`, 12 pt in, its key drawn inside it at 55% of the label colour.
+/// A pill button: `UI_STRONG`, its key drawn inside it at 60% of the label colour. 30 pt, or 38 pt
+/// [`Button::large`] for onboarding and dialogs.
 #[derive(Clone, Debug)]
 pub struct Button {
     label: String,
     tone: Tone,
     keys: Option<Keys>,
     look: Look,
+    large: bool,
+    arrow: bool,
 }
 
 impl Button {
     pub fn new(label: impl Into<String>) -> Button {
         Button {
             label: label.into(),
-            tone: Tone::Plain,
+            tone: Tone::Secondary,
             keys: None,
             look: Look::Rest,
+            large: false,
+            arrow: false,
         }
     }
 
@@ -81,14 +84,30 @@ impl Button {
         self
     }
 
+    pub fn large(mut self) -> Button {
+        self.large = true;
+        self
+    }
+
+    /// An arrow after the label: only on the one action that moves you forward.
+    pub fn arrow(mut self) -> Button {
+        self.arrow = true;
+        self
+    }
+
     pub fn build(self, th: &Theme) -> El {
-        let (fill, ink) = match self.tone {
-            Tone::Action => (th.action, th.on_action),
-            Tone::Signal => (th.signal, th.on_signal),
-            Tone::Plain => (th.select, th.ink),
-            Tone::Quiet => (Color::TRANSPARENT, th.ink2),
+        let h = if self.large {
+            size::CONTROL_LG
+        } else {
+            size::CONTROL
         };
-        let filled = matches!(self.tone, Tone::Action | Tone::Signal);
+        let (fill, ink) = match self.tone {
+            Tone::Primary => (th.action, th.on_action),
+            Tone::Secondary | Tone::Quiet => (
+                Color::TRANSPARENT,
+                if self.tone == Tone::Quiet { th.ink2 } else { th.ink },
+            ),
+        };
         let busy = self.look == Look::Busy;
         let label_ink = if busy { Color::TRANSPARENT } else { ink };
         let mut b = row()
@@ -97,28 +116,24 @@ impl Button {
             .label(self.label.clone())
             .focusable(self.look != Look::Disabled)
             .hit()
-            .min_h(size::CONTROL)
-            .px(space::X3)
+            .min_h(h)
+            .px(if self.large { space::X5 } else { space::X3 + 2.0 })
             .gap(space::X2)
             .center()
-            .radius(radius::CONTROL)
-            .continuous_corners()
+            .radius(radius::pill(h))
             .fill(fill);
-        b = match self.tone {
-            Tone::Plain => glass::raised(th, b),
-            _ => b,
-        };
-        b = match (self.look, filled) {
-            (Look::Rest, true) => motion::brighten(b),
-            (Look::Rest, false) => motion::hover(
-                b,
-                if self.tone == Tone::Plain {
-                    over(th.hover, th.select)
-                } else {
-                    th.hover
-                },
-            ),
-            (Look::Hover, true) => b.brightness(1.08),
+        if self.tone == Tone::Secondary {
+            b = b.border(1.0, th.line_strong);
+        }
+        let primary = self.tone == Tone::Primary;
+        b = match (self.look, primary) {
+            (Look::Rest, true) => motion::brighten(th, b),
+            (Look::Rest, false) => motion::hover(b, th.hover),
+            (Look::Hover, true) => b.brightness(if th.dark {
+                tint::PRIMARY_HOVER_DARK
+            } else {
+                tint::PRIMARY_HOVER_LIGHT
+            }),
             (Look::Hover, false) => b.fill(over(th.hover, fill)),
             (Look::Pressed, _) => b.fill(over(th.press, fill)).scale(motion::PRESS_SCALE),
             (Look::Focus, _) => theme::focus_ring(th, b),
@@ -136,6 +151,9 @@ impl Button {
                 label_ink.alpha(label_ink.a * tint::KEYS_IN_LABEL),
             ));
         }
+        if self.arrow {
+            b = b.child(glyph(Glyph::Arrow, label_ink));
+        }
         if busy {
             b = b.child(
                 row()
@@ -143,88 +161,74 @@ impl Button {
                     .w_full()
                     .h_full()
                     .center()
-                    .child(live_mark_in(th, Status::Running, ink)),
+                    .child(ellipsis(ink)),
             );
         }
         b
     }
 }
 
-/// A key hint on its own: a 20 pt cap with the select fill and a rim.
+/// A key hint on its own: mono `FIGURE`, a `line_strong` hairline, no fill. Only for keys that
+/// are bound.
 pub fn key_cap(th: &Theme, k: Keys) -> El {
-    glass::raised(
-        th,
-        row()
-            .min_h(size::KEY_CAP)
-            .min_w(size::KEY_CAP)
-            .px(5.0)
-            .center()
-            .radius(radius::CHIP)
-            .continuous_corners()
-            .child(keys_row(th, k, th.ink2)),
-    )
+    row()
+        .min_h(size::KEY_CAP)
+        .min_w(size::KEY_CAP)
+        .px(5.0)
+        .center()
+        .radius(radius::CHIP)
+        .border(1.0, th.line_strong)
+        .child(keys_row(th, k, th.ink2))
 }
 
-/// A quiet fact about a thing: a project, a machine, a branch. Mono for paths and refs.
-pub fn chip(th: &Theme, icon: Option<Glyph>, label: &str, mono: bool, look: Look) -> El {
-    let mut c = row()
+/// A quiet fact about a thing: a project, a machine, a branch. A hairline, no fill; mono for
+/// paths and refs.
+pub fn chip(th: &Theme, label: &str, mono: bool, look: Look) -> El {
+    let c = row()
         .key(format!("chip-{label}"))
         .min_h(size::CHIP)
         .px(space::X2)
-        .gap(6.0)
         .center()
-        .radius(radius::CHIP + 1.0)
-        .continuous_corners()
-        .fill(if look == Look::Hover {
-            over(th.hover, th.select)
-        } else {
-            th.select
-        });
-    if let Some(i) = icon {
-        c = c.child(glyph_sized(i, th.ink3, 12.0));
-    }
+        .radius(radius::CHIP)
+        .border(1.0, th.line);
+    let c = if look == Look::Hover { c.fill(th.hover) } else { c };
     c.child(line(th, label, if mono { text::CODE } else { text::UI }).color(th.ink2))
 }
 
 /// A chip that opens something: it washes under the pointer.
-pub fn link_chip(th: &Theme, icon: Option<Glyph>, label: &str, mono: bool) -> El {
-    motion::hover(
-        chip(th, icon, label, mono, Look::Rest).hit().role("link"),
-        over(th.hover, th.select),
-    )
+pub fn link_chip(th: &Theme, label: &str, mono: bool) -> El {
+    motion::hover(chip(th, label, mono, Look::Rest).hit().role("link"), th.hover)
 }
 
-/// The bar's one state pill: waiting, running or failed.
-pub fn state_pill(th: &Theme, s: Status, label: &str) -> El {
+/// A state in the label voice: the pixel mark and a mono label, coloured only for waiting,
+/// running and failed. The bar's one state.
+pub fn state(th: &Theme, s: Status, text: &str) -> El {
+    state_at(th, s, text, crate::theme::motion::DECODE_STEPS)
+}
+
+/// [`state`] with its label `step` of the way through a decode.
+pub fn state_at(th: &Theme, s: Status, text: &str, step: u32) -> El {
+    let c = match s {
+        Status::Waiting | Status::Running | Status::Failed => th.status(s),
+        _ => th.ink3,
+    };
     row()
-        .key("state-pill")
-        .min_h(size::PILL)
-        .pl(space::X2 + 2.0)
-        .pr(space::X3)
+        .key("state")
         .gap(space::X2)
-        .center()
-        .radius(radius::round(size::PILL))
-        .fill(th.status(s).alpha(tint::WASH))
-        .child(live_mark(th, s))
-        .child(line(th, label, text::UI_STRONG).color(th.ink))
+        .center_y()
+        .child(mark(th, s))
+        .child(label(th, motion::decoded(text, motion::decode_step(th, step)), c))
 }
 
-/// How many wait on the commander, in the sidebar.
-pub fn count_pill(th: &Theme, n: usize) -> El {
-    let h = 18.0;
-    row()
-        .key("count-pill")
-        .min_h(h)
-        .min_w(h)
-        .px(5.0)
-        .center()
-        .radius(radius::round(h))
-        .fill(th.signal)
-        .child(line(th, n.to_string(), text::COUNT).color(th.on_signal))
+/// How many wait on you, in the sidebar: an amber mono figure, no pill.
+pub fn count(th: &Theme, n: usize) -> El {
+    line(th, n.to_string(), text::FIGURE)
+        .key("count")
+        .color(th.signal)
 }
 
-/// A segmented control: a `well` trough with a lit thumb that slides between positions on
-/// `SNAP`. `hover` and `focus` force those looks on one segment.
+/// View tabs: underlined. The selected one in `ink` with a 2 pt `ink` rule that springs between
+/// tabs on `SNAP`; the rest `ink2`. `hover` and `focus` force those looks on one tab.
 pub fn tabs(
     th: &Theme,
     key: &str,
@@ -233,59 +237,105 @@ pub fn tabs(
     hover: Option<usize>,
     focus: Option<usize>,
 ) -> El {
-    let inset = 3.0;
-    let trough = glass::well(th, row(), radius::CONTROL + inset);
-    trough
+    row()
         .key(key.to_string())
-        .min_h(size::CONTROL + 2.0 * inset)
-        .padding(inset)
-        .gap(2.0)
-        .center_y()
+        .h(size::BAR)
+        .gap(space::X5)
         .role("tablist")
+        .children(
+            names
+                .iter()
+                .enumerate()
+                .map(|(i, n)| tab(th, key, i, n, i == on, hover == Some(i), focus == Some(i))),
+        )
+}
+
+fn tab(th: &Theme, key: &str, _i: usize, n: &str, selected: bool, hover: bool, focus: bool) -> El {
+    let ink = if selected || hover { th.ink } else { th.ink2 };
+    let name = row()
+        .radius(radius::CHIP)
+        .child(line(th, n, if selected { text::UI_STRONG } else { text::UI }).color(ink));
+    // The forced focus look rings the name, not the whole column with its rule.
+    let name = if focus { theme::focus_ring(th, name) } else { name };
+    let t = rune::col()
+        .key(format!("{key}-{n}"))
+        .role("tab")
+        .label(n.to_string())
+        .focusable(true)
+        .hit()
+        .h_full()
+        .justify_end()
+        .gap(space::X3 - 1.0)
+        .child(name);
+    let rule = el().w_full().h(2.0);
+    t.child(if selected {
+        rule.key(format!("{key}-rule"))
+            .matched(format!("{key}-rule"))
+            .matched_in_place()
+            .motion(motion::SNAP)
+            .fill(th.ink)
+    } else {
+        rule
+    })
+}
+
+/// Pill segments for a setting's choices: a hairline pill with the chosen segment filled
+/// `select`.
+pub fn segmented(th: &Theme, key: &str, names: &[&str], on: usize) -> El {
+    let h = size::CONTROL;
+    let inner = h - 4.0;
+    row()
+        .key(key.to_string())
+        .role("radiogroup")
+        .h(h)
+        .padding(2.0)
+        .gap(2.0)
+        .radius(radius::pill(h))
+        .border(1.0, th.line)
         .children(names.iter().enumerate().map(|(i, n)| {
-            let selected = i == on;
-            let mut s = row()
+            let sel = i == on;
+            let s = row()
                 .key(format!("{key}-{n}"))
-                .role("tab")
-                .label(*n)
+                .role("radio")
+                .label(n.to_string())
                 .focusable(true)
                 .hit()
-                .min_h(size::CONTROL)
+                .h_full()
                 .px(space::X3)
                 .center()
-                .radius(radius::CONTROL)
-                .continuous_corners();
-            if hover == Some(i) && !selected {
-                s = s.fill(th.hover);
-            } else if !selected {
-                s = motion::hover(s, th.hover);
-            }
-            if focus == Some(i) {
-                s = theme::focus_ring(th, s);
-            }
-            if selected {
-                let thumb = glass::lit(
-                    th,
-                    el().key(format!("{key}-thumb"))
-                        .matched(format!("{key}-thumb"))
-                        .matched_in_place()
-                        .motion(motion::SNAP)
-                        .absolute(0.0, 0.0)
-                        .w_full()
-                        .h_full()
-                        .radius(radius::CONTROL)
-                        .continuous_corners(),
-                );
-                s = s.child(thumb);
-            }
+                .radius(radius::pill(inner));
+            let s = if sel {
+                s.fill(th.select)
+            } else {
+                motion::hover(s, th.hover)
+            };
             s.child(
-                line(th, *n, if selected { text::UI_STRONG } else { text::UI }).color(if selected {
+                line(th, *n, if sel { text::UI_STRONG } else { text::UI }).color(if sel {
                     th.ink
                 } else {
                     th.ink2
                 }),
             )
         }))
+}
+
+/// An on and off switch: an ink track when on.
+pub fn switch(th: &Theme, key: &str, on: bool) -> El {
+    let (w, h, k) = (34.0, 20.0, 16.0);
+    el().key(key.to_string())
+        .role("switch")
+        .focusable(true)
+        .hit()
+        .size(w, h)
+        .radius(radius::pill(h))
+        .fill(if on { th.action } else { th.line_strong })
+        .child(
+            el().absolute(if on { w - k - 2.0 } else { 2.0 }, 2.0)
+                .size(k, k)
+                .radius(radius::pill(k))
+                .motion(motion::SNAP)
+                .fill(if on { th.on_action } else { th.raised }),
+        )
 }
 
 /// Which of `names` fit in `width` points beside a More tab: `shown` in order, the selected one
@@ -297,27 +347,25 @@ pub struct TabFit {
     pub hidden: Vec<usize>,
 }
 
-const TROUGH: f32 = 6.0;
-
 fn tab_width(th: &Theme, name: &str) -> f32 {
-    rune::text::measure(name, &[], th.text(text::UI_STRONG), None).0 + 2.0 * space::X3 + 2.0
+    rune::text::measure(name, &[], th.text(text::UI_STRONG), None).0 + space::X5
 }
 
 fn more_width(th: &Theme, name: &str) -> f32 {
-    tab_width(th, name) + size::GLYPH + space::X1
+    tab_width(th, name) + size::MARK + space::X1
 }
 
 /// Fits tabs into `width`; see [`TabFit`].
 pub fn tab_fit(th: &Theme, names: &[&str], on: usize, width: f32) -> TabFit {
     let all: Vec<usize> = (0..names.len()).collect();
-    if names.iter().map(|n| tab_width(th, n)).sum::<f32>() + TROUGH <= width {
+    if names.iter().map(|n| tab_width(th, n)).sum::<f32>() <= width {
         return TabFit {
             shown: all,
             hidden: Vec::new(),
         };
     }
     let selected = names.get(on).map_or(0.0, |n| tab_width(th, n));
-    let mut used = TROUGH + more_width(th, "More");
+    let mut used = more_width(th, "More");
     if used + selected > width {
         return TabFit {
             shown: Vec::new(),
@@ -346,51 +394,49 @@ pub fn tab_fit(th: &Theme, names: &[&str], on: usize, width: f32) -> TabFit {
 }
 
 /// Tabs in at most `width` points, as [`tab_fit`] fits them, with a More tab for the rest.
-/// `more` dresses that tab, given the hidden indices: the host adds its press and the menu
-/// it opens.
+/// `tab` dresses each visible tab, given its index in `names` (the host adds its press); `more`
+/// dresses More, given the hidden indices (the host adds its press and the menu it opens).
 pub fn tabs_within(
     th: &Theme,
     key: &str,
     names: &[&str],
     on: usize,
     width: f32,
+    tab_press: impl Fn(usize, El) -> El,
     more: impl FnOnce(El, &[usize]) -> El,
 ) -> El {
     let fit = tab_fit(th, names, on, width);
-    if fit.hidden.is_empty() {
-        return tabs(th, key, names, on, None, None);
-    }
-    let visible: Vec<&str> = fit.shown.iter().map(|&i| names[i]).collect();
-    let selected = fit.shown.iter().position(|&i| i == on).unwrap_or(0);
-    let (label, ink) = if fit.shown.is_empty() {
-        (names.get(on).copied().unwrap_or("More"), th.ink)
-    } else {
-        ("More", th.ink2)
-    };
-    let more_tab = row()
-        .key(format!("{key}-more"))
-        .role("button")
-        .label(label)
-        .expanded(false)
-        .focusable(true)
-        .hit()
-        .min_h(size::CONTROL)
-        .px(space::X3)
-        .gap(space::X1)
-        .center()
-        .radius(radius::CONTROL)
-        .continuous_corners()
-        .child(line(th, label, text::UI).color(ink))
-        .child(glyph_sized(Glyph::Down, th.ink3, size::MARK));
-    let more_tab = more(more_tab, &fit.hidden);
-    if fit.shown.is_empty() {
-        let inset = 3.0;
-        return glass::well(th, row(), radius::CONTROL + inset)
-            .key(key.to_string())
-            .padding(inset)
-            .child(more_tab);
-    }
-    tabs(th, key, &visible, selected, None, None).child(more_tab)
+    let more_tab = (!fit.hidden.is_empty()).then(|| {
+        let (text_label, ink) = if fit.shown.is_empty() {
+            (names.get(on).copied().unwrap_or("More"), th.ink)
+        } else {
+            ("More", th.ink2)
+        };
+        let t = row()
+            .key(format!("{key}-more"))
+            .role("button")
+            .label(text_label)
+            .expanded(false)
+            .focusable(true)
+            .hit()
+            .h_full()
+            .gap(space::X1)
+            .center_y()
+            .child(line(th, text_label, text::UI).color(ink))
+            .child(glyph_sized(Glyph::Down, th.ink3, size::MARK));
+        more(t, &fit.hidden)
+    });
+    row()
+        .key(key.to_string())
+        .h(size::BAR)
+        .gap(space::X5)
+        .role("tablist")
+        .children(
+            fit.shown
+                .iter()
+                .map(|&i| tab_press(i, tab(th, key, i, names[i], i == on, false, false))),
+        )
+        .children(more_tab)
 }
 
 /// What a field shows.
@@ -403,27 +449,34 @@ pub enum FieldState {
     Invalid,
 }
 
-/// A 36 pt field in a `well`, as a still: placeholder or value, the focus ring, or the `fail`
-/// ring with its reason below. The editable field is the kit's `TextInput` through
+/// A 36 pt field in a `well`, as a still: placeholder or value, the block cursor and focus ring,
+/// or the `fail` ring with its reason below. The editable field is the kit's `TextInput` through
 /// [`crate::kit::kit`], which draws the same box.
-pub fn field(th: &Theme, label: &str, placeholder: &str, value: &str, state: FieldState, error: &str) -> El {
+pub fn field(
+    th: &Theme,
+    label_text: &str,
+    placeholder: &str,
+    value: &str,
+    state: FieldState,
+    error: &str,
+) -> El {
     let shown = if value.is_empty() {
         line(th, placeholder, text::UI).color(th.ink3)
     } else {
         line(th, value, text::UI).color(th.ink)
     };
     let mut b = glass::well(th, row(), radius::CONTROL)
-        .key(format!("field-{label}"))
+        .key(format!("field-{label_text}"))
         .role("textbox")
-        .label(label.to_string())
+        .label(label_text.to_string())
         .w_full()
         .min_h(size::FIELD)
         .px(space::X3)
+        .gap(1.0)
         .center_y()
         .child(shown);
     if state == FieldState::Focus {
-        b = b.child(el().w(1.5).h(18.0).fill(th.ink));
-        b = theme::focus_ring(th, b);
+        b = theme::focus_ring(th, b.child(super::cursor(th, 16.0)));
     }
     if state == FieldState::Invalid {
         b = b.outline(2.0, 2.0, th.fail.alpha(tint::INVALID));
@@ -431,7 +484,7 @@ pub fn field(th: &Theme, label: &str, placeholder: &str, value: &str, state: Fie
     let mut c = rune::col()
         .w_full()
         .gap(6.0)
-        .child(line(th, label, text::UI_STRONG).color(th.ink))
+        .child(line(th, label_text, text::UI_STRONG).color(th.ink))
         .child(b);
     if state == FieldState::Invalid {
         c = c.child(line(th, error, text::UI).color(th.fail));
@@ -441,39 +494,43 @@ pub fn field(th: &Theme, label: &str, placeholder: &str, value: &str, state: Fie
 
 /// The search field at the top of the sidebar, with its bound shortcut.
 pub fn search_field(th: &Theme) -> El {
-    glass::well(th, row(), radius::CONTROL)
-        .key("search")
-        .role("button")
-        .label("Search or run")
-        .hit()
-        .w_full()
-        .min_h(size::CONTROL)
-        .px(space::X2 + 2.0)
-        .gap(space::X2)
-        .center_y()
-        .child(glyph(Glyph::Search, th.ink3))
-        .child(line(th, "Search or run", text::UI).color(th.ink3).grow(1.0))
-        .child(line(th, "⌘K", text::UI).color(th.ink3))
+    motion::hover(
+        row()
+            .key("search")
+            .role("button")
+            .label("Search or run")
+            .hit()
+            .w_full()
+            .min_h(size::CONTROL)
+            .px(space::X2 + 2.0)
+            .gap(space::X2)
+            .center_y()
+            .radius(radius::CONTROL)
+            .border(1.0, th.line),
+        th.hover,
+    )
+    .child(glyph(Glyph::Search, th.ink3))
+    .child(line(th, "Search or run", text::UI).color(th.ink3).grow(1.0))
+    .child(key_cap(th, Keys::Text("⌘K")))
 }
 
 /// A picker in the composer: a quiet 26 pt chip with a chevron.
-pub fn picker(th: &Theme, label: &str) -> El {
+pub fn picker(th: &Theme, label_text: &str) -> El {
     motion::hover(
         row()
-            .key(format!("picker-{label}"))
+            .key(format!("picker-{label_text}"))
             .role("button")
-            .label(label.to_string())
+            .label(label_text.to_string())
             .hit()
             .min_h(size::PILL)
             .px(space::X2)
             .gap(space::X1)
             .center()
-            .radius(radius::CHIP + 1.0)
-            .continuous_corners(),
+            .radius(radius::CHIP),
         th.hover,
     )
-    .child(line(th, label, text::UI).color(th.ink2))
-    .child(glyph_sized(Glyph::Down, th.ink3, 10.0))
+    .child(line(th, label_text, text::UI).color(th.ink2))
+    .child(glyph_sized(Glyph::Down, th.ink3, size::MARK))
 }
 
 /// The composer's round send button: an arrow to send, a square to stop.
@@ -485,21 +542,12 @@ pub fn send_button(th: &Theme, running: bool, disabled: bool) -> El {
         .hit()
         .size(size::SEND, size::SEND)
         .center()
-        .radius(radius::round(size::SEND))
+        .radius(radius::pill(size::SEND))
         .fill(th.action)
         .child(glyph(if running { Glyph::Stop } else { Glyph::Up }, th.on_action));
     if disabled {
         b.opacity(0.4).disabled(true)
     } else {
-        motion::press_to(motion::brighten(b), motion::SEND_PRESS_SCALE)
+        motion::press_to(motion::brighten(th, b), motion::SEND_PRESS_SCALE)
     }
-}
-
-/// A mark with a label, for legends and lists.
-pub fn marked(th: &Theme, s: Status, label: &str) -> El {
-    row()
-        .gap(space::X2 + 2.0)
-        .center_y()
-        .child(mark(th, s))
-        .child(line(th, label, text::UI).color(th.ink))
 }

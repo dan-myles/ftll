@@ -1,9 +1,12 @@
-//! FTLL's tokens, version 2: glass over a lit field. Every colour, radius, shadow, blur, type
-//! style and spring the UI uses comes from this module; the source lint (`audit::source`) fails
-//! any other file that names one.
+//! FTLL's tokens, version 3: a clean, flat, hairline ground with one machine layer under it, drawn
+//! in pixels. Every colour, radius, shadow, blur, type style, spring and dither parameter the UI
+//! uses comes from this module; the source lint (`audit::source`) fails any other file that names
+//! one.
 
+pub mod dither;
 pub mod elevation;
 pub mod glass;
+pub mod mark;
 pub mod motion;
 pub mod syntax;
 pub mod text;
@@ -22,166 +25,198 @@ pub mod space {
     pub const X8: f32 = 32.0;
     /// Onboarding card padding.
     pub const X10: f32 = 40.0;
+    pub const X12: f32 = 48.0;
 }
 
 pub mod size {
-    /// Window edge to a pane, and pane to pane.
-    pub const GUTTER: f32 = 8.0;
     pub const ROW: f32 = 30.0;
     pub const CONTROL: f32 = 30.0;
-    /// The top band of a region; the floating bar is `BAR - GUTTER` tall inside it.
-    pub const BAR: f32 = 52.0;
-    pub const SIDEBAR: f32 = 264.0;
+    /// Onboarding and dialog buttons.
+    pub const CONTROL_LG: f32 = 38.0;
+    /// The title row of a region: the sidebar's and the main column's bars, a pane's head.
+    pub const BAR: f32 = 48.0;
+    pub const SIDEBAR: f32 = 260.0;
     /// Transcript and composer.
     pub const MEASURE: f32 = 720.0;
     /// Running prose, about 75 characters at 15 pt Geist.
     pub const PROSE: f32 = 640.0;
-    pub const PANEL: f32 = 472.0;
+    pub const PANEL: f32 = 460.0;
     /// The right panel shrinks to this before it stops docking.
     pub const PANEL_MIN: f32 = 360.0;
     /// The main column never gets narrower: the approval actions and the composer's row fit.
     pub const MAIN_MIN: f32 = 520.0;
     /// The narrowest window that keeps the sidebar open.
     pub const SIDEBAR_FROM: f32 = 820.0;
-    pub const TOOL_LINE: f32 = 28.0;
-    /// Plan steps and palette items.
-    pub const ITEM: f32 = 38.0;
-    pub const MARK: f32 = 12.0;
+    /// A tool line in the transcript.
+    pub const TOOL_LINE: f32 = 26.0;
+    /// Palette items.
+    pub const ITEM: f32 = 36.0;
+    /// A step of a captain's plan.
+    pub const STEP: f32 = 40.0;
+    /// One pixel of the machine layer: status marks, meters, the thinking strip.
+    pub const PIXEL: f32 = 2.0;
+    /// A status mark: 5 by 5 pixels.
+    pub const MARK: f32 = 5.0 * PIXEL;
     pub const GLYPH: f32 = 14.0;
     pub const KEY_CAP: f32 = 20.0;
-    pub const CHIP: f32 = 24.0;
+    pub const CHIP: f32 = 22.0;
     pub const PILL: f32 = 26.0;
     pub const FIELD: f32 = 36.0;
-    pub const PALETTE: f32 = 660.0;
+    pub const PALETTE: f32 = 640.0;
     pub const DIALOG: f32 = 480.0;
     pub const TOAST: f32 = 360.0;
     pub const MENU: f32 = 200.0;
     /// The send button, round.
     pub const SEND: f32 = 30.0;
+    /// The block cursor's width.
+    pub const CURSOR: f32 = 7.0;
+    /// Corner ticks: arm length, stroke, and how far outside the box they sit.
+    pub const TICK: f32 = 9.0;
+    pub const TICK_STROKE: f32 = 1.5;
+    pub const TICK_OUT: f32 = 5.0;
+    /// A machine's load history.
+    pub const METER: f32 = 44.0;
+    /// The thinking strip: 28 by 3 pixels.
+    pub const THINKING: (f32, f32) = (28.0 * PIXEL, 3.0 * PIXEL);
+    /// A dither band across the top of a card.
+    pub const BAND: f32 = 120.0;
+    /// A plan step as a pixel square.
+    pub const PLAN_PIXEL: f32 = 3.0 * PIXEL;
 }
 
-/// Continuous-corner radii. Nested shapes are concentric: inner = outer - inset.
+/// Soft corners for surfaces, round ends for actions, square for anything made of pixels. Plain
+/// circular corners: a hairline card reads cleaner with them than with continuous ones.
 pub mod radius {
+    /// Pixels: marks, meters, dither, the cursor, ticks.
+    pub const PIXEL: f32 = 0.0;
     /// Key caps, chips, pickers.
-    pub const CHIP: f32 = 6.0;
-    /// Buttons, rows, fields, tab thumbs.
-    pub const CONTROL: f32 = 9.0;
-    /// Cards, option rows, the top bar.
-    pub const CARD: f32 = 14.0;
-    /// Sidebar, right panel, composer, approval dock.
-    pub const PANE: f32 = 18.0;
-    /// Palette, dialogs.
-    pub const FLOAT: f32 = 22.0;
-    /// Board cards, as DESIGN.md section 4.3 sets them.
-    pub const BOARD_CARD: f32 = 11.0;
-    /// The onboarding card, the one exception to the scale.
-    pub const ONBOARDING: f32 = 28.0;
-    pub const SCALE: [f32; 5] = [CHIP, CONTROL, CARD, PANE, FLOAT];
-    /// Square: a surface flush with the window's own edge, which keeps the window's corners.
-    pub const NONE: f32 = 0.0;
-    /// Half the height: only for marks, the count and state pills and the send button.
-    pub const fn round(height: f32) -> f32 {
+    pub const CHIP: f32 = 5.0;
+    /// Rows, fields, menu items.
+    pub const CONTROL: f32 = 8.0;
+    /// Board cards: a step up from a row.
+    pub const BOARD: f32 = CONTROL + 2.0;
+    /// Cards, tables, the composer.
+    pub const CARD: f32 = 12.0;
+    /// Things that float, and the approval: palette, menus, dialogs.
+    pub const FLOAT: f32 = 16.0;
+    /// The onboarding card.
+    pub const STAGE: f32 = 20.0;
+    pub const SCALE: [f32; 7] = [PIXEL, CHIP, CONTROL, BOARD, CARD, FLOAT, STAGE];
+    /// Half the height: buttons, segmented controls, the send button. Pills mean "this acts".
+    pub const fn pill(height: f32) -> f32 {
         height / 2.0
     }
 }
 
-/// Backdrop blur, Gaussian sigma in points.
+/// Backdrop blur, Gaussian sigma in points. One strength, for things that float over moving
+/// content: the palette, menus, pickers, dialogs, toasts. Nothing persistent blurs.
 pub mod blur {
-    /// Persistent surfaces content scrolls under: bar, composer, approval dock, toasts.
-    pub const BAR: f32 = 20.0;
-    /// Transient surfaces: palette, menus, pickers, dialogs.
-    pub const FLOAT: f32 = 26.0;
-    /// Persistent blurred surfaces together cover at most this share of the window.
-    pub const PERSISTENT_SHARE: f32 = 0.15;
+    pub const FLOAT: f32 = 24.0;
 }
 
 /// How much of a role colour shows where it tints rather than fills: the only alphas the parts
 /// and the kit bridge apply.
 pub mod tint {
-    /// A status colour behind its own text: a callout, a waiting chip.
+    /// A status colour behind its own text, in the kit's callouts.
     pub const WASH: f32 = 0.14;
     /// That status colour's border around the wash.
     pub const EDGE: f32 = 0.32;
-    /// A row waiting on the commander.
-    pub const WAITING_ROW: f32 = 0.10;
+    /// The edge of a surface waiting on you.
+    pub const WAITING_EDGE: f32 = 0.5;
     /// Hover and press over a filled `action` control, in its own ink.
     pub const ON_ACTION_HOVER: f32 = 0.08;
     pub const ON_ACTION_PRESS: f32 = 0.14;
     /// A diff's changed words, over the changed line's tint.
     pub const CHANGED_WORDS: f32 = 0.28;
-    /// The idle mark, quieter than the other states.
-    pub const IDLE_MARK: f32 = 0.6;
-    /// The breathing halo behind a running mark.
-    pub const HALO: f32 = 0.22;
     /// The focus ring and a field's focus outline.
     pub const FOCUS: f32 = 0.5;
     /// The ring around a field whose value is invalid.
     pub const INVALID: f32 = 0.8;
-    /// Key caps inside a button, against its label.
-    pub const KEYS_IN_LABEL: f32 = 0.55;
+    /// Key hints inside a button, against its label.
+    pub const KEYS_IN_LABEL: f32 = 0.6;
+    /// A chosen texture preview's edge.
+    pub const CHOSEN_EDGE: f32 = 0.5;
+    /// Hover on a filled primary button: a little lighter on light, a little darker on dark.
+    pub const PRIMARY_HOVER_DARK: f32 = 0.92;
+    pub const PRIMARY_HOVER_LIGHT: f32 = 1.25;
+}
+
+/// How much dither the app draws (Settings, Texture).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Texture {
+    #[default]
+    Full,
+    /// Fields and bands at 45%; meters, progress and thinking unchanged.
+    Quiet,
+    /// No fields or bands: a flat `well` in their place. Meters, progress and thinking stay,
+    /// because they measure something.
+    Off,
 }
 
 /// The resolved tokens for one appearance and one set of system preferences.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     pub dark: bool,
-    /// The system asked for less motion: no breath, no travel, no word fade.
+    /// The system asked for less motion: reveals settle at once, live dither holds one pose,
+    /// label decodes are skipped, ticks jump.
     pub reduced_motion: bool,
-    /// The system (or "Reduce glass") asked for less transparency: solid tints, no blur.
+    /// The system asked for less transparency: floats draw solid, nothing blurs.
     pub solid: bool,
-    /// `false` draws every material with its tint but no backdrop blur. For pricing the glass
+    /// `false` draws floats with their tint but no backdrop blur. For pricing the glass
     /// (`FTLL_NO_BLUR=1` in the gallery), never for users.
     pub blur: bool,
-    /// The window has focus. Loops pause while it doesn't (`App::on_focus` feeds it).
-    pub focused: bool,
     /// The system text size: every type size is multiplied by it.
     pub text_scale: f32,
+    pub texture: Texture,
+    /// Mono labels in capitals (Settings). Off sets them in sentence case.
+    pub capitals: bool,
 
-    /// The window ground, under the field's light.
+    /// The window ground, the sidebar, bars.
     pub base: Color,
-    /// The field's one light, top left.
-    pub light: Color,
-    /// Opaque content surfaces: decisions, tiles, board cards, the plan.
-    pub card: Color,
+    /// Cards, tables, the composer, the approval: one step up, opaque.
+    pub raised: Color,
+    /// A recess: code, commands, fields.
+    pub well: Color,
+    /// Every hairline.
+    pub line: Color,
+    /// A secondary pill's outline, key caps, a float's edge.
+    pub line_strong: Color,
     pub ink: Color,
     pub ink2: Color,
-    /// Meta only: times, counts, kinds. Done and offline marks.
+    /// Meta and labels at rest. Done and offline marks.
     pub ink3: Color,
-    /// Waiting on the commander. Nothing else is amber.
+    /// Waiting on you. Nothing else is amber.
     pub signal: Color,
-    /// `signal` as a small mark: darker in light mode, so a 12 pt mark reaches 3:1 on every
-    /// light ground, transcript text under a bar included (DECISIONS, "Amber on light"). Fields
-    /// and buttons keep `signal`.
+    /// `signal` as a small mark. Equal to `signal` in v3: it passes 3:1 as a mark and 4.5:1 as
+    /// text on every ground.
     pub signal_mark: Color,
     pub on_signal: Color,
-    /// Working.
+    /// The focused waiting row.
+    pub signal_wash: Color,
+    /// Running, online.
     pub live: Color,
     /// Failed, removed lines.
     pub fail: Color,
     /// Added lines, passing checks. Not "done".
     pub ok: Color,
-    /// The one filled button per surface.
+    /// The one filled button per surface: ink.
     pub action: Color,
     pub on_action: Color,
     pub hover: Color,
     pub press: Color,
     pub select: Color,
-    /// A recess in glass: code, fields, tracks, troughs.
-    pub well: Color,
     pub add_bg: Color,
     pub del_bg: Color,
     /// Behind the palette and dialogs. Never blurs.
     pub scrim: Color,
-    /// Glass tints, already solid when `solid` is set.
-    pub pane: Color,
-    pub bar: Color,
+    /// The palette, menus, toasts: the only glass, already solid when `solid` is set.
     pub float: Color,
-    /// The rim light at the top of a surface's 1 pt edge.
-    pub edge_hi: Color,
-    /// The rim light at the bottom of the edge.
-    pub edge_lo: Color,
     /// The neutral every shadow is drawn in.
     pub shadow: Color,
+    /// The dither pair: body and ridge highlight. Warm, low chroma, never `signal`. Texture,
+    /// never text.
+    pub dither_lo: Color,
+    pub dither_hi: Color,
 }
 
 impl Theme {
@@ -203,15 +238,11 @@ impl Theme {
         self
     }
 
-    /// Solid tints and no blur in place of glass: the system's reduced transparency or the
-    /// "Reduce glass" setting.
+    /// Solid floats and no blur: the system's reduced transparency.
     pub fn solid(mut self, on: bool) -> Theme {
         if on && !self.solid {
             self.blur = false;
-            let a = if self.dark { 0.94 } else { 0.96 };
-            self.pane = self.pane.alpha(a);
-            self.bar = self.bar.alpha(a);
-            self.float = self.float.alpha(a);
+            self.float = self.float.alpha(1.0);
         }
         self.solid |= on;
         self
@@ -219,6 +250,16 @@ impl Theme {
 
     pub fn text_scale(mut self, scale: f32) -> Theme {
         self.text_scale = scale;
+        self
+    }
+
+    pub fn texture(mut self, t: Texture) -> Theme {
+        self.texture = t;
+        self
+    }
+
+    pub fn capitals(mut self, on: bool) -> Theme {
+        self.capitals = on;
         self
     }
 
@@ -236,95 +277,94 @@ impl Theme {
         }
     }
 
-    pub fn focused(mut self, on: bool) -> Theme {
-        self.focused = on;
-        self
-    }
-
     pub fn without_blur(mut self) -> Theme {
         self.blur = false;
         self
     }
 
     fn dark() -> Theme {
-        let ink = oklch(0.965, 0.003, 262.0);
-        let ok = oklch(0.80, 0.16, 155.0);
-        let fail = oklch(0.70, 0.19, 24.0);
+        let ink = oklch(0.94, 0.0, 0.0);
+        let ok = oklch(0.78, 0.13, 152.0);
+        let fail = oklch(0.69, 0.17, 25.0);
+        let signal = oklch(0.81, 0.135, 70.0);
         Theme {
             dark: true,
             reduced_motion: false,
             solid: false,
             blur: true,
-            focused: true,
             text_scale: 1.0,
-            base: oklch(0.125, 0.004, 262.0),
-            light: oklcha(0.50, 0.06, 256.0, 0.40),
-            card: oklch(0.185, 0.005, 262.0),
+            texture: Texture::Full,
+            capitals: true,
+            base: oklch(0.175, 0.0, 0.0),
+            raised: oklch(0.205, 0.0, 0.0),
+            well: oklch(0.155, 0.0, 0.0),
+            line: Color::WHITE.alpha(0.085),
+            line_strong: Color::WHITE.alpha(0.15),
             ink,
-            ink2: oklch(0.78, 0.008, 262.0),
-            ink3: oklch(0.64, 0.010, 262.0),
-            signal: oklch(0.83, 0.155, 78.0),
-            signal_mark: oklch(0.83, 0.155, 78.0),
-            on_signal: oklch(0.20, 0.04, 78.0),
-            live: oklch(0.76, 0.13, 240.0),
+            ink2: oklch(0.72, 0.0, 0.0),
+            ink3: oklch(0.62, 0.0, 0.0),
+            signal,
+            signal_mark: signal,
+            on_signal: oklch(0.21, 0.03, 70.0),
+            signal_wash: signal.alpha(0.07),
+            live: oklch(0.80, 0.075, 228.0),
             fail,
             ok,
-            action: oklch(0.975, 0.002, 262.0),
-            on_action: oklch(0.16, 0.006, 262.0),
-            hover: Color::WHITE.alpha(0.06),
-            press: Color::WHITE.alpha(0.10),
-            select: Color::WHITE.alpha(0.09),
-            well: Color::BLACK.alpha(0.28),
-            add_bg: ok.alpha(0.14),
-            del_bg: fail.alpha(0.14),
-            scrim: oklcha(0.08, 0.01, 262.0, 0.38),
-            pane: oklcha(0.26, 0.006, 262.0, 0.46),
-            bar: oklcha(0.22, 0.006, 262.0, 0.50),
-            float: oklcha(0.27, 0.006, 262.0, 0.46),
-            edge_hi: Color::WHITE.alpha(0.16),
-            edge_lo: Color::WHITE.alpha(0.045),
+            action: ink,
+            on_action: oklch(0.175, 0.0, 0.0),
+            hover: Color::WHITE.alpha(0.045),
+            press: Color::WHITE.alpha(0.08),
+            select: Color::WHITE.alpha(0.07),
+            add_bg: ok.alpha(0.12),
+            del_bg: fail.alpha(0.12),
+            scrim: oklcha(0.10, 0.0, 0.0, 0.50),
+            float: oklcha(0.205, 0.0, 0.0, 0.86),
             shadow: Color::BLACK,
+            dither_lo: oklcha(0.56, 0.025, 75.0, 0.55),
+            dither_hi: oklcha(0.82, 0.07, 72.0, 0.85),
         }
     }
 
     fn light() -> Theme {
-        let ink = oklch(0.20, 0.010, 262.0);
-        let ok = oklch(0.50, 0.14, 155.0);
-        let fail = oklch(0.53, 0.21, 27.0);
+        let ink = oklch(0.20, 0.004, 90.0);
+        let ok = oklch(0.52, 0.13, 152.0);
+        let fail = oklch(0.54, 0.19, 27.0);
+        let signal = oklch(0.54, 0.14, 52.0);
         Theme {
             dark: false,
             reduced_motion: false,
             solid: false,
             blur: true,
-            focused: true,
             text_scale: 1.0,
-            base: oklch(0.955, 0.004, 262.0),
-            light: oklcha(0.82, 0.05, 252.0, 0.50),
-            card: oklch(0.995, 0.0, 0.0),
+            texture: Texture::Full,
+            capitals: true,
+            base: oklch(0.972, 0.003, 85.0),
+            raised: oklch(0.995, 0.001, 85.0),
+            well: oklch(0.945, 0.004, 85.0),
+            line: ink.alpha(0.095),
+            line_strong: ink.alpha(0.17),
             ink,
-            ink2: oklch(0.40, 0.012, 262.0),
-            ink3: oklch(0.50, 0.012, 262.0),
-            signal: oklch(0.62, 0.160, 58.0),
-            signal_mark: oklch(0.58, 0.160, 56.0),
-            on_signal: Color::WHITE,
-            live: oklch(0.55, 0.17, 252.0),
+            ink2: oklch(0.44, 0.008, 85.0),
+            ink3: oklch(0.52, 0.008, 85.0),
+            signal,
+            signal_mark: signal,
+            on_signal: oklch(0.99, 0.0, 0.0),
+            signal_wash: signal.alpha(0.07),
+            live: oklch(0.52, 0.10, 240.0),
             fail,
             ok,
-            action: oklch(0.20, 0.010, 262.0),
-            on_action: oklch(0.985, 0.0, 0.0),
-            hover: ink.alpha(0.05),
-            press: ink.alpha(0.09),
-            select: ink.alpha(0.07),
-            well: ink.alpha(0.045),
-            add_bg: ok.alpha(0.14),
-            del_bg: fail.alpha(0.14),
-            scrim: oklcha(0.30, 0.02, 262.0, 0.22),
-            pane: Color::WHITE.alpha(0.62),
-            bar: Color::WHITE.alpha(0.70),
-            float: Color::WHITE.alpha(0.72),
-            edge_hi: Color::WHITE.alpha(0.95),
-            edge_lo: Color::WHITE.alpha(0.40),
-            shadow: oklch(0.25, 0.03, 262.0),
+            action: ink,
+            on_action: oklch(0.975, 0.003, 85.0),
+            hover: ink.alpha(0.04),
+            press: ink.alpha(0.075),
+            select: ink.alpha(0.06),
+            add_bg: ok.alpha(0.11),
+            del_bg: fail.alpha(0.10),
+            scrim: oklcha(0.30, 0.01, 85.0, 0.20),
+            float: oklcha(0.995, 0.001, 85.0, 0.90),
+            shadow: oklch(0.30, 0.02, 85.0),
+            dither_lo: oklcha(0.60, 0.03, 75.0, 0.50),
+            dither_hi: oklcha(0.55, 0.10, 55.0, 0.75),
         }
     }
 
@@ -333,14 +373,17 @@ impl Theme {
     pub fn roles(&self) -> Vec<(&'static str, Color)> {
         let mut roles = vec![
             ("base", self.base),
-            ("light", self.light),
-            ("card", self.card),
+            ("raised", self.raised),
+            ("well", self.well),
+            ("line", self.line),
+            ("line_strong", self.line_strong),
             ("ink", self.ink),
             ("ink2", self.ink2),
             ("ink3", self.ink3),
             ("signal", self.signal),
             ("signal_mark", self.signal_mark),
             ("on_signal", self.on_signal),
+            ("signal_wash", self.signal_wash),
             ("live", self.live),
             ("fail", self.fail),
             ("ok", self.ok),
@@ -349,16 +392,13 @@ impl Theme {
             ("hover", self.hover),
             ("press", self.press),
             ("select", self.select),
-            ("well", self.well),
             ("add_bg", self.add_bg),
             ("del_bg", self.del_bg),
             ("scrim", self.scrim),
-            ("pane", self.pane),
-            ("bar", self.bar),
             ("float", self.float),
-            ("edge_hi", self.edge_hi),
-            ("edge_lo", self.edge_lo),
             ("shadow", self.shadow),
+            ("dither_lo", self.dither_lo),
+            ("dither_hi", self.dither_hi),
         ];
         roles.extend(syntax::roles(self));
         roles
@@ -375,23 +415,23 @@ impl Theme {
     }
 }
 
-/// The status vocabulary (DESIGN.md section 3.1). The silhouette carries the state; colour
-/// repeats it.
+/// The status vocabulary. The silhouette carries the state; colour repeats it. Every mark is a
+/// 5 by 5 pixel bitmap (`parts::mark`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Status {
-    /// Waiting on the commander: a ring with a centre dot, amber, still.
+    /// Waiting on you: a ring with a centre, amber.
     Waiting,
-    /// A thread working: a solid dot, blue; breathes at its primary position only.
+    /// A thread working: a block, blue.
     Running,
-    /// A machine that is up: a solid dot, blue, still.
+    /// A machine that is up: a block, blue.
     Online,
-    /// A cross, red, still.
+    /// An X, red.
     Failed,
-    /// A check, `ink3`, still.
+    /// A stair check, `ink3`.
     Done,
-    /// An open ring, `ink3`, still.
+    /// A dotted ring, `ink3`.
     Offline,
-    /// Not started: a small dot at 60%, still.
+    /// Not started: one pixel, `ink3`.
     Idle,
 }
 
@@ -417,23 +457,23 @@ impl Status {
             Status::Idle => "idle",
         }
     }
+
+    /// The 5 by 5 bitmap, rows top first, `#` a pixel.
+    pub fn bitmap(self) -> [&'static str; 5] {
+        match self {
+            Status::Waiting => ["#####", "#...#", "#.#.#", "#...#", "#####"],
+            Status::Running | Status::Online => [".....", ".###.", ".###.", ".###.", "....."],
+            Status::Done => [".....", "....#", "...##", "#.##.", ".##.."],
+            Status::Failed => ["#...#", ".#.#.", "..#..", ".#.#.", "#...#"],
+            Status::Offline => ["#.#.#", ".....", "#...#", ".....", "#.#.#"],
+            Status::Idle => [".....", ".....", "..#..", ".....", "....."],
+        }
+    }
 }
 
-/// The window ground: one flat tone and one wide, still light from the top left. Nothing in it
-/// moves, so glass over it never needs a blur.
+/// The window ground: one flat `base`. Nothing in it moves or glows.
 pub fn field(th: &Theme) -> El {
-    let light = th.light;
-    el().absolute(0.0, 0.0).w_full().h_full().fill(th.base).child(
-        el().absolute(0.0, 0.0).w_full().h_full().radial_gradient(
-            [0.16, -0.08],
-            [1000.0, 760.0],
-            [
-                (0.0, light),
-                (0.55, light.alpha(light.a * 0.28)),
-                (1.0, light.alpha(0.0)),
-            ],
-        ),
-    )
+    el().absolute(0.0, 0.0).w_full().h_full().fill(th.base)
 }
 
 /// The focus ring: 2 pt of `ink` at half strength, 2 pt out, for keyboard focus only.

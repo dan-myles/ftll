@@ -1,6 +1,6 @@
 [package]
 name = "ftll-design"
-description = "FTLL's design system: tokens, glass materials, motion, fonts, the rune-kit bridge and the gallery"
+description = "FTLL's design system: tokens, materials, the dither engine, motion, fonts, the rune-kit bridge and the gallery"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

@@ -5,6 +5,7 @@ use rune::{App, AppSpec, Cx, El, ElementInfo, Env, Runtime};
 
 #[derive(Clone, Copy)]
 enum Ask {
+    Typed,
     NoOptions,
     StaleChoice,
     Chosen,
@@ -18,11 +19,26 @@ fn view(a: &Ask, _: &mut Cx<Ask>) -> El {
     let th = Theme::new(true);
     let submit = Some(Button::new("Answer").build(&th));
     let card = match *a {
+        Ask::Typed => parts::question_card(
+            &th,
+            "What should it be called?",
+            &[],
+            Answer::Pending {
+                chosen: None,
+                typed: true,
+            },
+            None,
+            submit,
+            |_, o| o,
+        ),
         Ask::NoOptions => parts::question_card(
             &th,
             "What should it be called?",
             &[],
-            Answer::Pending { chosen: None },
+            Answer::Pending {
+                chosen: None,
+                typed: false,
+            },
             None,
             submit,
             |_, o| o,
@@ -31,7 +47,10 @@ fn view(a: &Ask, _: &mut Cx<Ask>) -> El {
             &th,
             "Which one?",
             ONE,
-            Answer::Pending { chosen: Some(1) },
+            Answer::Pending {
+                chosen: Some(1),
+                typed: false,
+            },
             None,
             submit,
             |_, o| o,
@@ -58,7 +77,10 @@ fn view(a: &Ask, _: &mut Cx<Ask>) -> El {
             &th,
             "Which one?",
             ONE,
-            Answer::Pending { chosen: Some(0) },
+            Answer::Pending {
+                chosen: Some(0),
+                typed: false,
+            },
             None,
             submit,
             |_, o| o,
@@ -117,6 +139,14 @@ fn a_lit_option_offers_submit() {
 }
 
 #[test]
+fn an_answer_in_your_own_words_offers_submit() {
+    assert!(
+        shows(&render(Ask::Typed), "Answer"),
+        "typed words can be sent with no option lit"
+    );
+}
+
+#[test]
 fn the_kit_dialog_is_opaque_since_it_cannot_blur() {
     let th = Theme::new(true);
     let setter = SCENES
@@ -168,6 +198,7 @@ fn tabs_view(s: &(usize, f32), _: &mut Cx<(usize, f32)>) -> El {
         &PROJECT_TABS,
         s.0,
         s.1,
+        |_, tab| tab,
         |more, _| more,
     ))
 }
@@ -229,7 +260,10 @@ fn wired_view(s: &Wired, _: &mut Cx<Wired>) -> El {
             &th,
             "Which one?",
             ONE,
-            Answer::Pending { chosen: s.chosen },
+            Answer::Pending {
+                chosen: s.chosen,
+                typed: !s.answer.text.is_empty(),
+            },
             Some(field),
             None,
             |i, option| option.on_press(move |s: &mut Wired| s.chosen = Some(i)),

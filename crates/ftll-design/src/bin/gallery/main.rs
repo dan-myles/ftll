@@ -76,7 +76,7 @@ mod perf {
                 .map(|at| Kind::Palette { at })
                 .ok_or_else(|| "FTLL_RUN_KIND=palette needs FTLL_PALETTE_AT".into()),
             Ok("idle") => Ok(Kind::Idle),
-            Ok("breathing") => Ok(Kind::Breathing),
+            Ok("live") => Ok(Kind::Live),
             Ok(other) => Err(format!("unknown FTLL_RUN_KIND {other:?}")),
         }
     }

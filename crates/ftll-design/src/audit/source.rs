@@ -27,8 +27,10 @@ pub const FORBIDDEN: &[(&str, &str)] = &[
     ("gradient(", "a gradient"),
     ("Spring::new(", "a spring"),
     ("TextStyle::new(", "a type style"),
-    (".text_case(", "capitals"),
-    (".tracking(", "tracking"),
+    (".text_case(", "capitals outside `label()`"),
+    (".tracking(", "tracking outside `label()`"),
+    ("effect(", "an effect slot outside `theme::dither`"),
+    (".pixels(", "a CPU image outside `theme::dither`"),
 ];
 
 const OPT_OUT: &str = "// design:";

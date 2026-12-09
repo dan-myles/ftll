@@ -44,6 +44,35 @@ fn settle(rt: &mut Runtime<G>) {
     }
 }
 
+/// A fingerprint of what the frame draws: every instance Rune built, bit for bit. Two frames with
+/// the same fingerprint draw the same picture.
+fn drawn(rt: &Runtime<G>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for i in rt.instances.iter() {
+        for v in [i.rect, i.radii, i.fill, i.border, i.params, i.uv, i.clip] {
+            v.map(f32::to_bits).hash(&mut h);
+        }
+        i.fade.hash(&mut h);
+    }
+    h.finish()
+}
+
+/// Steps `frames` frames of `dt` and counts those that drew something new.
+fn count_new(rt: &mut Runtime<G>, frames: usize, dt: f64) -> Vec<usize> {
+    let mut last = drawn(rt);
+    let mut at = Vec::new();
+    for n in 0..frames {
+        let animating = rt.frame(dt);
+        let now = drawn(rt);
+        if animating || now != last {
+            at.push(n);
+        }
+        last = now;
+    }
+    at
+}
+
 fn theme(dark: bool) -> Theme {
     Theme::new(dark)
 }
@@ -110,25 +139,23 @@ fn the_rendered_lint_catches_foreign_colours() {
 }
 
 #[test]
-fn text_is_legible_on_glass() {
+fn text_is_legible_on_every_ground() {
     let mut fails = Vec::new();
     for dark in [true, false] {
         for m in contrast::table(&theme(dark)) {
             println!(
-                "{} {:?} over {:?}: {} {:.1} (floor {})",
+                "{} on {:?}: {} {:.2} (floor {})",
                 if dark { "dark" } else { "light" },
-                m.material,
-                m.ground,
+                m.on,
                 m.role,
                 m.ratio,
                 m.floor
             );
             if !m.passes() {
                 fails.push(format!(
-                    "{} {:?} over {:?}: {} is {:.2}, floor {}",
+                    "{} on {:?}: {} is {:.2}, floor {}",
                     if dark { "dark" } else { "light" },
-                    m.material,
-                    m.ground,
+                    m.on,
                     m.role,
                     m.ratio,
                     m.floor
@@ -206,9 +233,12 @@ fn streaming_thread_fits_the_frame_budget() {
     );
 }
 
+/// Every scene at rest draws no frame, except scenes with live dither on screen, which step at
+/// 12 fps and no faster. Onboarding is covered after its reveal: its reveals run in the
+/// compositor, which a headless runtime doesn't run; `dither_reveals_end` covers them.
 #[test]
-fn idle_scenes_draw_nothing() {
-    let (mut busy, mut still, mut breathing) = (Vec::new(), 0, 0);
+fn idle_scenes_draw_nothing_and_live_dither_steps_at_12fps() {
+    let (mut wrong, mut still, mut live) = (Vec::new(), 0, 0);
     for (scene, _) in SCENES {
         if scene.ends_with("streaming") {
             continue;
@@ -216,38 +246,162 @@ fn idle_scenes_draw_nothing() {
         let mut rt = open(scene, true);
         settle(&mut rt);
         let loops = rt.elements().iter().filter(|e| e.loop_phase.is_some()).count();
-        let mut drawn = 0;
-        for _ in 0..300 {
-            if rt.frame(1.0 / 60.0) {
-                drawn += 1;
+        if loops > 0 {
+            wrong.push(format!("{scene}: {loops} elements loop"));
+        }
+        let drawn = count_new(&mut rt, 600, 1.0 / 120.0).len();
+        if rt.state.live() {
+            live += 1;
+            if !(58..=61).contains(&drawn) {
+                wrong.push(format!("{scene}: live dither drew {drawn} frames in 5 s, not 60"));
+            }
+        } else {
+            still += 1;
+            if drawn > 0 || rt.next_wake().is_some() {
+                wrong.push(format!(
+                    "{scene}: {drawn} frames in 5 s at rest, next wake {:?}",
+                    rt.next_wake()
+                ));
             }
         }
-        assert!(
-            *scene != "perf/idle" || loops == 0,
-            "perf/idle has nothing breathing"
-        );
-        if loops == 0 {
-            still += 1;
-        } else {
-            breathing += 1;
-        }
-        if loops == 0 && (drawn > 0 || rt.next_wake().is_some()) {
-            busy.push(format!(
-                "{scene}: {drawn} frames in 5 s, next wake {:?}",
-                rt.next_wake()
-            ));
-        }
     }
-    println!("{still} still scenes drew nothing; {breathing} scenes breathe");
+    println!("{still} still scenes drew nothing; {live} live scenes stepped at 12 fps");
     assert!(
-        still > 60 && breathing > 5,
-        "the check covered {still} still and {breathing} breathing scenes"
+        still > 100 && live > 5,
+        "the check covered {still} still and {live} live scenes"
     );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn live_dither_steps_at_12fps() {
+    let mut rt = open("dither/thinking/live", true);
+    settle(&mut rt);
+    let at: Vec<f64> = count_new(&mut rt, 240, 1.0 / 120.0)
+        .into_iter()
+        .map(|n| n as f64 / 120.0)
+        .collect();
     assert!(
-        busy.is_empty(),
-        "still scenes that kept drawing:\n{}",
-        busy.join("\n")
+        (23..=25).contains(&at.len()),
+        "2 s of thinking drew {} frames, not 24",
+        at.len()
     );
+    for w in at.windows(2) {
+        let step = w[1] - w[0];
+        assert!(
+            (step - 1.0 / 12.0).abs() < 1.5 / 120.0,
+            "a step of {step:.4} s, not 1/12"
+        );
+    }
+    let ticks = rt.state.pacer.tick();
+    rt.state.writing = false;
+    rt.state.open("pixel/brand/mark");
+    rt.invalidate();
+    settle(&mut rt);
+    let after = count_new(&mut rt, 240, 1.0 / 120.0).len();
+    assert_eq!(after, 0, "with nothing live the pacer lets the window rest");
+    assert_eq!(rt.state.pacer.tick(), ticks, "and stops ticking");
+}
+
+#[test]
+fn dither_reveals_end() {
+    use ftll_design::theme::dither::{Reveals, id, registered};
+    let rt = render("onboarding/hero", (1440.0, 900.0), 1.0, false);
+    drop(rt);
+    let mut reveals = Reveals::default();
+    let slots: Vec<(u32, f32)> = [id::HERO_FIELD, id::HERO_MARK]
+        .iter()
+        .map(|&i| (i, registered(i).expect("the hero registered its slots").reveal))
+        .collect();
+    let longest = slots.iter().map(|s| s.1).fold(0.0, f32::max);
+    assert!(longest > 1.0, "the hero reveals: {slots:?}");
+    let dt = 1.0 / 120.0;
+    let mut frames = 0;
+    loop {
+        reveals.begin(if frames == 0 { 0.0 } else { dt });
+        for (i, r) in &slots {
+            reveals.draw(*i, *r);
+        }
+        reveals.end();
+        frames += 1;
+        if !reveals.animating() {
+            break;
+        }
+        assert!(frames < 1000);
+    }
+    let limit = (f64::from(longest) / dt).ceil() as usize + 1;
+    assert!(
+        frames <= limit,
+        "the hero animated {frames} frames, limit {limit}"
+    );
+}
+
+#[test]
+fn no_amber_when_nothing_waits() {
+    for dark in [true, false] {
+        for scene in [
+            "screen/empty",
+            "empty/state/needs-you",
+            "onboarding/hero",
+            "onboarding/answered",
+        ] {
+            let mut rt = open(scene, dark);
+            settle(&mut rt);
+            let amber = render::amber(&theme(dark), &rt.elements());
+            assert!(
+                amber.is_empty(),
+                "{scene} draws amber with nothing waiting: {amber:?}"
+            );
+        }
+        let mut rt = open("screen/fleet", dark);
+        settle(&mut rt);
+        assert!(
+            !render::amber(&theme(dark), &rt.elements()).is_empty(),
+            "the check sees amber where something waits"
+        );
+    }
+}
+
+#[test]
+fn mark_is_ftll() {
+    use ftll_design::theme::mark;
+    for scene in [
+        "screen/fleet",
+        "screen/fleet-brand-title-row",
+        "onboarding/providers",
+    ] {
+        let mut rt = open(scene, true);
+        settle(&mut rt);
+        let els = rt.elements();
+        let brand = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("brand") && !e.exiting)
+            .unwrap_or_else(|| panic!("{scene} draws the brand"));
+        assert_eq!(brand.label.as_deref(), Some("FTLL"));
+        let (w, h) = mark::size(mark::SMALL);
+        assert!(
+            (brand.rect[2] - w).abs() < 0.5 && (brand.rect[3] - h).abs() < 0.5,
+            "{:?}",
+            brand.rect
+        );
+        let row = els[brand.parent.expect("in a row")].clone();
+        let words: Vec<_> = els
+            .iter()
+            .filter(|e| e.text.as_deref().is_some_and(|t| !t.trim().is_empty()))
+            .filter(|e| {
+                let r = e.visible;
+                r[1] < row.visible[1] + row.visible[3]
+                    && r[1] + r[3] > row.visible[1]
+                    && r[0] < row.visible[0] + row.visible[2]
+            })
+            .filter(|e| e.visible[0] < 260.0)
+            .map(|e| e.text.clone().unwrap_or_default())
+            .collect();
+        assert!(
+            words.is_empty(),
+            "{scene}: the brand row names nothing else: {words:?}"
+        );
+    }
 }
 
 #[test]
@@ -291,9 +445,12 @@ fn nothing_is_drawn_near_the_traffic_lights() {
     assert_eq!(zone[0], TRAFFIC_LIGHTS.0 - 4.0);
     let screens = [
         "screen/fleet",
+        "screen/fleet-brand-title-row",
+        "screen/needs",
         "screen/thread",
         "screen/captain",
         "screen/project",
+        "screen/settings",
         "screen/palette",
     ];
     let sizes = [(1440.0, 900.0), (900.0, 600.0), (819.0, 600.0), (720.0, 480.0)];
@@ -393,11 +550,18 @@ fn screens_hold_narrow_and_at_large_text() {
     let mut problems = Vec::new();
     let screens = [
         "screen/fleet",
+        "screen/needs",
+        "screen/empty",
         "screen/thread",
         "screen/captain",
         "screen/project",
+        "screen/settings",
         "screen/palette",
         "screen/thread-narrow-panel",
+        "onboarding/hero",
+        "onboarding/providers",
+        "onboarding/installing",
+        "onboarding/answered",
     ];
     let cases = [
         ((900.0, 600.0), 1.0, false),
@@ -457,17 +621,14 @@ fn the_thread_keeps_its_controls_at_every_width() {
                     problems.push(format!("{label}: {text:?} is not visible"));
                 }
             }
-            for key in ["send", "state-pill", "composer"] {
+            for key in ["send", "state", "composer"] {
                 if !els.iter().any(|e| e.key.as_deref() == Some(key) && visible(e)) {
                     problems.push(format!("{label}: {key} is not visible"));
                 }
             }
             if width == 1440 && scale == 1.0 {
                 let blurred = els.iter().filter(|e| e.backdrop_blur > 0.0).count();
-                assert_eq!(
-                    blurred, 3,
-                    "the reference layout blurs its bar, approval and composer"
-                );
+                assert_eq!(blurred, 0, "nothing persistent blurs");
             }
             let title = els.iter().find(|e| {
                 e.text.as_deref() == Some("Outbox answers reach the captain") && e.path.contains("top-bar")
@@ -553,7 +714,7 @@ fn the_palette_over_the_side_panel_keeps_one_transient_blur() {
     let blurs = |rt: &Runtime<G>| {
         rt.elements()
             .iter()
-            .filter(|e| e.backdrop_blur >= 26.0 && e.opacity > 0.0)
+            .filter(|e| e.backdrop_blur >= 24.0 && e.opacity > 0.0)
             .filter_map(|e| e.key.clone())
             .collect::<Vec<_>>()
     };
@@ -633,7 +794,7 @@ fn the_palette_opens_into_its_query() {
 fn floats_blurring(rt: &Runtime<G>) -> Vec<String> {
     rt.elements()
         .iter()
-        .filter(|e| e.backdrop_blur >= 26.0 && e.opacity > 0.0)
+        .filter(|e| e.backdrop_blur >= 24.0 && e.opacity > 0.0)
         .filter_map(|e| e.key.clone())
         .collect()
 }
@@ -809,4 +970,138 @@ fn every_rapid_toggle_sequence_keeps_one_transient_blur() {
         }
         lint_each(&mut rt, 60, NARROW, &format!("after {keys:?}"));
     }
+}
+
+/// The keyed corner ticks' rects, top left first.
+fn tick_corner(rt: &Runtime<G>, group: &str) -> Option<rune::ElementInfo> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(&format!("ticks-{group}-tl")) && !e.exiting)
+}
+
+#[test]
+fn corner_ticks_spring_to_the_next_target() {
+    let mut rt = render_at("motion/ticks/move", (1440.0, 900.0));
+    let before = tick_corner(&rt, "answer")
+        .expect("the focused decision has ticks")
+        .rect;
+    press(&mut rt, Key::Text("j".into()));
+    let mut ys = Vec::new();
+    for _ in 0..40 {
+        if let Some(t) = tick_corner(&rt, "answer") {
+            ys.push(t.rect[1]);
+        }
+        rt.frame(1.0 / 60.0);
+    }
+    settle(&mut rt);
+    let after = tick_corner(&rt, "answer").expect("the ticks moved").rect;
+    assert!(
+        after[1] > before[1] + 40.0,
+        "the ticks now mark the second decision: {before:?} to {after:?}"
+    );
+    let between = ys
+        .iter()
+        .filter(|y| **y > before[1] + 1.0 && **y < after[1] - 1.0)
+        .count();
+    assert!(
+        between >= 3,
+        "the ticks travel between targets rather than jump: {ys:?}"
+    );
+    assert_eq!(
+        rt.elements()
+            .iter()
+            .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("ticks-")) && !e.exiting)
+            .count(),
+        4,
+        "one set of ticks on screen"
+    );
+}
+
+#[test]
+fn a_state_label_decodes_then_settles() {
+    let mut rt = render_at("motion/label/decode", (1440.0, 900.0));
+    let label = |rt: &Runtime<G>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.path.contains("/state/") && e.text.is_some())
+            .and_then(|e| e.text)
+            .expect("the bar's state label")
+    };
+    assert_eq!(label(&rt), "3 waiting");
+    press(&mut rt, Key::Text("w".into()));
+    let mut seen = vec![label(&rt)];
+    for _ in 0..40 {
+        rt.frame(1.0 / 120.0);
+        seen.push(label(&rt));
+    }
+    assert_ne!(seen[0], "3 waiting", "it scrambles at once");
+    assert_eq!(
+        seen.last().map(String::as_str),
+        Some("3 waiting"),
+        "and settles within 0.24 s: {seen:?}"
+    );
+    let mut distinct = seen.clone();
+    distinct.dedup();
+    assert!(
+        (3..=5).contains(&distinct.len()),
+        "it steps through its frames at 12 fps: {distinct:?}"
+    );
+    let settle_frames = 40;
+    let drew = count_new(&mut rt, settle_frames, 1.0 / 120.0).len();
+    assert_eq!(drew, 0, "then the window rests");
+}
+
+#[test]
+fn the_hero_mark_moves_into_the_title_row() {
+    let mut rt = render_at("motion/onboarding/next", (1440.0, 900.0));
+    let hero = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("dither-2"))
+        .expect("the hero mark")
+        .rect;
+    press(&mut rt, Key::Text("n".into()));
+    let brand = |rt: &Runtime<G>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("brand") && !e.exiting)
+    };
+    let first = brand(&rt).expect("the title row's mark mounts").rect;
+    assert!(
+        first[2] > 100.0 && (first[1] - hero[1]).abs() < 20.0,
+        "it starts where the hero mark was: {first:?}, hero {hero:?}"
+    );
+    settle(&mut rt);
+    let last = brand(&rt).expect("the title row's mark").rect;
+    assert!(
+        last[2] < 70.0 && last[1] < 48.0,
+        "and lands small in the title row: {last:?}"
+    );
+}
+
+#[test]
+fn the_hero_card_rises_after_the_mark_begins() {
+    let mut rt = open("onboarding/hero", true);
+    let has_card = |rt: &Runtime<G>| {
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("stage-card"))
+    };
+    assert!(!has_card(&rt), "the first frame is the field and the mark alone");
+    // Frames that draw something new, over the first second at 120 Hz: the card's entrance.
+    let mut last = drawn(&rt);
+    let mut moving = Vec::new();
+    for n in 0..120 {
+        rt.frame(1.0 / 120.0);
+        let now = drawn(&rt);
+        if now != last {
+            moving.push(n);
+        }
+        last = now;
+    }
+    assert!(has_card(&rt));
+    let before = moving.iter().filter(|&&n| (5..55).contains(&n)).count();
+    let during = moving.iter().filter(|&&n| (62..110).contains(&n)).count();
+    assert!(before == 0, "it holds while the mark resolves: {moving:?}");
+    assert!(during > 30, "then rises from half a second: {moving:?}");
 }

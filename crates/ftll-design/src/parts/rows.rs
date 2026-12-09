@@ -1,13 +1,13 @@
 use rune::{Color, El, el, row};
 
-use super::{Glyph, Keys, Look, glyph_sized, key_cap, live_mark, mark};
+use super::{Glyph, Keys, Look, glyph_sized, key_cap, label, mark};
 use crate::theme::{
     self, Status, Theme, elevation, glass, motion, radius, size, space,
     text::{self, clipped, line},
     tint,
 };
 
-/// A row in a pane: `[mark 12][10][label, truncates][meta]`, 30 pt, inset 8 from the pane.
+/// A row in a pane: `[mark 10][10][label, truncates][meta]`, 30 pt, inset 8 from the pane.
 #[derive(Clone, Debug, Default)]
 pub struct PaneRow {
     pub label: String,
@@ -16,8 +16,6 @@ pub struct PaneRow {
     /// Left inset: 10 for a top-level row, 22 for a thread under its project.
     pub indent: f32,
     pub selected: bool,
-    /// Its mark is this thread's primary position, so a running mark breathes here.
-    pub primary: bool,
     pub look: Look,
     /// Being renamed: the label is a field.
     pub renaming: bool,
@@ -46,7 +44,6 @@ impl PaneRow {
 
     pub fn thread(mut self) -> PaneRow {
         self.indent = 22.0;
-        self.primary = true;
         self
     }
 
@@ -72,7 +69,6 @@ impl PaneRow {
 
     pub fn build(self, th: &Theme) -> El {
         let waiting = self.status == Some(Status::Waiting);
-        let quiet = matches!(self.status, Some(Status::Done | Status::Offline));
         let strong = self.selected || waiting;
         let mut r = row()
             .key(format!("row-{}", self.label))
@@ -86,8 +82,7 @@ impl PaneRow {
             .pr(space::X2 + 2.0)
             .center_y()
             .gap(space::X2 + 2.0)
-            .radius(radius::CONTROL)
-            .continuous_corners();
+            .radius(radius::CONTROL);
         r = if self.selected {
             glass::lit(th, r)
         } else {
@@ -101,16 +96,16 @@ impl PaneRow {
             r = theme::focus_ring(th, r.fill(th.select));
         }
         if self.dragging {
-            r = elevation::lift(th, glass::lit(th, r).fill(th.card), elevation::Lift::Three).scale(1.02);
+            r = elevation::lift(th, r.fill(th.raised).border(1.0, th.line), elevation::Lift::Three);
         }
         if let Some(s) = self.status {
-            r = r.child(if self.primary {
-                live_mark(th, s)
-            } else {
-                mark(th, s)
-            });
+            r = r.child(mark(th, s));
         }
-        let ink = if quiet { th.ink2 } else { th.ink };
+        let ink = if strong || self.status.is_none() {
+            th.ink
+        } else {
+            th.ink2
+        };
         r = if self.renaming {
             r.child(
                 glass::well(th, row(), radius::CHIP)
@@ -120,7 +115,7 @@ impl PaneRow {
                     .center_y()
                     .outline(1.5, 0.0, th.ink.alpha(tint::FOCUS))
                     .child(line(th, self.label, text::UI).color(th.ink))
-                    .child(el().w(1.5).h(16.0).fill(th.ink)),
+                    .child(super::cursor(th, 14.0)),
             )
         } else {
             r.child(
@@ -130,20 +125,24 @@ impl PaneRow {
             )
         };
         if !self.meta.is_empty() && !self.renaming {
-            r = r.child(line(th, self.meta, text::UI).color(th.ink3));
+            r = r.child(line(th, self.meta, text::FIGURE).color(th.ink3));
         }
         r
     }
 }
 
-/// A group name in a pane: a plain word at `ink3`.
-pub fn group(th: &Theme, label: &str) -> El {
+/// A group in a pane: its name in the label voice, and a mono note (a count).
+pub fn group(th: &Theme, name: &str, note: &str) -> El {
     row()
         .w_full()
-        .h(26.0)
+        .h(28.0)
         .px(space::X2 + 2.0)
+        .pt(space::X2)
+        .gap(space::X2)
         .center_y()
-        .child(line(th, label, text::UI).color(th.ink3))
+        .child(label(th, name, th.ink3))
+        .child(el().grow(1.0))
+        .child(line(th, note, text::FIGURE).color(th.ink3))
 }
 
 /// A navigation row: words, no icon, with an optional tail (a count, a shortcut).
@@ -159,8 +158,7 @@ pub fn nav_row(th: &Theme, label: &str, selected: bool, tail: Option<El>) -> El 
         .px(space::X2 + 2.0)
         .center_y()
         .gap(space::X2 + 2.0)
-        .radius(radius::CONTROL)
-        .continuous_corners();
+        .radius(radius::CONTROL);
     r = if selected {
         glass::lit(th, r)
     } else {
@@ -197,8 +195,8 @@ impl ToolState {
     }
 }
 
-/// A 28 pt line in the transcript: mark, verb in `UI` (present tense, `ink`, while running),
-/// target in `CODE`, meta. Its mark is the thread's primary position while it runs.
+/// A 26 pt line in the transcript: the pixel mark, the verb in `UI` (present tense, `ink`, while
+/// running) in a 96 pt column, the target in `CODE`, the meta as a mono figure.
 pub fn tool_line(th: &Theme, state: ToolState, verb: &str, target: &str, meta: &str) -> El {
     let running = state == ToolState::Running;
     row()
@@ -207,7 +205,7 @@ pub fn tool_line(th: &Theme, state: ToolState, verb: &str, target: &str, meta: &
         .h(size::TOOL_LINE)
         .center_y()
         .gap(space::X2 + 2.0)
-        .child(live_mark(th, state.status()))
+        .child(mark(th, state.status()))
         .child(
             line(
                 th,
@@ -218,10 +216,15 @@ pub fn tool_line(th: &Theme, state: ToolState, verb: &str, target: &str, meta: &
                     text::UI
                 },
             )
-            .color(if running { th.ink } else { th.ink2 }),
+            .color(if running || state == ToolState::Waiting {
+                th.ink
+            } else {
+                th.ink2
+            })
+            .w(96.0 * th.text_scale),
         )
         .child(clipped(th, target, text::CODE).color(th.ink2).grow(1.0))
-        .child(line(th, meta, text::UI).color(if state == ToolState::Failed {
+        .child(line(th, meta, text::FIGURE).color(if state == ToolState::Failed {
             th.fail
         } else {
             th.ink3
@@ -244,8 +247,7 @@ pub fn tool_group(th: &Theme, key: &str, summary: &str, lines: Vec<El>, open: bo
             .ml(-space::X1)
             .center_y()
             .gap(space::X2 + 2.0)
-            .radius(radius::CHIP)
-            .continuous_corners(),
+            .radius(radius::CHIP),
         th.hover,
     )
     .child(el().size(size::MARK, size::MARK).center().child(glyph_sized(
@@ -268,14 +270,15 @@ pub fn tool_group(th: &Theme, key: &str, summary: &str, lines: Vec<El>, open: bo
     g
 }
 
-/// A plan step: 38 pt, its title in `READ`, strong while it waits or runs.
-pub fn plan_step(th: &Theme, s: Status, title: &str, meta: &str) -> El {
+/// A plan step: 40 pt in the plan's table, its title in `READ`, strong while it waits or runs,
+/// a hairline below unless it is the `last`.
+pub fn plan_step(th: &Theme, s: Status, title: &str, meta: &str, last: bool) -> El {
     let active = matches!(s, Status::Waiting | Status::Running);
-    row()
+    let r = row()
         .key(format!("step-{title}"))
         .w_full()
-        .h(size::ITEM)
-        .px(space::X3)
+        .h(size::STEP)
+        .px(space::X4)
         .center_y()
         .gap(space::X3)
         .child(mark(th, s))
@@ -287,11 +290,16 @@ pub fn plan_step(th: &Theme, s: Status, title: &str, meta: &str) -> El {
             }),
         )
         .child(el().grow(1.0))
-        .child(line(th, meta, text::UI).color(th.ink3))
+        .child(line(th, meta, text::UI).color(th.ink3));
+    if last {
+        r
+    } else {
+        r.border_sides(glass::BOTTOM, th.line)
+    }
 }
 
-/// A thread a plan step spawned, nested under it. A waiting one takes a `signal` wash across its
-/// width; a running one's mark breathes here, its primary position on a captain's page.
+/// A thread a plan step spawned, 32 pt, indented under it in the plan's table. A waiting one
+/// takes the `signal_wash` across its width.
 pub fn spawned_row(th: &Theme, s: Status, title: &str, machine: &str, doing: &str) -> El {
     let waiting = s == Status::Waiting;
     let r = row()
@@ -301,30 +309,33 @@ pub fn spawned_row(th: &Theme, s: Status, title: &str, machine: &str, doing: &st
         .hit()
         .w_full()
         .h(size::ROW + 2.0)
-        .pl(space::X3 + 24.0)
-        .pr(space::X3)
+        .pl(space::X4 + 22.0)
+        .pr(space::X4)
         .center_y()
-        .gap(space::X2 + 2.0)
-        .radius(radius::CONTROL)
-        .continuous_corners()
+        .gap(space::X3)
+        .border_sides(glass::BOTTOM, th.line)
         .fill(if waiting {
-            th.signal.alpha(tint::WAITING_ROW)
+            th.signal_wash
         } else {
             Color::TRANSPARENT
         });
     motion::hover(r, th.hover)
-        .child(live_mark(th, s))
+        .child(mark(th, s))
         .child(
             clipped(th, title, if waiting { text::UI_STRONG } else { text::UI })
                 .color(th.ink)
-                .w(250.0),
+                .w(250.0 * th.text_scale),
         )
-        .child(line(th, machine, text::UI).color(th.ink3).w(64.0))
+        .child(
+            line(th, machine, text::CODE)
+                .color(th.ink3)
+                .w(72.0 * th.text_scale),
+        )
         .child(clipped(th, doing, text::UI).color(th.ink2).grow(1.0))
 }
 
-/// A 38 pt item in the palette: a mark or nothing, the label, its kind, an optional key cap. The
-/// selected item is a lit capsule.
+/// A 36 pt item in the palette: a pixel mark or nothing, the label, its kind, an optional key
+/// cap. The selected item takes the select fill.
 pub fn palette_item(
     th: &Theme,
     selected: bool,
@@ -343,16 +354,14 @@ pub fn palette_item(
         .px(space::X3)
         .center_y()
         .gap(space::X3)
-        .radius(radius::CONTROL + 1.0)
-        .continuous_corners();
+        .radius(radius::CONTROL);
     r = if selected {
         glass::lit(th, r)
     } else {
         motion::hover(r, th.hover)
     };
     r = r.child(
-        el().size(size::GLYPH, size::GLYPH)
-            .center()
+        el().size(size::MARK, size::MARK)
             .children(status.map(|s| mark(th, s))),
     );
     r = r
@@ -381,8 +390,7 @@ pub fn menu_row(th: &Theme, label: &str, selected: bool, danger: bool, keys: Opt
         .px(space::X2 + 2.0)
         .center_y()
         .gap(space::X2)
-        .radius(radius::CONTROL)
-        .continuous_corners();
+        .radius(radius::CONTROL);
     r = if selected {
         glass::lit(th, r)
     } else {
@@ -399,22 +407,23 @@ pub fn menu_row(th: &Theme, label: &str, selected: bool, danger: bool, keys: Opt
     }
 }
 
-/// A row of a list on a `Card`: name, path in `CODE`, a fact, when.
-pub fn list_row(th: &Theme, key: &str, cells: Vec<El>) -> El {
-    motion::hover(
-        row()
-            .key(format!("list-{key}"))
-            .role("button")
-            .label(key.to_string())
-            .hit()
-            .w_full()
-            .h(36.0)
-            .px(space::X3)
-            .center_y()
-            .gap(space::X3)
-            .radius(radius::CONTROL)
-            .continuous_corners(),
-        th.hover,
-    )
-    .children(cells)
+/// A row of a table on a `Card`: name, path in `CODE`, a fact, when. A hairline below unless it
+/// is the last; hover is a fill.
+pub fn list_row(th: &Theme, key: &str, cells: Vec<El>, last: bool) -> El {
+    let r = row()
+        .key(format!("list-{key}"))
+        .role("button")
+        .label(key.to_string())
+        .hit()
+        .w_full()
+        .min_h(44.0)
+        .px(space::X4)
+        .center_y()
+        .gap(space::X3);
+    let r = if last {
+        r
+    } else {
+        r.border_sides(glass::BOTTOM, th.line)
+    };
+    motion::hover(r, th.hover).children(cells)
 }

@@ -35,7 +35,7 @@ apps/mobile           iOS and Android hosts (planned)
 apps/www              the website (planned)
 crates/ftll-ui        views, state and scenes shared by every host
 crates/ftll-client    an app's connection to ftlld and the state it folds
-crates/ftll-design    the design system: tokens, glass, motion, fonts, the rune-kit bridge, the gallery
+crates/ftll-design    the design system: tokens, dither, motion, fonts, the rune-kit bridge, the gallery
 crates/ftll-protocol  messages between apps and ftlld
 crates/ftll-backend   the interface agent backends implement
 crates/ftll-opencode  OpenCode as a backend

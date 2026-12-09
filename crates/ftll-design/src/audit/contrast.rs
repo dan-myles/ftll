@@ -1,52 +1,46 @@
-//! WCAG 2.1 contrast of the text roles on every material, composited in sRGB as the renderer
-//! blends, over the grounds a material can sit on.
+//! WCAG 2.1 contrast of the text roles on every ground, composited in sRGB as the renderer
+//! blends.
 
 use rune::Color;
 
-use crate::theme::glass::Material;
 use rune::theme::{srgb_decode as decode, srgb_encode as encode};
 
 use crate::theme::{Theme, mix, over};
 
-/// What a surface sits over.
+/// What text sits on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ground {
-    /// The plain window ground.
+pub enum On {
+    /// The window ground: sidebar, bars, prose.
     Base,
-    /// The field at its lit corner, under the full strength of its light.
-    LitCorner,
-    /// A block of `ink` text at 40% coverage, as a blurring surface sees a transcript beneath it.
-    InkText,
-    /// The same text under the scrim: what the palette and dialogs blur.
-    ScrimText,
+    /// Cards, tables, the composer, the approval.
+    Raised,
+    /// Code, commands, fields.
+    Well,
+    /// The palette and menus, over the ground.
+    Float,
+    /// The palette over a transcript: what its blur sees is the ground with text in it.
+    FloatOverText,
 }
 
-impl Ground {
-    pub const ALL: [Ground; 4] = [
-        Ground::Base,
-        Ground::LitCorner,
-        Ground::InkText,
-        Ground::ScrimText,
-    ];
+impl On {
+    pub const ALL: [On; 5] = [On::Base, On::Raised, On::Well, On::Float, On::FloatOverText];
 
-    pub fn is_text(self) -> bool {
-        matches!(self, Ground::InkText | Ground::ScrimText)
-    }
-
+    /// The colour text actually sits on. A float blurs what is beneath: a block of `ink` text at
+    /// 40% coverage under the scrim, at its worst.
     pub fn color(self, th: &Theme) -> Color {
         match self {
-            Ground::Base => th.base,
-            Ground::LitCorner => over(th.light, th.base),
-            Ground::InkText => mix(th.base, th.ink, 0.4),
-            Ground::ScrimText => over(th.scrim, mix(th.base, th.ink, 0.4)),
+            On::Base => th.base,
+            On::Raised => th.raised,
+            On::Well => th.well,
+            On::Float => over(th.float, over(th.scrim, th.base)),
+            On::FloatOverText => over(th.float, over(th.scrim, mix(th.base, th.ink, 0.4))),
         }
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct Measure {
-    pub material: Material,
-    pub ground: Ground,
+    pub on: On,
     pub role: &'static str,
     pub ratio: f32,
     pub floor: f32,
@@ -58,74 +52,47 @@ impl Measure {
     }
 }
 
-/// DESIGN.md section 8.3's floors over the field.
-pub const FIELD_INK: f32 = 12.0;
-pub const FIELD_INK2: f32 = 6.5;
-pub const FIELD_INK3: f32 = 4.2;
-/// WCAG 2.1's floors, over text under glass: the lightest thing FTLL draws beneath a bar is its
-/// own text, never a white field.
+/// The floors on opaque grounds.
+pub const INK: f32 = 12.0;
+pub const INK2: f32 = 6.5;
+pub const INK3: f32 = 4.5;
+/// WCAG 2.1's floors, over text under glass, and for marks.
 pub const WCAG_TEXT: f32 = 4.5;
 pub const WCAG_MARK: f32 = 3.0;
 
-fn floor(role: &str, ground: Ground) -> f32 {
-    match (ground.is_text(), role) {
-        (true, "ink" | "ink2") => WCAG_TEXT,
-        (true, _) => WCAG_MARK,
-        (false, "ink") => FIELD_INK,
-        (false, "ink2") => FIELD_INK2,
-        (false, "ink3") => FIELD_INK3,
+fn floor(role: &str, on: On) -> f32 {
+    match (on, role) {
+        (On::FloatOverText, "ink" | "ink2" | "ink3") => WCAG_TEXT,
+        (_, "ink") => INK,
+        (_, "ink2") => INK2,
+        (_, "ink3") => INK3,
+        // Amber is text as well as a mark: `WAITING ON YOU`.
+        (On::FloatOverText, "signal") => WCAG_MARK,
+        (_, "signal") => WCAG_TEXT,
         _ => WCAG_MARK,
     }
 }
 
-/// Whether `m` can sit over `ground`: an opaque card has one ground, and only blurring surfaces see
-/// text beneath them (bars over the transcript, the palette and dialogs over it through the scrim).
-pub fn sits_over(m: Material, ground: Ground) -> bool {
-    match ground {
-        Ground::Base => true,
-        Ground::LitCorner => m != Material::Card,
-        Ground::InkText => m == Material::Bar,
-        Ground::ScrimText => m == Material::Float,
-    }
-}
-
-/// The surface colour a material shows over `ground`, its blur being a no-op on a flat ground.
-pub fn surface(th: &Theme, m: Material, ground: Ground) -> Color {
-    let g = ground.color(th);
-    match m {
-        Material::Card => th.card,
-        Material::Pane => over(th.pane, g),
-        Material::Bar => over(th.bar, g),
-        Material::Float => over(th.float, g),
-    }
-}
-
-/// Every text role and mark colour on every material and ground that material can sit over.
+/// Every text role and mark colour on every ground.
 pub fn table(th: &Theme) -> Vec<Measure> {
     let roles = [
         ("ink", th.ink),
         ("ink2", th.ink2),
         ("ink3", th.ink3),
-        ("signal_mark", th.signal_mark),
+        ("signal", th.signal),
         ("live", th.live),
         ("fail", th.fail),
     ];
     let mut out = Vec::new();
-    for m in [Material::Pane, Material::Card, Material::Bar, Material::Float] {
-        for ground in Ground::ALL {
-            if !sits_over(m, ground) {
-                continue;
-            }
-            let bg = surface(th, m, ground);
-            for (role, c) in roles {
-                out.push(Measure {
-                    material: m,
-                    ground,
-                    role,
-                    ratio: ratio(over(c, bg), bg),
-                    floor: floor(role, ground),
-                });
-            }
+    for on in On::ALL {
+        let bg = on.color(th);
+        for (role, c) in roles {
+            out.push(Measure {
+                on,
+                role,
+                ratio: ratio(over(c, bg), bg),
+                floor: floor(role, on),
+            });
         }
     }
     out

@@ -1,20 +1,26 @@
-//! The components of DESIGN.md section 5, built only from [`crate::theme`]. Each takes the
+//! The components of DESIGN-v3 section 9.3, built only from [`crate::theme`]. Each takes the
 //! [`Theme`] and, where a state can't be reached without a pointer or keyboard, a [`Look`] that
 //! forces it, so the gallery can show every state in a still.
+//!
+//! Two registers: the clean one (pills, cards, hairlines, Geist) for everything you read and act
+//! on, and the pixel one ([`mark`], [`ticks`], [`label`], [`cursor`], [`brand`], the dither
+//! parts in [`machine`]) for machine things.
 
 mod controls;
 mod layout;
+mod machine;
 mod rows;
 mod surfaces;
 
 pub use controls::*;
 pub use layout::*;
+pub use machine::*;
 pub use rows::*;
 pub use surfaces::*;
 
 use rune::{Color, El, LineCap, Shape, canvas, el};
 
-use crate::theme::{Status, Theme, motion, radius, size, tint};
+use crate::theme::{Status, Theme, mark as brand_mark, motion, size, text};
 
 /// A state a still can't reach on its own. `Rest` leaves hover and press to the pointer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -26,13 +32,13 @@ pub enum Look {
     /// Keyboard focus: the focus ring.
     Focus,
     Disabled,
-    /// Working: the label becomes a running mark, the width held.
+    /// Working: the label gives way to the thinking strip, the width held.
     Busy,
 }
 
 /// Stroked glyphs, 14 pt with a 1.5 pt stroke, drawn in the text colour. Only where they carry
-/// meaning: search, a path's folder, a ref's branch, chevrons on things that open, the send
-/// arrow, and the return and shift keys Geist has no glyph for.
+/// meaning: search, chevrons on things that open, the send arrow, and the return and shift keys
+/// Geist has no glyph for. Status is never a glyph: it is a pixel [`mark`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Glyph {
     Search,
@@ -42,11 +48,11 @@ pub enum Glyph {
     Plus,
     Return,
     Shift,
-    Folder,
-    Branch,
     Stop,
     Close,
     Paperclip,
+    Check,
+    Arrow,
 }
 
 impl Glyph {
@@ -59,15 +65,13 @@ impl Glyph {
             Glyph::Plus => "M7 2.8 L7 11.2 M2.8 7 L11.2 7",
             Glyph::Return => "M11 3 L11 7.4 L3.4 7.4 M5.8 5 L3.2 7.4 L5.8 9.8",
             Glyph::Shift => "M7 2.4 L11.4 7 L9 7 L9 11 L5 11 L5 7 L2.6 7 Z",
-            Glyph::Folder => "M2 4.2 L2 10.8 L12 10.8 L12 5.2 L7 5.2 L5.8 3.6 L2 3.6 Z",
-            Glyph::Branch => {
-                "M4 2.6 L4 11.4 M4 8.6 C4 6.6 10 7.4 10 5 M10 3.2 A0.9 0.9 0 1 1 9.99 3.2 M4 2 A0.6 0.6 0 1 1 3.99 2"
-            }
             Glyph::Stop => "M4.2 4.2 L9.8 4.2 L9.8 9.8 L4.2 9.8 Z",
             Glyph::Close => "M3.6 3.6 L10.4 10.4 M10.4 3.6 L3.6 10.4",
             Glyph::Paperclip => {
                 "M9.6 4.6 L5.4 8.8 A1.2 1.2 0 0 0 7.1 10.5 L11 6.6 A2.4 2.4 0 0 0 7.6 3.2 L3.6 7.2"
             }
+            Glyph::Check => "M3 7.4 L5.8 10 L11 4",
+            Glyph::Arrow => "M3 7 L11 7 M7.6 3.6 L11 7 L7.6 10.4",
         }
     }
 }
@@ -86,51 +90,123 @@ pub fn glyph_sized(g: Glyph, c: Color, side: f32) -> El {
     .role("icon")
 }
 
-/// A 12 pt status mark, still. The silhouette carries the state; colour repeats it.
+/// A status mark: 5 by 5 square pixels, 2 pt each, in the status colour. The silhouette carries
+/// the state. Still: nothing breathes or pulses.
 pub fn mark(th: &Theme, s: Status) -> El {
-    mark_with(th, s, th.status(s), false)
+    mark_in(s, th.status(s))
 }
 
-/// The mark at a running thread's primary position (its sidebar row, its tool line, its row
-/// under a captain's step): its halo breathes. Every other state, and every other position,
-/// stays still.
-pub fn live_mark(th: &Theme, s: Status) -> El {
-    mark_with(th, s, th.status(s), s == Status::Running)
-}
-
-/// A primary mark drawn in `c`: on a filled control, where the status colour would fight its fill.
-pub fn live_mark_in(th: &Theme, s: Status, c: Color) -> El {
-    mark_with(th, s, c, s == Status::Running)
-}
-
-fn mark_with(th: &Theme, s: Status, c: Color, primary: bool) -> El {
-    let shape = Shape::new().view_box(size::MARK, size::MARK);
-    let ring = "M6 1.6 A4.4 4.4 0 1 1 5.99 1.6";
-    let dot = "M6 5 A1 1 0 1 1 5.99 5";
-    let core = match s {
-        Status::Waiting => {
-            shape
-                .stroke_svg(ring, 1.5, LineCap::Round, c)
-                .stroke_svg(dot, 2.2, LineCap::Round, c)
-        }
-        Status::Running | Status::Online => {
-            shape.stroke_svg("M6 3.6 A2.4 2.4 0 1 1 5.99 3.6", 2.6, LineCap::Round, c)
-        }
-        Status::Failed => shape.stroke_svg("M3.2 3.2 L8.8 8.8 M8.8 3.2 L3.2 8.8", 1.7, LineCap::Round, c),
-        Status::Done => shape.stroke_svg("M2.6 6.4 L5 8.7 L9.5 3.4", 1.7, LineCap::Round, c),
-        Status::Offline => shape.stroke_svg("M6 2.2 A3.8 3.8 0 1 1 5.99 2.2", 1.3, LineCap::Round, c),
-        Status::Idle => shape.stroke_svg(dot, 2.0, LineCap::Round, c.alpha(tint::IDLE_MARK)),
-    };
+/// A status mark in `c`: on a filled control, where the status colour would fight its fill.
+pub fn mark_in(s: Status, c: Color) -> El {
+    let p = size::PIXEL;
     let mut m = el().size(size::MARK, size::MARK).role("icon").label(s.name());
-    if primary && let Some(spec) = motion::breath(th) {
-        let halo = size::MARK + 6.0;
-        m = m.child(
-            el().absolute(-3.0, -3.0)
-                .size(halo, halo)
-                .radius(radius::round(halo))
-                .fill(c.alpha(tint::HALO))
-                .looping(spec),
-        );
+    for (r, line) in s.bitmap().iter().enumerate() {
+        let b = line.as_bytes();
+        let mut x = 0;
+        while x < 5 {
+            if b[x] != b'#' {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < 5 && b[x] == b'#' {
+                x += 1;
+            }
+            m = m.child(
+                el().absolute(start as f32 * p, r as f32 * p)
+                    .size((x - start) as f32 * p, p)
+                    .fill(c),
+            );
+        }
     }
-    m.child(canvas(core).size(size::MARK, size::MARK).absolute(0.0, 0.0))
+    m
+}
+
+/// Four L-shaped ticks just outside `e`'s corners: keyboard focus, and the thing `↵` answers.
+/// At most one set per view. Each corner is matched by `group`, so when the set moves to another
+/// element in the same commit its corners spring there on `SNAP` rather than fade in place;
+/// under reduced motion they jump.
+pub fn ticks(e: El, c: Color, group: &str) -> El {
+    let (l, k, o) = (size::TICK, size::TICK_STROKE, -size::TICK_OUT);
+    let corners = [
+        ("tl", Some(o), Some(o), None, None),
+        ("tr", None, Some(o), Some(o), None),
+        ("bl", Some(o), None, None, Some(o)),
+        ("br", None, None, Some(o), Some(o)),
+    ];
+    corners
+        .into_iter()
+        .fold(e, |e, (name, left, top, right, bottom)| {
+            let id = format!("ticks-{group}-{name}");
+            let arm = |w: f32, h: f32| {
+                el().pin(
+                    left.map(|_| 0.0),
+                    top.map(|_| 0.0),
+                    right.map(|_| 0.0),
+                    bottom.map(|_| 0.0),
+                )
+                .size(w, h)
+                .fill(c)
+            };
+            e.child(
+                el().key(id.clone())
+                    .matched(id)
+                    .matched_in_place()
+                    .motion(motion::SNAP)
+                    .pin(left, top, right, bottom)
+                    .size(l, l)
+                    .child(arm(l, k))
+                    .child(arm(k, l)),
+            )
+        })
+}
+
+/// The label voice in `c`: Geist Mono capitals, tracked. See [`text::label`].
+pub fn label(th: &Theme, s: impl Into<String>, c: Color) -> El {
+    text::label(th, s).color(c)
+}
+
+/// A label as it decodes, `step` of [`motion::DECODE_STEPS`] in ([`motion::Decode`] keeps the
+/// step). Mono labels only, never prose.
+pub fn decode_label(th: &Theme, s: &str, c: Color, step: u32) -> El {
+    label(th, motion::decoded(s, motion::decode_step(th, step)), c)
+}
+
+/// The terminal block cursor: where text will appear.
+pub fn cursor(th: &Theme, h: f32) -> El {
+    el().key("cursor").size(size::CURSOR, h).fill(th.ink)
+}
+
+/// Three still pixels: work under way where dither may not go (inside a button).
+pub fn ellipsis(c: Color) -> El {
+    let p = size::PIXEL;
+    rune::row()
+        .key("ellipsis")
+        .role("icon")
+        .label("working")
+        .gap(p)
+        .children((0..3).map(|_| el().size(p, p).fill(c)))
+}
+
+/// A 1 pt hairline across its parent.
+pub fn hairline(th: &Theme) -> El {
+    el().w_full().h(1.0).fill(th.line)
+}
+
+/// The brand: the pixel FTLL mark with its dither wake, `ink` letters and an `ink2` wake. It is
+/// matched as `ftll-mark`, so the onboarding hero's mark shrinks into it when the hero leaves.
+pub fn brand(th: &Theme) -> El {
+    brand_mark::rects(brand_mark::SMALL, th.ink, th.ink2, true)
+        .key("brand")
+        .matched("ftll-mark")
+        .motion(motion::GLIDE)
+}
+
+/// A mark with a label, for legends and lists.
+pub fn marked(th: &Theme, s: Status, label: &str) -> El {
+    rune::row()
+        .gap(crate::theme::space::X2 + 2.0)
+        .center_y()
+        .child(mark(th, s))
+        .child(text::line(th, label, text::UI).color(th.ink))
 }

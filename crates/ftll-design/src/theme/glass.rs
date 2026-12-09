@@ -1,24 +1,24 @@
-//! The materials: three kinds of glass, one solid surface and one recess. These functions are the
+//! The materials: flat regions, opaque cards, one recess, and one glass. These functions are the
 //! only way to get one.
 //!
-//! - `Pane` and `Card` sit over the still field. Blurring a smooth field returns the same field,
-//!   so they are tint, rim and shadow only, and `Card` is opaque because it scrolls with content.
-//! - `Bar` and `Float` sit over content that moves, so they blur it.
+//! - `Pane` and `Bar` are the window's own plane: `base`, separated by one hairline side. No
+//!   radius, no shadow, no blur.
+//! - `Card` is opaque `raised` with a hairline: decisions, tables, the composer, the approval.
+//! - `Float` is the only glass: the palette, menus, pickers, dialogs and toasts, which float over
+//!   moving content. It blurs at σ 24, one at a time.
 
 use rune::{El, ElementInfo, SystemMaterial, Transition};
 
 use super::elevation::{self, Lift};
-use super::{Theme, blur, motion, radius};
+use super::{Theme, blur, motion, radius, tint};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Material {
-    /// Sidebar, right panel, the onboarding card.
+    /// Sidebar, right panel, bars: the window's own plane.
     Pane,
-    /// Decisions, machine tiles, board cards, the plan. Solid, not glass.
+    /// Decisions, tables, board cards, the composer, the approval. Opaque.
     Card,
-    /// Top bar, composer, approval dock, toasts.
-    Bar,
-    /// Palette, menus, pickers, dialogs.
+    /// Palette, menus, pickers, dialogs, toasts.
     Float,
 }
 
@@ -26,7 +26,6 @@ impl Material {
     pub fn sigma(self) -> f32 {
         match self {
             Material::Pane | Material::Card => 0.0,
-            Material::Bar => blur::BAR,
             Material::Float => blur::FLOAT,
         }
     }
@@ -34,7 +33,7 @@ impl Material {
     pub fn lift(self) -> Lift {
         match self {
             Material::Card => Lift::One,
-            Material::Pane | Material::Bar => Lift::Two,
+            Material::Pane => Lift::Two,
             Material::Float => Lift::Three,
         }
     }
@@ -46,9 +45,9 @@ impl Material {
 pub enum Surface {
     Pane,
     Card,
-    /// The bar, composer and approval dock: they stay.
+    /// The bar: flat, persistent, never blurred.
     Bar,
-    /// A toast: the bar's glass, coming and going.
+    /// A toast: float glass, coming and going.
     Toast,
     /// Palette, menus, pickers, dialogs: they come and go.
     Float,
@@ -82,103 +81,112 @@ impl Surface {
         Surface::ALL.into_iter().find(|s| s.name() == name)
     }
 
-    fn material(self) -> Material {
+    pub fn material(self) -> Material {
         match self {
-            Surface::Pane => Material::Pane,
+            Surface::Pane | Surface::Bar => Material::Pane,
             Surface::Card => Material::Card,
-            Surface::Bar | Surface::Toast => Material::Bar,
-            Surface::Float | Surface::SolidFloat => Material::Float,
+            Surface::Toast | Surface::Float | Surface::SolidFloat => Material::Float,
         }
     }
 }
 
-/// Fill, rim light, shadow stack, continuous corners at `r` from [`radius`].
-pub fn glass(th: &Theme, e: El, m: Material, r: f32) -> El {
-    let s = match m {
-        Material::Pane => Surface::Pane,
-        Material::Card => Surface::Card,
-        Material::Bar => Surface::Bar,
-        Material::Float => Surface::Float,
-    };
-    surface(th, e, s, r)
+/// Which sides of a region carry its hairline, `[left, top, right, bottom]`.
+pub type Sides = [f32; 4];
+pub const RIGHT: Sides = [0.0, 0.0, 1.0, 0.0];
+pub const LEFT: Sides = [1.0, 0.0, 0.0, 0.0];
+pub const BOTTOM: Sides = [0.0, 0.0, 0.0, 1.0];
+pub const TOP: Sides = [0.0, 1.0, 0.0, 0.0];
+
+/// A region of the window's plane: `base`, and a hairline on `sides`. No radius, no shadow.
+pub fn pane(th: &Theme, e: El, sides: Sides) -> El {
+    e.trace_name(Surface::Pane.name())
+        .fill(th.base)
+        .border_sides(sides, th.line)
 }
 
-fn surface(th: &Theme, e: El, s: Surface, r: f32) -> El {
+/// The sidebar's region when the window is translucent: the desktop shows through a native
+/// material, with the hairline drawn over it by Rune.
+pub fn vibrant_pane(th: &Theme, e: El) -> El {
+    e.trace_name(Surface::Pane.name())
+        .border_sides(RIGHT, th.line)
+        .system_material(SystemMaterial::Sidebar)
+}
+
+/// A card at `r`: opaque `raised`, one hairline, no shadow.
+pub fn card_at(th: &Theme, e: El, r: f32) -> El {
+    e.trace_name(Surface::Card.name())
+        .radius(r)
+        .fill(th.raised)
+        .border(1.0, th.line)
+}
+
+/// Decisions, tables, the plan, the composer.
+pub fn card(th: &Theme, e: El) -> El {
+    card_at(th, e, radius::CARD)
+}
+
+/// A board card.
+pub fn small_card(th: &Theme, e: El) -> El {
+    card_at(th, e, radius::BOARD)
+}
+
+/// A view's bar: `base` with a hairline below.
+pub fn bar(th: &Theme, e: El) -> El {
+    e.trace_name(Surface::Bar.name())
+        .fill(th.base)
+        .border_sides(BOTTOM, th.line)
+}
+
+/// The composer in the dock: a card.
+pub fn dock(th: &Theme, e: El) -> El {
+    card(th, e)
+}
+
+/// The approval in the dock: a card at `FLOAT` radius. Nothing passes beneath it, so it never
+/// blurs.
+pub fn approval(th: &Theme, e: El) -> El {
+    card_at(th, e, radius::FLOAT)
+}
+
+fn floating(th: &Theme, e: El, s: Surface, r: f32) -> El {
     let th = if s == Surface::SolidFloat {
         th.solid(true)
     } else {
         *th
     };
-    let m = s.material();
     let e = e
         .trace_name(s.name())
         .radius(r)
-        .continuous_corners()
-        .border_gradient(1.0, th.edge_hi, th.edge_lo);
-    let e = match m {
-        Material::Pane => e.fill(th.pane),
-        Material::Card => e.fill(th.card),
-        Material::Bar => e.fill(th.bar),
-        Material::Float => e.fill(th.float),
-    };
-    let e = if th.blur && m.sigma() > 0.0 {
-        e.backdrop_blur(m.sigma())
-    } else {
-        e
-    };
-    elevation::lift(&th, e, m.lift())
+        .fill(th.float)
+        .border(1.0, th.line_strong);
+    let e = if th.blur { e.backdrop_blur(blur::FLOAT) } else { e };
+    elevation::lift(&th, e, Lift::Three)
 }
 
-pub fn pane(th: &Theme, e: El) -> El {
-    glass(th, e, Material::Pane, radius::PANE)
-}
-
-/// The sidebar's pane when the window is translucent: the desktop shows through a native
-/// material, with the pane's tint, rim and shadow drawn over it by Rune.
-pub fn vibrant_pane(th: &Theme, e: El) -> El {
-    pane(th, e).system_material(SystemMaterial::Sidebar)
-}
-
-pub fn card(th: &Theme, e: El) -> El {
-    glass(th, e, Material::Card, radius::CARD)
-}
-
-/// A board card: a `Card` at the board's 11 pt.
-pub fn small_card(th: &Theme, e: El) -> El {
-    glass(th, e, Material::Card, radius::BOARD_CARD)
-}
-
-pub fn bar(th: &Theme, e: El) -> El {
-    glass(th, e, Material::Bar, radius::CARD)
-}
-
-/// The composer, the approval dock.
-pub fn dock(th: &Theme, e: El) -> El {
-    glass(th, e, Material::Bar, radius::PANE)
-}
-
+/// A toast: float glass at `CARD` radius. It comes and goes, so it takes the window's transient
+/// blur like a menu.
 pub fn toast(th: &Theme, e: El) -> El {
-    surface(th, e, Surface::Toast, radius::CARD)
+    floating(th, e, Surface::Toast, radius::CARD)
 }
 
 /// The palette, dialogs.
 pub fn float(th: &Theme, e: El) -> El {
-    glass(th, e, Material::Float, radius::FLOAT)
+    floating(th, e, Surface::Float, radius::FLOAT)
 }
 
 /// Menus and pickers.
 pub fn menu(th: &Theme, e: El) -> El {
-    glass(th, e, Material::Float, radius::CARD)
+    floating(th, e, Surface::Float, radius::CARD)
 }
 
 /// A menu opened from a menu: the `Float` look, solid and unblurred, because one transient
 /// surface blurs at a time.
 pub fn submenu(th: &Theme, e: El) -> El {
-    surface(th, e, Surface::SolidFloat, radius::CARD)
+    floating(th, e, Surface::SolidFloat, radius::CARD)
 }
 
 /// The theme for a transient surface by its [`Admission`]: solid unless it holds the blur, so
-/// one transient surface blurs at a time (DESIGN.md section 7.2 rule 2).
+/// one transient surface blurs at a time.
 pub fn admitted(th: &Theme, admission: Admission) -> Theme {
     th.solid(admission != Admission::Blur)
 }
@@ -237,26 +245,26 @@ impl BlurSlot {
     }
 }
 
-/// A recess inside a surface: code, fields, tracks, tab troughs. Darker than its glass, no rim.
+/// A recess inside a surface: code, commands, fields. `well` with a hairline.
 pub fn well(th: &Theme, e: El, r: f32) -> El {
-    e.radius(r).continuous_corners().fill(th.well)
+    e.radius(r).fill(th.well).border(1.0, th.line)
 }
 
-/// The rim recoloured on all four sides: this surface is waiting on the commander.
+/// A surface waiting on you: the amber wash and the amber edge at half strength. Add
+/// `parts::ticks` where it is also the focus.
 pub fn waiting(th: &Theme, e: El) -> El {
-    e.border_gradient(1.0, th.signal.alpha(0.55), th.signal.alpha(0.12))
+    e.fill(th.signal_wash)
+        .border(1.0, th.signal.alpha(tint::WAITING_EDGE))
 }
 
-/// A selected row or thumb: the rim at half strength, fading out at the bottom.
+/// A waiting surface whose edge is its card's: the amber edge only, the card keeping its fill.
+pub fn waiting_edge(th: &Theme, e: El) -> El {
+    e.border(1.0, th.signal.alpha(tint::WAITING_EDGE))
+}
+
+/// A selected row or item: the select fill, nothing else.
 pub fn lit(th: &Theme, e: El) -> El {
     e.fill(th.select)
-        .border_gradient(1.0, th.edge_hi.alpha(th.edge_hi.a * 0.55), th.edge_lo.alpha(0.0))
-}
-
-/// A quiet raised control (a `Plain` button, a key cap): the select fill and a softer rim.
-pub fn raised(th: &Theme, e: El) -> El {
-    e.fill(th.select)
-        .border_gradient(1.0, th.edge_hi.alpha(th.edge_hi.a * 0.6), th.edge_lo)
 }
 
 /// A floating surface over the whole window: a scrim that fades and never blurs, and the glass

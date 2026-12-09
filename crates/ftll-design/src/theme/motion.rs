@@ -1,11 +1,13 @@
-//! Motion: every state change is a spring, small. Only transform, opacity, fill colour and shadow
-//! animate; width and height only for panes and disclosures. Nothing animates on frame 1, and a
-//! window with nothing running draws no frames.
+//! Motion: every state change is a spring, small. Only transform, opacity and fill colour
+//! animate; width and height only for panes and disclosures. Nothing animates on frame 1,
+//! nothing loops, and a window with nothing running draws no frames.
 //!
-//! Under reduced motion Rune swaps travel for a fade by itself; [`breath`] returns `None` and
-//! [`reveal`] returns 0, so nothing loops and words appear without fading.
+//! The machine layer moves differently: dither reveals run once on the GPU and stop, live dither
+//! steps at [`LIVE_FPS`], and a mono label that changes state decodes over [`DECODE`] in
+//! [`DECODE_STEPS`] stepped frames. Under reduced motion reveals settle at once, live dither
+//! holds one pose and labels change without decoding.
 
-use rune::{El, LoopSpec, Spring, Transition};
+use rune::{El, Spring, Transition};
 
 use super::Theme;
 
@@ -13,35 +15,35 @@ use super::Theme;
 pub const HAND: Spring = Spring::new(0.12, 0.0);
 /// Release after a press: the one small overshoot under the hand.
 pub const PRESS: Spring = Spring::new(0.22, 0.18);
-/// Selection, tab thumb, toggles, chips.
-pub const SNAP: Spring = Spring::new(0.26, 0.0);
-/// Disclosure, cards arriving and resolving, progress.
-pub const SETTLE: Spring = Spring::new(0.34, 0.0);
-/// Panes opening, layout making room, onboarding cards.
-pub const GLIDE: Spring = Spring::new(0.42, 0.0);
+/// Selection, tabs, options, corner ticks moving between targets.
+pub const SNAP: Spring = Spring::new(0.24, 0.0);
+/// Cards arriving and resolving, disclosure, progress.
+pub const SETTLE: Spring = Spring::new(0.32, 0.0);
+/// Panes opening, layout making room, the onboarding card, the mark moving into the title row.
+pub const GLIDE: Spring = Spring::new(0.40, 0.0);
 /// Palette, menus, dialogs arriving.
-pub const FLOAT_IN: Spring = Spring::new(0.32, 0.14);
+pub const FLOAT_IN: Spring = Spring::new(0.30, 0.12);
 /// Palette, menus, dialogs leaving: opacity only.
-pub const FLOAT_OUT: Spring = Spring::new(0.20, 0.0);
+pub const FLOAT_OUT: Spring = Spring::new(0.18, 0.0);
 
-/// The breath on a running thread's primary mark.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Breath {
-    /// Seconds per cycle.
-    pub period: f64,
-    /// The halo's opacity at its faintest and its fullest.
-    pub low: f32,
-    pub high: f32,
-    /// Samples a second: the window draws at most this often while only marks breathe.
-    pub fps: f32,
-}
-
-pub const BREATH: Breath = Breath {
-    period: 2.4,
-    low: 0.25,
-    high: 1.0,
-    fps: 24.0,
-};
+/// The mark resolving out of dither, seconds.
+pub const MARK_REVEAL: f32 = 1.1;
+/// A glyph or Bayer field arriving, seconds.
+pub const FIELD_REVEAL: f32 = 1.4;
+/// A card band's field arriving on a later onboarding step: shorter than the hero's.
+pub const BAND_REVEAL: f32 = 0.6;
+/// Live dither (thinking, a download's edge) steps at this rate and never faster.
+pub const LIVE_FPS: f64 = 12.0;
+/// A mono label changing state scrambles for this long, then settles.
+pub const DECODE: f64 = 0.24;
+/// The decode's stepped frames, at `LIVE_FPS`.
+pub const DECODE_STEPS: u32 = 3;
+/// The onboarding hero's card holds this long while the mark resolves, then rises.
+pub const CARD_DELAY: f32 = 0.5;
+/// How far a card rises as it arrives.
+pub const RISE: f32 = 16.0;
+/// How far the approval rises into the dock.
+pub const DOCK_RISE: f32 = 12.0;
 
 /// Streaming words fade in over this long. Flushed at most every [`STREAM_FLUSH`].
 pub const REVEAL: f64 = 0.12;
@@ -51,20 +53,15 @@ pub const STREAM_FLUSH: f64 = 0.033;
 pub const PRESS_SCALE: f32 = 0.97;
 /// Press scale for the round send button.
 pub const SEND_PRESS_SCALE: f32 = 0.94;
-/// Hover lift for machine tiles, which open.
-pub const TILE_HOVER_SCALE: f32 = 1.006;
-/// Hover lift for board cards, which open.
-pub const BOARD_HOVER_SCALE: f32 = 1.01;
-
-/// The shared breath loop, or none under reduced motion or while the window is unfocused.
-pub fn breath(th: &Theme) -> Option<LoopSpec> {
-    (!th.reduced_motion && th.focused)
-        .then(|| LoopSpec::opacity(BREATH.period, 0.0, BREATH.low, BREATH.high).fps(BREATH.fps))
-}
 
 /// Seconds a streaming word takes to fade in.
 pub fn reveal(th: &Theme) -> f64 {
     if th.reduced_motion { 0.0 } else { REVEAL }
+}
+
+/// Seconds a dither reveal of `secs` runs: none under reduced motion.
+pub fn dither_reveal(th: &Theme, secs: f32) -> f32 {
+    if th.reduced_motion { 0.0 } else { secs }
 }
 
 /// A hover wash: `fill` under the pointer, springing on `HAND`.
@@ -81,35 +78,174 @@ pub fn press_to(e: El, scale: f32) -> El {
     e.motion(HAND).press_scale(scale).press_motion(HAND, PRESS)
 }
 
-/// Brightens a filled control under the pointer.
-pub fn brighten(e: El) -> El {
-    e.motion(HAND).hover_brightness(1.08)
+/// A filled primary control under the pointer: ink brightens toward its ground.
+pub fn brighten(th: &Theme, e: El) -> El {
+    use super::tint::{PRIMARY_HOVER_DARK, PRIMARY_HOVER_LIGHT};
+    e.motion(HAND).hover_brightness(if th.dark {
+        PRIMARY_HOVER_DARK
+    } else {
+        PRIMARY_HOVER_LIGHT
+    })
 }
 
-/// Lifts a tile or card that opens.
-pub fn lift_on_hover(e: El, scale: f32) -> El {
-    e.motion(HAND).hover_scale(scale)
-}
-
-/// The palette, a menu or a dialog: scale 0.96 and 10 pt of travel in with opacity; opacity
-/// only out.
+/// The palette, a menu or a dialog: scale 0.97 and 8 pt of travel in with opacity; opacity only
+/// out.
 pub fn float_in(_th: &Theme) -> Transition {
     Transition::asymmetric(
-        Transition::scale(0.96)
-            .combined(Transition::offset(0.0, -10.0))
+        Transition::scale(0.97)
+            .combined(Transition::offset(0.0, -8.0))
             .combined(Transition::opacity()),
         Transition::opacity(),
     )
 }
 
-/// A decision card or a board card arriving: from scale 0.98 with opacity.
+/// A card arriving: it rises [`RISE`] with opacity on `SETTLE`.
 pub fn arrive(e: El) -> El {
     e.motion(SETTLE)
-        .transition(Transition::opacity().combined(Transition::scale(0.98)))
+        .transition(Transition::offset(0.0, RISE).combined(Transition::opacity()))
 }
 
-/// The approval dock rising 12 pt with opacity.
+/// The approval rising [`DOCK_RISE`] with opacity into the dock.
 pub fn rise(e: El) -> El {
     e.motion(SETTLE)
-        .transition(Transition::offset(0.0, 12.0).combined(Transition::opacity()))
+        .transition(Transition::offset(0.0, DOCK_RISE).combined(Transition::opacity()))
+}
+
+/// The onboarding card: it rises [`RISE`] on `GLIDE`, after `delay` seconds. The hero waits
+/// [`CARD_DELAY`] for the mark; later steps arrive at once.
+pub fn stage_in(e: El, delay: f32) -> El {
+    e.motion(GLIDE)
+        .transition(Transition::asymmetric(
+            Transition::offset(0.0, RISE).combined(Transition::opacity()),
+            Transition::opacity(),
+        ))
+        .transition_motion(GLIDE, FLOAT_OUT)
+        .enter_delay(delay)
+}
+
+/// The step a label draws at: `step`, or settled under reduced motion.
+pub fn decode_step(th: &Theme, step: u32) -> u32 {
+    if th.reduced_motion { DECODE_STEPS } else { step }
+}
+
+/// The glyphs a decoding label passes through: FTLL's own density ramp.
+const RAMP: &[char] = &['.', ':', '-', '=', 'l', '+', 't', 'f', '#', '@'];
+
+/// `to` as it decodes, `step` of [`DECODE_STEPS`] in: each letter not yet settled shows a
+/// neighbouring ramp glyph. Spaces stay. Step `DECODE_STEPS` and past is `to` itself. Pure, so a
+/// view rebuilt at any step draws the same thing.
+pub fn decoded(to: &str, step: u32) -> String {
+    if step >= DECODE_STEPS {
+        return to.to_string();
+    }
+    let n = to.chars().filter(|c| !c.is_whitespace()).count().max(1) as u32;
+    let mut k = 0u32;
+    to.chars()
+        .map(|c| {
+            if c.is_whitespace() {
+                return c;
+            }
+            k += 1;
+            // Letters settle left to right as the steps pass.
+            let settled = k * DECODE_STEPS <= step * n;
+            if settled {
+                return c;
+            }
+            let h = (k.wrapping_mul(2654435761) ^ step.wrapping_mul(40503)) >> 7;
+            RAMP[(h as usize) % RAMP.len()]
+        })
+        .collect()
+}
+
+/// A label's decode: started when its state changed, stepped at [`LIVE_FPS`]. Keep one per label
+/// in the host's state, call [`Decode::start`] on a state change, and [`Decode::poll`] from the
+/// app's `poll`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Decode {
+    started: Option<f64>,
+    step: u32,
+}
+
+impl Decode {
+    /// Starts a decode at `now`. Under reduced motion the parts draw the settled label whatever
+    /// the step ([`decode_step`]).
+    pub fn start(&mut self, now: f64) {
+        self.started = Some(now);
+        self.step = 0;
+    }
+
+    /// The step to draw.
+    pub fn step(&self) -> u32 {
+        if self.started.is_none() {
+            DECODE_STEPS
+        } else {
+            self.step
+        }
+    }
+
+    /// Advances the decode to `now`. Returns whether the step changed, and asks for a wake at the
+    /// next step while one is due.
+    pub fn poll(&mut self, now: f64, tx: &mut rune::Tx) -> bool {
+        let Some(t0) = self.started else { return false };
+        let step = (((now - t0) * LIVE_FPS) as u32).min(DECODE_STEPS);
+        let changed = step != self.step;
+        self.step = step;
+        if step >= DECODE_STEPS {
+            self.started = None;
+        } else {
+            tx.wake_at(t0 + f64::from(step + 1) / LIVE_FPS);
+        }
+        changed
+    }
+}
+
+/// Paces live dither at [`LIVE_FPS`]: the host keeps one, calls [`Pacer::poll`] from its `poll`
+/// with whether anything live is on screen, and passes [`Pacer::tick`] to the live slots. While
+/// nothing is live it asks for no wake, so the window rests.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pacer {
+    tick: u64,
+    next: Option<f64>,
+}
+
+impl Pacer {
+    pub fn tick(&self) -> u64 {
+        self.tick
+    }
+
+    /// Returns whether the tick advanced.
+    pub fn poll(&mut self, live: bool, now: f64, tx: &mut rune::Tx) -> bool {
+        if !live {
+            self.next = None;
+            return false;
+        }
+        let period = 1.0 / LIVE_FPS;
+        let next = *self.next.get_or_insert(now + period);
+        let mut changed = false;
+        if now + 1e-9 >= next {
+            self.tick += 1;
+            // Never catch up with a burst after a stall: the next step is a period from now.
+            self.next = Some((next + period).max(now + period * 0.5));
+            changed = true;
+        }
+        tx.wake_at(self.next.unwrap_or(now + period));
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_settles_on_its_last_step_and_keeps_spaces() {
+        assert_eq!(decoded("WAITING ON YOU", DECODE_STEPS), "WAITING ON YOU");
+        for step in 0..DECODE_STEPS {
+            let d = decoded("WAITING ON YOU", step);
+            assert_eq!(d.chars().count(), "WAITING ON YOU".chars().count());
+            assert_eq!(d.match_indices(' ').count(), 2);
+            assert_ne!(d, "WAITING ON YOU", "step {step} still scrambles");
+        }
+        assert_eq!(decoded("", 0), "");
+    }
 }

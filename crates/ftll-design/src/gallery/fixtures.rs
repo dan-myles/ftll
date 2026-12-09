@@ -1,8 +1,8 @@
 use rune::{El, row};
 
 use crate::parts::{
-    self, Answer, Button, Composer, ComposerState, Glyph, Keys, Look, Machine, MachineState, Tone, chip,
-    mark, menu_row, picker, send_button,
+    self, Answer, Button, Composer, ComposerState, Keys, Look, Machine, MachineState, Tone, chip, mark,
+    menu_row, picker, send_button,
 };
 use crate::theme::text::{self, clipped};
 use crate::theme::{Status, Theme, space};
@@ -17,14 +17,6 @@ pub enum Draft {
     Queued,
     DragOver,
 }
-
-/// The dock surfaces' heights at text size 1.0, for the blur budget: the composer, and the
-/// approval with its actions on one row or wrapped onto two in a dock narrower than
-/// `APPROVAL_ONE_ROW`.
-pub const COMPOSER_H: f32 = 92.0;
-pub const APPROVAL_H: f32 = 150.0;
-pub const APPROVAL_WRAPPED_H: f32 = 190.0;
-pub const APPROVAL_ONE_ROW: f32 = 560.0;
 
 pub fn composer(th: &Theme, placeholder: &str, value: &str, draft: Draft) -> El {
     let state = match draft {
@@ -43,14 +35,8 @@ pub fn composer(th: &Theme, placeholder: &str, value: &str, draft: Draft) -> El 
         Draft::Attachments => vec![
             row()
                 .gap(space::X2)
-                .child(chip(th, Some(Glyph::Paperclip), "outbox.rs", true, Look::Rest))
-                .child(chip(
-                    th,
-                    Some(Glyph::Paperclip),
-                    "fleet-dark.png",
-                    true,
-                    Look::Rest,
-                )),
+                .child(chip(th, "outbox.rs", true, Look::Rest))
+                .child(chip(th, "fleet-dark.png", true, Look::Rest)),
         ],
         Draft::Queued => vec![
             row()
@@ -97,6 +83,7 @@ pub fn approval(th: &Theme, title: &str, source: &str, command: &str, focused: b
         source,
         command,
         parts::approval_actions(th, focused),
+        focused,
         expired,
     )
 }
@@ -114,7 +101,7 @@ pub const OPTIONS: &[(&str, &str)] = &[
 
 pub fn question(th: &Theme, answer: Answer) -> El {
     let submit = Button::new("Answer")
-        .tone(Tone::Signal)
+        .tone(Tone::Primary)
         .keys(Keys::Return)
         .build(th);
     parts::question_card(
@@ -128,21 +115,23 @@ pub fn question(th: &Theme, answer: Answer) -> El {
     )
 }
 
-pub fn machine(
-    th: &Theme,
-    state: MachineState,
-    name: &str,
-    kind: &str,
-    threads: &[Status],
-    cpu: f32,
-    memory: (f32, &str),
-) -> El {
+/// A machine's last hour, oldest first: steady, busy and light.
+pub const LOAD_STAPLER: [f32; 24] = [
+    0.22, 0.3, 0.26, 0.41, 0.38, 0.33, 0.35, 0.52, 0.47, 0.4, 0.31, 0.29, 0.36, 0.44, 0.39, 0.42, 0.38, 0.35,
+    0.33, 0.37, 0.41, 0.36, 0.4, 0.38,
+];
+pub const LOAD_FORGE: [f32; 24] = [
+    0.55, 0.61, 0.72, 0.68, 0.8, 0.77, 0.85, 0.9, 0.88, 0.71, 0.66, 0.74, 0.83, 0.92, 0.95, 0.9, 0.86, 0.88,
+    0.91, 0.93, 0.89, 0.9, 0.92, 0.91,
+];
+pub const LOAD_RELAY: [f32; 24] = [
+    0.08, 0.1, 0.06, 0.12, 0.2, 0.15, 0.1, 0.08, 0.11, 0.14, 0.09, 0.07, 0.1, 0.18, 0.22, 0.16, 0.12, 0.1,
+    0.09, 0.11, 0.13, 0.12, 0.1, 0.12,
+];
+
+pub fn machine(th: &Theme, id: u32, state: MachineState, name: &str, kind: &str) -> El {
     let (note, code, action) = match state {
-        MachineState::Offline => (
-            "Last seen Tuesday at 21:40. 2 messages are queued for when it returns.",
-            None,
-            None,
-        ),
+        MachineState::Offline => ("Last seen Tuesday 21:40, 2 queued", None, None),
         MachineState::Mismatch => (
             "Runs ftlld 0.0.9, which speaks protocol 1. Update it to reach its threads.",
             None,
@@ -153,22 +142,27 @@ pub fn machine(
             Some("482 913"),
             Some(
                 Button::new("They match, connect")
-                    .tone(Tone::Signal)
+                    .tone(Tone::Primary)
                     .keys(Keys::Return)
                     .build(th),
             ),
         ),
         _ => ("", None, None),
     };
+    let (load, figures): (&[f32], [&str; 3]) = match (state, name) {
+        (MachineState::Busy, _) | (_, "forge") => (&LOAD_FORGE, ["CPU 91%", "MEM 44G", "7 threads"]),
+        (_, "relay-1") => (&LOAD_RELAY, ["CPU 12%", "MEM 3G", "3 threads"]),
+        _ => (&LOAD_STAPLER, ["CPU 38%", "MEM 21G", "4 threads"]),
+    };
     parts::machine_tile(
         th,
+        id,
         Machine {
             name,
             kind,
             state,
-            threads,
-            cpu,
-            memory,
+            load,
+            figures,
             note,
             code,
             action,
@@ -187,7 +181,7 @@ pub fn thread_menu_rows(th: &Theme, selected: usize) -> Vec<El> {
     let mut rows: Vec<El> = Vec::new();
     for (i, (label, danger, keys)) in items.into_iter().enumerate() {
         if danger {
-            rows.push(rune::el().w_full().h(1.0).my(space::X1).fill(th.edge_lo));
+            rows.push(rune::el().w_full().h(1.0).my(space::X1).fill(th.line));
         }
         rows.push(menu_row(th, label, i == selected, danger, keys));
     }

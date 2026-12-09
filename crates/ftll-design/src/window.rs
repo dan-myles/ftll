@@ -1,5 +1,5 @@
 //! What a host sets on its `App` so the design holds: the bundled fonts, the title bar, effect
-//! prewarming, and window translucency.
+//! prewarming, the dither compositor, and window translucency.
 
 use rune::{App, Chrome, WindowOptions};
 
@@ -16,9 +16,8 @@ pub const FAMILIES: (&str, &str) = ("Geist", "Geist Mono");
 /// The licence the fonts ship under, for an about screen or a bundle's notices.
 pub const FONT_LICENSE: &str = include_str!("../assets/fonts/OFL.txt");
 
-/// Where macOS draws the first traffic light, in window points: inside the sidebar pane, clear
-/// of its corner.
-pub const TRAFFIC_LIGHTS: (f32, f32) = (26.0, 27.0);
+/// Where macOS draws the first traffic light, in window points: in the sidebar's title row.
+pub const TRAFFIC_LIGHTS: (f32, f32) = (18.0, 18.0);
 
 /// The macOS traffic lights' rects `[x, y, w, h]` for [`TRAFFIC_LIGHTS`]: three 12 pt discs,
 /// 20 pt apart (AppKit's metrics), so tests can check nothing is drawn within 4 pt of them.
@@ -27,8 +26,8 @@ pub fn traffic_light_rects() -> [[f32; 4]; 3] {
     [0.0, 20.0, 40.0].map(|dx| [x + dx, y, 12.0, 12.0])
 }
 
-/// Where the sidebar's title row starts, past the traffic lights and their 4 pt clearance.
-pub const TITLE_INSET: f32 = 96.0;
+/// Where the sidebar's title row starts, past the traffic lights and their clearance.
+pub const TITLE_INSET: f32 = 86.0;
 
 /// The window appearance a user can change.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -38,9 +37,10 @@ pub struct WindowLook {
     pub translucent: bool,
 }
 
-/// Applies the design's window setup to `app`: full-size content with the traffic lights inside
-/// the sidebar, drag regions, effects prewarmed after the first frame, and translucency when
-/// `look` asks for it (one native material: the sidebar).
+/// Applies the design's window setup to `app`: full-size content with the traffic lights in the
+/// sidebar's title row, drag regions, effects prewarmed after the first frame, the dither
+/// compositor (`theme::dither::Dither`), and translucency when `look` asks for it (one native
+/// material: the sidebar).
 pub fn apply<S: 'static>(app: App<S>, look: WindowLook) -> App<S> {
     let app = app
         .chrome(Chrome {
@@ -48,7 +48,8 @@ pub fn apply<S: 'static>(app: App<S>, look: WindowLook) -> App<S> {
             traffic_lights: Some(TRAFFIC_LIGHTS),
             drag_regions: true,
         })
-        .prewarm_effects(true);
+        .prewarm_effects(true)
+        .compositor(crate::theme::dither::Dither::default());
     if look.translucent {
         app.window_options(WindowOptions {
             transparent: true,

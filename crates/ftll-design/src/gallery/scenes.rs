@@ -1,26 +1,26 @@
 use crate::kit;
 use crate::parts::{
-    self, Answer, BoardLook, Button, FieldState, Glyph, Keys, Look, MachineState, MessageState, PaneRow,
-    ToastKind, Tone, ToolState, answered_line, board_card, chip, count_pill, decision_card, decision_record,
-    dialog, empty_state, field, key_cap, lane, link_chip, live_mark, mark, menu, palette_empty, palette_item,
-    state_pill, tabs, toast, tool_group, tool_line, top_bar, user_message,
+    self, Answer, BoardLook, Button, FieldState, Keys, Look, MachineState, MessageState, PaneRow, ToastKind,
+    Tone, ToolState, answered_line, board_card, chip, count, decision_card, decision_record, dialog,
+    empty_line, field, key_cap, lane, link_chip, mark, menu, palette_empty, palette_item, segmented, state,
+    state_at, switch, tabs, toast, tool_group, tool_line, user_message,
 };
+use crate::theme::dither::{self, Spec, id};
 use crate::theme::text::{self, line, para};
-use crate::theme::{Status, Theme, glass, size, space};
+use crate::theme::{Status, Theme, glass, mark as ftll_mark, motion, radius, size, space};
 use rune::{El, TextEdit, Tx, col, el, row};
 use rune_kit::{
     ButtonVariant, Dialog, Markdown, Menu, MenuItem, Popover, Select, SelectAppearance, TextInput,
 };
 
 use super::fixtures::{self, Draft};
-use super::{Frame, G, data, screens};
+use super::{Frame, G, data, onboarding, screens};
 
 pub const INDEX: &str = "screen/fleet";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum On {
-    Field,
-    Pane,
+    Base,
     Card,
 }
 
@@ -34,20 +34,19 @@ fn hug(th: &Theme, on: On, content: El) -> El {
 
 fn place(th: &Theme, on: On, inner: El) -> El {
     let surface = match on {
-        On::Field => inner,
-        On::Pane => glass::pane(th, inner.padding(space::X2)),
+        On::Base => inner,
         On::Card => glass::card(th, inner.padding(space::X4)),
     };
     el().w_full()
         .h_full()
-        .child(crate::theme::field(th))
+        .fill(th.base)
         .child(col().w_full().h_full().center().padding(space::X8).child(surface))
 }
 
 fn pane_rows(th: &Theme, target: PaneRow) -> El {
     specimen(
         th,
-        On::Pane,
+        On::Base,
         size::SIDEBAR - 2.0 * space::X2,
         col()
             .w_full()
@@ -69,11 +68,7 @@ fn marks(th: &Theme, on: On) -> El {
             .w(120.0)
             .gap(space::X2 + 2.0)
             .center_y()
-            .child(if s == Status::Running {
-                live_mark(th, s)
-            } else {
-                mark(th, s)
-            })
+            .child(mark(th, s))
             .child(line(th, s.name(), text::UI).color(th.ink2))
     };
     specimen(
@@ -96,23 +91,12 @@ fn buttons(th: &Theme, look: Look) -> El {
             .center_y()
             .child(
                 Button::new("Allow once")
-                    .tone(Tone::Signal)
+                    .tone(Tone::Primary)
                     .keys(Keys::Return)
                     .look(look)
                     .build(th),
             )
-            .child(
-                Button::new("Open pull request")
-                    .tone(Tone::Action)
-                    .look(look)
-                    .build(th),
-            )
-            .child(
-                Button::new("Wait for Linux")
-                    .tone(Tone::Plain)
-                    .look(look)
-                    .build(th),
-            )
+            .child(Button::new("Wait for Linux").look(look).build(th))
             .child(
                 Button::new("Deny")
                     .tone(Tone::Quiet)
@@ -126,7 +110,7 @@ fn buttons(th: &Theme, look: Look) -> El {
 fn tabs_at(th: &Theme, on: usize, hover: Option<usize>, focus: Option<usize>) -> El {
     hug(
         th,
-        On::Pane,
+        On::Base,
         tabs(
             th,
             "tabs",
@@ -138,77 +122,19 @@ fn tabs_at(th: &Theme, on: usize, hover: Option<usize>, focus: Option<usize>) ->
     )
 }
 
-fn bar_over(th: &Theme, content: bool) -> El {
-    let bar = top_bar(
-        th,
-        "Outbox answers reach the captain",
-        vec![
-            chip(th, Some(Glyph::Folder), "ftll", false, Look::Rest),
-            chip(th, Some(Glyph::Branch), "feat/outbox-delivery", true, Look::Rest),
-            el().grow(1.0),
-            state_pill(th, Status::Waiting, "Waiting on you"),
-        ],
-    );
-    let under = col()
-        .absolute(space::X8, 4.0)
-        .w(640.0)
-        .gap(space::X2)
-        .child(para(th, data::STREAM, text::READ).color(th.ink))
-        .child(tool_line(
-            th,
-            ToolState::Done,
-            "Edited",
-            "crates/ftll-commander/src/outbox.rs",
-            "+34 −9",
-        ));
-    let mut stage = el().w(720.0).h(160.0).clip_soft(0.0);
-    if content {
-        stage = stage.child(under);
-    }
-    stage = stage.child(el().absolute(0.0, 20.0).w_full().px(space::X2).child(bar));
-    specimen(th, On::Field, 720.0, stage)
-}
-
-fn approval_scene(th: &Theme, state: &str) -> El {
+fn approval_scene(th: &Theme, which: &str) -> El {
     let cmd = "cargo sqlx migrate run --database-url sqlite://$HOME/.ftll/commander.db";
-    let body = match state {
-        "waiting" => fixtures::approval(
-            th,
-            "Run a command outside the worktree?",
-            "forge, 2 min ago",
-            cmd,
-            false,
-            false,
-        ),
-        "focused" => fixtures::approval(
-            th,
-            "Run a command outside the worktree?",
-            "forge, 2 min ago",
-            cmd,
-            true,
-            false,
-        ),
+    let q = "Run a command outside the worktree?";
+    let body = match which {
+        "waiting" => fixtures::approval(th, q, "forge, 2 min ago", cmd, false, false),
+        "focused" => fixtures::approval(th, q, "forge, 2 min ago", cmd, true, false),
         "allowed" => answered_line(th, true, "cargo sqlx migrate run"),
         "denied" => answered_line(th, false, "cargo sqlx migrate run"),
-        "expired" => fixtures::approval(
-            th,
-            "Run a command outside the worktree?",
-            "forge, 12 min ago",
-            cmd,
-            false,
-            true,
-        ),
+        "expired" => fixtures::approval(th, q, "forge, 12 min ago", cmd, false, true),
         _ => col()
             .w_full()
-            .gap(space::X2 + 2.0)
-            .child(fixtures::approval(
-                th,
-                "Run a command outside the worktree?",
-                "forge, 2 min ago",
-                cmd,
-                true,
-                false,
-            ))
+            .gap(space::X3)
+            .child(fixtures::approval(th, q, "forge, 2 min ago", cmd, true, false))
             .child(fixtures::approval(
                 th,
                 "Edit 3 files outside the project?",
@@ -218,7 +144,7 @@ fn approval_scene(th: &Theme, state: &str) -> El {
                 false,
             )),
     };
-    specimen(th, On::Field, size::MEASURE, body)
+    specimen(th, On::Base, size::MEASURE, body)
 }
 
 fn kit_scene(th: &Theme, s: &G, which: &str, frame: &mut Frame) -> El {
@@ -255,7 +181,7 @@ fn kit_scene(th: &Theme, s: &G, which: &str, frame: &mut Frame) -> El {
             .trigger(Button::new("forge").build(th))
             .title("forge")
             .description("Linux, 32 cores. 7 threads, 1 waiting on you.")
-            .child(para(th, "Runs ftlld 0.1.0 over SSH from studio.", text::UI).color(th.ink2))
+            .child(para(th, "Runs ftlld 0.1.0 over SSH from stapler.", text::UI).color(th.ink2))
             .open(true)
             .on_close(noop)
             .build(&k, layer),
@@ -334,7 +260,7 @@ fn kit_scene(th: &Theme, s: &G, which: &str, frame: &mut Frame) -> El {
                     "Commander",
                     TextInput::new(&TextEdit::new(""))
                         .label("Commander")
-                        .placeholder("Set by studio")
+                        .placeholder("Set by stapler")
                         .disabled(true)
                         .build(&k),
                 ))
@@ -369,10 +295,252 @@ fn kit_scene(th: &Theme, s: &G, which: &str, frame: &mut Frame) -> El {
             ),
     };
     let on = match which {
-        "markdown" | "code" => On::Field,
+        "markdown" | "code" => On::Base,
         _ => On::Card,
     };
-    specimen(th, on, if on == On::Field { size::MEASURE } else { 560.0 }, body)
+    specimen(th, on, if on == On::Base { size::MEASURE } else { 560.0 }, body)
+}
+
+fn ticks_scene(th: &Theme, s: &G) -> El {
+    let target = |i: usize, name: &str| {
+        let b = glass::card(
+            th,
+            row()
+                .key(format!("target-{name}"))
+                .w(200.0)
+                .h(64.0)
+                .center()
+                .child(line(th, name, text::UI_STRONG).color(th.ink)),
+        );
+        if s.decision_focus % 3 == i {
+            parts::ticks(b, th.ink2, "demo")
+        } else {
+            b
+        }
+    };
+    hug(
+        th,
+        On::Base,
+        row()
+            .gap(space::X8)
+            .child(target(0, "First"))
+            .child(target(1, "Second"))
+            .child(target(2, "Third")),
+    )
+}
+
+fn labels(th: &Theme) -> El {
+    specimen(
+        th,
+        On::Base,
+        440.0,
+        col()
+            .gap(space::X4)
+            .child(parts::label(th, "Waiting on you", th.signal))
+            .child(parts::label(th, "Machines", th.ink2))
+            .child(parts::label(th, "The commander", th.ink3))
+            .child(
+                row()
+                    .gap(space::X3)
+                    .center_y()
+                    .child(line(th, "Figures", text::UI).color(th.ink3))
+                    .child(line(th, "31 of 48 MB  6 s left  CPU 38%", text::FIGURE).color(th.ink2)),
+            ),
+    )
+}
+
+fn decode_steps(th: &Theme) -> El {
+    specimen(
+        th,
+        On::Base,
+        440.0,
+        col()
+            .gap(space::X3)
+            .children((0..=motion::DECODE_STEPS).map(|step| {
+                row()
+                    .gap(space::X4)
+                    .center_y()
+                    .child(
+                        line(th, format!("step {step}"), text::FIGURE)
+                            .color(th.ink3)
+                            .w(56.0),
+                    )
+                    .child(state_at(th, Status::Waiting, "Waiting on you", step))
+            })),
+    )
+}
+
+fn dither_mode(th: &Theme, s: &G, which: &str) -> El {
+    let tick = s.pacer.tick();
+    let cell = |name: &str, e: El| {
+        col()
+            .gap(space::X2 + 2.0)
+            .child(parts::label(th, name, th.ink3))
+            .child(e)
+    };
+    let body = match which {
+        "glyphs" => cell(
+            "Glyphs: the onboarding landscape",
+            dither::slot(th, id::SPECIMEN, Spec::glyphs(th, 2.0).fade(0.55)).w(620.0).h(240.0),
+        ),
+        "mark" => row()
+            .gap(space::X10)
+            .items_end()
+            .child(cell(
+                "Mark: resolved, 6 pt pixels",
+                dither::slot(th, id::SPECIMEN, Spec::mark(th, ftll_mark::HERO, 0.0)).size(300.0, 70.0),
+            ))
+            .child(cell("Mark: rects, 1.5 pt", row().h(70.0).center_y().child(parts::brand(th)))),
+        "bars" => col()
+            .w(640.0)
+            .gap(space::X3)
+            .child(
+                row()
+                    .w_full()
+                    .gap(space::X3)
+                    .child(col().grow(1.0).shrink().w(0.0).child(fixtures::machine(th, id::METER, MachineState::Online, "stapler", "commander")))
+                    .child(col().grow(1.0).shrink().w(0.0).child(fixtures::machine(th, id::METER + 1, MachineState::Busy, "forge", "linux, 32 cores"))),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(space::X3)
+                    .child(col().grow(1.0).shrink().w(0.0).child(fixtures::machine(th, id::METER + 2, MachineState::Online, "relay-1", "linux, vps")))
+                    .child(col().grow(1.0).shrink().w(0.0).child(fixtures::machine(th, id::METER + 3, MachineState::Offline, "attic", "linux"))),
+            ),
+        "progress" => cell(
+            "Progress: stepping at 12 fps",
+            col().w(420.0).child(parts::progress_block(th, id::PROGRESS, 0.64, true, tick, "31 of 48 MB", "6 s left")),
+        ),
+        "thinking" => cell("Thinking: stepping at 12 fps", parts::running(th, id::THINKING, tick, "Writing")),
+        "field" => cell(
+            "Field: empty states and card bands",
+            dither::slot(th, id::SPECIMEN, Spec::field(th, 4.0)).w(620.0).h(200.0),
+        ),
+        // A band flush with a card's rounded corners: the slot is cut by them.
+        "clip" => glass::card_at(
+            th,
+            col()
+                .w(520.0)
+                .clip_rounded(radius::STAGE)
+                .child(parts::band(th, id::SPECIMEN, Spec::glyphs(th, 3.0).intensity(1.0), 160.0))
+                .child(col().w_full().padding(space::X6).gap(space::X2).child(parts::label(th, "Rounded clip", th.ink3)).child(para(th, "The band's pixels stop at the card's 20 pt corners, as Rune clips its own fills.", text::READ).color(th.ink2))),
+            radius::STAGE,
+        ),
+        _ => el(),
+    };
+    hug(th, On::Base, body)
+}
+
+fn texture(th: &Theme) -> El {
+    specimen(
+        th,
+        On::Base,
+        560.0,
+        col()
+            .gap(space::X4)
+            .child(parts::empty_state(
+                th,
+                id::EMPTY,
+                parts::EMPTY_BAND,
+                "Texture",
+                "One field",
+                "Full, Quiet at 45%, or Off: a flat well in its place.",
+                Button::new("Open Settings").build(th),
+            ))
+            .child(fixtures::machine(
+                th,
+                id::METER,
+                MachineState::Online,
+                "stapler",
+                "commander",
+            )),
+    )
+}
+
+/// Every dither mode and every status mark on one sheet.
+fn dither_specimen(th: &Theme, s: &G) -> El {
+    let tick = s.pacer.tick();
+    let cell = |name: &str, e: El| {
+        col()
+            .gap(space::X2 + 2.0)
+            .child(parts::label(th, name, th.ink3))
+            .child(e)
+    };
+    el().w_full().h_full().fill(th.base).child(
+        col()
+            .w_full()
+            .h_full()
+            .padding(space::X10)
+            .gap(space::X8)
+            .child(cell(
+                "Glyphs: onboarding landscape",
+                dither::slot(th, id::SPECIMEN, Spec::glyphs(th, 2.0).fade(0.55))
+                    .w_full()
+                    .h(260.0),
+            ))
+            .child(
+                row()
+                    .w_full()
+                    .gap(space::X12)
+                    .items_end()
+                    .child(cell(
+                        "Mark: resolved",
+                        dither::slot(th, id::SPECIMEN + 1, Spec::mark(th, ftll_mark::HERO, 0.0))
+                            .size(300.0, 70.0),
+                    ))
+                    .child(cell(
+                        "Mark: rects",
+                        row().h(70.0).center_y().child(parts::brand(th)),
+                    ))
+                    .child(cell(
+                        "Bars: machine load",
+                        dither::slot(th, id::SPECIMEN + 2, Spec::bars(th, &fixtures::LOAD_FORGE))
+                            .size(240.0, size::METER),
+                    ))
+                    .child(cell(
+                        "Progress",
+                        col().w(260.0).child(parts::progress_block(
+                            th,
+                            id::PROGRESS,
+                            0.64,
+                            true,
+                            tick,
+                            "31 of 48 MB",
+                            "6 s left",
+                        )),
+                    ))
+                    .child(cell("Thinking", parts::thinking(th, id::THINKING, tick, th.ink2))),
+            )
+            .child(cell(
+                "Field: empty states, card bands",
+                dither::slot(th, id::SPECIMEN + 3, Spec::field(th, 4.0))
+                    .w_full()
+                    .h(150.0),
+            ))
+            .child(
+                row()
+                    .gap(space::X5)
+                    .children(Status::ALL.map(|st| parts::marked(th, st, st.name()))),
+            ),
+    )
+}
+
+fn sidebar_brand(th: &Theme, place: parts::BrandPlace) -> El {
+    el().w_full().h_full().fill(th.base).child(
+        row()
+            .w_full()
+            .h_full()
+            .child(
+                glass::pane(th, el().w(size::SIDEBAR).h_full(), glass::RIGHT).child(screens::sidebar(
+                    th,
+                    screens::Here::Fleet,
+                    place,
+                    false,
+                )),
+            )
+            .child(el().grow(1.0)),
+    )
 }
 
 macro_rules! scenes {
@@ -401,11 +569,12 @@ scenes! {
     "pane/row/focus" => |th, _, _| pane_rows(th, PaneRow::new("Right panel: diff tab").thread().status(Status::Idle).meta("3h").look(Look::Focus)),
     "pane/row/renaming" => |th, _, _| pane_rows(th, PaneRow::new("Right panel: diff tab").thread().status(Status::Idle).renaming()),
     "pane/row/dragging" => |th, _, _| pane_rows(th, PaneRow::new("Right panel: diff tab").thread().status(Status::Idle).meta("3h").dragging()),
-    "pane/count-pill/rest" => |th, _, _| specimen(th, On::Pane, 248.0, parts::nav_row(th, "Needs you", false, Some(count_pill(th, 3)))),
+    "pane/count/rest" => |th, _, _| specimen(th, On::Base, 244.0, parts::nav_row(th, "Needs you", false, Some(count(th, 3)))),
+    "pane/sidebar/brand-header" => |th, _, _| sidebar_brand(th, parts::BrandPlace::Header),
+    "pane/sidebar/brand-title-row" => |th, _, _| sidebar_brand(th, parts::BrandPlace::TitleRow),
 
-    "status/mark/on-pane" => |th, _, _| marks(th, On::Pane),
+    "status/mark/on-base" => |th, _, _| marks(th, On::Base),
     "status/mark/on-card" => |th, _, _| marks(th, On::Card),
-    "status/mark/on-field" => |th, _, _| marks(th, On::Field),
 
     "control/button/rest" => |th, _, _| buttons(th, Look::Rest),
     "control/button/hover" => |th, _, _| buttons(th, Look::Hover),
@@ -413,41 +582,63 @@ scenes! {
     "control/button/focus" => |th, _, _| buttons(th, Look::Focus),
     "control/button/disabled" => |th, _, _| buttons(th, Look::Disabled),
     "control/button/busy" => |th, _, _| buttons(th, Look::Busy),
-    "control/key-cap/rest" => |th, _, _| hug(th, On::Pane, row().gap(space::X2).child(key_cap(th, Keys::Text("esc"))).child(key_cap(th, Keys::Return)).child(key_cap(th, Keys::CmdReturn)).child(key_cap(th, Keys::Text("⌘ 2")))),
-    "control/chip/rest" => |th, _, _| hug(th, On::Card, row().gap(space::X2).child(chip(th, Some(Glyph::Folder), "ftll", false, Look::Rest)).child(chip(th, None, "forge", false, Look::Rest)).child(chip(th, Some(Glyph::Branch), "feat/outbox-delivery", true, Look::Rest))),
-    "control/chip/hover" => |th, _, _| hug(th, On::Card, row().gap(space::X2).child(link_chip(th, Some(Glyph::Folder), "ftll", false)).child(chip(th, Some(Glyph::Branch), "feat/outbox-delivery", true, Look::Hover))),
-    "control/state-pill/waiting" => |th, _, _| hug(th, On::Card, row().child(state_pill(th, Status::Waiting, "Waiting on you"))),
-    "control/state-pill/running" => |th, _, _| hug(th, On::Card, row().child(state_pill(th, Status::Running, "Running"))),
-    "control/state-pill/failed" => |th, _, _| hug(th, On::Card, row().child(state_pill(th, Status::Failed, "Failed"))),
+    "control/button/large" => |th, _, _| hug(th, On::Card, row().gap(space::X3).child(Button::new("Continue").tone(Tone::Primary).keys(Keys::Return).large().build(th)).child(Button::new("Back").tone(Tone::Quiet).keys(Keys::Text("esc")).large().build(th))),
+    "control/key-cap/rest" => |th, _, _| hug(th, On::Base, row().gap(space::X2).child(key_cap(th, Keys::Text("esc"))).child(key_cap(th, Keys::Return)).child(key_cap(th, Keys::CmdReturn)).child(key_cap(th, Keys::Text("⌘2")))),
+    "control/chip/rest" => |th, _, _| hug(th, On::Base, row().gap(space::X2).child(chip(th, "ftll", false, Look::Rest)).child(chip(th, "forge", false, Look::Rest)).child(chip(th, "feat/outbox-delivery", true, Look::Rest))),
+    "control/chip/hover" => |th, _, _| hug(th, On::Base, row().gap(space::X2).child(link_chip(th, "ftll", false)).child(chip(th, "feat/outbox-delivery", true, Look::Hover))),
+    "control/state/waiting" => |th, _, _| hug(th, On::Base, row().child(state(th, Status::Waiting, "Waiting on you"))),
+    "control/state/running" => |th, _, _| hug(th, On::Base, row().child(state(th, Status::Running, "Running"))),
+    "control/state/failed" => |th, _, _| hug(th, On::Base, row().child(state(th, Status::Failed, "Failed"))),
+    "control/state/done" => |th, _, _| hug(th, On::Base, row().child(state(th, Status::Done, "Done"))),
     "control/tabs/first" => |th, _, _| tabs_at(th, 0, None, None),
     "control/tabs/middle" => |th, _, _| tabs_at(th, 2, None, None),
     "control/tabs/last" => |th, _, _| tabs_at(th, 3, None, None),
     "control/tabs/hover" => |th, _, _| tabs_at(th, 0, Some(1), None),
     "control/tabs/focus" => |th, _, _| tabs_at(th, 0, None, Some(0)),
+    "control/segmented/rest" => |th, _, _| hug(th, On::Card, row().gap(space::X4).child(segmented(th, "theme", &["System", "Dark", "Light"], 1)).child(segmented(th, "motion", &["Full", "Reduced"], 0))),
+    "control/switch/states" => |th, _, _| hug(th, On::Card, row().gap(space::X4).child(switch(th, "on", true)).child(switch(th, "off", false))),
     "control/field/empty" => |th, _, _| specimen(th, On::Card, 360.0, field(th, "Machine name", "forge", "", FieldState::Empty, "")),
     "control/field/filled" => |th, _, _| specimen(th, On::Card, 360.0, field(th, "Machine name", "forge", "relay-1", FieldState::Filled, "")),
     "control/field/focus" => |th, _, _| specimen(th, On::Card, 360.0, field(th, "Machine name", "forge", "relay-1", FieldState::Focus, "")),
     "control/field/invalid" => |th, _, _| specimen(th, On::Card, 360.0, field(th, "Machine name", "forge", "relay one", FieldState::Invalid, "Use letters, digits and dashes.")),
 
-    "bar/top-bar/over-nothing" => |th, _, _| bar_over(th, false),
-    "bar/top-bar/over-content" => |th, _, _| bar_over(th, true),
+    "pixel/ticks/rest" => |th, s, _| ticks_scene(th, s),
+    "pixel/cursor/rest" => |th, _, _| hug(th, On::Card, parts::palette_query(th, "out")),
+    "pixel/label/caps" => |th, _, _| labels(th),
+    "pixel/label/sentence-case" => |th, _, _| labels(th),
+    "pixel/label/decode" => |th, _, _| decode_steps(th),
+    "pixel/plan/rest" => |th, _, _| hug(th, On::Base, row().gap(space::X3).center_y().child(parts::plan_bar(th, &[Status::Done, Status::Done, Status::Done, Status::Waiting, Status::Running, Status::Failed, Status::Idle, Status::Idle])).child(line(th, "3 of 8 merged, 1 waits on you", text::UI).color(th.ink2))),
+    "pixel/brand/mark" => |th, _, _| hug(th, On::Base, parts::brand(th)),
 
-    "transcript/user-message/rest" => |th, _, _| specimen(th, On::Field, size::MEASURE, user_message(th, "When I answer a decision in the Outbox the captain never hears about it. Find where the answer is dropped and wire it through.", MessageState::Rest)),
-    "transcript/user-message/hover" => |th, _, _| specimen(th, On::Field, size::MEASURE, user_message(th, "When I answer a decision in the Outbox the captain never hears about it. Find where the answer is dropped and wire it through.", MessageState::Hover)),
-    "transcript/user-message/editing" => |th, _, _| specimen(th, On::Field, size::MEASURE, user_message(th, "When I answer a decision in the Outbox the captain never hears about it. Find where the answer is dropped and wire it through.", MessageState::Editing)),
-    "transcript/user-message/queued" => |th, _, _| specimen(th, On::Field, size::MEASURE, user_message(th, "Then run the commander tests and open the pull request.", MessageState::Queued)),
+    "dither/glyphs/rest" => |th, s, _| dither_mode(th, s, "glyphs"),
+    "dither/mark/rest" => |th, s, _| dither_mode(th, s, "mark"),
+    "dither/bars/machines" => |th, s, _| dither_mode(th, s, "bars"),
+    "dither/progress/live" => |th, s, _| dither_mode(th, s, "progress"),
+    "dither/thinking/live" => |th, s, _| dither_mode(th, s, "thinking"),
+    "dither/field/rest" => |th, s, _| dither_mode(th, s, "field"),
+    "dither/clip/rounded" => |th, s, _| dither_mode(th, s, "clip"),
+    "dither/texture/full" => |th, _, _| texture(th),
+    "dither/texture/quiet" => |th, _, _| texture(th),
+    "dither/texture/off" => |th, _, _| texture(th),
+    "dither/specimen" => |th, s, _| dither_specimen(th, s),
+
+    "transcript/user-message/rest" => |th, _, _| specimen(th, On::Base, size::MEASURE, user_message(th, "When I answer a decision in the Outbox the captain never hears about it. Find where the answer is dropped and wire it through.", MessageState::Rest)),
+    "transcript/user-message/hover" => |th, _, _| specimen(th, On::Base, size::MEASURE, user_message(th, "When I answer a decision in the Outbox the captain never hears about it. Find where the answer is dropped and wire it through.", MessageState::Hover)),
+    "transcript/user-message/editing" => |th, _, _| specimen(th, On::Base, size::MEASURE, user_message(th, "When I answer a decision in the Outbox the captain never hears about it. Find where the answer is dropped and wire it through.", MessageState::Editing)),
+    "transcript/user-message/queued" => |th, _, _| specimen(th, On::Base, size::MEASURE, user_message(th, "Then run the commander tests and open the pull request.", MessageState::Queued)),
     "transcript/markdown/settled" => |th, s, l| kit_scene(th, s, "markdown", l),
-    "transcript/markdown/streaming" => |th, _, _| specimen(th, On::Field, size::MEASURE, rune::text(data::streamed(data::MID_STREAM)).key("streaming").font(th.text(text::READ)).color(th.ink).wrap().max_w(size::PROSE).reveal(crate::theme::motion::reveal(th) as f32)),
-    "transcript/tool-line/running" => |th, _, _| specimen(th, On::Field, size::MEASURE, tool_line(th, ToolState::Running, "Running", "cargo check -p ftll-commander", "8 s")),
-    "transcript/tool-line/done" => |th, _, _| specimen(th, On::Field, size::MEASURE, tool_line(th, ToolState::Done, "Edited", "crates/ftll-commander/src/outbox.rs", "+34 −9")),
-    "transcript/tool-line/failed" => |th, _, _| specimen(th, On::Field, size::MEASURE, tool_line(th, ToolState::Failed, "Ran", "cargo test -p ftll-commander", "2 failed")),
-    "transcript/tool-line/waiting" => |th, _, _| specimen(th, On::Field, size::MEASURE, tool_line(th, ToolState::Waiting, "Waiting to run", "cargo sqlx migrate run", "needs you")),
-    "transcript/tool-line/collapsed" => |th, _, _| specimen(th, On::Field, size::MEASURE, tool_group(th, "group", "Read 1 file, searched once, edited 2 files", vec![], false)),
-    "transcript/tool-line/expanded" => |th, _, _| specimen(th, On::Field, size::MEASURE, tool_group(th, "group", "Read 1 file, searched once, edited 2 files", vec![
+    "transcript/markdown/streaming" => |th, _, _| specimen(th, On::Base, size::MEASURE, rune::text(data::streamed(data::MID_STREAM)).key("streaming").font(th.text(text::READ)).color(th.ink).wrap().max_w(size::PROSE).reveal(motion::reveal(th) as f32)),
+    "transcript/running/writing" => |th, s, _| specimen(th, On::Base, size::MEASURE, col().gap(space::X2).child(para(th, data::streamed(data::MID_STREAM), text::READ).color(th.ink).max_w(size::PROSE)).child(parts::running(th, id::THINKING, s.pacer.tick(), "Writing"))),
+    "transcript/tool-line/running" => |th, _, _| specimen(th, On::Base, size::MEASURE, tool_line(th, ToolState::Running, "Running", "cargo check -p ftll-commander", "8 s")),
+    "transcript/tool-line/done" => |th, _, _| specimen(th, On::Base, size::MEASURE, tool_line(th, ToolState::Done, "Edited", "crates/ftll-commander/src/outbox.rs", "+34 -9")),
+    "transcript/tool-line/failed" => |th, _, _| specimen(th, On::Base, size::MEASURE, tool_line(th, ToolState::Failed, "Ran", "cargo test -p ftll-commander", "2 failed")),
+    "transcript/tool-line/waiting" => |th, _, _| specimen(th, On::Base, size::MEASURE, tool_line(th, ToolState::Waiting, "Waiting", "cargo sqlx migrate run", "needs you")),
+    "transcript/tool-line/collapsed" => |th, _, _| specimen(th, On::Base, size::MEASURE, tool_group(th, "group", "Read 1 file, searched once, edited 2 files", vec![], false)),
+    "transcript/tool-line/expanded" => |th, _, _| specimen(th, On::Base, size::MEASURE, tool_group(th, "group", "Read 1 file, searched once, edited 2 files", vec![
         tool_line(th, ToolState::Done, "Read", "crates/ftll-commander/src/outbox.rs", "212 lines"),
         tool_line(th, ToolState::Done, "Searched", "rg -n \"Answered\" crates/", "7 matches"),
-        tool_line(th, ToolState::Done, "Edited", "crates/ftll-commander/src/outbox.rs", "+34 −9"),
-        tool_line(th, ToolState::Done, "Edited", "crates/ftll-commander/src/captain.rs", "+19 −6"),
+        tool_line(th, ToolState::Done, "Edited", "crates/ftll-commander/src/outbox.rs", "+34 -9"),
+        tool_line(th, ToolState::Done, "Edited", "crates/ftll-commander/src/captain.rs", "+19 -6"),
     ], true)),
 
     "dock/approval/waiting" => |th, _, _| approval_scene(th, "waiting"),
@@ -456,51 +647,53 @@ scenes! {
     "dock/approval/denied" => |th, _, _| approval_scene(th, "denied"),
     "dock/approval/expired" => |th, _, _| approval_scene(th, "expired"),
     "dock/approval/stacked" => |th, _, _| approval_scene(th, "stacked"),
-    "dock/question/waiting" => |th, _, _| specimen(th, On::Field, size::MEASURE, fixtures::question(th, Answer::Pending { chosen: None })),
-    "dock/question/chosen" => |th, _, _| specimen(th, On::Field, size::MEASURE, fixtures::question(th, Answer::Pending { chosen: Some(0) })),
-    "dock/question/answered" => |th, _, _| specimen(th, On::Field, size::MEASURE, fixtures::question(th, Answer::Chose(fixtures::OPTIONS[0].0))),
-    "dock/composer/empty" => |th, _, _| specimen(th, On::Field, size::MEASURE, fixtures::composer(th, "Ask forge to do something", "", Draft::Empty)),
-    "dock/composer/typing" => |th, _, _| specimen(th, On::Field, size::MEASURE, fixtures::composer(th, "", "Wire the answer through to the captain and add a test that", Draft::Typing)),
-    "dock/composer/running" => |th, _, _| specimen(th, On::Field, size::MEASURE, fixtures::composer(th, "Queue a follow-up", "", Draft::Running)),
-    "dock/composer/disabled" => |th, _, _| specimen(th, On::Field, size::MEASURE, fixtures::composer(th, "", "", Draft::Disabled)),
-    "dock/composer/attachments" => |th, _, _| specimen(th, On::Field, size::MEASURE, fixtures::composer(th, "Say what to do with them", "", Draft::Attachments)),
-    "dock/composer/queued" => |th, _, _| specimen(th, On::Field, size::MEASURE, fixtures::composer(th, "Queue another", "", Draft::Queued)),
-    "dock/composer/drag-over" => |th, _, _| specimen(th, On::Field, size::MEASURE, fixtures::composer(th, "Ask forge to do something", "", Draft::DragOver)),
+    "dock/question/waiting" => |th, _, _| specimen(th, On::Base, size::MEASURE, fixtures::question(th, Answer::Pending { chosen: None, typed: false })),
+    "dock/question/chosen" => |th, _, _| specimen(th, On::Base, size::MEASURE, fixtures::question(th, Answer::Pending { chosen: Some(0), typed: false })),
+    "dock/question/answered" => |th, _, _| specimen(th, On::Base, size::MEASURE, fixtures::question(th, Answer::Chose(fixtures::OPTIONS[0].0))),
+    "dock/composer/empty" => |th, _, _| specimen(th, On::Base, size::MEASURE, fixtures::composer(th, "Ask forge to do something", "", Draft::Empty)),
+    "dock/composer/typing" => |th, _, _| specimen(th, On::Base, size::MEASURE, fixtures::composer(th, "", "Wire the answer through to the captain and add a test that", Draft::Typing)),
+    "dock/composer/running" => |th, _, _| specimen(th, On::Base, size::MEASURE, fixtures::composer(th, "Queue a follow-up", "", Draft::Running)),
+    "dock/composer/disabled" => |th, _, _| specimen(th, On::Base, size::MEASURE, fixtures::composer(th, "", "", Draft::Disabled)),
+    "dock/composer/attachments" => |th, _, _| specimen(th, On::Base, size::MEASURE, fixtures::composer(th, "Say what to do with them", "", Draft::Attachments)),
+    "dock/composer/queued" => |th, _, _| specimen(th, On::Base, size::MEASURE, fixtures::composer(th, "Queue another", "", Draft::Queued)),
+    "dock/composer/drag-over" => |th, _, _| specimen(th, On::Base, size::MEASURE, fixtures::composer(th, "Ask forge to do something", "", Draft::DragOver)),
 
-    "fleet/decision/rest" => |th, _, _| specimen(th, On::Field, 900.0, decision_card(th, false, "Glass popover rims", "thread on relay-1, 6 min ago", "Wants to edit 3 files in ~/.cargo/git/checkouts/rune.", None, vec![Button::new("Allow once").build(th), Button::new("Deny").tone(Tone::Quiet).build(th)])),
-    "fleet/decision/focused" => |th, _, _| specimen(th, On::Field, 900.0, decision_card(th, true, "Parity", "captain in ftll, 2 min ago", "PR 41 is green on macOS. The Linux check is still queued behind forge. Merge now or wait?", None, vec![Button::new("Merge now").tone(Tone::Signal).keys(Keys::Return).build(th), Button::new("Wait for Linux").build(th)])),
-    "fleet/decision/answering" => |th, _, _| specimen(th, On::Field, 900.0, decision_card(th, true, "Parity", "captain in ftll, 2 min ago", "PR 41 is green on macOS. The Linux check is still queued behind forge. Merge now or wait?", None, vec![Button::new("Merge now").tone(Tone::Signal).look(Look::Busy).build(th), Button::new("Wait for Linux").look(Look::Disabled).build(th)])),
-    "fleet/decision/answered" => |th, _, _| specimen(th, On::Field, 900.0, col().w_full().child(line(th, "Answered today", text::UI).color(th.ink3).px(space::X4).pb(space::X1)).child(decision_record(th, "Parity", "Merged PR 41", "2 min ago")).child(decision_record(th, "Glass popover rims", "Allowed once", "6 min ago"))),
-    "fleet/machine/online" => |th, _, _| specimen(th, On::Field, 360.0, fixtures::machine(th, MachineState::Online, "relay-1", "Linux, VPS", &[Status::Running, Status::Waiting, Status::Done], 0.12, (0.37, "3 GB"))),
-    "fleet/machine/busy" => |th, _, _| specimen(th, On::Field, 360.0, fixtures::machine(th, MachineState::Busy, "forge", "Linux, 32 cores", &[Status::Running, Status::Running, Status::Running, Status::Waiting, Status::Running, Status::Failed, Status::Running], 0.91, (0.69, "44 GB"))),
-    "fleet/machine/offline" => |th, _, _| specimen(th, On::Field, 360.0, fixtures::machine(th, MachineState::Offline, "attic", "Linux", &[], 0.0, (0.0, ""))),
-    "fleet/machine/mismatch" => |th, _, _| specimen(th, On::Field, 360.0, fixtures::machine(th, MachineState::Mismatch, "forge", "Linux, 32 cores", &[], 0.0, (0.0, ""))),
-    "fleet/machine/pairing" => |th, _, _| specimen(th, On::Field, 360.0, fixtures::machine(th, MachineState::Pairing, "forge", "Linux, joining", &[], 0.0, (0.0, ""))),
+    "fleet/decision/table" => |th, s, _| specimen(th, On::Base, 900.0, screens::fleet_decisions(th, s.decision_focus)),
+    "fleet/decision/rest" => |th, _, _| specimen(th, On::Base, 900.0, decision_card(th, false, "Popover rims", "thread on relay-1, 6 min ago", "Wants to edit 3 files in ~/.cargo/git/checkouts/rune.", None, vec![Button::new("Allow once").build(th), Button::new("Deny").tone(Tone::Quiet).build(th)])),
+    "fleet/decision/focused" => |th, _, _| specimen(th, On::Base, 900.0, decision_card(th, true, "Parity", "captain in ftll, 2 min ago", "PR 41 is green on macOS. The Linux check is still queued behind forge. Merge now or wait?", None, vec![Button::new("Merge now").tone(Tone::Primary).keys(Keys::Return).build(th), Button::new("Wait for Linux").build(th)])),
+    "fleet/decision/answering" => |th, _, _| specimen(th, On::Base, 900.0, decision_card(th, true, "Parity", "captain in ftll, 2 min ago", "PR 41 is green on macOS. The Linux check is still queued behind forge. Merge now or wait?", None, vec![Button::new("Merge now").tone(Tone::Primary).look(Look::Busy).build(th), Button::new("Wait for Linux").look(Look::Disabled).build(th)])),
+    "fleet/decision/answered" => |th, _, _| specimen(th, On::Base, 900.0, col().w_full().child(parts::heading(th, "Answered today", "2")).child(decision_record(th, "Parity", "Merged PR 41", "2 min ago")).child(decision_record(th, "Popover rims", "Allowed once", "6 min ago"))),
+    "fleet/machine/online" => |th, _, _| specimen(th, On::Base, 360.0, fixtures::machine(th, id::METER, MachineState::Online, "relay-1", "linux, vps")),
+    "fleet/machine/busy" => |th, _, _| specimen(th, On::Base, 360.0, fixtures::machine(th, id::METER, MachineState::Busy, "forge", "linux, 32 cores")),
+    "fleet/machine/offline" => |th, _, _| specimen(th, On::Base, 360.0, fixtures::machine(th, id::METER, MachineState::Offline, "attic", "linux")),
+    "fleet/machine/mismatch" => |th, _, _| specimen(th, On::Base, 360.0, fixtures::machine(th, id::METER, MachineState::Mismatch, "forge", "linux, 32 cores")),
+    "fleet/machine/pairing" => |th, _, _| specimen(th, On::Base, 360.0, fixtures::machine(th, id::METER, MachineState::Pairing, "forge", "linux, joining")),
 
-    "board/card/rest" => |th, _, _| specimen(th, On::Field, 260.0, board_card(th, Status::Running, "Right panel: diff tab", "Parity on forge", "#45", BoardLook::Rest)),
-    "board/card/hover" => |th, _, _| specimen(th, On::Field, 260.0, board_card(th, Status::Running, "Right panel: diff tab", "Parity on forge", "#45", BoardLook::Hover)),
-    "board/card/waiting" => |th, _, _| specimen(th, On::Field, 260.0, board_card(th, Status::Waiting, "Answers resume the captain that asked", "Parity on forge", "#44", BoardLook::Rest)),
-    "board/card/done" => |th, _, _| specimen(th, On::Field, 260.0, board_card(th, Status::Done, "Event log in SQLite", "You, Monday", "PR 35", BoardLook::Rest)),
-    "board/card/dragging" => |th, _, _| specimen(th, On::Field, 260.0, board_card(th, Status::Idle, "Command palette", "Unassigned", "#49", BoardLook::Dragging)),
-    "board/lane/drop-target" => |th, _, _| specimen(th, On::Field, 560.0, row().w_full().gap(space::X2 + 2.0)
-        .child(lane(th, "Backlog", 2, vec![board_card(th, Status::Idle, "Settings", "Unassigned", "#50", BoardLook::Rest)], false))
+    "board/card/rest" => |th, _, _| specimen(th, On::Base, 260.0, board_card(th, Status::Running, "Right panel: diff tab", "Parity on forge", "#45", BoardLook::Rest)),
+    "board/card/hover" => |th, _, _| specimen(th, On::Base, 260.0, board_card(th, Status::Running, "Right panel: diff tab", "Parity on forge", "#45", BoardLook::Hover)),
+    "board/card/waiting" => |th, _, _| specimen(th, On::Base, 260.0, board_card(th, Status::Waiting, "Answers resume the captain that asked", "Parity on forge", "#44", BoardLook::Rest)),
+    "board/card/done" => |th, _, _| specimen(th, On::Base, 260.0, board_card(th, Status::Done, "Event log in SQLite", "You, Monday", "PR 35", BoardLook::Rest)),
+    "board/card/dragging" => |th, _, _| specimen(th, On::Base, 260.0, board_card(th, Status::Idle, "Command palette", "unassigned", "#49", BoardLook::Dragging)),
+    "board/lane/drop-target" => |th, _, _| specimen(th, On::Base, 560.0, row().w_full().gap(space::X3)
+        .child(lane(th, "Backlog", 2, vec![board_card(th, Status::Idle, "Settings", "unassigned", "#50", BoardLook::Rest)], false))
         .child(lane(th, "In flight", 1, vec![board_card(th, Status::Running, "Terminal over the protocol", "Parity on relay-1", "#46", BoardLook::Rest)], true))),
 
     "float/palette/open" => |th, s, l| screens::thread(th, s, (l.width, l.height), Some(parts::palette_layer(th, Some(screens::palette_over(th, parts::palette_query(th, "out"), (l.width, l.height))), (l.width, l.height), |s: &mut G, _: &mut Tx| s.palette = false))),
     "float/palette/filtered" => |th, s, l| screens::thread(th, s, (l.width, l.height), Some(parts::palette_layer(th, Some(parts::palette(th, parts::palette_query(th, "sqlx"), vec![
         parts::list_group(th, "Waiting on you"),
-        palette_item(th, true, Some(Status::Waiting), "Run cargo sqlx migrate run", "Approval on forge", Some(Keys::Return)),
+        palette_item(th, true, Some(Status::Waiting), "Run cargo sqlx migrate run", "approval on forge", Some(Keys::Return)),
     ], 1, (l.width, l.height))), (l.width, l.height), |s: &mut G, _: &mut Tx| s.palette = false))),
     "float/palette/empty" => |th, s, l| screens::thread(th, s, (l.width, l.height), Some(parts::palette_layer(th, Some(parts::palette(th, parts::palette_query(th, "rollback attic"), vec![palette_empty(th)], 0, (l.width, l.height))), (l.width, l.height), |s: &mut G, _: &mut Tx| s.palette = false))),
     "float/menu/open" => |th, s, l| screens::thread(th, s, (l.width, l.height), Some(menu_layer(th, false))),
     "float/menu/nested" => |th, s, l| screens::thread(th, s, (l.width, l.height), Some(menu_layer(th, true))),
-    "float/dialog/rest" => |th, s, l| screens::thread(th, s, (l.width, l.height), Some(dialog(th, "Route this thread to relay-1?", "Its worktree is copied to relay-1 and the agent continues there. forge keeps the branch.", vec![Button::new("Cancel").tone(Tone::Quiet).keys(Keys::Text("esc")).build(th), Button::new("Route to relay-1").tone(Tone::Action).keys(Keys::Return).build(th)]))),
-    "float/dialog/destructive" => |th, s, l| screens::thread(th, s, (l.width, l.height), Some(dialog(th, "Delete this thread?", "Its transcript and its worktree on forge are removed. The branch stays.", vec![Button::new("Keep it").tone(Tone::Quiet).keys(Keys::Text("esc")).build(th), destructive(th)]))),
+    "float/dialog/rest" => |th, s, l| screens::thread(th, s, (l.width, l.height), Some(dialog(th, "Route this thread to relay-1?", "Its worktree is copied to relay-1 and the agent continues there. forge keeps the branch.", vec![Button::new("Cancel").tone(Tone::Quiet).keys(Keys::Text("esc")).build(th), Button::new("Route to relay-1").tone(Tone::Primary).keys(Keys::Return).build(th)]))),
+    "float/dialog/destructive" => |th, s, l| screens::thread(th, s, (l.width, l.height), Some(dialog(th, "Delete this thread?", "Its transcript and its worktree on forge are removed. The branch stays.", vec![Button::new("Keep it").tone(Tone::Quiet).keys(Keys::Text("esc")).build(th), Button::new("Delete thread").keys(Keys::CmdReturn).build(th)]))),
     "float/toast/info" => |th, s, l| screens::thread(th, s, (l.width, l.height), Some(toast_layer(th, ToastKind::Info, "Pull request 41 merged", "", "View"))),
     "float/toast/error" => |th, s, l| screens::thread(th, s, (l.width, l.height), Some(toast_layer(th, ToastKind::Error, "forge stopped answering", "Its 7 threads keep running and resume when it returns.", "Retry"))),
     "float/toast/decision" => |th, s, l| screens::thread(th, s, (l.width, l.height), Some(toast_layer(th, ToastKind::Decision, "Parity is waiting on you", "Merge PR 41 now or wait for Linux?", "Open"))),
 
-    "empty/state/threads" => |th, _, _| specimen(th, On::Field, size::PROSE, empty_state(th, "No threads in ftll yet", "A thread is one agent working in its own worktree on one of your machines.", Button::new("New thread").tone(Tone::Action).keys(Keys::Text("⌘ N")).build(th))),
+    "empty/state/needs-you" => |th, _, _| specimen(th, On::Base, 860.0, parts::empty_state(th, id::EMPTY, parts::EMPTY_BAND, "Needs you", "Nothing is waiting on you", "14 threads are running on 3 machines. When one of them needs a decision it lands here and in the sidebar, and nowhere else.", parts::action_with_key(th, "Open Fleet", "⌘1"))),
+    "empty/state/threads" => |th, _, _| specimen(th, On::Base, size::PROSE, empty_line(th, "No threads in ftll yet", "A thread is one agent working in its own worktree on one of your machines.", Button::new("New thread").tone(Tone::Primary).keys(Keys::Text("⌘N")).build(th))),
 
     "kit/markdown/document" => |th, s, l| kit_scene(th, s, "markdown", l),
     "kit/code/rust" => |th, s, l| kit_scene(th, s, "code", l),
@@ -513,26 +706,34 @@ scenes! {
     "kit/button/variants" => |th, s, l| kit_scene(th, s, "button", l),
 
     "screen/fleet" => |th, s, l| screens::fleet(th, s, (l.width, l.height)),
+    "screen/fleet-presence" => |th, s, l| screens::fleet(th, s, (l.width, l.height)),
+    "screen/fleet-brand-title-row" => |th, s, l| screens::fleet(th, s, (l.width, l.height)),
+    "screen/needs" => |th, s, l| screens::needs(th, s, (l.width, l.height)),
+    "screen/empty" => |th, s, l| screens::empty(th, s, (l.width, l.height)),
     "screen/thread" => |th, s, l| screens::thread(th, s, (l.width, l.height), None),
+    "screen/thread-presence" => |th, s, l| screens::thread(th, s, (l.width, l.height), None),
     "screen/thread-narrow" => |th, s, l| screens::thread(th, s, (l.width, l.height), None),
     "screen/thread-narrow-panel" => |th, s, l| screens::thread(th, s, (l.width, l.height), None),
     "screen/captain" => |th, s, l| screens::captain(th, s, (l.width, l.height)),
     "screen/project" => |th, s, l| screens::project(th, s, (l.width, l.height)),
+    "screen/settings" => |th, s, l| screens::settings(th, s, (l.width, l.height)),
     "screen/palette" => |th, s, l| screens::palette(th, s, (l.width, l.height)),
 
+    "onboarding/hero" => |th, s, l| onboarding::view(th, s, (l.width, l.height)),
+    "onboarding/providers" => |th, s, l| onboarding::view(th, s, (l.width, l.height)),
+    "onboarding/installing" => |th, s, l| onboarding::view(th, s, (l.width, l.height)),
+    "onboarding/answered" => |th, s, l| onboarding::view(th, s, (l.width, l.height)),
+
     "perf/thread-streaming" => |th, s, l| screens::palette(th, s, (l.width, l.height)),
-    "perf/idle" => |th, s, l| screens::thread(th, s, (l.width, l.height), None),
-    "perf/breathing" => |th, s, l| screens::project(th, s, (l.width, l.height)),
+    "perf/idle" => |th, s, l| screens::project(th, s, (l.width, l.height)),
+    "perf/hero-reveal" => |th, s, l| onboarding::view(th, s, (l.width, l.height)),
+    "perf/live" => |th, s, l| onboarding::view(th, s, (l.width, l.height)),
 
     "motion/palette/open" => |th, s, l| screens::palette(th, s, (l.width, l.height)),
     "motion/approval/arrive" => |th, s, l| screens::thread(th, s, (l.width, l.height), None),
-}
-
-fn destructive(th: &Theme) -> El {
-    Button::new("Delete thread")
-        .tone(Tone::Plain)
-        .keys(Keys::CmdReturn)
-        .build(th)
+    "motion/ticks/move" => |th, s, l| screens::fleet(th, s, (l.width, l.height)),
+    "motion/label/decode" => |th, s, l| screens::needs(th, s, (l.width, l.height)),
+    "motion/onboarding/next" => |th, s, l| onboarding::view(th, s, (l.width, l.height)),
 }
 
 fn menu_layer(th: &Theme, nested: bool) -> El {
@@ -547,7 +748,7 @@ fn menu_layer(th: &Theme, nested: bool) -> El {
             th,
             "machine-menu",
             vec![
-                parts::menu_row(th, "studio", false, false, None),
+                parts::menu_row(th, "stapler", false, false, None),
                 parts::menu_row(th, "relay-1", true, false, None),
                 parts::menu_row(th, "attic (offline)", false, false, None),
             ],
@@ -558,12 +759,7 @@ fn menu_layer(th: &Theme, nested: bool) -> El {
 
 fn toast_layer(th: &Theme, kind: ToastKind, title: &str, detail: &str, action: &str) -> El {
     el().absolute(0.0, 0.0).w_full().h_full().child(
-        el().pin(
-            None,
-            None,
-            Some(size::PANEL + space::X8 + size::GUTTER),
-            Some(space::X8 + 260.0),
-        )
-        .child(toast(th, kind, title, detail, action)),
+        el().pin(None, None, Some(size::PANEL + space::X8), Some(space::X8 + 280.0))
+            .child(toast(th, kind, title, detail, action)),
     )
 }

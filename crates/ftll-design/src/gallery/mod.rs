@@ -1,10 +1,11 @@
-//! The gallery: every component of DESIGN.md section 5 in every state, the rune-kit bridge and
-//! the reference screens, as scenes named `area/component/state`. The `ftll-gallery` binary
-//! opens it; the design tests render every scene through `rune::Runtime`.
+//! The gallery: every v3 part in every state, the dither modes, the rune-kit bridge, the
+//! reference screens and onboarding, as scenes named `area/component/state`. The `ftll-gallery`
+//! binary opens it; the design tests render every scene through `rune::Runtime`.
 
 mod data;
 mod fixtures;
 pub mod meter;
+pub mod onboarding;
 mod scenes;
 mod screens;
 
@@ -13,8 +14,10 @@ pub use scenes::{INDEX, SCENES, draw};
 use rune::{App, AppSpec, Cx, El, Key, KeyEvent, TextEdit, Tx};
 use rune_kit::diff::DiffState;
 
+use crate::parts::BrandPlace;
 use crate::theme::glass::{Admission, BlurSlot};
-use crate::theme::{self, Theme, motion};
+use crate::theme::motion::{Decode, Pacer};
+use crate::theme::{self, Texture, Theme, motion};
 use crate::window::{self, FAMILIES, FONTS, WindowLook};
 
 /// What a scene draws into besides its root: the window's width, and the overlay layer rune-kit
@@ -67,9 +70,26 @@ pub struct G {
     /// The right panel, opened over main in a window too narrow to dock it.
     pub panel_open: bool,
     pub reply: Reply,
-    pub focused: bool,
-    /// No mark breathes: the layout with nothing running, for the idle run.
-    pub still: bool,
+    /// The agent is writing: the thinking strip steps under the reply.
+    pub writing: bool,
+    /// Steps live dither at 12 fps while anything live is on screen.
+    pub pacer: Pacer,
+    /// The bar's waiting label, decoding after a state change (`w`).
+    pub decode: Decode,
+    /// Which of Fleet's decisions has the ticks (`j` moves them).
+    pub decision_focus: usize,
+    /// Where the sidebar shows the mark.
+    pub brand: BrandPlace,
+    /// The candidate dither placements DESIGN-v3 review asked for (Fleet's horizon band, the
+    /// panel's dithered edge). Rendered for comparison and judged not clean, so off by default.
+    pub presence: bool,
+    pub texture: Texture,
+    pub capitals: bool,
+    /// The onboarding step on screen (`n` moves on).
+    pub step: onboarding::Step,
+    /// Frames polled since launch: the hero's card mounts on the second, because Rune lands an
+    /// entrance on the first frame at once and the card must rise after the mark begins.
+    pub polls: u32,
     pub no_blur: bool,
     pub timed: TimedRun,
     pub look: WindowLook,
@@ -89,8 +109,16 @@ impl Default for G {
             approval: true,
             panel_open: false,
             reply: Reply::Settled,
-            focused: true,
-            still: false,
+            writing: false,
+            pacer: Pacer::default(),
+            decode: Decode::default(),
+            decision_focus: 0,
+            brand: BrandPlace::default(),
+            presence: false,
+            texture: Texture::Full,
+            capitals: true,
+            step: onboarding::Step::Hero,
+            polls: 0,
             no_blur: false,
             timed: TimedRun::default(),
             look: WindowLook::default(),
@@ -110,8 +138,42 @@ impl G {
             Reply::Settled
         };
         self.approval = scene != "motion/approval/arrive";
-        self.still = scene == "perf/idle";
         self.panel_open = scene == "screen/thread-narrow-panel";
+        self.writing = matches!(
+            scene,
+            "screen/thread" | "screen/thread-narrow" | "screen/palette" | "transcript/running/writing"
+        ) || scene.starts_with("perf/thread-streaming")
+            || scene == "perf/live";
+        self.brand = if scene.ends_with("brand-title-row") {
+            BrandPlace::TitleRow
+        } else {
+            BrandPlace::Header
+        };
+        self.presence = scene.ends_with("-presence");
+        self.texture = match scene {
+            "dither/texture/quiet" => Texture::Quiet,
+            "dither/texture/off" => Texture::Off,
+            _ => Texture::Full,
+        };
+        self.capitals = scene != "pixel/label/sentence-case";
+        self.step = match scene {
+            "onboarding/providers" => onboarding::Step::Providers,
+            "onboarding/installing" | "perf/live" => onboarding::Step::Installing,
+            "onboarding/answered" => onboarding::Step::Answered,
+            _ => onboarding::Step::Hero,
+        };
+    }
+
+    /// Whether live dither is on screen, so the pacer steps it.
+    pub fn live(&self) -> bool {
+        let onboarding = self.scene.starts_with("onboarding/")
+            || self.scene.starts_with("motion/onboarding")
+            || self.scene == "perf/live";
+        self.writing
+            || (onboarding && self.step == onboarding::Step::Installing)
+            || self.scene.starts_with("dither/progress")
+            || self.scene.starts_with("dither/thinking")
+            || self.scene == "dither/specimen"
     }
 
     /// The palette's glass's seat in the window's blur slot.
@@ -125,9 +187,10 @@ impl G {
     }
 }
 
-/// The theme for this view: the system's, unless the run prices the glass.
+/// The theme for this view: the system's, with the scene's texture and label case, unless the
+/// run prices the glass.
 pub fn theme(s: &G, cx: &Cx<G>) -> Theme {
-    let th = Theme::from_cx(cx).focused(s.focused && !s.still);
+    let th = Theme::from_cx(cx).texture(s.texture).capitals(s.capitals);
     if s.no_blur { th.without_blur() } else { th }
 }
 
@@ -147,6 +210,14 @@ pub fn view(s: &G, cx: &mut Cx<G>) -> El {
 pub fn poll(s: &mut G, now: f64, tx: &mut Tx) -> bool {
     BlurSlot::poll(s, tx, |s: &mut G| &mut s.blur);
     let mut changed = false;
+    if s.polls < 2 {
+        s.polls += 1;
+        if s.polls == 2 {
+            // No input caused this commit, so ask Rune to play the card's entrance.
+            tx.animated();
+            changed = true;
+        }
+    }
     if let Some(at) = s.timed.palette_at {
         if now >= at {
             s.timed.palette_at = None;
@@ -159,6 +230,8 @@ pub fn poll(s: &mut G, now: f64, tx: &mut Tx) -> bool {
     if let Some(at) = s.timed.quit_at {
         if now >= at { tx.quit() } else { tx.wake_at(at) }
     }
+    changed |= s.pacer.poll(s.live(), now, tx);
+    changed |= s.decode.poll(now, tx);
     stream(s, now, tx) || changed
 }
 
@@ -178,21 +251,20 @@ fn stream(s: &mut G, now: f64, tx: &mut Tx) -> bool {
     true
 }
 
-pub fn on_key(s: &mut G, ev: &KeyEvent, _: &mut Tx) -> bool {
+pub fn on_key(s: &mut G, ev: &KeyEvent, tx: &mut Tx) -> bool {
     match &ev.key {
         Key::Text(t) if t.eq_ignore_ascii_case("k") => s.palette = !s.palette,
         Key::Text(t) if t.eq_ignore_ascii_case("a") => s.approval = !s.approval,
         Key::Text(t) if t.eq_ignore_ascii_case("p") => s.panel_open = !s.panel_open,
         Key::Text(t) if t.eq_ignore_ascii_case("s") => s.reply = Reply::streaming(),
+        Key::Text(t) if t.eq_ignore_ascii_case("j") => s.decision_focus = (s.decision_focus + 1) % 3,
+        Key::Text(t) if t.eq_ignore_ascii_case("n") => s.step = s.step.next(),
+        Key::Text(t) if t.eq_ignore_ascii_case("w") => s.decode.start(tx.clock()),
         Key::Escape if s.palette => s.palette = false,
         Key::Escape if s.panel_open => s.panel_open = false,
         _ => return false,
     }
     true
-}
-
-pub fn on_focus(s: &mut G, focused: bool, _: &mut Tx) {
-    s.focused = focused;
 }
 
 /// The gallery as an app: every scene, the bundled fonts, the stream and the keys, with the
@@ -206,7 +278,7 @@ pub fn app(init: fn() -> G, look: WindowLook) -> App<G> {
         on_key: Some(on_key),
         ..AppSpec::new("FTLL gallery", (1440.0, 900.0), init, view)
     };
-    window::apply(App::new(spec).on_focus(on_focus), look)
+    window::apply(App::new(spec), look)
 }
 
 /// The window size a scene is drawn at; `ftll-gallery --scene-sizes` lists them.
@@ -214,7 +286,7 @@ pub fn size(scene: &str) -> (f32, f32) {
     let area = |p: &str| scene.starts_with(p);
     if scene.starts_with("screen/thread-narrow") {
         (1000.0, 760.0)
-    } else if area("screen/") || area("perf/") || area("float/") || area("motion/") {
+    } else if area("screen/") || area("perf/") || area("float/") || area("motion/") || area("onboarding/") {
         (1440.0, 900.0)
     } else if area("kit/markdown/")
         || area("kit/code/")
@@ -225,7 +297,16 @@ pub fn size(scene: &str) -> (f32, f32) {
     } else if area("dock/") || area("transcript/") || area("fleet/decision/") || area("bar/") || area("kit/")
     {
         (960.0, 460.0)
-    } else if area("fleet/machine/") || area("board/lane/") || area("empty/") {
+    } else if area("pane/sidebar/") {
+        (560.0, 760.0)
+    } else if scene == "dither/specimen" || scene == "empty/state/needs-you" {
+        (1200.0, 760.0)
+    } else if area("dither/")
+        || area("fleet/machine/")
+        || area("board/lane/")
+        || area("empty/")
+        || area("pixel/")
+    {
         (720.0, 360.0)
     } else {
         (560.0, 240.0)
