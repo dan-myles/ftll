@@ -190,6 +190,15 @@ fn tile(side: f32, fill: Color, mark_ink: Color) -> El {
         .child(path(ITALIC_F, mark_ink, side * 0.7))
 }
 
+/// The app icon's canvas, in pixels: macOS's icon grid is 1024 square.
+pub const ICON_CANVAS: f32 = 1024.0;
+/// The tile inside [`ICON_CANVAS`]: macOS's grid sets an app icon's body 824 square, 100 in from
+/// every edge.
+pub const ICON_TILE: f32 = 824.0;
+/// The tile's corner radius, as a fraction of its side (`scripts/app-icon.sh` masks the same
+/// rounded rectangle).
+pub const ICON_RADIUS: f32 = 0.225;
+
 /// The app icon, `side` square: the candidate's mark on the dark ground in a rounded tile, the
 /// same in either appearance.
 pub fn app_icon(c: Candidate, side: f32) -> El {
@@ -197,7 +206,7 @@ pub fn app_icon(c: Candidate, side: f32) -> El {
     let (ground, ink, ink2) = (dark.base, dark.ink, dark.ink2);
     let tile_el = el()
         .size(side, side)
-        .radius(side * 0.225)
+        .radius(side * ICON_RADIUS)
         .fill(ground)
         .border(1.0, dark.line_strong)
         .center();

@@ -41,13 +41,15 @@ pub use app::{State, view};
 
 pub const APP_NAME: &str = "FTLL";
 
-/// How the app's window looks: the floating sidebar in frosted glass on the OS's own vibrancy
-/// (docs/DESIGN.md §14, §15).
+/// How the app's window looks: the sidebar flush with the window, the backdrop seen through its
+/// dithered material (docs/DESIGN.md §16).
 pub const APP_LOOK: ftll_design::window::WindowLook = ftll_design::window::WindowLook {
     translucent: false,
-    frame: ftll_design::window::Frame::FloatSidebar,
-    glass: ftll_design::theme::wallpaper::Glass::Frosted,
+    frame: ftll_design::window::Frame::Flush,
+    glass: ftll_design::theme::wallpaper::Glass::Solid,
     emulate: None,
+    backdrop: Some(ftll_design::theme::backdrop::WINNER),
+    frost: ftll_design::theme::backdrop::FROST,
 };
 
 /// The app's first state: its look, and nothing else yet.

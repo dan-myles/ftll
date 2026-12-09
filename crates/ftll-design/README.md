@@ -21,7 +21,9 @@ let app = window::apply(App::new(spec), Default::default());
   toast, well}`, `elevation`, `radius`, `space`, `size`, `text` (with `label`: sentence case by
   default since v3.1, and the only route to mono capitals when Settings asks for them), `icon`
   (the thin-stroke icon set, 16 and 14 pt, Lucide paths under ISC), `motion` (springs, `Decode`, `Pacer`), `dither` (the shader, its modes, slots
-  and the `Dither` compositor), `mark` (the pixel FTLL mark), `syntax`, `field`.
+  and the `Dither` compositor), `mark` (the pixel FTLL mark), `backdrop` (v3.2: the generated
+  space picture behind the sidebar and its dithered, blurred `Frost`, cached as one texture),
+  `logo`, `syntax`, `field`.
 - `kit`: rune-kit in these tokens. `kit::kit(&th)` for any kit component, `kit::markdown(&th)`
   for Markdown, `kit::diff_view(&th, ..)` for diffs.
 - `parts`: the components of DESIGN-v3 section 9.3, each with every state: pixel status marks,

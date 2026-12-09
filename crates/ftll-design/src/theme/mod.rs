@@ -3,6 +3,7 @@
 //! uses comes from this module; the source lint (`audit::source`) fails any other file that names
 //! one.
 
+pub mod backdrop;
 pub mod dither;
 pub mod elevation;
 pub mod glass;
@@ -18,6 +19,16 @@ pub mod wallpaper;
 use rune::{Color, Cx, El, el, oklch, oklcha};
 
 /// The 4 pt grid.
+/// The macOS traffic lights' colours (close, minimise, zoom), for the stand-ins a headless render
+/// draws where the OS draws the real buttons (`window::stand_ins`).
+pub const TRAFFIC_LIGHT_COLOURS: [&str; 3] = ["#ff5f57", "#febc2e", "#28c840"];
+
+/// The stand-in for traffic light `i` (0 close, 1 minimise, 2 zoom): its fill and its rim.
+pub fn traffic_light(i: usize) -> (Color, Color) {
+    let fill = rune::color::hex(TRAFFIC_LIGHT_COLOURS[i % 3]).unwrap_or(Color::BLACK);
+    (fill, Color::BLACK.alpha(0.18))
+}
+
 pub mod space {
     pub const X1: f32 = 4.0;
     pub const X2: f32 = 8.0;
@@ -42,6 +53,15 @@ pub mod size {
     /// The title row of a region: the sidebar's and the main column's bars, a pane's head.
     pub const BAR: f32 = 48.0;
     pub const SIDEBAR: f32 = 260.0;
+    /// The icon rail beside the sidebar's list: a 28 pt button and 8 on either side.
+    pub const RAIL: f32 = 44.0;
+    /// A sidebar thread on one line: T3 Code's `h-9`, so a long list breathes.
+    pub const THREAD: f32 = 36.0;
+    /// A sidebar thread on two lines (its project under the title, in the Inbox): T3 Code's
+    /// multiline row, a 24 pt title line and a 16 pt meta line in 6 of padding.
+    pub const THREAD_TWO: f32 = 52.0;
+    /// A tab in the titlebar while the sidebar is closed.
+    pub const TAB: f32 = 30.0;
     /// Transcript and composer.
     pub const MEASURE: f32 = 680.0;
     /// Running prose: the whole measure, so prose, cards and your messages share one right edge.
@@ -228,6 +248,9 @@ pub struct Theme {
     pub del_bg: Color,
     /// Behind the palette and dialogs. Never blurs.
     pub scrim: Color,
+    /// The sidebar's icon rail over the backdrop: a step deeper than the list beside it, so the
+    /// two layers read as two.
+    pub rail: Color,
     /// The palette, menus, toasts: the only glass, already solid when `solid` is set.
     pub float: Color,
     /// The neutral every shadow is drawn in.
@@ -347,6 +370,7 @@ impl Theme {
             add_bg: ok.alpha(0.12),
             del_bg: fail.alpha(0.12),
             scrim: oklcha(0.10, 0.0, 0.0, 0.50),
+            rail: oklcha(0.0, 0.0, 0.0, 0.16),
             float: oklcha(0.235, 0.0, 0.0, 0.86),
             shadow: Color::BLACK,
             dither_lo: oklcha(0.56, 0.025, 75.0, 0.55),
@@ -392,6 +416,7 @@ impl Theme {
             add_bg: ok.alpha(0.11),
             del_bg: fail.alpha(0.10),
             scrim: oklcha(0.30, 0.01, 85.0, 0.20),
+            rail: oklcha(0.30, 0.01, 85.0, 0.035),
             float: oklcha(0.995, 0.001, 85.0, 0.90),
             shadow: oklch(0.30, 0.02, 85.0),
             dither_lo: oklcha(0.60, 0.03, 75.0, 0.50),
@@ -428,6 +453,7 @@ impl Theme {
             ("add_bg", self.add_bg),
             ("del_bg", self.del_bg),
             ("scrim", self.scrim),
+            ("rail", self.rail),
             ("float", self.float),
             ("shadow", self.shadow),
             ("dither_lo", self.dither_lo),

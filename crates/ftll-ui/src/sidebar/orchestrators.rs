@@ -25,39 +25,47 @@ pub struct Orchestrator {
     pub running: bool,
 }
 
+/// The rows of the orchestrators `keep` picks.
+pub fn rows(s: &State, th: &Theme, keep: impl Fn(&Orchestrator) -> bool) -> Vec<El> {
+    s.orchestrators
+        .iter()
+        .filter(|o| keep(o))
+        .map(|o| {
+            let status = if o.waiting > 0 {
+                Status::Waiting
+            } else if o.running {
+                Status::Running
+            } else {
+                Status::Idle
+            };
+            parts::orchestrator_row(
+                th,
+                parts::OrchestratorRow {
+                    key: &format!("orchestrator-{}", o.id),
+                    status,
+                    name: &o.name,
+                    goal: &o.goal,
+                    agents: o.agents,
+                    done: o.done,
+                    steps: o.steps,
+                    waiting: o.waiting,
+                },
+            )
+        })
+        .collect()
+}
+
 /// The section, or nothing while there are none.
 pub fn section(s: &State, th: &Theme) -> Option<El> {
     if s.orchestrators.is_empty() {
         return None;
     }
-    let rows = s.orchestrators.iter().map(|o| {
-        let status = if o.waiting > 0 {
-            Status::Waiting
-        } else if o.running {
-            Status::Running
-        } else {
-            Status::Idle
-        };
-        parts::orchestrator_row(
-            th,
-            parts::OrchestratorRow {
-                key: &format!("orchestrator-{}", o.id),
-                status,
-                name: &o.name,
-                goal: &o.goal,
-                agents: o.agents,
-                done: o.done,
-                steps: o.steps,
-                waiting: o.waiting,
-            },
-        )
-    });
     Some(
         col()
             .key("orchestrators")
             .w_full()
             .child(heading(th, copy::ORCHESTRATORS_TITLE))
-            .children(rows),
+            .children(rows(s, th, |_| true)),
     )
 }
 
@@ -69,5 +77,5 @@ pub fn heading(th: &Theme, name: &str) -> El {
         .mt(space::X3)
         .pl(space::X2)
         .center_y()
-        .child(text::line(th, name, text::UI).color(th.ink3))
+        .child(text::line(th, name, text::UI_STRONG).color(th.ink2))
 }

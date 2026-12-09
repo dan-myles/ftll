@@ -373,11 +373,14 @@ pub fn hill(s: &mut State) {
         }),
     });
     s.selected = Some(SELECTED.into());
+    // The threads opened this session: the titlebar's tabs while the sidebar is closed.
+    s.sidebar.tabs = ["t-marks", SELECTED, "t-stage", "t-atlas", "t-fold", "t-copy"]
+        .into_iter()
+        .map(Into::into)
+        .collect();
     s.sidebar.clock = Some(T0 + 402_000);
-    // The shipped look, its glass emulated over a wallpaper fixture (a snapshot can't capture
-    // the OS's material).
+    // The shipped look: the backdrop through the sidebar's dithered material.
     s.appearance.look = crate::APP_LOOK;
-    s.appearance.look.emulate = Some(ftll_design::theme::wallpaper::Wallpaper::Colourful);
     s.orchestrators = vec![
         crate::sidebar::orchestrators::Orchestrator {
             id: "parity".into(),
@@ -426,6 +429,70 @@ pub fn hill(s: &mut State) {
             log: None,
         }),
     });
+}
+
+/// The benchmark over each backdrop the v3.2 tournament judged (docs/DESIGN.md §16).
+fn over(s: &mut State, b: ftll_design::theme::backdrop::Backdrop) {
+    hill(s);
+    s.appearance.look.backdrop = Some(b);
+}
+
+pub fn nebula(s: &mut State) {
+    over(s, ftll_design::theme::backdrop::Backdrop::Nebula);
+}
+
+pub fn horizon(s: &mut State) {
+    over(s, ftll_design::theme::backdrop::Backdrop::Horizon);
+}
+
+pub fn streaks(s: &mut State) {
+    over(s, ftll_design::theme::backdrop::Backdrop::Streaks);
+}
+
+pub fn rise(s: &mut State) {
+    over(s, ftll_design::theme::backdrop::Backdrop::Rise);
+}
+
+/// The benchmark under each frost the v3.2 tournament judged.
+fn frosted_by(s: &mut State, f: ftll_design::theme::backdrop::Frost) {
+    hill(s);
+    s.appearance.look.frost = f;
+}
+
+pub fn frost_grain(s: &mut State) {
+    frosted_by(s, ftll_design::theme::backdrop::Frost::Grain);
+}
+
+pub fn frost_soft(s: &mut State) {
+    frosted_by(s, ftll_design::theme::backdrop::Frost::Soft);
+}
+
+pub fn frost_pixel(s: &mut State) {
+    frosted_by(s, ftll_design::theme::backdrop::Frost::Pixel);
+}
+
+/// The benchmark with the sidebar closed: the open threads as tabs across the titlebar.
+pub fn closed(s: &mut State) {
+    hill(s);
+    s.sidebar.closed = true;
+}
+
+/// The benchmark on the Inbox: what waits on you, across projects and swarms.
+pub fn inbox(s: &mut State) {
+    hill(s);
+    s.sidebar.view = crate::sidebar::View::Inbox;
+}
+
+/// The benchmark on Search, with a query typed.
+pub fn search(s: &mut State) {
+    hill(s);
+    s.sidebar.view = crate::sidebar::View::Search;
+}
+
+/// The benchmark grouped by time.
+pub fn by_time(s: &mut State) {
+    hill(s);
+    s.sidebar.grouping = crate::sidebar::layout::Grouping::Time;
 }
 
 /// The benchmark in each sidebar treatment the v3.1 tournament judged (docs/DESIGN.md §14).

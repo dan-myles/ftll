@@ -9,12 +9,15 @@
 
 mod actions;
 mod archived;
+pub mod inbox;
 mod keys;
 pub mod layout;
 mod menus;
 pub mod orchestrators;
 pub mod projects;
+pub mod rail;
 pub mod search;
+pub mod tabs;
 pub mod threads;
 mod toasts;
 
@@ -33,14 +36,26 @@ pub use threads::{Dragging, Glance};
 pub use toasts::{PendingUndo, TOAST_SECONDS, Toast};
 
 use crate::app::State;
-use crate::theme::{self, Status, Theme, icon, motion, parts, radius, size, space, text};
+use crate::theme::{self, Theme, icon, motion, parts, radius, size, space, text};
 use crate::widgets::MenuAt;
-use parts::{BrandPlace, Tone};
+use parts::BrandPlace;
 
 /// Why a thread from before forks were supported has no Fork.
 pub const PREDATES_FORKS: &str = "This thread started before forks were supported.";
 
-/// Which list the sidebar shows when no search is typed.
+/// What the sidebar's list shows: the rail's destinations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum View {
+    /// Everything waiting on you, across projects and swarms.
+    Inbox,
+    /// Swarms, then the threads by project.
+    #[default]
+    Threads,
+    /// The search field and its results.
+    Search,
+}
+
+/// Which list the Threads view shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Pane {
     #[default]
@@ -103,13 +118,18 @@ pub struct Sidebar {
     pub reading: Option<(ThreadId, u64)>,
     /// The open thread the user marked unread; it stays unread until they open it again.
     pub unread_intent: Option<ThreadId>,
-    /// The add-project form is open under the Projects heading.
-    pub adding_project: bool,
     // Design hill-climb
     /// How the threads are grouped. Lasts as long as the window.
     pub grouping: layout::Grouping,
     /// The time rows measure "ago" from, in ms; `None` reads the clock. Scenes and tests set it.
     pub clock: Option<i64>,
+    /// The rail's destination.
+    pub view: View,
+    /// The sidebar is closed: the open threads show as tabs across the titlebar.
+    pub closed: bool,
+    /// The threads open in this window, in the order they were opened: the titlebar's tabs while
+    /// the sidebar is closed.
+    pub tabs: Vec<ThreadId>,
 }
 
 impl Sidebar {
@@ -120,6 +140,17 @@ impl Sidebar {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
         })
+    }
+}
+
+impl State {
+    /// How much of the window's width the sidebar takes: its frame, or nothing while closed.
+    pub fn side_width(&self) -> f32 {
+        if self.sidebar.closed {
+            0.0
+        } else {
+            parts::side_width(self.appearance.look, INNER)
+        }
     }
 }
 
@@ -144,80 +175,112 @@ pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
         .collect()
 }
 
-fn tree(s: &State, th: &Theme) -> El {
-    let layout = Layout::new(&s.store.shell, &s.sidebar);
+/// The Threads view: the swarms, then the threads by project (or by time).
+fn tree(s: &State, th: &Theme, layout: &Layout) -> El {
     let mut list = col().key("projects").w_full();
-    // The Inbox: what waits on you or failed, across projects. Nothing at all while it's empty.
-    if !layout.inbox.is_empty() {
-        let none: std::rc::Rc<[ThreadId]> = std::rc::Rc::from([]);
-        list = list.child(
-            col()
-                .key("inbox")
-                .w_full()
-                .child(orchestrators::heading(th, "Inbox"))
-                .children(layout.inbox.iter().map(|t| threads::row_for(s, th, t, &none, 0))),
-        );
-    }
     list = list.children(orchestrators::section(s, th));
     let none = s.store.shell.seq.is_some() && layout.projects.is_empty();
     if s.store.shell.seq.is_some() {
         list = list.child(threads_heading(s, th));
     }
-    if s.sidebar.adding_project || none {
-        list = list.child(add_project(s, th));
-    }
     if none {
         list = list.child(
-            text::para(th, "Add a project folder to start a thread in it.", text::UI)
+            text::para(th, "Press + to add a project folder.", text::UI)
                 .key("no-projects")
                 .color(th.ink3)
                 .px(space::X2)
-                .pt(space::X2),
+                .pt(space::X1),
         );
     }
     for group in &layout.groups {
         list = list.child(projects::group(s, th, group));
     }
-    list.child(
-        col()
-            .key("quiet-entries")
-            .w_full()
-            .mt(space::X2)
-            .children(projects::fold(s, th, &layout.snoozed, layout::Fold::Snoozed))
-            .children(projects::fold(s, th, &layout.settled, layout::Fold::Settled))
-            .children((!none).then(|| {
-                let open = s.sidebar.adding_project;
-                motion::hover(
-                    row()
-                        .key("add-project-open")
-                        .role("button")
-                        .label(if open { "Close add project" } else { "Add project" })
-                        .focusable(true)
-                        .hit()
-                        .w_full()
-                        .h(size::ROW)
-                        .pl(threads::INDENT)
-                        .pr(space::X2)
-                        .gap(space::X2)
-                        .center_y()
-                        .radius(radius::CONTROL),
-                    th.hover,
-                )
-                .child(
-                    rune::el()
-                        .size(icon::SIZE, icon::SIZE)
-                        .center()
-                        .child(icon::small(if open { &icon::X } else { &icon::PLUS }, th.ink3)),
-                )
-                .child(text::line(th, "Add project", text::UI).color(th.ink3).grow(1.0))
-                .on_press(|s: &mut State| s.sidebar.adding_project = !s.sidebar.adding_project)
-            })),
-    )
+    list
 }
 
-/// "Threads", quiet, with its two buttons: group by project or by time, and a new thread.
+/// The foot of the Threads view, at the very bottom of the sidebar across every project: the
+/// snoozed and settled folds and the archive, quiet. An open fold's threads list above its
+/// heading's neighbours, scrolling past a few.
+fn quiet_entries(s: &State, th: &Theme, layout: &Layout) -> El {
+    let archived = archived::count(s);
+    let any = !layout.snoozed.is_empty() || !layout.settled.is_empty() || archived > 0;
+    col()
+        .key("quiet-entries")
+        .w_full()
+        // A hairline where the list passes under the pinned foot.
+        .children(any.then(|| el().w_full().h(1.0).mb(space::X1).fill(th.line)))
+        .children(projects::fold(s, th, &layout.snoozed, layout::Fold::Snoozed))
+        .children(projects::fold(s, th, &layout.settled, layout::Fold::Settled))
+        .children((archived > 0).then(|| {
+            quiet_row(
+                th,
+                "show-archived",
+                format!("Archived, {archived}"),
+                &icon::ARCHIVE,
+                "Archived",
+                Some(archived.to_string()),
+            )
+            .on_press(|s: &mut State| s.show_pane(Pane::Archived))
+        }))
+}
+
+/// A quiet entry at the end of the list, on the threads' rhythm: an icon in the icon column,
+/// words and a count, all muted.
+fn quiet_row(
+    th: &Theme,
+    key: &str,
+    label: String,
+    glyph: &'static rune::Icon,
+    words: &str,
+    figure: Option<String>,
+) -> El {
+    motion::hover(
+        row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .hit()
+            .w_full()
+            .h(size::THREAD)
+            .pl(threads::INDENT)
+            .pr(space::X2)
+            .gap(space::X2)
+            .center_y()
+            .radius(radius::CONTROL),
+        th.hover,
+    )
+    .child(
+        el().size(icon::SIZE, icon::SIZE)
+            .center()
+            .child(icon::small(glyph, th.ink3)),
+    )
+    .child(text::line(th, words, text::UI).color(th.ink3).grow(1.0))
+    .children(figure.map(|f| text::line(th, f, text::FIGURE).color(th.ink3)))
+}
+
+/// "Threads", quiet, with its buttons: group the other way, and a + that adds a project folder
+/// through the folder chooser (by project, where the projects head the groups below) or starts a
+/// thread (by time).
 fn threads_heading(s: &State, th: &Theme) -> El {
     let by_time = s.sidebar.grouping == layout::Grouping::Time;
+    let plus = if by_time {
+        projects::icon_button(
+            th,
+            "new-thread-here".into(),
+            "New thread",
+            icon::small(&icon::PLUS, th.ink3),
+        )
+        .on_press(|s: &mut State| s.new_thread_here())
+    } else {
+        projects::icon_button(
+            th,
+            "add-project".into(),
+            "Add project",
+            icon::small(&icon::PLUS, th.ink3),
+        )
+        .on_press_tx(|_: &mut State, tx: &mut Tx| choose_project(tx))
+    };
     row()
         .key("projects-heading")
         .w_full()
@@ -227,7 +290,11 @@ fn threads_heading(s: &State, th: &Theme) -> El {
         .pr(space::X1)
         .gap(space::X1)
         .center_y()
-        .child(text::line(th, "Threads", text::UI).color(th.ink3).grow(1.0))
+        .child(
+            text::line(th, "Threads", text::UI_STRONG)
+                .color(th.ink2)
+                .grow(1.0),
+        )
         .child(
             projects::icon_button(
                 th,
@@ -237,19 +304,25 @@ fn threads_heading(s: &State, th: &Theme) -> El {
                 } else {
                     "Group by time"
                 },
-                icon::small(if by_time { &icon::CLOCK } else { &icon::FOLDER }, th.ink3),
+                icon::small(if by_time { &icon::FOLDER } else { &icon::CLOCK }, th.ink3),
             )
             .on_press(|s: &mut State| s.toggle_grouping()),
         )
-        .child(
-            projects::icon_button(
-                th,
-                "new-thread-here".into(),
-                "New thread",
-                icon::small(&icon::PLUS, th.ink3),
-            )
-            .on_press(|s: &mut State| s.new_thread_here()),
-        )
+        .child(plus)
+}
+
+/// Opens the folder chooser; the folder picked becomes a project. The chooser only names a
+/// folder: the daemon checks it and owns it from there.
+pub fn choose_project(tx: &mut Tx) {
+    let options = FileDialogOptions {
+        title: "Add a project folder".into(),
+        ..FileDialogOptions::default()
+    };
+    tx.open_folder(options, |s: &mut State, picked, _| {
+        if let Ok(Some(path)) = picked {
+            s.add_project(path.to_string_lossy().into_owned());
+        }
+    });
 }
 
 /// What the sidebar draws from, hashed. Transcript and composer changes don't touch it, so a
@@ -268,7 +341,7 @@ fn version(s: &State, th: &Theme) -> u64 {
     )
         .hash(&mut h);
     // A TextEdit hashes everything it draws, IME composition included.
-    (&s.project_path, &s.sidebar.rename, &s.sidebar.search.query).hash(&mut h);
+    (&s.sidebar.rename, &s.sidebar.search.query).hash(&mut h);
     let sidebar = &s.sidebar;
     let mut collapsed: Vec<&ProjectId> = sidebar.collapsed.iter().collect();
     collapsed.sort();
@@ -279,9 +352,15 @@ fn version(s: &State, th: &Theme) -> u64 {
         folds,
         sidebar.pane as u8,
         &sidebar.renaming,
-        sidebar.adding_project,
+        sidebar.grouping,
+        sidebar.view,
+        sidebar.clock,
+        s.orchestrators.len(),
     )
         .hash(&mut h);
+    for o in &s.orchestrators {
+        o.hash(&mut h);
+    }
     let search = &sidebar.search;
     (&search.answered, search.cursor, search.pending.is_some()).hash(&mut h);
     for hit in &search.hits {
@@ -297,125 +376,96 @@ thread_local! {
     pub static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub fn view(s: &State, th: &Theme) -> El {
-    // On glass, meta text lifts so it reads over whatever shows through.
-    let on_glass = s.appearance.look.glass != ftll_design::theme::wallpaper::Glass::Solid;
-    let glass_th = if on_glass { th.on_glass() } else { *th };
-    let th = &glass_th;
-    rune::memo("sidebar", version(s, th), || {
-        // Our titlebar over the left region (the traffic lights at its left, the logo centred),
-        // then the rail and the list.
-        col()
-            .w_full()
-            .h_full()
-            .child(parts::titlebar(th, parts::titlebar_height(s.appearance.look)))
-            .child(build(s, th).grow(1.0).shrink().min_h(0.0))
-    })
-}
+/// Where the sidebar's toggle sits in the window, from its left edge: past the traffic lights,
+/// in the same place whether the sidebar is open or closed, so it never moves under the pointer.
+pub const TOGGLE_X: f32 = 86.0;
 
-/// A quiet row of the sidebar's navigation: an icon, words, an optional figure, a hover wash.
-pub fn nav_row(
-    th: &Theme,
-    key: &str,
-    label: String,
-    glyph: &'static rune::Icon,
-    words: &str,
-    figure: Option<String>,
-) -> El {
-    motion::hover(
-        row()
-            .key(key)
-            .role("button")
-            .label(label)
-            .focusable(true)
-            .hit()
-            .w_full()
-            .h(size::ROW)
-            .px(space::X2)
-            .gap(space::X2)
-            .center_y()
-            .radius(radius::CONTROL),
-        th.hover,
+/// How wide the sidebar is inside its frame: the rail and the list.
+pub const INNER: f32 = size::RAIL + size::SIDEBAR;
+
+/// The button that opens and closes the sidebar (⌘B).
+pub fn toggle(th: &Theme, closed: bool) -> El {
+    parts::icon_button(
+        th,
+        &icon::PANEL_LEFT,
+        if closed { "Show sidebar" } else { "Hide sidebar" },
     )
-    .child(icon::icon(glyph, th.ink2))
-    .child(text::line(th, words, text::UI).color(th.ink).grow(1.0))
-    .children(figure.map(|f| text::line(th, f, text::FIGURE).color(th.ink3)))
+    .key("sidebar-toggle")
+    .on_press(|s: &mut State| s.toggle_sidebar())
 }
 
-fn build(s: &State, th: &Theme) -> El {
+/// Whether something shows through the sidebar: glass, or the backdrop.
+pub fn see_through(look: ftll_design::window::WindowLook) -> bool {
+    look.glass != ftll_design::theme::wallpaper::Glass::Solid || look.backdrop.is_some()
+}
+
+/// The sidebar, or nothing while it is closed.
+pub fn view(s: &State, th: &Theme) -> Option<El> {
+    if s.sidebar.closed {
+        return None;
+    }
+    // On glass or the backdrop, meta text lifts so it reads over whatever shows through.
+    let glass_th = if see_through(s.appearance.look) {
+        th.on_glass()
+    } else {
+        *th
+    };
+    let th = &glass_th;
+    Some(rune::memo("sidebar", version(s, th), || {
+        let layout = Layout::new(&s.store.shell, &s.sidebar);
+        let look = s.appearance.look;
+        let bar = parts::titlebar_height(look);
+        // The frame's gutter: the panel's left edge in the window.
+        let gutter = parts::side_width(look, 0.0) / 2.0;
+        // Our titlebar over the sidebar (the traffic lights at its left, the toggle past them,
+        // the logo centred over the list), then the rail and the list.
+        // The logo centres over the list, not the rail, so it keeps clear of the toggle (a pin
+        // measures from the border box, so the rail's padding doesn't move it).
+        let title = parts::titlebar(th, bar)
+            .pl(size::RAIL)
+            .child(toggle(th, false).pin(
+                Some(TOGGLE_X - gutter),
+                Some((bar - size::ICON_BUTTON) / 2.0),
+                None,
+                None,
+            ));
+        col().w_full().h_full().child(title).child(
+            row()
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .child(rail::view(s, th, &layout))
+                .child(build(s, th, &layout).grow(1.0).shrink().w(0.0).h_full()),
+        )
+    }))
+}
+
+fn build(s: &State, th: &Theme, layout: &Layout) -> El {
     #[cfg(test)]
     BUILDS.with(|builds| builds.set(builds.get() + 1));
-    let body = if s.sidebar.search.active() {
-        search::view(s, th)
-    } else if s.sidebar.pane == Pane::Archived {
-        archived::view(s, th)
-    } else {
-        tree(s, th)
+    let (head, body) = match s.sidebar.view {
+        View::Search => (
+            Some(search::field(s, th)),
+            if s.sidebar.search.active() {
+                search::view(s, th)
+            } else {
+                text::para(th, "Search thread titles and what was said in them.", text::UI)
+                    .key("search-hint")
+                    .color(th.ink3)
+                    .px(space::X2)
+                    .pt(space::X1)
+            },
+        ),
+        View::Inbox => (None, inbox::view(s, th, layout)),
+        View::Threads if s.sidebar.pane == Pane::Archived => (None, archived::view(s, th)),
+        View::Threads => (None, tree(s, th, layout)),
     };
-    let archived = archived::count(s);
-    let head = col()
-        .w_full()
-        .child(
-            nav_row(
-                th,
-                "new-scratch-thread",
-                "New thread without a project".into(),
-                &icon::SQUARE_PEN,
-                "New thread",
-                None,
-            )
-            .on_press(|s: &mut State| s.new_scratch_thread()),
-        )
-        .child(search::field(s, th));
-    let foot = col()
-        .w_full()
-        .pb(space::X2)
-        .children((archived > 0 && s.sidebar.pane == Pane::Threads).then(|| {
-            nav_row(
-                th,
-                "show-archived",
-                format!("Archived, {archived}"),
-                &icon::ARCHIVE,
-                "Archived",
-                Some(archived.to_string()),
-            )
-            .on_press(|s: &mut State| s.show_pane(Pane::Archived))
-        }))
-        .child(machine(s, th));
-    parts::sidebar_with(th, BrandPlace::Outside, Some(head), body, foot)
-}
-
-/// The machine this window talks to, at the foot: its pixel mark and its name. The fleet starts
-/// here; with a commander, its machines list above this line.
-fn machine(s: &State, th: &Theme) -> El {
-    use ftll_client::Connection;
-    let (status, name, note) = match &s.store.connection {
-        Connection::Connected { machine } => (Status::Online, machine.to_string(), "This machine"),
-        Connection::Connecting => (Status::Idle, "Connecting".to_owned(), ""),
-        Connection::Disconnected { .. } => (Status::Offline, "Not connected".to_owned(), ""),
+    let foot = match s.sidebar.view {
+        View::Threads if s.sidebar.pane == Pane::Threads => quiet_entries(s, th, layout),
+        _ => el(),
     };
-    row()
-        .key("sidebar-machine")
-        .role("status")
-        .label(format!("{name}, {}", status.name()))
-        .w_full()
-        .h(size::ROW + space::X1)
-        .mt(space::X2)
-        .px(space::X2)
-        .gap(space::X2)
-        .center_y()
-        .child(
-            el().size(icon::SIZE, icon::SIZE)
-                .center()
-                .child(parts::mark(th, status)),
-        )
-        .child(
-            text::clipped(th, name, text::UI)
-                .color(th.ink2)
-                .grow(1.0)
-                .shrink(),
-        )
-        .child(text::line(th, note, text::UI).color(th.ink3))
+    parts::sidebar_with(th, BrandPlace::Outside, head, body, foot.pb(space::X2))
 }
 
 /// The sidebar's one-line text field: a `well` with a hairline, 30 pt.
@@ -429,47 +479,4 @@ pub fn field(th: &Theme, edit: &TextEdit, placeholder: &str) -> El {
         .radius(radius::CONTROL)
         .fill(th.well)
         .border(1.0, th.line)
-}
-
-/// A path field, a native folder picker, and Add, under the Projects heading while it is open
-/// (and always while there are no projects). The picker only names a folder; the daemon checks
-/// it and owns it from there.
-fn add_project(s: &State, th: &Theme) -> El {
-    let path = field(th, &s.project_path, "/path/to/project")
-        .key("project-path")
-        .label("Project folder")
-        .w_full()
-        .on_edit(|s: &mut State| &mut s.project_path)
-        .on_submit(|s: &mut State, _| s.add_typed_project());
-    let browse = theme::button(th, "browse-project", "Choose folder…", Tone::Secondary).on_press_tx(
-        |_: &mut State, tx: &mut Tx| {
-            let options = FileDialogOptions {
-                title: "Add a project folder".into(),
-                ..FileDialogOptions::default()
-            };
-            tx.open_folder(options, |s: &mut State, picked, _| {
-                if let Ok(Some(path)) = picked {
-                    s.add_project(path.to_string_lossy().into_owned());
-                }
-            });
-        },
-    );
-    let add = theme::button(th, "add-project", "Add", Tone::Primary)
-        .on_press(|s: &mut State| s.add_typed_project());
-    col()
-        .key("add-project-panel")
-        .w_full()
-        .px(space::X2)
-        .pt(space::X1)
-        .pb(space::X3)
-        .gap(space::X2)
-        .child(path)
-        .child(
-            row()
-                .w_full()
-                .gap(space::X2)
-                .child(browse)
-                .child(el().grow(1.0))
-                .child(add),
-        )
 }

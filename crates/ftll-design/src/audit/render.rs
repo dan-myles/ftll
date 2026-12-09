@@ -534,9 +534,10 @@ pub fn under_panel(elements: &[ElementInfo]) -> Vec<Problem> {
 /// The trace name every sidebar row carries (threads, swarms, the folds), for [`rows_aligned`].
 pub const ROW_TRACE: &str = "sidebar-row";
 
-/// Rows that don't line up: among the elements traced [`ROW_TRACE`], any whose height differs,
-/// whose first text (the title) starts at another x, or whose last text (the time or count) ends
-/// at another x, by more than half a point.
+/// Rows that don't line up: among the elements traced [`ROW_TRACE`], any whose height is neither
+/// of the sidebar's two rhythms (`size::THREAD`, one line; `size::THREAD_TWO`, a title over its
+/// meta), whose first text (the title) starts at another x, or whose last text (the time or
+/// count) ends at another x, by more than half a point.
 pub fn rows_aligned(elements: &[ElementInfo]) -> Vec<Problem> {
     let shown = |e: &ElementInfo| e.opacity > 0.0 && e.visible[2] > 0.5 && e.visible[3] > 0.5;
     let texts_of = |at: usize| -> Vec<&ElementInfo> {
@@ -555,7 +556,7 @@ pub fn rows_aligned(elements: &[ElementInfo]) -> Vec<Problem> {
         .enumerate()
         .filter(|(_, e)| e.trace_name == Some(ROW_TRACE) && shown(e))
         .collect();
-    let Some((first_at, first)) = rows.first().copied() else {
+    let Some((first_at, _)) = rows.first().copied() else {
         return Vec::new();
     };
     let edges = |at: usize| {
@@ -569,11 +570,15 @@ pub fn rows_aligned(elements: &[ElementInfo]) -> Vec<Problem> {
     };
     let (left0, right0) = edges(first_at);
     let mut out = Vec::new();
-    for &(at, e) in &rows[1..] {
+    for &(at, e) in &rows {
         let (left, right) = edges(at);
         let mut what = Vec::new();
-        if (e.rect[3] - first.rect[3]).abs() > 0.5 {
-            what.push(format!("{} pt tall, not {}", e.rect[3], first.rect[3]));
+        let rhythm = [crate::theme::size::THREAD, crate::theme::size::THREAD_TWO];
+        if rhythm.iter().all(|h| (e.rect[3] - h).abs() > 0.5) {
+            what.push(format!(
+                "{} pt tall, not {} or {}",
+                e.rect[3], rhythm[0], rhythm[1]
+            ));
         }
         if let (Some(a), Some(b)) = (left, left0)
             && (a - b).abs() > 0.5

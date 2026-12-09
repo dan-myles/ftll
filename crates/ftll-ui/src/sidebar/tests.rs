@@ -45,7 +45,8 @@ fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
         system_dark: true,
         scale: 2.0,
     };
-    let mut rt = Runtime::new(state, view, (1180.0, 900.0), env);
+    // Tall enough that every fixture row shows above the pinned folds.
+    let mut rt = Runtime::new(state, view, (1180.0, 1400.0), env);
     rt.on_key = Some(app::on_key);
     rt.poll = Some(app::poll);
     rt.frame(0.0);
@@ -361,8 +362,16 @@ fn dragging_a_row_down_two_places_reorders_its_section() {
     assert_eq!(
         recorder.take(),
         [Command::ThreadReorder {
-            // The section is ftll's threads that need nothing of you; the rest are in the Inbox.
-            threads: ids(&["t-unread", "t-stop", "t-run", "t-idle"]),
+            // The section is ftll's active threads, newest first: t-run moves below two.
+            threads: ids(&[
+                "t-approve",
+                "t-input",
+                "t-run",
+                "t-fail",
+                "t-unread",
+                "t-stop",
+                "t-idle"
+            ]),
         }]
     );
     assert_ne!(rt.state.selected, Some("t-run".into()), "a drag isn't a press");
@@ -373,8 +382,8 @@ fn mod_digits_jump_and_mod_shift_brackets_step_through_threads() {
     let (mut rt, _) = runtime(scenes::sidebar_statuses);
     let (k, mods) = command('3');
     key(&mut rt, k, mods);
-    // The Inbox first: the approval, the question, then the failed run.
-    assert_eq!(rt.state.selected, Some("t-fail".into()));
+    // ftll, pinned, first: its pinned thread, then the newest.
+    assert_eq!(rt.state.selected, Some("t-approve".into()));
     let (k, mods) = command('9');
     key(&mut rt, k, mods);
     assert_eq!(
@@ -398,6 +407,7 @@ fn mod_digits_jump_and_mod_shift_brackets_step_through_threads() {
 #[test]
 fn search_sends_each_query_and_arrows_and_return_open_a_result() {
     let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "rail-search");
     press(&mut rt, "sidebar-search");
     key(&mut rt, Key::Text("event".into()), Mods::default());
     let sent = recorder.take();
@@ -537,6 +547,10 @@ fn big_shell(threads: usize) -> State {
 }
 
 #[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --lib a_sidebar_of_500_threads"
+)]
 fn a_sidebar_of_500_threads_builds_in_under_2_ms() {
     let s = big_shell(500);
     let th = theme::Theme::new(true);
@@ -648,7 +662,7 @@ fn field_text(rt: &Runtime<State>, key: &str) -> Option<String> {
 #[test]
 fn ime_composition_shows_in_every_sidebar_field() {
     let preedit = || rune::Ime::Preedit("かな".into(), Some((6, 6)), Vec::new());
-    for field in ["sidebar-search", "project-path", "rename"] {
+    for field in ["sidebar-search", "rename"] {
         let (mut rt, _) = runtime(scenes::sidebar_statuses);
         if field == "rename" {
             press(&mut rt, "thread-t-idle");
@@ -656,9 +670,9 @@ fn ime_composition_shows_in_every_sidebar_field() {
             rt.update(|s: &mut State, _| s.sidebar.rename = rune::TextEdit::default());
             frame(&mut rt);
         }
-        if field == "project-path" {
-            // The add-project form opens from the + beside Projects.
-            press(&mut rt, "add-project-open");
+        if field == "sidebar-search" {
+            // Search is the rail's.
+            press(&mut rt, "rail-search");
         }
         press(&mut rt, field);
         rt.ime(preedit());
@@ -833,4 +847,93 @@ fn renaming_to_a_title_the_backend_just_gave_still_sends_the_rename() {
     frame(&mut rt);
     let thread = rt.state.store.shell.thread(&"t-idle".into()).unwrap();
     assert_eq!(thread.sidebar.title_source, ftll_protocol::TitleSource::User);
+}
+
+// Sidebar rails
+
+#[test]
+fn mod_b_folds_the_sidebar_into_tabs_and_mod_w_closes_the_open_tab() {
+    let (mut rt, _) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "thread-t-run");
+    press(&mut rt, "thread-t-idle");
+    assert_eq!(
+        rt.state.sidebar.tabs,
+        ["t-run".into(), "t-idle".into()] as [ThreadId; 2]
+    );
+
+    let (b, mods) = command('b');
+    key(&mut rt, b.clone(), mods);
+    for _ in 0..30 {
+        frame(&mut rt);
+    }
+    assert!(rt.state.sidebar.closed);
+    assert!(rt.find("rail").is_none(), "the sidebar is gone");
+    assert!(rt.find("tab-strip").is_some());
+    assert!(rt.find("tab-t-run").is_some() && rt.find("tab-t-idle").is_some());
+
+    press(&mut rt, "tab-t-run");
+    assert_eq!(rt.state.selected, Some("t-run".into()));
+    // ⌘W closes the open tab and opens its neighbour to the right.
+    let (w, mods) = command('w');
+    key(&mut rt, w.clone(), mods);
+    assert_eq!(rt.state.sidebar.tabs, ["t-idle".into()] as [ThreadId; 1]);
+    assert_eq!(rt.state.selected, Some("t-idle".into()));
+    // A tab's close button closes it without opening it.
+    press(&mut rt, "tab-close-t-idle");
+    assert!(rt.state.sidebar.tabs.is_empty());
+    assert_eq!(rt.state.selected, None, "the last tab leaves no thread open");
+
+    key(&mut rt, b, mods);
+    for _ in 0..30 {
+        frame(&mut rt);
+    }
+    assert!(rt.find("rail").is_some(), "⌘B brings the sidebar back");
+    assert!(rt.find("tab-strip").is_none());
+}
+
+#[test]
+fn the_sidebar_rests_after_it_folds_and_unfolds() {
+    let (mut rt, _) = runtime(scenes::sidebar_statuses);
+    let (b, mods) = command('b');
+    for _ in 0..2 {
+        key(&mut rt, b.clone(), mods);
+        // The slide plays, then nothing draws.
+        let mut moving = 0;
+        for _ in 0..120 {
+            if rt.frame(1.0 / 120.0) {
+                moving += 1;
+            }
+        }
+        assert!(moving > 0, "the fold animates");
+        assert!(!rt.frame(1.0 / 120.0), "and comes to rest");
+        assert!(rt.next_wake().is_none(), "with no wake asked for");
+    }
+}
+
+#[test]
+fn the_inbox_gathers_what_waits_on_you_across_projects() {
+    let (mut rt, _) = runtime(scenes::sidebar_statuses);
+    let count = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("rail-inbox-count"))
+            .and_then(|e| e.text)
+    };
+    assert_eq!(
+        count(&rt).as_deref(),
+        Some("3"),
+        "an approval, a question, a failed run"
+    );
+    press(&mut rt, "rail-inbox");
+    for id in ["t-approve", "t-input", "t-fail"] {
+        assert!(rt.find(&format!("thread-{id}")).is_some(), "{id} is in the Inbox");
+    }
+    assert!(rt.find("thread-t-idle").is_none(), "what needs nothing stays out");
+    assert!(rt.find("projects").is_none(), "the Inbox replaces the threads");
+    // ⌘1 opens the Inbox's first row: the newest that waits.
+    let (one, mods) = command('1');
+    key(&mut rt, one, mods);
+    assert_eq!(rt.state.selected, Some("t-approve".into()));
+    press(&mut rt, "rail-threads");
+    assert!(rt.find("projects").is_some());
 }

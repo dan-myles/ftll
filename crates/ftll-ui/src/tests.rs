@@ -53,24 +53,22 @@ fn an_empty_app_says_how_to_start() {
     assert!(rt.find("no-projects").is_some());
     assert!(rt.find("detail").is_some());
     assert!(
-        rt.find("browse-project").is_some(),
-        "the folder picker is offered"
+        rt.find("add-project").is_some(),
+        "the + beside Threads adds a project"
     );
 }
 
 #[test]
-fn a_typed_path_adds_a_project() {
+fn a_chosen_folder_adds_a_project() {
     let (mut rt, recorder) = runtime(scenes::empty);
-    rt.state.project_path = TextEdit::new("/src/app");
+    rt.update(|s: &mut State, _| s.add_project(" /src/app ".into()));
     rt.frame(1.0 / 60.0);
-    press(&mut rt, "add-project");
     assert_eq!(
         *recorder.sent.lock().unwrap(),
         [Command::ProjectAdd {
             path: "/src/app".into()
         }]
     );
-    assert!(rt.state.project_path.text.is_empty());
 }
 
 #[test]
@@ -178,26 +176,12 @@ fn a_wiped_daemon_clears_the_selection() {
 // Design hill-climb
 
 #[test]
-fn the_add_project_form_opens_from_the_projects_heading() {
-    let (mut rt, recorder) = runtime(scenes::projects);
-    assert!(
-        rt.find("project-path").is_none(),
-        "with projects, the form is folded away"
-    );
-    press(&mut rt, "add-project-open");
-    assert!(rt.find("project-path").is_some());
-    assert!(rt.find("browse-project").is_some());
-    rt.state.project_path = TextEdit::new("/src/more");
-    rt.frame(2.0 / 60.0);
-    press(&mut rt, "add-project");
-    assert_eq!(
-        *recorder.sent.lock().unwrap(),
-        [Command::ProjectAdd {
-            path: "/src/more".into()
-        }]
-    );
-    press(&mut rt, "add-project-open");
-    assert!(rt.find("project-path").is_none(), "the same button closes it");
+fn the_sidebar_has_no_add_project_form() {
+    // The + beside Threads opens the folder chooser; the sidebar never shows a path field.
+    let (rt, _) = runtime(scenes::projects);
+    assert!(rt.find("add-project").is_some());
+    assert!(rt.find("project-path").is_none());
+    assert!(rt.find("add-project-panel").is_none());
 }
 
 #[test]

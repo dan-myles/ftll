@@ -29,6 +29,27 @@ pub fn traffic_light_rects() -> [[f32; 4]; 3] {
     [0.0, pitch, 2.0 * pitch].map(|dx| [x + dx, y, d, d])
 }
 
+/// Stand-ins for the traffic lights, drawn only in a headless render (`--snap` and the like),
+/// where no OS draws the real ones, so every render shows the window as it will look. In a real
+/// window this is nothing: macOS draws the buttons at [`TRAFFIC_LIGHTS`].
+pub fn stand_ins() -> Option<rune::El> {
+    rune::is_headless().then(|| {
+        let mut layer = rune::el().key("traffic-light-stand-ins").absolute(0.0, 0.0);
+        for (i, r) in traffic_light_rects().into_iter().enumerate() {
+            let (fill, rim) = crate::theme::traffic_light(i);
+            layer = layer.child(
+                rune::el()
+                    .absolute(r[0], r[1])
+                    .size(r[2], r[3])
+                    .radius(r[2] / 2.0)
+                    .fill(fill)
+                    .border(0.5, rim),
+            );
+        }
+        layer
+    })
+}
+
 /// Where the sidebar's title row starts, past the traffic lights and their clearance.
 pub const TITLE_INSET: f32 = 86.0;
 
@@ -45,18 +66,24 @@ pub struct WindowLook {
     /// Snapshots only: draw this wallpaper behind the window and emulate the OS's blur over it,
     /// since a headless render can't capture the real material.
     pub emulate: Option<crate::theme::wallpaper::Wallpaper>,
+    /// The picture behind a flush sidebar, seen through the dithered material
+    /// (`theme::backdrop`). `None` draws the sidebar on `base`.
+    pub backdrop: Option<crate::theme::backdrop::Backdrop>,
+    /// How the material frosts the backdrop.
+    pub frost: crate::theme::backdrop::Frost,
 }
 
 /// How the window's panes sit on it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Frame {
-    /// One flat plane divided by hairlines (v3).
+    /// One flat plane divided by hairlines: the sidebar edge to edge with the window (v3, and
+    /// v3.2's default, over its backdrop).
+    #[default]
     Flush,
     /// Flat, with the sidebar a step lighter (dark) or darker (light) than the main column.
     Tinted,
     /// The sidebar floats: a rounded, lifted panel inset from the window's edges over the main
-    /// column's ground. v3.1's default, the sidebar tournament's winner (docs/DESIGN.md §14).
-    #[default]
+    /// column's ground. v3.1's default (docs/DESIGN.md §14).
     FloatSidebar,
     /// Both panes float over a quieter window ground, a gap between them.
     FloatBoth,

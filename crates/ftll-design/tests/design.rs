@@ -278,24 +278,52 @@ fn idle_scenes_draw_nothing_and_live_dither_steps_at_12fps() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The pacer steps the live dither on Rune's virtual clock, never the wall's: over 2 s of 120 Hz
+/// frames it ticks exactly every tenth frame, each tick draws a new picture, and nothing asks for
+/// a frame in between. The checks read the pacer's tick and the frame loop, not a fingerprint of
+/// the whole frame, which other threads' work in a loaded test process (fonts, atlases) can touch
+/// without a tick.
 #[test]
 fn live_dither_steps_at_12fps() {
     let mut rt = open("dither/thinking/live", true);
     settle(&mut rt);
-    let at: Vec<f64> = count_new(&mut rt, 240, 1.0 / 120.0)
-        .into_iter()
-        .map(|n| n as f64 / 120.0)
-        .collect();
-    assert!(
-        (23..=25).contains(&at.len()),
-        "2 s of thinking drew {} frames, not 24",
-        at.len()
-    );
-    for w in at.windows(2) {
-        let step = w[1] - w[0];
+    let mut last_tick = rt.state.pacer.tick();
+    let mut last_drawn = drawn(&rt);
+    let mut ticks = Vec::new();
+    for n in 0..240 {
+        let animating = rt.frame(1.0 / 120.0);
         assert!(
-            (step - 1.0 / 12.0).abs() < 1.5 / 120.0,
-            "a step of {step:.4} s, not 1/12"
+            !animating,
+            "frame {n} animates: only the pacer's wakes should draw"
+        );
+        let tick = rt.state.pacer.tick();
+        let now = drawn(&rt);
+        if tick != last_tick {
+            assert_eq!(tick, last_tick + 1, "frame {n} skipped a tick");
+            assert_ne!(now, last_drawn, "the tick at frame {n} drew nothing new");
+            ticks.push(n);
+        }
+        // Between ticks the pacer asks for one wake: the next step, at most a period away.
+        let wake = rt.next_wake().expect("a live pacer keeps a wake");
+        assert!(
+            wake.as_secs_f64() <= 1.0 / 12.0 + 1e-6,
+            "frame {n} wakes in {wake:?}, past the next step"
+        );
+        last_tick = tick;
+        last_drawn = now;
+    }
+    assert!(
+        (23..=25).contains(&ticks.len()),
+        "2 s of thinking ticked {} times, not 24",
+        ticks.len()
+    );
+    for w in ticks.windows(2) {
+        assert_eq!(
+            w[1] - w[0],
+            10,
+            "ticks at frames {} and {}: not 1/12 s apart",
+            w[0],
+            w[1]
         );
     }
     let ticks = rt.state.pacer.tick();

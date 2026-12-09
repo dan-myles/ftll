@@ -54,7 +54,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .filter(|p| !p.sidebar.scratch)
         .map(|p| p.name.clone());
     // git: an open right panel takes from the bar's room.
-    let wide = window.0 - size::SIDEBAR - s.git_panel_width(window) >= BAR_FULL;
+    let wide = window.0 - s.side_width() - s.git_panel_width(window) >= BAR_FULL;
     let label = s.state_label();
     let bar_of = Bar {
         title,
@@ -471,7 +471,7 @@ fn empty(s: &State, th: &Theme, window: (f32, f32)) -> El {
             }),
         )
     };
-    let width = (window.0 - size::SIDEBAR - 2.0 * space::X8).min(size::MEASURE);
+    let width = (window.0 - s.side_width() - 2.0 * space::X8).min(size::MEASURE);
     let band = parts::empty_band(width, window);
     let spec = dither::Spec::field(th, 6.0)
         .intensity(0.9)

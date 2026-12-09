@@ -12,6 +12,31 @@ use crate::window::{TITLE_INSET, WindowLook};
 /// With a translucent window the sidebar becomes a native material (the desktop shows through
 /// it); everything else stays `base`.
 pub fn window(th: &Theme, look: WindowLook, sidebar: Option<El>, main: El, overlays: Vec<El>) -> El {
+    window_with(th, look, (0.0, 0.0), size::SIDEBAR, sidebar, main, overlays)
+}
+
+/// How wide the sidebar's place is in `look` for a sidebar `inner` points wide: the floating
+/// frames add their gutter on either side. What the main column loses to it.
+pub fn side_width(look: WindowLook, inner: f32) -> f32 {
+    use crate::window::Frame;
+    match look.frame {
+        Frame::FloatSidebar | Frame::FloatBoth if !look.translucent => inner + 2.0 * space::X2,
+        _ => inner,
+    }
+}
+
+/// [`window`] in a window `window_size` points big (what a backdrop fills) with a sidebar `inner`
+/// points wide (a rail and the list, say). The sidebar slides in from the left edge as it opens
+/// and back out as it closes, while the main column's edge follows it on the commit's spring.
+pub fn window_with(
+    th: &Theme,
+    look: WindowLook,
+    window_size: (f32, f32),
+    inner: f32,
+    sidebar: Option<El>,
+    main: El,
+    overlays: Vec<El>,
+) -> El {
     use crate::theme::elevation::{self, Lift};
     use crate::theme::wallpaper::{self, Emulated, Glass};
     use crate::window::Frame;
@@ -35,7 +60,10 @@ pub fn window(th: &Theme, look: WindowLook, sidebar: Option<El>, main: El, overl
                     .child(wallpaper::wallpaper(w))
             }));
     let Some(sidebar) = sidebar else {
-        return root.child(row().w_full().h_full().child(main)).children(overlays);
+        return root
+            .child(row().w_full().h_full().child(main))
+            .children(overlays)
+            .children(crate::window::stand_ins());
     };
     let float = |e: El| {
         elevation::lift(
@@ -68,7 +96,7 @@ pub fn window(th: &Theme, look: WindowLook, sidebar: Option<El>, main: El, overl
         };
         let place = el()
             .key("sidebar-place")
-            .w(size::SIDEBAR + 2.0 * gap)
+            .w(inner + 2.0 * gap)
             .h_full()
             .padding(gap)
             .child(panel.child(content));
@@ -80,17 +108,33 @@ pub fn window(th: &Theme, look: WindowLook, sidebar: Option<El>, main: El, overl
     };
     let (side, main) = match look.frame {
         _ if look.translucent => (
-            glass::vibrant_pane(th, el().key("sidebar").w(size::SIDEBAR).h_full()).child(content),
+            glass::vibrant_pane(th, el().key("sidebar").w(inner).h_full()).child(content),
             main,
         ),
+        // The backdrop under the sidebar's content, through its dithered material, the main
+        // column on base beside it.
+        Frame::Flush if look.backdrop.is_some() => (
+            el().key("sidebar")
+                .trace_name(glass::Surface::Pane.name())
+                .w(inner)
+                .h_full()
+                .clip_rounded(0.0)
+                .border_sides(glass::RIGHT, th.line)
+                .children(
+                    look.backdrop
+                        .map(|b| crate::theme::backdrop::view(b, look.frost, th, inner, window_size.1)),
+                )
+                .child(content),
+            main.fill(th.base),
+        ),
         Frame::Flush => (
-            glass::pane(th, el().key("sidebar").w(size::SIDEBAR).h_full(), glass::RIGHT).child(content),
+            glass::pane(th, el().key("sidebar").w(inner).h_full(), glass::RIGHT).child(content),
             main,
         ),
         Frame::Tinted => (
             el().key("sidebar")
                 .trace_name(glass::Surface::Pane.name())
-                .w(size::SIDEBAR)
+                .w(inner)
                 .h_full()
                 .fill(th.raised)
                 .child(content),
@@ -110,8 +154,12 @@ pub fn window(th: &Theme, look: WindowLook, sidebar: Option<El>, main: El, overl
                 .child(float(main.w_full().h_full())),
         ),
     };
+    // Opening and closing slide the whole sidebar along the window's edge.
+    let width = side_width(look, inner);
+    let side = side.transition(Transition::offset(-width, 0.0).combined(Transition::opacity()));
     root.child(row().w_full().h_full().child(side).child(main))
         .children(overlays)
+        .children(crate::window::stand_ins())
 }
 
 /// What a window `width` points wide has room for. The main column always keeps
@@ -120,6 +168,8 @@ pub fn window(th: &Theme, look: WindowLook, sidebar: Option<El>, main: El, overl
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Room {
     pub sidebar: bool,
+    /// How wide the sidebar is when it shows.
+    pub side: f32,
     pub panel: Panel,
 }
 
@@ -134,12 +184,12 @@ pub enum Panel {
 impl Room {
     /// The main column's width in a window `width` points wide, on a screen with no panel.
     pub fn main_width_alone(&self, width: f32) -> f32 {
-        width - if self.sidebar { size::SIDEBAR } else { 0.0 }
+        width - if self.sidebar { self.side } else { 0.0 }
     }
 
     /// The main column's width in a window `width` points wide, beside a docked panel.
     pub fn main_width(&self, width: f32) -> f32 {
-        let side = if self.sidebar { size::SIDEBAR } else { 0.0 };
+        let side = if self.sidebar { self.side } else { 0.0 };
         let panel = match self.panel {
             Panel::Docked(w) => w,
             Panel::Overlay => 0.0,
@@ -149,15 +199,20 @@ impl Room {
 }
 
 pub fn room(width: f32) -> Room {
-    let sidebar = width >= size::SIDEBAR_FROM.max(size::SIDEBAR + size::MAIN_MIN);
-    let used = if sidebar { size::SIDEBAR } else { 0.0 };
+    room_with(width, size::SIDEBAR)
+}
+
+/// [`room`] for a sidebar `side` points wide (0 while it is closed).
+pub fn room_with(width: f32, side: f32) -> Room {
+    let sidebar = side > 0.0 && width >= size::SIDEBAR_FROM.max(side + size::MAIN_MIN);
+    let used = if sidebar { side } else { 0.0 };
     let spare = width - used - size::MAIN_MIN;
     let panel = if spare >= size::PANEL_MIN {
         Panel::Docked(spare.min(size::PANEL))
     } else {
         Panel::Overlay
     };
-    Room { sidebar, panel }
+    Room { sidebar, side, panel }
 }
 
 /// Where the sidebar shows the FTLL mark.
@@ -261,6 +316,8 @@ pub fn sidebar_with(th: &Theme, place: BrandPlace, head: Option<El>, list: El, f
                 .min_h(0.0)
                 .px(space::X2)
                 .scroll(ScrollSpec { stick_bottom: false })
+                // Rows fade as they pass under the foot rather than cut mid-line.
+                .clip_fade(0.0, 0.0, 0.0, space::X6)
                 .child(list),
         )
         .child(

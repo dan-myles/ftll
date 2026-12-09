@@ -16,7 +16,12 @@ const SHORTCUTS: &[(&str, Action)] = &[
     ("mod+shift+[", |s, _| s.step_thread(-1)),
     ("mod+shift+p", |s, _| on_selected(s, State::toggle_pin)),
     ("mod+shift+s", |s, _| on_selected(s, State::toggle_settle)),
-    ("mod+shift+f", |_, tx| tx.focus("sidebar-search", true)),
+    ("mod+shift+f", |s, tx| {
+        s.sidebar.closed = false;
+        s.show_view(super::View::Search, tx);
+    }),
+    // T3 Code's, VS Code's and Zed's: the sidebar opens and closes.
+    ("mod+b", |s, _| s.toggle_sidebar()),
     ("mod+shift+c", |s, tx| {
         if let Some(id) = &s.selected {
             tx.copy(id.to_string());
@@ -36,6 +41,10 @@ fn matches(chord: &str, key: &KeyEvent) -> bool {
 }
 
 pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    // A browser's: the open thread's tab closes. With none open, the key goes on to the window.
+    if matches("mod+w", key) {
+        return s.close_open_tab();
+    }
     if let Some((_, action)) = SHORTCUTS.iter().find(|(chord, _)| matches(chord, key)) {
         action(s, tx);
         return true;

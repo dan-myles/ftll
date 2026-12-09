@@ -442,17 +442,20 @@ pub struct OrchestratorRow<'a> {
     pub waiting: u32,
 }
 
-/// An orchestrator in the sidebar, on one line: its pixel mark, its name, then how many agents it
-/// runs and how far it is ("12 agents · 5 of 12"), and what waits on you in amber ("1 waits").
-/// Its goal is the row's label.
+/// An orchestrator in the sidebar, on one line: its pixel mark, its name, how far it is ("5/12",
+/// quiet) and what waits on you in amber ("1 waits"). Its goal and its agents are the row's
+/// label.
 pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
     let agents = if r.agents == 1 { "agent" } else { "agents" };
     row()
         .key(r.key.to_owned())
         .trace_name(crate::audit::render::ROW_TRACE)
-        .label(format!("{}: {}", r.name, r.goal))
+        .label(format!(
+            "{}: {}, {} {agents}, {} of {} steps done",
+            r.name, r.goal, r.agents, r.done, r.steps
+        ))
         .w_full()
-        .h(size::ROW)
+        .h(size::THREAD)
         .px(space::X2)
         .gap(space::X2)
         .center_y()
@@ -462,14 +465,7 @@ pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
                 .child(mark(th, r.status)),
         )
         .child(clipped(th, r.name, text::UI).color(th.ink).grow(1.0).shrink())
-        .child(
-            line(
-                th,
-                format!("{} {agents} · {} of {}", r.agents, r.done, r.steps),
-                text::FIGURE,
-            )
-            .color(th.ink3),
-        )
+        .child(line(th, format!("{}/{}", r.done, r.steps), text::FIGURE).color(th.ink3))
         .children(
             (r.waiting > 0).then(|| line(th, format!("{} waits", r.waiting), text::FIGURE).color(th.signal)),
         )

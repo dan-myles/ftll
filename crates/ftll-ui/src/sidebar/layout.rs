@@ -1,17 +1,18 @@
 //! What the sidebar lists, in order: a pure function of the shell and the sidebar's own state, so
 //! drawing, keyboard navigation and jump-to-N all agree on one order.
 //!
-//! Top to bottom: the Inbox (what waits on you or failed, across projects), then the threads in
-//! groups, by project or by time ([`Grouping`]), then the snoozed and settled folds. A thread is
-//! listed once: one in the Inbox isn't repeated in its group.
+//! The Threads view: the threads in groups, by project or by time ([`Grouping`]), then the snoozed
+//! and settled folds, across every project. The Inbox view: what waits on you or failed, across
+//! projects, newest first. A thread that needs you is in both: the Inbox gathers it, and its
+//! project keeps it in place.
 
 use std::collections::HashMap;
 
 use ftll_client::Shell;
 use ftll_protocol::{Project, ProjectId, Shelf, Thread, ThreadId};
 
-use super::Sidebar;
 use super::threads::Glance;
+use super::{Sidebar, View};
 
 /// The collapsible lists at the end of the threads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -108,14 +109,15 @@ impl Group<'_> {
 }
 
 pub struct Layout<'a> {
-    /// Threads that wait on you (an approval or an answer) or failed, newest first.
+    /// Threads that wait on you (an approval or an answer) or failed: the Inbox, by project in
+    /// the sidebar's order, newest first within each.
     pub inbox: Vec<&'a Thread>,
     pub groups: Vec<Group<'a>>,
     pub snoozed: Vec<&'a Thread>,
     pub settled: Vec<&'a Thread>,
     /// The projects the sidebar lists, pinned first: what the + and the empty state look at.
     pub projects: Vec<&'a Project>,
-    /// Every thread row drawn, top to bottom: what next, previous and jump-to-N walk.
+    /// Every thread row the view draws, top to bottom: what next, previous and jump-to-N walk.
     pub order: Vec<&'a ThreadId>,
 }
 
@@ -149,7 +151,6 @@ impl<'a> Layout<'a> {
             }
             if Glance::of(thread).is_some_and(Glance::needs_you) {
                 inbox.push(thread);
-                continue;
             }
             match shelf {
                 Shelf::Snoozed { .. } => snoozed.push(thread),
@@ -157,7 +158,15 @@ impl<'a> Layout<'a> {
                 _ => listed.push(thread),
             }
         }
-        inbox.sort_by(newest);
+        // The Inbox groups by project, in the sidebar's project order (scratch folders last),
+        // newest first within each.
+        let place = |t: &Thread| {
+            projects
+                .iter()
+                .position(|p| p.id == t.project)
+                .unwrap_or(projects.len())
+        };
+        inbox.sort_by(|a, b| place(a).cmp(&place(b)).then_with(|| newest(a, b)));
         snoozed.sort_by(newest);
         settled.sort_by(newest);
 
@@ -224,17 +233,20 @@ impl<'a> Layout<'a> {
             }
         }
 
-        let mut order: Vec<&ThreadId> = inbox.iter().map(|t| &t.id).collect();
-        for group in &groups {
+        let mut order: Vec<&ThreadId> = Vec::new();
+        for group in groups.iter().filter(|_| sidebar.view != View::Inbox) {
             if group.id().is_some_and(|id| sidebar.collapsed.contains(&id)) {
                 continue;
             }
             order.extend(group.pinned.iter().chain(&group.threads).map(|t| &t.id));
         }
         for (fold, threads) in [(Fold::Snoozed, &snoozed), (Fold::Settled, &settled)] {
-            if sidebar.open_folds.contains(&fold) {
+            if sidebar.open_folds.contains(&fold) && sidebar.view != View::Inbox {
                 order.extend(threads.iter().map(|t| &t.id));
             }
+        }
+        if sidebar.view == View::Inbox {
+            order.extend(inbox.iter().map(|t| &t.id));
         }
         Self {
             inbox,
@@ -373,26 +385,24 @@ mod tests {
     }
 
     #[test]
-    fn what_needs_you_moves_into_the_inbox_and_back_out() {
+    fn what_needs_you_joins_the_inbox_and_keeps_its_place_in_its_project() {
         let mut shell = sample();
-        let layout = Layout::new(&shell, &Sidebar::default());
-        assert!(layout.inbox.is_empty());
-        // ranked1 starts waiting on an approval: it leads, and leaves its project.
+        let inbox = Sidebar {
+            view: View::Inbox,
+            ..Sidebar::default()
+        };
+        assert!(Layout::new(&shell, &inbox).order.is_empty());
+        // ranked1 starts waiting on an approval and the b1 run fails: the Inbox lists both, by
+        // project (b is pinned, so first), and walks only them.
         shell.threads[1].status = ThreadStatus::NeedsApproval;
-        let layout = Layout::new(&shell, &Sidebar::default());
-        assert_eq!(ids(&layout)[0], "ranked1");
-        assert_eq!(ids(&layout).iter().filter(|id| **id == "ranked1").count(), 1);
-        // Answered, it goes back to its project.
-        shell.threads[1].status = ThreadStatus::Running;
-        let layout = Layout::new(&shell, &Sidebar::default());
-        assert!(layout.inbox.is_empty());
-        assert_eq!(
-            ids(&layout),
-            ["b1", "pin", "new", "ranked0", "ranked1", "scratch1"]
-        );
-        // A failed run lands there too.
         shell.threads[7].status = ThreadStatus::Failed;
-        assert_eq!(ids(&Layout::new(&shell, &Sidebar::default()))[0], "b1");
+        assert_eq!(ids(&Layout::new(&shell, &inbox)), ["b1", "ranked1"]);
+        // The Threads view still lists them where they were.
+        let threads = ["b1", "pin", "new", "ranked0", "ranked1", "scratch1"];
+        assert_eq!(ids(&Layout::new(&shell, &Sidebar::default())), threads);
+        // Answered, it leaves the Inbox.
+        shell.threads[1].status = ThreadStatus::Running;
+        assert_eq!(ids(&Layout::new(&shell, &inbox)), ["b1"]);
     }
 
     #[test]

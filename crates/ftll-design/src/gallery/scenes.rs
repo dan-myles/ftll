@@ -672,7 +672,7 @@ scenes! {
     "pixel/plan/rest" => |th, _, _| hug(th, On::Base, row().gap(space::X3).center_y().child(parts::plan_bar(th, &[Status::Done, Status::Done, Status::Done, Status::Waiting, Status::Running, Status::Failed, Status::Idle, Status::Idle])).child(line(th, "3 of 8 merged, 1 waits on you", text::UI).color(th.ink2))),
     "pixel/brand/mark" => |th, _, _| hug(th, On::Base, parts::brand(th)),
 
-    "logo/app-icon" => |_, _, _| el().w_full().h_full().center().child(crate::theme::logo::app_icon(crate::theme::logo::WINNER, 1024.0)),
+    "logo/app-icon" => |_, _, _| el().w_full().h_full().center().child(crate::theme::logo::app_icon(crate::theme::logo::WINNER, crate::theme::logo::ICON_TILE)),
     "logo/wordmark" => |th, _, _| logo_scene(th, crate::theme::logo::Candidate::Wordmark),
     "logo/lower" => |th, _, _| logo_scene(th, crate::theme::logo::Candidate::Lower),
     "logo/italic-f" => |th, _, _| logo_scene(th, crate::theme::logo::Candidate::ItalicF),

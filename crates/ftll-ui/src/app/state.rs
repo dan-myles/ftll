@@ -14,8 +14,6 @@ pub struct State {
     /// `None` until connected (and always in headless scenes).
     pub outbox: Option<Arc<dyn Outbox>>,
     pub selected: Option<ThreadId>,
-    /// The folder path typed into the sidebar's add-project field.
-    pub project_path: TextEdit,
     pub composer: TextEdit,
     /// A thread.create whose reply should open the new thread.
     open_on_reply: Option<RequestId>,
@@ -94,14 +92,7 @@ impl State {
         if path.is_empty() {
             return;
         }
-        if self.send(Command::ProjectAdd { path }).is_some() {
-            self.project_path = TextEdit::default();
-        }
-    }
-
-    pub fn add_typed_project(&mut self) {
-        let path = self.project_path.text.clone();
-        self.add_project(path);
+        self.send(Command::ProjectAdd { path });
     }
 
     pub fn new_thread(&mut self, project: ProjectId) {
@@ -126,12 +117,29 @@ impl State {
             }
             outbox.watch(thread.clone());
         }
+        // An open thread is a tab, at the end, until it is closed.
+        if !self.sidebar.tabs.contains(&thread) {
+            self.sidebar.tabs.push(thread.clone());
+        }
         self.selected = Some(thread);
         self.composer = TextEdit::default();
         // Transcript
         self.transcript.reset();
         let view = self.selected.as_ref().and_then(|id| self.store.threads.get(id));
         self.transcript.sync(view);
+    }
+
+    /// Leaves no thread open.
+    pub fn deselect(&mut self) {
+        let Some(previous) = self.selected.take() else {
+            return;
+        };
+        if let Some(outbox) = &self.outbox {
+            outbox.unwatch(previous.clone());
+            self.store.threads.remove(&previous);
+        }
+        self.composer = TextEdit::default();
+        self.transcript.reset();
     }
 
     pub fn thread(&self) -> Option<&ThreadView> {

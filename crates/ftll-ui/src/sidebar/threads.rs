@@ -12,10 +12,14 @@ use crate::app::State;
 use crate::theme::{Status, Theme, glass, icon, motion, parts, radius, size, space, text, tint};
 use crate::widgets::MenuAt;
 
-/// A thread's row with meta: two lines, the title and its meta. Without, it is `size::ROW`.
-pub const ROW_HEIGHT: f32 = size::ROW_TWO;
+/// A thread's row with a second line: the title over its meta, as T3 Code's multiline rows are.
+pub const ROW_HEIGHT: f32 = size::THREAD_TWO;
 /// How far a drag travels per row: rows sit edge to edge, most of them one line.
-pub const ROW_PITCH: f32 = size::ROW;
+pub const ROW_PITCH: f32 = size::THREAD;
+/// The title's line in a row: the mark, the title, its shelf icon and the time share it.
+const LINE: f32 = 24.0;
+/// The meta line under it.
+const META: f32 = 16.0;
 
 /// A thread row's inset: its mark sits in the icon column, its title under the project's name.
 pub const INDENT: f32 = space::X2;
@@ -52,6 +56,19 @@ impl Glance {
         }
     }
 
+    /// The state in words on a row's second line, for the states worth words: waiting, failed,
+    /// working, stopped. Unread has none: its title is brighter.
+    pub fn words(self) -> Option<&'static str> {
+        match self {
+            Glance::NeedsApproval => Some("Waits for approval"),
+            Glance::NeedsInput => Some("Waits for an answer"),
+            Glance::Failed => Some("Failed"),
+            Glance::Running => Some("Working"),
+            Glance::Interrupted => Some("Stopped"),
+            Glance::Unread => None,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Glance::NeedsApproval => "needs approval",
@@ -73,8 +90,13 @@ impl Glance {
         matches!(self, Glance::NeedsApproval | Glance::NeedsInput)
     }
 
+    /// Whether its mark draws anything (unread has no mark; its title is brighter).
+    pub fn shows_mark(self) -> bool {
+        self != Glance::Unread
+    }
+
     /// The pixel mark: the silhouette carries the state, colour repeats it.
-    fn mark(self, th: &Theme) -> El {
+    pub fn mark(self, th: &Theme) -> El {
         match self {
             Glance::NeedsApproval | Glance::NeedsInput => parts::mark(th, Status::Waiting),
             Glance::Failed => parts::mark(th, Status::Failed),
@@ -134,74 +156,69 @@ fn worktree_name(path: &str) -> &str {
     path.trim_end_matches('/').rsplit('/').next().unwrap_or(path)
 }
 
-/// A row's second line, when it has something to say: the project (in a section that mixes
-/// projects) and the worktree the thread works in. Only what the daemon reports; how long ago
-/// sits on the title's line.
-fn meta(s: &State, th: &Theme, thread: &Thread, with_project: bool) -> Option<El> {
-    let project = with_project
-        .then(|| {
-            s.store
-                .shell
-                .projects
-                .iter()
-                .find(|p| p.id == thread.project && !p.sidebar.scratch)
-        })
-        .flatten();
-    // The worktree shows on the title's line (an icon), so every row in a project is one line.
-    let worktree = thread.workspace.as_ref().filter(|w| w.worktree && with_project);
-    let project = Some(project?);
-    let mut line = row()
-        .key("meta")
-        .h(16.0)
-        .gap(space::X2)
-        .center_y()
-        .shrink()
-        .min_w(0.0);
-    if let Some(project) = project {
-        line = line.child(
-            text::clipped(th, project.name.clone(), text::FIGURE)
-                .color(th.ink3)
-                .shrink(),
-        );
+/// The machine `thread` runs on, when that says something: a commander reported one other than
+/// the machine this window talks to (the home machine). On one machine it is never shown.
+fn away_machine(s: &State, thread: &Thread) -> Option<String> {
+    let machine = thread.machine.as_ref()?;
+    match &s.store.connection {
+        ftll_client::Connection::Connected { machine: home } if home == machine => None,
+        _ => Some(machine.to_string()),
     }
-    if let Some(workspace) = worktree {
-        line = line.child(
-            row()
-                .gap(space::X1)
-                .center_y()
-                .shrink()
-                .min_w(0.0)
-                .child(icon::small(&icon::GIT_FORK, th.ink3))
-                .child(
-                    text::clipped(th, worktree_name(&workspace.path).to_owned(), text::FIGURE)
-                        .color(th.ink3)
-                        .shrink(),
-                ),
-        );
-    }
-    Some(line)
 }
 
-/// How tall `thread`'s row is: one line, or two where a section mixes projects.
-pub fn row_height(_thread: &Thread, with_project: bool) -> f32 {
-    if with_project { ROW_HEIGHT } else { size::ROW }
+/// What a row's second line says, left to right, before the time at its right: the state in
+/// words (what the mark shows, for a thread that needs a look or is working), the machine when it
+/// isn't home, and the worktree. Only what the daemon reports; never the project, which the
+/// section header says.
+fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
+    let item = |glyph: &'static rune::Icon, words: String, label: String| {
+        row()
+            .gap(space::X1)
+            .center_y()
+            .shrink()
+            .min_w(0.0)
+            .label(label)
+            .child(icon::small(glyph, th.ink3))
+            .child(text::clipped(th, words, text::FIGURE).color(th.ink3).shrink())
+    };
+    let mut items = Vec::new();
+    if let Some(glance) = Glance::of(thread)
+        && let Some(words) = glance.words()
+    {
+        // Neutral: the mark already carries the state's colour.
+        items.push(text::line(th, words, text::FIGURE).color(th.ink3));
+    }
+    if let Some(machine) = away_machine(s, thread) {
+        items.push(item(&icon::SERVER, machine.clone(), format!("On {machine}")));
+    }
+    if let Some(workspace) = thread.workspace.as_ref().filter(|w| w.worktree) {
+        let name = worktree_name(&workspace.path).to_owned();
+        items.push(item(&icon::GIT_FORK, name.clone(), format!("Worktree {name}")));
+    }
+    items
+}
+
+/// Whether `thread`'s row has a second line: whether its meta has anything to say beyond the
+/// time. A line holding only the time would look broken; such a row is one line.
+fn has_meta(s: &State, thread: &Thread) -> bool {
+    Glance::of(thread).is_some_and(|g| g.words().is_some())
+        || away_machine(s, thread).is_some()
+        || thread.workspace.as_ref().is_some_and(|w| w.worktree)
+}
+
+/// How tall `thread`'s row is: two lines (52) when its meta says something, else one (36).
+pub fn row_height(s: &State, thread: &Thread) -> f32 {
+    if has_meta(s, thread) {
+        ROW_HEIGHT
+    } else {
+        size::THREAD
+    }
 }
 
 /// The row for `thread`, at `index` in `section` (the ids a drag reorders among; empty for rows
 /// that don't reorder).
+/// A row never names its project: the section header it sits under does.
 pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>, index: usize) -> El {
-    row_in(s, th, thread, section, index, false)
-}
-
-/// [`row_for`], naming the thread's project on its meta line where a section mixes projects.
-pub fn row_in(
-    s: &State,
-    th: &Theme,
-    thread: &Thread,
-    section: &Rc<[ThreadId]>,
-    index: usize,
-    with_project: bool,
-) -> El {
     let selected = s.selected.as_ref() == Some(&thread.id);
     let glance = Glance::of(thread);
     let id = thread.id.clone();
@@ -249,8 +266,6 @@ pub fn row_in(
             .shrink(),
     };
     let shelf_mark = match thread.sidebar.shelf {
-        // In the Pinned section the heading already says so.
-        Shelf::Pinned if with_project => None,
         Shelf::Pinned => Some(icon::small(&icon::PIN, th.ink3)),
         Shelf::Snoozed { .. } => Some(icon::small(&icon::CLOCK, th.ink3)),
         Shelf::Settled => Some(parts::mark(th, Status::Done)),
@@ -270,6 +285,19 @@ pub fn row_in(
     let secondary_id = id.clone();
     let section = Rc::clone(section);
     let renaming = s.sidebar.renaming.as_ref() == Some(&thread.id);
+    let two = has_meta(s, thread);
+    // How long ago, quietly at the right of the last line (the second where there is one, so the
+    // title has the width); the menu takes its place under the pointer.
+    let time = (!renaming).then(|| {
+        rune::el()
+            .child(
+                text::line(th, ago(s.sidebar.now(), thread.updated_at), text::FIGURE)
+                    .color(th.ink3)
+                    .group_opacity(1.0, 0.0),
+            )
+            .child(menu_button.pin(None, Some(if two { -3.0 } else { -1.0 }), Some(-space::X1), None))
+    });
+    let (time_up, time_down) = if two { (None, time) } else { (time, None) };
     let base = row()
         .key(key)
         // While renaming the row is a field, not a row the alignment audit measures.
@@ -284,13 +312,19 @@ pub fn row_in(
         .hit()
         .hover_group()
         .w_full()
-        .h(row_height(thread, with_project))
+        .h(row_height(s, thread))
         .pl(INDENT)
         .pr(space::X2)
         .gap(space::X2)
+        .radius(radius::CONTROL)
+        // Two lines hang from the top (6, the title's 24, the meta's 16, 6); one sits in the
+        // middle of 36.
         .items_start()
-        .pt(space::X1)
-        .radius(radius::CONTROL);
+        .pt(if two {
+            (ROW_HEIGHT - LINE - META) / 2.0
+        } else {
+            (size::THREAD - LINE) / 2.0
+        });
     let mut line = if dragging {
         glass::lit(th, base)
     } else if selected {
@@ -311,7 +345,7 @@ pub fn row_in(
     })
     // The mark sits on the title's line, in the icon column.
     .child(
-        el().size(icon::SIZE, 20.0)
+        el().size(icon::SIZE, LINE)
             .center()
             .children(glance.map(|glance| glance.mark(th))),
     )
@@ -320,33 +354,29 @@ pub fn row_in(
             .grow(1.0)
             .shrink()
             .min_w(0.0)
+            // The shelf's icon ends the title's line, before the time where that is.
             .child(
                 row()
                     .w_full()
-                    .h(20.0)
+                    .h(LINE)
                     .gap(space::X2)
                     .center_y()
                     .child(title)
                     .children(shelf_mark)
-                    // A thread in its own worktree says so with the fork icon; the name is in
-                    // its label and the bar.
-                    .children(thread.workspace.as_ref().filter(|w| w.worktree).map(|w| {
-                        icon::small(&icon::GIT_FORK, th.ink3)
-                            .label(format!("Worktree {}", worktree_name(&w.path)))
-                    }))
-                    // How long ago, quietly at the right; the menu takes its place under the
-                    // pointer.
-                    .children((!renaming).then(|| {
-                        rune::el()
-                            .child(
-                                text::line(th, ago(s.sidebar.now(), thread.updated_at), text::FIGURE)
-                                    .color(th.ink3)
-                                    .group_opacity(1.0, 0.0),
-                            )
-                            .child(menu_button.pin(None, Some(-1.0), Some(-space::X1), None))
-                    })),
+                    .children(time_up),
             )
-            .children(meta(s, th, thread, with_project)),
+            .children(two.then(|| {
+                row()
+                    .key("meta")
+                    .w_full()
+                    .h(META)
+                    .gap(space::X3)
+                    .center_y()
+                    .min_w(0.0)
+                    .children(meta_items(s, th, thread))
+                    .child(el().grow(1.0))
+                    .children(time_down)
+            })),
     );
     if !section.is_empty() {
         line = line.on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| drag(s, &section, index, d));

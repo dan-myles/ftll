@@ -32,13 +32,28 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .child(column)
         .children(crate::panel::view(s, &th, window));
+    // Sidebar & thread management: with the sidebar closed, the open threads are tabs across a
+    // glass titlebar over the main row.
+    let main = match sidebar::tabs::strip(s, &th, window) {
+        Some(strip) => col()
+            .key("main-stack")
+            .grow(1.0)
+            .shrink()
+            .w(0.0)
+            .h_full()
+            .child(strip)
+            .child(main.w_full().h(0.0).grow(1.0).fill(th.base)),
+        None => main,
+    };
     // Sidebar & thread management
     let mut overlays = sidebar::overlays(s, &th);
     overlays.extend(crate::git::workspace::overlays(s, &th, window));
-    parts::window(
+    parts::window_with(
         &th,
         s.appearance.look,
-        Some(sidebar::view(s, &th)),
+        window,
+        sidebar::INNER,
+        sidebar::view(s, &th),
         main,
         overlays,
     )

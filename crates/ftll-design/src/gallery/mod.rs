@@ -285,7 +285,8 @@ pub fn app(init: fn() -> G, look: WindowLook) -> App<G> {
 pub fn size(scene: &str) -> (f32, f32) {
     let area = |p: &str| scene.starts_with(p);
     if scene == "logo/app-icon" {
-        (1024.0, 1024.0)
+        let side = crate::theme::logo::ICON_CANVAS;
+        (side, side)
     } else if scene.starts_with("logo/") {
         (1200.0, 400.0)
     } else if scene.starts_with("screen/thread-narrow") {
@@ -324,10 +325,12 @@ pub fn capitals(scene: &str) -> bool {
 }
 
 /// The gallery's window: v3's flush plane, so its screens stay the specimens they were drawn as.
-/// The app floats its sidebar in glass (`ftll_ui::APP_LOOK`).
+/// The app puts its backdrop behind the sidebar (`ftll_ui::APP_LOOK`).
 pub const LOOK: WindowLook = WindowLook {
     translucent: false,
     frame: crate::window::Frame::Flush,
     glass: crate::theme::wallpaper::Glass::Solid,
     emulate: None,
+    backdrop: None,
+    frost: crate::theme::backdrop::FROST,
 };

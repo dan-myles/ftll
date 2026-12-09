@@ -47,59 +47,121 @@ pub fn chevron(th: &Theme, open: bool) -> El {
     )
 }
 
-/// A group's small header: its name, muted, in sentence case; no icon, no box. By project it
-/// folds the group away on a press and opens the project's menu on a secondary press, with the
-/// menu and a + for a new thread under the pointer.
-fn header(s: &State, th: &Theme, group: &Group) -> El {
-    let title = group.title();
-    let id = group.id();
-    let collapsed = id.as_ref().is_some_and(|id| s.sidebar.collapsed.contains(id));
-    let key = match (&group.of, &id) {
-        (_, Some(id)) => format!("project-header-{id}"),
-        (Of::When(w), None) => format!("group-{}", w.title().to_lowercase()),
-        _ => "group".into(),
-    };
-    let mut h = row()
-        .key(key)
+/// A project's header where it only names a section (the Inbox's): the folder, the name in ink
+/// a step stronger than the rows, and how many rows it heads.
+pub fn section_header(th: &Theme, key: &str, name: &str, count: usize) -> El {
+    row()
+        .key(key.to_owned())
+        .role("heading")
+        .label(format!("{name}, {count}"))
         .w_full()
-        .h(size::ROW)
+        .h(HEADER)
         .pl(space::X2)
-        .pr(space::X1)
+        .pr(space::X2)
         .gap(space::X2)
         .center_y()
-        .radius(radius::CONTROL)
         .child(
-            text::clipped(th, title.clone(), text::FIGURE)
-                .color(th.ink3)
+            rune::el()
+                .size(icon::SIZE, icon::SIZE)
+                .center()
+                .child(icon::icon(&icon::FOLDER, th.ink)),
+        )
+        .child(
+            text::clipped(th, name.to_owned(), text::READ_STRONG)
+                .color(th.ink)
                 .grow(1.0)
                 .shrink(),
-        );
-    if collapsed {
-        h = h.child(
-            text::line(th, group.len().to_string(), text::FIGURE)
-                .color(th.ink3)
-                .px(space::X1),
-        );
-    }
-    let Some(id) = id else { return h };
+        )
+        .child(text::line(th, count.to_string(), text::FIGURE).color(th.ink3))
+}
+
+/// A project's header (or the scratch folders'): T3 Code's `h-8`.
+pub const HEADER: f32 = 32.0;
+
+/// A group's header. By project it is a row of its own, a step stronger than its threads: the
+/// folder in the icon column, the name in ink, how many wait (amber) and how many there are
+/// (quiet); under the pointer the counts give way to the project's menu and a + for a new
+/// thread. A press folds the group away; a secondary press opens the menu. By time it is a
+/// small muted label.
+fn header(s: &State, th: &Theme, group: &Group) -> El {
+    let title = group.title();
+    let Some(id) = group.id() else {
+        let key = match &group.of {
+            Of::When(w) => format!("group-{}", w.title().to_lowercase()),
+            _ => "group".into(),
+        };
+        return row()
+            .key(key)
+            .w_full()
+            .h(size::ROW)
+            .pl(space::X2)
+            .center_y()
+            .child(
+                text::clipped(th, title, text::FIGURE)
+                    .color(th.ink3)
+                    .grow(1.0)
+                    .shrink(),
+            );
+    };
+    let collapsed = s.sidebar.collapsed.contains(&id);
+    let waiting = group
+        .pinned
+        .iter()
+        .chain(&group.threads)
+        .filter(|t| threads::Glance::of(t).is_some_and(threads::Glance::waits))
+        .count();
+    let counts = row()
+        .gap(space::X2)
+        .center_y()
+        .group_opacity(1.0, 0.0)
+        .children(
+            (waiting > 0).then(|| text::line(th, format!("{waiting} waits"), text::FIGURE).color(th.signal)),
+        )
+        .child(text::line(th, group.len().to_string(), text::FIGURE).color(th.ink3));
+    let label = match waiting {
+        0 => format!("{title}, {} threads", group.len()),
+        n => format!("{title}, {} threads, {n} waiting", group.len()),
+    };
     let toggle = id.clone();
     let h = motion::hover(
-        h.role("button")
-            .label(format!("{title}, {} threads", group.len()))
+        row()
+            .key(format!("project-header-{id}"))
+            .role("button")
+            .label(label)
             .expanded(!collapsed)
             .focusable(true)
             .hit()
-            .hover_group(),
+            .hover_group()
+            .w_full()
+            .h(HEADER)
+            .pl(space::X2)
+            .pr(space::X2)
+            .gap(space::X2)
+            .center_y()
+            .radius(radius::CONTROL),
         th.hover,
     )
-    .on_press(move |s: &mut State| s.toggle_collapsed(toggle.clone()));
+    .on_press(move |s: &mut State| s.toggle_collapsed(toggle.clone()))
+    .child(
+        rune::el()
+            .size(icon::SIZE, icon::SIZE)
+            .center()
+            .child(icon::icon(&icon::FOLDER, th.ink)),
+    )
+    .child(
+        text::clipped(th, title, text::READ_STRONG)
+            .color(th.ink)
+            .grow(1.0)
+            .shrink(),
+    )
+    .child(counts);
     let actions = row()
         .key(format!("project-actions-{id}"))
         .pin(None, Some(0.0), Some(space::X1), Some(0.0))
         .gap(space::X1)
         .center_y()
         .group_opacity(0.0, 1.0);
-    let plus = || icon::small(&icon::PLUS, th.ink3);
+    let plus = || icon::small(&icon::PLUS, th.ink2);
     match group.of {
         Of::Project(project) => {
             let (menu, secondary, new) = (project.id.clone(), project.id.clone(), project.id.clone());
@@ -116,7 +178,7 @@ fn header(s: &State, th: &Theme, group: &Group) -> El {
                             th,
                             format!("project-menu-{}", project.id),
                             "Project actions",
-                            more(th.ink3),
+                            more(th.ink2),
                         )
                         .on_press(move |s: &mut State| {
                             s.sidebar.menu = Some(MenuState::new(
@@ -153,7 +215,8 @@ fn section(s: &State, th: &Theme, rows: &mut Vec<El>, threads: &[&ftll_protocol:
     rows.extend(drop_line(s, th, &ids, ids.len()));
 }
 
-/// A quiet fold at the end of the threads: Snoozed or Settled, with its count.
+/// A quiet fold at the very end of the list, across every project: Snoozed or Settled, with its
+/// count.
 pub fn fold(s: &State, th: &Theme, threads: &[&ftll_protocol::Thread], fold: Fold) -> Option<El> {
     if threads.is_empty() {
         return None;
@@ -174,7 +237,7 @@ pub fn fold(s: &State, th: &Theme, threads: &[&ftll_protocol::Thread], fold: Fol
             .focusable(true)
             .hit()
             .w_full()
-            .h(size::ROW)
+            .h(size::THREAD)
             .pl(threads::INDENT)
             .pr(space::X2)
             .gap(space::X2)
@@ -225,7 +288,7 @@ pub fn group(s: &State, th: &Theme, group: &Group) -> El {
     col()
         .key(key)
         .w_full()
-        .mt(space::X2)
+        .mt(space::X3)
         .child(header(s, th, group))
         .children(rows)
 }

@@ -7,9 +7,9 @@ use ftll_protocol::{
 };
 use rune::TextEdit;
 
-use super::Pane;
 use super::layout::Layout;
 use super::toasts::{PendingUndo, Toast};
+use super::{Pane, View};
 use crate::app::State;
 
 /// Undos that may wait at once for their change's reply.
@@ -107,13 +107,10 @@ impl State {
     /// A thread deleted, here or on another client: nothing may keep showing or targeting it.
     fn forget_thread(&mut self, thread: &ThreadId) {
         if self.selected.as_ref() == Some(thread) {
-            if let Some(outbox) = &self.outbox {
-                outbox.unwatch(thread.clone());
-            }
-            self.selected = None;
-            self.composer = TextEdit::default();
+            self.deselect();
         }
         let sidebar = &mut self.sidebar;
+        sidebar.tabs.retain(|t| t != thread);
         if sidebar.renaming.as_ref() == Some(thread) {
             sidebar.renaming = None;
         }
@@ -409,7 +406,7 @@ impl State {
     }
 
     /// The Threads header's +: a new thread in the open thread's project; with none open, in the
-    /// first project; with no projects, the add-project form.
+    /// first project; with no projects, nothing (the Projects heading's + adds one).
     pub fn new_thread_here(&mut self) {
         let layout = super::Layout::new(&self.store.shell, &self.sidebar);
         let open = self
@@ -419,15 +416,63 @@ impl State {
             .map(|t| t.project.clone())
             .filter(|p| layout.projects.iter().any(|q| &q.id == p));
         let first = layout.projects.first().map(|p| p.id.clone());
-        match open.or(first) {
-            Some(project) => self.new_thread(project),
-            None => self.sidebar.adding_project = true,
+        if let Some(project) = open.or(first) {
+            self.new_thread(project);
         }
     }
 
     pub fn show_pane(&mut self, pane: Pane) {
         self.sidebar.pane = pane;
         self.sidebar.menu = None;
+    }
+
+    /// Shows one of the rail's destinations. Search takes the keyboard to its field.
+    pub fn show_view(&mut self, view: View, tx: &mut rune::Tx) {
+        self.sidebar.view = view;
+        self.sidebar.menu = None;
+        if view == View::Threads {
+            self.sidebar.pane = Pane::Threads;
+        }
+        if view == View::Search {
+            tx.focus("sidebar-search", true);
+        }
+    }
+
+    /// Opens or closes the sidebar. Closed, the open threads show as tabs in the titlebar.
+    pub fn toggle_sidebar(&mut self) {
+        self.sidebar.closed = !self.sidebar.closed;
+        self.sidebar.menu = None;
+    }
+
+    /// Closes `thread`'s tab. Closing the open thread's opens its neighbour, the one to its right
+    /// first, as a browser does; closing the last leaves no thread open.
+    pub fn close_tab(&mut self, thread: &ThreadId) {
+        let Some(at) = self.sidebar.tabs.iter().position(|t| t == thread) else {
+            return;
+        };
+        self.sidebar.tabs.remove(at);
+        if self.selected.as_ref() != Some(thread) {
+            return;
+        }
+        let next = self
+            .sidebar
+            .tabs
+            .get(at)
+            .or_else(|| at.checked_sub(1).and_then(|at| self.sidebar.tabs.get(at)))
+            .cloned();
+        match next {
+            Some(next) => self.open_thread(next),
+            None => self.deselect(),
+        }
+    }
+
+    /// ⌘W: closes the open thread's tab.
+    pub fn close_open_tab(&mut self) -> bool {
+        let Some(open) = self.selected.clone() else {
+            return false;
+        };
+        self.close_tab(&open);
+        true
     }
 
     /// Opens the thread `step` rows away from the open one in sidebar order.

@@ -1,6 +1,8 @@
-# FTLL design system, version 3.1: dither over a clean ground
+# FTLL design system, version 3.2: dither over a clean ground
 
-Status: v3.1, 2026-12-09, from the D2 hill-climb against Synara's product UI (§0). v3 was the
+Status: v3.2, 2026-12-09: the sidebar rails (§16) replace v3.1's floating sidebar and glass (§14,
+§15 stay as the record of what they replaced). v3.1, 2026-12-09, from the D2 hill-climb against
+Synara's product UI (§0). v3 was the
 design for D1b (restyle) and O1 (onboarding), 2026-12-09. Replaces the visual language of
 `DESIGN.md` (v2, glass). Layout model, keyboard model, the screen list, the streaming rules and the
 performance budget from v2 stand unless this document changes them. Prototype:
@@ -759,7 +761,7 @@ user can pick another later (`logo::WINNER`).
   fights the square letters), streaks (reads as the app's own filter icon at 16 pt), the long trail
   (a gimmick).
 
-## 14. Titlebar and sidebar (v3.1)
+## 14. Titlebar and sidebar (v3.1; superseded by §16)
 
 **Titlebar.** No native titlebar: full-size content under a transparent, title-less titlebar
 (`rune::Chrome::full_size_content`), the traffic lights placed by us at (18, 17) (macOS 26 draws
@@ -794,7 +796,7 @@ section (pinned threads lead their group; the pin data and commands are unchange
 **Alignment is measured.** `audit::render::rows_aligned` fails any sidebar row (threads, swarms,
 folds) whose height, title x or last-figure x differs by more than 0.5 pt, in every scene.
 
-## 15. Glass (v3.1)
+## 15. Glass (v3.1; superseded by §16)
 
 The user: "more glass morphism". The floating sidebar is glass on the OS's own vibrancy:
 `window::apply` makes the window clear where the material is, and `wallpaper::glass_place` asks
@@ -819,3 +821,64 @@ window server to price it, and none was available here, so the argument is the O
   wallpaper fixture (`wallpaper::wallpaper`) behind the window and blur it with Rune's backdrop
   blur at the glass's tint (`look.emulate`); the render lint skips that one blur
   (`wallpaper::EMULATED`). Every glass image in `/tmp/ftll-wave/d2-hill/` is emulated.
+
+## 16. The sidebar rails (v3.2)
+
+The user, after v3.1 merged: "still need that 2 layer sidebar, no more floating but the sidebar
+should be dithered and see through with a nice image behind it", then "dithered then blurred
+gorgeous", "more dither please", "shouldnt be projects should be threads", "not project on the
+thread title". Every choice below was judged blind, one candidate set at a time.
+
+**Frame.** Flush: the sidebar runs edge to edge with the window (`Frame::Flush`, v3.2's default),
+a hairline on its right. The window is opaque; macOS draws its traffic lights at (18, 17), centred
+on the 48 pt bar. A headless render draws stand-ins there (`window::stand_ins`, only when
+`rune::is_headless()`), so every snapshot shows the true composition; a real window draws nothing.
+
+**Backdrop** (`theme::backdrop`). A deep-space picture behind the sidebar, generated in code, no
+asset. Four candidates: a nebula, a planet horizon low in the panel, light-speed streaks, and the
+horizon risen. The horizon beat the nebula ("a composed picture rather than a texture") and the
+streaks ("the screensaver cliché"); the risen horizon then beat the low one ("real depth"), with
+its glow carried 2.5 times further down the night side. `backdrop::WINNER` is `Rise`, a token a
+setting can swap.
+
+**Material** (`backdrop::Frost`). The picture is ordered-dithered coarsely, blurred (three box
+passes each way, about a Gaussian), tinted (dark: 42% `base` over the picture; light: the picture's
+hue multiplied into `panel`, so gas reads as pastel and space as the ground), then given a crisp
+ordered dither on the 2 pt grid in brightness only, and a faint grain. Soft (no crisp layer) won
+the first round; the user asked for more dither and Pixel (sigma 6 pt, crisp share 0.62) won the
+second ("the only one that reads as more dither", its dots cut 28% and made colourless on the
+judge's note). Text contrast is built in, not hoped for: every pixel is held under (dark) or over
+(light) the luminance that keeps `ink`, `ink2` and `ink3` at 4.75:1, after the dither, and
+`backdrop::tests` checks every pixel of every backdrop under every frost in both themes. It renders
+once on the CPU per theme, frost and 128 pt height step into a cached texture, anchored at the
+foot: one textured quad, no frames at rest.
+
+**Two layers.** The rail (`size::RAIL`, 44 pt; `th.rail`, a step deeper than the list) holds the
+destinations: Inbox, with an amber capsule counting what waits on you; Threads; Search. The judge
+found a Swarms destination added nothing beyond the section, so there is none; Machines and
+Settings have no screens yet. The list beside it shows the rail's view:
+
+- **Threads**: Swarms ("Parity  5/12  1 waits"; agents and goal in its label), then "Threads"
+  (`UI_STRONG`, `ink2`) with the group toggle and a + that opens the folder chooser (no add-project
+  form anywhere in the sidebar), then a section per project: folder icon, name in `READ_STRONG`
+  ink, "1 waits" in amber, the count, + and the menu under the pointer.
+- **Inbox**: what waits on you or failed, under the same project sections, swarms first.
+- **Search**: the field and its results.
+- **Snoozed, Settled, Archived** pin to the foot, global, under a hairline; the list fades
+  (`clip_fade`, 24 pt) where it passes beneath them.
+
+**Rows.** T3 Code's rhythm: 36 pt on one line, 52 pt on two (6, a 24 pt title line, a 16 pt meta
+line, 6). A row is two lines when its second line has something to say: the state in words
+(neutral; the mark carries the colour), the worktree, the machine when it isn't the home machine,
+then the time at the right; the title gets the full width. Otherwise it is one line: mark, title,
+shelf icon, time. A row never names its project: its section does. `audit::render::rows_aligned`
+allows exactly the two heights and still holds every title's x and every trailing figure's x to
+0.5 pt, in every scene.
+
+**Collapsed.** ⌘B (T3 Code's, VS Code's and Zed's binding) or the toggle past the traffic lights
+(same spot open or closed) folds the sidebar away: it slides out on the commit's spring at the
+display's rate, and the window rests after. The open threads (`Sidebar::tabs`, in the order opened)
+become tabs across a titlebar strip on the same backdrop: the open one lit with its close button,
+the others' close under the pointer, a horizontal scroll past what fits; ⌘W closes the open tab
+and opens its right neighbour.
+
