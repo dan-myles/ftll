@@ -30,6 +30,18 @@ pub const SCENES: &[Scene] = &[
     ("sidebar-toast", sidebar::toast),
     ("sidebar-confirm", sidebar::confirm),
     ("sidebar-rename", sidebar::rename),
+    // Transcript
+    ("markdown", crate::thread::scenes::markdown),
+    ("tools", crate::thread::scenes::tools),
+    ("tools-folded", crate::thread::scenes::tools_folded),
+    ("diff", crate::thread::scenes::diff),
+    ("reasoning", crate::thread::scenes::reasoning),
+    ("subagent", crate::thread::scenes::subagent),
+    ("dividers", crate::thread::scenes::dividers),
+    ("find", crate::thread::scenes::find),
+    ("images", crate::thread::scenes::images),
+    ("stress", crate::thread::scenes::stress),
+    ("real-run", crate::thread::scenes::real_run),
 ];
 
 pub(crate) fn connected(s: &mut State) {
@@ -115,6 +127,9 @@ fn item(id: &str, ordinal: u64, status: ItemStatus, body: TurnItemBody) -> TurnI
         ordinal,
         status,
         body,
+        parent: None,
+        started_at: None,
+        ended_at: None,
     }
 }
 

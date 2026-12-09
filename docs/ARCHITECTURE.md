@@ -180,6 +180,95 @@ Stock `opencode serve` keeps no event log (its bus doesn't persist), so
 uses that number to bracket its snapshots. Exact replay from the log needs a server that persists
 events; until then, read-backs are the recovery.
 
+- A subagent works in a child session, reported under its root. One routing task in `Shared` owns
+  the routes (`routes`) and changes them only in stream order. A child's events, and a shell's (by the session
+  that started it), go to the root's task. There the mapper keys them inside the child's namespace
+  and points them at the subagent's card.
+- Which child a call used comes only from its tool part's `metadata.sessionID`, never from a title
+  or prompt text.
+- While a session's ancestry is unknown (its `session.created` was lost), the pump holds its events
+  and asks OpenCode for its parent, then each unknown ancestor's in turn. At most 8 lookup requests
+  are out at once. A failed one waits on its own timer while others take its slot, starting at
+  250 ms and doubling to 30 s; with the request's own deadline of up to 30 s, tries of an
+  unreachable server start about 30 to 60 s apart. A lookup no longer needed (its session was
+  claimed, or its ancestry became known) is dropped at once, and an answer to an attempt that
+  isn't current is ignored. A root's task that finds the card a child works for claims it. A
+  parent that is known, claimed or from OpenCode's events, is never undone by a lookup's answer.
+  Once the chain reaches a root, everything held goes on in stream order. A session OpenCode says
+  is gone belongs to no thread, so what it held is dropped, counted in the log.
+- In the root's task, a child's work waits until a card claims it. If none does within 5 s, or its
+  session is deleted first, the work goes under a stand-in "Unclaimed subagent" card. If a real card
+  claims it later, each of its items moves there under its own key: it is reported again with its
+  current body (streamed text and shell output included) and the real card as parent. Nothing is
+  replayed. An item a run's end or the server's exit closed moves with the status it really
+  closed with.
+- One budget (`held`) covers everything held and kept, the pump's and every root's, held events
+  and stand-in bodies alike: 32 MB in all, 2,000 events or 8 MB per session, and 4 MB per event.
+  Past it, the largest consumer across both kinds loses its oldest first. Every loss is counted
+  and said in the transcript, and at most 4,096 keys are tracked.
+- Subagent work belongs to the parent session's current period, but a child's own period can
+  outlast it: the parent's run ending doesn't close the child's items or its card (the daemon
+  leaves items with a parent, and subagent cards, to the backend), the child's own end does. A
+  child whose end the root hasn't seen when its period ends is read back then. The root's task
+  holds an obligation (`Shared::oblige`) while a child of it runs, has a card open, or asks, so
+  it isn't evicted when idle.
+- A card stands for one call, and follows its prompt through the child's inbox: the call's
+  progress names the child, its prompt is admitted (`session.inbox.enqueued`) and taken
+  (`session.inbox.delivered`) by the period going or the one it starts. That period's end closes
+  the card with its outcome and last reply; the child's report to its parent, delivered after the
+  end, gives the result of its oldest ended period not yet reported, never of a call still
+  working. A card closes with its parent's run only if its call never named a child, its prompt
+  never went out, or it went to an idle child nothing will start. Where a gap or a held read hid a
+  prompt's place, a read of the child decides: running, the card is the period's; idle with
+  prompts waiting, the next period's; idle with none, over. A card known only from a read-back
+  whose call's time the parent's stored message gives took the child's period going then, or
+  the first to begin after it; a prompt's own id, once seen, names its period exactly. A child counted active with nothing after its last idle marker is settling, not
+  running. A read only settles cards that haven't
+  moved since it was asked. Work already shown under a call's card stays there: only a stand-in's
+  or a recovery card's work moves. Once a child's prompt is taken, its next work shows under that
+  call's card.
+- A read-back applies the root's run on its own, then reads back what each child session the run's
+  cards name did since the run's prompt, and anything since the child's last message seen live (a
+  gap may have hidden a whole earlier period of a reused child). Of what came before, only items
+  still shown open come back, so an end a gap hid closes them. Each child is read separately, with
+  its own retries, and the thread says "Recovering subagent work…" until every read lands. A
+  child's read is bracketed like the root's: its sequence number before and after, whether it runs
+  asked before its messages. Its live events wait while it is read; afterwards, any at or below the
+  sequence number the read stands at are already shown and are dropped, so a stale event can't
+  move work to a later call's card. A read that live work, a new card, a gap or a new server
+  overtook is never applied; a live call naming the child joins it, and it is asked again. A child
+  read while it ran is read again once it ends. OpenCode records nothing that links a child's prompt to the call that sent it, so a
+  read-back never splits a child between calls. A child one call named goes under that call's
+  card. A child more than one call named, or whose calls can't be counted, goes under one card,
+  "Recovered work from a subagent used more than once". Live work stays per call, exact from the
+  stream, and an item already shown under a call's card stays there when read back. A history too long to read back to the run's start, a child that is gone, and a child
+  that can't be read after 8 tries each say so on the card. At most 64 children are read back per
+  read-back, and the transcript says how many were left out.
+- A running shell's output reaches the stream only when it ends, so the task reads it while it runs.
+  Each reader belongs to its busy period and its server. It stops when the shell exits, when its run ends
+  or is dropped for any reason, or when the server is replaced. Across a dropped stream it carries
+  on from its cursor.
+
+Known costs and limits of the transcript's backend side, to revisit:
+
+- A child's admitted prompt carries no call id, so prompts are matched to cards in the order
+  their calls named the child. Two calls naming the same child side by side (each named it before
+  the other's prompt was admitted) can swap places: each card then shows the other's work, and
+  closes when the other's period ends. OpenCode runs a call's progress and prompt back to back,
+  so only such an interleaving would.
+- A call whose events a server's exit took, whose child's period died with that server and ran
+  again since, can't be told apart from the later period: its card shows how the child's latest
+  period ended.
+- After `ftlld` restarts, no backend session reports what was open, so it all closes as
+  interrupted, subagent cards and their work included.
+
+- A shell's exit names only the shell, so the pump hands it to every session task, and each checks
+  whether the shell is its own. Enqueuing costs about 0.2 ms for 100 tasks and about 1.9 ms for
+  4,096 (debug, before the tasks run). If session counts or exit rates grow, keep a bounded index
+  of shell to owning session instead.
+- A shell started after its root's run ended (a background subagent's, say) isn't read live:
+  readers belong to the root's live run. Its output arrives with the tool's result.
+
 Reads have a deadline (connect 5 s, request 30 s, opening the stream 10 s including an error body,
 server start 30 s in all). Requests whose effect can land after FTLL stops waiting (a prompt, an
 interrupt, a withdrawal) have none past connecting: they answer, or their connection or server
@@ -201,9 +290,13 @@ terminal event; failed steps, and rejections that end a period; session-wide int
 resume pending prompts; asks made on their own; work it starts itself; durable sequence numbers
 and ephemeral events; idle markers; retitles; publish lag; request delays both ways; reads that
 answer after FTLL's deadline; stream drops; and server restarts that resume nothing but keep the
-inbox. A random history is 150 actions: sends, Stops (current and stale), replays of earlier
-requests, approval answers, the daemon applying queued backend events at its own pace, and
-server-side progress and faults.
+inbox. Subagent calls run in steps of their own (input, progress naming a new or existing child,
+admitting the prompt, starting the child unless it runs, returning), up to two interleaved per
+period, joining a running child's period or starting the next; the child has its own sequence
+numbers and reports to its parent after each end, which wakes the parent. Tools run as shells
+whose output grows while they run. A random history is 150 actions: sends, Stops (current and
+stale), replays of earlier requests, approval answers, the daemon applying queued backend events
+at its own pace, and server-side progress and faults.
 
 After every action the daemon's new log is checked (a run ends at most once, no item loses what it
 had or moves to another run, and a thread the user titled stays theirs, showing their newest
@@ -219,6 +312,19 @@ is left in an inbox; titles
 agree (a thread whose title is OpenCode's shows OpenCode's; OpenCode comes to show a title the user
 gave, written back, also when it retitled the session in a gap; the writes then stop, at most a
 dozen per user rename, OpenCode retitle or restart); replays answer as the original; idle tasks are evicted.
+
+For subagents and shells: each call has one card (none only if a stop cut the call short and a gap
+took its events); a card never closes while the child period that took its prompt runs, or while
+a running child holds its prompt; once everything settles it is closed, with an end time,
+completed with the child's reply if that period completed, failed if it was stopped or died with
+its server; work shown under a call's card never moves to another call's; a child's completed
+period has its reply and finished tools, none lost (the simulated server never deletes a child, so
+no 404 excuses a loss), each under the card of a call it served (or that named the child while it
+ran) or that child's own shared "used more than once" card, and nothing is left under a stand-in; no
+shell reader is still reading once every period has ended, or 10 s after its server was replaced;
+the held bytes stay within their budget after every action. Settling waits until no request to the
+server is out and no child's report waits, so a slow read-back can't land after the checks.
+`FTLL_SIM_KEYS` adds backend keys and parents to a replayed seed's trace.
 
 `cargo test -p ftll-daemon --test simulation` runs seeds 0 to 1,999 (about 30 s with 18 threads) plus the scripted
 regressions in `scenarios.rs`, one per bug found. The eighth review's probes of the session task
@@ -248,6 +354,17 @@ window: it belongs to the machine, and the next launch reuses it.
 `thread` (header and transcript), `composer`, `theme`, `widgets` (menu, toast and confirm overlays
 any area can use), and `scenes` for headless snapshots. Scenes
 build state by folding the same updates a daemon sends.
+
+The transcript (`thread/`) never does per-frame or per-delta work in proportion to the thread. A
+row model (`timeline`) is rebuilt only when an item appears or changes status, a run starts or ends,
+or a fold or subagent card opens; a streamed delta bumps the revision of its item and of every card
+it sits in. Everything that can be long is rows of its own: each tool call (a long run folds behind
+one fold row) and each step of an open subagent card, so `virtual_rows` builds only what is near the
+viewport, each row memoised on its revision (composer state is never an input). The viewport keeps
+the reader's row in place while content above it grows. Images decode only when their row is drawn,
+at thumbnail size, within a byte budget. What the transcript can't do itself (open a file, show a
+diff pane) it raises as an `Intent`, with a path confined to the project, for the pane that handles
+it.
 
 ## Where a feature goes
 

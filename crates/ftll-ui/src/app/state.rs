@@ -23,6 +23,8 @@ pub struct State {
     pub notice: Option<String>,
     // Sidebar & thread management
     pub sidebar: crate::sidebar::Sidebar,
+    // Transcript
+    pub transcript: crate::thread::TranscriptState,
 }
 
 impl State {
@@ -38,6 +40,15 @@ impl State {
             self.open_on_reply = None;
             self.select(thread.id.clone());
         }
+        // Transcript
+        if let Update::Stream {
+            topic: ftll_client::Topic::Thread(thread),
+            item,
+        } = &update
+            && self.selected.as_ref() == Some(thread)
+        {
+            self.transcript.observe(item);
+        }
         let log = self.store.log.clone();
         self.store.apply(update);
         if log.is_some() && self.store.log != log {
@@ -45,6 +56,9 @@ impl State {
             self.selected = None;
             self.open_on_reply = None;
         }
+        // Transcript
+        let view = self.selected.as_ref().and_then(|id| self.store.threads.get(id));
+        self.transcript.sync(view);
     }
 
     fn send(&mut self, command: Command) -> Option<RequestId> {
@@ -96,6 +110,10 @@ impl State {
         }
         self.selected = Some(thread);
         self.composer = TextEdit::default();
+        // Transcript
+        self.transcript.reset();
+        let view = self.selected.as_ref().and_then(|id| self.store.threads.get(id));
+        self.transcript.sync(view);
     }
 
     pub fn thread(&self) -> Option<&ThreadView> {

@@ -60,6 +60,111 @@ impl Scripted {
         });
     }
 
+    // Transcript
+    /// A subagent card, its child's read under it, then the card closing. An `orphan` child
+    /// reports first, before the card it belongs to exists, then again once it does.
+    fn subagent(&self, session: &SessionId, run: &RunId, orphan: bool) {
+        let card = |result: Option<&str>| TurnItemBody::Subagent {
+            session: "ses_child".into(),
+            agent: "explore".into(),
+            description: "Summarize README.md".into(),
+            prompt: "Summarize it.".into(),
+            result: result.map(Into::into),
+        };
+        let item = |key: &str, status, body, parent: Option<&str>| BackendEventKind::Item {
+            key: key.into(),
+            status,
+            body,
+            parent: parent.map(Into::into),
+        };
+        let read = TurnItemBody::Tool {
+            name: "read".into(),
+            input: serde_json::json!({"path": "README.md"}),
+            output: Some("# demo".into()),
+            images: vec![],
+            metadata: serde_json::Value::Null,
+        };
+        if orphan {
+            let early = TurnItemBody::Tool {
+                name: "read".into(),
+                input: serde_json::json!({"path": "README.md"}),
+                output: None,
+                images: vec![],
+                metadata: serde_json::Value::Null,
+            };
+            self.emit(
+                session,
+                run,
+                item(
+                    "ses_child/tool:read",
+                    ItemStatus::Running,
+                    early,
+                    Some("tool:card"),
+                ),
+            );
+        }
+        self.emit(
+            session,
+            run,
+            item("tool:card", ItemStatus::Running, card(None), None),
+        );
+        self.emit(
+            session,
+            run,
+            item(
+                "ses_child/tool:read",
+                ItemStatus::Completed,
+                read,
+                Some("tool:card"),
+            ),
+        );
+        self.emit(
+            session,
+            run,
+            item("tool:card", ItemStatus::Completed, card(Some("A demo.")), None),
+        );
+        self.emit(
+            session,
+            run,
+            BackendEventKind::RunFinished {
+                outcome: RunOutcome::Completed,
+            },
+        );
+    }
+
+    /// A shell that streams some output, then is reported again with no output yet (a late
+    /// update, as from a read-back), all at once, then the run ends.
+    fn shell(&self, session: &SessionId, run: &RunId) {
+        let command = || TurnItemBody::CommandExecution {
+            command: "ls".into(),
+            output: None,
+            exit_code: None,
+        };
+        let item = || BackendEventKind::Item {
+            key: "tool:sh".into(),
+            status: ItemStatus::Running,
+            body: command(),
+            parent: None,
+        };
+        self.emit(session, run, item());
+        self.emit(
+            session,
+            run,
+            BackendEventKind::TextDelta {
+                key: "tool:sh".into(),
+                text: "README.md\n".into(),
+            },
+        );
+        self.emit(session, run, item());
+        self.emit(
+            session,
+            run,
+            BackendEventKind::RunFinished {
+                outcome: RunOutcome::Completed,
+            },
+        );
+    }
+
     pub fn emit(&self, session: &SessionId, run: &RunId, kind: BackendEventKind) {
         let _ = self.sink.send(BackendEvent {
             session: session.clone(),
@@ -110,6 +215,15 @@ impl Backend for Scripted {
                 "the scripted backend refused it".into(),
             ));
         }
+        // Transcript
+        if text.contains("subagent") {
+            self.subagent(session, run, text.contains("orphan"));
+            return Ok(());
+        }
+        if text.contains("shell") {
+            self.shell(session, run);
+            return Ok(());
+        }
         let started = TurnItemBody::AssistantMessage {
             text: String::new(),
             streaming: true,
@@ -121,6 +235,7 @@ impl Backend for Scripted {
                 key: key.clone(),
                 status: ItemStatus::Running,
                 body: started,
+                parent: None,
             },
         );
         if text.contains("hang") {
@@ -148,6 +263,7 @@ impl Backend for Scripted {
                 key: key.clone(),
                 status: ItemStatus::Completed,
                 body: done,
+                parent: None,
             },
         );
         self.emit(

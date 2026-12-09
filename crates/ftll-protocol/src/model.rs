@@ -118,6 +118,16 @@ pub struct TurnItem {
     pub ordinal: u64,
     pub status: ItemStatus,
     pub body: TurnItemBody,
+    // Transcript
+    /// The [`TurnItemBody::Subagent`] item this one belongs to: work done in a child session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<TurnItemId>,
+    /// When the daemon first saw the item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<Millis>,
+    /// When it stopped running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<Millis>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -144,12 +154,21 @@ pub enum TurnItemBody {
     /// A file the agent wrote or edited.
     FileChange {
         path: String,
+        /// One patch per file the call changed, when the backend reports them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        diffs: Vec<FilePatch>,
     },
     /// Any other tool call.
     Tool {
         name: String,
         input: serde_json::Value,
         output: Option<String>,
+        /// Images the tool returned, such as a screenshot or an image file it read.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ImagePart>,
+        /// What the backend reports about the call beyond its output, such as nested calls.
+        #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+        metadata: serde_json::Value,
     },
     ApprovalRequest {
         approval: ApprovalId,
@@ -165,14 +184,90 @@ pub enum TurnItemBody {
     SystemNotice {
         message: String,
     },
+    // Transcript
+    /// The agent's plan, as its latest todo update left it.
+    TodoList {
+        todos: Vec<Todo>,
+    },
+    /// Work handed to a child session. Items done there carry this item as their `parent`.
+    Subagent {
+        /// The backend's id for the child session.
+        session: String,
+        agent: String,
+        description: String,
+        prompt: String,
+        /// What the child reported back once it finished.
+        result: Option<String>,
+    },
+    /// The conversation so far was summarised to free context.
+    Compaction {
+        /// `auto` or `manual`.
+        reason: String,
+        summary: Option<String>,
+    },
+    /// Tokens and cost of one run, summed over its steps.
+    Usage {
+        usage: TokenUsage,
+    },
+}
+
+// Transcript
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilePatch {
+    /// Relative to the project, as the backend reports it.
+    pub path: String,
+    /// A unified diff of the change.
+    pub patch: String,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+/// An image as a URI: `data:` with the bytes inline, so a client never reads the daemon's disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImagePart {
+    pub mime: String,
+    pub uri: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Todo {
+    pub content: String,
+    pub status: TodoStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TodoStatus {
+    Pending,
+    InProgress,
+    Completed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct TokenUsage {
+    pub input: u64,
+    pub output: u64,
+    pub reasoning: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    /// US dollars, when the provider charges for the model.
+    pub cost: f64,
 }
 
 impl TurnItemBody {
-    /// Appends streamed text to a message or reasoning body. Other kinds have no text to grow.
+    /// Appends streamed text to a message or reasoning body, or a running command's output. Other
+    /// kinds have no text to grow.
     pub fn append_text(&mut self, delta: &str) -> bool {
         match self {
             TurnItemBody::AssistantMessage { text, .. } | TurnItemBody::Reasoning { text, .. } => {
                 text.push_str(delta);
+                true
+            }
+            TurnItemBody::CommandExecution { output, .. } => {
+                output.get_or_insert_default().push_str(delta);
                 true
             }
             _ => false,

@@ -1135,10 +1135,13 @@ dependencies = [
 name = "ftll-ui"
 version = "0.0.1"
 dependencies = [
+ "base64 0.22.1",
  "ftll-client",
  "ftll-protocol",
  "rune",
  "rune-kit",
+ "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]

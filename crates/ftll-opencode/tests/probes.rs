@@ -129,6 +129,16 @@ impl Api for Server {
     fn set_title(&self, _: SessionId, _: String) -> Call<()> {
         self.read(|_| ())
     }
+    // Transcript: the probes run no subagents or shells.
+    fn session_parent(&self, _: String) -> Call<ftll_opencode::routes::Lookup> {
+        self.read(|_| ftll_opencode::routes::Lookup::Root)
+    }
+    fn messages_all(&self, _: SessionId) -> Call<Option<(Vec<Value>, bool)>> {
+        self.read(|_| None)
+    }
+    fn shell_output(&self, _: String, _: Option<String>, _: u64) -> Call<(String, u64)> {
+        self.read(|_| (String::new(), 0))
+    }
 }
 struct H {
     state: Arc<Mutex<State>>,
@@ -543,6 +553,9 @@ async fn another_sessions_event_is_not_judged_by_this_sessions_floor() {
         .send(Input::Live(child))
         .await
         .unwrap();
+    tick().await;
+    // No card names the child: its work waits for one, then goes under a stand-in.
+    tokio::time::sleep(ftll_opencode::mapper::UNCLAIMED_AFTER + Duration::from_secs(1)).await;
     tick().await;
     let events = h.events();
     assert!(

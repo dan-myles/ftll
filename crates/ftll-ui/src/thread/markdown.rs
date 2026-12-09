@@ -1,0 +1,548 @@
+//! Replies as Markdown: GFM (tables, task lists, links, quotes), fenced code highlighted by
+//! `rune-highlights` with a Copy button, inline paths and links to workspace files as links that
+//! raise [`Intent::OpenFile`], and find matches.
+//!
+//! `rune_kit::Markdown` caches each source's parse, and while a reply streams it re-parses only
+//! from the start of the last top-level block, so a delta never re-parses the whole message.
+//!
+//! Highlighter: `rune-highlights`, the lexers OpenCode's desktop app colours code with, translated
+//! from their WebAssembly to Rust at build time (80 languages, about 0.1–0.6 ms per thousand lines
+//! optimised). It is already part of Rune, so it adds nothing to the binary; syntect would add its
+//! regex engine and bundled syntax set, tree-sitter a C grammar per language.
+
+use rune::tok::{radius, type_};
+use std::borrow::Cow;
+use std::rc::Rc;
+
+use rune::{El, Tx, col, row, text};
+use rune_kit::{Case, CodeFrame, Highlight, Kit, Markdown, markdown};
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::Intent;
+use super::links::{self, LinkTarget};
+use crate::app::State;
+use crate::theme::Palette;
+
+/// What find marks in a reply: the query, and whether this reply holds the hit being shown.
+#[derive(Debug, Clone, Copy)]
+pub struct Marks<'a> {
+    pub query: &'a str,
+    pub current: bool,
+}
+
+/// The key of the match being shown, for find to scroll to.
+pub const CURRENT_MATCH: &str = "find-current";
+
+/// Whether `text` holds `query`, ignoring ASCII case.
+pub fn holds(text: &str, query: &str) -> bool {
+    let query = query.trim();
+    !query.is_empty() && text.to_lowercase().contains(&query.to_lowercase())
+}
+
+/// Lines longer than this many characters are cut where they are drawn: laying out one huge line
+/// costs a frame. Copy still gives the whole line.
+const LONG_LINE: usize = 2000;
+
+/// Characters kept before a find match shown from inside a cut line, and around it after.
+const WINDOW_BEFORE: usize = 200;
+const WINDOW_AFTER: usize = 800;
+
+/// The original source of each fenced code block, by its place among the reply's code frames
+/// (diff fences aren't code frames), kept only for blocks with a line cut for drawing.
+type Originals = Vec<Option<String>>;
+
+/// `line` cut to [`LONG_LINE`] grapheme clusters, or `None` when it fits. When `query` (lowercase)
+/// matches past the cut, the line shows a window around the match instead, so find can show it.
+fn cut_line(line: &str, query: Option<&str>) -> Option<String> {
+    if line.len() <= LONG_LINE {
+        return None;
+    }
+    let (cut, _) = line.grapheme_indices(true).nth(LONG_LINE)?;
+    let found = query.and_then(|q| line.to_lowercase().find(q).map(|at| (at, q.len())));
+    match found {
+        Some((at, len)) if at + len > cut && line.is_char_boundary(at) => {
+            let start = line[..at]
+                .grapheme_indices(true)
+                .rev()
+                .nth(WINDOW_BEFORE)
+                .map_or(0, |(i, _)| i);
+            let end = line[at..]
+                .grapheme_indices(true)
+                .nth(WINDOW_AFTER)
+                .map_or(line.len(), |(i, _)| at + i);
+            let before = line[..start].chars().count();
+            let after = line[end..].chars().count();
+            Some(format!(
+                "… {before} characters … {} … {after} more characters",
+                &line[start..end]
+            ))
+        }
+        _ => Some(format!(
+            "{} … {} more characters",
+            &line[..cut],
+            line[cut..].chars().count()
+        )),
+    }
+}
+
+/// A fence that opens a code block: its marker and length, and whether it is a code frame.
+fn fence_open(line: &str) -> Option<(u8, usize, bool)> {
+    let text = line.trim_start_matches(' ');
+    if line.len() - text.len() > 3 {
+        return None;
+    }
+    let mark = *text.as_bytes().first().filter(|b| **b == b'`' || **b == b'~')?;
+    let run = text.bytes().take_while(|&b| b == mark).count();
+    let language = text[run..].split_whitespace().next().unwrap_or_default();
+    (run >= 3).then_some((mark, run, !matches!(language, "diff" | "patch")))
+}
+
+fn fence_closes(line: &str, mark: u8, len: usize) -> bool {
+    let text = line.trim_start_matches(' ');
+    let run = text.bytes().take_while(|&b| b == mark).count();
+    line.len() - text.len() <= 3 && run >= len && text[run..].trim().is_empty()
+}
+
+/// A fenced block being read: how it closes, which code frame it is, its lines, whether one was cut.
+struct OpenFence<'a> {
+    mark: u8,
+    len: usize,
+    frame: Option<usize>,
+    lines: Vec<&'a str>,
+    cut: bool,
+}
+
+impl OpenFence<'_> {
+    fn close(&self, originals: &mut Originals) {
+        if let Some(index) = self.frame.filter(|_| self.cut) {
+            originals.resize(originals.len().max(index + 1), None);
+            originals[index] = Some(self.lines.join("\n"));
+        }
+    }
+}
+
+/// `src` with every line over [`LONG_LINE`] characters cut for drawing, and the original source
+/// of each code block a cut touched, so its Copy gives the block exactly as written.
+fn cut_long_lines<'a>(src: &'a str, query: Option<&str>) -> (Cow<'a, str>, Originals) {
+    let mut originals = Originals::new();
+    if !src.split('\n').any(|line| line.len() > LONG_LINE) {
+        return (Cow::Borrowed(src), originals);
+    }
+    let query = query.map(|q| q.trim().to_lowercase()).filter(|q| !q.is_empty());
+    let mut shown: Vec<Cow<'_, str>> = Vec::new();
+    let mut fence: Option<OpenFence<'_>> = None;
+    let mut frames = 0;
+    for line in src.split('\n') {
+        if let Some(open) = &mut fence {
+            if fence_closes(line, open.mark, open.len) {
+                open.close(&mut originals);
+                fence = None;
+            } else {
+                open.lines.push(line);
+                if let Some(short) = cut_line(line, query.as_deref()) {
+                    open.cut = true;
+                    shown.push(Cow::Owned(short));
+                    continue;
+                }
+            }
+            shown.push(Cow::Borrowed(line));
+            continue;
+        }
+        if let Some((mark, len, is_frame)) = fence_open(line) {
+            let frame = is_frame.then(|| {
+                frames += 1;
+                frames - 1
+            });
+            fence = Some(OpenFence {
+                mark,
+                len,
+                frame,
+                lines: Vec::new(),
+                cut: false,
+            });
+            shown.push(Cow::Borrowed(line));
+            continue;
+        }
+        shown.push(cut_line(line, query.as_deref()).map_or(Cow::Borrowed(line), Cow::Owned));
+    }
+    if let Some(open) = &fence {
+        open.close(&mut originals);
+    }
+    (Cow::Owned(shown.join("\n")), originals)
+}
+
+/// `src` as Markdown. `marks` highlights find matches when the find bar is open; the first match
+/// of the current hit is keyed [`CURRENT_MATCH`].
+pub fn view(p: &Palette, src: &str, streaming: bool, marks: Option<Marks<'_>>) -> El {
+    let (shown, originals) = cut_long_lines(src, marks.map(|m| m.query));
+    let src = shown.as_ref();
+    let frames_key = (p.dark, originals.clone());
+    let originals = Rc::new(originals);
+    let kit = Kit::neutral(p.dark);
+    let palette = *p;
+    let mut md = Markdown::new(src)
+        .streaming(streaming)
+        .selectable(true)
+        .code_frame(move |card, frame| code_card(&palette, card, frame, &originals))
+        .code_frame_key(frames_key)
+        .code_link(p.accent, |code| links::file_ref(code).map(|file| file.url()))
+        .on_link_tx(|s: &mut State, url: &str, tx: &mut Tx| s.open_link(url, tx));
+    if let Some(marks) = marks.filter(|m| !m.query.trim().is_empty()) {
+        let found = markdown::find(src, marks.query.trim(), Case::Insensitive);
+        md = md.highlights(found.into_iter().enumerate().map(|(n, ranges)| {
+            let mark = match marks.current && n == 0 {
+                true => Highlight::current().key(CURRENT_MATCH),
+                false => Highlight::new(),
+            };
+            (ranges, mark)
+        }));
+    }
+    md.build(&kit)
+}
+
+/// A piece of a reply: Markdown, or a closed `<details>` block drawn as a disclosure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Segment<'a> {
+    Markdown(&'a str),
+    Details { summary: &'a str, body: &'a str },
+}
+
+/// Splits closed top-level `<details>` blocks out of `src`, walking it line by line as Markdown
+/// does: a block opens with `<details>` at the start of a line outside fenced code and ends at its
+/// matching `</details>`. A block still streaming in, malformed, or inside a fence stays Markdown.
+/// Replies without `<details` take no work beyond a scan.
+pub fn segments(src: &str) -> Vec<Segment<'_>> {
+    let mut out = Vec::new();
+    let mut plain = 0;
+    let mut fence: Option<(u8, usize)> = None;
+    // Where the open block starts, and how deep its `<details>` nest so far.
+    let mut block: Option<(usize, usize)> = None;
+    let mut at = 0;
+    while at < src.len() {
+        let end = src[at..].find('\n').map_or(src.len(), |i| at + i + 1);
+        let line = &src[at..end];
+        let text = line.trim_start_matches(' ');
+        let indent = line.len() - text.len();
+        if let Some((mark, len)) = fence {
+            let run = text.bytes().take_while(|&b| b == mark).count();
+            if indent < 4 && run >= len && text[run..].trim().is_empty() {
+                fence = None;
+            }
+            at = end;
+            continue;
+        }
+        let mark = text.bytes().next().filter(|b| *b == b'`' || *b == b'~');
+        if let Some(mark) = mark
+            && indent < 4
+        {
+            let run = text.bytes().take_while(|&b| b == mark).count();
+            if run >= 3 {
+                fence = Some((mark, run));
+                at = end;
+                continue;
+            }
+        }
+        if block.is_none() && indent < 4 && opens_details(text) {
+            block = Some((at, 0));
+        }
+        if let Some((start, mut depth)) = block {
+            let mut closed_at = None;
+            for (offset, opening) in tags(line) {
+                if opening {
+                    depth += 1;
+                } else if depth > 0 {
+                    depth -= 1;
+                    if depth == 0 {
+                        closed_at = Some(at + offset + "</details>".len());
+                        break;
+                    }
+                }
+            }
+            block = Some((start, depth));
+            if let Some(close) = closed_at {
+                if let Some(details) = details(&src[start..close]) {
+                    if !src[plain..start].trim().is_empty() {
+                        out.push(Segment::Markdown(&src[plain..start]));
+                    }
+                    out.push(details);
+                    plain = close;
+                }
+                block = None;
+                at = close;
+                continue;
+            }
+        }
+        at = end;
+    }
+    if !src[plain..].trim().is_empty() || out.is_empty() {
+        out.push(Segment::Markdown(&src[plain..]));
+    }
+    out
+}
+
+/// Whether a line starts a `<details>` element: the tag name ends there.
+fn opens_details(text: &str) -> bool {
+    text.strip_prefix("<details")
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|c| c == '>' || c.is_whitespace())
+}
+
+/// The `<details` openings (true) and `</details>` closings (false) in `line`, in order.
+fn tags(line: &str) -> Vec<(usize, bool)> {
+    let mut found: Vec<(usize, bool)> = line
+        .match_indices("<details")
+        .filter(|(i, _)| opens_details(&line[*i..]))
+        .map(|(i, _)| (i, true))
+        .chain(line.match_indices("</details>").map(|(i, _)| (i, false)))
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+/// A whole `<details>…</details>` block as a disclosure, or `None` when its tags are malformed.
+fn details(block: &str) -> Option<Segment<'_>> {
+    let open_end = block.find('>')? + 1;
+    let close = block.len().checked_sub("</details>".len())?;
+    if open_end > close || !block[close..].starts_with("</details>") {
+        return None;
+    }
+    let inner = &block[open_end..close];
+    let trimmed = inner.trim_start();
+    let (summary, body) = match trimmed
+        .strip_prefix("<summary>")
+        .and_then(|rest| rest.split_once("</summary>"))
+    {
+        Some((summary, body)) => (summary.trim(), body),
+        None => ("Details", inner),
+    };
+    Some(Segment::Details {
+        summary,
+        body: body.trim_matches('\n'),
+    })
+}
+
+/// A reply: Markdown with its `<details>` blocks as disclosures, each opened by a press.
+pub fn message(
+    s: &State,
+    p: &Palette,
+    owner: &str,
+    src: &str,
+    streaming: bool,
+    marks: Option<Marks<'_>>,
+) -> El {
+    if !src.contains("<details") {
+        return view(p, src, streaming, marks);
+    }
+    let mut out = col().w_full().gap(8.0);
+    let parts = segments(src);
+    let last = parts.len() - 1;
+    // Only the first part holding the query carries the current match.
+    let mut current = marks.is_some_and(|m| m.current);
+    for (n, part) in parts.into_iter().enumerate() {
+        let text_of = match &part {
+            Segment::Markdown(text) => *text,
+            Segment::Details { body, .. } => *body,
+        };
+        let holds_it = marks.is_some_and(|m| holds(text_of, m.query));
+        let marks = marks.map(|m| Marks {
+            current: current && holds_it,
+            ..m
+        });
+        current &= !holds_it;
+        out = match part {
+            Segment::Markdown(text) => out.child(col().key(format!("md-{n}")).w_full().child(view(
+                p,
+                text,
+                streaming && n == last,
+                marks,
+            ))),
+            Segment::Details { summary, body } => {
+                let key = format!("details-{owner}-{n}");
+                let open = s.transcript.is_expanded(&key);
+                let toggle = key.clone();
+                let mut block = col().key(key).w_full().gap(6.0).child(
+                    row()
+                        .role("button")
+                        .label(summary.to_owned())
+                        .focusable(true)
+                        .gap(6.0)
+                        .center_y()
+                        .child(
+                            text(if open { "▾" } else { "▸" })
+                                .font(type_::LABEL)
+                                .color(p.muted),
+                        )
+                        .child(text(summary.to_owned()).font(type_::BODY).color(p.text))
+                        .on_press(move |s: &mut State| s.toggle(&toggle)),
+                );
+                if open {
+                    block = block.child(col().w_full().pl(18.0).child(view(p, body, false, marks)));
+                }
+                out.child(block)
+            }
+        };
+    }
+    out
+}
+
+/// A fenced code block with its language and a Copy button.
+fn code_card(p: &Palette, card: El, frame: &CodeFrame<'_>, originals: &Originals) -> El {
+    // A block with a line cut for drawing copies as written.
+    let source = match originals.get(frame.index) {
+        Some(Some(original)) => original.clone(),
+        _ => frame.source.to_owned(),
+    };
+    let language = frame.language.unwrap_or("text").to_owned();
+    let copy = row()
+        .key("copy")
+        .role("button")
+        .label("Copy code")
+        .focusable(true)
+        .px(8.0)
+        .h(22.0)
+        .center()
+        .radius(radius::SM)
+        .hover_fill(p.hover)
+        .child(text("Copy").font(type_::LABEL).color(p.muted))
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            tx.copy(source.clone());
+            s.transcript.toast = Some("Copied code".into());
+        });
+    col()
+        .key(format!("code-{}", frame.index))
+        .w_full()
+        .gap(2.0)
+        .child(
+            row()
+                .w_full()
+                .px(4.0)
+                .center_y()
+                .child(text(language).font(type_::LABEL.mono()).color(p.muted).grow(1.0))
+                .child(copy),
+        )
+        .child(card)
+}
+
+impl State {
+    /// A pressed link: web pages open in the browser, workspace files raise [`Intent::OpenFile`].
+    pub fn open_link(&mut self, url: &str, tx: &mut Tx) {
+        match links::link_target(url) {
+            Some(LinkTarget::Web(url)) => {
+                if tx.open_url(&url).is_err() {
+                    tx.copy(url.clone());
+                    self.transcript.toast = Some(format!("Copied {url}"));
+                }
+            }
+            Some(LinkTarget::File(file)) => self.emit_intent(Intent::OpenFile(file), tx),
+            None => {}
+        }
+    }
+
+    /// Raises `intent` once its path is confined to the thread's project; a path outside it
+    /// raises nothing and says so.
+    pub fn emit_intent(&mut self, intent: Intent, tx: &mut Tx) {
+        let root = self
+            .selected
+            .as_ref()
+            .and_then(|id| self.store.shell.thread(id))
+            .and_then(|thread| self.store.shell.projects.iter().find(|p| p.id == thread.project))
+            .map(|project| project.path.clone())
+            .unwrap_or_default();
+        let confined = match intent {
+            Intent::OpenFile(file) => links::in_project(&file.path, &root).map(|path| {
+                Intent::OpenFile(links::FileRef {
+                    path,
+                    line: file.line,
+                })
+            }),
+            Intent::OpenDiff { item, path } => {
+                links::in_project(&path, &root).map(|path| Intent::OpenDiff { item, path })
+            }
+        };
+        let Some(intent) = confined else {
+            self.transcript.toast = Some("That file is outside this project".into());
+            self.transcript.epoch += 1;
+            return;
+        };
+        let view = self.selected.as_ref().and_then(|id| self.store.threads.get(id));
+        self.transcript.emit(intent, view, tx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn details_blocks_split_out_and_open_ones_stay_markdown() {
+        let src = "Before.\n\n<details>\n<summary>Full log</summary>\n\n```\nok\n```\n</details>\n\nAfter.";
+        assert_eq!(
+            segments(src),
+            [
+                Segment::Markdown("Before.\n\n"),
+                Segment::Details {
+                    summary: "Full log",
+                    body: "```\nok\n```"
+                },
+                Segment::Markdown("\n\nAfter."),
+            ]
+        );
+        let streaming = "Before.\n<details><summary>Log</summary>\nstill coming";
+        assert_eq!(segments(streaming), [Segment::Markdown(streaming)]);
+        let nested = "<details><summary>A</summary><details><summary>B</summary>b</details></details>";
+        assert_eq!(segments(nested).len(), 1);
+        assert_eq!(segments(nested).len(), 1);
+        assert!(matches!(
+            segments(nested)[0],
+            Segment::Details { summary: "A", .. }
+        ));
+    }
+
+    #[test]
+    fn fenced_html_stays_code() {
+        let src = "```html\n<details><summary>Example</summary>body</details>\n```";
+        assert_eq!(segments(src), [Segment::Markdown(src)]);
+        let tilde = "~~~\n<details>\nx\n</details>\n~~~\n";
+        assert_eq!(segments(tilde), [Segment::Markdown(tilde)]);
+    }
+
+    #[test]
+    fn malformed_details_stay_text_and_never_panic() {
+        for src in [
+            "<details",
+            "<details</details>",
+            "<details\n</details>",
+            "<details foo</details>",
+            "<detailsx>a</detailsx>",
+            "</details><details>",
+            "<details><summary>x</details>",
+            "<details>\u{e9}</details>\u{e9}",
+            "a <details>inline</details> b",
+        ] {
+            let got = segments(src);
+            let rebuilt: usize = got
+                .iter()
+                .map(|s| match s {
+                    Segment::Markdown(m) => m.len(),
+                    Segment::Details { .. } => 0,
+                })
+                .sum();
+            assert!(rebuilt <= src.len(), "{src:?}");
+        }
+        assert_eq!(
+            segments("<details foo</details>"),
+            [Segment::Markdown("<details foo</details>")]
+        );
+        assert_eq!(
+            segments("a <details>inline</details> b"),
+            [Segment::Markdown("a <details>inline</details> b")]
+        );
+        assert!(matches!(
+            segments("<details><summary>x</details>")[0],
+            Segment::Details {
+                summary: "Details",
+                ..
+            }
+        ));
+    }
+}

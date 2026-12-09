@@ -41,6 +41,8 @@ pub enum BackendEventKind {
         key: String,
         status: ItemStatus,
         body: TurnItemBody,
+        /// The key of the subagent item this one belongs to, for work done in a child session.
+        parent: Option<String>,
     },
     /// Streamed text for the message or reasoning item `key`, already reported with [`Self::Item`].
     TextDelta {

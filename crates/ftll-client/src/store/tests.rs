@@ -63,6 +63,9 @@ fn message(id: &str, ordinal: u64, text: &str, streaming: bool) -> TurnItem {
             text: text.into(),
             streaming,
         },
+        parent: None,
+        started_at: None,
+        ended_at: None,
     }
 }
 

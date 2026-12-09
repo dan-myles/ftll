@@ -11,6 +11,7 @@ use ftll_protocol::{ApprovalDecision, ApprovalId};
 use serde_json::Value;
 
 use crate::http::Client;
+use crate::routes::Lookup;
 
 pub type Call<T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'static>>;
 
@@ -41,6 +42,13 @@ pub trait Api: Send + Sync + 'static {
     fn session_title(&self, session: SessionId) -> Call<Option<String>>;
     // Sidebar & thread management
     fn set_title(&self, session: SessionId, title: String) -> Call<()>;
+    // Transcript
+    /// Whether `session` is a child session, and of which parent.
+    fn session_parent(&self, session: String) -> Call<Lookup>;
+    /// A session's whole history, newest first, and whether it is whole; `None` if it is gone.
+    fn messages_all(&self, session: SessionId) -> Call<Option<(Vec<Value>, bool)>>;
+    /// A running shell's output from byte `cursor`, and where the next read starts.
+    fn shell_output(&self, shell: String, directory: Option<String>, cursor: u64) -> Call<(String, u64)>;
 }
 
 impl Api for Client {
@@ -107,5 +115,20 @@ impl Api for Client {
     fn set_title(&self, session: SessionId, title: String) -> Call<()> {
         let client = self.clone();
         Box::pin(async move { client.set_title(&session, &title).await })
+    }
+
+    fn session_parent(&self, session: String) -> Call<Lookup> {
+        let client = self.clone();
+        Box::pin(async move { client.session_parent(&session).await })
+    }
+
+    fn messages_all(&self, session: SessionId) -> Call<Option<(Vec<Value>, bool)>> {
+        let client = self.clone();
+        Box::pin(async move { client.messages_all(&session).await })
+    }
+
+    fn shell_output(&self, shell: String, directory: Option<String>, cursor: u64) -> Call<(String, u64)> {
+        let client = self.clone();
+        Box::pin(async move { client.shell_output(&shell, directory.as_deref(), cursor).await })
     }
 }

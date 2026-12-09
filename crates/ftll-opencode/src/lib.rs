@@ -9,19 +9,24 @@
 //! - [`http`]: the API calls FTLL makes; [`api`] is the part session tasks use, as a trait so a
 //!   simulation can stand in for the server.
 //! - `pump`: reads the event stream and hands each event to its session.
-//! - [`session`]: one task per session, which owns all of that session's state.
+//! - [`session`]: one task per session, which owns all of that session's state; [`routes`]: which
+//!   task each event goes to.
 //! - [`sse`], [`mapper`], [`coalesce`]: decoding and mapping events into [`BackendEvent`]s.
+//! - `shell_output`: running shell calls' output, read while they run.
 //!
 //! [`BackendEvent`]: ftll_backend::BackendEvent
 
 pub mod api;
 pub mod coalesce;
+pub mod held;
 pub mod http;
 pub mod ids;
 pub mod mapper;
 mod pump;
+pub mod routes;
 pub mod server;
 pub mod session;
+mod shell_output;
 pub mod sse;
 pub mod watchdog;
 
@@ -222,9 +227,12 @@ impl Backend for OpenCode {
         approval: &ApprovalId,
         decision: ApprovalDecision,
     ) -> Result<()> {
+        // Transcript: a subagent's ask is shown in its root's thread but answered in the child
+        // session that asked it.
+        let asked = self.shared.asked_in(approval).unwrap_or_else(|| session.clone());
         self.shared
             .api()
-            .reply_permission(session.clone(), approval.clone(), decision)
+            .reply_permission(asked, approval.clone(), decision)
             .await
     }
 

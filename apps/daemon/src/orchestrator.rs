@@ -174,8 +174,13 @@ fn finish_run(
     let mut events: Vec<Event> = store
         .running_items(run)?
         .into_iter()
+        // Transcript: a subagent's card and work belong to its child session's own period, which
+        // can go on after this run (a background subagent): they stay open until the child says
+        // how it ended, or a read-back of the child does. An ask of it stays answerable. The
+        // backend closes a card whose child never started.
+        .filter(|item| item.parent.is_none() && !matches!(item.body, TurnItemBody::Subagent { .. }))
         .map(|item| Event::ItemUpserted {
-            item: threads::close(item, &outcome),
+            item: threads::close(item, &outcome, now()),
         })
         .collect();
     events.push(Event::RunFinished {
@@ -217,11 +222,23 @@ impl<B: Backend> Orchestrator<B> {
         options: Options,
     ) -> Result<Arc<Self>, StoreError> {
         let mut events = Vec::new();
+        let outcome = RunOutcome::Interrupted {
+            reason: "ftlld restarted".into(),
+        };
+        // Every item still open closes: a run's own, and (transcript) subagent cards and their
+        // work, which outlive their runs only while a backend session reports them.
+        let now = now();
+        for item in store.open_items()? {
+            events.push(Event::ItemUpserted {
+                item: threads::close(item, &outcome, now),
+            });
+        }
         for run in store.running_runs()? {
-            let outcome = RunOutcome::Interrupted {
-                reason: "ftlld restarted".into(),
-            };
-            events.extend(finish_run(&store, &run.thread, &run.id, outcome)?);
+            events.push(Event::RunFinished {
+                thread: run.thread.clone(),
+                run: run.id.clone(),
+                outcome: outcome.clone(),
+            });
         }
         if !events.is_empty() {
             store.append(Batch {
@@ -548,6 +565,9 @@ impl<B: Backend> Orchestrator<B> {
                     ordinal: inner.next_ordinal(&thread)?,
                     status: ItemStatus::Completed,
                     body: TurnItemBody::UserMessage { text: for_text },
+                    parent: None,
+                    started_at: Some(run.started_at),
+                    ended_at: Some(run.started_at),
                 };
                 let reply = Reply::MessageSent {
                     run: run.id.clone(),
@@ -592,6 +612,9 @@ impl<B: Backend> Orchestrator<B> {
                     body: TurnItemBody::Error {
                         message: message.clone(),
                     },
+                    parent: None,
+                    started_at: Some(now()),
+                    ended_at: Some(now()),
                 };
                 let mut events = vec![Event::ItemUpserted { item: error }];
                 let outcome = RunOutcome::Failed { message };
@@ -670,15 +693,31 @@ fn apply_backend(inner: &mut Inner, live: &Live, batch: Vec<BackendEvent>) -> Re
         };
         let named = event.run.clone();
         match event.kind {
-            BackendEventKind::Item { key, status, body } => {
+            BackendEventKind::Item {
+                key,
+                status,
+                body,
+                parent,
+            } => {
                 let open = status == ItemStatus::Running;
+                // Transcript: the parent's key may land in this batch or an earlier one.
+                let parent = match parent {
+                    Some(key) => find_slot(inner, &new_keys, &(thread.clone(), key))?.map(|slot| slot.id),
+                    None => None,
+                };
                 let slot_key = (thread.clone(), key);
                 let slot = match find_slot(inner, &new_keys, &slot_key)? {
                     Some(slot) if !slot.open && open => {
                         tracing::debug!(key = %slot_key.1, "ignored a late update reopening a closed item");
                         continue;
                     }
-                    Some(slot) => Slot { open, ..slot },
+                    // Transcript: the backend reports its best binding each time, so the latest
+                    // parent that resolves replaces an earlier guess; one that doesn't keeps it.
+                    Some(slot) => Slot {
+                        open,
+                        parent: parent.or(slot.parent.clone()),
+                        ..slot
+                    },
                     None => {
                         // An item the backend tied to a run belongs to it; otherwise to the run going,
                         // or, between runs (read back after its run ended), to the last run.
@@ -697,6 +736,9 @@ fn apply_backend(inner: &mut Inner, live: &Live, batch: Vec<BackendEvent>) -> Re
                             run,
                             ordinal: inner.next_ordinal(&thread)?,
                             open,
+                            started_at: Some(now()),
+                            ended_at: None,
+                            parent,
                         }
                     }
                 };
@@ -734,6 +776,9 @@ fn apply_backend(inner: &mut Inner, live: &Live, batch: Vec<BackendEvent>) -> Re
                     ordinal: slot.ordinal,
                     status,
                     body,
+                    parent: slot.parent.clone(),
+                    started_at: slot.started_at,
+                    ended_at: slot.ended_at.or_else(|| (!open).then(now)),
                 };
                 new_keys.push((slot_key, slot));
                 events.push(Event::ItemUpserted { item });

@@ -146,6 +146,20 @@ impl Client {
         )))
     }
 
+    /// Like [`Self::json`], but `None` when OpenCode answers 404: what was asked about is gone.
+    async fn json_or_gone(&self, operation: &str, request: RequestBuilder) -> Result<Option<Value>> {
+        let response = request.send().await.map_err(|e| http_error(operation, e))?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let response = self.check(operation, response).await?;
+        response
+            .json()
+            .await
+            .map(Some)
+            .map_err(|e| http_error(operation, e))
+    }
+
     async fn json(&self, operation: &str, request: RequestBuilder) -> Result<Value> {
         let response = request.send().await.map_err(|e| http_error(operation, e))?;
         let response = self.check(operation, response).await?;
@@ -380,6 +394,31 @@ impl Client {
 
     /// Opens the event stream. OpenCode doesn't replay it, so open it before prompting. Only
     /// opening is bounded ([`Deadlines::subscribe`]); the stream itself runs until it ends.
+    /// A running shell's output from byte `cursor`, and the cursor to read from next.
+    pub async fn shell_output(
+        &self,
+        shell: &str,
+        directory: Option<&str>,
+        cursor: u64,
+    ) -> Result<(String, u64)> {
+        let mut request = self
+            .request(Method::GET, &format!("/api/shell/{shell}/output"))
+            .query(&[("cursor", cursor.to_string())]);
+        if let Some(directory) = directory {
+            request = request.query(&[("location[directory]", directory)]);
+        }
+        let reply = self.json("shell.output", request).await?;
+        let output = reply
+            .pointer("/data/output")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let next = reply
+            .pointer("/data/cursor")
+            .and_then(Value::as_u64)
+            .unwrap_or(cursor);
+        Ok((output.to_owned(), next))
+    }
+
     /// Opens the event stream. OpenCode doesn't replay it, so open it before prompting. Opening,
     /// including reading an error response, is bounded by [`Deadlines::subscribe`]; the stream
     /// itself runs until it ends.
@@ -410,9 +449,49 @@ impl Client {
             .unwrap_or_default())
     }
 
+    /// Whether `session` is a child session, and of which parent.
+    pub async fn session_parent(&self, session: &str) -> Result<crate::routes::Lookup> {
+        use crate::routes::Lookup;
+        let path = format!("/api/session/{session}");
+        let Some(info) = self
+            .json_or_gone("session.get", self.request(Method::GET, &path))
+            .await?
+        else {
+            return Ok(Lookup::Gone);
+        };
+        Ok(match info.pointer("/data/parentID").and_then(Value::as_str) {
+            Some(parent) => Lookup::Child(parent.to_owned()),
+            None => Lookup::Root,
+        })
+    }
+
     /// A session's messages, newest first, back to and including the message `stop`, or the newest
     /// idle marker (the end of the last busy period) when `stop` is `None`.
     pub async fn messages_back_to(&self, session: &SessionId, stop: Option<&str>) -> Result<Vec<Value>> {
+        let reached = |m: &Value| match stop {
+            Some(stop) => m.get("id").and_then(Value::as_str) == Some(stop),
+            None => m.get("type").and_then(Value::as_str) == Some("idle"),
+        };
+        self.pages(session, reached)
+            .await?
+            .map(|(messages, _)| messages)
+            .ok_or_else(|| BackendError::Other(format!("opencode has no session {session}")))
+    }
+
+    /// A session's whole history, newest first, and whether it really is whole: reading stops
+    /// after [`MESSAGE_PAGES`] pages. `None` if the session is gone.
+    pub async fn messages_all(&self, session: &SessionId) -> Result<Option<(Vec<Value>, bool)>> {
+        self.pages(session, |_| false).await
+    }
+
+    /// A session's messages, newest first, page by page until a page holds one `reached` picks
+    /// or there are no more; whether that happened (rather than the page limit), and `None` if the
+    /// session is gone.
+    async fn pages(
+        &self,
+        session: &SessionId,
+        reached: impl Fn(&Value) -> bool,
+    ) -> Result<Option<(Vec<Value>, bool)>> {
         let path = format!("/api/session/{session}/message");
         let mut messages = Vec::new();
         let mut cursor: Option<String> = None;
@@ -424,26 +503,25 @@ impl Client {
                 None => query.push(("order", "desc".to_owned())),
             }
             let request = self.request(Method::GET, &path).query(&query);
-            let page = self.json("session.message.list", request).await?;
+            let Some(page) = self.json_or_gone("session.message.list", request).await? else {
+                return Ok(None);
+            };
             let data = page
                 .get("data")
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            let reached = data.iter().any(|m| match stop {
-                Some(stop) => m.get("id").and_then(Value::as_str) == Some(stop),
-                None => m.get("type").and_then(Value::as_str) == Some("idle"),
-            });
+            let found = data.iter().any(&reached);
             messages.extend(data);
             cursor = page
                 .pointer("/cursor/next")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
-            if reached || cursor.is_none() {
-                return Ok(messages);
+            if found || cursor.is_none() {
+                return Ok(Some((messages, true)));
             }
         }
-        Ok(messages)
+        Ok(Some((messages, false)))
     }
 
     /// The session's title.

@@ -40,6 +40,17 @@
 //!   session; one whose run ended before OpenCode said it never ran is withdrawn once a read finds
 //!   it pending.
 //! - A task with nothing to do is evicted after a while; one whose daemon stopped listening ends.
+//!
+//! Transcript:
+//! - Every input from the stream goes through one routing task ([`Routes`]), in order: a subagent's
+//!   child session's events, and a shell's, go to the task of the root it belongs to, held while
+//!   that isn't known. A child's work belongs to the parent session's current period (held while
+//!   that period is undecided); it never opens or closes one, and its durable sequence numbers are
+//!   its own session's, so they never move the root's floor.
+//! - A running shell's output is read while it runs; each reader belongs to its period and server
+//!   ([`Period::shells`]).
+//! - A read-back of the root reads what each child its periods' cards name did since the period
+//!   started, each on its own, versioned against live work (see [`Session::recover_children`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -54,8 +65,14 @@ use tokio::time::Instant;
 
 use crate::api::{Api, Call};
 use crate::coalesce::{Coalescer, FLUSH_EVERY};
+use crate::held::HeldStore;
 use crate::http::Client;
-use crate::mapper::{Mapper, periods, recover};
+use crate::mapper::{
+    ChildHistory, Claim, Mapper, Recovered, calls_naming, periods, recover, recover_child, run_start,
+    subagents,
+};
+use crate::routes::{Lookup, Out, Routes};
+use crate::shell_output;
 
 const FIRST_RECOVERY_RETRY: Duration = Duration::from_millis(200);
 const MAX_RECOVERY_RETRY: Duration = Duration::from_secs(5);
@@ -67,6 +84,16 @@ const SNAPSHOT_TRIES: u32 = 4;
 const HELD_LIMIT: usize = 10_000;
 /// How long a run whose server died waits for the next server to say how it ended.
 const ORPHAN_LIMIT: Duration = Duration::from_secs(120);
+/// Inputs queued for the routing task before the stream reader waits.
+const ROUTING_INBOX: usize = 1024;
+/// How many child sessions one read-back follows, nested ones included.
+const MAX_RECOVERED_CHILDREN: usize = 64;
+/// How many times a child session's read-back is tried before its card says it couldn't be.
+const CHILD_ATTEMPTS: u32 = 8;
+/// How soon a child read overtaken by live work is asked again.
+const STALE_READ_RETRY: Duration = Duration::from_secs(1);
+/// Subagent cards whose run is remembered, at most.
+const CARDS: usize = 1024;
 
 /// What a session's task is told.
 pub enum Input {
@@ -115,6 +142,63 @@ pub enum Input {
         server: u64,
         result: Result<Snapshot>,
     },
+    // Transcript
+    /// New output of a running shell, read for period `period` from server `server`.
+    ShellOutput {
+        period: u64,
+        server: u64,
+        shell: String,
+        text: String,
+    },
+    /// A subagent's child session read back, for its cards' revision `revision`.
+    ChildRecovered {
+        child: String,
+        revision: u64,
+        server: u64,
+        result: Result<ChildBack>,
+    },
+}
+
+/// What reading a child session back found.
+pub enum ChildBack {
+    /// What it showed.
+    Items(ChildSnapshot),
+    /// It no longer exists.
+    Gone,
+    /// Its history is longer than FTLL reads back and doesn't reach the run's start.
+    TooLong,
+}
+
+/// A child session as read back.
+pub struct ChildSnapshot {
+    /// Its items under the cards that claim it.
+    pub items: Vec<BackendEventKind>,
+    /// It was running when read.
+    pub active: bool,
+    /// The child's sequence number the read stands at, if it was one point in the child's order
+    /// (everything up to it is in the items).
+    pub covered: Option<u64>,
+    /// How its latest period ended, with its last reply.
+    pub ended: Option<(ItemStatus, Option<String>)>,
+    /// Idle, with prompts in its inbox that a period will take once something starts it.
+    pub pending: bool,
+    /// Its periods, oldest first.
+    pub history: Vec<crate::mapper::PeriodOf>,
+    /// The parent's model steps that made the calls naming it, by card.
+    pub steps: Vec<(String, (f64, f64))>,
+}
+
+/// What the routing task is told, in stream order.
+enum Routing {
+    Live(Value),
+    Up,
+    Down,
+    ServerDown(String),
+    ServerUp(u64),
+    /// OpenCode's answer to lookup attempt `.1` about session `.0`.
+    Answer(String, u64, Result<Lookup>),
+    /// A root's task found the card a child works for.
+    Claim(String, SessionId),
 }
 
 /// One consistent read of a session: everything stored up to durable sequence number `seq`.
@@ -181,6 +265,13 @@ pub struct Shared {
     options: Options,
     /// Session task wake-ups, for tests that check idle tasks stay asleep.
     wakeups: AtomicU64,
+    // Transcript
+    /// Held events and kept bodies of routing and every session task, under one budget.
+    pub held: HeldStore,
+    /// The routing task's inbox, started on first use; and its own, for answers and claims.
+    router: Mutex<Option<(mpsc::Sender<Routing>, mpsc::UnboundedSender<Routing>)>>,
+    /// The child session each recent ask came from, so its answer goes there.
+    asks: Mutex<(HashMap<String, SessionId>, std::collections::VecDeque<String>)>,
 }
 
 /// Something outside a session's task still needs it; see [`Shared::oblige`]. Dropping it lets
@@ -232,6 +323,9 @@ impl Shared {
             obligations: Mutex::default(),
             options,
             wakeups: AtomicU64::new(0),
+            held: HeldStore::default(),
+            router: Mutex::default(),
+            asks: Mutex::default(),
         }
     }
 
@@ -306,7 +400,7 @@ impl Shared {
             shared: Arc::downgrade(self),
             inbox: inbox.downgrade(),
             sink: self.sink.clone(),
-            mapper: Mapper::default(),
+            mapper: Mapper::for_root(&session.0, self.held.clone()),
             coalescer: Coalescer::default(),
             connected: *self.connected.borrow(),
             server: *self.servers.borrow(),
@@ -324,6 +418,14 @@ impl Shared {
             quarantine: Quarantine::Clear,
             idle_since: Instant::now(),
             evict_after: self.options.evict_after,
+            serials: 0,
+            cards: HashMap::new(),
+            cards_order: std::collections::VecDeque::new(),
+            children: HashMap::new(),
+            budget: Budget::default(),
+            recovering: None,
+            subagents_held: None,
+            notices: 0,
         };
         tokio::spawn(task.run(inputs));
         sessions.insert(session.clone(), inbox.clone());
@@ -345,30 +447,24 @@ impl Shared {
     /// The event stream is live.
     pub async fn stream_up(self: &Arc<Self>) {
         self.connected.send_replace(true);
-        self.tell_all(|| Input::Connected).await;
+        self.route(Routing::Up).await;
     }
 
     /// The event stream dropped.
     pub async fn stream_down(self: &Arc<Self>) {
         self.connected.send_replace(false);
-        self.tell_all(|| Input::Lost).await;
+        self.route(Routing::Down).await;
     }
 
-    /// An event from the stream, for the session it names.
+    /// An event from the stream, for the session it belongs to.
     pub async fn live(self: &Arc<Self>, event: Value) {
-        if let Some(session) = event.pointer("/data/sessionID").and_then(Value::as_str) {
-            self.tell(&SessionId(session.to_owned()), Input::Live(event))
-                .await;
-        }
+        self.route(Routing::Live(event)).await;
     }
 
     /// The server is gone.
     pub async fn server_down(self: &Arc<Self>, message: &str) {
         self.connected.send_replace(false);
-        self.tell_all(|| Input::ServerDown {
-            message: message.to_owned(),
-        })
-        .await;
+        self.route(Routing::ServerDown(message.to_owned())).await;
     }
 
     /// A restarted server replaced the old one; `client` reaches it, `api` stands for it.
@@ -377,7 +473,83 @@ impl Shared {
         *lock(&self.client) = client;
         self.servers.send_modify(|server| *server += 1);
         let server = *self.servers.borrow();
-        self.tell_all(|| Input::ServerUp { server }).await;
+        self.route(Routing::ServerUp(server)).await;
+    }
+
+    /// Hands `input` to the routing task, in order with everything before it, starting the task
+    /// if it isn't running.
+    async fn route(self: &Arc<Self>, input: Routing) {
+        let inbox = {
+            let mut router = lock(&self.router);
+            match router.as_ref().filter(|(inbox, _)| !inbox.is_closed()) {
+                Some((inbox, _)) => inbox.clone(),
+                None => {
+                    let (inbox, inputs) = mpsc::channel(ROUTING_INBOX);
+                    let (own, own_inputs) = mpsc::unbounded_channel();
+                    tokio::spawn(route_events(
+                        Arc::downgrade(self),
+                        inputs,
+                        own_inputs,
+                        own.clone(),
+                    ));
+                    *router = Some((inbox.clone(), own));
+                    inbox
+                }
+            }
+        };
+        let _ = inbox.send(input).await;
+    }
+
+    /// Tells routing that `child`'s work goes to `root`'s task.
+    fn claim(&self, child: String, root: &SessionId) {
+        if let Some((_, own)) = lock(&self.router).as_ref() {
+            let _ = own.send(Routing::Claim(child, root.clone()));
+        }
+    }
+
+    /// The child session that asked `approval`, if a child did.
+    pub fn asked_in(&self, approval: &ftll_protocol::ApprovalId) -> Option<SessionId> {
+        lock(&self.asks).0.get(approval.as_str()).cloned()
+    }
+
+    /// Notes which session asked, for an ask from a child session.
+    fn note_ask(&self, event: &Value) {
+        if event.get("type").and_then(Value::as_str) != Some("permission.asked") {
+            return;
+        }
+        let data = event.get("data").unwrap_or(&Value::Null);
+        let (Some(id), Some(session)) = (
+            data.get("id").and_then(Value::as_str),
+            data.get("sessionID").and_then(Value::as_str),
+        ) else {
+            return;
+        };
+        if self.is_root(session) {
+            return;
+        }
+        self.remember_ask(id, session);
+    }
+
+    /// Notes that child `session` asked `id`.
+    fn remember_ask(&self, id: &str, session: &str) {
+        let mut asks = lock(&self.asks);
+        if asks
+            .0
+            .insert(id.to_owned(), SessionId(session.to_owned()))
+            .is_none()
+        {
+            asks.1.push_back(id.to_owned());
+            while asks.1.len() > CARDS {
+                if let Some(oldest) = asks.1.pop_front() {
+                    asks.0.remove(&oldest);
+                }
+            }
+        }
+    }
+
+    /// Whether `session` is one FTLL treats as top-level: it has had a task.
+    fn is_root(&self, session: &str) -> bool {
+        lock(&self.known).contains_key(&SessionId(session.to_owned()))
     }
 
     /// Removes `session`'s task if it is idle: nothing queued and nobody about to send. Called by
@@ -415,6 +587,83 @@ impl Shared {
     }
 }
 
+/// The routing task: everything from the stream, lookup answers and claims, in order, each to
+/// the session task it belongs to. Ends with the backend.
+async fn route_events(
+    shared: Weak<Shared>,
+    mut inputs: mpsc::Receiver<Routing>,
+    mut own_inputs: mpsc::UnboundedReceiver<Routing>,
+    own: mpsc::UnboundedSender<Routing>,
+) {
+    let Some(held) = shared.upgrade().map(|s| s.held.clone()) else {
+        return;
+    };
+    let mut routes = Routes::new(held);
+    loop {
+        let due = routes.next_due();
+        let input = tokio::select! {
+            biased;
+            Some(input) = own_inputs.recv() => Some(input),
+            input = inputs.recv() => match input {
+                Some(input) => Some(input),
+                None => return,
+            },
+            () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => None,
+        };
+        let Some(shared) = shared.upgrade() else { return };
+        let owned = |session: &str| shared.is_root(session);
+        let now = Instant::now();
+        let out = match input {
+            None => routes.tick(&owned, now),
+            Some(Routing::Live(event)) => {
+                shared.note_ask(&event);
+                routes.route(event, &owned, now)
+            }
+            Some(Routing::Answer(session, attempt, result)) => {
+                let result = result.map_err(|error| {
+                    tracing::debug!(%session, %error, "could not look a session up; will ask again");
+                });
+                routes.answer(&session, attempt, result, &owned, now)
+            }
+            Some(Routing::Claim(child, root)) => routes.claim(&child, &root.0, &owned, now),
+            Some(Routing::Up) => {
+                shared.tell_all(|| Input::Connected).await;
+                continue;
+            }
+            Some(Routing::Down) => {
+                shared.tell_all(|| Input::Lost).await;
+                continue;
+            }
+            Some(Routing::ServerDown(message)) => {
+                shared
+                    .tell_all(|| Input::ServerDown {
+                        message: message.clone(),
+                    })
+                    .await;
+                continue;
+            }
+            Some(Routing::ServerUp(server)) => {
+                shared.tell_all(|| Input::ServerUp { server }).await;
+                continue;
+            }
+        };
+        for out in out {
+            match out {
+                Out::Deliver(session, event) => shared.tell(&session, Input::Live(event)).await,
+                // A shell's exit names only the shell: each task checks whether it's theirs.
+                Out::Broadcast(event) => shared.tell_all(|| Input::Live(event.clone())).await,
+                Out::Lookup(session, attempt) => {
+                    let (call, own) = (shared.api().session_parent(session.clone()), own.clone());
+                    tokio::spawn(async move {
+                        let result = call.await;
+                        let _ = own.send(Routing::Answer(session, attempt, result));
+                    });
+                }
+            }
+        }
+    }
+}
+
 /// Whose a busy period is.
 enum Owner {
     /// The user's run, from the prompt it took.
@@ -439,6 +688,22 @@ struct Period {
     /// Its server died: what was said, and until when the next server may take to say how it
     /// ended.
     orphaned: Option<(String, Instant)>,
+    // Transcript
+    /// Which period this is, for answers that must be about it: its run can change when it is
+    /// claimed.
+    serial: u64,
+    /// Readers of its running shells, by shell; stopped when the shell exits, the period ends or
+    /// the server is replaced, and whenever the period is dropped, for any reason.
+    shells: HashMap<String, Reader>,
+}
+
+/// A shell reader, stopped when dropped.
+struct Reader(tokio::task::AbortHandle);
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 enum PromptPhase {
@@ -533,6 +798,59 @@ struct Session {
     pending_asks: BTreeSet<String>,
     idle_since: Instant,
     evict_after: Duration,
+    // Transcript
+    /// Periods opened so far, for [`Period::serial`].
+    serials: u64,
+    /// The run each recent subagent card was reported in, for its child's work once its period is
+    /// over.
+    cards: HashMap<String, RunId>,
+    cards_order: std::collections::VecDeque<String>,
+    /// Child sessions being read back, by child.
+    children: HashMap<String, ChildRead>,
+    budget: Budget,
+    /// The notice at the top of the thread while children are read back, and how many there were.
+    recovering: Option<String>,
+    /// Held while a subagent of this session runs, has a card open or asks: its later work,
+    /// answers and end still need this task (see [`Shared::oblige`]).
+    subagents_held: Option<Obligation>,
+    notices: u64,
+}
+
+/// One child session being read back.
+struct ChildRead {
+    /// The cards that claim it, oldest first.
+    cards: Vec<Claim>,
+    /// When the period started: only its work since then is read back.
+    since: Option<f64>,
+    /// Bumped when its cards change or live work for it arrives: a read answers only for the
+    /// revision it was asked for.
+    revision: u64,
+    /// The revision being read, while a read is out.
+    asked: Option<u64>,
+    attempt: u32,
+    retry_at: Option<Instant>,
+    /// Read while it ran: what was still being written came back as it stood, so it is read
+    /// again once it ends (or after a gap, which may have hidden its end).
+    after_end: bool,
+    /// Where the mapper's cards stood when the read out now was asked.
+    clock: u64,
+}
+
+impl ChildRead {
+    /// Adds a card that names the child, live or read back; a read out now no longer covers it.
+    fn claim(&mut self, claim: Claim) {
+        if !self.cards.contains(&claim) {
+            self.cards.push(claim);
+            self.revision += 1;
+        }
+    }
+}
+
+/// How many children one read-back has read, and left out past [`MAX_RECOVERED_CHILDREN`].
+#[derive(Default, Clone, Copy)]
+struct Budget {
+    restored: usize,
+    skipped: usize,
 }
 
 fn new_run() -> RunId {
@@ -568,6 +886,7 @@ impl Session {
                 () = sink.closed() => return,
             }
             self.advance();
+            self.oblige_for_subagents();
             if self.busy() {
                 self.idle_since = Instant::now();
             }
@@ -577,9 +896,30 @@ impl Session {
     // --- output -----------------------------------------------------------------------------
 
     fn emit_for(&mut self, run: &RunId, kind: BackendEventKind) {
+        // Transcript: a card's run, for its child's work once its period is over.
+        if let BackendEventKind::Item {
+            key,
+            body: TurnItemBody::Subagent { .. },
+            ..
+        } = &kind
+            && self.cards.insert(key.clone(), run.clone()).is_none()
+        {
+            self.cards_order.push_back(key.clone());
+            while self.cards_order.len() > CARDS {
+                if let Some(oldest) = self.cards_order.pop_front() {
+                    self.cards.remove(&oldest);
+                }
+            }
+        }
+        self.emit_loose(Some(run.clone()), kind);
+    }
+
+    /// Emits with the run it belongs to, if known; the daemon puts an item without one in the run
+    /// going, or the last.
+    fn emit_loose(&mut self, run: Option<RunId>, kind: BackendEventKind) {
         let event = BackendEvent {
             session: self.id.clone(),
-            run: Some(run.clone()),
+            run,
             kind,
         };
         for ready in self.coalescer.push(event) {
@@ -595,12 +935,14 @@ impl Session {
 
     /// Hands what a period did to its run, or holds it while the period is undecided.
     fn hand_to_period(&mut self, kind: BackendEventKind) {
+        // The root's own ask, not a subagent's: a child's ask says nothing of this period.
         let ask = matches!(
             &kind,
             BackendEventKind::Item {
+                key,
                 body: TurnItemBody::ApprovalRequest { decision: None, .. },
                 ..
-            }
+            } if !key.contains('/')
         );
         let undecided = self
             .period
@@ -625,14 +967,31 @@ impl Session {
         }
     }
 
+    /// A notice at the top of the thread: in the period going (held with its work while it is
+    /// undecided), or else the last run.
+    fn emit_notice(&mut self, kind: BackendEventKind) {
+        if self.period.is_some() {
+            self.hand_to_period(kind);
+        } else {
+            self.emit_loose(None, kind);
+        }
+    }
+
     fn take_items(&mut self, items: Vec<BackendEventKind>) {
-        for kind in items {
-            if let BackendEventKind::Item { key, status, body } = &kind {
-                // Later live updates for the item build on what was read back.
-                self.mapper.hydrate(key, *status, body);
-            }
+        // Later live updates for the items build on what was read back, children included.
+        let recovered = Recovered {
+            items,
+            outcome: None,
+            unsettled: false,
+        };
+        let replayed = self.mapper.recovered(&self.id, &recovered);
+        for kind in recovered.items {
             self.hand_to_period(kind);
         }
+        for event in replayed {
+            self.emit_child(event.kind);
+        }
+        self.after_map();
     }
 
     fn api(&self) -> Option<Arc<dyn Api>> {
@@ -666,11 +1025,27 @@ impl Session {
                 let _ = done.send(Ok(()));
             }
             Input::Live(event) => self.live(event),
-            Input::Connected => self.connected = true,
+            Input::Connected => {
+                self.connected = true;
+                // Transcript: a gap may have hidden the end of a child read while it ran.
+                let due: Vec<String> = self
+                    .children
+                    .iter()
+                    .filter(|(_, read)| read.after_end && read.asked.is_none())
+                    .map(|(child, _)| child.clone())
+                    .collect();
+                for child in due {
+                    self.fetch_child(&child);
+                }
+            }
             Input::Lost => self.lost(),
             Input::ServerDown { message } => self.server_down(&message),
             Input::ServerUp { server } => {
+                // The old server's shells are gone, and their cursors mean nothing to the new one.
                 self.server = server;
+                if let Some(period) = self.period.as_mut() {
+                    period.shells.clear();
+                }
                 // Whatever was sent to the old server can't land on this one.
                 if self.quarantine == Quarantine::Unanswered {
                     self.quarantine = Quarantine::Clear;
@@ -688,6 +1063,18 @@ impl Session {
                 server,
                 result,
             } => self.fetched(fetch, server, result),
+            Input::ShellOutput {
+                period,
+                server,
+                shell,
+                text,
+            } => self.shell_output(period, server, &shell, &text),
+            Input::ChildRecovered {
+                child,
+                revision,
+                server,
+                result,
+            } => self.child_recovered(child, revision, server, result),
         }
     }
 
@@ -701,6 +1088,18 @@ impl Session {
             || self.quarantine != Quarantine::Clear
             || !self.held.is_empty()
             || !self.coalescer.is_empty()
+            || !self.children.is_empty()
+            || self.mapper.next_deadline().is_some()
+    }
+
+    /// Keeps this task while a subagent of it may still work or ask, after its parent went idle.
+    fn oblige_for_subagents(&mut self) {
+        let live = self.mapper.has_live_children();
+        if live && self.subagents_held.is_none() {
+            self.subagents_held = self.shared.upgrade().map(|shared| shared.oblige(&self.id));
+        } else if !live {
+            self.subagents_held = None;
+        }
     }
 
     // --- prompts ----------------------------------------------------------------------------
@@ -821,6 +1220,7 @@ impl Session {
                     key: format!("error:prompt:{}", prompt.id),
                     status: ItemStatus::Failed,
                     body: TurnItemBody::Error { message },
+                    parent: None,
                 },
             );
         }
@@ -961,6 +1361,77 @@ impl Session {
     /// Hands a live event to the period it belongs to. `replayed` events were held during a
     /// read-back, which covers what came before it.
     fn attribute(&mut self, event: &Value, replayed: bool) {
+        if self.is_side_channel(event) {
+            // Transcript: a child being read back has its live events held until the read lands,
+            // as the root's are during its own read-back, so nothing older overwrites them.
+            let owner = event
+                .pointer("/data/sessionID")
+                .or_else(|| event.pointer("/data/info/metadata/sessionID"))
+                .and_then(Value::as_str);
+            if let Some(child) = owner
+                && self.children.get(child).is_some_and(|read| !read.after_end)
+                && let Some(shared) = self.shared.upgrade()
+            {
+                // With the card it belongs to now: a later call may reuse the child meanwhile.
+                let card = self.mapper.card_of(child);
+                let held = serde_json::json!({ "event": event, "card": card });
+                shared.held.push(&self.child_key(child), held);
+                return;
+            }
+            self.side_event(event, None);
+            return;
+        }
+        self.attribute_own(event, replayed);
+        self.after_map();
+    }
+
+    /// A child's (or a shell's) event, mapped with its child bound to `card` if given (as it was
+    /// when a held event arrived). Its sequence numbers are its own session's: the root's floor
+    /// stays where it is.
+    fn side_event(&mut self, event: &Value, card: Option<&str>) {
+        let seq = event.pointer("/durable/seq").and_then(Value::as_u64);
+        if let (Some(child), Some(seq)) = (event.pointer("/data/sessionID").and_then(Value::as_str), seq)
+            && self.mapper.child_covers(child, seq)
+        {
+            // Already shown by a read-back of the child: mapped now, it would land under
+            // whichever call names the child now, not the one whose work it was.
+            return;
+        }
+        match event.pointer("/data/sessionID").and_then(Value::as_str) {
+            Some(child) => {
+                let child = child.to_owned();
+                for mapped in self.mapper.map_as(event, &child, card) {
+                    if matches!(
+                        mapped.kind,
+                        BackendEventKind::RunFinished { .. } | BackendEventKind::RunStarted
+                    ) {
+                        continue;
+                    }
+                    self.emit_child(mapped.kind);
+                }
+            }
+            None => self.child_event(event),
+        }
+        self.after_map();
+        // A child read while it ran ended: read it again, as it stands now.
+        let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
+        if kind.starts_with("session.execution.")
+            && kind != "session.execution.started"
+            && let Some(child) = event.pointer("/data/sessionID").and_then(Value::as_str)
+            && let Some(read) = self.children.get_mut(child).filter(|read| read.after_end)
+        {
+            if read.asked.is_some() {
+                // A read out now may be from before this end: asked again once it lands.
+                read.revision += 1;
+            } else {
+                let child = child.to_owned();
+                self.fetch_child(&child);
+            }
+        }
+    }
+
+    /// Hands a live event of the root session itself to its period.
+    fn attribute_own(&mut self, event: &Value, replayed: bool) {
         // A durable sequence number counts in its own session's log: an event of another session
         // handed to this task (a subagent's, routed to its thread) is numbered in that session's,
         // which says nothing of this one.
@@ -1185,6 +1656,8 @@ impl Session {
             stop: false,
             messages: BTreeSet::new(),
             orphaned: None,
+            serial: self.next_serial(),
+            shells: HashMap::new(),
         });
     }
 
@@ -1205,6 +1678,8 @@ impl Session {
                 stop: false,
                 messages: BTreeSet::new(),
                 orphaned: None,
+                serial: self.next_serial(),
+                shells: HashMap::new(),
             });
         }
         let Some(period) = self.period.as_mut() else {
@@ -1258,7 +1733,13 @@ impl Session {
             return;
         }
         self.decide_backend();
+        // Transcript: nothing of it stays open, and no shell of it is read; subagent cards close
+        // with it unless their child works on.
+        let closed = self.mapper.ended(&outcome);
         let Some(period) = self.period.take() else { return };
+        for kind in closed {
+            self.emit_for(&period.run, kind);
+        }
         // Its asks ended with it.
         self.shown.retain(|_, run| run.as_ref() != Some(&period.run));
         self.emit_for(
@@ -1287,6 +1768,7 @@ impl Session {
             body: TurnItemBody::Error {
                 message: message.to_owned(),
             },
+            parent: None,
         });
         self.close_period(RunOutcome::Failed {
             message: message.to_owned(),
@@ -1315,6 +1797,7 @@ impl Session {
     fn lost(&mut self) {
         self.connected = false;
         self.flush();
+        self.gap();
         self.owe();
     }
 
@@ -1323,6 +1806,13 @@ impl Session {
         self.held.clear();
         // Its asks died with it: nothing will answer them.
         self.shown.clear();
+        self.gap();
+        // Transcript: so did what children being read back streamed.
+        if let Some(shared) = self.shared.upgrade() {
+            for child in self.children.keys() {
+                shared.held.take(&self.child_key(child));
+            }
+        }
         self.connected = false;
         self.flush();
         self.mapper.forget_open();
@@ -1448,6 +1938,8 @@ impl Session {
     /// Brings the session's runs up to what a snapshot shows.
     /// `admitted`: our prompt was admitted before this read began, so its absence means something.
     fn apply(&mut self, snapshot: Snapshot, admitted: bool) {
+        // Transcript: calls the read shows returned sent their prompts, wherever those went.
+        self.mapper.calls_returned(&snapshot.messages);
         let cursor = self.mark.cursor.clone();
         // An empty cursor stands for the session's start: everything stored is new.
         let start = cursor.as_deref() == Some("");
@@ -1477,7 +1969,10 @@ impl Session {
             // Periods that ended live since the cursor are told already.
             for period in ended.iter().skip(self.mark.markers as usize) {
                 let recovered = recover(period, &[], false);
+                let claims = subagents(&recovered.items);
                 self.take_period(period, recovered.items);
+                // Transcript: then what its subagents did, each on its own.
+                self.recover_children(claims, run_start(period));
                 // Its idle marker says how it ended.
                 if let Some(outcome) = recovered.outcome {
                     self.close_period(outcome);
@@ -1541,7 +2036,9 @@ impl Session {
                         .map(str::to_owned),
                 );
             }
+            let claims = subagents(&recovered.items);
             self.take_items(recovered.items);
+            self.recover_children(claims, run_start(&open));
             // Whatever an interrupt did, the session is busy: a Stop still wanted goes again.
             if self.quarantine == Quarantine::Unknown
                 && let Some(period) = self.period.as_mut()
@@ -1561,7 +2058,11 @@ impl Session {
                     self.claim();
                 }
                 let recovered = recover(&open, &[], false);
+                let claims = subagents(&recovered.items);
                 self.take_items(recovered.items);
+                // Its calls send nothing more; their children are read for how they ended.
+                self.mapper.cards_died(&claims);
+                self.recover_children(claims, run_start(&open));
                 let message = self
                     .period
                     .as_ref()
@@ -1696,6 +2197,12 @@ impl Session {
         if let Some(seq) = snapshot.seq {
             self.mark.floor = Some(self.mark.floor.map_or(seq, |floor| floor.max(seq)));
         }
+        // Transcript: a gap may also have hidden how a child's period ended, whether or not a
+        // period read here names it: each child not known to be over is read back, its latest
+        // period.
+        for claim in self.mapper.unfinished_children() {
+            self.recover_children(vec![claim], None);
+        }
     }
 
     /// Opens (or continues) the period a stored, ended period's messages belong to, and hands it
@@ -1713,6 +2220,572 @@ impl Session {
             self.claim();
         }
         self.take_items(items);
+    }
+
+    // --- subagents and shells (transcript) ----------------------------------------------------
+
+    /// Whether `event` is outside the root's own run attribution: a child session's work, a shell's
+    /// lifecycle, or a note from routing.
+    fn is_side_channel(&self, event: &Value) -> bool {
+        let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
+        if kind.starts_with("shell.") || kind.starts_with("ftll.") {
+            return true;
+        }
+        event
+            .pointer("/data/sessionID")
+            .and_then(Value::as_str)
+            .is_some_and(|session| session != self.id.0)
+    }
+
+    /// A child's (or a shell's) event: mapped, and reported in the run of the card its work sits
+    /// under. It never starts or ends a run of the root's.
+    fn child_event(&mut self, event: &Value) {
+        for mapped in self.mapper.map(event) {
+            if matches!(
+                mapped.kind,
+                BackendEventKind::RunFinished { .. } | BackendEventKind::RunStarted
+            ) {
+                continue;
+            }
+            self.emit_child(mapped.kind);
+        }
+    }
+
+    /// A child's item or delta belongs to the parent session's current period (held while that
+    /// is undecided). With none open, it goes to its card's run, if known.
+    fn emit_child(&mut self, kind: BackendEventKind) {
+        if self.period.is_some() {
+            self.hand_to_period(kind);
+            return;
+        }
+        let card = match &kind {
+            BackendEventKind::Item {
+                parent: Some(card), ..
+            } => self.cards.get(card).cloned(),
+            _ => None,
+        };
+        self.emit_loose(card, kind);
+    }
+
+    fn next_serial(&mut self) -> u64 {
+        self.serials += 1;
+        self.serials
+    }
+
+    /// Passes on children a card here claimed; adds live calls naming a child being read back to
+    /// that read; starts and stops shell readers as the mapper saw shells start and exit.
+    fn after_map(&mut self) {
+        let adopted = self.mapper.take_adopted();
+        if let Some(shared) = self.shared.upgrade() {
+            for child in adopted {
+                shared.claim(child, &self.id);
+            }
+        }
+        for claim in self.mapper.take_bound() {
+            if let Some(read) = self.children.get_mut(&claim.child) {
+                read.claim(claim);
+            }
+        }
+        // Cards whose prompt's place a gap (or a server's exit) hid: their child is read.
+        let uncertain: Vec<Claim> = self
+            .mapper
+            .uncertain_children()
+            .into_iter()
+            .filter(|claim| !self.children.contains_key(&claim.child))
+            .collect();
+        if !uncertain.is_empty() {
+            self.recover_children(uncertain, None);
+        }
+        let watches = self.mapper.take_shell_watches();
+        let finished = self.mapper.take_finished_shells();
+        let api = self.api();
+        let (server, inbox) = (self.server, self.inbox.clone());
+        // Readers belong to the period going; with none open, the shell's output comes with its
+        // result.
+        let Some(period) = self.period.as_mut() else {
+            return;
+        };
+        for shell in finished {
+            period.shells.remove(&shell);
+        }
+        let Some(api) = api else { return };
+        for watch in watches {
+            let (serial, shell) = (period.serial, watch.shell.clone());
+            let input = move |text| Input::ShellOutput {
+                period: serial,
+                server,
+                shell: shell.clone(),
+                text,
+            };
+            let reader = tokio::spawn(shell_output::read(
+                api.clone(),
+                watch.clone(),
+                inbox.clone(),
+                input,
+            ));
+            period.shells.insert(watch.shell, Reader(reader.abort_handle()));
+        }
+    }
+
+    /// Output read from a running shell, if its reader still belongs to the period going and the
+    /// server.
+    fn shell_output(&mut self, serial: u64, server: u64, shell: &str, text: &str) {
+        let current = self
+            .period
+            .as_ref()
+            .is_some_and(|period| period.serial == serial && period.shells.contains_key(shell));
+        if !current || server != self.server {
+            return;
+        }
+        for mapped in self.mapper.shell_output(shell, text) {
+            self.emit_child(mapped.kind);
+        }
+    }
+
+    /// Reads back what each child session `claims` names did since its period started at `since`,
+    /// under its cards, within the read-back's budget. The thread says so while any read is out.
+    fn recover_children(&mut self, claims: Vec<Claim>, since: Option<f64>) {
+        let mut cards: Vec<(String, Vec<Claim>)> = Vec::new();
+        for claim in claims {
+            match cards.iter_mut().find(|(c, _)| *c == claim.child) {
+                Some((_, list)) => list.push(claim),
+                None => cards.push((claim.child.clone(), vec![claim])),
+            }
+        }
+        for (child, cards) in cards {
+            if let Some(read) = self.children.get_mut(&child) {
+                // Already being read: a read out now is for the old cards, and is asked again.
+                for claim in cards {
+                    read.claim(claim);
+                }
+                if read.after_end {
+                    // Waiting for its end: read it now, its live events held meanwhile, so none
+                    // older than the read lands under a card that came after it.
+                    read.after_end = false;
+                    read.revision += 1;
+                    if read.asked.is_none() {
+                        self.fetch_child(&child);
+                    }
+                }
+                continue;
+            }
+            if self.budget.restored >= MAX_RECOVERED_CHILDREN {
+                self.budget.skipped += 1;
+                self.note_skipped();
+                continue;
+            }
+            self.budget.restored += 1;
+            self.children.insert(
+                child.clone(),
+                ChildRead {
+                    cards,
+                    since,
+                    revision: 0,
+                    asked: None,
+                    attempt: 0,
+                    retry_at: None,
+                    after_end: false,
+                    clock: 0,
+                },
+            );
+            self.fetch_child(&child);
+        }
+        self.note_recovering();
+    }
+
+    /// While children are read back, a notice at the top of the thread says so; once none is, it
+    /// says the reading is done.
+    fn note_recovering(&mut self) {
+        // The mapper can't tell how far a child read back (its live events held) has got.
+        self.mapper.set_reading(
+            self.children
+                .iter()
+                .filter(|(_, read)| !read.after_end)
+                .map(|(child, _)| child.clone())
+                .collect(),
+        );
+        let reading = self.children.values().any(|read| !read.after_end);
+        let (key, status, message) = match (&self.recovering, reading) {
+            (None, true) => {
+                self.notices += 1;
+                self.budget = Budget::default();
+                let key = format!("recovering:{}", self.notices);
+                self.recovering = Some(key.clone());
+                (key, ItemStatus::Running, "Recovering subagent work…")
+            }
+            (Some(key), false) => {
+                let key = key.clone();
+                self.recovering = None;
+                (
+                    key,
+                    ItemStatus::Completed,
+                    "Recovered subagent work after the connection dropped.",
+                )
+            }
+            _ => return,
+        };
+        self.emit_notice(BackendEventKind::Item {
+            key,
+            status,
+            body: TurnItemBody::SystemNotice {
+                message: message.into(),
+            },
+            parent: None,
+        });
+    }
+
+    /// Says, at the top of the thread, how many subagents the read-back left out.
+    fn note_skipped(&mut self) {
+        let Budget { restored, skipped } = self.budget;
+        tracing::warn!(session = %self.id, restored, skipped, "read back only some subagents' work");
+        self.emit_notice(
+            BackendEventKind::Item {
+                key: format!("recovery:subagents:{}", self.notices),
+                status: ItemStatus::Completed,
+                body: TurnItemBody::SystemNotice {
+                    message: format!(
+                        "Restored {restored} of {} subagents after the connection dropped; the rest of their work isn't shown.",
+                        restored + skipped
+                    ),
+                },
+                parent: None,
+            },
+        );
+    }
+
+    /// A note on `card` about reading its child back, when that went wrong.
+    fn note_read_back(&mut self, child: &str, card: &str, status: ItemStatus, message: String) {
+        self.emit_child(BackendEventKind::Item {
+            key: format!("{child}/read-back"),
+            status,
+            body: TurnItemBody::SystemNotice { message },
+            parent: Some(card.to_owned()),
+        });
+    }
+
+    /// A child that can't be read back: its cards close, as nothing more will be known of them.
+    fn give_up_cards(&mut self, child: &str) {
+        let busy = self.period.is_some();
+        let read = crate::mapper::ReadOf {
+            active: false,
+            pending: false,
+            asked: u64::MAX,
+        };
+        for kind in self.mapper.child_read(child, read, None, &[], busy) {
+            self.emit_child(kind);
+        }
+    }
+
+    /// Transcript: the stream (or the server) went. Children running may lose events in the gap,
+    /// and a child read in flight is from before it: asked again.
+    fn gap(&mut self) {
+        self.mapper.gap();
+        for read in self.children.values_mut() {
+            if read.asked.is_some() {
+                read.revision += 1;
+            }
+        }
+    }
+
+    /// Where `child`'s live events wait while it is read back.
+    fn child_key(&self, child: &str) -> String {
+        format!("{}/child/{child}", self.id)
+    }
+
+    /// Hands `child`'s held live events on, in order, now that its read has landed: what the read
+    /// showed is known, so each merges into it.
+    fn release_child(&mut self, child: &str) {
+        let Some(held) = self
+            .shared
+            .upgrade()
+            .and_then(|shared| shared.held.take(&self.child_key(child)))
+        else {
+            return;
+        };
+        if held.dropped > 0 {
+            let missed = serde_json::json!({
+                "type": "ftll.missed",
+                "data": { "sessionID": child, "count": held.dropped },
+            });
+            self.child_event(&missed);
+        }
+        for (held, _) in held.events {
+            let card = held.get("card").and_then(Value::as_str).map(str::to_owned);
+            let event = held.get("event").cloned().unwrap_or(Value::Null);
+            self.side_event(&event, card.as_deref());
+        }
+    }
+
+    fn fetch_child(&mut self, child: &str) {
+        let Some(api) = self.api() else { return };
+        let (root, server) = (self.id.clone(), self.server);
+        let Some(read) = self.children.get_mut(child) else {
+            return;
+        };
+        read.retry_at = None;
+        read.asked = Some(read.revision);
+        read.clock = self.mapper.card_clock();
+        let (cards, since, child, revision) =
+            (read.cards.clone(), read.since, child.to_owned(), read.revision);
+        let shown = self.mapper.shown(&child);
+        let id = SessionId(child.clone());
+        let parent = cards
+            .first()
+            .map_or(root.clone(), |c| SessionId(c.parent(&root.0)));
+        let call: crate::api::Call<ChildBack> = {
+            let child = child.clone();
+            Box::pin(async move {
+                // Bracketed like the root's read-back: if the child's sequence number is the same
+                // before and after, the read is one point in its order and everything up to it is
+                // in it. A child that kept changing is read as it came back, covering nothing, so
+                // its live events still all merge in.
+                let mut tries = 0;
+                let (messages, whole, active, permissions, pending, covered) = loop {
+                    tries += 1;
+                    let before = api.session_seq(id.clone()).await?;
+                    let active = api.active_sessions().await?.contains(&id);
+                    let Some((messages, whole)) = api.messages_all(id.clone()).await? else {
+                        return Ok(ChildBack::Gone);
+                    };
+                    let pending = !api.pending_prompts(id.clone()).await?.is_empty();
+                    // Active with nothing after its last idle marker: the period that marker
+                    // closed is settling (OpenCode counts a session active until its cleanup is
+                    // done). Not running; what it holds in its inbox comes next.
+                    let (ended, open) = periods(&messages);
+                    let settling = active && !ended.is_empty() && open.is_empty();
+                    let active = active && !settling;
+                    let permissions = if active {
+                        api.pending_permissions(id.clone()).await?
+                    } else {
+                        Vec::new()
+                    };
+                    let pending = pending && !active;
+                    let after = api.session_seq(id.clone()).await?;
+                    if before == after || tries >= SNAPSHOT_TRIES {
+                        let covered = if before == after { after } else { None };
+                        break (messages, whole, active, permissions, pending, covered);
+                    }
+                };
+                // A history read only in part that doesn't reach back to the run's start would
+                // leave some of this run's work out.
+                let reaches = run_start(&messages)
+                    .zip(since)
+                    .is_some_and(|(oldest, since)| oldest <= since);
+                if !whole && !reaches {
+                    return Ok(ChildBack::TooLong);
+                }
+                // Whether one call or more named it, from the parent's history; unknown if that
+                // can't be read whole.
+                let parent_messages = api.messages_all(parent.clone()).await?;
+                let calls = match &parent_messages {
+                    Some((parent_messages, true)) => Some(calls_naming(parent_messages, &child)),
+                    _ => None,
+                };
+                // When each call naming it was made, for its card's period.
+                let prefix = if parent == root {
+                    String::new()
+                } else {
+                    format!("{}/", parent.0)
+                };
+                let steps = parent_messages
+                    .as_ref()
+                    .map(|(m, _)| crate::mapper::call_steps(m, &child, &prefix))
+                    .unwrap_or_default();
+                let history = ChildHistory {
+                    messages: &messages,
+                    permissions: &permissions,
+                    active,
+                };
+                let items = recover_child(&child, &cards, calls, history, since, &shown);
+                let ended = crate::mapper::child_ending(&messages);
+                let history = crate::mapper::child_periods(&messages);
+                Ok(ChildBack::Items(ChildSnapshot {
+                    items,
+                    active,
+                    covered,
+                    ended,
+                    pending,
+                    history,
+                    steps,
+                }))
+            })
+        };
+        let _ = self.spawn(call, move |result| Input::ChildRecovered {
+            child,
+            revision,
+            server,
+            result,
+        });
+    }
+
+    fn child_recovered(&mut self, child: String, revision: u64, server: u64, result: Result<ChildBack>) {
+        let current = self.server;
+        let Some(read) = self
+            .children
+            .get_mut(&child)
+            .filter(|read| read.asked == Some(revision))
+        else {
+            return;
+        };
+        read.asked = None;
+        if read.revision != revision || server != current {
+            // Live work, its cards or the server changed while it was read: the answer may be
+            // older than what is shown. Keep the obligation and read it again shortly.
+            read.retry_at = Some(Instant::now() + STALE_READ_RETRY);
+            return;
+        }
+        let newest = read.cards.last().map(|c| c.card.clone()).unwrap_or_default();
+        let asked = read.clock;
+        let since = read.since;
+        match result {
+            Ok(ChildBack::Items(ChildSnapshot {
+                mut items,
+                active,
+                covered,
+                ended,
+                pending,
+                history,
+                steps,
+            })) => {
+                self.mapper.calls_made(&steps);
+                // Work already shown under a call's card stays there.
+                self.mapper.keep_parents(&mut items);
+                // Live events it already shows are dropped when they arrive (or are released).
+                if let Some(seq) = covered {
+                    self.mapper.child_read_to(&child, seq);
+                }
+                if active {
+                    // Read again once it ends: until then its live end may be lost to a gap.
+                    if let Some(read) = self.children.get_mut(&child) {
+                        read.after_end = true;
+                        read.attempt = 0;
+                    }
+                } else {
+                    self.children.remove(&child);
+                }
+                // Its pending asks are answered in the child.
+                if let Some(shared) = self.shared.upgrade() {
+                    for item in &items {
+                        if let BackendEventKind::Item {
+                            body: TurnItemBody::ApprovalRequest { approval, .. },
+                            ..
+                        } = item
+                        {
+                            shared.remember_ask(approval.as_str(), &child);
+                        }
+                    }
+                }
+                let claims = subagents(&items);
+                let recovered = Recovered {
+                    items,
+                    outcome: None,
+                    unsettled: false,
+                };
+                let replayed = self.mapper.recovered(&self.id, &recovered);
+                for kind in recovered.items {
+                    self.emit_child(kind);
+                }
+                for event in replayed {
+                    self.emit_child(event.kind);
+                }
+                // Its cards: still working, or over with how its latest period ended.
+                let busy = self.period.is_some();
+                let read = crate::mapper::ReadOf {
+                    active,
+                    pending,
+                    asked,
+                };
+                for kind in self.mapper.child_read(&child, read, ended, &history, busy) {
+                    self.emit_child(kind);
+                }
+                // A card that moved on while it was read is read for again.
+                if !active && self.mapper.read_again(&child, asked) {
+                    let card = self.mapper.card_of(&child).unwrap_or_default();
+                    self.recover_children(
+                        vec![Claim {
+                            child: child.clone(),
+                            card,
+                        }],
+                        since,
+                    );
+                }
+                self.after_map();
+                self.recover_children(claims, since);
+            }
+            Ok(ChildBack::TooLong) => {
+                self.children.remove(&child);
+                tracing::warn!(session = %self.id, %child, "a subagent's history is too long to read back");
+                let message =
+                    "This subagent's history is too long to read back after the connection dropped.".into();
+                self.note_read_back(&child, &newest, ItemStatus::Completed, message);
+                self.give_up_cards(&child);
+            }
+            Ok(ChildBack::Gone) => {
+                self.children.remove(&child);
+                tracing::warn!(session = %self.id, %child, "a subagent's session is gone; its work can't be read back");
+                let message = "This subagent's session is gone, so its work can't be shown.".into();
+                self.note_read_back(&child, &newest, ItemStatus::Completed, message);
+                self.give_up_cards(&child);
+            }
+            Err(error) if read.attempt + 1 >= CHILD_ATTEMPTS => {
+                self.children.remove(&child);
+                tracing::warn!(session = %self.id, %child, %error, "gave up reading a subagent's work back");
+                let message = format!("Couldn't read this subagent's work back: {error}");
+                self.note_read_back(&child, &newest, ItemStatus::Failed, message);
+                self.give_up_cards(&child);
+            }
+            Err(error) => {
+                tracing::debug!(session = %self.id, %child, %error, "could not read a subagent back; will retry");
+                read.attempt += 1;
+                let wait = (FIRST_RECOVERY_RETRY * 2u32.pow(read.attempt)).min(MAX_RECOVERY_RETRY);
+                read.retry_at = Some(Instant::now() + wait);
+            }
+        }
+        // Its read has landed: what was held meanwhile goes on.
+        if !self.children.get(&child).is_some_and(|read| !read.after_end) {
+            self.release_child(&child);
+        }
+        self.note_recovering();
+    }
+
+    /// Subagent timers that are due: children no card claimed in time go under a stand-in, and
+    /// children whose read failed or was overtaken are read again. True if anything was done.
+    fn on_child_timer(&mut self, now: Instant) -> bool {
+        let mut done = false;
+        if self.mapper.next_deadline().is_some_and(|due| due <= now) {
+            for event in self.mapper.expire(now) {
+                self.emit_child(event.kind);
+            }
+            self.after_map();
+            done = true;
+        }
+        if self.connected {
+            let due: Vec<String> = self
+                .children
+                .iter()
+                .filter(|(_, read)| read.retry_at.is_some_and(|at| at <= now))
+                .map(|(child, _)| child.clone())
+                .collect();
+            done |= !due.is_empty();
+            for child in due {
+                self.fetch_child(&child);
+            }
+        }
+        done
+    }
+
+    /// The next subagent timer.
+    fn next_child_due(&self) -> Option<Instant> {
+        let children = self
+            .children
+            .values()
+            .filter_map(|read| read.retry_at)
+            .filter(|_| self.connected)
+            .min();
+        [self.mapper.next_deadline(), children]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     // --- timers -----------------------------------------------------------------------------
@@ -1751,7 +2824,8 @@ impl Session {
             _ => None,
         });
         let evict = (!self.busy()).then(|| self.idle_since + self.evict_after);
-        [waiting, prompt_orphan, period_orphan, recovery, evict]
+        let children = self.next_child_due();
+        [waiting, prompt_orphan, period_orphan, recovery, evict, children]
             .into_iter()
             .flatten()
             .min()
@@ -1760,6 +2834,9 @@ impl Session {
     /// Handles what is due. True when the task should end.
     fn on_timer(&mut self, inputs: &mpsc::Receiver<Input>) -> bool {
         let now = Instant::now();
+        if self.on_child_timer(now) {
+            return false;
+        }
         if let Some(prompt) = self.prompt.as_mut()
             && let PromptPhase::Waiting { until } = prompt.phase
             && until <= now

@@ -1,0 +1,1452 @@
+//! The transcript driven through Rune's `Runtime`: presses, keys and streaming, the paths users take.
+
+use std::time::Instant;
+
+use ftll_client::{Topic, Update};
+use ftll_protocol::{Event, EventRecord, ItemStatus, Seq, StreamItem, TurnItem, TurnItemBody};
+use rune::{Env, Key, KeyEvent, Mods, Runtime, TextEdit};
+
+use super::scenes;
+use super::{Intent, ToolVisibility};
+use crate::app::State;
+use crate::view;
+
+/// One frame at 60 Hz: `Runtime::frame` takes the time step, not the clock.
+const FRAME: f64 = 1.0 / 60.0;
+
+fn runtime(scene: fn(&mut State)) -> Runtime<State> {
+    let mut state = State::default();
+    scene(&mut state);
+    runtime_with(state)
+}
+
+fn runtime_with(state: State) -> Runtime<State> {
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, (1180.0, 760.0), env);
+    rt.on_key = Some(super::on_key);
+    rt.poll = Some(super::poll);
+    rt.frame(0.0);
+    rt
+}
+
+fn step(rt: &mut Runtime<State>) {
+    rt.frame(FRAME);
+}
+
+fn press(rt: &mut Runtime<State>, key: &str) {
+    assert!(rt.find(key).is_some(), "{key} is on screen");
+    rt.click(key);
+    step(rt);
+}
+
+fn event(seq: u64, event: Event) -> Update {
+    Update::Stream {
+        topic: Topic::Thread("t-stream".into()),
+        item: StreamItem::Event(EventRecord {
+            seq: Seq(seq),
+            at: 0,
+            event,
+        }),
+    }
+}
+
+#[test]
+fn a_tool_call_expands_to_its_output_and_a_long_group_unfolds() {
+    let mut rt = runtime(scenes::tools_folded);
+    assert!(rt.find("line-t1").is_none(), "the oldest calls are folded");
+    press(&mut rt, "fold-tools-t1");
+    press(&mut rt, "line-t2");
+    assert!(rt.find("item-t2").is_some());
+    let shown = rt.elements().iter().any(|e| {
+        e.text
+            .as_deref()
+            .is_some_and(|t| t.contains("Line 2:     println!"))
+    });
+    assert!(shown, "the grep's output shows once expanded");
+}
+
+#[test]
+fn visibility_modes_hide_successful_then_all_tool_calls() {
+    let mut rt = runtime(scenes::tools_folded);
+    press(&mut rt, "tools-HideSuccessful");
+    assert_eq!(
+        rt.state.transcript.timeline.mode(),
+        ToolVisibility::HideSuccessful
+    );
+    assert!(rt.find("line-t5").is_some(), "the failed read stays");
+    assert!(rt.find("line-t6").is_none(), "a successful command hides");
+    press(&mut rt, "tools-None");
+    assert!(rt.find("line-t5").is_none());
+    assert!(rt.find("item-a1").is_some(), "the reply stays");
+    press(&mut rt, "tools-All");
+    assert!(rt.find("line-t7").is_some());
+}
+
+#[test]
+fn reasoning_folds_and_unfolds() {
+    let mut rt = runtime(scenes::reasoning);
+    assert!(
+        rt.find("thinking-tail").is_some(),
+        "streaming reasoning shows its last lines"
+    );
+    assert!(!rt.state.transcript.is_expanded("reasoning-r1a"));
+    press(&mut rt, "reasoning-toggle-r1a");
+    assert!(rt.state.transcript.is_expanded("reasoning-r1a"));
+    press(&mut rt, "reasoning-toggle-r1a");
+    assert!(!rt.state.transcript.is_expanded("reasoning-r1a"));
+}
+
+#[test]
+fn a_subagent_card_opens_to_its_child_session_s_work() {
+    let mut rt = runtime(scenes::subagent);
+    assert!(
+        rt.find("line-c1").is_some(),
+        "the open card shows the child's read"
+    );
+    assert!(rt.find("line-c3").is_none(), "the closed card hides its work");
+    press(&mut rt, "subagent-header-s2");
+    assert!(rt.find("line-c3").is_some());
+    assert!(rt.find("todo-2").is_some(), "the plan is drawn");
+}
+
+#[test]
+fn open_diff_raises_an_intent_and_a_file_link_opens_the_changed_file() {
+    let mut rt = runtime(scenes::diff);
+    press(&mut rt, "open-diff-f1-0");
+    assert_eq!(
+        rt.state.transcript.intents,
+        [Intent::OpenDiff {
+            item: "f1".into(),
+            path: "src/main.rs".into()
+        }]
+    );
+    assert!(rt.find("toast").is_some());
+
+    rt.update(|s, tx| s.open_link("ftll-file:src/main.rs:4", tx));
+    step(&mut rt);
+    assert!(
+        matches!(&rt.state.transcript.intents[1], Intent::OpenFile(file) if file.path == "src/main.rs" && file.line == Some(4))
+    );
+    assert_eq!(
+        rt.state.transcript.toast.as_deref(),
+        Some("Changed in this thread: src/main.rs:4")
+    );
+    assert!(rt.state.transcript.is_expanded("diff-f1-0"));
+
+    rt.update(|s, tx| s.open_link("crates/elsewhere/lib.rs", tx));
+    step(&mut rt);
+    assert_eq!(
+        rt.state.transcript.toast.as_deref(),
+        Some("Copied crates/elsewhere/lib.rs")
+    );
+    assert!(rt.take_copy_request().is_some(), "the path went to the clipboard");
+}
+
+#[test]
+fn mod_f_opens_find_return_searches_and_escape_closes_it() {
+    let mut rt = runtime(scenes::markdown);
+    rt.key(KeyEvent {
+        key: Key::Command('f'),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    });
+    step(&mut rt);
+    assert!(rt.find("find-bar").is_some());
+    if let Some(find) = &mut rt.state.transcript.find {
+        find.query = TextEdit::new("COALESCE");
+    }
+    step(&mut rt);
+    press(&mut rt, "find-next");
+    let find = rt.state.transcript.find.as_ref().unwrap();
+    assert_eq!(
+        find.hits,
+        [ftll_protocol::TurnItemId::from("a1")],
+        "the reply mentions it; the question doesn't"
+    );
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    step(&mut rt);
+    assert!(rt.find("find-bar").is_none());
+}
+
+#[test]
+fn a_thumbnail_opens_full_size_and_escape_closes_it() {
+    let mut rt = runtime(scenes::images);
+    press(&mut rt, "thumb-i1-0");
+    assert!(
+        rt.find("zoomed-image").is_some(),
+        "the decoded image shows full size"
+    );
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    step(&mut rt);
+    assert!(rt.find("image-zoom").is_none());
+}
+
+#[test]
+fn scrolled_up_offers_jump_to_latest() {
+    let mut rt = runtime(scenes::stress);
+    assert!(
+        rt.find("jump-latest").is_none(),
+        "a new thread opens at the latest"
+    );
+    for _ in 0..20 {
+        rt.wheel(900.0, 300.0, 800.0);
+        step(&mut rt);
+    }
+    assert!(!rt.state.transcript.at_bottom);
+    press(&mut rt, "jump-latest");
+    for _ in 0..30 {
+        step(&mut rt);
+    }
+    assert!(rt.state.transcript.at_bottom);
+}
+
+#[test]
+fn streamed_command_output_grows_the_running_command() {
+    let mut rt = runtime(scenes::tools);
+    rt.update(|s, _| {
+        s.apply(event(
+            101,
+            Event::ItemTextAppended {
+                thread: "t-stream".into(),
+                item: "t7".into(),
+                text: "\ntest thread::find ... ok".into(),
+            },
+        ))
+    });
+    step(&mut rt);
+    let tail = rt.elements().iter().any(|e| {
+        e.text
+            .as_deref()
+            .is_some_and(|t| t.ends_with("thread::find ... ok"))
+    });
+    assert!(tail, "the live tail shows the new line");
+}
+
+/// The frame budget: a 2,000-item thread scrolls and streams within `BUDGET_MS` a frame
+/// (layout, build and paint preparation; release build).
+#[test]
+fn two_thousand_items_scroll_and_stream_within_the_frame_budget() {
+    const BUDGET_MS: f64 = if cfg!(debug_assertions) { 40.0 } else { 4.0 };
+    let mut rt = runtime(scenes::stress);
+    assert_eq!(rt.state.thread().unwrap().items.len(), 2_000);
+    let mounted = rt
+        .elements()
+        .iter()
+        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("item-")))
+        .count();
+    assert!(
+        mounted < 200,
+        "only the rows near the viewport are built, not 2,000 ({mounted})"
+    );
+
+    let mut scroll = Vec::new();
+    let mut scrolled_up = false;
+    for n in 0..120 {
+        let dy = if n < 60 { 240.0 } else { -240.0 };
+        rt.wheel(900.0, 300.0, dy);
+        let started = Instant::now();
+        rt.frame(FRAME);
+        scroll.push(started.elapsed().as_secs_f64() * 1000.0);
+        if n == 59 {
+            scrolled_up = !rt.state.transcript.at_bottom;
+        }
+    }
+
+    rt.update(|s, _| {
+        s.apply(event(
+            101,
+            Event::ItemUpserted {
+                item: TurnItem {
+                    id: "live".into(),
+                    thread: "t-stream".into(),
+                    run: Some("r249".into()),
+                    ordinal: 2_000,
+                    status: ItemStatus::Running,
+                    body: TurnItemBody::AssistantMessage {
+                        text: scenes::MARKDOWN.into(),
+                        streaming: true,
+                    },
+                    parent: None,
+                    started_at: None,
+                    ended_at: None,
+                },
+            },
+        ))
+    });
+    rt.state.transcript.at_bottom = true;
+    rt.update(|_, tx| tx.scroll_to_bottom("transcript"));
+    for _ in 0..30 {
+        step(&mut rt);
+    }
+    let rebuilds = rt.state.transcript.timeline.rebuilds;
+    let mut stream = Vec::new();
+    for n in 0..120u64 {
+        let started = Instant::now();
+        let delta = event(
+            102 + n,
+            Event::ItemTextAppended {
+                thread: "t-stream".into(),
+                item: "live".into(),
+                text: format!(" word{n}"),
+            },
+        );
+        rt.update(move |s, _| s.apply(delta));
+        rt.frame(FRAME);
+        stream.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    assert_eq!(
+        rt.state.transcript.timeline.rebuilds, rebuilds,
+        "deltas never rebuild the rows"
+    );
+    let drawn = rt
+        .elements()
+        .iter()
+        .any(|e| e.text.as_deref().is_some_and(|t| t.contains("word119")));
+    assert!(drawn, "the last delta is on screen");
+
+    let report = |name: &str, samples: &mut Vec<f64>| {
+        samples.sort_by(f64::total_cmp);
+        let p50 = samples[samples.len() / 2];
+        let p95 = samples[samples.len() * 95 / 100];
+        let p99 = samples[samples.len() * 99 / 100];
+        let max = samples[samples.len() - 1];
+        println!(
+            "{name}: p50 {p50:.3} ms, p95 {p95:.3} ms, p99 {p99:.3} ms, max {max:.3} ms over {} frames",
+            samples.len()
+        );
+        (p50, p95)
+    };
+    assert!(scrolled_up, "the wheel moved the transcript off the bottom");
+    let (_, scroll_p95) = report("scroll", &mut scroll);
+    let (_, stream_p95) = report("stream", &mut stream);
+    assert!(
+        scroll_p95 < BUDGET_MS,
+        "scrolling p95 {scroll_p95:.3} ms is over {BUDGET_MS} ms"
+    );
+    assert!(
+        stream_p95 < BUDGET_MS,
+        "streaming p95 {stream_p95:.3} ms is over {BUDGET_MS} ms"
+    );
+}
+
+#[test]
+fn every_item_of_a_real_opencode_run_draws_as_its_kind() {
+    let rt = runtime(scenes::real_run);
+    assert_every_item_draws(&rt);
+    let texts: Vec<String> = rt.elements().iter().filter_map(|e| e.text.clone()).collect();
+    for expected in ["Ran", "ls -la", "Read", "Thought", "edition = \"2024\""] {
+        assert!(
+            texts.iter().any(|t| t.contains(expected)),
+            "{expected} is on screen"
+        );
+    }
+    assert!(
+        texts.iter().any(|t| t.contains(" in · ") && t.contains(" out")),
+        "the turn's usage shows"
+    );
+}
+
+/// The snapshot `scripts/e2e-transcript.sh` just wrote (`FTLL_E2E_SNAPSHOT`), drawn item by item.
+#[test]
+#[ignore = "reads the snapshot a real OpenCode run wrote; run by scripts/e2e-transcript.sh"]
+fn the_fresh_e2e_run_draws_every_item() {
+    let path = std::env::var("FTLL_E2E_SNAPSHOT").expect("FTLL_E2E_SNAPSHOT names the run's snapshot");
+    let json = std::fs::read_to_string(&path).expect("the e2e run wrote its snapshot");
+    let snapshot = serde_json::from_str(&json).expect("a thread snapshot");
+    let mut state = State::default();
+    scenes::open_snapshot(&mut state, snapshot);
+    let mut rt = runtime_with(state);
+    for _ in 0..10 {
+        step(&mut rt);
+    }
+    assert_every_item_draws(&rt);
+    println!(
+        "drew all {} items of {path}",
+        rt.state.thread().unwrap().items.len()
+    );
+}
+
+/// Every item but usage has its own element, so none fell back to a generic drawing.
+fn assert_every_item_draws(rt: &Runtime<State>) {
+    let view = rt.state.thread().unwrap();
+    for item in &view.items {
+        if matches!(item.body, TurnItemBody::Usage { .. }) {
+            continue;
+        }
+        assert!(
+            rt.find(&format!("item-{}", item.id)).is_some(),
+            "{:?} is drawn",
+            item.body
+        );
+    }
+}
+
+fn apply(s: &mut State, seq: u64, event_: Event) {
+    s.apply(event(seq, event_));
+}
+
+/// Review item 11: a row growing above the viewport leaves what the reader sees where it was.
+#[test]
+fn a_row_growing_above_the_viewport_keeps_the_reader_in_place() {
+    let mut state = State::default();
+    let mut script = scenes::Script::default();
+    script.run("r", ftll_protocol::RunStatus::Running);
+    for n in 0..100 {
+        script.item(
+            &format!("a{n}"),
+            ItemStatus::Running,
+            TurnItemBody::AssistantMessage {
+                text: format!("Reply {n}."),
+                streaming: true,
+            },
+        );
+    }
+    script.apply(&mut state, "anchor");
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, (1180.0, 760.0), env);
+    rt.frame(0.0);
+    for _ in 0..5 {
+        rt.wheel(900.0, 300.0, 100.0);
+        step(&mut rt);
+    }
+    for _ in 0..120 {
+        step(&mut rt);
+    }
+    rt.settle_all();
+    step(&mut rt);
+    let top = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("transcript"))
+        .unwrap()
+        .rect[1];
+    let mut rows: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("item-a")))
+        .collect();
+    rows.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+    let anchor = rows
+        .iter()
+        .find(|e| e.rect[1] >= top && e.rect[1] < top + 200.0)
+        .unwrap();
+    let (key, y) = (anchor.key.clone().unwrap(), anchor.rect[1]);
+    let above = rows
+        .iter()
+        .rev()
+        .find(|e| e.rect[1] + e.rect[3] < top)
+        .unwrap()
+        .key
+        .as_ref()
+        .unwrap()
+        .strip_prefix("item-")
+        .unwrap()
+        .to_owned();
+    rt.update(move |s, _| {
+        apply(
+            s,
+            101,
+            Event::ItemTextAppended {
+                thread: "t-stream".into(),
+                item: above.as_str().into(),
+                text: "\n\nAdded paragraph.\n\nAnother paragraph.".into(),
+            },
+        )
+    });
+    for _ in 0..150 {
+        step(&mut rt);
+    }
+    rt.settle_all();
+    step(&mut rt);
+    let after = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_ref() == Some(&key))
+        .unwrap()
+        .rect[1];
+    assert!((after - y).abs() < 2.0, "{key} moved from {y:.1} to {after:.1}");
+}
+
+fn mounted_items(rt: &Runtime<State>) -> usize {
+    rt.elements()
+        .iter()
+        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("item-")))
+        .count()
+}
+
+/// Review item 13: opening 2,000 tool calls mounts only the rows near the viewport.
+#[test]
+fn opening_two_thousand_tool_calls_mounts_only_what_is_on_screen() {
+    let mut state = State::default();
+    let mut script = scenes::Script::default();
+    script.run("r", ftll_protocol::RunStatus::Completed);
+    for n in 0..2000 {
+        script.item(
+            &format!("tool{n}"),
+            ItemStatus::Completed,
+            scenes::tool(
+                "read",
+                serde_json::json!({"path": format!("src/file{n}.rs")}),
+                "contents",
+            ),
+        );
+    }
+    script.apply(&mut state, "many tools");
+    let mut rt = runtime_with(state);
+    let started = Instant::now();
+    press(&mut rt, "fold-tools-tool0");
+    let took = started.elapsed().as_secs_f64() * 1000.0;
+    for _ in 0..10 {
+        step(&mut rt);
+    }
+    let mounted = mounted_items(&rt);
+    println!(
+        "opening 2,000 calls: {took:.3} ms; {mounted} mounted, {} elements",
+        rt.elements().len()
+    );
+    assert!(mounted < 200, "{mounted} calls mounted");
+    assert!(rt.find("line-tool1999").is_some(), "the latest call is on screen");
+}
+
+/// Review item 13, for subagents: an open card's work is rows too.
+#[test]
+fn an_open_card_with_two_thousand_steps_mounts_only_what_is_on_screen() {
+    let mut state = State::default();
+    let mut script = scenes::Script::default();
+    script.run("r", ftll_protocol::RunStatus::Running).item(
+        "card",
+        ItemStatus::Running,
+        TurnItemBody::Subagent {
+            session: "child".into(),
+            agent: "explore".into(),
+            description: "Look everywhere".into(),
+            prompt: "go".into(),
+            result: None,
+        },
+    );
+    for n in 0..2000 {
+        script.child(
+            &format!("step{n}"),
+            Some("card"),
+            ItemStatus::Completed,
+            TurnItemBody::AssistantMessage {
+                text: format!("Step {n}."),
+                streaming: false,
+            },
+        );
+    }
+    script.apply(&mut state, "busy subagent");
+    let mut rt = runtime_with(state);
+    press(&mut rt, "subagent-header-card");
+    for _ in 0..10 {
+        step(&mut rt);
+    }
+    let mounted = mounted_items(&rt);
+    assert!(mounted < 200, "{mounted} steps mounted");
+}
+
+/// Review item 7: a delta deep inside open cards redraws the visible step.
+#[test]
+fn a_grandchild_delta_redraws_inside_open_cards() {
+    let card = |id: &str| TurnItemBody::Subagent {
+        session: id.into(),
+        agent: "test".into(),
+        description: "review".into(),
+        prompt: "read".into(),
+        result: None,
+    };
+    let mut state = State::default();
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Running)
+        .item("parent", ItemStatus::Running, card("p"))
+        .child("child", Some("parent"), ItemStatus::Running, card("c"))
+        .child(
+            "grandchild",
+            Some("child"),
+            ItemStatus::Running,
+            TurnItemBody::AssistantMessage {
+                text: "Before".into(),
+                streaming: true,
+            },
+        )
+        .apply(&mut state, "nested");
+    state.toggle("subagent-parent");
+    state.toggle("subagent-child");
+    let mut rt = runtime_with(state);
+    rt.update(|s, _| {
+        apply(
+            s,
+            101,
+            Event::ItemTextAppended {
+                thread: "t-stream".into(),
+                item: "grandchild".into(),
+                text: " after".into(),
+            },
+        )
+    });
+    step(&mut rt);
+    let shown = rt
+        .elements()
+        .iter()
+        .any(|e| e.text.as_deref().is_some_and(|t| t.contains("Before after")));
+    assert!(shown, "the visible step shows the delta");
+}
+
+/// Review item 6: an expanded call's whole output is reachable, and Copy takes all of it.
+#[test]
+fn an_expanded_call_shows_its_whole_output_and_copies_it() {
+    let output: String = (0..50).map(|n| format!("line {n}\n")).collect();
+    let mut state = State::default();
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Completed)
+        .item(
+            "t",
+            ItemStatus::Completed,
+            scenes::command("test", &output, Some(0)),
+        )
+        .apply(&mut state, "output");
+    let mut rt = runtime_with(state);
+    press(&mut rt, "line-t");
+    let shown = rt
+        .elements()
+        .iter()
+        .any(|e| e.text.as_deref().is_some_and(|t| t.contains("line 49")));
+    assert!(shown, "the output's last line is there to scroll to");
+    press(&mut rt, "copy-output");
+    let copied = rt.take_copy_request().expect("Copy output wrote the clipboard");
+    assert_eq!(copied.content().text(), output);
+}
+
+/// Six different 8x8 PNGs as `data:` URIs.
+const PNGS: [&str; 6] = [
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR42mNgSDmBHQ0tCQAce0sB+pu5AgAAAABJRU5ErkJggg==",
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mPQSFmFFTEMLQkAKApNgbWocv4AAAAASUVORK5CYII=",
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mMISOnBihiGlgQAM5lQARiKND8AAAAASUVORK5CYII=",
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mOoSMnDihiGlgQAPyhSgUcECwEAAAAASUVORK5CYII=",
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mNYkBKAFTEMLQkASrdVAfXNtC8AAAAASUVORK5CYII=",
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mM4kWKEFTEMLQkAVkZXgUFSAJcAAAAASUVORK5CYII=",
+];
+
+fn image_tool(id: &str, uri: &str) -> TurnItemBody {
+    TurnItemBody::Tool {
+        name: "read".into(),
+        input: serde_json::json!({"path": format!("{id}.png")}),
+        output: Some("Image read successfully".into()),
+        images: vec![ftll_protocol::ImagePart {
+            mime: "image/png".into(),
+            uri: uri.into(),
+            name: Some(format!("{id} thumbnail")),
+        }],
+        metadata: serde_json::Value::Null,
+    }
+}
+
+fn with_cache(state: &mut State) {
+    state
+        .transcript
+        .set_image_cache(rune::ImageCache::new(std::sync::Arc::new(|| {})));
+}
+
+fn shows_text(rt: &Runtime<State>, wanted: &str) -> bool {
+    rt.elements().iter().any(|e| e.text.as_deref() == Some(wanted))
+}
+
+/// Review item 8: a thumbnail drawn before its decode finished redraws once it has.
+#[test]
+fn a_thumbnail_redraws_when_its_decode_finishes() {
+    let mut state = State::default();
+    with_cache(&mut state);
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Completed)
+        .item("u", ItemStatus::Completed, scenes::user("Show me the picture"))
+        .apply(&mut state, "images");
+    let mut rt = runtime_with(state);
+    rt.update(|s, _| {
+        apply(
+            s,
+            101,
+            Event::ItemUpserted {
+                item: TurnItem {
+                    id: "img".into(),
+                    thread: "t-stream".into(),
+                    run: Some("r".into()),
+                    ordinal: 1,
+                    status: ItemStatus::Completed,
+                    body: image_tool("pic", PNGS[0]),
+                    parent: None,
+                    started_at: None,
+                    ended_at: None,
+                },
+            },
+        )
+    });
+    step(&mut rt);
+    assert!(
+        shows_text(&rt, "pic thumbnail"),
+        "the first frame draws before the decode is done"
+    );
+    rt.state.transcript.images.wait();
+    assert!(rt.state.transcript.images.poll(), "poll says a decode finished");
+    rt.update(|_, _| {});
+    step(&mut rt);
+    assert!(
+        !shows_text(&rt, "pic thumbnail"),
+        "the placeholder gave way to the image"
+    );
+}
+
+/// Review item 12: images decode only when their row is drawn, and at most a budget's worth stay.
+#[test]
+fn images_decode_only_when_drawn_and_within_a_budget() {
+    let mut state = State::default();
+    with_cache(&mut state);
+    let mut script = scenes::Script::default();
+    script.run("r", ftll_protocol::RunStatus::Completed);
+    for (n, uri) in PNGS.iter().enumerate() {
+        script.item(
+            &format!("img{n}"),
+            ItemStatus::Completed,
+            image_tool(&format!("pic{n}"), uri),
+        );
+    }
+    script.apply(&mut state, "images");
+    state.set_tool_visibility(ToolVisibility::None);
+    let mut rt = runtime_with(state);
+    for _ in 0..5 {
+        step(&mut rt);
+    }
+    assert_eq!(
+        rt.state.transcript.images.thumbnails(),
+        0,
+        "hidden images decode nothing"
+    );
+
+    rt.state.transcript.images.set_budget(2 * 8 * 8 * 4);
+    rt.update(|s, _| s.set_tool_visibility(ToolVisibility::All));
+    for _ in 0..5 {
+        step(&mut rt);
+        rt.state.transcript.images.wait();
+        rt.update(|s, _| {
+            s.transcript.images.poll();
+        });
+    }
+    let images = &rt.state.transcript.images;
+    assert!(
+        images.decoded_bytes() <= 2 * 8 * 8 * 4,
+        "{} bytes kept",
+        images.decoded_bytes()
+    );
+    assert!(images.thumbnails() < PNGS.len(), "older thumbnails were evicted");
+}
+
+/// Types `query` into the find bar the way a user does, then presses Return.
+fn find_typed(rt: &mut Runtime<State>, query: &str) {
+    rt.click("find-open");
+    step(rt);
+    rt.click("find-input");
+    rt.paste(query);
+    step(rt);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    step(rt);
+}
+
+fn hits(rt: &Runtime<State>) -> Vec<String> {
+    rt.state
+        .transcript
+        .find
+        .as_ref()
+        .map(|f| f.hits.iter().map(|h| h.to_string()).collect())
+        .unwrap_or_default()
+}
+
+/// Review item 9: text that streams in after a search is found on the next Return.
+#[test]
+fn return_searches_again_after_the_transcript_changed() {
+    let mut state = State::default();
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Running)
+        .item(
+            "a",
+            ItemStatus::Running,
+            TurnItemBody::AssistantMessage {
+                text: "Hello".into(),
+                streaming: true,
+            },
+        )
+        .apply(&mut state, "find");
+    let mut rt = runtime_with(state);
+    find_typed(&mut rt, "newword");
+    assert!(hits(&rt).is_empty());
+    rt.update(|s, _| {
+        apply(
+            s,
+            101,
+            Event::ItemTextAppended {
+                thread: "t-stream".into(),
+                item: "a".into(),
+                text: " newword".into(),
+            },
+        )
+    });
+    step(&mut rt);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    step(&mut rt);
+    assert_eq!(hits(&rt), ["a"]);
+}
+
+/// Review item 10: a hit in a folded run of calls is unfolded and shown.
+#[test]
+fn find_unfolds_the_run_hiding_a_call() {
+    let mut rt = runtime(scenes::tools_folded);
+    assert!(rt.find("line-t1").is_none());
+    find_typed(&mut rt, "resolver = \"3\"");
+    assert_eq!(hits(&rt), ["t1"]);
+    for _ in 0..5 {
+        step(&mut rt);
+    }
+    assert!(rt.find("line-t1").is_some(), "the found call is on screen");
+}
+
+/// Review item 10: a hit hidden by the visibility mode, or deep in closed cards, is shown.
+#[test]
+fn find_shows_hits_hidden_by_mode_or_inside_closed_cards() {
+    let mut rt = runtime(scenes::tools_folded);
+    press(&mut rt, "tools-None");
+    find_typed(&mut rt, "Found 1 matches");
+    for _ in 0..5 {
+        step(&mut rt);
+    }
+    assert_eq!(rt.state.transcript.timeline.mode(), ToolVisibility::All);
+    assert!(rt.find("line-t2").is_some());
+
+    let mut rt = runtime(scenes::subagent);
+    press(&mut rt, "subagent-header-s1");
+    assert!(rt.find("line-c1").is_none(), "the card is closed");
+    find_typed(&mut rt, "1: # demo");
+    for _ in 0..5 {
+        step(&mut rt);
+    }
+    assert!(rt.find("line-c1").is_some(), "the card opened to show its step");
+}
+
+/// The composer must never cost the transcript: typing rebuilds no rows.
+#[test]
+fn typing_in_the_composer_rebuilds_no_transcript_rows() {
+    let mut rt = runtime(scenes::stress);
+    for _ in 0..5 {
+        step(&mut rt);
+    }
+    rt.click("composer-input");
+    step(&mut rt);
+    let before = rt.state.transcript.row_builds.get();
+    let mut times = Vec::new();
+    for c in "the quick brown fox jumps over the lazy dog, twice"
+        .chars()
+        .take(50)
+    {
+        let started = Instant::now();
+        rt.paste(c.to_string());
+        step(&mut rt);
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    assert_eq!(rt.state.composer.text.chars().count(), 50);
+    assert_eq!(rt.state.transcript.row_builds.get(), before, "no row was rebuilt");
+    times.sort_by(f64::total_cmp);
+    println!(
+        "keystroke: p50 {:.3} ms, p95 {:.3} ms, p99 {:.3} ms over {} keys",
+        times[times.len() / 2],
+        times[times.len() * 95 / 100],
+        times[times.len() * 99 / 100],
+        times.len()
+    );
+}
+
+/// A file reference outside the thread's project raises no intent.
+#[test]
+fn a_link_outside_the_project_opens_nothing() {
+    let mut rt = runtime(scenes::diff);
+    for url in [
+        "/etc/passwd",
+        "ftll-file:../../secret.rs",
+        "file:///Users/someone/.ssh/id_rsa",
+    ] {
+        let url = url.to_owned();
+        rt.update(move |s, tx| s.open_link(&url, tx));
+        step(&mut rt);
+        assert!(
+            rt.state.transcript.intents.is_empty(),
+            "{:?}",
+            rt.state.transcript.intents
+        );
+        assert_eq!(
+            rt.state.transcript.toast.as_deref(),
+            Some("That file is outside this project")
+        );
+    }
+    rt.update(|s, tx| s.open_link("/Users/you/src/ftll/src/main.rs", tx));
+    step(&mut rt);
+    assert!(
+        matches!(&rt.state.transcript.intents[..], [Intent::OpenFile(file)] if file.path == "src/main.rs"),
+        "an absolute path in the project becomes relative to it"
+    );
+}
+
+/// Review M3: a running item that gains (or changes) its parent moves under that card.
+#[test]
+fn an_item_that_gains_a_parent_moves_into_its_card() {
+    let card = TurnItemBody::Subagent {
+        session: "child".into(),
+        agent: "test".into(),
+        description: "review".into(),
+        prompt: "read".into(),
+        result: None,
+    };
+    let mut state = State::default();
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Running)
+        .item("parent", ItemStatus::Running, card)
+        .item(
+            "work",
+            ItemStatus::Running,
+            scenes::command("test", "hello", None),
+        )
+        .apply(&mut state, "late parent");
+    let mut item = state.thread().unwrap().items[1].clone();
+    item.parent = Some("parent".into());
+    apply(&mut state, 101, Event::ItemUpserted { item });
+    let timeline = &state.transcript.timeline;
+    assert!(
+        !timeline.row_of.contains_key(&1),
+        "the work left the top level for its closed card"
+    );
+    assert_eq!(timeline.children[&"parent".into()], [1]);
+}
+
+/// Review M5: an expanded command streaming into ~290 KB of output stays within the frame
+/// budget, because only the chunks on screen are laid out.
+#[test]
+fn expanded_live_output_streams_within_the_frame_budget() {
+    const BUDGET_MS: f64 = if cfg!(debug_assertions) { 40.0 } else { 4.0 };
+    let output = "test module::test_name ... ok\n".repeat(10_000);
+    let mut state = State::default();
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Running)
+        .item(
+            "cmd",
+            ItemStatus::Running,
+            scenes::command("cargo test", &output, None),
+        )
+        .apply(&mut state, "large live output");
+    let mut rt = runtime_with(state);
+    press(&mut rt, "line-cmd");
+    for _ in 0..30 {
+        step(&mut rt);
+    }
+    let mut times = Vec::new();
+    for n in 0..60u64 {
+        let started = Instant::now();
+        rt.update(move |s, _| {
+            apply(
+                s,
+                101 + n,
+                Event::ItemTextAppended {
+                    thread: "t-stream".into(),
+                    item: "cmd".into(),
+                    text: format!("test module::test_{n} ... ok\n"),
+                },
+            )
+        });
+        rt.frame(FRAME);
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    let shown = rt
+        .elements()
+        .iter()
+        .any(|e| e.text.as_deref().is_some_and(|t| t.ends_with("test_59 ... ok")));
+    assert!(shown, "the live end of the output is on screen");
+    times.sort_by(f64::total_cmp);
+    let (p50, p95) = (times[times.len() / 2], times[times.len() * 95 / 100]);
+    println!(
+        "expanded output delta: p50 {p50:.3} ms, p95 {p95:.3} ms, p99 {:.3} ms, max {:.3} ms",
+        times[times.len() * 99 / 100],
+        times[times.len() - 1]
+    );
+    assert!(p95 < BUDGET_MS, "p95 {p95:.3} ms is over {BUDGET_MS} ms");
+}
+
+/// Review M6: the zoomed image's full-resolution decode finishing redraws the overlay once.
+#[test]
+fn the_zoomed_image_redraws_once_its_full_decode_finishes() {
+    let mut state = State::default();
+    with_cache(&mut state);
+    let images = &mut state.transcript.images;
+    images
+        .thumbnail(PNGS[0])
+        .expect("a thumbnail")
+        .wait()
+        .expect("it decodes");
+    assert!(images.poll());
+    assert!(!images.poll(), "nothing new");
+    state.transcript.zoom(Some(PNGS[0].into()));
+    state.transcript.images.wait();
+    assert!(
+        state.transcript.images.poll(),
+        "the full decode finishing asks for a redraw"
+    );
+    assert!(!state.transcript.images.poll(), "once");
+}
+
+/// Review F1: a thumbnail still on screen outlives an older one that scrolled away.
+#[test]
+fn a_visible_thumbnail_outlives_an_offscreen_one() {
+    let mut state = State::default();
+    with_cache(&mut state);
+    let images = &mut state.transcript.images;
+    let (a, b, c) = (PNGS[0], PNGS[1], PNGS[2]);
+    images.thumbnail(a).unwrap().wait().unwrap();
+    images.poll();
+    let one = images.decoded_bytes();
+    images.thumbnail(b).unwrap().wait().unwrap();
+    images.poll();
+    images.set_budget(one * 2);
+    let visible = ftll_protocol::ImagePart {
+        mime: "image/png".into(),
+        uri: a.into(),
+        name: None,
+    };
+    for _ in 0..20 {
+        assert_eq!(
+            images.ready(std::slice::from_ref(&visible)),
+            1,
+            "a memoised row checks readiness"
+        );
+    }
+    images.thumbnail(c).unwrap().wait().unwrap();
+    images.poll();
+    assert_eq!(
+        images.ready(&[visible]),
+        1,
+        "the visible thumbnail was kept, the offscreen one dropped"
+    );
+}
+
+fn text_shown(rt: &Runtime<State>, wanted: &str) -> bool {
+    rt.elements().iter().any(|e| {
+        e.key.as_deref() != Some("find-input") && e.text.as_deref().is_some_and(|t| t.contains(wanted))
+    })
+}
+
+/// Review M7: a hit in a closed card's prompt opens the card to show it.
+#[test]
+fn find_opens_the_card_whose_prompt_matched() {
+    let mut state = State::default();
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Completed)
+        .item(
+            "card",
+            ItemStatus::Completed,
+            TurnItemBody::Subagent {
+                session: "child".into(),
+                agent: "test".into(),
+                description: "review".into(),
+                prompt: "unique_prompt_marker".into(),
+                result: None,
+            },
+        )
+        .apply(&mut state, "find prompt");
+    let mut rt = runtime_with(state);
+    find_typed(&mut rt, "unique_prompt_marker");
+    assert_eq!(hits(&rt), ["card"]);
+    assert!(rt.find("subagent-prompt").is_some(), "the prompt is shown");
+}
+
+/// Review M7: a hit beyond a diff's preview opens the whole patch.
+#[test]
+fn find_opens_the_patch_whose_hidden_line_matched() {
+    let mut patch = String::from("@@ -1,20 +1,21 @@\n");
+    for n in 0..20 {
+        patch.push_str(&format!(" unchanged {n}\n"));
+    }
+    patch.push_str("+unique_diff_marker\n");
+    let mut state = State::default();
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Completed)
+        .item(
+            "diff",
+            ItemStatus::Completed,
+            TurnItemBody::FileChange {
+                path: "src/a.rs".into(),
+                diffs: vec![ftll_protocol::FilePatch {
+                    path: "src/a.rs".into(),
+                    patch,
+                    additions: 1,
+                    deletions: 0,
+                }],
+            },
+        )
+        .apply(&mut state, "find diff");
+    let mut rt = runtime_with(state);
+    assert!(
+        !text_shown(&rt, "unique_diff_marker"),
+        "the line is past the preview"
+    );
+    find_typed(&mut rt, "unique_diff_marker");
+    assert!(
+        text_shown(&rt, "unique_diff_marker"),
+        "the matching line is shown"
+    );
+}
+
+/// Review M7: a hit early in a long running command's output scrolls its box to it.
+#[test]
+fn find_scrolls_long_output_to_an_early_match() {
+    let output = format!(
+        "unique_old_output_marker\n{}",
+        "ordinary output line\n".repeat(14_000)
+    );
+    let mut state = State::default();
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Running)
+        .item("cmd", ItemStatus::Running, scenes::command("test", &output, None))
+        .apply(&mut state, "find old output");
+    let mut rt = runtime_with(state);
+    press(&mut rt, "line-cmd");
+    for _ in 0..30 {
+        step(&mut rt);
+    }
+    assert!(
+        !text_shown(&rt, "unique_old_output_marker"),
+        "a running command shows its end"
+    );
+    find_typed(&mut rt, "unique_old_output_marker");
+    for _ in 0..30 {
+        step(&mut rt);
+    }
+    assert!(
+        text_shown(&rt, "unique_old_output_marker"),
+        "the early match is scrolled into view"
+    );
+}
+
+/// Review F2: one huge code line is cut where it is drawn, so its first frame stays short, and
+/// Copy still gives all of it.
+#[test]
+fn a_huge_code_line_draws_quickly_and_copies_whole() {
+    const BUDGET_MS: f64 = if cfg!(debug_assertions) { 400.0 } else { 16.0 };
+    let line = format!("const text = \"{}\";", "a".repeat(262_144));
+    let mut state = State::default();
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Completed)
+        .item(
+            "a",
+            ItemStatus::Completed,
+            scenes::reply(&format!("```js\n{line}\n```")),
+        )
+        .apply(&mut state, "long line");
+    // The first runtime in a process pays for fonts and caches once; time the line, not that.
+    drop(runtime(scenes::markdown));
+    let started = Instant::now();
+    let mut rt = runtime_with(state);
+    let took = started.elapsed().as_secs_f64() * 1000.0;
+    println!("a 256 KiB code line, first frame: {took:.3} ms");
+    assert!(text_shown(&rt, "more characters"), "the line is cut where drawn");
+    let copy = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.label.as_deref() == Some("Copy code"))
+        .expect("the code block's Copy")
+        .path;
+    rt.click(&copy);
+    let copied = rt.take_copy_request().expect("Copy wrote the clipboard");
+    assert_eq!(copied.content().text(), line, "Copy gives the whole line");
+    assert!(
+        took < BUDGET_MS,
+        "first frame {took:.3} ms is over {BUDGET_MS} ms"
+    );
+}
+
+fn output_runtime(output: &str, running: bool) -> Runtime<State> {
+    let (run, status, exit) = match running {
+        true => (ftll_protocol::RunStatus::Running, ItemStatus::Running, None),
+        false => (
+            ftll_protocol::RunStatus::Completed,
+            ItemStatus::Completed,
+            Some(0),
+        ),
+    };
+    let mut state = State::default();
+    scenes::Script::default()
+        .run("r", run)
+        .item("cmd", status, scenes::command("test", output, exit))
+        .apply(&mut state, "output");
+    let mut rt = runtime_with(state);
+    press(&mut rt, "line-cmd");
+    for _ in 0..60 {
+        step(&mut rt);
+    }
+    rt
+}
+
+fn replace_output(rt: &mut Runtime<State>, output: &str) {
+    let mut item = rt.state.thread().unwrap().items[0].clone();
+    item.body = scenes::command("test", output, None);
+    rt.update(move |s, _| apply(s, 150, Event::ItemUpserted { item }));
+    for _ in 0..60 {
+        step(rt);
+    }
+}
+
+/// Re-review 3, item 1: output replaced by text of the same length draws the new text.
+#[test]
+fn replaced_output_of_the_same_length_draws_the_new_text() {
+    let header = "header\n".repeat(10);
+    let mut rt = output_runtime(&format!("{header}old result\n"), true);
+    assert!(text_shown(&rt, "old result"));
+    replace_output(&mut rt, &format!("{header}new result\n"));
+    assert!(text_shown(&rt, "new result"));
+    assert!(!text_shown(&rt, "old result"));
+
+    let mut rt = output_runtime(&"line\n".repeat(200), true);
+    replace_output(&mut rt, "replacement tail\n");
+    assert!(text_shown(&rt, "replacement tail"));
+    press(&mut rt, "copy-output");
+    assert_eq!(
+        rt.take_copy_request().unwrap().content().text(),
+        "replacement tail\n"
+    );
+}
+
+/// Review 4, item 6: a full snapshot that replaces an output with text of the same length draws
+/// the new text, as an upsert does.
+#[test]
+fn a_snapshot_replacing_an_output_draws_the_new_text() {
+    let header = "header\n".repeat(10);
+    let mut rt = output_runtime(&format!("{header}old result\n"), true);
+    assert!(text_shown(&rt, "old result"));
+    let topic = rt.state.selected.clone().unwrap();
+    let view = rt.state.thread().unwrap();
+    let mut snapshot = ftll_protocol::ThreadSnapshot {
+        seq: view.seq,
+        thread: view.thread.clone(),
+        runs: view.runs.clone(),
+        items: view.items.clone(),
+    };
+    snapshot.items[0].body = scenes::command("test", &format!("{header}new result\n"), None);
+    rt.update(move |s, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Thread(topic),
+            item: StreamItem::Thread(snapshot),
+        })
+    });
+    for _ in 0..60 {
+        step(&mut rt);
+    }
+    assert!(text_shown(&rt, "new result"));
+    assert!(!text_shown(&rt, "old result"));
+}
+
+/// CRLF and multibyte output copies back byte for byte.
+#[test]
+fn crlf_output_copies_back_exactly() {
+    let output = "é🙂\r\nnext line\r\n".repeat(100);
+    let mut rt = output_runtime(&output, false);
+    press(&mut rt, "copy-output");
+    assert_eq!(rt.take_copy_request().unwrap().content().text(), output);
+}
+
+/// Copies the code block at `n` (0-based, in drawing order) of a reply.
+fn copy_code_block(rt: &mut Runtime<State>, n: usize) -> String {
+    let path = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.label.as_deref() == Some("Copy code"))
+        .nth(n)
+        .expect("the code block's Copy")
+        .path;
+    rt.click(&path);
+    rt.take_copy_request()
+        .expect("Copy wrote the clipboard")
+        .content()
+        .text()
+        .to_owned()
+}
+
+/// Re-review 3, item 2: two cut lines that start alike each copy back as written, in a block
+/// that follows a diff fence (which is not a code frame).
+#[test]
+fn cut_lines_that_start_alike_copy_back_exactly() {
+    let prefix = "x".repeat(2000);
+    let code = format!("{prefix}first\n{prefix}other");
+    let reply = format!("```diff\n-a\n+b\n```\n\n```text\nshort\n```\n\n```text\n{code}\n```");
+    let mut state = State::default();
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Completed)
+        .item("a", ItemStatus::Completed, scenes::reply(&reply))
+        .apply(&mut state, "copy lines");
+    let mut rt = runtime_with(state);
+    assert_eq!(copy_code_block(&mut rt, 0), "short");
+    assert_eq!(copy_code_block(&mut rt, 1), code);
+}
+
+/// Re-review 3, item 4: a match past where a long line is cut is shown, in a window around it.
+#[test]
+fn find_shows_a_match_past_a_cut_line() {
+    let mut state = State::default();
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Completed)
+        .item(
+            "a",
+            ItemStatus::Completed,
+            scenes::reply(&format!("```text\n{}unique_cut_marker\n```", "x".repeat(2100))),
+        )
+        .apply(&mut state, "find cut line");
+    let mut rt = runtime_with(state);
+    assert!(!text_shown(&rt, "unique_cut_marker"), "the match is past the cut");
+    find_typed(&mut rt, "unique_cut_marker");
+    for _ in 0..30 {
+        step(&mut rt);
+    }
+    assert!(
+        text_shown(&rt, "unique_cut_marker"),
+        "the line shows a window around the match"
+    );
+}
+
+fn rect_of(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("{key} is mounted"))
+        .rect
+}
+
+fn inside(inner: [f32; 4], outer: [f32; 4]) -> bool {
+    inner[1] >= outer[1] - 1.0 && inner[1] + inner[3] <= outer[1] + outer[3] + 1.0
+}
+
+/// Re-review 3, item 4: a match in the middle of a long output chunk is scrolled into the
+/// output box, on its own highlighted line.
+#[test]
+fn find_scrolls_the_matching_output_line_into_its_box() {
+    let output: String = (0..200)
+        .map(|n| match n {
+            35 => "unique_mid_chunk_marker\n".to_owned(),
+            n => format!("line {n}\n"),
+        })
+        .collect();
+    let mut rt = output_runtime(&output, true);
+    find_typed(&mut rt, "unique_mid_chunk_marker");
+    for _ in 0..120 {
+        step(&mut rt);
+    }
+    let line = rect_of(&rt, crate::thread::markdown::CURRENT_MATCH);
+    let window = rect_of(&rt, "output-scroll");
+    assert!(
+        inside(line, window),
+        "line {line:?} is in the output box {window:?}"
+    );
+}
+
+/// Re-review 3, item 4: a match deep in a long patch is scrolled into the transcript.
+#[test]
+fn find_scrolls_a_deep_patch_line_into_view() {
+    let mut patch = String::from("@@ -1,200 +1,201 @@\n");
+    for n in 0..200 {
+        patch.push_str(&format!(" unchanged {n}\n"));
+    }
+    patch.push_str("+unique_deep_diff_match\n");
+    let mut state = State::default();
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Completed)
+        .item(
+            "diff",
+            ItemStatus::Completed,
+            TurnItemBody::FileChange {
+                path: "src/a.rs".into(),
+                diffs: vec![ftll_protocol::FilePatch {
+                    path: "src/a.rs".into(),
+                    patch,
+                    additions: 1,
+                    deletions: 0,
+                }],
+            },
+        )
+        .apply(&mut state, "deep diff");
+    let mut rt = runtime_with(state);
+    find_typed(&mut rt, "unique_deep_diff_match");
+    for _ in 0..120 {
+        step(&mut rt);
+    }
+    let line = rect_of(&rt, crate::thread::markdown::CURRENT_MATCH);
+    let window = rect_of(&rt, "transcript");
+    assert!(
+        inside(line, window),
+        "line {line:?} is in the transcript {window:?}"
+    );
+}
+
+fn card_with(result: &str, work: TurnItemBody) -> Runtime<State> {
+    let mut state = State::default();
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Completed)
+        .item(
+            "card",
+            ItemStatus::Completed,
+            TurnItemBody::Subagent {
+                session: "child".into(),
+                agent: "review".into(),
+                description: "read".into(),
+                prompt: "check".into(),
+                result: Some(result.into()),
+            },
+        )
+        .child("step", Some("card"), ItemStatus::Completed, work)
+        .apply(&mut state, "card result");
+    let mut rt = runtime_with(state);
+    press(&mut rt, "subagent-header-card");
+    for _ in 0..30 {
+        step(&mut rt);
+    }
+    rt
+}
+
+/// Re-review 3, item 5: an open card keeps a result its work doesn't already say, and drops one
+/// its final reply does.
+#[test]
+fn an_open_card_hides_its_result_only_when_a_reply_says_it() {
+    let rt = card_with(
+        "unique_final_result",
+        scenes::command("read", "some intermediate work", Some(0)),
+    );
+    assert!(
+        rt.find("subagent-result").is_some(),
+        "no reply says it, so the result stays"
+    );
+    assert!(text_shown(&rt, "unique_final_result"));
+
+    let rt = card_with("The README is short.", scenes::reply("The README is short."));
+    assert!(
+        rt.find("subagent-result").is_none(),
+        "the final reply already says it"
+    );
+}

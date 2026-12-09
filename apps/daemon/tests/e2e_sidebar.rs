@@ -307,6 +307,9 @@ async fn a_fork_after_a_failed_send_keeps_only_the_turns_shown() {
         body: TurnItemBody::UserMessage {
             text: "This message never reached OpenCode.".into(),
         },
+        parent: None,
+        started_at: None,
+        ended_at: None,
     };
     store
         .append(Batch {

@@ -1077,3 +1077,376 @@ fn an_ask_waiting_past_the_idle_limit_still_gets_its_answer() {
     );
     clean(report);
 }
+
+// --- Transcript: subagents -------------------------------------------------------------------
+
+/// Seed 4087: a call reused a child; a read-back after a gap showed both calls, and only then did
+/// the stream deliver the child's first period, from before the gap. Those stale events are
+/// already in the read (the child's own sequence numbers say so): mapped again they would move
+/// the first call's work under the second call's card.
+#[test]
+fn seed_4087_a_childs_stale_events_stay_under_the_call_they_belong_to() {
+    clean(scripted(
+        4087,
+        |w| {
+            w.fixed_tools = Some(1);
+            w.fixed_subagent = Some(true);
+        },
+        &[
+            Send(0),
+            Wait(30),
+            Finish(0),
+            FinishChildren,
+            SelfStart(0),
+            Finish(0),
+            StreamDown,
+            StreamUp,
+            Wait(200),
+            Publish(500),
+            Wait(100),
+            Drain(500),
+            FinishChildren,
+            Publish(500),
+            Wait(100),
+            Drain(500),
+        ],
+    ));
+}
+
+/// Seed 1039: a child's read-back saw its messages while it ran, and only then asked whether it
+/// was still running, after it had ended. Read as ended, its running tool was left out, though the
+/// read covered the tool's events. The read is now bracketed by the child's sequence numbers and
+/// asks whether it runs before reading its messages. (This script has the child end while its
+/// read is held; the exact interleaving of seed 1039 is left to the random seeds.)
+#[test]
+fn seed_1039_a_child_that_ends_while_its_read_back_is_held_keeps_its_work() {
+    clean(scripted(
+        1039,
+        |w| {
+            w.fixed_tools = Some(1);
+            w.fixed_subagent = Some(false);
+        },
+        &[
+            Send(0),
+            Wait(30),
+            Finish(0),
+            Advance(0),
+            Advance(0),
+            Publish(500),
+            Wait(50),
+            Drain(500),
+            Hold(Hold::Messages, true),
+            StreamDown,
+            StreamUp,
+            Wait(50),
+            // The child ends while its messages, read as it ran, are held.
+            FinishChildren,
+            Hold(Hold::Messages, false),
+            Wait(200),
+            Publish(500),
+            Wait(100),
+            Drain(500),
+        ],
+    ));
+}
+
+/// Seeds 15245 and 31323: a reused child's first period ended in a gap, and a second call started
+/// its next period. The read-back of the parent's new period reads the child from where it was
+/// last seen, not only its latest period, so the first period's reply and tools aren't lost.
+#[test]
+fn seed_15245_a_reused_childs_period_hidden_by_a_gap_comes_back() {
+    clean(scripted(
+        15245,
+        |w| {
+            w.fixed_tools = Some(1);
+            w.fixed_subagent = Some(true);
+        },
+        &[
+            Send(0),
+            Wait(30),
+            Finish(0),
+            Advance(0),
+            Advance(0),
+            Publish(500),
+            Wait(50),
+            Drain(500),
+            StreamDown,
+            FinishChildren,
+            // Lost: the stream is down.
+            Publish(500),
+            SelfStart(0),
+            Finish(0),
+            FinishChildren,
+            Publish(500),
+            StreamUp,
+            Wait(300),
+            Publish(500),
+            Wait(100),
+            Drain(500),
+        ],
+    ));
+}
+
+/// A child's read-back out when the stream drops is from before the gap: it is voided and asked
+/// again, and the child's end in the gap still closes its work.
+#[test]
+fn a_childs_read_back_across_a_gap_is_asked_again() {
+    clean(scripted(
+        7,
+        |w| {
+            w.fixed_tools = Some(1);
+            w.fixed_subagent = Some(false);
+        },
+        &[
+            Send(0),
+            Wait(30),
+            Finish(0),
+            Advance(0),
+            Publish(500),
+            Wait(50),
+            Drain(500),
+            Hold(Hold::Messages, true),
+            StreamDown,
+            StreamUp,
+            Wait(50),
+            // A second gap while the first read is held; the child ends in it.
+            StreamDown,
+            FinishChildren,
+            Publish(500),
+            StreamUp,
+            Hold(Hold::Messages, false),
+            Wait(300),
+            Publish(500),
+            Wait(100),
+            Drain(500),
+        ],
+    ));
+}
+
+/// A child read back while it ran is read again once it ends, even when that end is lost to a
+/// gap: its reply streamed as it stood comes back whole and closed.
+#[test]
+fn a_child_read_while_running_is_read_again_after_its_end() {
+    clean(scripted(
+        8,
+        |w| {
+            w.fixed_tools = Some(1);
+            w.fixed_subagent = Some(false);
+        },
+        &[
+            Send(0),
+            Wait(30),
+            Finish(0),
+            Advance(0),
+            Advance(0),
+            Advance(0),
+            StreamDown,
+            Publish(500),
+            StreamUp,
+            Wait(200),
+            Drain(500),
+            StreamDown,
+            FinishChildren,
+            Publish(500),
+            StreamUp,
+            Wait(300),
+            Publish(500),
+            Wait(100),
+            Drain(500),
+        ],
+    ));
+}
+
+/// A child's ask outlives the parent's run: the run's end doesn't close it, and its answer goes
+/// to the child session that asked.
+#[test]
+fn a_childs_ask_outlives_its_parents_run_and_is_answered_in_the_child() {
+    clean(scripted(
+        9,
+        |w| {
+            w.fixed_tools = Some(1);
+            w.fixed_asks = true;
+            w.fixed_subagent = Some(false);
+        },
+        &[
+            Send(0),
+            Wait(30),
+            Finish(0),
+            Publish(500),
+            Wait(50),
+            Drain(500),
+            // The root asks first; answered, it finishes.
+            Answer,
+            Wait(50),
+            Finish(0),
+            FinishChildren,
+            Publish(500),
+            Wait(50),
+            Drain(500),
+            Answer,
+            Wait(50),
+            FinishChildren,
+            Publish(500),
+            Wait(100),
+            Drain(500),
+        ],
+    ));
+}
+
+/// Live events of a child being read back wait for the read: mapped first, a tool whose start the
+/// read holds would show as a generic tool, then the read would land on top of it.
+#[test]
+fn a_childs_live_events_wait_for_its_read_back() {
+    clean(scripted(
+        10,
+        |w| {
+            w.fixed_tools = Some(2);
+            w.fixed_subagent = Some(false);
+        },
+        &[
+            Send(0),
+            Wait(30),
+            Finish(0),
+            Advance(0),
+            Advance(0),
+            StreamDown,
+            Publish(500),
+            Hold(Hold::Messages, true),
+            StreamUp,
+            Wait(50),
+            Advance(0),
+            Advance(0),
+            Publish(500),
+            Wait(50),
+            Drain(500),
+            Hold(Hold::Messages, false),
+            Wait(100),
+            FinishChildren,
+            Publish(500),
+            Wait(100),
+            Drain(500),
+        ],
+    ));
+}
+
+/// Review 8, finding 1: the parent ends and its child waits on an ask past the task's idle
+/// eviction (30 s here, 5 minutes in production). The task stays while a child of it works or
+/// asks, so the child's later work lands under its call's card, not a stand-in.
+#[test]
+fn a_root_task_stays_while_its_child_waits_on_an_ask() {
+    clean(scripted(
+        9,
+        |w| {
+            w.fixed_tools = Some(1);
+            w.fixed_asks = true;
+            w.fixed_subagent = Some(false);
+        },
+        &[
+            Send(0),
+            Wait(30),
+            Finish(0),
+            Publish(500),
+            Wait(50),
+            Drain(500),
+            Answer,
+            Wait(50),
+            Finish(0),
+            FinishChildren,
+            Publish(500),
+            Wait(50),
+            Drain(500),
+            // The root is idle; the child waits for the user's answer.
+            Wait(31_000),
+            Answer,
+            Wait(50),
+            FinishChildren,
+            Reports,
+            Publish(500),
+            Wait(100),
+            Drain(500),
+        ],
+    ));
+}
+
+/// Review 8, finding 2: a follow-up call joins its running child's period. Work the child had
+/// shown under the first call's card stays there when it finishes after the follow-up.
+#[test]
+fn a_follow_up_to_a_running_child_moves_nothing_already_shown() {
+    clean(scripted(
+        11,
+        |w| {
+            w.fixed_tools = Some(1);
+            w.fixed_subagent = Some(true);
+        },
+        &[
+            Send(0),
+            Wait(30),
+            Finish(0),
+            // The child, started on the first call's prompt, starts its tool.
+            Advance(0),
+            Publish(500),
+            Wait(50),
+            Drain(500),
+            // The next prompt's period follows up with the same child while it runs.
+            Send(0),
+            Wait(30),
+            Finish(0),
+            Publish(500),
+            Wait(50),
+            Drain(500),
+            FinishChildren,
+            Reports,
+            Publish(500),
+            Wait(100),
+            Drain(500),
+            Finish(0),
+            FinishChildren,
+            Publish(500),
+            Wait(100),
+            Drain(500),
+        ],
+    ));
+}
+
+/// Review 8, finding 4: a child's first period ends, a follow-up starts its next, and only then
+/// does the first period's report reach the parent. The report is the first call's result; the
+/// follow-up's card stays open until its own period ends.
+#[test]
+fn a_late_report_leaves_the_follow_ups_card_open() {
+    clean(scripted(
+        12,
+        |w| {
+            w.fixed_tools = Some(1);
+            w.fixed_subagent = Some(true);
+        },
+        &[
+            Send(0),
+            Wait(30),
+            Finish(0),
+            FinishChildren,
+            Publish(500),
+            Wait(50),
+            Drain(500),
+            // The follow-up starts the child's next period before the first one's report lands.
+            Send(0),
+            Wait(30),
+            Finish(0),
+            Publish(500),
+            Wait(50),
+            Drain(500),
+            Reports,
+            Publish(500),
+            Wait(100),
+            Drain(500),
+            FinishChildren,
+            Reports,
+            Publish(500),
+            Wait(100),
+            Drain(500),
+            Finish(0),
+            Publish(500),
+            Wait(100),
+            Drain(500),
+        ],
+    ));
+}

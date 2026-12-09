@@ -220,7 +220,7 @@ pub fn fork_items(
                 kept.push((source.id.clone(), copy.id.clone()));
             }
             if copy.status == ftll_protocol::ItemStatus::Running {
-                threads::close(copy, &ftll_protocol::RunOutcome::Completed)
+                threads::close(copy, &ftll_protocol::RunOutcome::Completed, now())
             } else {
                 copy
             }
@@ -1056,6 +1056,9 @@ mod tests {
             ordinal: 0,
             status,
             body,
+            parent: None,
+            started_at: None,
+            ended_at: None,
         }
     }
 

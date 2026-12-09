@@ -81,6 +81,10 @@ pub struct Slot {
     pub run: Option<ftll_protocol::RunId>,
     pub ordinal: u64,
     pub open: bool,
+    // Transcript
+    pub started_at: Option<i64>,
+    pub ended_at: Option<i64>,
+    pub parent: Option<TurnItemId>,
 }
 
 /// A thread snapshot as stored, before streamed text is folded in. Read under the store lock;
@@ -320,7 +324,10 @@ impl Store {
         let found = self
             .conn
             .prepare_cached(
-                "SELECT items.id, items.run, items.ordinal, items.status FROM item_keys
+                "SELECT items.id, items.run, items.ordinal, items.status,
+                        json_extract(items.json, '$.started_at'), json_extract(items.json, '$.ended_at'),
+                        json_extract(items.json, '$.parent')
+                 FROM item_keys
                  JOIN items ON items.id = item_keys.item
                  WHERE item_keys.thread = ?1 AND item_keys.key = ?2",
             )?
@@ -330,6 +337,9 @@ impl Store {
                     run: row.get::<_, Option<String>>(1)?.map(ftll_protocol::RunId),
                     ordinal: u64::try_from(row.get::<_, i64>(2)?).unwrap_or_default(),
                     open: row.get::<_, String>(3)? == "running",
+                    started_at: row.get(4)?,
+                    ended_at: row.get(5)?,
+                    parent: row.get::<_, Option<String>>(6)?.map(TurnItemId),
                 })
             })
             .optional()?;
@@ -353,6 +363,14 @@ impl Store {
         self.items(
             "SELECT json FROM items WHERE run = ?1 AND status = 'running' ORDER BY ordinal",
             [run.as_str()],
+        )
+    }
+
+    /// Every item still running, in every thread, oldest first.
+    pub fn open_items(&self) -> Result<Vec<TurnItem>> {
+        self.items(
+            "SELECT json FROM items WHERE status = 'running' ORDER BY thread, ordinal",
+            [],
         )
     }
 

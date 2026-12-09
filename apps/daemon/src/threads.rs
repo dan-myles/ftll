@@ -54,7 +54,8 @@ pub fn new_item_id() -> TurnItemId {
 
 /// What an item still running becomes when its run ends: text keeps what streamed and stops
 /// streaming; anything else that never finished failed with the run.
-pub fn close(mut item: TurnItem, outcome: &RunOutcome) -> TurnItem {
+pub fn close(mut item: TurnItem, outcome: &RunOutcome, now: i64) -> TurnItem {
+    item.ended_at = item.ended_at.or(Some(now));
     match &mut item.body {
         TurnItemBody::AssistantMessage { streaming, .. } | TurnItemBody::Reasoning { streaming, .. } => {
             *streaming = false;
@@ -91,22 +92,56 @@ pub fn merge_body(before: TurnItemBody, after: TurnItemBody) -> TurnItemBody {
             exit_code: e.or(exit_code),
         },
         (
-            TurnItemBody::Tool { name, input, output },
+            TurnItemBody::Tool {
+                name,
+                input,
+                output,
+                images,
+                metadata,
+            },
             TurnItemBody::Tool {
                 name: n,
                 input: i,
                 output: o,
+                images: im,
+                metadata: m,
             },
         ) => TurnItemBody::Tool {
             name: if n == "tool" { name } else { n },
             input: if i.is_null() { input } else { i },
             output: o.or(output),
+            images: if im.is_empty() { images } else { im },
+            metadata: if m.is_null() { metadata } else { m },
         },
-        (TurnItemBody::FileChange { path }, TurnItemBody::FileChange { path: p }) => {
+        (TurnItemBody::FileChange { path, diffs }, TurnItemBody::FileChange { path: p, diffs: d }) => {
             TurnItemBody::FileChange {
                 path: if p.is_empty() { path } else { p },
+                diffs: if d.is_empty() { diffs } else { d },
             }
         }
+        // Transcript: a card keeps its child and the call's details through a bare update.
+        (
+            TurnItemBody::Subagent {
+                session,
+                agent,
+                description,
+                prompt,
+                result,
+            },
+            TurnItemBody::Subagent {
+                session: s,
+                agent: a,
+                description: d,
+                prompt: p,
+                result: r,
+            },
+        ) => TurnItemBody::Subagent {
+            session: if s.is_empty() { session } else { s },
+            agent: if a.is_empty() { agent } else { a },
+            description: if d.is_empty() { description } else { d },
+            prompt: if p.is_empty() { prompt } else { p },
+            result: r.or(result),
+        },
         (
             TurnItemBody::ApprovalRequest {
                 approval,
@@ -153,8 +188,8 @@ pub fn merge_body(before: TurnItemBody, after: TurnItemBody) -> TurnItemBody {
             exit_code,
         },
         // So does one for a known file change: it keeps the file.
-        (TurnItemBody::FileChange { path }, TurnItemBody::Tool { name, .. }) if name == "tool" => {
-            TurnItemBody::FileChange { path }
+        (TurnItemBody::FileChange { path, diffs }, TurnItemBody::Tool { name, .. }) if name == "tool" => {
+            TurnItemBody::FileChange { path, diffs }
         }
         // Anything else (a generic tool now known by what it is, say) is taken as it comes.
         (_, after) => after,

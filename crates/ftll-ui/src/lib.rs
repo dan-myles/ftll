@@ -36,6 +36,8 @@ pub const APP_NAME: &str = "FTLL";
 pub fn run(config: ClientConfig) {
     let app = App::new(AppSpec {
         scenes: scenes::SCENES,
+        // Transcript
+        setup: Some(|s: &mut State, waker| s.transcript.set_image_cache(rune::ImageCache::new(waker))),
         on_key: Some(app::on_key),
         poll: Some(app::poll),
         ..AppSpec::new(APP_NAME, (1180.0, 760.0), State::default, view)

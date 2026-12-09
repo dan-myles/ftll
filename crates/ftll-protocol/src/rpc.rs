@@ -154,6 +154,9 @@ mod tests {
                             text: "hello\nworld".into(),
                             streaming: true,
                         },
+                        parent: None,
+                        started_at: None,
+                        ended_at: None,
                     },
                 },
             }),
@@ -161,6 +164,26 @@ mod tests {
         let line = encode(&message).unwrap();
         assert_eq!(line.matches('\n').count(), 1, "embedded newlines are escaped");
         assert_eq!(decode::<DaemonMessage>(&line).unwrap(), message);
+    }
+
+    // Transcript
+    #[test]
+    fn items_stored_before_protocol_3_still_decode() {
+        let stored = r#"{"id":"i1","thread":"t1","run":null,"ordinal":0,"status":"completed","body":{"type":"file_change","path":"src/a.rs"}}"#;
+        let item: TurnItem = serde_json::from_str(stored).unwrap();
+        assert_eq!(item.parent, None);
+        assert_eq!(item.started_at, None);
+        assert_eq!(
+            item.body,
+            TurnItemBody::FileChange {
+                path: "src/a.rs".into(),
+                diffs: vec![]
+            }
+        );
+        let tool = r#"{"type":"tool","name":"read","input":{},"output":null}"#;
+        assert!(
+            matches!(serde_json::from_str::<TurnItemBody>(tool).unwrap(), TurnItemBody::Tool { images, metadata, .. } if images.is_empty() && metadata.is_null())
+        );
     }
 
     #[test]

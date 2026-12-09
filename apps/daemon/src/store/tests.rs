@@ -60,6 +60,9 @@ fn start_run_with_reply(store: &mut Store) {
             text: "po".into(),
             streaming: true,
         },
+        parent: None,
+        started_at: None,
+        ended_at: None,
     };
     store
         .append(Batch {
@@ -258,6 +261,9 @@ fn an_item_is_found_again_by_its_backend_key_after_a_reopen() {
             run: Some("run1".into()),
             ordinal: 0,
             open: true,
+            started_at: None,
+            ended_at: None,
+            parent: None,
         })
     );
     assert_eq!(store.last_run(&"t1".into()).unwrap(), Some("run1".into()));

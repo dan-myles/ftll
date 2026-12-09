@@ -31,8 +31,8 @@ pub use command::{Command, Reply};
 pub use event::{Event, EventRecord};
 pub use ids::{ApprovalId, LogId, MachineId, ProjectId, RequestId, RunId, Seq, ThreadId, TurnItemId};
 pub use model::{
-    ApprovalDecision, ItemStatus, Project, Run, RunOutcome, RunStatus, Thread, ThreadStatus, TurnItem,
-    TurnItemBody,
+    ApprovalDecision, FilePatch, ImagePart, ItemStatus, Project, Run, RunOutcome, RunStatus, Thread,
+    ThreadStatus, Todo, TodoStatus, TokenUsage, TurnItem, TurnItemBody,
 };
 pub use rpc::{ClientMessage, DaemonMessage, ErrorCode, Request, RpcError, StreamItem};
 pub use shell::ShellSnapshot;
@@ -43,8 +43,9 @@ use serde::{Deserialize, Serialize};
 
 /// Bumped on any change old clients or daemons would misread. 2: commands, the event log, and the
 /// shell and thread streams. 3: `run.interrupt` names the run it stops.
-/// 4: thread statuses, shelves, search and thread management.
-pub const PROTOCOL_VERSION: u32 = 4;
+/// 4: thread statuses, shelves, search and thread management. 6: todo, subagent, compaction and
+/// usage items; item times and parents (5 is taken by another branch).
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

@@ -252,6 +252,9 @@ mod tests {
                 text: "The wombat digs".into(),
                 streaming: false,
             },
+            parent: None,
+            started_at: None,
+            ended_at: None,
         };
         store
             .append(Batch {
@@ -323,6 +326,9 @@ mod tests {
                             .repeat(8),
                     streaming: false,
                 },
+                parent: None,
+                started_at: None,
+                ended_at: None,
             };
             events.push(ftll_protocol::Event::ItemUpserted { item });
         }
@@ -402,6 +408,9 @@ mod tests {
                     text: "the needle is here".into(),
                     streaming: false,
                 },
+                parent: None,
+                started_at: None,
+                ended_at: None,
             },
         };
         let mut events = vec![

@@ -69,6 +69,7 @@ fn reply(key: &str, status: ItemStatus, text: &str) -> BackendEventKind {
             text: text.into(),
             streaming: status == ItemStatus::Running,
         },
+        parent: None,
     }
 }
 
@@ -246,6 +247,7 @@ async fn a_run_the_backend_starts_itself_is_a_run_with_its_approval() {
             resources: vec!["echo hello".into()],
             decision: None,
         },
+        parent: None,
     };
     // As the backend reports it: the run named, and the ask in it. One more ask, made on its own,
     // names no run.
@@ -264,6 +266,7 @@ async fn a_run_the_backend_starts_itself_is_a_run_with_its_approval() {
             resources: vec!["standalone".into()],
             decision: None,
         },
+        parent: None,
     };
     daemon
         .orchestrator

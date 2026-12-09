@@ -57,6 +57,15 @@ struct Script {
     live: Option<mpsc::WeakUnboundedSender<String>>,
     /// The id of the last prompt sent.
     prompted: Option<String>,
+    // Transcript
+    /// How many shell output reads fail before they succeed.
+    failing_shell_reads: u32,
+    /// `session.message.list` pages of one session, by session; others get `pages`.
+    session_pages: std::collections::HashMap<String, Vec<Value>>,
+    /// What `session.get` says each child's parent is; any other session is top-level.
+    parents: std::collections::HashMap<String, String>,
+    /// Sessions `session.get` and `session.message.list` answer 404 for.
+    gone: Vec<String>,
 }
 
 /// One open event stream: send frames down it, or drop it to close the stream.
@@ -276,6 +285,44 @@ async fn serve(
         } else {
             respond("200 OK", json!({ "data": s.active.clone() }))
         }
+    } else if let Some(session) = path
+        .strip_prefix("GET /api/session/")
+        .and_then(|rest| rest.strip_suffix("/message"))
+        .filter(|session| {
+            let s = script.lock().unwrap();
+            s.session_pages.contains_key(*session) || s.gone.iter().any(|g| g == session)
+        })
+    {
+        // Transcript: a child session's own history, or its absence.
+        let s = script.lock().unwrap();
+        if s.gone.iter().any(|g| g == session) {
+            note(&format!("messages {session} gone"));
+            "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into()
+        } else {
+            note(&format!("messages {session} p{cursor}"));
+            let pages = &s.session_pages[session];
+            let data = pages.get(cursor).cloned().unwrap_or(json!([]));
+            let next = (cursor + 1 < pages.len()).then(|| format!("p{}", cursor + 1));
+            respond("200 OK", json!({ "data": data, "cursor": { "next": next } }))
+        }
+    } else if path.starts_with("GET /api/shell/") && path.ends_with("/output") {
+        // Transcript: each read returns one byte more, so a reader's cursor shows where it is.
+        let at = query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("cursor="))
+            .and_then(|c| c.parse::<u64>().ok())
+            .unwrap_or(0);
+        note(&format!("shell {at}"));
+        let mut s = script.lock().unwrap();
+        if s.failing_shell_reads > 0 {
+            s.failing_shell_reads -= 1;
+            respond("500 Internal Server Error", json!({ "error": "busy" }))
+        } else {
+            respond(
+                "200 OK",
+                json!({ "data": { "output": "x", "cursor": at + 1, "size": at + 1, "truncated": false } }),
+            )
+        }
     } else if path.starts_with("GET /api/session/") && path.ends_with("/message") {
         note(&format!("messages p{cursor}"));
         // Read on receipt; a gate holds only the answer.
@@ -307,10 +354,22 @@ async fn serve(
             json!([])
         };
         respond("200 OK", json!({ "data": permissions }))
-    } else if path.starts_with("GET /api/session/ses_") && !path["GET /api/session/".len()..].contains('/') {
-        // `session.get`: a session never retitled.
-        let id = &path["GET /api/session/".len()..];
-        respond("200 OK", json!({ "data": { "id": id, "title": null } }))
+    } else if let Some(id) = path
+        .strip_prefix("GET /api/session/")
+        .filter(|rest| !rest.contains('/') && *rest != "active")
+    {
+        // `session.get`: a session never retitled, top-level unless the script names its parent.
+        note(&format!("lookup {id}"));
+        let s = script.lock().unwrap();
+        if s.gone.iter().any(|g| g == id) {
+            "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into()
+        } else {
+            let parent = s.parents.get(id);
+            respond(
+                "200 OK",
+                json!({ "data": { "id": id, "title": null, "parentID": parent } }),
+            )
+        }
     } else {
         "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into()
     };
@@ -428,6 +487,7 @@ async fn a_run_that_ends_while_the_stream_is_down_keeps_its_text_and_ends() {
                 text: "pong".into(),
                 streaming: false
             },
+            parent: None,
         },
         "the reply's final text was read back after reconnecting"
     );
@@ -706,6 +766,7 @@ async fn a_run_still_active_at_reconnect_keeps_what_finished_meanwhile() {
                 text: "pong".into(),
                 streaming: false
             },
+            parent: None,
         }),
         "the reply that finished during the gap is back: {got:?}"
     );
@@ -990,6 +1051,7 @@ async fn a_recovered_tool_keeps_its_details_when_it_finishes_live() {
                 output: Some("hello".into()),
                 exit_code: Some(0),
             },
+            parent: None,
         },
         "the live result kept the command read back"
     );
@@ -1277,6 +1339,7 @@ async fn a_reply_still_being_written_at_a_read_back_completes_when_it_ends() {
                 text: "po".into(),
                 streaming: true
             },
+            parent: None,
         }),
         "the reply so far came back: {got:?}"
     );
@@ -1522,4 +1585,228 @@ async fn review_timed_out_interrupt_still_lands_after_next_prompt() {
         effect < prompt,
         "a received Stop must settle before the next prompt is dispatched"
     );
+}
+
+// --- Transcript: shells and subagents over the wire ------------------------------------------
+
+/// The cursors the fake's shell was read at, in order.
+fn shell_reads(fake: &Fake) -> Vec<u64> {
+    fake.log()
+        .iter()
+        .filter_map(|entry| entry.strip_prefix("shell ").and_then(|c| c.parse().ok()))
+        .collect()
+}
+
+/// A period OpenCode starts in session `s`, with a shell call that starts shell `sh_1`.
+fn start_shell(stream: &Stream) {
+    for (kind, data) in [
+        ("session.execution.started", json!({"sessionID": "s"})),
+        (
+            "session.tool.input.started",
+            json!({"sessionID": "s", "id": "cmd", "name": "shell"}),
+        ),
+        (
+            "shell.created",
+            json!({"info": {"id": "sh_1", "metadata": {"sessionID": "s", "callID": "cmd"}}}),
+        ),
+    ] {
+        stream.send(event(kind, data)).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_shell_keeps_being_read_from_its_cursor_after_the_stream_reconnects() {
+    let mut fake = Fake::start(Script::default()).await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    let stream = fake.next_stream().await;
+    start_shell(&stream);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let got = collect(&mut events, Duration::from_millis(50)).await;
+    assert!(
+        got.iter().any(
+            |e| matches!(e, BackendEventKind::TextDelta { key, text } if key == "tool:cmd" && text.starts_with('x'))
+        ),
+        "what the shell printed reaches its command item: {got:?}"
+    );
+    let before = shell_reads(&fake);
+    assert!(!before.is_empty(), "the running shell is read");
+    drop(stream);
+    let _stream = fake.next_stream().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let after = shell_reads(&fake);
+    drop(backend);
+    assert!(
+        after.len() > before.len() + 1,
+        "reading went on after the reconnect: {after:?}"
+    );
+    assert!(
+        after.windows(2).all(|w| w[1] == w[0] + 1),
+        "each read starts where the last ended, never at 0 again: {after:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_shell_read_is_retried() {
+    let mut fake = Fake::start(Script {
+        failing_shell_reads: 2,
+        ..Script::default()
+    })
+    .await;
+    let (sink, _events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    let stream = fake.next_stream().await;
+    start_shell(&stream);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let reads = shell_reads(&fake);
+    drop(backend);
+    assert!(reads.len() > 3, "reads went on past two failures: {reads:?}");
+    assert!(
+        reads.iter().any(|&at| at > 0),
+        "a read succeeded and moved the cursor: {reads:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_shell_stops_being_read_when_its_period_ends() {
+    let mut fake = Fake::start(Script::default()).await;
+    let (sink, _events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    let stream = fake.next_stream().await;
+    start_shell(&stream);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    stream
+        .send(event(
+            "session.execution.interrupted",
+            json!({"sessionID": "s", "reason": "user"}),
+        ))
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let settled = shell_reads(&fake).len();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let later = shell_reads(&fake).len();
+    drop(backend);
+    assert!(settled > 0);
+    assert_eq!(later, settled, "no reads after the period ended");
+}
+
+#[tokio::test]
+async fn a_subagents_work_reaches_its_roots_task_and_card() {
+    let mut fake = Fake::start(Script {
+        parents: [("child".to_owned(), "s".to_owned())].into(),
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let _backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    let stream = fake.next_stream().await;
+    for (kind, data) in [
+        ("session.execution.started", json!({"sessionID": "s"})),
+        (
+            "session.tool.input.started",
+            json!({"sessionID": "s", "id": "call_1", "name": "subagent"}),
+        ),
+        (
+            "session.tool.called",
+            json!({"sessionID": "s", "id": "call_1", "input": {"agent": "explore", "description": "look around", "prompt": "look"}}),
+        ),
+        (
+            "session.created",
+            json!({"sessionID": "child", "parentID": "s", "title": "look around"}),
+        ),
+        (
+            "session.tool.progress",
+            json!({"sessionID": "s", "id": "call_1", "metadata": {"sessionID": "child"}}),
+        ),
+        ("session.execution.started", json!({"sessionID": "child"})),
+        (
+            "session.text.ended",
+            json!({"sessionID": "child", "assistantMessageID": "m", "ordinal": 0, "text": "found it"}),
+        ),
+    ] {
+        stream.send(event(kind, data)).unwrap();
+    }
+    let mut got = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(800);
+    while let Ok(Some(event)) = tokio::time::timeout_at(deadline, events.recv()).await {
+        got.push(event);
+    }
+    let reply = got
+        .iter()
+        .find(|e| matches!(&e.kind, BackendEventKind::Item { key, .. } if key == "child/text:m:0"))
+        .unwrap_or_else(|| panic!("the child's reply arrives under its own key: {got:?}"));
+    assert_eq!(
+        reply.session,
+        SessionId("s".into()),
+        "reported under the root session"
+    );
+    assert!(
+        matches!(&reply.kind, BackendEventKind::Item { parent: Some(card), .. } if card == "tool:call_1"),
+        "pointing at its card: {reply:?}"
+    );
+    let starts = got
+        .iter()
+        .filter(|e| e.kind == BackendEventKind::RunStarted)
+        .count();
+    assert_eq!(starts, 1, "the child's start is no run of the root's: {got:?}");
+}
+
+#[tokio::test]
+async fn a_gone_child_never_holds_back_its_roots_read_back() {
+    let mut fake = Fake::start(Script {
+        active: json!({}),
+        pages: vec![json!([
+            { "id": "msg_idle", "type": "idle", "outcome": "succeeded" },
+            { "id": "msg_b", "type": "assistant", "time": { "created": 3, "completed": 4 },
+              "content": [{ "type": "text", "text": "all done" }] },
+            { "id": "msg_a", "type": "assistant", "time": { "created": 1, "completed": 2 },
+              "content": [{ "type": "tool", "id": "call_1", "name": "subagent",
+                            "state": { "status": "completed", "input": { "description": "look" },
+                                       "metadata": { "sessionID": "child" },
+                                       "content": [{ "type": "text", "text": "found" }] } }] },
+            { "id": "msg_u", "type": "user", "text": "hi", "time": { "created": 1 } }
+        ])],
+        gone: vec!["child".into()],
+        no_delivery: true,
+        ..Script::default()
+    })
+    .await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    let stream = fake.next_stream().await;
+    backend
+        .send(
+            &SessionId("s".into()),
+            &RunId::from("run_1"),
+            &message(),
+            "hi".into(),
+        )
+        .await
+        .unwrap();
+    drop(stream);
+    let _stream = fake.next_stream().await;
+    let got = collect(&mut events, Duration::from_millis(800)).await;
+    assert!(
+        got.iter()
+            .any(|e| matches!(e, BackendEventKind::Item { key, .. } if key == "text:msg_b:0")),
+        "the root's reply is back: {got:?}"
+    );
+    assert_eq!(ends(&got), [&RunOutcome::Completed], "and its end: {got:?}");
+    assert!(
+        got.iter().any(|e| matches!(e, BackendEventKind::Item { key, parent: Some(card), body: TurnItemBody::SystemNotice { message }, .. }
+            if key == "child/read-back" && card == "tool:call_1" && message.contains("gone"))),
+        "the card says its child is gone: {got:?}"
+    );
+    let reads = fake.log().iter().filter(|e| *e == "messages child gone").count();
+    assert_eq!(reads, 1, "a gone child isn't asked again");
 }

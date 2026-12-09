@@ -33,8 +33,19 @@
 //!   without an idle marker, and asks die with it. Stored messages, sequence numbers and the inbox
 //!   survive, and nothing wakes the session for what the inbox still holds.
 //!
+//! - Subagents (transcript), as OpenCode 2.4.6's `subagent` tool runs them: a call names a child
+//!   (a new one, made with `session.created` and its parent, or an existing one to follow up), in
+//!   steps with yields between: its progress names the child (`metadata.sessionID`, ephemeral), its
+//!   prompt is admitted to the child's inbox (taken at the running period's next step, or waiting
+//!   for the call to start it), the call starts the child unless it runs, and it returns at once.
+//!   The child works in the background, past the call and past its parent's period, with its own
+//!   sequence numbers. After each of its periods ends it reports to its parent (a synthetic inbox
+//!   entry with `metadata.source` "subagent" and its `childID`), which wakes the parent.
+//! - Shells (transcript): a tool runs as a shell (`shell.created`, `shell.exited`) whose output
+//!   grows while it runs and can be read from a cursor.
+//!
 //! It also checks what only the server can see: no prompt goes out while an interrupt for that
-//! session is unanswered.
+//! session is unanswered, and no shell reader keeps reading a server that is gone.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -42,6 +53,7 @@ use std::time::Duration;
 
 use ftll_backend::{BackendError, Result, SessionId};
 use ftll_opencode::api::{Api, Call};
+use ftll_opencode::routes::Lookup;
 use ftll_protocol::{ApprovalDecision, ApprovalId};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
@@ -77,9 +89,43 @@ enum Step {
     TextStart,
     Delta(String),
     TextEnd,
-    ToolStart { id: String, command: String },
-    Ask { id: String, command: String },
-    ToolDone { id: String },
+    ToolStart {
+        id: String,
+        command: String,
+    },
+    Ask {
+        id: String,
+        command: String,
+    },
+    ToolDone {
+        id: String,
+    },
+    /// More output of a running shell.
+    ShellChunk {
+        id: String,
+        piece: String,
+    },
+    /// A `subagent` call: its input, naming a child to follow up or none for a new one.
+    SubagentCall {
+        id: String,
+    },
+    /// The call's child exists (made now if new) and its progress names it.
+    SubagentProgress {
+        id: String,
+    },
+    /// The call's prompt is admitted to the child: taken at its running period's next step, or
+    /// waiting for the call to start it.
+    SubagentPrompt {
+        id: String,
+    },
+    /// The call starts its child's period, unless one runs already.
+    SubagentStart {
+        id: String,
+    },
+    /// The call returns: the child works on in the background.
+    SubagentDone {
+        id: String,
+    },
 }
 
 /// One busy period of a session.
@@ -111,6 +157,48 @@ pub struct Execution {
     pub ending: Option<Ending>,
     /// Done settling: the session no longer counts it as active.
     pub settled: bool,
+    /// Transcript: a child session's period.
+    pub child: bool,
+}
+
+/// Transcript: one `subagent` call.
+#[derive(Debug, Clone)]
+pub struct SubagentCall {
+    /// The execution that made it.
+    pub caller: usize,
+    pub child: String,
+    /// A follow-up to a child that existed.
+    pub followup: bool,
+    /// Its prompt's inbox id, once admitted to the child.
+    pub prompt: Option<String>,
+    /// The child's period that took its prompt.
+    pub served_by: Option<usize>,
+    /// The child's period running when its progress named the child.
+    pub bound_during: Option<usize>,
+    /// How many periods had started (in any session) when its progress named the child.
+    pub named_at: Option<usize>,
+    /// When its progress named the child, and its prompt was admitted, on the world's clock.
+    pub named: Option<u64>,
+    pub admitted: Option<u64>,
+    /// It returned (its tool succeeded).
+    pub done: bool,
+    /// Its prompt was taken only after its caller's period ended (a later period of the child
+    /// took what the call left in its inbox).
+    pub late: bool,
+}
+
+/// Transcript: a child's report to its parent, waiting to be delivered after its period's end.
+#[derive(Debug, Clone)]
+struct Report {
+    parent: String,
+    child: String,
+    state: &'static str,
+    text: String,
+}
+
+/// Transcript: a running (or finished) shell.
+struct Shell {
+    output: String,
 }
 
 impl Execution {
@@ -129,6 +217,8 @@ struct Entry {
     id: String,
     text: String,
     user: bool,
+    /// Transcript: the subagent call that sent it.
+    call: Option<String>,
 }
 
 #[derive(Default)]
@@ -148,6 +238,8 @@ struct Session {
     /// restarted server has none: jobs die with their server.)
     woken: bool,
     pub title: Option<String>,
+    /// Transcript: the session that started it, for a child session.
+    parent: Option<String>,
 }
 
 /// Where a held request waits.
@@ -187,6 +279,23 @@ pub struct World {
     pub withdrawn: BTreeSet<String>,
     /// Title writes FTLL made, per session.
     pub title_writes: BTreeMap<String, u64>,
+    // Transcript
+    /// For scripted scenarios: each root period first calls a subagent, reusing a child of its
+    /// session if `true` and there is one.
+    pub fixed_subagent: Option<bool>,
+    shells: BTreeMap<String, Shell>,
+    /// Shell output reads so far.
+    pub shell_reads: u64,
+    /// When the current server replaced the last one.
+    replaced_at: Option<tokio::time::Instant>,
+    /// Child sessions made so far.
+    children: u64,
+    /// Calls to the server not answered yet.
+    pub in_flight: usize,
+    /// Subagent calls, by call id.
+    pub calls: BTreeMap<String, SubagentCall>,
+    /// Children's reports waiting to reach their parents.
+    reports: VecDeque<Report>,
 }
 
 pub type Shared = Arc<Mutex<World>>;
@@ -199,7 +308,7 @@ pub fn lock(world: &Shared) -> MutexGuard<'_, World> {
 fn ephemeral(kind: &str) -> bool {
     matches!(
         kind,
-        "session.text.delta" | "permission.asked" | "permission.replied"
+        "session.text.delta" | "permission.asked" | "permission.replied" | "session.tool.progress"
     )
 }
 
@@ -230,6 +339,14 @@ impl World {
             fixed_tools: None,
             fixed_asks: false,
             withdrawn: BTreeSet::new(),
+            fixed_subagent: None,
+            shells: BTreeMap::new(),
+            shell_reads: 0,
+            replaced_at: None,
+            children: 0,
+            in_flight: 0,
+            calls: BTreeMap::new(),
+            reports: VecDeque::new(),
         };
         (Arc::new(Mutex::new(world)), receiver)
     }
@@ -338,6 +455,9 @@ impl World {
         self.server_up = false;
         self.epoch += 1;
         self.outbox.clear();
+        // Shells die with their server, and reports not yet delivered with them.
+        self.shells.clear();
+        self.reports.clear();
         for session in self.sessions.values_mut() {
             if let Some(index) = session.running.take() {
                 let execution = &mut self.executions[index];
@@ -367,6 +487,7 @@ impl World {
             }
             w.trace.push("server up".into());
             w.server_up = true;
+            w.replaced_at = Some(tokio::time::Instant::now());
             drop(w);
             World::api(world)
         };
@@ -425,6 +546,58 @@ impl World {
         self.executions[index].blocked.is_some()
     }
 
+    /// Runs every child session's period until it ends or waits for a permission.
+    pub fn finish_children(&mut self) {
+        for _ in 0..400 {
+            let Some(index) = self.running().into_iter().find(|i| {
+                self.executions[*i].child
+                    && !self.executions[*i].settled
+                    && self.executions[*i].blocked.is_none()
+            }) else {
+                return;
+            };
+            self.advance(index);
+        }
+    }
+
+    /// No child's report waits to reach its parent.
+    pub fn reports_idle(&self) -> bool {
+        self.reports.is_empty()
+    }
+
+    /// Whether call `id` named its child side by side with another call naming the same child:
+    /// each named it before the other's prompt was admitted. Admitted prompts carry no call id, so
+    /// FTLL pairs them with calls by order of naming, and these two may swap (a known limit).
+    pub fn paired_by_order(&self, id: &str) -> bool {
+        let Some(call) = self.calls.get(id) else {
+            return false;
+        };
+        let (Some(named), Some(admitted)) = (call.named, call.admitted) else {
+            return false;
+        };
+        self.calls.iter().any(|(other_id, other)| {
+            other_id != id
+                && other.child == call.child
+                && other.named.is_some_and(|n| n < admitted)
+                && other.admitted.is_some_and(|a| a > named)
+        })
+    }
+
+    /// Whether `session` has a period going (not just settling).
+    pub fn runs(&self, session: &str) -> bool {
+        self.sessions
+            .get(session)
+            .and_then(|s| s.running)
+            .is_some_and(|index| self.executions[index].ending.is_none())
+    }
+
+    /// Whether `child` holds prompt `id` in its inbox, not yet taken.
+    pub fn waiting(&self, child: &str, id: &str) -> bool {
+        self.sessions
+            .get(child)
+            .is_some_and(|state| state.inbox.iter().any(|entry| entry.id == id))
+    }
+
     pub fn session_of(&self, index: usize) -> &str {
         &self.executions[index].session
     }
@@ -433,8 +606,9 @@ impl World {
     pub fn inbox_prompts(&self) -> Vec<String> {
         self.sessions
             .values()
+            .filter(|s| s.parent.is_none())
             .flat_map(|s| s.inbox.iter())
-            .filter(|entry| entry.user)
+            .filter(|entry| entry.user && entry.call.is_none())
             .map(|entry| entry.text.clone())
             .collect()
     }
@@ -453,6 +627,7 @@ impl World {
                 id,
                 text: "a background task finished".into(),
                 user: false,
+                call: None,
             },
         );
     }
@@ -524,6 +699,19 @@ impl World {
                 id: id.clone(),
                 command: command.clone(),
             }];
+            // Its output, a piece at a time, while it runs.
+            if self.fixed_tools.is_none() && self.rng.chance(50) {
+                let output = Execution::output(&command);
+                let cut = 1 + self.rng.index(output.len() - 1);
+                step.push(Step::ShellChunk {
+                    id: id.clone(),
+                    piece: output[..cut].to_owned(),
+                });
+                step.push(Step::ShellChunk {
+                    id: id.clone(),
+                    piece: output[cut..].to_owned(),
+                });
+            }
             if (self.fixed_tools.is_none() && self.rng.chance(40)) || self.fixed_asks {
                 let ask = self.id("per");
                 step.push(Step::Ask {
@@ -534,6 +722,54 @@ impl World {
             step.push(Step::ToolDone { id: id.clone() });
             self.executions[index].tools.push((id, command, false));
             steps.push(step);
+        }
+        // A root's period may hand work to subagents, in a model step of its own: each call's
+        // steps in order, two calls' interleaved, as OpenCode runs a step's tool calls side by side.
+        // A period a child's report woke doesn't call another in scripted scenarios, which would
+        // never settle.
+        let child = self.executions[index].child;
+        let woken = self
+            .sessions
+            .get(&session)
+            .and_then(|s| s.inbox.front())
+            .is_some_and(|entry| !entry.user);
+        let calls = if child {
+            0
+        } else if self.fixed_subagent.is_some() {
+            usize::from(!woken)
+        } else if self.fixed_tools.is_none() && self.rng.chance(35) {
+            1 + usize::from(self.rng.chance(30))
+        } else {
+            0
+        };
+        let mut lanes: Vec<VecDeque<Step>> = Vec::new();
+        for _ in 0..calls {
+            let id = self.id("call");
+            lanes.push(VecDeque::from([
+                Step::SubagentCall { id: id.clone() },
+                Step::SubagentProgress { id: id.clone() },
+                Step::SubagentPrompt { id: id.clone() },
+                Step::SubagentStart { id: id.clone() },
+                Step::SubagentDone { id },
+            ]));
+        }
+        if !lanes.is_empty() {
+            let mut merged = Vec::new();
+            while lanes.iter().any(|lane| !lane.is_empty()) {
+                let open: Vec<usize> = (0..lanes.len()).filter(|i| !lanes[*i].is_empty()).collect();
+                let pick = if self.fixed_subagent.is_some() {
+                    open[0]
+                } else {
+                    open[self.rng.index(open.len())]
+                };
+                merged.extend(lanes[pick].pop_front());
+            }
+            let at = if self.fixed_subagent.is_some() {
+                0
+            } else {
+                self.rng.index(steps.len() + 1)
+            };
+            steps.insert(at, merged);
         }
         self.executions[index].final_text = final_text;
         let mut plan = VecDeque::new();
@@ -566,6 +802,7 @@ impl World {
             blocked: None,
             ending: None,
             settled: false,
+            child: self.sessions.get(session).is_some_and(|s| s.parent.is_some()),
         });
         let plan = self.plan(index);
         self.executions[index].plan = plan;
@@ -597,6 +834,11 @@ impl World {
     /// Moves execution `index` on by one step, unless it waits for a permission: a period settling
     /// settles; where a model step begins, what the inbox holds is taken first.
     pub fn advance(&mut self, index: usize) {
+        // Children's reports reach their parents in their own time; scripted scenarios deliver
+        // them with an action of their own.
+        if self.jitter && self.rng.chance(50) {
+            self.deliver_reports();
+        }
         if self.executions[index].settled {
             return;
         }
@@ -654,7 +896,30 @@ impl World {
                     "session.tool.called",
                     json!({ "sessionID": session, "assistantMessageID": assistant, "id": id, "input": { "command": command } }),
                 );
+                // It runs as a shell, read while it runs.
+                let shell = format!("sh_{id}");
+                self.shells.insert(
+                    shell.clone(),
+                    Shell {
+                        output: String::new(),
+                    },
+                );
+                self.publish(
+                    "shell.created",
+                    json!({ "info": { "id": shell, "status": "running", "command": command,
+                                      "metadata": { "sessionID": session, "callID": id } } }),
+                );
             }
+            Step::ShellChunk { id, piece } => {
+                if let Some(shell) = self.shells.get_mut(&format!("sh_{id}")) {
+                    shell.output.push_str(&piece);
+                }
+            }
+            Step::SubagentCall { id } => self.subagent_call(index, &id),
+            Step::SubagentProgress { id } => self.subagent_progress(index, &id),
+            Step::SubagentPrompt { id } => self.subagent_prompt(&id),
+            Step::SubagentStart { id } => self.subagent_start(&id),
+            Step::SubagentDone { id } => self.subagent_done(index, &id),
             Step::Ask { id, command } => {
                 let request = json!({
                     "id": id, "sessionID": session, "action": "shell", "resources": [command],
@@ -683,6 +948,13 @@ impl World {
                 }
                 if let Some(tool) = self.executions[index].tools.iter_mut().find(|t| t.0 == id) {
                     tool.2 = true;
+                }
+                let shell = format!("sh_{id}");
+                if self.shells.contains_key(&shell) {
+                    self.publish(
+                        "shell.exited",
+                        json!({ "id": shell, "exit": 0, "status": "exited" }),
+                    );
                 }
                 self.publish(
                     "session.tool.success",
@@ -756,6 +1028,7 @@ impl World {
         self.state(&session)
             .messages
             .push(json!({ "id": entry.id, "type": kind, "text": entry.text, "time": { "created": now } }));
+        self.serve(entry.call.as_deref(), index);
         let execution = &mut self.executions[index];
         execution.took = true;
         if entry.user {
@@ -796,6 +1069,20 @@ impl World {
         execution.ending = Some(ending);
         execution.blocked = None;
         execution.step.clear();
+        // Transcript: a child reports to its parent after its end, and wakes it.
+        if let Some(parent) = self.sessions.get(&session).and_then(|s| s.parent.clone()) {
+            let (state, text) = match ending {
+                Ending::Completed => ("completed", self.executions[index].final_text.clone()),
+                Ending::Failed => ("error", "model stream failed".to_owned()),
+                _ => ("cancelled", "Subagent cancelled".to_owned()),
+            };
+            self.reports.push_back(Report {
+                parent,
+                child: session.clone(),
+                state,
+                text,
+            });
+        }
         match ending {
             Ending::Completed => {
                 self.publish("session.execution.succeeded", json!({ "sessionID": session }));
@@ -829,6 +1116,260 @@ impl World {
         self.end(index, Ending::Completed);
     }
 
+    // --- transcript: subagents and shells -------------------------------------------------------
+
+    /// Execution `index` calls a subagent: a new child, or a follow-up to one this session made
+    /// before, idle or running (OpenCode joins a follow-up to a running child's period).
+    fn subagent_call(&mut self, index: usize, id: &str) {
+        let session = self.executions[index].session.clone();
+        let assistant = self.executions[index].assistant().cloned().unwrap_or_default();
+        let reusable: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.parent.as_deref() == Some(session.as_str()))
+            .map(|(id, _)| id.clone())
+            .collect();
+        let reuse = match self.fixed_subagent {
+            Some(reuse) => reuse.then(|| reusable.first().cloned()).flatten(),
+            None if !reusable.is_empty() && self.rng.chance(40) => {
+                Some(reusable[self.rng.index(reusable.len())].clone())
+            }
+            None => None,
+        };
+        let followup = reuse.is_some();
+        let child = reuse.unwrap_or_else(|| {
+            self.children += 1;
+            format!("{session}_c{}", self.children)
+        });
+        let description = format!("call {id}");
+        let prompt = format!("task {id}");
+        let mut input = json!({ "agent": "explore", "description": description, "prompt": prompt });
+        if followup {
+            input["sessionID"] = json!(child);
+        }
+        self.content(index).push(json!({
+            "type": "tool", "id": id, "name": "subagent",
+            "state": { "status": "running", "input": input, "metadata": {} }
+        }));
+        self.publish(
+            "session.tool.input.started",
+            json!({ "sessionID": session, "assistantMessageID": assistant, "id": id, "name": "subagent" }),
+        );
+        self.publish(
+            "session.tool.called",
+            json!({ "sessionID": session, "assistantMessageID": assistant, "id": id, "input": input }),
+        );
+        self.trace.push(format!("{index}: subagent {id} in {child}"));
+        self.calls.insert(
+            id.to_owned(),
+            SubagentCall {
+                caller: index,
+                child,
+                followup,
+                prompt: None,
+                served_by: None,
+                bound_during: None,
+                named_at: None,
+                named: None,
+                admitted: None,
+                done: false,
+                late: false,
+            },
+        );
+    }
+
+    /// The call's child exists, made now if new, and the call's progress names it.
+    fn subagent_progress(&mut self, index: usize, id: &str) {
+        let Some(call) = self.calls.get(id).cloned() else {
+            return;
+        };
+        let session = self.executions[index].session.clone();
+        let assistant = self.executions[index].assistant().cloned().unwrap_or_default();
+        if !self.sessions.contains_key(&call.child) {
+            self.sessions.insert(
+                call.child.clone(),
+                Session {
+                    parent: Some(session.clone()),
+                    ..Session::default()
+                },
+            );
+            self.publish(
+                "session.created",
+                json!({ "sessionID": call.child, "parentID": session, "title": format!("call {id}") }),
+            );
+        }
+        let running = self
+            .sessions
+            .get(&call.child)
+            .and_then(|s| s.running)
+            .filter(|i| self.executions[*i].ending.is_none());
+        let started = self.executions.len();
+        let now = self.now();
+        if let Some(call) = self.calls.get_mut(id) {
+            call.bound_during = running;
+            call.named_at = Some(started);
+            call.named = Some(now);
+        }
+        let metadata = json!({ "sessionID": call.child, "status": "running" });
+        for part in self.content(index).iter_mut() {
+            if part["id"] == id {
+                part["state"]["metadata"] = metadata.clone();
+            }
+        }
+        self.publish(
+            "session.tool.progress",
+            json!({ "sessionID": session, "assistantMessageID": assistant, "id": id, "metadata": metadata }),
+        );
+    }
+
+    /// The call's prompt is admitted to its child's inbox. A child that runs takes it at its next
+    /// step (or the period after); an idle one isn't woken: the call starts it (`resume: false`).
+    fn subagent_prompt(&mut self, id: &str) {
+        let Some(call) = self.calls.get(id).cloned() else {
+            return;
+        };
+        let Some(state) = self.sessions.get(&call.child) else {
+            return;
+        };
+        let occupied = state.running.is_some();
+        let inbox = self.id("msg");
+        let now = self.now();
+        if let Some(call) = self.calls.get_mut(id) {
+            call.admitted = Some(now);
+        }
+        let entry = Entry {
+            id: inbox.clone(),
+            text: format!("task {id}"),
+            user: true,
+            call: Some(id.to_owned()),
+        };
+        if let Some(call) = self.calls.get_mut(id) {
+            call.prompt = Some(inbox);
+        }
+        if occupied {
+            self.admit(&call.child, entry);
+        } else {
+            self.publish(
+                "session.inbox.enqueued",
+                json!({ "sessionID": call.child, "inboxID": entry.id }),
+            );
+            self.state(&call.child).inbox.push_back(entry);
+        }
+    }
+
+    /// The call starts its child's period, unless one occupies it already.
+    fn subagent_start(&mut self, id: &str) {
+        let Some(call) = self.calls.get(id).cloned() else {
+            return;
+        };
+        let Some(state) = self.sessions.get(&call.child) else {
+            return;
+        };
+        if state.running.is_none() && !state.inbox.is_empty() {
+            self.start(&call.child);
+        }
+    }
+
+    /// The call returns at once; its card stays running until the child's period that took its
+    /// prompt ends.
+    fn subagent_done(&mut self, index: usize, id: &str) {
+        let Some(call) = self.calls.get(id).cloned() else {
+            return;
+        };
+        if let Some(call) = self.calls.get_mut(id) {
+            call.done = true;
+        }
+        let session = self.executions[index].session.clone();
+        let assistant = self.executions[index].assistant().cloned().unwrap_or_default();
+        let metadata = json!({ "sessionID": call.child, "status": "running" });
+        let result = json!([{ "type": "text", "text": "The subagent is working in the background." }]);
+        for part in self.content(index).iter_mut() {
+            if part["id"] == id {
+                let input = part["state"]["input"].clone();
+                part["state"] =
+                    json!({ "status": "completed", "input": input, "content": result, "metadata": metadata });
+            }
+        }
+        self.publish(
+            "session.tool.success",
+            json!({ "sessionID": session, "assistantMessageID": assistant, "id": id, "content": result, "metadata": metadata }),
+        );
+    }
+
+    /// Execution `index` took the prompt of `call`.
+    fn serve(&mut self, call: Option<&str>, index: usize) {
+        let Some(call) = call else { return };
+        let caller_ended = self
+            .calls
+            .get(call)
+            .is_some_and(|c| self.executions[c.caller].ending.is_some());
+        if let Some(call) = self.calls.get_mut(call) {
+            call.served_by = Some(index);
+            call.late = caller_ended;
+        }
+    }
+
+    /// Reports of children whose periods ended go to their parents, after the end: each is
+    /// admitted to the parent's inbox and wakes it.
+    pub fn deliver_reports(&mut self) {
+        while let Some(report) = self.reports.pop_front() {
+            if !self.server_up || !self.sessions.contains_key(&report.parent) {
+                continue;
+            }
+            let inbox = self.id("msg");
+            let text = format!(
+                "<background-result kind=\"subagent\" sessionID=\"{}\" state=\"{}\">{}</background-result>",
+                report.child, report.state, report.text
+            );
+            self.trace
+                .push(format!("report of {} to {}", report.child, report.parent));
+            self.publish(
+                "session.inbox.enqueued",
+                json!({ "sessionID": report.parent, "inboxID": inbox, "item": {
+                    "type": "synthetic",
+                    "payload": { "text": text, "metadata": {
+                        "source": "subagent", "childID": report.child, "agent": "explore", "state": report.state
+                    } },
+                    "delivery": "steer"
+                } }),
+            );
+            self.state(&report.parent).inbox.push_back(Entry {
+                id: inbox,
+                text,
+                user: false,
+                call: None,
+            });
+            self.wake(&report.parent);
+        }
+    }
+
+    /// What `session.get` says of `session`.
+    fn parent_of(&self, session: &str) -> Lookup {
+        match self.sessions.get(session) {
+            Some(state) => match &state.parent {
+                Some(parent) => Lookup::Child(parent.clone()),
+                None => Lookup::Root,
+            },
+            None => Lookup::Gone,
+        }
+    }
+
+    /// A session's whole history, newest first; `None` if there is no such session.
+    fn history(&self, session: &str) -> Option<Vec<Value>> {
+        let state = self.sessions.get(session)?;
+        Some(state.messages.iter().rev().cloned().collect())
+    }
+
+    /// A shell's output from `cursor`, and where the next read starts.
+    fn shell_output(&mut self, shell: &str, cursor: u64) -> Result<(String, u64)> {
+        self.shell_reads += 1;
+        let Some(state) = self.shells.get(shell) else {
+            return Err(BackendError::Other(format!("opencode has no shell {shell}")));
+        };
+        let at = (cursor as usize).min(state.output.len());
+        Ok((state.output[at..].to_owned(), state.output.len() as u64))
+    }
+
     // --- the API's effects --------------------------------------------------------------------
 
     fn prompt(&mut self, session: &str, id: String, text: String) -> Result<()> {
@@ -845,7 +1386,15 @@ impl World {
             return Ok(());
         }
         self.trace.push(format!("prompt {text:?} in {session}"));
-        self.admit(session, Entry { id, text, user: true });
+        self.admit(
+            session,
+            Entry {
+                id,
+                text,
+                user: true,
+                call: None,
+            },
+        );
         Ok(())
     }
 
@@ -1010,6 +1559,15 @@ impl Drop for Outstanding {
     }
 }
 
+/// A call to the server, counted until it is answered or dropped.
+struct InFlight(Shared);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        lock(&self.0).in_flight -= 1;
+    }
+}
+
 impl Server {
     /// A request FTLL never gives up on: it answers, or its server dies.
     fn call<T: Send + 'static>(
@@ -1042,6 +1600,7 @@ impl Server {
         let epoch = self.epoch;
         let (before, after, mut held, late) = {
             let mut w = lock(&world);
+            w.in_flight += 1;
             let (before, after) = w.delays();
             let held = hold.map(|hold| match hold {
                 Hold::Interrupts => (hold, w.hold_interrupts.subscribe()),
@@ -1052,8 +1611,10 @@ impl Server {
         };
         if late {
             // FTLL gives up at its deadline; the server acts on the request after that.
+            let flight = InFlight(world.clone());
             let world = world.clone();
             tokio::spawn(async move {
+                let _flight = flight;
                 tokio::time::sleep(READ_DEADLINE + before).await;
                 let mut w = lock(&world);
                 if w.serves(epoch) {
@@ -1066,7 +1627,9 @@ impl Server {
                 Err(BackendError::Other(format!("opencode {name}: timed out")))
             });
         }
+        let flight = InFlight(world.clone());
         Box::pin(async move {
+            let _flight = flight;
             tokio::time::sleep(before).await;
             if let Some((Hold::Interrupts, held)) = &mut held {
                 let _ = held.wait_for(|on| !*on).await;
@@ -1186,5 +1749,30 @@ impl Api for Server {
                 .map(|s| s.permissions.clone())
                 .unwrap_or_default())
         })
+    }
+    fn session_parent(&self, session: String) -> Call<Lookup> {
+        self.bounded("session.get", None, move |w| Ok(w.parent_of(&session)))
+    }
+
+    fn messages_all(&self, session: SessionId) -> Call<Option<(Vec<Value>, bool)>> {
+        self.bounded("session.message.list", Some(Hold::Messages), move |w| {
+            Ok(w.history(&session.0).map(|messages| (messages, true)))
+        })
+    }
+
+    fn shell_output(&self, shell: String, _: Option<String>, cursor: u64) -> Call<(String, u64)> {
+        {
+            // A reader still at a server another replaced a while ago outlived it.
+            let mut w = lock(&self.world);
+            let stale = w.epoch != self.epoch
+                && w.replaced_at
+                    .is_some_and(|at| tokio::time::Instant::now() > at + Duration::from_secs(10));
+            if stale {
+                w.violations.push(format!(
+                    "a reader of {shell} kept reading a server replaced over 10 s ago"
+                ));
+            }
+        }
+        self.bounded("shell.output", None, move |w| w.shell_output(&shell, cursor))
     }
 }

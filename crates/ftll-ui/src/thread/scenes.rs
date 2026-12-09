@@ -1,0 +1,600 @@
+//! Transcript scenes for snapshots and tests, each folded from the updates a daemon would send.
+
+use ftll_client::{Topic, Update};
+use ftll_protocol::{
+    FilePatch, ImagePart, ItemStatus, Run, RunStatus, Seq, StreamItem, Thread, ThreadSnapshot, ThreadStatus,
+    Todo, TodoStatus, TokenUsage, TurnItem, TurnItemBody,
+};
+use serde_json::json;
+
+use crate::app::State;
+
+const THREAD: &str = "t-stream";
+
+/// Builds one thread's items in order.
+#[derive(Default)]
+pub struct Script {
+    items: Vec<TurnItem>,
+    runs: Vec<Run>,
+    clock: i64,
+}
+
+impl Script {
+    pub fn run(&mut self, id: &str, status: RunStatus) -> &mut Self {
+        self.runs.push(Run {
+            id: id.into(),
+            thread: THREAD.into(),
+            status,
+            started_at: self.clock,
+            ended_at: (status != RunStatus::Running).then_some(self.clock + 48_200),
+        });
+        self
+    }
+
+    pub fn item(&mut self, id: &str, status: ItemStatus, body: TurnItemBody) -> &mut Self {
+        self.child(id, None, status, body)
+    }
+
+    pub fn child(
+        &mut self,
+        id: &str,
+        parent: Option<&str>,
+        status: ItemStatus,
+        body: TurnItemBody,
+    ) -> &mut Self {
+        let started = self.clock;
+        self.clock += 1_350;
+        self.items.push(TurnItem {
+            id: id.into(),
+            thread: THREAD.into(),
+            run: self.runs.last().map(|r| r.id.clone()),
+            ordinal: self.items.len() as u64,
+            status,
+            body,
+            parent: parent.map(Into::into),
+            started_at: Some(started),
+            ended_at: (status != ItemStatus::Running).then_some(self.clock),
+        });
+        self
+    }
+
+    /// Opens the thread in `s` with these items, as its snapshot arriving.
+    pub fn apply(&mut self, s: &mut State, title: &str) {
+        crate::scenes::projects(s);
+        let running = self.runs.iter().any(|r| r.status == RunStatus::Running);
+        s.select(THREAD.into());
+        s.apply(Update::Stream {
+            topic: Topic::Thread(THREAD.into()),
+            item: StreamItem::Thread(ThreadSnapshot {
+                seq: Seq(100),
+                thread: Thread {
+                    id: THREAD.into(),
+                    project: "p-ftll".into(),
+                    title: title.into(),
+                    backend: "opencode".into(),
+                    model: Some("opencode/big-pickle".into()),
+                    status: if running {
+                        ThreadStatus::Running
+                    } else {
+                        ThreadStatus::Idle
+                    },
+                    created_at: 0,
+                    updated_at: 0,
+                    sidebar: Default::default(),
+                },
+                runs: std::mem::take(&mut self.runs),
+                items: std::mem::take(&mut self.items),
+            }),
+        });
+    }
+}
+
+pub fn user(text: &str) -> TurnItemBody {
+    TurnItemBody::UserMessage { text: text.into() }
+}
+
+pub fn reply(text: &str) -> TurnItemBody {
+    TurnItemBody::AssistantMessage {
+        text: text.into(),
+        streaming: false,
+    }
+}
+
+pub fn tool(name: &str, input: serde_json::Value, output: &str) -> TurnItemBody {
+    TurnItemBody::Tool {
+        name: name.into(),
+        input,
+        output: Some(output.into()),
+        images: vec![],
+        metadata: serde_json::Value::Null,
+    }
+}
+
+pub fn command(command: &str, output: &str, exit_code: Option<i32>) -> TurnItemBody {
+    TurnItemBody::CommandExecution {
+        command: command.into(),
+        output: Some(output.into()),
+        exit_code,
+    }
+}
+
+pub const MARKDOWN: &str = r#"## Where deltas are joined
+
+Streaming text is joined in **`crates/ftll-opencode/src/coalesce.rs`** before it reaches the daemon, so the UI sees *at most one* append per item every 33 ms. See [the pump](crates/ftll-opencode/src/pump.rs#L35) and [OpenCode's docs](https://opencode.ai/docs).
+
+- [x] Join deltas for the same item
+- [x] Keep order across items
+- [ ] Flush on idle
+
+| Stage | Owner | Cost per delta |
+| --- | --- | --- |
+| Mapper | `ftll-opencode` | O(1) |
+| Coalescer | `ftll-opencode` | O(1) |
+| Fold | `ftll-client` | O(1) |
+
+> The UI never re-parses a whole reply: only the last block grows.
+
+```rust
+pub fn push(&mut self, event: BackendEvent) -> Vec<BackendEvent> {
+    match (&mut self.held, &event.kind) {
+        (Some(held), BackendEventKind::TextDelta { key, text }) if held.key == *key => {
+            held.text.push_str(text);
+            Vec::new()
+        }
+        _ => self.held.replace(event).into_iter().collect(),
+    }
+}
+```
+
+1. Open `src/main.rs:12` for the entry point.
+2. Run `cargo test -p ftll-opencode`.
+"#;
+
+/// GFM, code blocks and file links.
+pub fn markdown(s: &mut State) {
+    let mut script = Script::default();
+    script
+        .run("r1", RunStatus::Completed)
+        .item(
+            "u1",
+            ItemStatus::Completed,
+            user("Where do streamed deltas get joined, and how should I read the code?"),
+        )
+        .item("a1", ItemStatus::Completed, reply(&format!("{MARKDOWN}\n<details>\n<summary>Full test output</summary>\n\n```\nrunning 4 tests\ntest coalesce::tests::a_delta_for_another_item_releases_the_first ... ok\ntest result: ok. 4 passed\n```\n</details>\n\n<details>\n<summary>Why 33 ms</summary>\n\nTwo frames at 60 Hz.\n</details>\n")));
+    script.apply(s, "Markdown showcase");
+    s.toggle("details-a1-1");
+}
+
+fn reads(script: &mut Script) {
+    script
+        .item(
+            "t1",
+            ItemStatus::Completed,
+            tool(
+                "read",
+                json!({"path": "/work/proj/Cargo.toml", "limit": 5}),
+                "1: [workspace]\n2: resolver = \"3\"",
+            ),
+        )
+        .item(
+            "t2",
+            ItemStatus::Completed,
+            tool(
+                "grep",
+                json!({"pattern": "println", "path": "/work/proj/src"}),
+                "Found 1 matches\n/work/proj/src/main.rs:\n  Line 2:     println!(\"hello\");",
+            ),
+        )
+        .item(
+            "t3",
+            ItemStatus::Completed,
+            tool(
+                "webfetch",
+                json!({"url": "https://example.com"}),
+                "This domain is for use in documentation examples.",
+            ),
+        )
+        .item(
+            "t4",
+            ItemStatus::Completed,
+            tool(
+                "github_list_pull_requests",
+                json!({"repo": "dan-myles/ftll", "state": "open"}),
+                "[{\"number\": 2, \"title\": \"spine\"}]",
+            ),
+        )
+        .item(
+            "t5",
+            ItemStatus::Failed,
+            tool(
+                "read",
+                json!({"path": "/work/proj/missing.txt"}),
+                "File not found: /work/proj/missing.txt",
+            ),
+        );
+}
+
+/// A turn's tool calls, one expanded, and a running command streaming output.
+pub fn tools(s: &mut State) {
+    let mut script = Script::default();
+    script.run("r1", RunStatus::Running).item(
+        "u1",
+        ItemStatus::Completed,
+        user("List the files and run the tests."),
+    );
+    reads(&mut script);
+    script
+        .item(
+            "t6",
+            ItemStatus::Completed,
+            TurnItemBody::Tool {
+                name: "execute".into(),
+                input: json!({"code": "const out = {};\nfor (const q of [\"todo\", \"plan\"]) {\n  out[q] = (await search({ query: q })).items;\n}\nreturn out;"}),
+                output: Some("{\"todo\":[],\"plan\":[]}".into()),
+                images: vec![],
+                metadata: json!({"toolCalls": [
+                    {"tool": "search", "status": "completed", "input": {"query": "todo"}},
+                    {"tool": "search", "status": "completed", "input": {"query": "plan"}}
+                ]}),
+            },
+        )
+        .item(
+            "t7",
+            ItemStatus::Running,
+            TurnItemBody::CommandExecution {
+                command: "cargo test --workspace".into(),
+                output: Some("   Compiling ftll-protocol v0.0.1\n   Compiling ftll-client v0.0.1\n   Compiling ftll-ui v0.0.1\n    Finished `test` profile in 41.2s\n     Running unittests src/lib.rs\ntest thread::timeline::tests::visibility_modes_hide_tool_calls ... ok".into()),
+                exit_code: None,
+            },
+        );
+    script.apply(s, "Tool calls");
+    s.toggle("tool-t6");
+}
+
+/// The same turn with more calls than fit, folded.
+pub fn tools_folded(s: &mut State) {
+    let mut script = Script::default();
+    script
+        .run("r1", RunStatus::Completed)
+        .item("u1", ItemStatus::Completed, user("Look around the repo."));
+    reads(&mut script);
+    script
+        .item(
+            "t6",
+            ItemStatus::Completed,
+            command(
+                "ls -la",
+                "total 24\ndrwxr-xr-x  7 user  staff  224 .\n-rw-r--r--  1 user  staff 2826 Cargo.toml",
+                Some(0),
+            ),
+        )
+        .item(
+            "t7",
+            ItemStatus::Completed,
+            command("git status --short", " M src/main.rs", Some(0)),
+        )
+        .item(
+            "a1",
+            ItemStatus::Completed,
+            reply("The workspace has three crates and one modified file."),
+        );
+    script.apply(s, "Tool calls, folded");
+}
+
+pub const PATCH: &str = "Index: src/main.rs\n===================================================================\n--- src/main.rs\n+++ src/main.rs\n@@ -1,6 +1,8 @@\n use std::env;\n \n fn main() {\n-    println!(\"hello\");\n+    let name = env::args().nth(1).unwrap_or_else(|| \"world\".into());\n+    println!(\"hello, {name}\");\n+    std::process::exit(0);\n }\n";
+
+/// An edit and a new file as inline diffs.
+pub fn diff(s: &mut State) {
+    let mut script = Script::default();
+    script
+        .run("r1", RunStatus::Completed)
+        .item("u1", ItemStatus::Completed, user("Greet the name given on the command line, and add a changelog."))
+        .item(
+            "f1",
+            ItemStatus::Completed,
+            TurnItemBody::FileChange {
+                path: "/work/proj/src/main.rs".into(),
+                diffs: vec![FilePatch {
+                    path: "src/main.rs".into(),
+                    patch: PATCH.into(),
+                    additions: 3,
+                    deletions: 1,
+                }],
+            },
+        )
+        .item(
+            "f2",
+            ItemStatus::Completed,
+            TurnItemBody::FileChange {
+                path: "/work/proj/CHANGELOG.md".into(),
+                diffs: vec![FilePatch {
+                    path: "CHANGELOG.md".into(),
+                    patch: "--- /dev/null\n+++ CHANGELOG.md\n@@ -0,0 +1,3 @@\n+# Changelog\n+\n+All notable changes to this project will be documented in this file.\n".into(),
+                    additions: 3,
+                    deletions: 0,
+                }],
+            },
+        )
+        .item("a1", ItemStatus::Completed, reply("Done: `src/main.rs` now greets the first argument, and `CHANGELOG.md` exists."));
+    script.apply(s, "Inline diffs");
+}
+
+/// Reasoning finished and folded, finished and open, and streaming.
+pub fn reasoning(s: &mut State) {
+    let thought = "The user wants the coalescer explained. The pump owns a `Coalescer` and flushes it on a 33 ms tick.\n\nI should check whether a delta for another item releases the held one first, because order matters across items.\n\nThen read the tests to confirm.";
+    let mut script = Script::default();
+    script
+        .run("r1", RunStatus::Running)
+        .item("u1", ItemStatus::Completed, user("How does the coalescer keep order?"))
+        .item("r1a", ItemStatus::Completed, TurnItemBody::Reasoning { text: thought.into(), streaming: false })
+        .item("r1b", ItemStatus::Completed, TurnItemBody::Reasoning { text: thought.into(), streaming: false })
+        .item("a1", ItemStatus::Completed, reply("A delta for another item releases the held one first."))
+        .item(
+            "r1c",
+            ItemStatus::Running,
+            TurnItemBody::Reasoning {
+                text: "Now the second question: what happens on reconnect?\nThe pump starts a fresh decoder and coalescer.\nAnything held is flushed before the stream ends".into(),
+                streaming: true,
+            },
+        );
+    script.apply(s, "Reasoning");
+    s.toggle("reasoning-r1b");
+}
+
+/// A subagent's card holding its child session's work, and the plan beside it.
+pub fn subagent(s: &mut State) {
+    let mut script = Script::default();
+    let todos = vec![
+        Todo {
+            content: "Run `ls -la && sleep 2 && echo done`".into(),
+            status: TodoStatus::Completed,
+        },
+        Todo {
+            content: "Write CHANGELOG.md with a short heading".into(),
+            status: TodoStatus::InProgress,
+        },
+        Todo {
+            content: "Read missing.txt".into(),
+            status: TodoStatus::Pending,
+        },
+    ];
+    script
+        .run("r1", RunStatus::Running)
+        .item("u1", ItemStatus::Completed, user("Have a subagent summarise the README while you plan the changelog."))
+        .item("p1", ItemStatus::Completed, TurnItemBody::TodoList { todos })
+        .item(
+            "s1",
+            ItemStatus::Completed,
+            TurnItemBody::Subagent {
+                session: "ses_child".into(),
+                agent: "explore".into(),
+                description: "Summarize README.md".into(),
+                prompt: "Read /work/proj/README.md and summarise it in exactly one sentence.".into(),
+                result: Some("The README describes a demo project called \"demo\" with the brief description \"A demo project.\"".into()),
+            },
+        )
+        .child("c1", Some("s1"), ItemStatus::Completed, tool("read", json!({"path": "/work/proj/README.md"}), "1: # demo\n2:\n3: A demo project."))
+        .child("c2", Some("s1"), ItemStatus::Completed, reply("The README describes a demo project called \"demo\"."))
+        .item(
+            "s2",
+            ItemStatus::Running,
+            TurnItemBody::Subagent {
+                session: "ses_child2".into(),
+                agent: "general".into(),
+                description: "Draft release notes".into(),
+                prompt: "Draft release notes from the last ten commits.".into(),
+                result: None,
+            },
+        )
+        .child("c3", Some("s2"), ItemStatus::Running, command("git log --oneline -10", "37ff207 docs: architecture", None));
+    script.apply(s, "Subagents and plans");
+    s.toggle("subagent-s1");
+}
+
+/// Errors, notices, compaction and how runs end.
+pub fn dividers(s: &mut State) {
+    let usage = TokenUsage {
+        input: 5_712,
+        output: 869,
+        reasoning: 230,
+        cache_read: 40_832,
+        cache_write: 0,
+        cost: 0.0,
+    };
+    let mut script = Script::default();
+    script
+        .run("r1", RunStatus::Completed)
+        .item("u1", ItemStatus::Completed, user("Fix the failing test."))
+        .item(
+            "a1",
+            ItemStatus::Completed,
+            reply("Fixed: the fold skipped events at the cursor."),
+        )
+        .item("us1", ItemStatus::Completed, TurnItemBody::Usage { usage })
+        .run("r2", RunStatus::Interrupted)
+        .item("u2", ItemStatus::Completed, user("Now refactor the store."))
+        .item(
+            "n1",
+            ItemStatus::Completed,
+            TurnItemBody::SystemNotice {
+                message: "Retrying (attempt 2): rate limited by the provider".into(),
+            },
+        )
+        .item(
+            "e1",
+            ItemStatus::Failed,
+            TurnItemBody::Error {
+                message: "The provider returned HTTP 529: overloaded".into(),
+            },
+        )
+        .run("r3", RunStatus::Completed)
+        .item("u3", ItemStatus::Completed, user("Continue."))
+        .item(
+            "k1",
+            ItemStatus::Completed,
+            TurnItemBody::Compaction {
+                reason: "auto".into(),
+                summary: Some("We fixed the fold and started refactoring the store.".into()),
+            },
+        )
+        .item(
+            "a3",
+            ItemStatus::Completed,
+            reply("Picking up from the summary: the store refactor is next."),
+        );
+    script.apply(s, "Errors and dividers");
+}
+
+/// The find bar with hits.
+pub fn find(s: &mut State) {
+    markdown(s);
+    s.open_find();
+    if let Some(find) = &mut s.transcript.find {
+        find.query = rune::TextEdit::new("coalesce");
+        let view = s.store.threads.get(&THREAD.into()).expect("the thread");
+        let content = s.transcript.timeline.content;
+        find.set_hits(
+            super::find::search(view, "coalesce"),
+            ("coalesce".into(), content),
+        );
+    }
+    s.transcript.epoch += 1;
+}
+
+/// A 32×32 PNG, as OpenCode's read tool returns an image.
+pub const LOGO: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAIb0lEQVR42g3Nt36kBgLA4XscV1NRze9fUE011VRTUU01d2dje80mdldCCSWUUEIJJZRQQgkllFBCCW1gE7u2se/uNW6+F/j+8QNXOc4FTvMciRwU2C2yXWKjzJrEcoXFKnMyMwqTKuMaIzpDBv0mvRZdNh0OrS7NHg0+dQGvQl5EPI15kvBzyo8Z//zHD1znuBA4y3Msclhgr8hOic0y6xIrFZaqzMvMKkypTGiM6gwbDJj0WXTbdDq0ubR4NPrUB7wOeRnxLOa3hF9Sfsr4Vy2IclwKhHlORIIC+0X8EltlPInVCm6VBRlHYVrF1hjTsQwGTUyLHhvDod1F92jy0QLehKgRz2OUhF9T5Ix/14KbHFcC53lORY4KHBTZLbFdZkNircJylUWZOYUZlUmNcZ0RgyGTfotemy6HDpdWj2afhoC6kFcRL2KeJjxJ+Tnjx1pwm+Na4CLPmchxgcMieyV2ymxKrFdYqbIkM68wqzKlMaEzajBsMmDRZ9Pt0OnS5tHi0xhQH/I64mXMs4TfUn7J+KkW3OWIBC7zhCInBYIi+yX8MlsSXoXVKq7MgoKjMq1h64wZWCaDFqZNj4Ph0u6h+zQFaCFvItSY5wlKyq8Zci24z3EjcJXnXOS0wFGRgxK7ZbYlNiqsVVmWWVSYU5nRmNQZNxgxGbLot+l16HLp8Gj1aQ5oCKmLeBXzIuFpypOMn2vBQ45bges8FyJnBY6LHJbYK7MjsVlhvcqKzJLCvMqsxpTOhMGoybDFgE2fQ7dLp0ebT0tAY0h9xOuYlwnPUn7L+KUWxDnuBKI8lyJhgZMiQYn9Mr7EVgWvyqqMq7Cg4mhM69gGYyaWxaCN6dDjYni0++gBTSFaxJsYNeF5ipLxay14zHEvcJPnSuS8wGmRoxIHZXYltitsVFmTWVZYVJnTmNGZNBg3GbEYsul36HXp8ujwaQ1oDmmIqIt5lfAi5WnGk1rwNseDwG2ea5GLAmdFjkscltmT2KmwWWVdZkVhSWVeY1ZnymDCZNRi2GbAoc+l26PTpy2gJaQxoj7mdcLLlGcZv9WCdzligbs8kchlgbDISYmgzL6EX2GriiezquCqLGg4OtMGtsmYhWUz6GC69HgYPu0BekhThBbzJkFNeZ6h1IL3OR4F7vPciFwVOC9yWuKozIHEboXtKhsyawrLKosaczozBpMm4xYjNkMO/S69Hl0+HQGtIc0RDTF1Ca9SXmQ8rQUfcrwVeMhzK3Jd4KLIWYnjMocSexV2qmzKrCusqCxpzOvMGkyZTFiM2gw7DLj0eXT7dAa0hbRENMbUJ7xOeZnxrBYkOd4JxHnuRKICl0XCEidlAon9Cn6VLRlPYVXF1VjQcQymTWyLMRvLYdDF9OjxMQLaQ/SIphgt4U2KmvG8FnzM8V7gMc+9yE2BqyLnJU7LHEkcVNitsi2zobCmsqyxqDNnMGMyaTFuM+Iw5NLv0evTFdAR0hrRHNOQUJfyKuNFLfiU44PA2zwPIrcFrotclDgrcyxxWGGvyo7MpsK6yorGks68wazJlMWEzajDsMuAR59Pd0BnSFtES0xjQn3K64yXteBzjkTgXZ5Y5K5AVOSyRFjmRCKosF/Fl9lS8FRWNVydBQPHZNrCthlzsFwGPUyfngAjpD1Cj2lK0FLeZKi14EuOjwLv8zyK3Be4KXJV4rzMqcRRhYMquzLbChsqaxrLOosGcyYzFpM24w4jLkMe/T69AV0hHRGtMc0JDSl1Ga9qwdccnwQ+5Hkr8lDgtsh1iYsyZxLHFQ6r7MnsKGyqrGus6CwZzJvMWkzZTDiMugx7DPj0BXSHdEa0xbQkNKbUZ7yuBWmOzwJJnncicYG7IlGJyzKhxEmFoMq+jK+wpeJprOq4BgsmjsW0je0w5mJ5DPqYAT0hRkR7jJ7QlKJlvKkF33J8EfiY573IY4H7IjclrsqcS5xWOKpyILOrsK2yobGms2ywaDJnMWMz6TDuMuIx5NMf0BvSFdER05rQnNKQUVcLvuf4KvApzweRtwUeityWuC5zIXFW4bjKocyewo7Kpsa6zorBksm8xazNlMOEy6jHsM9AQF9Id0RnTFtCS0pjRn0t+D1HKvA5TyLyrkBc5K5EVOZSIqxwUiWQ2VfwVbY0PJ1VA9dkwcKxmXawXcY8LJ/BADOkJ8KIaU/QU5oytFrwR45vAl/yfBR5X+CxyH2JmzJXEucVTqscyRwo7Kpsa2zorBksmyxazNnMOEy6jHuM+AwF9If0RnTFdCS0pjRnNNSCP3N8F/ia55PIhwJvizyUuC1zLXFR4azKscyhwp7KjsamzrrBismSxbzNrMOUy4THqM9wwEBIX0R3TGdCW0pLRmMtyHL8LpDm+SySFHhXJC5xVyaSuKwQVjmRCRT2VXyNLR3PYNXEtViwcRymXWyPMR8rYDDEjOiJMRLaU/SMplrwV44/BL7l+SLyscD7Io8l7svcSFxVOK9yKnOkcKCyq7Gts2GwZrJssWgz5zDjMukx7jMSMBTSH9Eb05XQkdKa0VwL/s7xp8D3PF9FPhX4UORtiYcytxLXFS6qnMkcKxyq7Gns6GwarJusWCzZzDvMukx5TPiMBgyHDET0xXQndKa0ZbTUgv/kyAR+z5OKfC6QFHlXIi5zJxFVuKwSypwoBCr7Gr7OloFnsmrh2iw4OC7THrbPWIAVMhhhxvQkGCntGXot+G+OvwT+yPNN5EuBj0Xel3gscy9xU+GqyrnMqcKRyoHGrs62wYbJmsWyzaLDnMuMx6TPeMBIyFBEf0xvQldKR0ZrLfhfjr8F/szzXeRrgU9FPpR4W+ZB4rbCdZULmTOFY5VDjT2dHYNNk3WLFZslh3mXWY8pn4mA0ZDhiIGYvoTulM6Mtv8DxEKoTH/1lQ8AAAAASUVORK5CYII=";
+
+/// A tool's image as a thumbnail.
+pub fn images(s: &mut State) {
+    let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
+    s.transcript.set_image_cache(cache);
+    let mut script = Script::default();
+    script
+        .run("r1", RunStatus::Completed)
+        .item(
+            "u1",
+            ItemStatus::Completed,
+            user("Read logo.png and describe it."),
+        )
+        .item(
+            "i1",
+            ItemStatus::Completed,
+            TurnItemBody::Tool {
+                name: "read".into(),
+                input: json!({"path": "/work/proj/logo.png"}),
+                output: Some("Image read successfully".into()),
+                images: vec![ImagePart {
+                    mime: "image/png".into(),
+                    uri: LOGO.into(),
+                    name: None,
+                }],
+                metadata: serde_json::Value::Null,
+            },
+        )
+        .item(
+            "a1",
+            ItemStatus::Completed,
+            reply("It is a 32×32 gradient from blue to magenta."),
+        );
+    script.apply(s, "Images");
+    // A snapshot draws one frame: start the thumbnail and let it finish first.
+    s.transcript.images.thumbnail(LOGO);
+    s.transcript.images.wait();
+    s.transcript.images.poll();
+}
+
+/// A long thread: 2,000 items of every kind, for the frame budget.
+pub fn stress(s: &mut State) {
+    let mut script = Script::default();
+    for turn in 0..250 {
+        let run = format!("r{turn}");
+        script.run(&run, RunStatus::Completed);
+        let id = |n: &str| format!("{turn}-{n}");
+        script
+            .item(
+                &id("u"),
+                ItemStatus::Completed,
+                user(&format!("Question {turn}: how does part {turn} work?")),
+            )
+            .item(
+                &id("r"),
+                ItemStatus::Completed,
+                TurnItemBody::Reasoning {
+                    text: "Reading the code first.\n\nThen the tests.".into(),
+                    streaming: false,
+                },
+            )
+            .item(
+                &id("t1"),
+                ItemStatus::Completed,
+                tool(
+                    "read",
+                    json!({"path": format!("src/part{turn}.rs")}),
+                    "1: fn part() {}",
+                ),
+            )
+            .item(
+                &id("t2"),
+                ItemStatus::Completed,
+                command("cargo test", "test result: ok. 12 passed", Some(0)),
+            )
+            .item(
+                &id("t3"),
+                ItemStatus::Completed,
+                tool(
+                    "grep",
+                    json!({"pattern": "part", "path": "src"}),
+                    "Found 3 matches",
+                ),
+            )
+            .item(
+                &id("f"),
+                ItemStatus::Completed,
+                TurnItemBody::FileChange {
+                    path: format!("src/part{turn}.rs"),
+                    diffs: vec![FilePatch {
+                        path: format!("src/part{turn}.rs"),
+                        patch: PATCH.into(),
+                        additions: 3,
+                        deletions: 1,
+                    }],
+                },
+            )
+            .item(&id("a"), ItemStatus::Completed, reply(MARKDOWN))
+            .item(
+                &id("us"),
+                ItemStatus::Completed,
+                TurnItemBody::Usage {
+                    usage: TokenUsage {
+                        input: 1200,
+                        output: 300,
+                        ..TokenUsage::default()
+                    },
+                },
+            );
+    }
+    script.apply(s, "2,000 items");
+}
+
+/// A real run on `opencode/big-pickle` (`apps/daemon/tests/e2e_transcript.rs`), as its snapshot.
+pub const REAL_RUN: &str = include_str!("fixtures/real-run.json");
+
+/// That run, every item as the transcript draws it.
+pub fn real_run(s: &mut State) {
+    let snapshot: ThreadSnapshot = serde_json::from_str(REAL_RUN).expect("the fixture is a thread snapshot");
+    open_snapshot(s, snapshot);
+    s.transcript
+        .expanded
+        .insert(format!("tool-{}", s.thread().expect("the thread").items[2].id));
+}
+
+/// Opens a thread as `snapshot` has it.
+pub fn open_snapshot(s: &mut State, snapshot: ThreadSnapshot) {
+    crate::scenes::projects(s);
+    let thread = snapshot.thread.id.clone();
+    s.select(thread.clone());
+    s.apply(Update::Stream {
+        topic: Topic::Thread(thread),
+        item: StreamItem::Thread(snapshot),
+    });
+}

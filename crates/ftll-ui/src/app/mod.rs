@@ -34,12 +34,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     // Sidebar & thread management
     sidebar::on_key(s, key, tx)
+        // Transcript: find in thread, and the zoomed image.
+        || thread::on_key(s, key, tx)
 }
 
 /// Runs at the start of every frame with the app clock in seconds. True when state changed.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // Sidebar & thread management
-    sidebar::poll(s, now, tx)
+    let sidebar = sidebar::poll(s, now, tx);
+    // Transcript: finished image decodes.
+    let thread = thread::poll(s, now, tx);
+    sidebar || thread
 }
 
 /// One line about the connection or the last failure, when there is something to say.
