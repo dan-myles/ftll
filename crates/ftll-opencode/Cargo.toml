@@ -1,0 +1,15 @@
+[package]
+name = "ftll-opencode"
+description = "Runs `opencode serve` and drives it as an FTLL backend"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ftll-backend.workspace = true
+ftll-protocol.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

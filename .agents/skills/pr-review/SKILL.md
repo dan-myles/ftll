@@ -125,7 +125,7 @@ Passed 39/40 rules.
 
 | # | Severity | Location | Failed Rule | Evidence |
 | - | -------- | -------- | ----------- | -------- |
-| 1 | Medium | `services/argo/openapi.json:12` | Regenerate the API document after changing an endpoint. | The document does not include `billingRefundsCreate`. |
+| 1 | Medium | `crates/ftll-protocol/src/lib.rs:12` | Bump `PROTOCOL_VERSION` after changing a message. | `Event::ToolStarted` gained a required field. |
 
 **Questions**
 
@@ -151,11 +151,10 @@ If there are no violations, say so clearly and include only material residual ri
 
 Common high-value checks in this repo:
 
-- Dependency changes use root catalog rules and avoid blind `bun add`.
-- Package-specific path aliases and import rules are followed.
-- `tsconfig*.json` files are not edited unless explicitly requested.
-- Web route data follows the loader/Suspense boundary rules in `apps/web/AGENTS.md`.
-- Component files follow the package's one-component-per-file and route-private component tree rules.
-- Database changes preserve the authored SQL and Atlas migration flow, and update the owning repository's SQL.
-- API changes commit all generated output together: Argo's `openapi.json` and the client's `src/generated/`. Review the `openapi.json` diff as the API change.
+- Dependencies are added to the root `[workspace.dependencies]` and used with `workspace = true`.
+- Crate dependencies point down (hosts → `ftll-ui` → `ftll-protocol`; `ftlld` → backends → `ftll-backend`).
+- `ftll-ui` and the hosts in `apps/` make no filesystem, git or process calls; they go through `ftlld`.
+- `ftll-protocol` changes bump `PROTOCOL_VERSION` when old peers would misread them.
+- Backend-specific features sit behind `Capabilities`, not new `Backend` methods.
+- The Rune rev changes in `Cargo.toml` and every `[patch.crates-io]` entry together.
 - Related docs are updated when behavior, env vars, commands, or structure changes.

@@ -1,0 +1,13 @@
+[package]
+name = "ftll-protocol"
+description = "Wire types between FTLL clients and the ftlld daemon"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

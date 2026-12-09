@@ -1,9 +1,0 @@
-# Varlock owns dotenv loading for every workspace.
-env = false
-
-# Every install links each workspace's own dependencies and nothing else, so a
-# workspace that forgets to declare a package fails instead of borrowing a
-# hoisted copy. The lockfile predates Bun's isolated default, so without this
-# a plain `bun install` would hoist.
-[install]
-linker = "isolated"

@@ -1,0 +1,12 @@
+[package]
+name = "ftll-ui"
+description = "FTLL's Rune views and state, shared by the desktop, web and mobile hosts"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+rune.workspace = true
+
+[lints]
+workspace = true

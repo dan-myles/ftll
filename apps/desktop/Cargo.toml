@@ -1,0 +1,16 @@
+[package]
+name = "ftll-desktop"
+description = "FTLL for macOS, Windows and Linux"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ftll"
+path = "src/main.rs"
+
+[dependencies]
+ftll-ui.workspace = true
+
+[lints]
+workspace = true

@@ -1,8 +1,5 @@
-# Every machine, CI run and Docker build compiles with the same toolchain;
-# `task install` installs it through mise, and rustup on first use in Docker. The arm64 target is Argo's Lambda
-# architecture.
+# Matches Rune's pinned toolchain. Bump together with the Rune rev in Cargo.toml.
 [toolchain]
-channel = "1.98.1"
-components = ["rustfmt", "clippy"]
-targets = ["aarch64-unknown-linux-gnu"]
-profile = "minimal"
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]

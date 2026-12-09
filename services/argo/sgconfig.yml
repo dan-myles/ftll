@@ -1,8 +1,0 @@
-# ast-grep checks the rules clippy cannot: which modules may use which
-# (docs/MODULES.md), which layers may use modules, and that SQL names its
-# columns. `task ci` runs
-# `ast-grep scan` here before clippy.
-ruleDirs:
-  - ast-grep/rules
-utilDirs:
-  - ast-grep/utils

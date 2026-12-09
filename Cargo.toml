@@ -1,136 +1,56 @@
-# The Rust workspace: deployable services in services/* and shared libraries in
-# crates/*. Every dependency version lives here, the Cargo counterpart of the
-# Bun catalog; crates declare what they use with `{ workspace = true }`.
 [workspace]
-members = ["services/*"]
 resolver = "3"
-
-# Turborepo discovers the crates natively and names this workspace's own
-# package after it (`turbo run lint --filter=ftll-rust`).
-[workspace.metadata]
-name = "ftll-rust"
+members = [
+    "apps/desktop",
+    "apps/daemon",
+    "crates/ftll-protocol",
+    "crates/ftll-backend",
+    "crates/ftll-opencode",
+    "crates/ftll-ui",
+]
 
 [workspace.package]
+version = "0.0.1"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.99"
 publish = false
 
-# Guardrails for people and agents alike: pedantic plus a handful of
-# restriction lints, adapted from uv, ruff, oxc, and rolldown. Everything warns
-# here and `task ci` fails on any warning, so iteration stays unblocked while
-# nothing lands with a warning. A lint that must be silenced takes
-# `#[expect(lint, reason = "...")]`, never `#[allow]`: the reason documents it,
-# and the expectation fails once the code no longer needs it.
+[workspace.dependencies]
+# Ours
+ftll-protocol = { path = "crates/ftll-protocol" }
+ftll-backend = { path = "crates/ftll-backend" }
+ftll-opencode = { path = "crates/ftll-opencode" }
+ftll-ui = { path = "crates/ftll-ui" }
+
+# Rune is pre-release and git-only. Bump `rev` here and in every [patch.crates-io] entry
+# below together: Cargo treats each (url, rev) pair as a separate source.
+rune = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "process", "sync", "time", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
-unreachable_pub = "warn"
-unused_qualifications = "warn"
-unit_bindings = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-# Pedantic lints that cost more than they catch.
-missing_errors_doc = "allow"
-missing_panics_doc = "allow"
-module_name_repetitions = "allow"
-must_use_candidate = "allow"
-similar_names = "allow"
-too_many_lines = "allow"
-# Wire types mirror their API's field names, and foreign struct fields take
-# `Default::default()` without naming a type from a crate Argo doesn't depend on.
-default_trait_access = "allow"
-struct_field_names = "allow"
-# axum's extractor traits return futures, and `async fn` is how they're written.
-unused_async_trait_impl = "allow"
-# Return errors instead of panicking. Tests may unwrap (see clippy.toml).
-expect_used = "warn"
-panic = "warn"
-todo = "warn"
-unimplemented = "warn"
-unreachable = "warn"
-unwrap_used = "warn"
-get_unwrap = "warn"
-string_slice = "warn"
-exit = "warn"
-# Output goes through tracing.
-dbg_macro = "warn"
-print_stderr = "warn"
-print_stdout = "warn"
-# Silencing is explicit and self-cleaning.
-allow_attributes = "warn"
-allow_attributes_without_reason = "warn"
-# Results and futures are never dropped by accident.
-let_underscore_must_use = "warn"
-unused_result_ok = "warn"
-# Style the codebase already follows.
-clone_on_ref_ptr = "warn"
-empty_structs_with_brackets = "warn"
-redundant_clone = "warn"
-rest_pat_in_fully_bound_structs = "warn"
-self_named_module_files = "warn"
-str_to_string = "warn"
-try_err = "warn"
 
-[workspace.dependencies]
-aes = "0.9"
-# Pinned exactly: 0.16 is the line built on schemars 1, and it is still in alpha.
-aide = { version = "=0.16.0-alpha.4", features = ["axum", "axum-json", "axum-query"] }
-anyhow = "1"
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio"] }
-base64 = "0.23"
-bytes = "1"
-cbc = { version = "0.2", features = ["alloc"] }
-chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
-futures = "0.3"
-hex = "0.4"
-hmac = "0.13"
-http = "1"
-jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto"] }
-lambda_http = { version = "1.3", default-features = false, features = ["apigw_http", "opentelemetry"] }
-opentelemetry = "0.33"
-opentelemetry-http = "0.33"
-opentelemetry-appender-tracing = "0.33"
-opentelemetry-aws = { version = "0.21", default-features = false, features = ["detector-aws-lambda"] }
-opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "logs", "reqwest-blocking-client", "trace"] }
-# Decodes the OTLP the browser sends to Argo's relay, JSON included, and
-# re-encodes it as protobuf for the backend.
-opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic-messages", "logs", "trace", "with-serde"] }
-opentelemetry_sdk = { version = "0.33", features = ["rt-tokio"] }
-pbkdf2 = "0.13"
-percent-encoding = "2"
-prost = "0.14"
-rand = "0.10"
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "query", "rustls"] }
-reqwest-middleware = { version = "0.5", default-features = false, features = ["json", "query"] }
-# Without an `opentelemetry_*` feature it only opens client spans, and never
-# sends `traceparent` to the third parties Argo calls.
-reqwest-tracing = { version = "0.7", default-features = false }
-# Errors only: Argo's traces and logs go to the OTLP backend. No panic hook,
-# because tower-http's CatchPanicLayer already logs a panic as a defect.
-# `tower` gives every request its own hub, so one request's user never
-# reaches another's issues.
-sentry = { version = "0.49", default-features = false, features = ["backtrace", "contexts", "reqwest", "rustls", "tower", "tracing"] }
-schemars = { version = "1", features = ["chrono04", "uuid1"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha1 = "0.11"
-sha2 = "0.11"
-strum = { version = "0.28", features = ["derive"] }
-sqlx = { version = "0.9", default-features = false, features = ["chrono", "macros", "postgres", "runtime-tokio", "tls-rustls-ring-webpki", "uuid"] }
-subtle = "2"
-thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
-tower = { version = "0.5", default-features = false }
-tower-http = { version = "0.6", features = ["catch-panic", "request-id", "sensitive-headers", "set-header", "timeout", "trace"] }
-tracing = "0.1"
-tracing-opentelemetry = "0.34"
-tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "env-filter", "fmt", "json", "registry", "std"] }
-url = "2"
-uuid = { version = "1", features = ["serde", "v4"] }
+# Rune ships patched copies of these; apps that build Rune must patch them too.
+# See https://github.com/anomalyco/rune/blob/dev/crates/rune/README.md
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
 
-# Small, fast Lambda binaries.
-[profile.release]
-codegen-units = 1
-lto = "thin"
-strip = true
+[profile.dev.package."*"]
+opt-level = 2

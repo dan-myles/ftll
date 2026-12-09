@@ -1,6 +1,7 @@
-# sqlx checks each query at compile time against its crate's `.sqlx/` cache,
-# which `task db:prepare` writes from `db/schema.sql`, so builds, clippy, and
-# the Lambda image never need a database. `cargo sqlx prepare` overrides this
-# for its own run.
-[env]
-SQLX_OFFLINE = "true"
+[net]
+git-fetch-with-cli = true
+
+[alias]
+desktop = "run -p ftll-desktop --bin ftll"
+daemon = "run -p ftll-daemon --bin ftlld"
+lint = "clippy --workspace --all-targets -- -D warnings"
