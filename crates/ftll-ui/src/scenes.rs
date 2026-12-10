@@ -163,6 +163,11 @@ pub const SCENES: &[Scene] = &[
     ("hub", crate::hub::scenes::page),
     ("hub-waiting", crate::hub::scenes::waiting),
     ("hub-empty", crate::hub::scenes::empty),
+    // Memory (H2)
+    ("hub-memory", crate::hub::memory::scenes::rules),
+    ("hub-memory-history", crate::hub::memory::scenes::history),
+    ("hub-memory-habits", crate::hub::memory::scenes::habits),
+    ("hub-memory-edit", crate::hub::memory::scenes::edit),
     ("swarms", crate::hub::scenes::sidebar),
     // Automations
     ("automations", crate::hub::automation::scenes::list),

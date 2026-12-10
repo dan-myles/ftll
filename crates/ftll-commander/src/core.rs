@@ -134,6 +134,8 @@ impl Core {
                 &crate::settings::SETTINGS,
                 // Automations
                 &crate::scheduler::SCHEDULER,
+                // Memory (H2)
+                &crate::hub::memory::MEMORY,
             ],
         )?;
         let registry = Registry::load(store.conn())?;
@@ -175,6 +177,10 @@ impl Core {
             scheduler: crate::hub::Signal::default(),
         };
         core.recover()?;
+        // Memory (H2): the disk back to the committed revisions.
+        if let Err(error) = crate::hub::memory::reconcile(&core) {
+            tracing::warn!(%error, "could not check the memory files against their revisions");
+        }
         Ok(core)
     }
 

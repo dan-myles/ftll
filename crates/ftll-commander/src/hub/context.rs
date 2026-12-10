@@ -1,7 +1,8 @@
 //! The context block every thread of a hub project gets on its session before each turn, built
 //! here from the commander's state when its satellite asks (`hub.context`). A thread whose project
 //! has no hub on gets none. Capped at [`CONTEXT_CAP`] characters; what is cut says which tool call
-//! reads the rest. Memory and the Board join it as their units land.
+//! reads the rest. Memory (H2) reads each file's current revision, never the disk; the Board joins
+//! it as its unit lands.
 //!
 //! [`CONTEXT_CAP`]: ftll_protocol::hub::project::CONTEXT_CAP
 
@@ -64,7 +65,9 @@ pub fn context(core: &Core, machine: &MachineId, thread: &ThreadId) -> crate::Re
             "Role: a thread in this project. Its orchestrator is thread {pm}.\n"
         )),
     }
-    head.push_str("Memory: none yet. Board: no tasks yet.\n");
+    // Memory (H2)
+    head.push_str(&super::memory::preview(conn, &row.project)?);
+    head.push_str("Board: no tasks yet.\n");
     let mut tail = String::new();
     if let Some(models) = row.settings.worker_models.as_ref().filter(|m| !m.is_empty()) {
         tail.push_str(&format!("Preferred worker models: {}\n", models.join(", ")));

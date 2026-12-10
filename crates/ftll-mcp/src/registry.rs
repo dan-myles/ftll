@@ -35,7 +35,7 @@ impl Registry {
         Self::default()
     }
 
-    /// Every tool this crate defines: `thread`, `machines`, `ask_user`.
+    /// Every tool this crate defines: `thread`, `machines`, `ask_user`, `project_hub`, `project_memory`.
     pub fn with_defaults() -> Self {
         let mut registry = Self::new();
         for spec in crate::tools::defaults() {
@@ -68,7 +68,10 @@ mod tests {
     fn a_unit_adds_its_tool_beside_the_defaults() {
         let mut registry = Registry::with_defaults();
         let names: Vec<_> = registry.tools().iter().map(|t| t.name).collect();
-        assert_eq!(names, ["thread", "machines", "ask_user", "project_hub"]);
+        assert_eq!(
+            names,
+            ["thread", "machines", "ask_user", "project_hub", "project_memory"]
+        );
         registry.add(ToolSpec {
             name: "project_board",
             description: "The project's Board.",

@@ -6,12 +6,15 @@
 //! - Pressing it opens the swarm's page in the main column: the [`overview`] on the left, the
 //!   orchestrator's chat (its PM thread, the ordinary thread view) beside it.
 //! - A project's menu starts or stops its swarm. Stopping keeps its data and threads.
+//! - Over the chat, tabs switch it with the swarm's [`memory`] (H2).
 //!
 //! Every change is a `hub.*` command; what changed comes back on the stream.
 
 // Automations
 pub mod automation;
 pub mod keys;
+// Memory (H2)
+pub mod memory;
 pub mod notify;
 pub mod overview;
 pub mod scenes;
@@ -48,6 +51,8 @@ pub struct HubUi {
     // Automations
     /// The Automations screen and its editor ([`automation`]).
     pub automations: automation::AutomationsUi,
+    // Memory (H2)
+    pub memory: memory::MemoryUi,
 }
 
 impl State {
@@ -59,6 +64,8 @@ impl State {
     /// Folds the commander's hubs into the sidebar's swarm rows, hides their orchestrators'
     /// threads from the Threads section, and keeps an open swarm page on its current chat.
     pub(crate) fn hub_sync(&mut self) {
+        // Memory (H2)
+        self.memory_sync();
         let hubs = &self.store.hubs;
         self.orchestrators = hubs
             .hubs
@@ -91,6 +98,10 @@ impl State {
         self.hub.automations.open = false;
         // Settings and providers: one screen in the main column at a time.
         self.sidebar.settings = false;
+        // Memory (H2): another swarm's page starts on its chat.
+        if self.hub.memory.project.as_ref() != Some(&project) {
+            self.hub.memory = memory::MemoryUi::default();
+        }
         if let Some(pm) = self.hub_of(&project).and_then(|hub| hub.pm.clone()) {
             self.select(pm);
         } else {
@@ -221,10 +232,15 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .w_full()
         .h(0.0)
         .child(
-            overview::view(s, th, project)
-                .w(overview_width(window.0))
-                .h_full()
-                .border_sides(glass::RIGHT, th.line),
+            // Memory (H2): while its tab is open, the memory's index takes the overview's place.
+            if memory_open(s, project) {
+                memory::list(s, th)
+            } else {
+                overview::view(s, th, project)
+            }
+            .w(overview_width(window.0))
+            .h_full()
+            .border_sides(glass::RIGHT, th.line),
         )
         .child(
             rune::col()
@@ -233,8 +249,16 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .shrink()
                 .w(0.0)
                 .h_full()
+                // Memory (H2): Chat and Memory tabs over a started swarm.
+                .children(
+                    s.hub_of(project)
+                        .is_some_and(|h| h.enabled)
+                        .then(|| memory::tabs(s, th)),
+                )
                 .child(if s.hub_of(project).is_some_and(|h| !h.enabled) {
                     start(th, project)
+                } else if memory_open(s, project) {
+                    memory::view(s, th)
                 } else if s.selected.is_some() {
                     crate::thread::view(s, th, window)
                 } else {
@@ -253,6 +277,13 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                         )
                 }),
         )
+}
+
+/// Whether `project`'s page shows its Memory tab (H2).
+fn memory_open(s: &State, project: &ProjectId) -> bool {
+    s.hub.memory.open
+        && s.hub.memory.project.as_ref() == Some(project)
+        && s.hub_of(project).is_some_and(|h| h.enabled)
 }
 
 /// A swarm set up but never started: what it does, and the one way to begin.

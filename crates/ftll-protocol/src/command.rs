@@ -328,6 +328,9 @@ pub enum Command {
     // Files panel
     #[serde(untagged)]
     Files(crate::files::Command),
+    // Memory (H2)
+    #[serde(untagged)]
+    Memory(crate::hub::memory::Command),
 }
 
 impl Command {
@@ -351,6 +354,8 @@ impl Command {
                 // machine it names.
                 | Command::Settings(_)
                 | Command::Provider(_)
+                // Memory (H2)
+                | Command::Memory(_)
         )
     }
 }
@@ -542,4 +547,7 @@ pub enum Reply {
     // Automations
     #[serde(untagged)]
     Automation(crate::automation::Reply),
+    // Memory (H2)
+    #[serde(untagged)]
+    Memory(crate::hub::memory::Reply),
 }

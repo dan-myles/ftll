@@ -98,6 +98,8 @@ fn hub() -> Hub {
             ),
         ],
         alert: None,
+        // Memory (H2)
+        memory: Default::default(),
     }
 }
 

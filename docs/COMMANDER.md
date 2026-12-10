@@ -1280,6 +1280,13 @@ Evidence: revision conflict on a stale `expected_revision`; a worker cannot writ
 refused; promote a habit from the UI and it appears in `INSTRUCTIONS.md` with a user-signed
 revision. Runtime tests and snaps for the tab. big-pickle: told to append one exact line to
 `facts/test.md`, and the file has it.
+- **As built.** SQLite holds every revision's full text (subject `memory`); the file in
+  `<commander>/projects/<id>/memory/` is written first (exclusive temp file, rename) and the row
+  commits after, and every start puts the disk back to the rows. Context injection reads rows,
+  never the disk. Changes run under the core's lock with a receipt per request id. The UI calls
+  `INSTRUCTIONS.md` Rules and `MEMORY.md` Notes; Requests and Habits sit under them in the index.
+  Evidence: `ftll-commander` `tests/it/tools/memory.rs`, `tests/it/memory.rs`; `ftll-ui`
+  `hub::memory::tests`; scenes `hub-memory*`; `scripts/e2e/memory.sh`.
 
 **H3 — Board.** Depends: H1, C7.
 Scope: tasks, dependencies, leases, review state and cap, channels, posts, mentions, peer notices;

@@ -230,6 +230,8 @@ impl MachineCommand {
             },
             // Settings and providers: the commander forwards `provider.*` itself.
             C::Settings(_) | C::Provider(_) => Target::Commander,
+            // Memory (H2)
+            C::Memory(_) => Target::Commander,
         }
     }
 }

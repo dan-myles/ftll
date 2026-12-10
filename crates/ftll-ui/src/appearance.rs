@@ -100,7 +100,8 @@ impl State {
     pub fn live(&self) -> bool {
         // Onboarding: its running work and a wait for a machine step the same pacer.
         // Settings and providers: a screen in the main column hides the transcript.
-        (self.running() && !self.sidebar.settings && !self.machines.open)
+        // Memory (H2): the swarm's Memory tab hides its chat too.
+        (self.running() && !self.sidebar.settings && !self.machines.open && !self.memory_hides_chat())
             || self.onboarding.open && self.onboarding.live()
     }
 

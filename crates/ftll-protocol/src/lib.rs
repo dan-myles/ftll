@@ -121,7 +121,8 @@ use serde::{Deserialize, Serialize};
 ///.
 /// 34: automations: `automation.*` commands, replies and events, `subscribe_automations` and
 /// `StreamItem::Automations`, and the `automation_fired` inbox kind (30 to 33 are other units').
-pub const PROTOCOL_VERSION: u32 = 34;
+/// 35: a swarm's memory: `memory.*` commands and replies, and `Hub::memory`.
+pub const PROTOCOL_VERSION: u32 = 35;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

@@ -1,0 +1,1088 @@
+//! A swarm's Memory (unit H2): the tab beside its orchestrator's chat. The commander keeps the
+//! files and every revision (`ftll_protocol::hub::memory`); this asks for them with `memory.*`
+//! and draws them. Words the user sees: **Rules** (`INSTRUCTIONS.md`), **Notes** (`MEMORY.md`),
+//! **Facts**, **Topics**, **Journal** (`episodic/`), **Your requests** and **Proposed habits**.
+//!
+//! - The index ([`list`]) takes the overview's column while the tab is open; the picked file
+//!   renders as the transcript renders Markdown, with its History: each revision, what it
+//!   changed, and Revert.
+//! - Requests close and reopen here, and habits are kept, dismissed or promoted into the rules,
+//!   each as the user.
+//! - A reply is used only while it still answers what shows: the same project, the same file.
+//!   The hub's memory summary moving (an agent wrote) reads the list and the open file again.
+
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
+use ftll_client::Update;
+use ftll_protocol::hub::memory::{
+    self as wire, Actor, File, Habit, HabitAction, HabitState, Revision, Section, Summary, UserRequest,
+};
+use ftll_protocol::{Command, ErrorCode, ProjectId, Reply, RequestId};
+use rune::{El, ScrollSpec, TextEdit, col, row, text_input};
+
+use super::overview::{ago, heading};
+
+pub mod scenes;
+#[cfg(test)]
+mod tests;
+
+use crate::app::State;
+use crate::theme::parts::{self, PanelTab, Tone};
+use crate::theme::{self, Theme, glass, icon, motion, radius, size, space, text};
+
+/// The reader's measure, as the transcript's.
+const MEASURE: f32 = 680.0;
+
+/// What the list has picked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pick {
+    File(String),
+    Requests,
+    Habits,
+}
+
+impl Default for Pick {
+    fn default() -> Self {
+        Pick::File(wire::RULES.to_owned())
+    }
+}
+
+/// The project's memory as the last listing gave it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Listing {
+    pub summary: Summary,
+    pub files: Vec<File>,
+    pub requests: Vec<UserRequest>,
+    pub habits: Vec<Habit>,
+}
+
+/// A file's text at one revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    pub path: String,
+    pub revision: u64,
+    pub text: String,
+}
+
+/// What a request in flight asked, to know whether its answer still fits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Asked {
+    List(ProjectId),
+    Read(ProjectId, String),
+    History(ProjectId, String),
+    Diff(ProjectId, String, u64),
+    /// A change: its answer reads what it touched again.
+    Change(ProjectId),
+    /// The editor's save of a file.
+    Save(ProjectId, String),
+}
+
+/// A file open in the editor: where it started, so a save says which revision it builds on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Editing {
+    pub path: String,
+    /// The revision the edit started from, sent as `expected_revision`.
+    pub base: u64,
+    pub saving: bool,
+    /// The file changed since the edit started: the save waits on the user's choice.
+    pub conflict: bool,
+    /// The other version shows under the notice.
+    pub theirs: bool,
+}
+
+/// What the Memory tab holds between frames.
+#[derive(Debug, Default)]
+pub struct MemoryUi {
+    /// The tab shows instead of the chat.
+    pub open: bool,
+    /// The project whose memory this holds.
+    pub project: Option<ProjectId>,
+    pub listing: Option<Listing>,
+    /// The memory summary revision the listing was asked at.
+    pub seen: Option<u64>,
+    pub pick: Pick,
+    pub file: Option<Shown>,
+    /// History shows for the picked file.
+    pub history: bool,
+    pub revisions: Vec<Revision>,
+    /// The revision picked in the history, and what it changed.
+    pub revision: Option<u64>,
+    pub diff: Option<(u64, String)>,
+    asked: HashMap<RequestId, Asked>,
+    pub error: Option<String>,
+    /// The editor, while a file is being edited, and its text.
+    pub editing: Option<Editing>,
+    pub draft: TextEdit,
+}
+
+/// Whether the user edits `path` here: every file but the journal, which agents keep.
+pub fn editable(path: &str) -> bool {
+    !matches!(wire::check_path(path), Ok(Section::Journal) | Err(_))
+}
+
+impl State {
+    fn memory_ask(&mut self, command: wire::Command, asked: Asked) {
+        if let Some(id) = self.send(Command::Memory(command)) {
+            self.hub.memory.asked.insert(id, asked);
+        }
+    }
+
+    /// Shows the open swarm's Memory tab, reading its memory.
+    pub fn open_memory(&mut self) {
+        let Some(project) = self.hub.open.clone() else {
+            return;
+        };
+        let memory = &mut self.hub.memory;
+        memory.open = true;
+        if memory.project.as_ref() != Some(&project) {
+            *memory = MemoryUi {
+                open: true,
+                project: Some(project),
+                ..MemoryUi::default()
+            };
+        }
+        self.memory_refresh();
+    }
+
+    /// Whether the open swarm page shows its Memory tab, so its chat (and anything live in it)
+    /// is hidden.
+    pub(crate) fn memory_hides_chat(&self) -> bool {
+        let memory = &self.hub.memory;
+        memory.open && self.hub.open.is_some() && memory.project == self.hub.open
+    }
+
+    /// Back to the orchestrator's chat.
+    pub fn open_chat(&mut self) {
+        self.hub.memory.open = false;
+    }
+
+    /// Reads the listing, the picked file and its history (when shown) again.
+    fn memory_refresh(&mut self) {
+        let Some(project) = self.hub.memory.project.clone() else {
+            return;
+        };
+        self.hub.memory.seen = self.hub_of(&project).map(|hub| hub.memory.revision);
+        self.memory_ask(
+            wire::Command::List {
+                project: project.clone(),
+            },
+            Asked::List(project.clone()),
+        );
+        if let Pick::File(path) = self.hub.memory.pick.clone() {
+            self.memory_ask(
+                wire::Command::Read {
+                    project: project.clone(),
+                    path: path.clone(),
+                    revision: None,
+                },
+                Asked::Read(project.clone(), path.clone()),
+            );
+            if self.hub.memory.history {
+                self.memory_ask(
+                    wire::Command::History {
+                        project: project.clone(),
+                        path: path.clone(),
+                    },
+                    Asked::History(project, path),
+                );
+            }
+        }
+    }
+
+    /// On each hub snapshot: an open Memory tab whose project's memory moved reads it again, and
+    /// a page that moved to another swarm drops what it held.
+    pub(crate) fn memory_sync(&mut self) {
+        let open = self.hub.open.clone();
+        let memory = &mut self.hub.memory;
+        if memory.project.is_some() && memory.project != open {
+            *memory = MemoryUi::default();
+            return;
+        }
+        if !memory.open {
+            return;
+        }
+        let Some(project) = memory.project.clone() else {
+            return;
+        };
+        let now = self.hub_of(&project).map(|hub| hub.memory.revision);
+        if now.is_some() && now != self.hub.memory.seen {
+            self.memory_refresh();
+        }
+    }
+
+    /// Picks what the reader shows.
+    pub fn memory_pick(&mut self, pick: Pick) {
+        let memory = &mut self.hub.memory;
+        if memory.pick == pick {
+            return;
+        }
+        memory.pick = pick;
+        memory.editing = None;
+        memory.file = None;
+        memory.history = false;
+        memory.revisions.clear();
+        memory.revision = None;
+        memory.diff = None;
+        memory.error = None;
+        self.memory_refresh();
+    }
+
+    /// Opens the picked file in the editor, from the revision it shows.
+    pub fn memory_edit(&mut self) {
+        let memory = &mut self.hub.memory;
+        let Some(file) = memory.file.as_ref().filter(|f| editable(&f.path)) else {
+            return;
+        };
+        memory.draft = TextEdit::new(file.text.clone());
+        memory.history = false;
+        memory.error = None;
+        memory.editing = Some(Editing {
+            path: file.path.clone(),
+            base: file.revision,
+            saving: false,
+            conflict: false,
+            theirs: false,
+        });
+    }
+
+    /// Leaves the editor, dropping the edit.
+    pub fn memory_cancel_edit(&mut self) {
+        self.hub.memory.editing = None;
+        self.hub.memory.error = None;
+    }
+
+    /// Saves the edit as the user, on the revision it started from. After a conflict, `mine`
+    /// keeps it over the version shown now: the user chose, so it builds on that one.
+    pub fn memory_save(&mut self, mine: bool) {
+        let Some(project) = self.hub.memory.project.clone() else {
+            return;
+        };
+        let current = self
+            .hub
+            .memory
+            .file
+            .as_ref()
+            .map(|f| (f.path.clone(), f.revision));
+        let Some(editing) = self.hub.memory.editing.as_mut() else {
+            return;
+        };
+        if editing.saving || (editing.conflict && !mine) {
+            return;
+        }
+        if mine {
+            match current {
+                Some((path, revision)) if path == editing.path && revision > editing.base => {
+                    editing.base = revision;
+                    editing.conflict = false;
+                    editing.theirs = false;
+                }
+                _ => return,
+            }
+        }
+        editing.saving = true;
+        let (path, base) = (editing.path.clone(), editing.base);
+        let text = self.hub.memory.draft.text.clone();
+        self.memory_ask(
+            wire::Command::Write {
+                project: project.clone(),
+                path: path.clone(),
+                text,
+                expected_revision: base,
+            },
+            Asked::Save(project, path),
+        );
+    }
+
+    /// Shows or hides the version that changed under the edit.
+    pub fn memory_toggle_theirs(&mut self) {
+        if let Some(editing) = self.hub.memory.editing.as_mut() {
+            editing.theirs = !editing.theirs;
+        }
+    }
+
+    /// Shows the picked file's history, or the file again.
+    pub fn memory_toggle_history(&mut self) {
+        let memory = &mut self.hub.memory;
+        memory.history = !memory.history;
+        memory.revision = None;
+        memory.diff = None;
+        if memory.history {
+            self.memory_refresh();
+        }
+    }
+
+    /// Shows what `revision` of the picked file changed.
+    pub fn memory_pick_revision(&mut self, revision: u64) {
+        let (Some(project), Pick::File(path)) =
+            (self.hub.memory.project.clone(), self.hub.memory.pick.clone())
+        else {
+            return;
+        };
+        self.hub.memory.revision = Some(revision);
+        self.hub.memory.diff = None;
+        self.memory_ask(
+            wire::Command::Diff {
+                project: project.clone(),
+                path: path.clone(),
+                revision,
+            },
+            Asked::Diff(project, path, revision),
+        );
+    }
+
+    /// Makes the picked file what it was at `revision`, from the revision it is at now.
+    pub fn memory_revert(&mut self, revision: u64) {
+        let (Some(project), Pick::File(path)) =
+            (self.hub.memory.project.clone(), self.hub.memory.pick.clone())
+        else {
+            return;
+        };
+        let Some(expected) = self.hub.memory.file.as_ref().map(|f| f.revision) else {
+            return;
+        };
+        self.memory_ask(
+            wire::Command::Revert {
+                project: project.clone(),
+                path,
+                revision,
+                expected_revision: expected,
+            },
+            Asked::Change(project),
+        );
+    }
+
+    pub fn memory_habit(&mut self, habit: u32, action: HabitAction) {
+        let Some(project) = self.hub.memory.project.clone() else {
+            return;
+        };
+        self.memory_ask(
+            wire::Command::Habit {
+                project: project.clone(),
+                habit,
+                action,
+            },
+            Asked::Change(project),
+        );
+    }
+
+    pub fn memory_request(&mut self, request: u32, open: bool) {
+        let Some(project) = self.hub.memory.project.clone() else {
+            return;
+        };
+        self.memory_ask(
+            wire::Command::RequestSet {
+                project: project.clone(),
+                request,
+                open,
+            },
+            Asked::Change(project),
+        );
+    }
+
+    /// Answers to `memory.*`, used only while they fit what the tab shows.
+    pub(crate) fn memory_update(&mut self, update: &Update) {
+        let (request, outcome) = match update {
+            Update::Replied { request, reply } => (request, Ok(reply)),
+            Update::Failed { request, error, .. } => (request, Err(error)),
+            _ => return,
+        };
+        let Some(asked) = self.hub.memory.asked.remove(request) else {
+            return;
+        };
+        let memory = &mut self.hub.memory;
+        let project = memory.project.clone();
+        let picked = match &memory.pick {
+            Pick::File(path) => Some(path.clone()),
+            _ => None,
+        };
+        let fits = match &asked {
+            Asked::List(p) | Asked::Change(p) => Some(p) == project.as_ref(),
+            Asked::Save(p, path) => {
+                Some(p) == project.as_ref() && memory.editing.as_ref().is_some_and(|e| &e.path == path)
+            }
+            Asked::Read(p, path) | Asked::History(p, path) => {
+                Some(p) == project.as_ref() && Some(path) == picked.as_ref()
+            }
+            Asked::Diff(p, path, revision) => {
+                Some(p) == project.as_ref()
+                    && Some(path) == picked.as_ref()
+                    && memory.revision == Some(*revision)
+            }
+        };
+        if !fits {
+            return;
+        }
+        let reply = match outcome {
+            Ok(Reply::Memory(reply)) => reply.clone(),
+            Ok(_) => return,
+            Err(error) if matches!(asked, Asked::Save(..)) => {
+                // The editor keeps the text; a conflict waits on the user's choice.
+                let conflict = error.code == ErrorCode::Conflict;
+                if let Some(editing) = memory.editing.as_mut() {
+                    editing.saving = false;
+                    editing.conflict |= conflict;
+                }
+                memory.error = (!conflict).then(|| error.message.clone());
+                if conflict {
+                    self.memory_refresh();
+                }
+                return;
+            }
+            Err(error) => {
+                let conflict = error.code == ErrorCode::Conflict;
+                memory.error = Some(if conflict {
+                    "This changed somewhere else first. It shows as it is now.".to_owned()
+                } else {
+                    error.message.clone()
+                });
+                if conflict {
+                    self.memory_refresh();
+                }
+                return;
+            }
+        };
+        match reply {
+            wire::Reply::Listing {
+                summary,
+                files,
+                requests,
+                habits,
+                ..
+            } => {
+                memory.listing = Some(Listing {
+                    summary,
+                    files,
+                    requests,
+                    habits,
+                });
+                // A change's answer: what it touched reads again.
+                if matches!(asked, Asked::Change(_)) {
+                    memory.error = None;
+                    self.memory_refresh();
+                }
+            }
+            wire::Reply::File {
+                path, revision, text, ..
+            } => {
+                // A newer answer never gives way to an older one.
+                let newer = memory
+                    .file
+                    .as_ref()
+                    .is_none_or(|f| f.path != path || revision >= f.revision);
+                if newer {
+                    memory.file = Some(Shown { path, revision, text });
+                }
+            }
+            wire::Reply::History { revisions, .. } => memory.revisions = revisions,
+            wire::Reply::Diff { revision, patch, .. } => memory.diff = Some((revision, patch)),
+            wire::Reply::Written { .. } => {
+                if matches!(asked, Asked::Save(..)) {
+                    memory.editing = None;
+                }
+                memory.error = None;
+                memory.revision = None;
+                memory.diff = None;
+                self.memory_refresh();
+            }
+        }
+    }
+}
+
+/// The tab strip over the swarm page's right column: Chat and Memory.
+pub fn tabs(s: &State, th: &Theme) -> El {
+    let specs = [
+        PanelTab {
+            key: "swarm-chat",
+            name: "Chat",
+            icon: &icon::MESSAGES_SQUARE,
+        },
+        PanelTab {
+            key: "swarm-memory",
+            name: "Memory",
+            icon: &icon::FILE_TEXT,
+        },
+    ];
+    let on = usize::from(s.hub.memory.open);
+    let strip = parts::panel_tabs(th, &specs, on, false, |tab, n| {
+        if n == 0 {
+            tab.on_press(|s: &mut State| s.open_chat())
+        } else {
+            tab.on_press(|s: &mut State| s.open_memory())
+        }
+    })
+    .key("hub-tabs");
+    row()
+        .key("hub-tabs-head")
+        .w_full()
+        .h(size::BAR)
+        .px(space::X2)
+        .center_y()
+        .border_sides(glass::BOTTOM, th.line)
+        .child(strip)
+}
+
+/// The words for who made a revision.
+fn by(actor: Actor) -> &'static str {
+    match actor {
+        Actor::User => "you",
+        Actor::Pm => "the orchestrator",
+        Actor::Captain => "a captain",
+        Actor::Worker => "an agent",
+        Actor::Dream => "a dream",
+        Actor::System => "FTLL",
+    }
+}
+
+/// A file's name in the list: its stem.
+fn stem(path: &str) -> &str {
+    let name = path.rsplit_once('/').map_or(path, |(_, name)| name);
+    name.strip_suffix(".md").unwrap_or(name)
+}
+
+/// The words a file goes by in the reader's head.
+fn title(path: &str) -> String {
+    match wire::check_path(path) {
+        Ok(Section::Rules) => "Rules".into(),
+        Ok(Section::Notes) => "Notes".into(),
+        _ => stem(path).to_owned(),
+    }
+}
+
+fn count(th: &Theme, n: usize) -> Option<El> {
+    (n > 0).then(|| text::line(th, n.to_string(), text::FIGURE).color(th.ink3))
+}
+
+fn pick_row(th: &Theme, key: String, label: &str, selected: bool, tail: Option<El>, pick: Pick) -> El {
+    parts::nav_row(th, label, selected, tail)
+        .key(key)
+        .on_press(move |s: &mut State| s.memory_pick(pick.clone()))
+}
+
+/// The memory's index, in the swarm page's left column while the Memory tab is open: Rules with
+/// the habits proposed for them, Notes with the requests kept in them, then the three folders.
+pub fn list(s: &State, th: &Theme) -> El {
+    let listing = s.hub.memory.listing.as_ref();
+    let pick = &s.hub.memory.pick;
+    let picked = |path: &str| matches!(pick, Pick::File(p) if p == path);
+    let requests = listing.map_or(0, |l| l.requests.iter().filter(|r| r.open).count());
+    let habits = listing.map_or(0, |l| {
+        l.habits
+            .iter()
+            .filter(|h| matches!(h.state, HabitState::Probation | HabitState::Kept))
+            .count()
+    });
+    let mut rows: Vec<El> = vec![
+        pick_row(
+            th,
+            "memory-rules".into(),
+            "Rules",
+            picked(wire::RULES),
+            None,
+            Pick::File(wire::RULES.into()),
+        ),
+        pick_row(
+            th,
+            "memory-habits".into(),
+            "Proposed habits",
+            *pick == Pick::Habits,
+            count(th, habits),
+            Pick::Habits,
+        ),
+        pick_row(
+            th,
+            "memory-notes".into(),
+            "Notes",
+            picked(wire::NOTES),
+            None,
+            Pick::File(wire::NOTES.into()),
+        ),
+        pick_row(
+            th,
+            "memory-requests".into(),
+            "Your requests",
+            *pick == Pick::Requests,
+            count(th, requests),
+            Pick::Requests,
+        ),
+    ];
+    let files = listing.map(|l| l.files.as_slice()).unwrap_or_default();
+    for (section, name, glyph) in [
+        (Section::Facts, "Facts", &icon::FILE_TEXT),
+        (Section::Topics, "Topics", &icon::LIST_TREE),
+        (Section::Journal, "Journal", &icon::CLOCK),
+    ] {
+        let of: Vec<&File> = files.iter().filter(|f| f.section == section).collect();
+        rows.push(heading(
+            th,
+            &format!("memory-{}", name.to_lowercase()),
+            glyph,
+            name,
+            Some(of.len()),
+        ));
+        if of.is_empty() {
+            rows.push(
+                row()
+                    .w_full()
+                    .h(size::ROW)
+                    .px(space::X2)
+                    .center_y()
+                    .child(text::line(th, "None yet", text::UI).color(th.ink3)),
+            );
+        }
+        for file in of {
+            rows.push(pick_row(
+                th,
+                format!("memory-file-{}", file.path),
+                stem(&file.path),
+                picked(&file.path),
+                None,
+                Pick::File(file.path.clone()),
+            ));
+        }
+    }
+    col()
+        .key("memory-list")
+        .role("navigation")
+        .label("Memory")
+        .h_full()
+        .px(space::X2)
+        .pt(space::X4)
+        .pb(space::X4)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .children(rows)
+}
+
+/// The reader's head: what shows, where it stands, and the one action it has.
+fn reader_head(th: &Theme, name: &str, meta: String, action: Option<El>) -> El {
+    row()
+        .key("memory-head")
+        .w_full()
+        .pt(space::X5)
+        .pb(space::X3)
+        .gap(space::X3)
+        .center_y()
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(space::X1)
+                .child(text::clipped(th, name.to_owned(), text::TITLE).color(th.ink))
+                .child(
+                    text::clipped(th, meta, text::FIGURE)
+                        .key("memory-meta")
+                        .color(th.ink3),
+                ),
+        )
+        .children(action)
+}
+
+fn quiet(th: &Theme, key: &str, words: &str) -> El {
+    text::para(th, words, text::READ)
+        .key(key.to_owned())
+        .color(th.ink3)
+}
+
+/// A file: its text rendered as the transcript's, or its history.
+fn file_view(s: &State, th: &Theme, path: &str, listing: Option<&Listing>) -> Vec<El> {
+    let memory = &s.hub.memory;
+    let now = s.sidebar.now();
+    let shown = memory.file.as_ref().filter(|f| f.path == path);
+    let known = listing.and_then(|l| l.files.iter().find(|f| f.path == path));
+    let meta = match (shown, known) {
+        (Some(f), Some(k)) if f.revision > 0 => format!(
+            "{path} · revision {} · {} · {}",
+            f.revision,
+            by(k.actor),
+            ago(now, k.at)
+        ),
+        (Some(f), None) if f.revision > 0 => format!("{path} · revision {}", f.revision),
+        _ => path.to_owned(),
+    };
+    if let Some(editing) = memory.editing.as_ref().filter(|e| e.path == path) {
+        return editor(s, th, editing, shown);
+    }
+    let written = shown.is_some_and(|f| f.revision > 0);
+    let history_button = written.then(|| {
+        let words = if memory.history { "Show file" } else { "History" };
+        theme::button(th, "memory-history", words, Tone::Quiet)
+            .on_press(|s: &mut State| s.memory_toggle_history())
+    });
+    let edit = (shown.is_some() && editable(path) && !memory.history).then(|| {
+        theme::button(th, "memory-edit", "Edit", Tone::Secondary).on_press(|s: &mut State| s.memory_edit())
+    });
+    let actions = row().gap(space::X2).children(edit).children(history_button);
+    let mut out = vec![reader_head(th, &title(path), meta, Some(actions))];
+    if memory.history {
+        out.extend(history(s, th, shown.map(|f| f.revision).unwrap_or_default()));
+        return out;
+    }
+    match shown {
+        None => out.push(quiet(th, "memory-loading", "Reading…")),
+        Some(f) if f.text.trim().is_empty() => out.push(quiet(
+            th,
+            "memory-empty",
+            match wire::check_path(path) {
+                Ok(Section::Rules) => {
+                    "No rules yet. The rules are yours: agents read them and never change them. A habit you promote lands here."
+                }
+                Ok(Section::Notes) => {
+                    "No notes yet. The orchestrator keeps its index here, with the requests you asked for."
+                }
+                _ => "Empty.",
+            },
+        )),
+        Some(f) => {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            // The project too: two swarms' files can share a path and a revision.
+            (theme::key(th), &memory.project, &f.path, f.revision, f.text.len()).hash(&mut hasher);
+            let (theme, src) = (*th, f.text.clone());
+            out.push(rune::memo("memory-text", hasher.finish(), move || {
+                col()
+                    .key("memory-text")
+                    .w_full()
+                    .child(crate::thread::markdown::view(&theme, &src, false, None))
+            }));
+        }
+    }
+    out
+}
+
+/// The editor: the file as plain text, Save and Cancel; after a conflict, the notice with the
+/// choice between the two versions, and never a silent overwrite.
+fn editor(s: &State, th: &Theme, editing: &Editing, shown: Option<&Shown>) -> Vec<El> {
+    let memory = &s.hub.memory;
+    let meta = format!("{} · from revision {}", editing.path, editing.base);
+    let save = theme::button(
+        th,
+        "memory-save",
+        if editing.saving { "Saving…" } else { "Save" },
+        Tone::Primary,
+    )
+    .on_press(|s: &mut State| s.memory_save(false));
+    let cancel = theme::button(th, "memory-cancel", "Cancel", Tone::Quiet)
+        .on_press(|s: &mut State| s.memory_cancel_edit());
+    let actions = row()
+        .gap(space::X2)
+        .children((!editing.conflict).then_some(save))
+        .child(cancel);
+    let mut out = vec![reader_head(
+        th,
+        &format!("Editing {}", title(&editing.path).to_lowercase()),
+        meta,
+        Some(actions),
+    )];
+    if editing.conflict {
+        let theirs = shown.filter(|f| f.path == editing.path && f.revision > editing.base);
+        let words = match theirs {
+            Some(f) => format!(
+                "This changed since you opened it: it is at revision {} now. Keep your edit over it, or look at the other version first.",
+                f.revision
+            ),
+            None => "This changed since you opened it. Reading the other version…".to_owned(),
+        };
+        let mut notice = col()
+            .key("memory-conflict")
+            .w_full()
+            .mb(space::X3)
+            .padding(space::X3)
+            .gap(space::X2)
+            .radius(radius::CONTROL)
+            .border(1.0, th.line_strong)
+            .child(text::para(th, words, text::UI).color(th.ink));
+        if let Some(f) = theirs {
+            let see = if editing.theirs {
+                "Hide the other version"
+            } else {
+                "See the other version"
+            };
+            notice = notice.child(
+                row()
+                    .gap(space::X2)
+                    .child(
+                        theme::button(th, "memory-keep-mine", "Keep my edit", Tone::Primary)
+                            .on_press(|s: &mut State| s.memory_save(true)),
+                    )
+                    .child(
+                        theme::button(th, "memory-see-theirs", see, Tone::Secondary)
+                            .on_press(|s: &mut State| s.memory_toggle_theirs()),
+                    ),
+            );
+            if editing.theirs {
+                notice = notice.child(
+                    text::para(th, f.text.clone(), text::CODE)
+                        .key("memory-theirs")
+                        .color(th.ink2),
+                );
+            }
+        }
+        out.push(notice);
+    }
+    out.push(
+        text_input(&memory.draft, th.text(text::CODE))
+            .key("memory-editor")
+            .label(format!("Text of {}", editing.path))
+            .return_inserts_newline(true)
+            .color(th.ink)
+            .w_full()
+            .min_h(360.0)
+            .padding(space::X3)
+            .radius(radius::CONTROL)
+            .fill(th.well)
+            .border(1.0, th.line_strong)
+            .on_edit(|s: &mut State| &mut s.hub.memory.draft)
+            .on_submit(|s: &mut State, _| s.memory_save(false)),
+    );
+    out
+}
+
+/// The picked file's revisions, newest first; the picked one opens to what it changed, with
+/// Revert unless it is the current one.
+fn history(s: &State, th: &Theme, current: u64) -> Vec<El> {
+    let memory = &s.hub.memory;
+    let now = s.sidebar.now();
+    let mut out = Vec::new();
+    if memory.revisions.is_empty() {
+        out.push(quiet(th, "memory-history-empty", "Reading…"));
+    }
+    for revision in &memory.revisions {
+        let n = revision.revision;
+        let open = memory.revision == Some(n);
+        let meta = format!("{} · {}", by(revision.actor), revision.note);
+        let line = parts::two_line_row(
+            th,
+            &format!("memory-revision-{n}"),
+            &format!("Revision {n}"),
+            None,
+            text::clipped(th, meta, text::FIGURE).color(th.ink3),
+            Some(ago(now, revision.at)),
+        )
+        .role("button")
+        .label(format!("Revision {n}"))
+        .hit()
+        .expanded(open);
+        let line = if open {
+            glass::lit(th, line)
+        } else {
+            motion::hover(line, th.hover)
+        };
+        out.push(line.on_press(move |s: &mut State| s.memory_pick_revision(n)));
+        if !open {
+            continue;
+        }
+        let mut body = col()
+            .key(format!("memory-diff-{n}"))
+            .w_full()
+            .my(space::X2)
+            .py(space::X1)
+            .clip_rounded(radius::CARD)
+            .border(1.0, th.line);
+        let waiting = |words: &str| {
+            row()
+                .px(space::X3)
+                .h(size::ROW)
+                .center_y()
+                .child(text::line(th, words.to_owned(), text::UI).color(th.ink3))
+        };
+        match &memory.diff {
+            Some((at, patch)) if *at == n => {
+                let lines = crate::thread::diff::lines(patch);
+                if lines.is_empty() {
+                    body = body.child(waiting("No change in the text."));
+                }
+                for line in &lines {
+                    body = body.child(crate::thread::diff::line_view(th, line));
+                }
+            }
+            _ => body = body.child(waiting("Reading…")),
+        }
+        out.push(body);
+        if n != current {
+            out.push(
+                row().pb(space::X3).child(
+                    theme::button(
+                        th,
+                        "memory-revert",
+                        &format!("Revert to revision {n}"),
+                        Tone::Secondary,
+                    )
+                    .on_press(move |s: &mut State| s.memory_revert(n)),
+                ),
+            );
+        }
+    }
+    out
+}
+
+/// A row with its words on the left and its actions on the right.
+fn item_row(th: &Theme, key: String, words: &str, meta: String, actions: Vec<El>) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .py(space::X3)
+        .gap(space::X3)
+        .center_y()
+        .border_sides(glass::BOTTOM, th.line)
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(space::X1)
+                .child(text::para(th, words.to_owned(), text::READ).color(th.ink))
+                .child(text::line(th, meta, text::FIGURE).color(th.ink3)),
+        )
+        .child(row().gap(space::X2).children(actions))
+}
+
+fn requests_view(s: &State, th: &Theme, listing: Option<&Listing>) -> Vec<El> {
+    let now = s.sidebar.now();
+    let requests = listing.map(|l| l.requests.as_slice()).unwrap_or_default();
+    let open = requests.iter().filter(|r| r.open).count();
+    let mut out = vec![reader_head(
+        th,
+        "Your requests",
+        match open {
+            0 => "None open".into(),
+            1 => "1 open".into(),
+            n => format!("{n} open"),
+        },
+        None,
+    )];
+    if requests.is_empty() {
+        out.push(quiet(
+            th,
+            "memory-requests-empty",
+            "What you ask the swarm for is kept here as R-1, R-2 and so on, in its notes, until you close it. Agents can't close one.",
+        ));
+    }
+    for request in requests.iter().rev() {
+        let (id, open) = (request.id, request.open);
+        let (words, tone) = if open {
+            ("Close", Tone::Secondary)
+        } else {
+            ("Reopen", Tone::Quiet)
+        };
+        let action = theme::button(th, &format!("memory-request-{id}-toggle"), words, tone)
+            .on_press(move |s: &mut State| s.memory_request(id, !open));
+        out.push(item_row(
+            th,
+            format!("memory-request-{id}"),
+            &format!("R-{id}  {}", request.text),
+            format!(
+                "{} · {}",
+                if open { "open" } else { "closed" },
+                ago(now, request.at)
+            ),
+            vec![action],
+        ));
+    }
+    out
+}
+
+fn habits_view(s: &State, th: &Theme, listing: Option<&Listing>) -> Vec<El> {
+    let now = s.sidebar.now();
+    let habits = listing.map(|l| l.habits.as_slice()).unwrap_or_default();
+    let mut out = vec![reader_head(
+        th,
+        "Proposed habits",
+        "Rules agents proposed. They wait on probation until you keep, dismiss or promote them.".into(),
+        None,
+    )];
+    if habits.is_empty() {
+        out.push(quiet(th, "memory-habits-empty", "No habits proposed yet."));
+    }
+    let order = |h: &Habit| match h.state {
+        HabitState::Probation => 0,
+        HabitState::Kept => 1,
+        _ => 2,
+    };
+    let mut sorted: Vec<&Habit> = habits.iter().collect();
+    sorted.sort_by_key(|h| (order(h), std::cmp::Reverse(h.id)));
+    for habit in sorted {
+        let id = habit.id;
+        let live = matches!(habit.state, HabitState::Probation | HabitState::Kept);
+        let mut actions = Vec::new();
+        if live {
+            actions.push(
+                theme::button(
+                    th,
+                    &format!("memory-habit-{id}-promote"),
+                    "Promote to rules",
+                    Tone::Secondary,
+                )
+                .on_press(move |s: &mut State| s.memory_habit(id, HabitAction::Promote)),
+            );
+            if habit.state == HabitState::Probation {
+                actions.push(
+                    theme::button(th, &format!("memory-habit-{id}-keep"), "Keep", Tone::Quiet)
+                        .on_press(move |s: &mut State| s.memory_habit(id, HabitAction::Keep)),
+                );
+            }
+            actions.push(
+                theme::button(th, &format!("memory-habit-{id}-dismiss"), "Dismiss", Tone::Quiet)
+                    .on_press(move |s: &mut State| s.memory_habit(id, HabitAction::Dismiss)),
+            );
+        }
+        let state = match habit.state {
+            HabitState::Probation => "on probation",
+            HabitState::Kept => "kept",
+            HabitState::Dismissed => "dismissed",
+            HabitState::Promoted => "in the rules",
+            HabitState::Pruned => "pruned, untouched too long",
+        };
+        out.push(item_row(
+            th,
+            format!("memory-habit-{id}"),
+            &habit.text,
+            format!("{state} · from {} · {}", by(habit.actor), ago(now, habit.at)),
+            actions,
+        ));
+    }
+    out
+}
+
+/// The Memory tab's body: the reader of what [`list`] picked.
+pub fn view(s: &State, th: &Theme) -> El {
+    let memory = &s.hub.memory;
+    let listing = memory.listing.as_ref();
+    let mut reader = match &memory.pick {
+        Pick::File(path) => file_view(s, th, path, listing),
+        Pick::Requests => requests_view(s, th, listing),
+        Pick::Habits => habits_view(s, th, listing),
+    };
+    if let Some(error) = &memory.error {
+        reader.insert(
+            1,
+            text::para(th, error.clone(), text::UI)
+                .key("memory-error")
+                .color(th.ink2)
+                .pb(space::X3),
+        );
+    }
+    row()
+        .key("memory")
+        .role("region")
+        .label("Memory")
+        .grow(1.0)
+        .w_full()
+        .h(0.0)
+        .child(
+            col()
+                .key("memory-reader")
+                .grow(1.0)
+                .shrink()
+                .w(0.0)
+                .h_full()
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(
+                    col()
+                        .w_full()
+                        .max_w(MEASURE + 2.0 * space::X6)
+                        .px(space::X6)
+                        .pb(space::X6)
+                        .children(reader),
+                ),
+        )
+}

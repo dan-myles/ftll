@@ -15,6 +15,7 @@
 //!   repeated failures.
 //! - [`context`]: the block each thread of a hub project gets on its session, asked for by its
 //!   satellite before every turn (`hub.context`).
+//! - [`memory`]: the swarm's memory files, their revisions, requests and habits (H2).
 //!
 //! The loop runs on the commander only ([`run`]): [`wake::plan`] decides under the core's lock
 //! what to do now, and the driver does it through the router, recording each outcome. Every
@@ -25,6 +26,8 @@
 pub mod breaker;
 pub mod context;
 pub mod inbox;
+// Memory (H2)
+pub mod memory;
 pub mod rotation;
 pub mod wake;
 
@@ -455,6 +458,8 @@ pub fn snapshot_one(core: &Core, row: &Row, now: Millis) -> crate::Result<Hub> {
         wakes,
         workers,
         alert,
+        // Memory (H2)
+        memory: memory::summary(conn, &row.project)?,
     })
 }
 

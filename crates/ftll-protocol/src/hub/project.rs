@@ -219,6 +219,10 @@ pub struct Hub {
     pub workers: Vec<Worker>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alert: Option<Alert>,
+    // Memory (H2)
+    /// Its memory in brief: a client reads it again when `revision` moves.
+    #[serde(default)]
+    pub memory: super::memory::Summary,
 }
 
 impl Hub {

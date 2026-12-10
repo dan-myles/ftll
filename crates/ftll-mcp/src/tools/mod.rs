@@ -8,6 +8,8 @@ pub mod ask;
 // Automations: `project_hub` and its follow-up timers.
 pub mod hub;
 pub mod machines;
+// Memory (H2)
+pub mod memory;
 pub mod thread;
 pub mod timers;
 
@@ -20,8 +22,8 @@ use crate::registry::ToolSpec;
 pub const MAX_TEXT: usize = 32 * 1024;
 
 /// Every tool here, in listing order.
-pub fn defaults() -> [ToolSpec; 4] {
-    [thread::SPEC, machines::SPEC, ask::SPEC, hub::SPEC]
+pub fn defaults() -> [ToolSpec; 5] {
+    [thread::SPEC, machines::SPEC, ask::SPEC, hub::SPEC, memory::SPEC]
 }
 
 /// `arguments` as `T`, or an error result for the agent that says what was wrong and how the

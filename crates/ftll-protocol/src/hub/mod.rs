@@ -4,6 +4,7 @@
 //! - [`project`]: a hub as clients see it ([`Hub`], [`Hubs`]), its settings, and the context a
 //!   satellite gives its threads' sessions.
 //! - [`inbox`]: what wakes the PM: inbox events and the wakes that deliver them.
+//! - [`memory`]: the swarm's memory files, revisions, requests and habits (H2).
 //!
 //! It has its own [`Command`] and [`Event`]; the top-level [`crate::Command`] and
 //! [`crate::Event`] wrap them, and their wire names are dotted under `hub.`. Clients follow every
@@ -11,6 +12,8 @@
 //! The user calls a hub a swarm; no user-facing copy says hub, PM or captain.
 
 pub mod inbox;
+// Memory (H2)
+pub mod memory;
 pub mod project;
 
 use serde::{Deserialize, Serialize};

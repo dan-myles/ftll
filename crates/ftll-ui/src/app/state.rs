@@ -83,6 +83,8 @@ impl State {
         }
         // Automations: saves, previews and secrets.
         self.automations_update(&update);
+        // Memory (H2): answers to the Memory tab's reads and changes.
+        self.memory_update(&update);
         if let Update::Replied {
             request,
             reply: Reply::Thread { thread },

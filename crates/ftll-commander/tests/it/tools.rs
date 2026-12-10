@@ -901,3 +901,6 @@ mod hub;
 // Automations
 #[path = "tools/automation.rs"]
 mod automation;
+
+// Memory (H2)
+mod memory;

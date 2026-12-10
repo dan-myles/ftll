@@ -394,7 +394,7 @@ fn patch_body(s: &State, th: &Theme, item: &TurnItem, index: usize, diff: &FileP
     out
 }
 
-fn line_view(th: &Theme, line: &Line<'_>) -> El {
+pub fn line_view(th: &Theme, line: &Line<'_>) -> El {
     let (fill, sign, color) = match line.kind {
         LineKind::Added => (Some(th.add_bg), "+", th.ink),
         LineKind::Removed => (Some(th.del_bg), "−", th.ink),

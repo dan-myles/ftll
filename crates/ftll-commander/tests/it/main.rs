@@ -5,6 +5,8 @@ mod dependencies;
 mod files;
 mod hub_simulation;
 mod latency;
+// Memory (H2)
+mod memory;
 mod mirror;
 mod mirror_simulation;
 mod outbox_simulation;
