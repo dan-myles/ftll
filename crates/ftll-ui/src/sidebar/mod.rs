@@ -593,7 +593,7 @@ pub const BRAND_ROW: f32 = 44.0;
 
 /// The rail as the L frame's left leg.
 pub fn rail_chrome(s: &State, th: &Theme) -> El {
-    rail::chrome(s, th, list::index(s).inbox)
+    rail::chrome(s, th, list::waiting_on_you(s))
 }
 
 /// The sidebar, or nothing while it is closed.
@@ -631,7 +631,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 row()
                     .w_full()
                     .h_full()
-                    .child(rail::view(s, th, list::index(s).inbox, bar))
+                    .child(rail::view(s, th, list::waiting_on_you(s), bar))
                     .child(
                         col()
                             .grow(1.0)

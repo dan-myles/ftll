@@ -1110,3 +1110,30 @@ already names the swarm and its state, so the Overview doesn't repeat them.
 
 A blind judge, against Synara, picked this over H1's first page at 1440 live, 1440 paused, the
 empty state, and (after the wake meta was made to clip before its time) at 1180.
+
+## 19. The transcript's rhythm and the home (transcript-home)
+
+**Rhythm.** A conversation reads as exchanges, not one column: a turn starts 40 pt clear of the
+one before it (`thread::TURN_GAP`, above your message), the answer starts 20 pt under your
+message, and inside an answer its parts keep the 16 pt row gap (tool lines 0, settled requests
+4). The space sits on top of the lower row, as §11.2's anchoring fix needs. "Edit from here"
+under your message is there when the message is under the pointer (`group_opacity`), not on
+every message at rest. The "Worked for 6m 34s ›" fold over a hairline stays as Synara has it.
+
+**Home** (`crate::home`, scene `home`): what the content area shows with no thread open, and
+behind ⌘K. No card and no own bar in the L frame (its top bar holds the window).
+
+- A headline of where things stand in `TITLE`: "2 waiting on you", "2 agents working" or "All
+  quiet"; under it in `READ` `ink2` the rest ("2 agents working · on studio", or "12 threads in
+  3 projects"); then the one primary, New thread (⌘N).
+- Then, as the sidebar heads its sections (`parts::pane_heading`), Waiting on you (`INBOX`),
+  Running (`SERVER`), Failed (`X`) and Recent (`CLOCK`), each up to five `parts::two_line_row`s.
+  Only an approval or an answer, or a swarm with an agent asking or its brake tripped, waits on
+  you; a failed thread has its own group. One number counts it
+  (`sidebar::list::waiting_on_you`, from the list's cached index): the rail's badge, the dock's
+  badge and the home's headline all show it, and Waiting on you lists those swarms and threads.
+  Once H4's decision queue is in the store, that count and the list read its entries, one
+  source. Each row has the title and
+  its mark, then the project and what it needs or where it works, the time at the right. A row
+  opens its thread; past five, "N more in the sidebar".
+- With no project yet: "Start with a project", one sentence, Choose folder….

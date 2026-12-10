@@ -37,6 +37,7 @@ pub mod copy;
 pub mod files;
 pub mod git;
 // Hub core: swarms.
+pub mod home;
 pub mod hub;
 // Palette, keys and notifications
 pub mod keys;

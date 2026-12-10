@@ -93,11 +93,8 @@ fn an_approval_elsewhere_notifies_but_not_the_open_one_a_snoozed_one_or_on_first
 #[test]
 fn the_badge_follows_the_inbox() {
     let (mut s, recorder) = state();
-    let inbox = || {
-        let shell = &s.store.shell;
-        let sidebar = &s.sidebar;
-        crate::sidebar::Layout::new(shell, sidebar).inbox.len() as u32
-    };
+    // What waits on you: the rail's and the home's number too (a failed run isn't waiting).
+    let inbox = || crate::sidebar::list::waiting_on_you(&s) as u32;
     let first = inbox();
     assert_eq!(recorder.badges.lock().unwrap().last(), Some(&first));
     status(&mut s, 200, "t-idle", ThreadStatus::NeedsInput);
@@ -117,8 +114,8 @@ fn the_badge_follows_the_inbox() {
         },
     );
     assert_eq!(recorder.badges.lock().unwrap().last(), Some(&(first - 1)));
-    assert_eq!(*recorder.badges.lock().unwrap().last().unwrap(), {
-        let shell = &s.store.shell;
-        crate::sidebar::Layout::new(shell, &s.sidebar).inbox.len() as u32
-    });
+    assert_eq!(
+        *recorder.badges.lock().unwrap().last().unwrap(),
+        crate::sidebar::list::waiting_on_you(&s) as u32
+    );
 }

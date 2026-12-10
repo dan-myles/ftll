@@ -24,11 +24,11 @@ pub use state::{Intent, TranscriptState};
 pub use timeline::ToolVisibility;
 
 use ftll_protocol::TurnItemBody;
-use rune::{El, FileDialogOptions, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, el, memo, row};
+use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, el, memo, row};
 
 use crate::app::State;
 use crate::composer;
-use crate::theme::parts::{Keys, Tone};
+use crate::theme::parts::Tone;
 use crate::theme::{self, Theme, dither, glass, icon, parts, size, space, text};
 use timeline::Row;
 
@@ -49,7 +49,7 @@ pub fn header_in_bar(s: &State) -> bool {
 
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     if s.selected.is_none() {
-        return empty(s, th, window);
+        return crate::home::view(s, th);
     }
     let header = (!header_in_bar(s)).then(|| header(s, th, window, false));
     let mut thread = col()
@@ -460,6 +460,9 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
     })
 }
 
+/// The space above a turn: a conversation's paragraph break.
+const TURN_GAP: f32 = space::X10;
+
 /// The space under row `i`: none inside a run of tool lines, a little under an open subagent
 /// card (its work hangs right under it), the row gap otherwise.
 fn gap_after(s: &State, view: &ftll_client::ThreadView, i: usize) -> f32 {
@@ -475,6 +478,19 @@ fn gap_after(s: &State, view: &ftll_client::ThreadView, i: usize) -> f32 {
     };
     if settled(i) && settled(i + 1) {
         return space::X1;
+    }
+    // The rhythm of a conversation: a turn starts well clear of the one before it (your message
+    // after the last answer), the answer starts a step clear of your message, and within an
+    // answer its parts sit at the row gap.
+    let user = |at: usize| {
+        matches!(rows.get(at), Some(&Row::Item { index, depth: 0 })
+            if matches!(view.items[index].body, TurnItemBody::UserMessage { .. }))
+    };
+    if user(i + 1) && i + 1 > 0 {
+        return TURN_GAP;
+    }
+    if user(i) {
+        return space::X5;
     }
     match rows.get(i) {
         Some(Row::Tool { last: false, .. } | Row::Fold { .. }) => 0.0,
@@ -540,103 +556,6 @@ fn footer(s: &State, th: &Theme) -> El {
     footer
         .children(crate::machines::thread::strip(s, th))
         .child(composer::view(s, th))
-}
-
-/// No thread open: a bar to hold the window by, and a card whose top band is a dither landscape,
-/// then what to do next.
-fn empty(s: &State, th: &Theme, window: (f32, f32)) -> El {
-    let shell = &s.store.shell;
-    let first_project = shell
-        .projects
-        .iter()
-        .find(|p| !p.sidebar.archived && !p.sidebar.scratch);
-    let (place, fact, detail, action) = if shell.projects.is_empty() {
-        (
-            "Threads",
-            "Start with a project",
-            "Add a project folder in the sidebar, then start a thread in it. Each thread is one agent working in that folder.",
-            theme::button(th, "empty-browse", "Choose folder…", Tone::Primary).on_press_tx(
-                |_: &mut State, tx: &mut Tx| {
-                    let options = FileDialogOptions {
-                        title: "Add a project folder".into(),
-                        ..FileDialogOptions::default()
-                    };
-                    tx.open_folder(options, |s: &mut State, picked, _| {
-                        if let Ok(Some(path)) = picked {
-                            s.add_project(path.to_string_lossy().into_owned());
-                        }
-                    });
-                },
-            ),
-        )
-    } else if !shell.threads.is_empty() {
-        (
-            "Threads",
-            "No thread open",
-            "Pick a thread in the sidebar, or press New beside a project.",
-            theme::button_keys(
-                th,
-                "empty-open",
-                "Open the first thread",
-                Tone::Secondary,
-                Keys::Text("⌘1"),
-            )
-            .on_press(|s: &mut State| s.jump_to(1)),
-        )
-    } else {
-        let project = first_project.map(|p| p.id.clone());
-        (
-            "Threads",
-            "No threads yet",
-            "Pick a thread, or press New beside a project.",
-            theme::button(th, "empty-new", "New thread", Tone::Primary).on_press(move |s: &mut State| {
-                if let Some(project) = &project {
-                    s.new_thread(project.clone());
-                }
-            }),
-        )
-    };
-    let width = (window.0 - s.side_width() - 2.0 * space::X8).min(size::MEASURE);
-    let band = parts::empty_band(width, window);
-    let spec = dither::Spec::field(th, 6.0)
-        .intensity(0.9)
-        .reveal(th, theme::motion::FIELD_REVEAL);
-    let card = glass::card(
-        th,
-        col()
-            .key("empty")
-            .w_full()
-            .max_w(size::MEASURE)
-            .clip_rounded(theme::radius::CARD),
-    )
-    .child(parts::band(th, dither::id::EMPTY, spec, band))
-    .child(
-        col()
-            .w_full()
-            .padding(space::X8)
-            .gap(space::X3)
-            .child(parts::label(th, place, th.ink3))
-            .child(text::display(th, fact).key("title").color(th.ink))
-            .child(text::para(th, detail, text::READ).key("detail").color(th.ink2))
-            .child(row().pt(space::X2).child(action)),
-    );
-    col()
-        .key("empty-place")
-        .grow(1.0)
-        .w_full()
-        .child(glass::bar(
-            th,
-            row().key("empty-bar").window_drag().w_full().h(size::BAR),
-        ))
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .px(space::X8)
-                .pt(space::X12)
-                .items_center()
-                .child(card),
-        )
 }
 
 #[cfg(test)]

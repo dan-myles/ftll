@@ -675,3 +675,9 @@ pub fn clear_dark_wall(s: &mut State) {
     use ftll_design::theme::wallpaper::{Glass, Wallpaper};
     glass(s, Glass::Clear, Wallpaper::Dark);
 }
+
+/// Home: the hill's threads with none open, what waits, what runs and the latest.
+pub fn home(s: &mut State) {
+    hill(s);
+    s.selected = None;
+}

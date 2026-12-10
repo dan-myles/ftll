@@ -18,7 +18,7 @@ use ftll_protocol::{ProjectId, Thread, ThreadId};
 use rune::{El, GrowthSpec, col, memo};
 
 use super::layout::{self, Fold, Grouping, Head, Layout};
-use super::{Section, View, orchestrators, projects, threads};
+use super::{Glance, Section, View, orchestrators, projects, threads};
 use crate::app::State;
 use crate::copy;
 use crate::theme::{self, Theme, size, space, text};
@@ -61,8 +61,10 @@ pub struct Index {
     pub heads: Vec<layout::GroupHead>,
     /// Every listed thread in order, for keyboard steps and jump-to-N.
     pub order: Vec<ThreadId>,
-    /// How many threads the Inbox holds, for the rail's count.
-    pub inbox: usize,
+    /// The threads waiting on you (an approval or an answer; not a failure), newest first, by place
+    /// in the shell's threads: with the swarms that wait, the one count the rail's badge, the dock's
+    /// badge and the home's headline show ([`waiting_on_you`]).
+    pub waiting: Vec<usize>,
     /// The folds at the foot, by place in the shell's threads.
     pub snoozed: Vec<usize>,
     pub settled: Vec<usize>,
@@ -109,6 +111,14 @@ pub fn structure(s: &State) -> u64 {
     h.finish()
 }
 
+/// How many things wait on you: threads asking for an approval or an answer, and swarms with an
+/// agent asking or a brake tripped. The one number behind the rail's badge, the dock's badge and
+/// the home's headline. A failed thread isn't waiting on you. When the commander's decision queue
+/// (H4) is in the store, this counts its entries.
+pub fn waiting_on_you(s: &State) -> usize {
+    index(s).waiting.len() + s.orchestrators.iter().filter(|o| o.waits()).count()
+}
+
 /// The list for the sidebar's state, built if what it holds changed since the last call.
 pub fn index(s: &State) -> Rc<Index> {
     let version = structure(s);
@@ -135,7 +145,12 @@ fn build(s: &State, version: u64) -> Index {
     let mut index = Index {
         version,
         order: layout.order.iter().map(|id| (*id).clone()).collect(),
-        inbox: layout.inbox.len(),
+        waiting: layout
+            .inbox
+            .iter()
+            .filter(|t| Glance::of(t).is_some_and(Glance::waits))
+            .map(|t| at(t))
+            .collect(),
         snoozed: layout.snoozed.iter().map(|t| at(t)).collect(),
         settled: layout.settled.iter().map(|t| at(t)).collect(),
         ..Index::default()

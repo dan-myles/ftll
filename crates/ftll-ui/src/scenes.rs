@@ -46,6 +46,7 @@ pub const SCENES: &[Scene] = &[
     ("streaming", streaming),
     ("demo", streaming),
     ("hill", hill::hill),
+    ("home", hill::home),
     ("hill-closed", hill::closed),
     ("hill-inbox", hill::inbox),
     ("hill-settings", hill::settings),

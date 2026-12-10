@@ -1021,10 +1021,12 @@ fn the_inbox_gathers_what_waits_on_you_across_projects() {
             .find(|e| e.key.as_deref() == Some("rail-inbox-count"))
             .and_then(|e| e.text)
     };
+    // The badge counts what waits on you: an approval and a question. The failed run is in the
+    // Inbox's list but isn't waiting on you.
     assert_eq!(
         count(&rt).as_deref(),
-        Some("3"),
-        "an approval, a question, a failed run"
+        Some("2"),
+        "an approval and a question, not the failed run"
     );
     press(&mut rt, "rail-inbox");
     for id in ["t-approve", "t-input", "t-fail"] {

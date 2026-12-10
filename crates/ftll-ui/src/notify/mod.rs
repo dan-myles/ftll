@@ -154,12 +154,10 @@ fn change(before: Seen, now: Seen) -> Option<Kind> {
     None
 }
 
-/// The Inbox's count: threads that wait on you or failed, out of the archive, and the swarms
-/// with steps that wait. From the sidebar's index, built once per change to the shell.
+/// The dock's badge: what waits on you, the rail's and the home's number
+/// ([`crate::sidebar::list::waiting_on_you`]).
 pub fn inbox_count(s: &State) -> u32 {
-    let threads = crate::sidebar::list::index(s).inbox;
-    let swarms = s.orchestrators.iter().filter(|o| o.waits()).count();
-    (threads + swarms) as u32
+    crate::sidebar::list::waiting_on_you(s) as u32
 }
 
 /// Looks at `thread` again and posts what changed since last time.

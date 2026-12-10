@@ -546,7 +546,10 @@ pub fn sent_footer(item: &TurnItem, s: &State, view: &ThreadView, th: &Theme) ->
         }
         None if view.session_from.is_some_and(|from| item.ordinal < from) => footer,
         None => footer.child(
+            // Quiet until the message is under the pointer: the transcript reads as the
+            // conversation, its actions there when reached for.
             chip(th, &format!("edit-from-{}", item.id), "Edit from here")
+                .group_opacity(0.0, 1.0)
                 .on_press(move |s: &mut State| s.edit_from(id.clone())),
         ),
     };

@@ -81,6 +81,7 @@ pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
                 .key(key)
                 .w_full()
                 .items_end()
+                .hover_group()
                 .child(row().w_full().child(el().grow(1.0)).child(bubble))
                 // Composer: its attachments, how its delivery went, and "Edit from here".
                 .child(crate::composer::sent_footer(item, s, view, th))

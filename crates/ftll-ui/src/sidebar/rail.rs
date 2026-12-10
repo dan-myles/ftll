@@ -11,11 +11,6 @@ use crate::theme::{Theme, glass, icon, motion, radius, size, space, text};
 /// The Inbox count's capsule: as tall as a figure's line.
 const BADGE: f32 = 14.0;
 
-/// What the Inbox's count counts: the threads that need you and the swarms with steps waiting.
-pub fn waiting(s: &State, inbox: usize) -> usize {
-    inbox + s.orchestrators.iter().filter(|o| o.waits()).count()
-}
-
 fn button(th: &Theme, s: &State, view: View, glyph: &'static rune::Icon, label: String) -> El {
     // Fleet UI: the Machines screen is the place showing while it is open.
     let on = s.sidebar.view == view && !s.machines.open;
@@ -48,6 +43,7 @@ fn button(th: &Theme, s: &State, view: View, glyph: &'static rune::Icon, label: 
 /// The rail, `size::RAIL` wide, from the window's top to its foot: its tint rises under the
 /// titlebar band (`bar` tall), its destinations start below it, Settings sits at its foot, and
 /// its hairline runs from the band down, clear of the traffic lights.
+/// `inbox` is [`super::list::waiting_on_you`]: what the badge counts.
 pub fn view(s: &State, th: &Theme, inbox: usize, bar: f32) -> El {
     buttons(s, th, inbox)
         .w(size::RAIL)
@@ -65,7 +61,7 @@ pub fn chrome(s: &State, th: &Theme, inbox: usize) -> El {
 
 /// The rail's buttons, top to bottom, Settings at the foot.
 fn buttons(s: &State, th: &Theme, inbox: usize) -> El {
-    let waiting = waiting(s, inbox);
+    let waiting = inbox;
     let inbox_label = match waiting {
         0 => "Inbox".to_owned(),
         n => format!("Inbox, {n} waiting"),

@@ -4,7 +4,7 @@
 
 use ftll_protocol::hub::WakeState;
 use ftll_protocol::{ProjectId, ThreadStatus};
-use rune::{El, ScrollSpec, col, el, row};
+use rune::{El, ScrollSpec, col, row};
 
 use crate::app::State;
 use crate::theme::parts::Tone;
@@ -48,8 +48,8 @@ pub(crate) fn quiet(th: &Theme, words: impl Into<String>) -> El {
         .child(text::para(th, words, text::UI).color(th.ink3).grow(1.0).shrink())
 }
 
-/// A section's heading, as the sidebar heads Swarms and Threads: a quiet glyph, the name a step
-/// stronger, the count quiet; padding above and the sidebar's gap below.
+/// A section's heading beside the sidebar: [`parts::pane_heading`], for the swarm page and its
+/// automations.
 pub(crate) fn heading(
     th: &Theme,
     key: &str,
@@ -57,23 +57,7 @@ pub(crate) fn heading(
     name: &str,
     count: Option<usize>,
 ) -> El {
-    row()
-        .key(key.to_owned())
-        .role("heading")
-        .w_full()
-        .h(32.0)
-        .mt(space::X4)
-        .mb(size::SECTION_GAP)
-        .px(space::X2)
-        .gap(space::X2)
-        .center_y()
-        .child(
-            el().size(icon::SMALL, icon::SMALL)
-                .center()
-                .child(icon::small(glyph, th.ink3)),
-        )
-        .child(text::line(th, name, text::SECTION).color(th.ink))
-        .children(count.map(|n| text::line(th, n.to_string(), text::FIGURE).color(th.ink3)))
+    parts::pane_heading(th, key, glyph, name, count)
 }
 
 /// The overview of `project`'s swarm: its goal and where it stands at the top, then its agents,
@@ -159,7 +143,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         );
     }
     // Agents: a thread's row each, the state mark at the right, the machine under the title.
-    sections.push(heading(
+    sections.push(parts::pane_heading(
         th,
         "hub-agents",
         &icon::BOT,
@@ -206,7 +190,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         sections.push(quiet(th, format!("{} more", hub.workers.len() - LISTED)));
     }
     // Wakes: what waits to wake it first, then the latest, newest first.
-    sections.push(heading(th, "hub-wakes", &icon::CLOCK, "Wakes", None));
+    sections.push(parts::pane_heading(th, "hub-wakes", &icon::CLOCK, "Wakes", None));
     let now = s.sidebar.now();
     if let Some(first) = hub.pending.first() {
         let what = match hub.pending.len() {
@@ -313,7 +297,13 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
     // Automations: what wakes it on a schedule or a webhook, and the ways in.
     sections.extend(super::automation::view::section(s, th, project));
     // Session: where its orchestrator runs, and how far into its session.
-    sections.push(heading(th, "hub-session", &icon::SERVER, "Session", None));
+    sections.push(parts::pane_heading(
+        th,
+        "hub-session",
+        &icon::SERVER,
+        "Session",
+        None,
+    ));
     let turn = if hub.enabled {
         format!("Turn {} of {}", hub.turns, hub.settings.rotate_turns())
     } else {

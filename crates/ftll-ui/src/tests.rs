@@ -239,3 +239,61 @@ fn the_panel_floats_without_room_to_dock() {
     );
     assert!(narrow.find("side-overlay").is_some(), "it floats over it instead");
 }
+
+/// With no thread open the content area is a home: what waits on you first, what runs, the
+/// latest, and one New thread; a row opens its thread.
+#[test]
+fn home_lists_what_waits_and_runs_and_opens_a_thread() {
+    let (mut rt, _) = runtime(crate::scenes::hill::home);
+    assert!(rt.find("home-new-thread").is_some());
+    let y = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .map(|e| e.rect[1])
+    };
+    let (waiting, running, failed, recent) = (
+        y(&rt, "home-waiting").expect("what waits on you"),
+        y(&rt, "home-running").expect("what runs"),
+        y(&rt, "home-failed").expect("what failed"),
+        y(&rt, "home-recent").expect("the latest"),
+    );
+    assert!(
+        waiting < running && running < failed && failed < recent,
+        "waiting, running, failed, then recent"
+    );
+    // A failed thread isn't waiting on you: it is listed under Failed, not above Running.
+    let wgpu = y(&rt, "home-thread-t-wgpu").expect("the failed thread");
+    assert!(failed < wgpu && wgpu < recent);
+    assert!(
+        rt.find("home-thread-t-stage").is_some(),
+        "the thread that waits for approval"
+    );
+    // One number: the home's headline, the rail's badge and the dock's badge all count what waits
+    // on you (the thread asking for approval and the swarm with an agent asking), not the failure.
+    let waits = crate::sidebar::list::waiting_on_you(&rt.state);
+    assert_eq!(waits, 2);
+    assert_eq!(crate::notify::inbox_count(&rt.state) as usize, waits);
+    assert!(
+        rt.find("home-swarm-parity").is_some(),
+        "the swarm that waits is listed"
+    );
+    let labelled =
+        |rt: &Runtime<State>, label: &str| rt.elements().iter().any(|e| e.label.as_deref() == Some(label));
+    assert!(
+        labelled(&rt, &format!("Inbox, {waits} waiting")),
+        "the rail's badge"
+    );
+    let headline = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("home-headline"))
+        .and_then(|e| e.text);
+    assert_eq!(
+        headline.as_deref(),
+        Some(format!("{waits} waiting on you").as_str()),
+        "the home's headline"
+    );
+    press(&mut rt, "home-thread-t-stage");
+    assert_eq!(rt.state.selected, Some("t-stage".into()));
+}
