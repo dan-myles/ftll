@@ -10,7 +10,9 @@
 use std::process::{Child, Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
-use ftll_protocol::{Command, Event, Reply, Request, RunOutcome, StreamItem, TurnItemBody};
+use ftll_protocol::{
+    ApprovalDecision, Command, Event, ItemStatus, Reply, Request, RunOutcome, StreamItem, TurnItemBody,
+};
 use ftll_testkit::Client;
 
 const MODEL: &str = "opencode/big-pickle";
@@ -19,6 +21,7 @@ const PROMPT: &str = "list the files here and show me the first 5 lines of Cargo
 struct Up {
     child: Child,
     port: u16,
+    data: std::path::PathBuf,
 }
 
 impl Up {
@@ -40,9 +43,15 @@ impl Up {
             .stdin(Stdio::null())
             .spawn()
             .expect("ftll up starts");
-        Self { child, port }
+        Self {
+            child,
+            port,
+            data: data.to_owned(),
+        }
     }
 
+    /// Links as an app on this machine does: with the commander's local token, which `ftll up`
+    /// writes before it listens.
     async fn connect(&self) -> Client {
         let deadline = Instant::now() + Duration::from_secs(30);
         while tokio::net::TcpStream::connect(("127.0.0.1", self.port))
@@ -52,13 +61,30 @@ impl Up {
             assert!(Instant::now() < deadline, "ftll up never listened");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        Client::connect(([127, 0, 0, 1], self.port).into()).await
+        let path = self.data.join("commander").join(ftll_link::pairing::LOCAL_TOKEN);
+        let token = ftll_link::pairing::read_local_token(&path)
+            .unwrap()
+            .expect("a local token");
+        let auth = ftll_protocol::machine::Credential::Local(token).to_auth();
+        Client::connect_as(([127, 0, 0, 1], self.port).into(), Some(auth)).await
     }
 
     fn stop(mut self) {
         let pid = self.child.id().to_string();
         Process::new("kill").args(["-TERM", &pid]).status().unwrap();
         self.child.wait().unwrap();
+    }
+}
+
+/// A failed assertion mustn't leave `ftll up` (and its `opencode serve`) running behind the test.
+impl Drop for Up {
+    fn drop(&mut self) {
+        if let Ok(None) = self.child.try_wait() {
+            let _ = Process::new("kill")
+                .args(["-TERM", &self.child.id().to_string()])
+                .status();
+            let _ = self.child.wait();
+        }
     }
 }
 
@@ -157,12 +183,29 @@ async fn a_tool_using_run_produces_only_known_items() {
         let item = client.next_item_within(Duration::from_secs(180)).await;
         let StreamItem::Event(record) = item else { continue };
         match record.event {
-            Event::ItemUpserted { item } => println!(
-                "  +{:>5}ms {:?} {}",
-                started.elapsed().as_millis(),
-                item.status,
-                kind(&item.body)
-            ),
+            Event::ItemUpserted { item } => {
+                println!(
+                    "  +{:>5}ms {:?} {}",
+                    started.elapsed().as_millis(),
+                    item.status,
+                    kind(&item.body)
+                );
+                // A new thread asks before commands, so approve each one, as a person would.
+                if let (ItemStatus::Running, TurnItemBody::ApprovalRequest { approval, .. }) =
+                    (item.status, &item.body)
+                {
+                    let reply = command(
+                        &mut client,
+                        Command::ApprovalRespond {
+                            thread: thread.id.clone(),
+                            approval: approval.clone(),
+                            decision: ApprovalDecision::Once,
+                        },
+                    )
+                    .await;
+                    assert_eq!(reply, Reply::Accepted);
+                }
+            }
             Event::RunFinished { outcome, .. } => break outcome,
             _ => {}
         }

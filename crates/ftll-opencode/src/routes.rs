@@ -130,6 +130,8 @@ impl Routes {
             // Only the shell's own session knows it; every task checks whether it's theirs.
             "shell.exited" | "shell.deleted" => return vec![Out::Broadcast(event)],
             "shell.created" => text("/data/info/metadata/sessionID"),
+            // A question names its session inside the form.
+            "form.created" => text("/data/form/sessionID"),
             _ => text("/data/sessionID"),
         };
         let Some(session) = session else {
@@ -541,6 +543,24 @@ mod tests {
 
     /// Review 4, item 1: a child whose `session.created` was lost is held, in order, until
     /// OpenCode names its parent, then goes to the root ahead of anything newer.
+    /// A question names its session inside the form; one asked by the root or by its subagent
+    /// reaches the root's task, so its card shows.
+    #[test]
+    fn a_question_goes_to_the_session_that_asked_it() {
+        let mut h = Harness::new(&["root"]);
+        h.route(ev(
+            "session.created",
+            json!({ "sessionID": "child", "parentID": "root" }),
+        ));
+        for session in ["root", "child"] {
+            let form = ev(
+                "form.created",
+                json!({ "form": { "id": format!("frm_{session}"), "sessionID": session } }),
+            );
+            assert_eq!(delivered(&h.route(form.clone())), [("root".into(), form)]);
+        }
+    }
+
     #[test]
     fn a_child_of_unknown_ancestry_is_held_until_its_parent_is_known() {
         let mut h = Harness::new(&["root"]);

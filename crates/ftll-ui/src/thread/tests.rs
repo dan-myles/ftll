@@ -372,6 +372,8 @@ fn the_fresh_e2e_run_draws_every_item() {
     let snapshot = serde_json::from_str(&json).expect("a thread snapshot");
     let mut state = State::default();
     scenes::open_snapshot(&mut state, snapshot);
+    // A finished run folds its work behind its head; open it, as `real_run` does.
+    scenes::open_turns(&mut state);
     let mut rt = runtime_with(state);
     for _ in 0..10 {
         step(&mut rt);
@@ -383,18 +385,18 @@ fn the_fresh_e2e_run_draws_every_item() {
     );
 }
 
-/// Every item but usage has its own element, so none fell back to a generic drawing.
+/// Every item but usage has its own element, so none fell back to a generic drawing. Approvals
+/// and questions draw as their cards.
 fn assert_every_item_draws(rt: &Runtime<State>) {
     let view = rt.state.thread().unwrap();
     for item in &view.items {
-        if matches!(item.body, TurnItemBody::Usage { .. }) {
-            continue;
-        }
-        assert!(
-            rt.find(&format!("item-{}", item.id)).is_some(),
-            "{:?} is drawn",
-            item.body
-        );
+        let key = match &item.body {
+            TurnItemBody::Usage { .. } => continue,
+            TurnItemBody::ApprovalRequest { approval, .. } => format!("approval-{approval}"),
+            TurnItemBody::UserInputRequest { request, .. } => format!("questions-{request}"),
+            _ => format!("item-{}", item.id),
+        };
+        assert!(rt.find(&key).is_some(), "{:?} is drawn", item.body);
     }
 }
 

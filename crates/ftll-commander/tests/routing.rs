@@ -84,9 +84,13 @@ async fn status(commander: &Commander, id: &str) -> Option<MachineStatus> {
         .map(|m| m.status)
 }
 
+/// Online in the registry and linked: the registry says online a moment before the link is
+/// routable.
 async fn online(commander: &Commander, id: &str) {
     until(&format!("{id} online"), async || {
-        (status(commander, id).await == Some(MachineStatus::Online)).then_some(())
+        (status(commander, id).await == Some(MachineStatus::Online)
+            && commander.is_online(&ftll_protocol::MachineId(id.into())))
+        .then_some(())
     })
     .await;
 }

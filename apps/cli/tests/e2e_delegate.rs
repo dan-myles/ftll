@@ -8,7 +8,8 @@
 //! `FTLL_E2E_FAKE_MODEL=1` the test serves a stand-in model itself, as LM Studio on
 //! `127.0.0.1:1234` (which OpenCode finds on its own), that calls the tool and answers briefs
 //! exactly: everything else (OpenCode, its MCP client, the satellites, the commander) is real.
-//! The run is retried once if the model doesn't call the tool.
+//! The run is retried once if the model doesn't call the tool, and skipped with a message if it
+//! still doesn't; a call that launches no thread fails.
 //!
 //! Needs `opencode` 2.x on `PATH`, and network access for a hosted model, so it's ignored by
 //! default: `scripts/e2e/delegate.sh`, or
@@ -23,8 +24,8 @@ use std::time::{Duration, Instant};
 use ftll_protocol::machine::{self, MachineStatus};
 use ftll_protocol::placement::{self, Place};
 use ftll_protocol::{
-    Command, Event, MachineId, Project, Reply, Request, RunOutcome, StreamItem, Thread, ThreadId,
-    TurnItemBody,
+    ApprovalDecision, Command, Event, ItemStatus, MachineId, Project, Reply, Request, RunOutcome, StreamItem,
+    Thread, ThreadId, TurnItemBody,
 };
 use ftll_testkit::Client;
 use ftll_testkit::fleet::{COMMANDER_LISTENING, LISTENING, spawn};
@@ -112,8 +113,37 @@ async fn threads(addr: std::net::SocketAddr, auth: &str) -> Vec<Thread> {
     }
 }
 
-/// Follows `thread` until its run finishes; returns the outcome and its last assistant message.
-async fn finished(addr: std::net::SocketAddr, auth: &str, thread: &ThreadId) -> (RunOutcome, String) {
+/// A new thread asks before tools run, `ftll_thread` included: approves a request once, as a
+/// person would.
+async fn approve(client: &mut Client, thread: &ThreadId, approval: &ftll_protocol::ApprovalId, action: &str) {
+    println!("  {thread}: approving {approval} ({action})");
+    let reply = command(
+        client,
+        Command::ApprovalRespond {
+            thread: thread.clone(),
+            approval: approval.clone(),
+            decision: ApprovalDecision::Once,
+        },
+    )
+    .await;
+    assert_eq!(reply, Reply::Accepted);
+}
+
+/// How a thread's run went.
+struct Finished {
+    outcome: RunOutcome,
+    /// Its last assistant message.
+    said: String,
+    /// Whether the agent called `ftll_thread` (a tool item or an approval for it).
+    called: bool,
+}
+
+fn is_ftll_thread(name: &str) -> bool {
+    name.contains("ftll_thread")
+}
+
+/// Follows `thread` until its run finishes.
+async fn finished(addr: std::net::SocketAddr, auth: &str, thread: &ThreadId) -> Finished {
     let mut watcher = Client::connect_as(addr, Some(auth.to_owned())).await;
     watcher
         .request(Request::SubscribeThread {
@@ -123,15 +153,25 @@ async fn finished(addr: std::net::SocketAddr, auth: &str, thread: &ThreadId) -> 
         .await
         .unwrap();
     let mut last = String::new();
+    let mut called = false;
     let mut running = false;
     let deadline = Instant::now() + MODEL_WAIT;
     loop {
         assert!(Instant::now() < deadline, "thread {thread} never finished a run");
-        match watcher.next_item_within(MODEL_WAIT).await {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match watcher.next_item_within(left).await {
             StreamItem::Thread(snapshot) => {
                 for item in &snapshot.items {
-                    if let TurnItemBody::AssistantMessage { text, .. } = &item.body {
-                        last = text.clone();
+                    match &item.body {
+                        TurnItemBody::AssistantMessage { text, .. } => last = text.clone(),
+                        TurnItemBody::Tool { name, .. } => called |= is_ftll_thread(name),
+                        TurnItemBody::ApprovalRequest { approval, action, .. }
+                            if item.status == ItemStatus::Running =>
+                        {
+                            called |= is_ftll_thread(action);
+                            approve(&mut watcher, thread, approval, action).await;
+                        }
+                        _ => {}
                     }
                 }
                 let ended = snapshot.runs.iter().rev().find(|run| run.ended_at.is_some());
@@ -143,18 +183,36 @@ async fn finished(addr: std::net::SocketAddr, auth: &str, thread: &ThreadId) -> 
                             message: format!("{status:?}"),
                         },
                     };
-                    return (outcome, last);
+                    return Finished {
+                        outcome,
+                        said: last,
+                        called,
+                    };
                 }
             }
             StreamItem::Event(record) => match record.event {
                 Event::RunStarted { .. } => running = true,
-                Event::ItemUpserted { item } => {
-                    if let TurnItemBody::AssistantMessage { text, .. } = item.body {
-                        last = text;
+                Event::ItemUpserted { item } => match item.body {
+                    TurnItemBody::AssistantMessage { text, .. } => last = text,
+                    TurnItemBody::Tool { name, .. } => called |= is_ftll_thread(&name),
+                    // A new thread asks before tools run, `ftll_thread` included: approve each
+                    // request once, as a person would.
+                    TurnItemBody::ApprovalRequest { approval, action, .. }
+                        if item.status == ItemStatus::Running =>
+                    {
+                        called |= is_ftll_thread(&action);
+                        approve(&mut watcher, thread, &approval, &action).await;
                     }
-                }
+                    _ => {}
+                },
                 Event::ItemTextAppended { text, .. } => last.push_str(&text),
-                Event::RunFinished { outcome, .. } if running => return (outcome, last),
+                Event::RunFinished { outcome, .. } if running => {
+                    return Finished {
+                        outcome,
+                        said: last,
+                        called,
+                    };
+                }
                 _ => {}
             },
             _ => {}
@@ -255,9 +313,13 @@ async fn an_agent_on_one_satellite_launches_a_thread_on_another() {
         )
         .await;
         let started = Instant::now();
-        let (outcome, said) = finished(addr, &auth, &lead.id).await;
+        let Finished {
+            outcome,
+            said,
+            called,
+        } = finished(addr, &auth, &lead.id).await;
         println!(
-            "lead: run.finished {outcome:?} after {}ms, said {said:?}",
+            "lead: run.finished {outcome:?} after {}ms, called ftll_thread: {called}, said {said:?}",
             started.elapsed().as_millis()
         );
         if free_tier_spent(&outcome) {
@@ -270,7 +332,12 @@ async fn an_agent_on_one_satellite_launches_a_thread_on_another() {
             .filter(|t| !before.contains(&t.id) && t.id != lead.id)
             .collect();
         let Some(child) = launched.first() else {
-            println!("attempt {attempt}: the model launched no thread");
+            // The tool ran and no thread appeared: that is FTLL's failure, not the model's.
+            assert!(
+                !called,
+                "the agent called ftll_thread but no thread appeared on sat-2"
+            );
+            println!("attempt {attempt}: the model never called ftll_thread");
             continue;
         };
         println!(
@@ -279,7 +346,7 @@ async fn an_agent_on_one_satellite_launches_a_thread_on_another() {
         );
         assert_eq!(child.machine.as_ref().map(MachineId::as_str), Some("sat-2"));
         assert_eq!(child.project, project.id);
-        let (outcome, said) = finished(addr, &auth, &child.id).await;
+        let Finished { outcome, said, .. } = finished(addr, &auth, &child.id).await;
         println!("child: run.finished {outcome:?}, last assistant message {said:?}");
         if free_tier_spent(&outcome) {
             println!("skipped: free tier limit ({outcome:?})");
@@ -290,7 +357,9 @@ async fn an_agent_on_one_satellite_launches_a_thread_on_another() {
         println!("delegate: ok");
         return;
     }
-    panic!("the model never called ftll_thread in two attempts");
+    // The stand-in always calls the tool, so there a missing call is FTLL's (the MCP attach, say).
+    assert!(!fake, "the stand-in model never called ftll_thread");
+    println!("skipped: the model never called ftll_thread in two attempts");
 }
 
 // A stand-in model, as LM Studio would serve one.

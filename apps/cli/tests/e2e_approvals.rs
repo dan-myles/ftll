@@ -73,6 +73,18 @@ impl Satellite {
     }
 }
 
+/// A failed assertion mustn't leave the satellite (and its `opencode serve`) running behind the test.
+impl Drop for Satellite {
+    fn drop(&mut self) {
+        if let Ok(None) = self.child.try_wait() {
+            let _ = Process::new("kill")
+                .args(["-TERM", &self.child.id().to_string()])
+                .status();
+            let _ = self.child.wait();
+        }
+    }
+}
+
 /// Commands can wait on OpenCode starting up; retry the ones it refuses while it boots.
 async fn command(client: &mut Client, command: Command) -> Reply {
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -134,8 +146,31 @@ async fn open_thread(client: &mut Client, folder: &Path) -> Thread {
 struct Run {
     approvals: Vec<String>,
     questions: usize,
+    /// The tools the agent called, by name.
+    tools: Vec<String>,
     reply: String,
     outcome: Option<RunOutcome>,
+}
+
+/// OpenCode's free models answer with this once the day's free usage is spent (a 429). Nothing
+/// FTLL does can change that, so the test reports itself skipped rather than failed.
+struct Spent;
+
+fn free_tier_spent(outcome: &RunOutcome) -> bool {
+    matches!(outcome, RunOutcome::Failed { message } if message.contains("Free usage limit") || message.contains("FreeUsageLimit"))
+}
+
+/// A run's result, or a skip (the satellite stops on drop) when the free tier is spent.
+macro_rules! or_skip {
+    ($run:expr) => {
+        match $run {
+            Ok(done) => done,
+            Err(Spent) => {
+                println!("skipped: free tier limit");
+                return;
+            }
+        }
+    };
 }
 
 /// Sends `text` and answers every approval with `decision` and every question with `answer`,
@@ -146,7 +181,7 @@ async fn run(
     text: &str,
     decision: ApprovalDecision,
     answer: impl Fn(&TurnItemBody) -> Option<Answers>,
-) -> Run {
+) -> Result<Run, Spent> {
     command(
         client,
         Command::MessageSend {
@@ -159,10 +194,10 @@ async fn run(
     let started = Instant::now();
     let mut seen = Run::default();
     while seen.outcome.is_none() {
+        // A model can think for longer than a client's default wait between two events; the run as
+        // a whole gets RUN_LIMIT.
         let left = RUN_LIMIT.saturating_sub(started.elapsed());
-        let item = tokio::time::timeout(left, client.next_item())
-            .await
-            .expect("the run ends in time");
+        let item = client.next_item_within(left).await;
         let StreamItem::Event(record) = item else { continue };
         match record.event {
             Event::ItemUpserted { item } if item.status == ItemStatus::Running => match &item.body {
@@ -219,15 +254,14 @@ async fn run(
                 }
                 _ => {}
             },
-            Event::ItemUpserted { item } => {
-                if let TurnItemBody::AssistantMessage {
+            Event::ItemUpserted { item } => match item.body {
+                TurnItemBody::AssistantMessage {
                     text,
                     streaming: false,
-                } = item.body
-                {
-                    seen.reply = text;
-                }
-            }
+                } => seen.reply = text,
+                TurnItemBody::Tool { name, .. } if !seen.tools.contains(&name) => seen.tools.push(name),
+                _ => {}
+            },
             Event::ThreadStatusChanged { status, .. } => println!("  thread status -> {status:?}"),
             Event::RunFinished { outcome, .. } => seen.outcome = Some(outcome),
             _ => {}
@@ -239,7 +273,10 @@ async fn run(
         started.elapsed().as_secs(),
         seen.reply.chars().take(160).collect::<String>()
     );
-    seen
+    if seen.outcome.as_ref().is_some_and(free_tier_spent) {
+        return Err(Spent);
+    }
+    Ok(seen)
 }
 
 fn write(name: &str, content: &str) -> String {
@@ -247,6 +284,12 @@ fn write(name: &str, content: &str) -> String {
         "Use the write tool to create a file named {name} containing exactly the word {content}. Do nothing else."
     )
 }
+
+const QUESTION: &str = "Before anything else, use the question tool to ask me which color I prefer, with the \
+options red, green and blue. Then reply with exactly the color I picked and nothing else.";
+const QUESTION_AGAIN: &str = "Call the tool named `question` now, with one question: \"Which color do you \
+prefer?\" and the options red, green and blue. Do not answer for me. After I answer, reply with exactly the \
+color I picked.";
 
 fn no_questions(_: &TurnItemBody) -> Option<Answers> {
     None
@@ -263,28 +306,32 @@ async fn approvals_and_questions_against_opencode() {
     let folder = tempfile::tempdir().unwrap();
     let thread = open_thread(&mut client, folder.path()).await;
     assert_eq!(thread.runtime_mode, RuntimeMode::ApprovalRequired);
-    let approved = run(
-        &mut client,
-        &thread,
-        &write("one.txt", "one"),
-        ApprovalDecision::Once,
-        no_questions,
-    )
-    .await;
+    let approved = or_skip!(
+        run(
+            &mut client,
+            &thread,
+            &write("one.txt", "one"),
+            ApprovalDecision::Once,
+            no_questions,
+        )
+        .await
+    );
     assert!(!approved.approvals.is_empty(), "the write asked first");
     let one = std::fs::read_to_string(folder.path().join("one.txt"));
     println!("  one.txt: {one:?}");
     assert!(one.is_ok_and(|text| text.contains("one")));
 
     println!("\n2. decline");
-    let declined = run(
-        &mut client,
-        &thread,
-        &write("two.txt", "two"),
-        ApprovalDecision::Reject,
-        no_questions,
-    )
-    .await;
+    let declined = or_skip!(
+        run(
+            &mut client,
+            &thread,
+            &write("two.txt", "two"),
+            ApprovalDecision::Reject,
+            no_questions,
+        )
+        .await
+    );
     assert!(!declined.approvals.is_empty());
     println!("  two.txt exists: {}", folder.path().join("two.txt").exists());
     assert!(
@@ -300,24 +347,28 @@ async fn approvals_and_questions_against_opencode() {
     println!(
         "\n3. always allow, then a second write in the thread asks nothing, and a new thread still asks"
     );
-    let always = run(
-        &mut client,
-        &thread,
-        &write("three.txt", "three"),
-        ApprovalDecision::Always,
-        no_questions,
-    )
-    .await;
+    let always = or_skip!(
+        run(
+            &mut client,
+            &thread,
+            &write("three.txt", "three"),
+            ApprovalDecision::Always,
+            no_questions,
+        )
+        .await
+    );
     assert!(!always.approvals.is_empty());
     assert!(folder.path().join("three.txt").exists());
-    let after = run(
-        &mut client,
-        &thread,
-        &write("four.txt", "four"),
-        ApprovalDecision::Reject,
-        no_questions,
-    )
-    .await;
+    let after = or_skip!(
+        run(
+            &mut client,
+            &thread,
+            &write("four.txt", "four"),
+            ApprovalDecision::Reject,
+            no_questions,
+        )
+        .await
+    );
     println!(
         "  approvals asked: {:?}; four.txt exists: {}",
         after.approvals,
@@ -329,14 +380,16 @@ async fn approvals_and_questions_against_opencode() {
     );
     assert!(folder.path().join("four.txt").exists());
     let sibling = open_thread(&mut client, folder.path()).await;
-    let elsewhere = run(
-        &mut client,
-        &sibling,
-        &write("four-b.txt", "four"),
-        ApprovalDecision::Reject,
-        no_questions,
-    )
-    .await;
+    let elsewhere = or_skip!(
+        run(
+            &mut client,
+            &sibling,
+            &write("four-b.txt", "four"),
+            ApprovalDecision::Reject,
+            no_questions,
+        )
+        .await
+    );
     println!(
         "  a new thread in the same project asked: {:?}; four-b.txt exists: {}",
         elsewhere.approvals,
@@ -351,14 +404,16 @@ async fn approvals_and_questions_against_opencode() {
     println!("\n4. a fresh project with no saved grants asks, then full access mid-thread doesn't");
     let fresh = tempfile::tempdir().unwrap();
     let thread = open_thread(&mut client, fresh.path()).await;
-    let control = run(
-        &mut client,
-        &thread,
-        &write("control.txt", "control"),
-        ApprovalDecision::Reject,
-        no_questions,
-    )
-    .await;
+    let control = or_skip!(
+        run(
+            &mut client,
+            &thread,
+            &write("control.txt", "control"),
+            ApprovalDecision::Reject,
+            no_questions,
+        )
+        .await
+    );
     assert!(
         !control.approvals.is_empty(),
         "this project has no grant, so approval-required asks"
@@ -368,14 +423,16 @@ async fn approvals_and_questions_against_opencode() {
         mode: RuntimeMode::FullAccess,
     };
     assert_eq!(command(&mut client, set).await, Reply::Accepted);
-    let free = run(
-        &mut client,
-        &thread,
-        &write("five.txt", "five"),
-        ApprovalDecision::Reject,
-        no_questions,
-    )
-    .await;
+    let free = or_skip!(
+        run(
+            &mut client,
+            &thread,
+            &write("five.txt", "five"),
+            ApprovalDecision::Reject,
+            no_questions,
+        )
+        .await
+    );
     println!(
         "  approvals asked: {:?}; five.txt exists: {}",
         free.approvals,
@@ -383,14 +440,16 @@ async fn approvals_and_questions_against_opencode() {
     );
     assert!(free.approvals.is_empty(), "full access never asks");
     assert!(fresh.path().join("five.txt").exists());
-    let shell = run(
-        &mut client,
-        &thread,
-        "Use the shell tool to run exactly this command and nothing else: touch six.txt",
-        ApprovalDecision::Reject,
-        no_questions,
-    )
-    .await;
+    let shell = or_skip!(
+        run(
+            &mut client,
+            &thread,
+            "Use the shell tool to run exactly this command and nothing else: touch six.txt",
+            ApprovalDecision::Reject,
+            no_questions,
+        )
+        .await
+    );
     println!(
         "  approvals asked: {:?}; six.txt exists: {}",
         shell.approvals,
@@ -403,33 +462,53 @@ async fn approvals_and_questions_against_opencode() {
     assert!(fresh.path().join("six.txt").exists());
 
     println!("\n5. the question tool");
-    let asked = run(
-        &mut client,
-        &thread,
-        "Before anything else, use the question tool to ask me which color I prefer, with the options red, green \
-         and blue. Then reply with exactly the color I picked and nothing else.",
-        ApprovalDecision::Once,
-        |body| {
-            let TurnItemBody::UserInputRequest { questions, .. } = body else {
-                return None;
-            };
-            let first = questions.first()?;
-            let green = first.options.iter().find(|o| o.label.eq_ignore_ascii_case("green"))?;
-            Some(Answers::from([(first.key.clone(), vec![green.value.clone()])]))
-        },
-    )
-    .await;
-    assert_eq!(asked.questions, 1, "the agent asked through the question tool");
-    assert!(
-        asked.reply.to_lowercase().contains("green"),
-        "the agent heard the answer"
-    );
+    let pick_green = |body: &TurnItemBody| {
+        let TurnItemBody::UserInputRequest { questions, .. } = body else {
+            return None;
+        };
+        let first = questions.first()?;
+        let green = first
+            .options
+            .iter()
+            .find(|o| o.label.eq_ignore_ascii_case("green"))?;
+        Some(Answers::from([(first.key.clone(), vec![green.value.clone()])]))
+    };
+    let mut asked = or_skip!(run(&mut client, &thread, QUESTION, ApprovalDecision::Once, pick_green).await);
+    if asked.questions == 0 && !asked.tools.iter().any(|t| t == "question") {
+        // The model answered without the tool: say it again, plainer, once.
+        asked = or_skip!(
+            run(
+                &mut client,
+                &thread,
+                QUESTION_AGAIN,
+                ApprovalDecision::Once,
+                pick_green,
+            )
+            .await
+        );
+    }
+    if asked.questions == 0 && !asked.tools.iter().any(|t| t == "question") {
+        println!(
+            "  skipped: the model never called the question tool (tools: {:?})",
+            asked.tools
+        );
+    } else {
+        // The tool ran, so its question must have reached the client.
+        assert_eq!(
+            asked.questions, 1,
+            "the question tool's question reached the client"
+        );
+        assert!(
+            asked.reply.to_lowercase().contains("green"),
+            "the agent heard the answer"
+        );
+    }
 
     println!("\n6. a subagent's request, answered on the parent thread");
     let nested = tempfile::tempdir().unwrap();
     let thread = open_thread(&mut client, nested.path()).await;
     let target = nested.path().join("sub.txt");
-    let asked_by = subagent_write(&mut client, &thread, &target).await;
+    let asked_by = or_skip!(subagent_write(&mut client, &thread, &target).await);
     println!(
         "  approved {asked_by:?}; sub.txt: {:?}",
         std::fs::read_to_string(&target)
@@ -446,7 +525,11 @@ async fn approvals_and_questions_against_opencode() {
 /// Has a `general` subagent write `target`, approving its request on `thread`, and returns the
 /// subagent name the request showed. Subagents run in the background, so this waits for the
 /// file rather than the thread's run.
-async fn subagent_write(client: &mut Client, thread: &Thread, target: &Path) -> Option<String> {
+async fn subagent_write(
+    client: &mut Client,
+    thread: &Thread,
+    target: &Path,
+) -> Result<Option<String>, Spent> {
     let name = target.file_name().unwrap().to_str().unwrap();
     let text = format!(
         "Use the subagent tool with the general agent and ask it to create a file named {name} containing \
@@ -497,9 +580,19 @@ async fn subagent_write(client: &mut Client, thread: &Thread, target: &Path) -> 
                 }
             }
             Event::ThreadStatusChanged { status, .. } => println!("  thread status -> {status:?}"),
-            Event::RunFinished { outcome, .. } => println!("  the thread's run ended {outcome:?}"),
+            Event::RunFinished { outcome, .. } => {
+                println!("  the thread's run ended {outcome:?}");
+                if free_tier_spent(&outcome) {
+                    return Err(Spent);
+                }
+                // The subagent may still be writing after a completed run, but not after a failed one.
+                assert!(
+                    !matches!(outcome, RunOutcome::Failed { .. }) || target.exists(),
+                    "the run failed before the subagent's write landed: {outcome:?}"
+                );
+            }
             _ => {}
         }
     }
-    asked_by
+    Ok(asked_by)
 }
