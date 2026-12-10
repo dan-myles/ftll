@@ -33,10 +33,15 @@ async fn create_thread(client: &mut Client, project: &Project) -> Thread {
     }
 }
 
-fn event(item: StreamItem) -> Event {
-    match item {
-        StreamItem::Event(record) => record.event,
-        other => panic!("expected an event, got {other:?}"),
+/// The next event on a thread subscription. Its workspace's git status rides the same
+/// subscription, whenever it is read, so it is passed over.
+async fn next_event(client: &mut Client) -> Event {
+    loop {
+        match client.next_item().await {
+            StreamItem::Event(record) => return record.event,
+            StreamItem::Git(_) => continue,
+            other => panic!("expected an event, got {other:?}"),
+        }
     }
 }
 
@@ -99,7 +104,7 @@ async fn a_message_streams_into_the_thread_and_a_retry_does_not_send_twice() {
     let mut kinds = Vec::new();
     let mut streamed = String::new();
     loop {
-        let event = event(client.next_item().await);
+        let event = next_event(&mut client).await;
         match &event {
             Event::ItemTextAppended { text, .. } => streamed.push_str(text),
             Event::RunFinished { outcome, .. } => {

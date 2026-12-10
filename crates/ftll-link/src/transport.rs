@@ -259,6 +259,44 @@ pub mod tcp {
 
     use super::{Dialer, Stream, io};
 
+    /// Set (to `1`) when this process's stdin is a bound TCP listener to take in place of binding
+    /// its port. A parent that owns the port hands it over this way, so no other process can take
+    /// the port while this one starts: a test fleet restarting a machine on the port it had.
+    pub const LISTEN_ON_STDIN: &str = "FTLL_LISTEN_ON_STDIN";
+
+    /// The listener handed over on stdin ([`LISTEN_ON_STDIN`]), for one asked to be on `port` (0:
+    /// any), set non-blocking. `None` when none was handed over.
+    pub fn inherited(port: u16) -> io::Result<Option<std::net::TcpListener>> {
+        if std::env::var_os(LISTEN_ON_STDIN).is_none_or(|value| value != "1") {
+            return Ok(None);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsFd;
+            // A duplicate, closed on exec like every descriptor this process opens.
+            let listener = std::net::TcpListener::from(std::io::stdin().as_fd().try_clone_to_owned()?);
+            let addr = listener.local_addr().map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("{LISTEN_ON_STDIN} is set, but stdin is not a TCP listener: {error}"),
+                )
+            })?;
+            if port != 0 && addr.port() != port {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("the listener on stdin is on port {}, not {port}", addr.port()),
+                ));
+            }
+            listener.set_nonblocking(true)?;
+            Ok(Some(listener))
+        }
+        #[cfg(not(unix))]
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("{LISTEN_ON_STDIN} works on Unix only"),
+        ))
+    }
+
     /// Dials `host:port`. Resolves on every dial, so a moved Tailscale or DNS name is followed.
     #[derive(Debug, Clone)]
     pub struct TcpDialer {

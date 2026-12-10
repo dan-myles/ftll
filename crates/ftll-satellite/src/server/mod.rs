@@ -307,11 +307,18 @@ impl<B: Backend> Server<B> {
             live,
             topic,
             id.clone(),
-            initial,
+            Vec::new(),
             cursor,
             link.clone(),
         );
+        let first = link.clone();
         let task = tokio::spawn(async move {
+            // The first items (a thread's snapshot) go before anything else, git status included.
+            for payload in initial {
+                if !subscriptions::send(&first, payload).await {
+                    return;
+                }
+            }
             match git {
                 Some(git) => tokio::select! { () = follow => {}, () = git => {} },
                 None => follow.await,

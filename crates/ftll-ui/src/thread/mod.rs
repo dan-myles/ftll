@@ -324,43 +324,58 @@ fn transcript(s: &State, th: &Theme) -> El {
     }
     let timeline = &s.transcript.timeline;
     let theme = *th;
-    let live = s.live().then(|| {
-        let writing = view
-            .items
-            .last()
-            .is_some_and(|i| matches!(i.body, TurnItemBody::AssistantMessage { streaming: true, .. }));
+    // The virtual rows are the scroll's last child, as a growth stack must be: the live strip
+    // rides in the last row instead of after them.
+    scroller.child(
+        col()
+            .key("transcript-items")
+            .w_full()
+            .max_w(size::MEASURE)
+            .pb(if s.live() { 0.0 } else { space::X4 })
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                timeline.rows.len(),
+                ESTIMATED_ROW,
+                |s: &State, i| s.transcript.timeline.keys[i].as_str().into(),
+                move |s: &State, i| {
+                    let row = row_view(s, &theme, i);
+                    let last = s.transcript.timeline.rows.len().checked_sub(1) == Some(i);
+                    match live(s, &theme).filter(|_| last) {
+                        Some(strip) => col().w_full().child(row).child(strip),
+                        None => row,
+                    }
+                },
+            )
+            .virtual_rows_version(timeline.version)
+            .virtual_rows_append_only(),
+    )
+}
+
+/// Under the last row while the thread works: the bar already says it is working, so the strip
+/// names only what it adds, that words are arriving. Built every frame it animates; the row
+/// above it stays memoised.
+fn live(s: &State, th: &Theme) -> Option<El> {
+    if !s.live() {
+        return None;
+    }
+    let writing = s
+        .thread()?
+        .items
+        .last()
+        .is_some_and(|i| matches!(i.body, TurnItemBody::AssistantMessage { streaming: true, .. }));
+    Some(
         row()
             .key("live")
             .w_full()
-            .max_w(size::MEASURE)
-            .h(size::TOOL_LINE)
+            .pt(space::X4)
+            .h(size::TOOL_LINE + space::X4)
             .center_y()
-            // The bar already says the thread is working; under the reply the strip names only
-            // what it adds: that words are arriving.
             .child(if writing {
                 parts::running(th, dither::id::HOST, s.appearance.pacer.tick(), "Writing")
             } else {
                 parts::thinking(th, dither::id::HOST, s.appearance.pacer.tick(), th.ink2)
-            })
-    });
-    scroller
-        .child(
-            col()
-                .key("transcript-items")
-                .w_full()
-                .max_w(size::MEASURE)
-                .pb(space::X4)
-                .growth(GrowthSpec::default())
-                .virtual_rows(
-                    timeline.rows.len(),
-                    ESTIMATED_ROW,
-                    |s: &State, i| s.transcript.timeline.keys[i].as_str().into(),
-                    move |s: &State, i| row_view(s, &theme, i),
-                )
-                .virtual_rows_version(timeline.version)
-                .virtual_rows_append_only(),
-        )
-        .children(live)
+            }),
+    )
 }
 
 /// One row, rebuilt only when what it shows changed.

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use ftll_protocol::{Command as Cmd, Reply};
 use ftll_testkit::Fleet;
+use ftll_testkit::fleet::KEYCHAIN;
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
 
@@ -63,6 +64,8 @@ async fn a_satellite_on_stdio_speaks_the_link_and_stops_when_stdin_closes() {
         ])
         .arg(data.path())
         .env("RUST_LOG", "info")
+        // Never the real keychain: a locked one holds the satellite's start past the handshake.
+        .env(KEYCHAIN.0, KEYCHAIN.1)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -125,7 +128,12 @@ fn fake_opencode(dir: &std::path::Path, version: &str) -> std::path::PathBuf {
 }
 
 fn doctor(args: &[&str]) -> (bool, String) {
-    let out = Command::new(FTLL).arg("doctor").args(args).output().unwrap();
+    let out = Command::new(FTLL)
+        .arg("doctor")
+        .args(args)
+        .env(KEYCHAIN.0, KEYCHAIN.1)
+        .output()
+        .unwrap();
     (out.status.success(), String::from_utf8(out.stdout).unwrap())
 }
 

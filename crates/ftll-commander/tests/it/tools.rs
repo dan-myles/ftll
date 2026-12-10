@@ -287,8 +287,28 @@ async fn an_agents_follow_up_waits_for_an_offline_machine_but_a_launch_there_doe
     .await;
     assert!(!error && read.contains("Assistant: first"), "{read}");
 
+    // Back online, but its queued follow-up not delivered yet (held here): a wait in that gap
+    // doesn't take the reply before it as the answer.
+    let deliveries = commander.delivery_lock(&"sat-2".into());
+    let held = deliveries.lock().await;
     two.dial_commander("sat-2", local(&commander, addr), HEARTBEAT);
     online(&commander, "sat-2").await;
+    let (waited, _) = agent(
+        &mut app,
+        &commander,
+        &lead,
+        "thread",
+        json!({ "action": "wait", "thread": child, "timeout_secs": 1 }),
+    )
+    .await;
+    let waited = json_of(&waited);
+    assert!(
+        waited["note"]
+            .as_str()
+            .is_some_and(|note| note.starts_with("Still going")),
+        "{waited}"
+    );
+    drop(held);
     let (waited, _) = agent(
         &mut app,
         &commander,

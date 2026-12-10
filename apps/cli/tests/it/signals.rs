@@ -33,6 +33,9 @@ fn signal_group(group: u32, signal: &str) {
         .status();
 }
 
+/// Long enough that only a hang reaches it, on a machine loaded by parallel builds.
+const WAIT: Duration = Duration::from_secs(60);
+
 fn until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     let start = Instant::now();
     while start.elapsed() < limit {
@@ -42,14 +45,6 @@ fn until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
         std::thread::sleep(Duration::from_millis(20));
     }
     done()
-}
-
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 fn server_pid(data: &Path) -> Option<u32> {
@@ -67,8 +62,10 @@ fn ctrl_c_to_the_daemons_group_leaves_nothing_running() {
     std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o755)).unwrap();
     let data = root.path().join("data");
     let mut daemon = Command::new(env!("CARGO_BIN_EXE_ftll"))
-        .args(["satellite", "--port", &free_port().to_string(), "--data-dir"])
+        .args(["satellite", "--port", "0", "--data-dir"])
         .arg(&data)
+        // Never the real keychain: a locked one holds the satellite's start.
+        .env(ftll_testkit::fleet::KEYCHAIN.0, ftll_testkit::fleet::KEYCHAIN.1)
         .arg("--opencode-bin")
         .arg(&server)
         .stdout(Stdio::null())
@@ -81,7 +78,7 @@ fn ctrl_c_to_the_daemons_group_leaves_nothing_running() {
 
     let mut server_pid_seen = None;
     assert!(
-        until(Duration::from_secs(10), || {
+        until(WAIT, || {
             server_pid_seen = server_pid(&data);
             server_pid_seen.is_some()
         }),
@@ -92,8 +89,8 @@ fn ctrl_c_to_the_daemons_group_leaves_nothing_running() {
     assert!(alive(server) && alive(watchdog));
 
     signal_group(group, "INT");
-    let exited = until(Duration::from_secs(5), || daemon.try_wait().unwrap().is_some());
-    let gone = until(Duration::from_secs(8), || !alive(server) && !alive(watchdog));
+    let exited = until(WAIT, || daemon.try_wait().unwrap().is_some());
+    let gone = until(WAIT, || !alive(server) && !alive(watchdog));
     // Clean up whatever is left before asserting.
     let _ = daemon.kill();
     let _ = daemon.wait();

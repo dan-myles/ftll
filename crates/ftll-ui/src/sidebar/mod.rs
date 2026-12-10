@@ -221,11 +221,11 @@ pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
 fn quiet_entries(s: &State, th: &Theme) -> El {
     let index = list::index(s);
     let (snoozed, settled) = (
-        list::fold(s, &index, layout::Fold::Snoozed),
-        list::fold(s, &index, layout::Fold::Settled),
+        index.fold_places(layout::Fold::Snoozed).len(),
+        index.fold_places(layout::Fold::Settled).len(),
     );
     let archived = archived::count(s);
-    let any = !snoozed.is_empty() || !settled.is_empty() || archived > 0;
+    let any = snoozed > 0 || settled > 0 || archived > 0;
     col()
         .key("quiet-entries")
         .w_full()
@@ -237,8 +237,8 @@ fn quiet_entries(s: &State, th: &Theme) -> El {
                 .fill(th.line)
                 .self_stretch()
         }))
-        .children(projects::fold(s, th, &snoozed, layout::Fold::Snoozed))
-        .children(projects::fold(s, th, &settled, layout::Fold::Settled))
+        .children(projects::fold(s, th, snoozed, layout::Fold::Snoozed))
+        .children(projects::fold(s, th, settled, layout::Fold::Settled))
         .children((archived > 0).then(|| {
             quiet_row(
                 th,

@@ -331,8 +331,10 @@ impl Commander {
         self.home_seen.load(Ordering::SeqCst)
     }
 
-    /// The lock one machine's deliveries take turns on.
-    pub(crate) fn delivery_lock(&self, machine: &MachineId) -> Arc<tokio::sync::Mutex<()>> {
+    /// The lock one machine's deliveries take turns on. A test holds it to keep a machine's
+    /// queued commands from going while the machine is online.
+    #[doc(hidden)]
+    pub fn delivery_lock(&self, machine: &MachineId) -> Arc<tokio::sync::Mutex<()>> {
         lock(&self.deliveries).entry(machine.clone()).or_default().clone()
     }
 

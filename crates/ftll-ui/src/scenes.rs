@@ -88,6 +88,8 @@ pub const SCENES: &[Scene] = &[
     ("sidebar-toast", sidebar::toast),
     ("sidebar-confirm", sidebar::confirm),
     ("sidebar-rename", sidebar::rename),
+    // S3: an open fold of many threads scrolls past six rows.
+    ("sidebar-settled", sidebar::settled_open),
     // Palette, keys and notifications
     ("palette", crate::palette::scenes::empty),
     ("palette-query", crate::palette::scenes::query),
@@ -100,6 +102,8 @@ pub const SCENES: &[Scene] = &[
     ),
     // Transcript
     ("markdown", crate::thread::scenes::markdown),
+    // S3: a long unbroken line breaks inside its bubble.
+    ("long-line", crate::thread::scenes::long_line),
     ("tools", crate::thread::scenes::tools),
     ("tools-folded", crate::thread::scenes::tools_folded),
     ("diff", crate::thread::scenes::diff),

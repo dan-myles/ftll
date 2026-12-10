@@ -68,6 +68,25 @@ pub struct Bound {
 /// Binds what `listen` asks for on `port` (0 picks one, the same for every address).
 pub async fn bind(listen: &Listen, port: u16) -> io::Result<Bound> {
     let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    // A loopback listener its parent handed over, already bound.
+    if let Some(listener) = ftll_link::transport::tcp::inherited(port)? {
+        let local = listener.local_addr()?;
+        if *listen != Listen::Loopback || local.ip() != loopback {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("a listener handed over must be loopback only, not {local} for {listen:?}"),
+            ));
+        }
+        return Ok(Bound {
+            listeners: vec![TcpListener::from(tokio::net::TcpListener::from_std(listener)?)],
+            local,
+            advertise: Endpoint {
+                host: loopback.to_string(),
+                port: local.port(),
+            },
+            warning: Some(LOOPBACK_ONLY.to_owned()),
+        });
+    }
     let (outside, advertise_ip, warning) = match listen {
         Listen::Loopback => (None, loopback, Some(LOOPBACK_ONLY.to_owned())),
         Listen::Lan => match lan_address() {

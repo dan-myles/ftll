@@ -1,14 +1,15 @@
 //! A group of threads under its small header (a project, the scratch folders, or a time), and the
 //! quiet snoozed and settled folds at the end of the list.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
-use ftll_protocol::ThreadId;
-use rune::{El, PointerPress, Tx, col, row};
+use ftll_protocol::{Thread, ThreadId};
+use rune::{El, GrowthSpec, PointerPress, ScrollSpec, Tx, col, row};
 
 use super::layout::{Fold, GroupHead, Head};
-use super::threads;
 use super::{MenuState, Target};
+use super::{list, threads};
 use crate::app::State;
 use crate::theme::{Theme, icon, motion, radius, size, space, text};
 use crate::widgets::MenuAt;
@@ -177,10 +178,14 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
     }
 }
 
+/// How many rows an open fold shows before it scrolls.
+const FOLD_ROWS: f32 = 6.0;
+
 /// A quiet fold at the very end of the list, across every project: Snoozed or Settled, with its
-/// count.
-pub fn fold(s: &State, th: &Theme, threads: &[&ftll_protocol::Thread], fold: Fold) -> Option<El> {
-    if threads.is_empty() {
+/// `count` of threads. Open, its threads scroll past [`FOLD_ROWS`], and only the rows in view are
+/// built, however many it holds.
+pub fn fold(s: &State, th: &Theme, count: usize, fold: Fold) -> Option<El> {
+    if count == 0 {
         return None;
     }
     let open = s.sidebar.open_folds.contains(&fold);
@@ -194,7 +199,7 @@ pub fn fold(s: &State, th: &Theme, threads: &[&ftll_protocol::Thread], fold: Fol
             .key(format!("fold-{slug}"))
             .trace_name(ftll_design::audit::render::TOP_ROW_TRACE)
             .role("button")
-            .label(format!("{name}, {}", threads.len()))
+            .label(format!("{name}, {count}"))
             .expanded(open)
             .focusable(true)
             .hit()
@@ -216,22 +221,58 @@ pub fn fold(s: &State, th: &Theme, threads: &[&ftll_protocol::Thread], fold: Fol
     )
     .child(text::line(th, name, text::UI).color(th.ink3))
     .child(rune::el().grow(1.0))
-    .child(text::line(th, threads.len().to_string(), text::FIGURE).color(th.ink3));
-    let none: Rc<[ThreadId]> = Rc::from([]);
+    .child(text::line(th, count.to_string(), text::FIGURE).color(th.ink3));
     Some(
         col()
             .key(format!("fold-{slug}-group"))
             .w_full()
             .child(head)
-            .children(
-                open.then(|| {
-                    threads
-                        .iter()
-                        .map(|t| threads::row_for(s, th, t, &none, 0))
-                        .collect::<Vec<_>>()
-                })
-                .into_iter()
-                .flatten(),
-            ),
+            .children(open.then(|| fold_rows(s, th, fold, &slug, count))),
     )
+}
+
+/// An open fold's threads: a short scroll over a virtual column of them.
+fn fold_rows(s: &State, th: &Theme, fold: Fold, slug: &str, count: usize) -> El {
+    let theme = *th;
+    let version = list::index(s).version;
+    let selected = s.selected.as_ref().map(|id| format!("row-fold-{id}"));
+    let rows = col()
+        .key(format!("fold-{slug}-list"))
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            count,
+            size::THREAD_TWO,
+            move |s: &State, i| {
+                Cow::Owned(folded(s, fold, i).map_or_else(String::new, |t| format!("row-fold-{}", t.id)))
+            },
+            move |s: &State, i| {
+                let none: Rc<[ThreadId]> = Rc::from([]);
+                match folded(s, fold, i) {
+                    Some(thread) => col()
+                        .w_full()
+                        .child(threads::row_for(s, &theme, thread, &none, 0)),
+                    None => col(),
+                }
+            },
+        )
+        .virtual_rows_version(version)
+        .virtual_row_heights(move |s: &State, i| folded(s, fold, i).map(|t| threads::row_height(s, t)))
+        .virtual_row_heights_version((version, s.sidebar.bare))
+        .reveal_selected(true)
+        .virtual_selected_row(selected.as_deref());
+    col()
+        .key(format!("fold-{slug}-rows"))
+        .w_full()
+        .max_h(FOLD_ROWS * size::THREAD_TWO)
+        .scroll(ScrollSpec { stick_bottom: false })
+        // Rows fade at the foot, as the list's do, so a fold with more below reads as scrolling.
+        .clip_fade(0.0, 0.0, 0.0, space::X6)
+        .child(rows)
+}
+
+/// The `i`th thread of `fold`, from the list's index.
+fn folded(s: &State, fold: Fold, i: usize) -> Option<&Thread> {
+    let at = *list::cached(s)?.fold_places(fold).get(i)?;
+    s.store.shell.threads.get(at)
 }

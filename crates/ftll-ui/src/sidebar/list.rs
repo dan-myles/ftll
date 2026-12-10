@@ -430,11 +430,18 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
     }
 }
 
-/// The threads of `fold` at the foot, from the index.
-pub fn fold<'a>(s: &'a State, index: &Index, fold: Fold) -> Vec<&'a Thread> {
-    let at = match fold {
-        Fold::Snoozed => &index.snoozed,
-        Fold::Settled => &index.settled,
-    };
-    at.iter().filter_map(|&i| s.store.shell.threads.get(i)).collect()
+impl Index {
+    /// The places in the shell's threads of `fold`'s threads, in order.
+    pub fn fold_places(&self, fold: Fold) -> &[usize] {
+        match fold {
+            Fold::Snoozed => &self.snoozed,
+            Fold::Settled => &self.settled,
+        }
+    }
+}
+
+/// The index last built, without checking it is current: for rows the list builds after
+/// [`index`] has run this frame.
+pub fn cached(s: &State) -> Option<Rc<Index>> {
+    index_of(s)
 }

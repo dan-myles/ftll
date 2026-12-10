@@ -1241,3 +1241,48 @@ fn every_row_measures_the_height_the_list_knows_for_it() {
         assert!(checked > 1, "the list draws its rows");
     }
 }
+
+/// An open Settled fold of thousands builds only the rows in its short scroll, not all of them on
+/// every panel rebuild.
+#[test]
+fn an_open_fold_of_thousands_builds_only_the_rows_in_view() {
+    let mut rt = big_runtime(2_000, 760.0);
+    rt.update(|s, _| {
+        let mut threads = s.store.shell.threads.clone();
+        for thread in &mut threads {
+            thread.sidebar.shelf = Shelf::Settled;
+        }
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Shell(ShellSnapshot {
+                default_runtime_mode: Default::default(),
+                seq: Seq(2),
+                projects: s.store.shell.projects.clone(),
+                threads,
+            }),
+        });
+    });
+    frame(&mut rt);
+    press(&mut rt, "fold-settled");
+    rt.settle_all();
+    frame(&mut rt);
+    let element = |key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is drawn"))
+    };
+    assert_eq!(element("fold-settled").label.as_deref(), Some("Settled, 2000"));
+    let built = rt
+        .elements()
+        .iter()
+        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("row-fold-")))
+        .count();
+    assert!((1..20).contains(&built), "{built} of 2,000 settled rows built");
+    let rows = element("fold-settled-rows");
+    assert!(
+        rows.rect[3] <= 6.0 * crate::theme::size::THREAD_TWO + 0.5,
+        "the open fold scrolls past six rows: {:?}",
+        rows.rect
+    );
+}

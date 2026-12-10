@@ -39,6 +39,9 @@ pub struct Images {
     full: Option<(u64, Image, bool)>,
     budget: usize,
     draws: Cell<u64>,
+    /// Tests: thumbnails asked for while held, not yet decoding ([`Images::hold`]).
+    #[cfg(test)]
+    held: RefCell<Option<Vec<String>>>,
 }
 
 impl Default for Images {
@@ -49,6 +52,8 @@ impl Default for Images {
             full: None,
             budget: THUMB_BUDGET,
             draws: Cell::new(0),
+            #[cfg(test)]
+            held: RefCell::default(),
         }
     }
 }
@@ -100,6 +105,11 @@ impl Images {
         if let Some(thumb) = thumbs.get_mut(&key) {
             thumb.last_drawn = draw;
             return Some(thumb.image.clone());
+        }
+        #[cfg(test)]
+        if let Some(held) = self.held.borrow_mut().as_mut() {
+            held.push(uri.to_owned());
+            return None;
         }
         let (cache, bytes) = (self.cache.as_ref()?, decode_data_uri(uri)?);
         let image = cache.load_scaled(bytes, THUMB, THUMB_SCALE);
@@ -201,6 +211,22 @@ impl Images {
             .as_ref()
             .filter(|(key, image, _)| *key == id(uri) && image.is_ready() && image.error().is_none())
             .map(|(_, image, _)| image)
+    }
+
+    /// Tests: thumbnails asked for from now on start decoding only at [`Images::release`], so a
+    /// frame is drawn before their decode finishes, whatever the machine's speed.
+    #[cfg(test)]
+    pub fn hold(&self) {
+        *self.held.borrow_mut() = Some(Vec::new());
+    }
+
+    /// Tests: starts the decodes [`Images::hold`] kept back.
+    #[cfg(test)]
+    pub fn release(&self) {
+        let held = self.held.borrow_mut().take().unwrap_or_default();
+        for uri in held {
+            self.thumbnail(&uri);
+        }
     }
 
     /// Blocks until every image started has decoded, for headless snapshots.

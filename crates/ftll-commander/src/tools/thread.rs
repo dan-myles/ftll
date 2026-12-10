@@ -6,6 +6,9 @@
 //!   create needs the machine online now: with nothing created there is nothing to send the brief
 //!   to later. The brief and follow-ups go `when_online`, as every agent's routed command does.
 //! - `read` and `wait` read the mirror, so they work while the thread's machine is offline.
+//! - A brief or follow-up queued for an offline machine is noted by its outbox request id
+//!   (`tool_children.pending`), so `wait` waits for it to be delivered and its run to finish, not
+//!   for the run before it.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,8 +20,8 @@ use ftll_mcp::tools::{parse, text};
 use ftll_protocol::placement::{self, Delivery, Place};
 use ftll_protocol::tool::ToolResult;
 use ftll_protocol::{
-    Command, ErrorCode, ItemStatus, MachineId, ProjectId, Reply, RpcError, RunId, Thread, ThreadId,
-    ThreadStatus, TurnItem, TurnItemBody, TurnItemId,
+    Command, ErrorCode, ItemStatus, MachineId, ProjectId, Reply, RequestId, RpcError, RunId, Thread,
+    ThreadId, ThreadStatus, TurnItem, TurnItemBody, TurnItemId,
 };
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
@@ -28,6 +31,7 @@ use super::access::{self, Need};
 use super::{BoxFuture, Ctx, Done, Handler};
 use crate::Commander;
 use crate::core::Core;
+use crate::outbox::State;
 use crate::server::router;
 
 /// How long an agent's routed command may wait for its machine: a day.
@@ -146,7 +150,12 @@ async fn launch(ctx: &Ctx, launch: Launch) -> Done {
             }
             (Some(run), "running")
         }
-        Ok(Reply::Queued { .. }) => (None, "queued until its machine is back"),
+        Ok(Reply::Queued { .. }) => {
+            if let Err(error) = set_pending(commander, &thread.id, &ctx.derived("brief")).await {
+                return failed(error);
+            }
+            (None, "queued until its machine is back")
+        }
         Ok(other) => return failed(format!("message.send answered {other:?}")),
         Err(error) => return refused(error),
     };
@@ -228,12 +237,48 @@ async fn set_run(commander: &Arc<Commander>, thread: &ThreadId, run: &RunId) -> 
     commander
         .with(move |inner| {
             inner.core.conn().execute(
-                "UPDATE tool_children SET run = ?2 WHERE thread = ?1",
+                "UPDATE tool_children SET run = ?2, pending = NULL WHERE thread = ?1",
                 params![thread.as_str(), run.as_str()],
             )?;
             Ok(())
         })
         .await
+}
+
+/// Notes `request`, a message queued in the outbox for `thread`'s offline machine, as the one
+/// `wait` waits for in `thread`: until it is delivered, and then until the run it starts finishes.
+async fn set_pending(
+    commander: &Arc<Commander>,
+    thread: &ThreadId,
+    request: &RequestId,
+) -> crate::Result<()> {
+    let (thread, request) = (thread.clone(), request.clone());
+    commander
+        .with(move |inner| {
+            inner.core.conn().execute(
+                "UPDATE tool_children SET pending = ?2 WHERE thread = ?1",
+                params![thread.as_str(), request.as_str()],
+            )?;
+            Ok(())
+        })
+        .await
+}
+
+/// The outbox delivered queued `request`: if it is a message an agent's tool queued and it
+/// started a run, that run is the one `wait` waits for now. [`summary`] reads the outbox too, so a
+/// crash before this runs loses nothing.
+pub(crate) fn follow_up_delivered(
+    core: &Core,
+    request: &RequestId,
+    outcome: &Result<Reply, RpcError>,
+) -> crate::Result<()> {
+    if let Ok(Reply::MessageSent { run, .. }) = outcome {
+        core.conn().execute(
+            "UPDATE tool_children SET run = ?2, pending = NULL WHERE pending = ?1",
+            params![request.as_str(), run.as_str()],
+        )?;
+    }
+    Ok(())
 }
 
 /// One thread as `list`, `wait` and `send` describe it.
@@ -251,6 +296,9 @@ struct Summary {
     finished: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_message: Option<String>,
+    /// Why a message queued for the thread's machine never started a run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
 }
 
 impl Summary {
@@ -269,22 +317,51 @@ impl Summary {
 
 /// `thread` as the mirror has it now.
 fn summary(core: &Core, thread: &Thread, machine: &MachineId) -> crate::Result<Summary> {
-    // `Some(None)`: an agent launched it and its brief hasn't started a run yet (it waits for the
-    // machine).
-    let launched: Option<Option<String>> = core
+    // An agent launched it: the run `wait` waits for, and the message queued for its machine that
+    // hasn't started that run yet.
+    let launched: Option<(Option<String>, Option<String>)> = core
         .conn()
         .query_row(
-            "SELECT run FROM tool_children WHERE thread = ?1",
+            "SELECT run, pending FROM tool_children WHERE thread = ?1",
             [thread.id.as_str()],
-            |row| row.get::<_, Option<String>>(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let run = launched.clone().flatten().map(RunId);
+    let (mut run, pending) = match &launched {
+        Some((run, pending)) => (run.clone().map(RunId), pending.clone().map(RequestId)),
+        None => (None, None),
+    };
+    // The queued message, as the outbox has it now: still waiting for its machine, or delivered
+    // (its run is the one to wait for), or never to start a run.
+    let mut queued = false;
+    let mut note = None;
+    match pending
+        .as_ref()
+        .map(|request| core.outbox_state(request))
+        .transpose()?
+        .flatten()
+    {
+        Some(State::Queued { .. }) => queued = true,
+        Some(State::Delivered(outcome)) => match *outcome {
+            Ok(Reply::MessageSent { run: started, .. }) => run = Some(started),
+            Ok(other) => note = Some(format!("The queued message was answered {other:?}.")),
+            Err(error) => note = Some(format!("The queued message was refused: {}", error.message)),
+        },
+        Some(expired @ State::Expired { .. }) => {
+            note = expired
+                .answer()
+                .err()
+                .map(|error| format!("The queued message: {}.", error.message));
+        }
+        // Forgotten by the outbox long after it finished; the run noted before stands.
+        None => {}
+    }
     let log = core.thread_log(&thread.id).cloned();
     let store = log.as_ref().and_then(|log| core.mirror_store(log));
     let (finished, last_message) = match store {
         Some(store) => {
             let finished = match &run {
+                _ if queued => Some(false),
                 Some(run) => Some(
                     store
                         .conn()
@@ -294,8 +371,9 @@ fn summary(core: &Core, thread: &Thread, machine: &MachineId) -> crate::Result<S
                         .optional()?
                         .is_some_and(|status| status != "running"),
                 ),
-                // Queued for its machine: unsettled until a run shows up there.
-                None if launched.is_some() => {
+                // Launched before follow-ups were noted (or a crash before its brief's answer was):
+                // unsettled until a run shows up there.
+                None if pending.is_none() && launched.is_some() => {
                     let any: Option<i64> = store
                         .conn()
                         .query_row(
@@ -310,7 +388,7 @@ fn summary(core: &Core, thread: &Thread, machine: &MachineId) -> crate::Result<S
             };
             (finished, last_message(store, &thread.id)?)
         }
-        None => (None, None),
+        None => (queued.then_some(false), None),
     };
     Ok(Summary {
         thread: thread.id.clone(),
@@ -320,6 +398,7 @@ fn summary(core: &Core, thread: &Thread, machine: &MachineId) -> crate::Result<S
         run,
         finished,
         last_message,
+        note,
     })
 }
 
@@ -555,10 +634,15 @@ async fn send(ctx: &Ctx, send: Send) -> Done {
                 "status": "running",
             })))
         }
-        Ok(Reply::Queued { machine, .. }) => Done::kept(ToolResult::json(&json!({
-            "thread": send.thread,
-            "status": format!("queued: {machine} is offline, and gets the message when it is back"),
-        }))),
+        Ok(Reply::Queued { machine, .. }) => {
+            if let Err(error) = set_pending(&ctx.commander, &send.thread, &ctx.derived("send")).await {
+                return failed(error);
+            }
+            Done::kept(ToolResult::json(&json!({
+                "thread": send.thread,
+                "status": format!("queued: {machine} is offline, and gets the message when it is back"),
+            })))
+        }
         Ok(other) => failed(format!("message.send answered {other:?}")),
         Err(error) if error.code == ErrorCode::Conflict => Done::fresh(ToolResult::error(format!(
             "Thread {} on {} is still working on its last message. Wait for it, then send.",
@@ -581,6 +665,7 @@ mod tests {
             run: finished.map(|_| "r1".into()),
             finished,
             last_message: None,
+            note: None,
         }
     }
 

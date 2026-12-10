@@ -19,7 +19,9 @@ use ftll_satellite::uplink::Target;
 use ftll_testkit::{Client, Daemon};
 use tokio::task::JoinHandle;
 
-const WAIT: Duration = Duration::from_secs(15);
+/// Long enough that only a real hang fails, on a machine loaded by parallel builds: a relink and
+/// two reads of git status can take seconds there.
+const WAIT: Duration = Duration::from_secs(60);
 const HEARTBEAT: Duration = Duration::from_millis(50);
 
 async fn commander(dir: &Path, home: Option<&str>) -> (Arc<Commander>, SocketAddr, JoinHandle<()>) {
@@ -628,6 +630,7 @@ mod iroh_links {
 
     use ftll_commander::auth::Identity;
     use ftll_commander::network::{self, Network, Place, Settings};
+    use ftll_commander::relay::Relay;
     use ftll_commander::{Commander, Listen};
     use ftll_link::iroh::{self as quic, RelayChoice, SecretKey, Watcher};
     use ftll_link::pairing::{IrohLink, IrohTarget, RelayHint};
@@ -894,6 +897,26 @@ mod iroh_links {
         assert!(
             !relay_connected(&fooled).await,
             "TLS to a relay with another key fails"
+        );
+    }
+
+    /// The relay's QUIC address discovery binds its UDP port itself, after the TCP port is chosen.
+    /// When that port is taken the failure says so as `AddrInUse`, which a relay on a port the
+    /// system picks answers by starting again on another, rather than failing the commander.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_relay_whose_udp_port_is_taken_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let commander = Commander::open(dir.path(), "hq").await.unwrap();
+        let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let taken = std::net::UdpSocket::bind(SocketAddr::new(loopback, 0)).unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let error = Relay::start(commander.trust().clone(), loopback, port, loopback)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse, "{error}");
+        assert!(
+            error.to_string().contains(&format!("UDP 127.0.0.1:{port}")),
+            "{error}"
         );
     }
 

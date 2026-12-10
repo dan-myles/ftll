@@ -410,7 +410,12 @@ pub async fn deliver(commander: Arc<Commander>, machine: MachineId) {
                 tracing::info!(%machine, request = %entry.request, ok = outcome.is_ok(), "delivered a queued command");
                 let request = entry.request.clone();
                 let done = commander
-                    .with(move |inner| inner.core.outbox_delivered(&request, &outcome, ftll_store::now()))
+                    .with(move |inner| {
+                        inner
+                            .core
+                            .outbox_delivered(&request, &outcome, ftll_store::now())?;
+                        crate::tools::thread::follow_up_delivered(&inner.core, &request, &outcome)
+                    })
                     .await;
                 if let Err(error) = done {
                     tracing::error!(%machine, %error, "could not record a delivery; it goes again");
@@ -562,9 +567,26 @@ async fn remirror(commander: &Arc<Commander>, machine: MachineId) -> Result<Repl
             format!("no machine {machine}"),
         ));
     }
-    let target = machine.clone();
+    let (target, closing) = (machine.clone(), commander.clone());
     let started = commander
-        .with(move |inner| inner.core.remirror(&target, ftll_store::now()))
+        .with(move |inner| {
+            let now = ftll_store::now();
+            if !inner.core.remirror(&target, now)? {
+                return Ok(false);
+            }
+            // Its link ends in this turn, with the machine recorded offline, so nothing sees it
+            // online with a closed link. It links again, and the new feed starts from the log's
+            // start; the old link's own end then finds a newer generation and changes nothing.
+            if let Some(linked) = closing.linked(&target) {
+                let log = inner.core.registry.get(&target).map(|known| known.log.clone());
+                if let Some(log) = log {
+                    inner.core.disconnect(&target, &log, linked.generation, now)?;
+                }
+                closing.remove_link(&target, linked.generation);
+                linked.link.close("the commander is mirroring this machine again");
+            }
+            Ok::<_, crate::Error>(true)
+        })
         .await
         .map_err(internal)?;
     if !started {
@@ -575,8 +597,5 @@ async fn remirror(commander: &Arc<Commander>, machine: MachineId) -> Result<Repl
     }
     tracing::info!(%machine, "mirroring the machine again from its log's start");
     commander.fleet().touch();
-    if let Some(linked) = commander.linked(&machine) {
-        linked.link.close("the commander is mirroring this machine again");
-    }
     Ok(Reply::Accepted)
 }

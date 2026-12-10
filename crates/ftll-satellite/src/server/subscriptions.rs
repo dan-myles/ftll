@@ -126,7 +126,7 @@ fn notification(id: &RequestId, item: StreamItem) -> Result<Payload, LinkError> 
 
 /// Sends `payload`, waiting while the link is backed up. False once the link is gone or the
 /// payload can't be sent at all.
-async fn send(link: &Link, payload: Payload) -> bool {
+pub(crate) async fn send(link: &Link, payload: Payload) -> bool {
     loop {
         match link.notify_raw(payload.clone()) {
             Ok(()) => return true,

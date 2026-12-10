@@ -304,3 +304,39 @@ pub fn rename(s: &mut State) {
     statuses(s);
     s.start_rename("t-idle".into());
 }
+
+/// S3: the statuses, forty more threads settled, and the Settled fold open: it scrolls past six
+/// rows and builds only those in view.
+pub fn settled_open(s: &mut State) {
+    statuses(s);
+    let mut threads = s.store.shell.threads.clone();
+    let topics = [
+        "Tidy the release notes",
+        "Rename the event fields",
+        "Check the relay port",
+        "Draft the pairing copy",
+        "Measure the cold start",
+    ];
+    for n in 0..40 {
+        let title = format!("{} {}", topics[n % topics.len()], n / topics.len() + 1);
+        threads.push(thread(
+            &format!("t-settled-{n}"),
+            "p-ftll",
+            &title,
+            ThreadStatus::Idle,
+            Shelf::Settled,
+            false,
+            8 - n as i64,
+        ));
+    }
+    s.apply(Update::Stream {
+        topic: Topic::Shell,
+        item: StreamItem::Shell(ShellSnapshot {
+            default_runtime_mode: Default::default(),
+            seq: Seq(41),
+            projects: s.store.shell.projects.clone(),
+            threads,
+        }),
+    });
+    s.toggle_fold(crate::sidebar::layout::Fold::Settled);
+}

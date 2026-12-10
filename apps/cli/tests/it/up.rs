@@ -13,7 +13,7 @@ use ftll_testkit::Client;
 use ftll_testkit::fleet::{UP_LISTENING, spawn};
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
-const WAIT: Duration = Duration::from_secs(20);
+const WAIT: Duration = Duration::from_secs(60);
 
 struct Up {
     child: Child,

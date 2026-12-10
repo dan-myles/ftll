@@ -684,6 +684,9 @@ fn a_thumbnail_redraws_when_its_decode_finishes() {
         .run("r", ftll_protocol::RunStatus::Completed)
         .item("u", ItemStatus::Completed, scenes::user("Show me the picture"))
         .apply(&mut state, "images");
+    // Decodes wait until released: the first frame comes before this one finishes, however fast
+    // the decoder is or slow the frame.
+    state.transcript.images.hold();
     let mut rt = runtime_with(state);
     rt.update(|s, _| {
         apply(
@@ -709,6 +712,7 @@ fn a_thumbnail_redraws_when_its_decode_finishes() {
         shows_text(&rt, "pic thumbnail"),
         "the first frame draws before the decode is done"
     );
+    rt.state.transcript.images.release();
     rt.state.transcript.images.wait();
     assert!(rt.state.transcript.images.poll(), "poll says a decode finished");
     rt.update(|_, _| {});
@@ -1651,4 +1655,42 @@ fn hill_frame_times() {
         println!("hill {name}: p50 {p50:.3} ms, p95 {p95:.3} ms, p99 {p99:.3} ms over 240 frames");
     }
     println!("hill at rest: {drawn} of 240 frames animating (the live dither steps at 12 fps)");
+}
+
+/// H1: a very long line with no break opportunity (a hash, a URL, a log line) breaks anywhere and
+/// stays inside the user's bubble.
+#[test]
+fn a_long_unbroken_line_stays_inside_its_bubble() {
+    let long = "x".repeat(3_000);
+    let mut state = State::default();
+    scenes::Script::default()
+        .run("r", ftll_protocol::RunStatus::Completed)
+        .item("u", ItemStatus::Completed, scenes::user(&long))
+        .apply(&mut state, "long");
+    let mut rt = runtime_with(state);
+    step(&mut rt);
+    let elements = rt.elements();
+    let rect = |key: &str| {
+        elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .map(|e| e.rect)
+            .unwrap_or_else(|| panic!("{key} is drawn"))
+    };
+    let (row, bubble) = (rect("item-u"), rect("bubble-u"));
+    let text = elements
+        .iter()
+        .find(|e| e.text.as_deref() == Some(long.as_str()))
+        .map(|e| e.rect)
+        .expect("the line is drawn");
+    let right = |r: [f32; 4]| r[0] + r[2];
+    assert!(
+        right(bubble) <= right(row) + 0.5,
+        "bubble {bubble:?} in row {row:?}"
+    );
+    assert!(
+        right(text) <= right(bubble) + 0.5,
+        "text {text:?} in bubble {bubble:?}"
+    );
+    assert!(text[3] > 100.0, "it wrapped onto many lines: {text:?}");
 }

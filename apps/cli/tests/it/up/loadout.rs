@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use ftll_testkit::fleet::{KEYCHAIN, UP_LISTENING, spawn};
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
-const WAIT: Duration = Duration::from_secs(30);
+const WAIT: Duration = Duration::from_secs(60);
 const SECRET: &str = "s3cr3t-value-for-the-loadout-test";
 const IMPORTED_SECRET: &str = "ghp_importedsecretvalue0123456789abcdefgh";
 

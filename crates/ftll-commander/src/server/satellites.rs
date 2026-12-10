@@ -120,14 +120,20 @@ pub async fn serve(
         &relays,
     )
     .await;
-    link.close("the mirror stopped");
-    // Recovery: the link goes in the same turn of the core that records the machine offline, as
-    // `register` adds it in the turn that records it online. Removed before that turn, a reader
-    // of the registry could see the machine online with no link to route to.
-    let (gone, generation, unlinking) = (machine.clone(), registered.generation, commander.clone());
+    // Recovery: the link goes, and is closed, in the same turn of the core that records the
+    // machine offline, as `register` adds it in the turn that records it online. Closed or removed
+    // before that turn, a reader of the registry could see the machine online with no link to
+    // route to.
+    let (gone, generation, unlinking, closing) = (
+        machine.clone(),
+        registered.generation,
+        commander.clone(),
+        link.clone(),
+    );
     let offline = commander
         .with(move |inner| {
             let offline = inner.core.disconnect(&gone, &log, generation, ftll_store::now());
+            closing.close("the mirror stopped");
             unlinking.remove_link(&gone, generation);
             offline
         })

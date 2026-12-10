@@ -302,7 +302,11 @@ where
     // Bound before OpenCode starts, so a client that started this satellite can connect meanwhile.
     let listener = match config.listen {
         Listen::Port(port) => {
-            let listener = TcpListener::bind(("127.0.0.1", port)).await?;
+            // A parent that owns the port may hand its listener over.
+            let listener = match ftll_link::transport::tcp::inherited(port)? {
+                Some(listener) => TcpListener::from_std(listener)?,
+                None => TcpListener::bind(("127.0.0.1", port)).await?,
+            };
             let addr = listener.local_addr()?;
             tracing::info!(%addr, data = %config.data_dir.display(), "ftll satellite listening");
             listening(addr);

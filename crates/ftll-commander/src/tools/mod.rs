@@ -79,6 +79,12 @@ pub const TOOLS: Subject = Subject {
     );
     CREATE INDEX questions_waiting ON questions (answered, id);
     ",
+        // 2 (S3): the follow-up an agent queued for a child whose machine was offline, by its
+        // outbox request id, so `wait` waits for it rather than for the run before it.
+        "
+    ALTER TABLE tool_children ADD COLUMN pending TEXT;
+    CREATE INDEX tool_children_pending ON tool_children (pending) WHERE pending IS NOT NULL;
+    ",
     ],
     legacy: &[],
 };

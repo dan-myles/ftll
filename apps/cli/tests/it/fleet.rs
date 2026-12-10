@@ -104,6 +104,12 @@ async fn an_app_resumes_after_its_satellite_is_killed_and_restarted() {
     // Asked for while the satellite is down.
     let while_down = app.send(add(folders[3].path()));
     std::thread::sleep(Duration::from_millis(300));
+    // The fleet holds its port while it is down: no other process can take it before the restart.
+    let taken = std::net::TcpListener::bind(fleet.satellite(ours).addr);
+    assert!(
+        taken.is_err(),
+        "the port was free for anyone while the satellite was down"
+    );
     fleet.restart(ours).unwrap();
     seen.replied(&in_flight);
     if seen.replies_to(&while_down) == 0 {

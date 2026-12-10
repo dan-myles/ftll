@@ -59,14 +59,19 @@ pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
             let current = s.transcript.find.as_ref().and_then(|f| f.current_item()) == Some(&item.id);
             // Your words on a quiet fill, no edge: the one filled shape in the transcript.
             let mut bubble = col()
+                .key(format!("bubble-{}", item.id))
                 .max_w(USER_MESSAGE_MAX)
+                .shrink()
                 .px(space::X4)
                 .py(space::X2 + space::X1)
                 .radius(radius::CARD)
                 .fill(th.bubble)
                 .child(
+                    // A pasted hash, URL or log line with no break opportunity breaks anywhere
+                    // rather than running out of the bubble.
                     text::para(th, body.clone(), text::READ)
                         .color(th.ink)
+                        .wrap_anywhere()
                         .selectable(true),
                 );
             if marks(s, item).is_some() {

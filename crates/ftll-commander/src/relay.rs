@@ -22,7 +22,7 @@ use std::sync::Arc;
 use ftll_link::iroh::RelayUrl;
 use iroh_relay::server::{
     Access, AccessControl, CertConfig, ClientRequest, QuicConfig, RelayConfig, RelayUrls, Server,
-    ServerConfig, TlsConfig,
+    ServerConfig, SpawnError, TlsConfig,
 };
 
 use crate::auth::Trust;
@@ -64,6 +64,30 @@ impl AccessControl for Devices {
     }
 }
 
+/// The kind of the first I/O error in `error`'s sources.
+fn io_kind(error: &(dyn std::error::Error + 'static)) -> Option<io::ErrorKind> {
+    let mut next = Some(error);
+    while let Some(error) = next {
+        if let Some(io) = error.downcast_ref::<io::Error>() {
+            return Some(io.kind());
+        }
+        next = error.source();
+    }
+    None
+}
+
+/// `error` and its sources, as one sentence.
+fn chain(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut text = error.to_string();
+    let mut next = error.source();
+    while let Some(source) = next {
+        text.push_str(": ");
+        text.push_str(&source.to_string());
+        next = source.source();
+    }
+    text
+}
+
 fn host(ip: IpAddr) -> String {
     match ip {
         IpAddr::V6(ip) => format!("[{ip}]"),
@@ -77,8 +101,9 @@ impl Relay {
         if port != 0 {
             return Self::start_on(trust, bind, port, advertise).await;
         }
-        // QUIC address discovery listens on UDP at the HTTPS port's number. A TCP port the system
-        // picked can be taken on UDP (by another process's QUIC endpoint, say): pick again.
+        // QUIC address discovery listens on UDP at the HTTPS port's number, bound by the relay
+        // server itself after the TCP port is picked. That UDP port can be taken, before or while
+        // the server starts (by another process's QUIC endpoint, say): start again on a new port.
         let mut tries = 0;
         loop {
             match Self::start_on(trust.clone(), bind, 0, advertise).await {
@@ -89,7 +114,6 @@ impl Relay {
     }
 
     async fn start_on(trust: Arc<Trust>, bind: IpAddr, port: u16, advertise: IpAddr) -> io::Result<Self> {
-        let picked = port == 0;
         let https = std::net::TcpListener::bind(SocketAddr::new(bind, port)).map_err(|error| {
             io::Error::new(
                 error.kind(),
@@ -101,11 +125,6 @@ impl Relay {
         })?;
         https.set_nonblocking(true)?;
         let port = https.local_addr()?.port();
-        if picked {
-            // Checked here, not left to the QUIC server, whose failure says only that it couldn't
-            // bind.
-            std::net::UdpSocket::bind(SocketAddr::new(bind, port))?;
-        }
         let probes = std::net::TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))?;
         probes.set_nonblocking(true)?;
 
@@ -131,9 +150,22 @@ impl Relay {
         let mut config = ServerConfig::default();
         config.relay = Some(relay);
         config.quic = Some(QuicConfig::new(SocketAddr::new(bind, port)));
-        let server = Server::spawn(config)
-            .await
-            .map_err(|error| io::Error::other(format!("starting the relay: {error}")))?;
+        let server = Server::spawn(config).await.map_err(|error| match error {
+            // The one socket the server binds itself: QUIC address discovery's UDP port. Its
+            // `AddrInUse` stays one, so [`Relay::start`] tries another port.
+            SpawnError::QuicSpawn { .. } => {
+                let kind = io_kind(&error).unwrap_or(io::ErrorKind::Other);
+                io::Error::new(
+                    kind,
+                    format!(
+                        "the relay could not listen on UDP {}: {}",
+                        SocketAddr::new(bind, port),
+                        chain(&error)
+                    ),
+                )
+            }
+            error => io::Error::other(format!("starting the relay: {}", chain(&error))),
+        })?;
         tracing::info!(%url, "relay listening");
         Ok(Self { server, url })
     }

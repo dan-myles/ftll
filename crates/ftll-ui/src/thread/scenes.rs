@@ -195,6 +195,26 @@ pub fn markdown(s: &mut State) {
     s.toggle("details-a1-1");
 }
 
+/// S3: a pasted line with no break opportunity breaks anywhere inside the user's bubble.
+pub fn long_line(s: &mut State) {
+    let mut script = Script::default();
+    script
+        .run("r1", RunStatus::Completed)
+        .item(
+            "u1",
+            ItemStatus::Completed,
+            user(
+                "Why does this fail? https://ci.example.com/runs/8f14e45fceea167a5a36dedd4bea2543e2f8b0c1d9a7f3b6e5d4c3b2a1908f7e6d5c4b3a29181716151413121110/attempts/3/logs/raw?download=false&step=integration-tests",
+            ),
+        )
+        .item(
+            "a1",
+            ItemStatus::Completed,
+            reply("The integration step timed out waiting for the relay to bind its port."),
+        );
+    script.apply(s, "A long line");
+}
+
 fn reads(script: &mut Script) {
     script
         .item(

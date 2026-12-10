@@ -576,6 +576,9 @@ async fn a_satellite_restored_from_an_old_backup_is_flagged_then_re_mirrored_on_
         .await
         .unwrap();
     assert_eq!(reply, Reply::Accepted);
+    // Its link ended in the turn that took it offline: right after the reply, it is offline or
+    // linked again, never online with a closed link (`wait_machine` checks that).
+    wait_machine(&commander, "sat", |_| true).await;
     wait_machine(&commander, "sat", |m| {
         m.diverged.is_none() && m.status == MachineStatus::Online
     })

@@ -10,10 +10,15 @@
 //! satellite dials the fleet's `ftll commander`.
 //!
 //! Every client speaks `ftll-link`, as the app does.
+//!
+//! The fleet owns each machine's port: it binds the listener itself and hands it to the process on
+//! stdin ([`ftll_link::transport::tcp::LISTEN_ON_STDIN`]), and keeps it across a kill. A machine
+//! restarted on its port gets the same listener back, so no other process can take the port while
+//! it is down. Connections made while it is down wait in the listener's backlog for the restart.
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
-use std::net::SocketAddr;
+use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
@@ -77,8 +82,30 @@ impl Launcher {
     }
 }
 
+/// A loopback listener on `port` (0 picks one), for a machine the fleet starts.
+fn listener(port: u16) -> std::io::Result<TcpListener> {
+    TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port)))
+}
+
 /// Starts `command`, waits for the line starting with `prefix` and returns the address after it.
-pub fn spawn(mut command: Command, prefix: &'static str, what: &str) -> std::io::Result<(Child, SocketAddr)> {
+pub fn spawn(command: Command, prefix: &'static str, what: &str) -> std::io::Result<(Child, SocketAddr)> {
+    spawn_with(command, prefix, what, None)
+}
+
+/// As [`spawn`]; with `listener`, the process takes that listener instead of binding its port.
+fn spawn_with(
+    mut command: Command,
+    prefix: &'static str,
+    what: &str,
+    listener: Option<&TcpListener>,
+) -> std::io::Result<(Child, SocketAddr)> {
+    let stdin = match listener {
+        Some(listener) => {
+            command.env(ftll_link::transport::tcp::LISTEN_ON_STDIN, "1");
+            Stdio::from(std::os::fd::OwnedFd::from(listener.try_clone()?))
+        }
+        None => Stdio::null(),
+    };
     let mut child = command
         .env(
             "RUST_LOG",
@@ -86,7 +113,7 @@ pub fn spawn(mut command: Command, prefix: &'static str, what: &str) -> std::io:
         )
         // Tests never touch a person's real keychain.
         .env(KEYCHAIN.0, KEYCHAIN.1)
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()?;
@@ -155,6 +182,8 @@ pub struct Satellite {
     pub addr: SocketAddr,
     launcher: Launcher,
     commander: Option<SocketAddr>,
+    /// Its port, held for a restart.
+    listener: TcpListener,
 }
 
 impl Satellite {
@@ -177,9 +206,20 @@ impl Satellite {
         port: u16,
         commander: Option<SocketAddr>,
     ) -> std::io::Result<Self> {
+        Self::launch_on(launcher, data_dir, name, listener(port)?, commander)
+    }
+
+    /// Starts a satellite with `launcher` on `listener`, dialing `commander` when given.
+    fn launch_on(
+        launcher: &Launcher,
+        data_dir: &Path,
+        name: &str,
+        listener: TcpListener,
+        commander: Option<SocketAddr>,
+    ) -> std::io::Result<Self> {
         let mut flags: Vec<OsString> = vec![
             "--port".into(),
-            port.to_string().into(),
+            listener.local_addr()?.port().to_string().into(),
             "--name".into(),
             name.into(),
             "--data-dir".into(),
@@ -189,7 +229,7 @@ impl Satellite {
             flags.extend(["--commander".into(), commander.to_string().into()]);
         }
         let what = format!("ftll satellite {name}");
-        let (child, addr) = spawn(launcher.command(&flags), LISTENING, &what)?;
+        let (child, addr) = spawn_with(launcher.command(&flags), LISTENING, &what, Some(&listener))?;
         Ok(Self {
             child,
             name: name.to_owned(),
@@ -197,6 +237,7 @@ impl Satellite {
             addr,
             launcher: launcher.clone(),
             commander,
+            listener,
         })
     }
 
@@ -237,28 +278,36 @@ pub struct Commander {
     child: Child,
     pub data_dir: PathBuf,
     pub addr: SocketAddr,
+    /// Its port, held for a restart.
+    listener: TcpListener,
 }
 
 impl Commander {
     /// Starts `binary commander --port PORT --data-dir DATA --name commander` and waits until it
     /// listens.
     pub fn start(binary: &Path, data_dir: &Path, port: u16) -> std::io::Result<Self> {
+        Self::start_on(binary, data_dir, listener(port)?)
+    }
+
+    /// As [`Commander::start`], on `listener`.
+    fn start_on(binary: &Path, data_dir: &Path, listener: TcpListener) -> std::io::Result<Self> {
         let mut command = Command::new(binary);
         command
             .args([
                 "commander",
                 "--port",
-                &port.to_string(),
+                &listener.local_addr()?.port().to_string(),
                 "--name",
                 "commander",
                 "--data-dir",
             ])
             .arg(data_dir);
-        let (child, addr) = spawn(command, COMMANDER_LISTENING, "ftll commander")?;
+        let (child, addr) = spawn_with(command, COMMANDER_LISTENING, "ftll commander", Some(&listener))?;
         Ok(Self {
             child,
             data_dir: data_dir.to_owned(),
             addr,
+            listener,
         })
     }
 
@@ -364,14 +413,15 @@ impl Fleet {
         satellite.child.wait()
     }
 
-    /// Starts satellite `index` again on its data folder and port, after [`Fleet::kill`].
+    /// Starts satellite `index` again on its data folder and port, after [`Fleet::kill`]. The
+    /// fleet held the port meanwhile, so it is still free.
     pub fn restart(&mut self, index: usize) -> std::io::Result<()> {
         let old = &self.satellites[index];
-        let restarted = Satellite::launch(
+        let restarted = Satellite::launch_on(
             &old.launcher,
             &old.data_dir,
             &old.name,
-            old.addr.port(),
+            old.listener.try_clone()?,
             old.commander,
         )?;
         self.satellites[index] = restarted;
@@ -389,7 +439,7 @@ impl Fleet {
     /// Satellites find it again on their own.
     pub fn restart_commander(&mut self) -> std::io::Result<()> {
         let old = self.commander.as_ref().expect("a fleet made with_commander");
-        let restarted = Commander::start(&self.binary, &old.data_dir, old.addr.port())?;
+        let restarted = Commander::start_on(&self.binary, &old.data_dir, old.listener.try_clone()?)?;
         self.commander = Some(restarted);
         Ok(())
     }
