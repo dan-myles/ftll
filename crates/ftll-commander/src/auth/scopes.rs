@@ -89,8 +89,9 @@ fn command_scope(command: &Command) -> Scope {
             | machine::Command::DeviceApprove { .. }
             | machine::Command::DeviceRevoke { .. } => Scope::Admin,
         },
-        // MCP servers, skills and secrets.
-        Command::Config(_) => Scope::Admin,
+        // Loadouts: reading needs `read`; changing loadouts, assignments or secrets needs `admin`.
+        Command::Config(command) if command.changes() => Scope::Admin,
+        Command::Config(_) => Scope::Read,
         Command::Placement(_) | Command::Hub(_) | Command::Automation(_) | Command::Captain(_) => {
             Scope::Operate
         }

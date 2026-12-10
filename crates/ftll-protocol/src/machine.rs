@@ -164,6 +164,11 @@ pub enum Uplink {
     /// [`crate::Reply::Reach`]. A satellite keeps it for its next dial.
     #[serde(rename = "machine.reach")]
     Reach,
+    // Loadouts
+    /// A skill file of the bundle the commander pushed, which this machine doesn't have yet.
+    /// Answered [`crate::Reply::Blob`]; the bytes come on the ticket's lane.
+    #[serde(rename = "config.blob")]
+    ConfigBlob { blob: crate::lane::BlobId },
 }
 
 /// A notification a satellite sends its commander.
@@ -172,6 +177,14 @@ pub enum Uplink {
 pub enum UplinkNotice {
     #[serde(rename = "machine.load")]
     Load(Load),
+    // Loadouts
+    /// A bundle this machine answered as waiting for a restart has now been taken.
+    #[serde(rename = "config.applied")]
+    ConfigApplied {
+        rev: crate::config::Rev,
+        hash: String,
+        took: crate::config::Took,
+    },
 }
 
 /// Machine commands a client sends its commander.

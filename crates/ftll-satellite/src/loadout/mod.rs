@@ -1,0 +1,566 @@
+//! Loadouts on a satellite: applying the bundle the commander pushes (`config.apply`). See
+//! `docs/COMMANDER.md` §2.6 and `ftll_opencode::config`.
+//!
+//! 1. Skill files the bundle names and this machine lacks are fetched from the commander over the
+//!    link the bundle came on (`config.blob`), into the satellite's blob folder.
+//! 2. The folder FTLL owns (`<data>/opencode`, see [`files`]) is made to hold exactly the bundle's
+//!    skills, rules and `opencode.json`. `opencode serve` was started reading that file
+//!    (`OPENCODE_CONFIG`) and reloads it when it changes, so skills, agents, rules, settings and
+//!    MCP servers are live at once.
+//! 3. Secret values arrive in the bundle, are held in memory only, and reach OpenCode only as its
+//!    environment (`FTLL_SECRET_…`), which needs a restart. A restart happens only while no run is
+//!    going: from the moment one is wanted, new runs wait at the [`Gate`]; once the runs going
+//!    finish, OpenCode restarts and the gate opens. If they don't finish within [`HOLD`], the gate
+//!    opens again for a while so the machine isn't stuck, and the restart waits for the next
+//!    quiet moment.
+//!
+//! The answer says how OpenCode took it ([`Took`]); a restart that waited is reported up the
+//! uplink when it happens (`config.applied` notice).
+
+pub mod deadbolt;
+pub mod files;
+
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use ftll_backend::Backend;
+use ftll_link::{Link, LinkError};
+use ftll_opencode::config::{FILE, RULES, SKILLS, render, secret_variable};
+use ftll_protocol::config::{Bundle, Item, Rev, SecretRef, Took};
+use ftll_protocol::machine::{Uplink, UplinkNotice};
+use ftll_protocol::{ErrorCode, Reply, RpcError};
+use tokio::sync::{Mutex, RwLock, RwLockReadGuard, watch};
+
+use crate::orchestrator::Orchestrator;
+use crate::server::Blobs;
+use files::{Content, Stored};
+
+/// The folder FTLL owns for OpenCode, under the satellite's data folder.
+pub const FOLDER: &str = "opencode";
+/// How long new runs wait for a restart before they're let through again.
+pub const HOLD: Duration = Duration::from_secs(120);
+/// How long a restart may take to come back.
+const RESTART_WAIT: Duration = Duration::from_secs(90);
+/// How often the runs going are counted while a restart waits.
+const POLL: Duration = Duration::from_millis(100);
+/// How long one skill file may take to fetch.
+const FETCH_WAIT: Duration = Duration::from_secs(5 * 60);
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+fn internal(error: impl std::fmt::Display) -> RpcError {
+    RpcError::new(ErrorCode::Internal, error.to_string())
+}
+
+/// Where new runs are admitted. A restart closes it; runs admitted before then hold it open only
+/// while they are being started.
+#[derive(Debug, Default)]
+pub struct Gate {
+    lock: RwLock<()>,
+}
+
+impl Gate {
+    /// Held while a run is being admitted and handed to the backend.
+    pub async fn admit(&self) -> RwLockReadGuard<'_, ()> {
+        self.lock.read().await
+    }
+}
+
+/// How many runs are going on this machine.
+pub trait Runs: Send + Sync {
+    fn running(&self) -> BoxFuture<'_, usize>;
+}
+
+impl<B: Backend> Runs for Orchestrator<B> {
+    fn running(&self) -> BoxFuture<'_, usize> {
+        Box::pin(self.with(|inner, _| inner.active.len()))
+    }
+}
+
+/// Restarts the agent backend with these secret variables (name to value) in its environment.
+pub trait Restarter: Send + Sync {
+    fn restart(&self, secrets: BTreeMap<String, String>) -> BoxFuture<'_, Result<(), String>>;
+}
+
+impl Restarter for ftll_opencode::OpenCode {
+    fn restart(&self, secrets: BTreeMap<String, String>) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            ftll_opencode::OpenCode::restart(self, move |config| {
+                ftll_opencode::config::set_secrets(config, &secrets);
+            })
+            .await
+            .map_err(|error| error.to_string())
+        })
+    }
+}
+
+/// Set once the backend is up: what restarts it.
+pub type RestarterSlot = Arc<OnceLock<Arc<dyn Restarter>>>;
+
+struct State {
+    stored: Option<Stored>,
+    /// The secret variables the latest bundle wants, and those the running backend has. Memory
+    /// only.
+    wanted: BTreeMap<String, String>,
+    running: BTreeMap<String, String>,
+    /// A restart task is alive.
+    restarting: bool,
+}
+
+pub struct Applier {
+    dir: PathBuf,
+    blobs: Blobs,
+    /// The user's own `OPENCODE_CONFIG` file, merged underneath.
+    user_file: Option<PathBuf>,
+    runs: Arc<dyn Runs>,
+    gate: Arc<Gate>,
+    restarter: RestarterSlot,
+    uplink: crate::mcp::UplinkSlot,
+    state: Mutex<State>,
+    /// Bumped after every restart attempt, with its outcome.
+    restarted: watch::Sender<(u64, Result<(), String>)>,
+    // Deadbolt
+    deadbolt: std::sync::RwLock<deadbolt::Deadbolt>,
+}
+
+/// Writes the folder's `opencode.json` before OpenCode starts: the last applied items with no
+/// secret available yet (OpenCode starts without them), or an empty set. Blocking.
+pub fn prepare(dir: &Path, user_file: Option<&Path>) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let stored = files::load(dir)?;
+    let items = stored
+        .as_ref()
+        .map(|stored| stored.items.clone())
+        .unwrap_or_default();
+    let deadbolt = deadbolt::Deadbolt::from_env().program();
+    let json = render_file(
+        dir,
+        user_file,
+        &items,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &deadbolt,
+    );
+    files::write_atomic(&dir.join(FILE), json.as_bytes(), false)
+}
+
+fn base(user_file: Option<&Path>) -> Option<serde_json::Value> {
+    let path = user_file?;
+    match std::fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(value) => Some(value),
+            Err(error) => {
+                tracing::warn!(file = %path.display(), %error, "the OPENCODE_CONFIG file isn't plain JSON; FTLL's config replaces it");
+                None
+            }
+        },
+        Err(error) => {
+            tracing::warn!(file = %path.display(), %error, "could not read the OPENCODE_CONFIG file");
+            None
+        }
+    }
+}
+
+/// `opencode.json` for `items`, with each secret available only if the running backend has the
+/// value the bundle wants.
+fn render_file(
+    dir: &Path,
+    user_file: Option<&Path>,
+    items: &[Item],
+    wanted: &BTreeMap<String, String>,
+    running: &BTreeMap<String, String>,
+    deadbolt: &str,
+) -> String {
+    let available = |secret: &SecretRef| {
+        let variable = secret_variable(secret);
+        wanted
+            .get(&variable)
+            .is_some_and(|value| running.get(&variable) == Some(value))
+    };
+    let config = render(items, dir, base(user_file), available, deadbolt);
+    serde_json::to_string_pretty(&config).unwrap_or_else(|_| "{}".into())
+}
+
+impl Applier {
+    /// The applier for the folder `dir`, keeping skill files in `blobs`. Blocking (reads the
+    /// folder's state).
+    #[allow(clippy::too_many_arguments)]
+    pub fn open(
+        dir: PathBuf,
+        blobs: Blobs,
+        user_file: Option<PathBuf>,
+        runs: Arc<dyn Runs>,
+        gate: Arc<Gate>,
+        restarter: RestarterSlot,
+        uplink: crate::mcp::UplinkSlot,
+    ) -> std::io::Result<Arc<Self>> {
+        std::fs::create_dir_all(&dir)?;
+        let stored = files::load(&dir)?;
+        Ok(Arc::new(Self {
+            dir,
+            blobs,
+            user_file,
+            runs,
+            gate,
+            restarter,
+            uplink,
+            state: Mutex::new(State {
+                stored,
+                wanted: BTreeMap::new(),
+                running: BTreeMap::new(),
+                restarting: false,
+            }),
+            restarted: watch::channel((0, Ok(()))).0,
+            deadbolt: std::sync::RwLock::new(deadbolt::Deadbolt::from_env()),
+        }))
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    // Deadbolt
+    /// Uses `deadbolt` (a stand-in, in tests) for `deadbolt://` references.
+    pub fn use_deadbolt(&self, deadbolt: deadbolt::Deadbolt) {
+        *self
+            .deadbolt
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = deadbolt;
+    }
+
+    fn deadbolt(&self) -> deadbolt::Deadbolt {
+        self.deadbolt
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Checks the bundle's deadbolt references on this machine's vault and reads the ones OpenCode
+    /// needs as values: the variables to add to its environment, and a line for the status.
+    async fn deadbolt_values(
+        &self,
+        items: &[Item],
+    ) -> Result<(BTreeMap<String, String>, Option<String>), RpcError> {
+        let refs = ftll_opencode::config::deadbolt_refs(items);
+        if refs.wrapped.is_empty() && refs.resolved.is_empty() {
+            return Ok((BTreeMap::new(), None));
+        }
+        let deadbolt = self.deadbolt();
+        tokio::task::spawn_blocking(move || {
+            let all: std::collections::BTreeSet<&String> =
+                refs.wrapped.iter().chain(&refs.resolved).collect();
+            let resolved = deadbolt.check(all)?;
+            let mut values = BTreeMap::new();
+            for reference in &refs.resolved {
+                values.insert(
+                    secret_variable(&SecretRef::Deadbolt(reference.clone())),
+                    deadbolt.read(reference)?,
+                );
+            }
+            let note = format!(
+                "deadbolt unlocked, {resolved} reference{} resolve{}",
+                if resolved == 1 { "" } else { "s" },
+                if resolved == 1 { "s" } else { "" }
+            );
+            Ok::<_, String>((values, Some(note)))
+        })
+        .await
+        .map_err(internal)?
+        .map_err(|error| RpcError::new(ErrorCode::Backend, error))
+    }
+
+    /// What is applied now: its revision and hash.
+    pub async fn applied(&self) -> Option<(Rev, String)> {
+        let state = self.state.lock().await;
+        state
+            .stored
+            .as_ref()
+            .map(|stored| (stored.rev, stored.hash.clone()))
+    }
+
+    /// Applies `bundle`, which came on `link`: see the module docs.
+    /// `link` is where missing skill files are fetched from; without one they must be here.
+    pub async fn apply(
+        self: &Arc<Self>,
+        bundle: Bundle,
+        link: Option<&Link>,
+    ) -> Result<(Took, Option<String>), RpcError> {
+        for item in &bundle.items {
+            item.validate()
+                .map_err(|error| RpcError::new(ErrorCode::BadRequest, error))?;
+            if let Item::McpRef(reference) = item {
+                return Err(RpcError::new(
+                    ErrorCode::BadRequest,
+                    format!(
+                        "the bundle names the catalog entry mcp:{} instead of its definition",
+                        reference.name
+                    ),
+                ));
+            }
+        }
+        // Deadbolt: resolved on this machine, before anything is written.
+        let (from_deadbolt, note) = self.deadbolt_values(&bundle.items).await?;
+        let mut state = self.state.lock().await;
+        let mut wanted: BTreeMap<String, String> = bundle
+            .secrets
+            .0
+            .iter()
+            .map(|(name, value)| {
+                (
+                    secret_variable(&SecretRef::Ftll(name.clone())),
+                    value.expose().to_owned(),
+                )
+            })
+            .collect();
+        wanted.extend(from_deadbolt);
+        let same = !bundle.force
+            && state
+                .stored
+                .as_ref()
+                .is_some_and(|stored| stored.hash == bundle.hash && stored.rev <= bundle.rev)
+            && state.wanted == wanted
+            && self.dir.join(FILE).is_file();
+        if !same {
+            self.fetch_skills(&bundle.items, link).await?;
+            let next = Stored {
+                rev: bundle.rev,
+                hash: bundle.hash.clone(),
+                items: bundle.items.clone(),
+                files: BTreeMap::new(),
+            };
+            let wanted_files = self.files(&bundle.items, &wanted, &state.running);
+            let (dir, old, force) = (self.dir.clone(), state.stored.clone(), bundle.force);
+            let stored = tokio::task::spawn_blocking(move || {
+                files::write(&dir, old.as_ref(), wanted_files, next, force)
+            })
+            .await
+            .map_err(internal)?
+            .map_err(|error| internal(format!("writing the config folder: {error}")))?;
+            tracing::info!(rev = %stored.rev, files = stored.files.len(), "config applied");
+            state.stored = Some(stored);
+        }
+        state.wanted = wanted;
+        if self.restarter.get().is_none() {
+            return Ok((Took::NoBackend, note));
+        }
+        if state.wanted == state.running {
+            return Ok((Took::Live, note));
+        }
+        let mut restarted = self.restarted.subscribe();
+        let seen = restarted.borrow().0;
+        if !state.restarting {
+            state.restarting = true;
+            tokio::spawn(self.clone().restart_when_idle());
+        }
+        drop(state);
+        let runs = self.runs.running().await;
+        if runs > 0 {
+            let runs = u32::try_from(runs).unwrap_or(u32::MAX);
+            return Ok((Took::RestartWaiting { runs }, note));
+        }
+        // Idle: the restart is under way; answer once it's done.
+        let waited = tokio::time::timeout(RESTART_WAIT, restarted.wait_for(|(n, _)| *n != seen))
+            .await
+            .ok()
+            .and_then(|outcome| outcome.ok().map(|outcome| outcome.1.clone()));
+        match waited {
+            Some(Ok(())) => Ok((Took::Restarted, note)),
+            Some(Err(error)) => Err(RpcError::new(
+                ErrorCode::Backend,
+                format!("OpenCode didn't restart with the new secrets: {error}"),
+            )),
+            // A run started first after all: the restart waits for it.
+            _ => {
+                let runs = u32::try_from(self.runs.running().await).unwrap_or(u32::MAX);
+                Ok((Took::RestartWaiting { runs }, note))
+            }
+        }
+    }
+
+    /// The folder's files for `items`.
+    fn files(
+        &self,
+        items: &[Item],
+        wanted: &BTreeMap<String, String>,
+        running: &BTreeMap<String, String>,
+    ) -> BTreeMap<String, Content> {
+        let mut out = BTreeMap::new();
+        for item in items {
+            match item {
+                Item::Rule(rule) => {
+                    out.insert(
+                        format!("{RULES}/{}.md", rule.name),
+                        Content::Text(rule.text.clone()),
+                    );
+                }
+                Item::Skill(skill) => {
+                    for file in &skill.files {
+                        out.insert(
+                            format!("{SKILLS}/{}/{}", skill.name, file.path),
+                            Content::Blob {
+                                path: self.blobs.path(&file.blob),
+                                id: file.blob.clone(),
+                                executable: file.executable,
+                            },
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.insert(
+            FILE.to_owned(),
+            Content::Text(render_file(
+                &self.dir,
+                self.user_file.as_deref(),
+                items,
+                wanted,
+                running,
+                &self.deadbolt().program(),
+            )),
+        );
+        out
+    }
+
+    /// Fetches the skill files this machine doesn't have from the commander on `link`.
+    async fn fetch_skills(&self, items: &[Item], link: Option<&Link>) -> Result<(), RpcError> {
+        for item in items {
+            let Item::Skill(skill) = item else { continue };
+            for file in &skill.files {
+                let path = self.blobs.path(&file.blob);
+                if tokio::task::spawn_blocking(move || path.is_file())
+                    .await
+                    .unwrap_or(false)
+                {
+                    continue;
+                }
+                let Some(link) = link else {
+                    return Err(RpcError::new(
+                        ErrorCode::NotFound,
+                        format!("skill:{}: {} isn't on this machine", skill.name, file.path),
+                    ));
+                };
+                let request = Uplink::ConfigBlob {
+                    blob: file.blob.clone(),
+                };
+                let fetched = async {
+                    match link.request_within::<_, Reply>(&request, FETCH_WAIT).await {
+                        Ok(Reply::Blob { ticket, size }) => {
+                            if size != file.size {
+                                return Err(RpcError::new(
+                                    ErrorCode::BadRequest,
+                                    format!(
+                                        "the commander's {} is {size} bytes, not {}",
+                                        file.blob, file.size
+                                    ),
+                                ));
+                            }
+                            self.blobs.fetch(link, &ticket, &file.blob, size).await
+                        }
+                        Ok(other) => Err(internal(format!(
+                            "the commander answered config.blob with {other:?}"
+                        ))),
+                        Err(LinkError::Remote(error)) => Err(error),
+                        Err(error) => Err(internal(error)),
+                    }
+                };
+                fetched.await.map_err(|error| {
+                    RpcError::new(
+                        error.code,
+                        format!(
+                            "skill:{}: fetching {} from the commander: {}",
+                            skill.name, file.path, error.message
+                        ),
+                    )
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Waits until no run is going, holding new ones at the gate, then restarts the backend with
+    /// the secrets wanted then, rewrites `opencode.json` with them available, and reports.
+    async fn restart_when_idle(self: Arc<Self>) {
+        loop {
+            let closed = self.gate.lock.write().await;
+            let deadline = tokio::time::Instant::now() + HOLD;
+            let mut idle = false;
+            while tokio::time::Instant::now() < deadline {
+                if self.runs.running().await == 0 {
+                    idle = true;
+                    break;
+                }
+                tokio::time::sleep(POLL).await;
+            }
+            if !idle {
+                drop(closed);
+                tracing::info!("runs are still going; letting new ones start while the restart waits");
+                tokio::time::sleep(POLL * 20).await;
+                continue;
+            }
+            let mut state = self.state.lock().await;
+            let wanted = state.wanted.clone();
+            let outcome = match self.restarter.get() {
+                Some(restarter) if wanted != state.running => {
+                    let outcome = restarter.restart(wanted.clone()).await;
+                    // The supervisor keeps the new config even if this start failed and retries.
+                    state.running = wanted;
+                    outcome
+                }
+                _ => Ok(()),
+            };
+            if let Some(stored) = state.stored.clone() {
+                let json = render_file(
+                    &self.dir,
+                    self.user_file.as_deref(),
+                    &stored.items,
+                    &state.wanted,
+                    &state.running,
+                    &self.deadbolt().program(),
+                );
+                let path = self.dir.join(FILE);
+                let written =
+                    tokio::task::spawn_blocking(move || files::write_atomic(&path, json.as_bytes(), false))
+                        .await;
+                if !matches!(written, Ok(Ok(()))) {
+                    tracing::error!("could not rewrite opencode.json after the restart");
+                }
+            }
+            state.restarting = false;
+            let applied = state
+                .stored
+                .as_ref()
+                .map(|stored| (stored.rev, stored.hash.clone()));
+            drop(state);
+            drop(closed);
+            match &outcome {
+                Ok(()) => tracing::info!("OpenCode restarted with new secrets"),
+                Err(error) => tracing::error!(%error, "OpenCode didn't restart with new secrets"),
+            }
+            self.restarted.send_modify(|value| {
+                value.0 = value.0.wrapping_add(1);
+                value.1 = outcome.clone();
+            });
+            if let (Ok(()), Some((rev, hash))) = (outcome, applied) {
+                let link = self
+                    .uplink
+                    .watch()
+                    .borrow()
+                    .as_ref()
+                    .map(|(_, link)| link.clone());
+                if let Some(link) = link {
+                    let _ = link.notify(&UplinkNotice::ConfigApplied {
+                        rev,
+                        hash,
+                        took: Took::Restarted,
+                    });
+                }
+            }
+            return;
+        }
+    }
+}

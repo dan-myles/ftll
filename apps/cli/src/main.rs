@@ -11,6 +11,8 @@
 //! ftll machines [--port N] [--data-dir D]
 //! ftll service install [--role up|commander|satellite] [--label L] [--data-dir D] [-- FLAGS…] | uninstall | status | logs
 //! ftll doctor [--port N] [--data-dir D] [--opencode-bin P] [--label L] [--app P]
+//! ftll loadout list | show | new | edit | add | rm | assign | unassign | resolve | status | sync | import | export | apply-dir
+//! ftll secret set NAME | list | rm NAME
 //! ftll --version
 //! ```
 //!
@@ -21,6 +23,8 @@
 //! same binary that only a satellite starts.
 
 mod doctor;
+mod loadout;
+mod secret;
 mod service;
 mod shell_path;
 mod trust;
@@ -46,6 +50,8 @@ commands:
   machines    list this commander's machines and how each link travels: direct, LAN or relayed
   service     run up, a commander or a satellite as a launchd or systemd user service
   doctor      check that this machine can run FTLL
+  loadout     agent config (MCP servers, skills, agents, rules) kept on the commander and pushed to every machine
+  secret      secrets loadouts reference, kept encrypted on the commander
   --version   print the version
 
 ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--commander ADDR]
@@ -56,7 +62,9 @@ ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--po
 ftll machines [--port N] [--data-dir PATH]
 ftll up [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]
 ftll service install [--role up|commander|satellite] [--label LABEL] [--data-dir PATH] [-- ROLE FLAGS…] | uninstall | status | logs [-f]
-ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [--app PATH]";
+ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [--app PATH]
+ftll loadout list | show NAME | new NAME | edit NAME | add NAME KIND SPEC | rm NAME ITEM | assign NAME | status | import (see `ftll loadout help`)
+ftll secret set NAME | list | rm NAME";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -83,6 +91,14 @@ fn main() -> ExitCode {
         "devices" => trust::devices(rest),
         "machines" => trust::machines(rest),
         "doctor" => doctor::run(rest),
+        "loadout" | "loadouts" => match rest.first().map(String::as_str) {
+            Some("help" | "--help" | "-h") => {
+                println!("{}", loadout::USAGE);
+                ExitCode::SUCCESS
+            }
+            _ => loadout::run(rest),
+        },
+        "secret" | "secrets" => secret::run(rest),
         "service" => service::run(rest),
         other => {
             eprintln!("ftll: unknown command {other}\n{USAGE}");

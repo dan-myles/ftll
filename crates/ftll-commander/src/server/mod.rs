@@ -81,6 +81,8 @@ pub struct Commander {
     network: std::sync::OnceLock<Arc<crate::network::Network>>,
     // Agent tools
     tools: crate::tools::Tools,
+    // Loadouts
+    loadouts: crate::loadout::Loadouts,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -101,6 +103,7 @@ impl Commander {
         home: Option<MachineId>,
     ) -> std::io::Result<Arc<Self>> {
         let dir = dir.to_owned();
+        let data = dir.clone();
         let at_home = home.clone();
         let (core, trust) = tokio::task::spawn_blocking(move || {
             let mut core = Core::open(&dir).map_err(std::io::Error::other)?;
@@ -110,6 +113,7 @@ impl Commander {
         })
         .await
         .map_err(std::io::Error::other)??;
+        let core_log = &core.log().clone();
         let commander = Arc::new(Self {
             trust,
             log: core.log().clone(),
@@ -123,6 +127,7 @@ impl Commander {
             name: name.into(),
             network: std::sync::OnceLock::new(),
             tools: crate::tools::Tools::default(),
+            loadouts: crate::loadout::Loadouts::new(&data, core_log),
         });
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
         Ok(commander)
@@ -179,6 +184,11 @@ impl Commander {
     /// The agent tools this commander runs.
     pub fn tools(&self) -> &crate::tools::Tools {
         &self.tools
+    }
+
+    /// Loadouts: config pushed to satellites, and the blobs skills live in.
+    pub fn loadouts(&self) -> &crate::loadout::Loadouts {
+        &self.loadouts
     }
 
     /// Runs `f` on the state, under the lock, on the blocking pool.

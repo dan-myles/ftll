@@ -131,6 +131,9 @@ pub struct Orchestrator<B> {
     // Approvals
     pub(crate) approvals: approvals::Gates,
     pub(crate) me: std::sync::Weak<Self>,
+    // Loadouts
+    /// Where new runs are admitted; a config restart holds it closed.
+    pub gate: Arc<crate::loadout::Gate>,
 }
 
 type Waiters = Mutex<HashMap<RequestId, Vec<oneshot::Sender<Outcome>>>>;
@@ -308,6 +311,7 @@ impl<B: Backend> Orchestrator<B> {
             terminals: crate::terminal::Terminals::default(),
             approvals: approvals::Gates::default(),
             me: me.clone(),
+            gate: Arc::default(),
         }))
     }
 
@@ -663,6 +667,8 @@ impl<B: Backend> Orchestrator<B> {
         if text.trim().is_empty() {
             return Err(RpcError::new(ErrorCode::BadRequest, "the message is empty"));
         }
+        // Loadouts: a run waits while OpenCode restarts for new config, never the other way round.
+        let _admitted = self.gate.admit().await;
         let session = self.session(&thread).await?;
         let backend = self.backend()?;
         self.before_dispatch(&thread, &session).await?;

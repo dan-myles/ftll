@@ -712,7 +712,33 @@ pub struct Daemon {
     pub tools: ftll_mcp::Endpoint,
     /// Where its uplink, once dialed, puts its link for tool calls.
     pub uplink: ftll_satellite::mcp::UplinkSlot,
+    // Loadouts
+    /// Applies the config its commander pushes, into `<data>/opencode`.
+    pub loadout: Arc<ftll_satellite::loadout::Applier>,
+    /// Stands in for restarting OpenCode: counts restarts and keeps the secrets of the last.
+    pub restarts: Arc<FakeRestarter>,
     tasks: Vec<JoinHandle<()>>,
+}
+
+// Loadouts
+/// A backend restart that only records itself, for config tests on the scripted backend.
+#[derive(Debug, Default)]
+pub struct FakeRestarter {
+    pub count: std::sync::atomic::AtomicUsize,
+    pub secrets: Mutex<std::collections::BTreeMap<String, String>>,
+}
+
+impl ftll_satellite::loadout::Restarter for FakeRestarter {
+    fn restart(
+        &self,
+        secrets: std::collections::BTreeMap<String, String>,
+    ) -> ftll_satellite::loadout::BoxFuture<'_, std::result::Result<(), String>> {
+        Box::pin(async move {
+            self.count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            *self.secrets.lock().unwrap() = secrets;
+            Ok(())
+        })
+    }
 }
 
 impl Daemon {
@@ -747,12 +773,28 @@ impl Daemon {
             let _ = ftll_satellite::mcp::serve(bound, token, host).await;
         });
         *backend.tools.lock().unwrap() = Some(tools.clone());
+        // Loadouts
+        let restarts = Arc::new(FakeRestarter::default());
+        let slot = ftll_satellite::loadout::RestarterSlot::default();
+        let _ = slot.set(restarts.clone() as Arc<dyn ftll_satellite::loadout::Restarter>);
+        let loadout = ftll_satellite::loadout::Applier::open(
+            data.join(ftll_satellite::loadout::FOLDER),
+            ftll_satellite::server::Blobs::new(data.join(ftll_satellite::config::BLOBS)),
+            None,
+            orchestrator.clone() as Arc<dyn ftll_satellite::loadout::Runs>,
+            orchestrator.gate.clone(),
+            slot,
+            uplink.clone(),
+        )
+        .unwrap();
         Self {
             addr,
             backend,
             orchestrator,
             tools,
             uplink,
+            loadout,
+            restarts,
             tasks: vec![follow, serve, titles, serve_tools],
         }
     }
@@ -775,7 +817,8 @@ impl Daemon {
         let target = target.into();
         let server = Arc::new(
             ftll_satellite::Server::new(name.into(), self.orchestrator.clone())
-                .with_uplink(self.uplink.clone()),
+                .with_uplink(self.uplink.clone())
+                .with_loadout(self.loadout.clone()),
         );
         let uplink = tokio::spawn(async move {
             ftll_satellite::uplink::run_with(server, target, heartbeat, std::future::pending()).await;

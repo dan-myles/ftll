@@ -18,12 +18,15 @@
 //! - [`trust`]: how this satellite reaches its commander and proves who it is.
 //! - [`layout`]: where `ftll up` keeps this satellite's data, and moving the old layout there.
 //! - [`mcp`]: the `ftll` MCP server its agents call, and forwarding their calls to the commander.
+//! - [`loadout`]: applying the config the commander pushes: skills, rules, agents, MCP servers and
+//!   settings in a folder `opencode serve` reads, and secrets in its environment.
 
 pub mod approvals;
 pub mod backends;
 pub mod config;
 pub mod git;
 pub mod layout;
+pub mod loadout;
 pub mod manage;
 pub mod mcp;
 pub mod orchestrator;
@@ -93,6 +96,13 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
     // Approvals: OpenCode's grants, config and logins of FTLL's own, so nothing from the user's own
     // OpenCode loosens what FTLL enforces. Projects whose plugins the user chose not to run go to a
     // second server that reads no project config. Both carry FTLL's tools.
+    // Loadouts: both servers read (and watch) the config file FTLL keeps in its own folder, which
+    // takes the place of the empty one approvals' isolation names.
+    let config_file = config
+        .data_dir
+        .join(loadout::FOLDER)
+        .join(ftll_opencode::config::FILE);
+    let mut user_file = None;
     let opencode = config.opencode.clone().map(|opencode| {
         let with = |env: Vec<(std::ffi::OsString, std::ffi::OsString)>, pidfile: &str| {
             ftll_opencode::mcp::with_server(
@@ -115,13 +125,23 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
             ftll_opencode::approvals::without_project_config(&opencode_home),
             config::OPENCODE_RESTRICTED_PIDFILE,
         );
+        // Loadouts
+        let (native, theirs) = ftll_opencode::config::with_config_file(native, &config_file);
+        let (restricted, _) = ftll_opencode::config::with_config_file(restricted, &config_file);
+        user_file = theirs;
         (native, restricted)
     });
+    let restarter = loadout::RestarterSlot::default();
+    let setup = Setup {
+        user_file,
+        restarter: restarter.clone(),
+    };
     run_inner(
         config,
         listening,
         uplink,
         Some((tools, endpoint)),
+        setup,
         |sessions, sink| async move {
             let backend = backends::start(opencode, sink)
                 .await
@@ -129,11 +149,22 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
             if let Some(backend) = &backend {
                 // Every thread's session is kept up to date, from the start.
                 backend.know(sessions);
+                // Loadouts: new secret values restart it, while idle.
+                let _ = restarter.set(backend.clone() as Arc<dyn loadout::Restarter>);
             }
             Ok(backend)
         },
     )
     .await
+}
+
+// Loadouts
+/// How this satellite's backend takes pushed config: an `OPENCODE_CONFIG` file it replaces, to keep
+/// underneath, and what restarts the backend once it is up.
+#[derive(Default)]
+struct Setup {
+    user_file: Option<std::path::PathBuf>,
+    restarter: loadout::RestarterSlot,
 }
 
 /// As [`run`], with the agent backend `start` makes from the sessions this satellite's threads
@@ -168,7 +199,7 @@ where
     F: Future<Output = std::io::Result<Option<Arc<B>>>>,
     D: ftll_link::Dialer + 'static,
 {
-    run_inner(config, listening, uplink, None, start).await
+    run_inner(config, listening, uplink, None, Setup::default(), start).await
 }
 
 /// As [`run_with_uplink`], serving agents' tools on `tools` (a listener bound with
@@ -178,6 +209,7 @@ async fn run_inner<B, F, D>(
     listening: impl FnOnce(SocketAddr),
     uplink: Option<D>,
     tools: Option<(TcpListener, ftll_mcp::Endpoint)>,
+    setup: Setup,
     start: impl FnOnce(Vec<ftll_backend::SessionId>, backends::Sink) -> F,
 ) -> std::io::Result<()>
 where
@@ -216,6 +248,12 @@ where
     };
 
     let store = store::Store::open(&config.data_dir.join(config::DATABASE)).map_err(std::io::Error::other)?;
+    // Loadouts: OpenCode starts on the last applied config, before the commander pushes again.
+    let loadout_dir = config.data_dir.join(loadout::FOLDER);
+    let prepared = (loadout_dir.clone(), setup.user_file.clone());
+    tokio::task::spawn_blocking(move || loadout::prepare(&prepared.0, prepared.1.as_deref()))
+        .await
+        .map_err(std::io::Error::other)??;
     let (sink, events) = backends::channel();
     let sessions = store.sessions().map_err(std::io::Error::other)?;
     let backend = start(sessions.into_iter().map(|(_, session)| session).collect(), sink).await?;
@@ -236,8 +274,31 @@ where
         blobs: Some(config.data_dir.join(config::BLOBS)),
     });
     tokio::spawn(orchestrator.clone().keep_checkpoints());
+    // Loadouts
+    let uplink_slot = mcp::UplinkSlot::default();
+    let applier = {
+        let blobs = server::Blobs::new(config.data_dir.join(config::BLOBS));
+        let runs = orchestrator.clone() as Arc<dyn loadout::Runs>;
+        let (gate, slot) = (orchestrator.gate.clone(), uplink_slot.clone());
+        tokio::task::spawn_blocking(move || {
+            loadout::Applier::open(
+                loadout_dir,
+                blobs,
+                setup.user_file,
+                runs,
+                gate,
+                setup.restarter,
+                slot,
+            )
+        })
+        .await
+        .map_err(std::io::Error::other)??
+    };
     let server = Arc::new(
-        Server::new(MachineId(config.machine), orchestrator).with_blobs(config.data_dir.join(config::BLOBS)),
+        Server::new(MachineId(config.machine), orchestrator)
+            .with_blobs(config.data_dir.join(config::BLOBS))
+            .with_uplink(uplink_slot)
+            .with_loadout(applier),
     );
     // Agent tools, for this machine's agents, forwarded up the uplink.
     let (tools, endpoint) = match tools {

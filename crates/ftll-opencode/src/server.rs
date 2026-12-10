@@ -23,7 +23,7 @@ pub const READY_TIMEOUT: Duration = Duration::from_secs(30);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// How to start `opencode serve`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ServerConfig {
     /// The `opencode` binary. FTLL will pin and bundle its own build; `PATH` is the dev fallback.
     pub binary: PathBuf,
@@ -39,6 +39,23 @@ pub struct ServerConfig {
     pub env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
     /// Extra arguments, between `serve` and `--hostname 127.0.0.1 --port N`.
     pub extra_args: Vec<String>,
+}
+
+// Loadouts: the environment may carry secrets, so debug output names its variables only.
+impl std::fmt::Debug for ServerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let env: Vec<_> = self.env.iter().map(|(key, _)| key).collect();
+        f.debug_struct("ServerConfig")
+            .field("binary", &self.binary)
+            .field("port", &self.port)
+            .field("pidfile", &self.pidfile)
+            .field("ready_timeout", &self.ready_timeout)
+            .field("deadlines", &self.deadlines)
+            .field("watchdog", &self.watchdog)
+            .field("env", &env)
+            .field("extra_args", &self.extra_args)
+            .finish()
+    }
 }
 
 impl Default for ServerConfig {
@@ -283,6 +300,13 @@ impl Server {
     /// The `opencode serve` process itself (not its watchdog).
     pub fn pid(&self) -> Option<u32> {
         self.pid
+    }
+
+    // Loadouts
+    /// Stops the server and waits, up to `limit`, until it and its process group are gone.
+    pub async fn stop(mut self, limit: Duration) {
+        self.lifeline.take();
+        let _ = tokio::time::timeout(limit, self.wait()).await;
     }
 }
 

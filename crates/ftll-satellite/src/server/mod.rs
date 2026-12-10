@@ -21,6 +21,8 @@ use tokio::task::AbortHandle;
 
 use crate::orchestrator::Orchestrator;
 pub use blobs::Blobs;
+// Loadouts
+pub use blobs::hex as blobs_hex;
 use subscriptions::Topic;
 
 /// This build, as the handshake names it.
@@ -47,6 +49,9 @@ pub struct Server<B> {
     // Agent tools
     /// Where the uplink puts its link for agents' tool calls ([`crate::mcp`]).
     pub uplink: crate::mcp::UplinkSlot,
+    // Loadouts
+    /// Applies the config the commander pushes; `None` refuses it.
+    pub loadout: Option<Arc<crate::loadout::Applier>>,
 }
 
 impl<B: Backend> Server<B> {
@@ -56,7 +61,15 @@ impl<B: Backend> Server<B> {
             orchestrator,
             blobs: None,
             uplink: crate::mcp::UplinkSlot::default(),
+            loadout: None,
         }
+    }
+
+    // Loadouts
+    /// Applies pushed config with `applier`.
+    pub fn with_loadout(mut self, applier: Arc<crate::loadout::Applier>) -> Self {
+        self.loadout = Some(applier);
+        self
     }
 
     /// Puts this server's uplink in `slot`, which an MCP host already reads.
@@ -151,6 +164,13 @@ impl<B: Backend> Server<B> {
             return;
         };
         let (topic, after) = match request {
+            // Loadouts: only the commander this satellite dialed pushes config.
+            Request::Command(ftll_protocol::Command::Config(ftll_protocol::config::Command::Apply {
+                bundle,
+            })) => {
+                self.apply_config(incoming, link, bundle);
+                return;
+            }
             Request::Command(command) => {
                 // Commands can wait on the backend; don't hold up this link's other requests.
                 let orchestrator = self.orchestrator.clone();
@@ -354,6 +374,42 @@ impl<B: Backend> Server<B> {
             link.clone(),
         ));
         subscriptions.insert(id, task.abort_handle());
+    }
+}
+
+impl<B: Backend> Server<B> {
+    // Loadouts
+    /// Applies a bundle the commander pushed, on a task of its own.
+    fn apply_config(&self, incoming: IncomingRequest, link: &Link, bundle: ftll_protocol::config::Bundle) {
+        if link.remote().role != Role::Commander {
+            let error = RpcError::new(
+                ErrorCode::BadRequest,
+                "only this machine's commander pushes config",
+            );
+            let _ = incoming.fail(error);
+            return;
+        }
+        let Some(applier) = self.loadout.clone() else {
+            let error = RpcError::new(ErrorCode::Unsupported, "this satellite doesn't take config");
+            let _ = incoming.fail(error);
+            return;
+        };
+        let link = link.clone();
+        tokio::spawn(async move {
+            let (rev, hash) = (bundle.rev, bundle.hash.clone());
+            let outcome = applier.apply(bundle, Some(&link)).await.map(|(took, deadbolt)| {
+                Reply::Config(ftll_protocol::config::Reply::Applied {
+                    rev,
+                    hash,
+                    took,
+                    deadbolt,
+                })
+            });
+            if let Err(error) = &outcome {
+                tracing::warn!(%error, "could not apply the commander's config");
+            }
+            let _ = answer(incoming, outcome);
+        });
     }
 }
 

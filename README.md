@@ -15,8 +15,9 @@ FTLL is written in Rust on [Rune](https://github.com/anomalyco/rune), Anomaly's 
  FTLL app (ftll-desktop; web and mobile later)
     │  ftll-client ── ftll-link: loopback TCP, or iroh or TLS from another machine
     ▼
- commander (one per fleet; `ftll commander`)   machines, a mirror of every thread; later projects,
-    │                                          captains, hub and config
+ commander (one per fleet; `ftll commander`)   machines, a mirror of every thread, loadouts (MCP
+    │                                          servers, skills, agents, rules, secrets); later
+    │                                          projects, captains and hub
     │  ftll-link: memory (ftll up), iroh (QUIC by key; the commander runs its own relay),
     │  TCP+TLS on LAN or Tailscale, SSH stdio
     ▼
@@ -38,7 +39,7 @@ a commander alone, for satellites started with `--commander ADDR` or paired with
 
 ```text
 apps/desktop          ftll-desktop: the macOS, Windows and Linux app (a thin Rune host)
-apps/cli              ftll: the headless binary (up, satellite, commander, pair, join, devices, machines, service, doctor)
+apps/cli              ftll: the headless binary (up, satellite, commander, pair, join, devices, machines, service, doctor, loadout, secret)
 apps/web              the app on WebGPU, connecting to a commander (planned)
 apps/mobile           iOS and Android hosts (planned)
 apps/www              the website (planned)
@@ -48,7 +49,7 @@ crates/ftll-design    the design system: tokens, dither, motion, fonts, the rune
 crates/ftll-protocol  messages between apps and machines
 crates/ftll-link      machine links: transports (memory, TCP, stdio, iroh), symmetric framing, reconnect, lanes
 crates/ftll-satellite the satellite role: a machine's projects, threads and agent backends
-crates/ftll-commander the commander role: the machine registry and a mirror of every satellite's log
+crates/ftll-commander the commander role: the machine registry, a mirror of every satellite's log, loadouts
 crates/ftll-store     the event log, its projections and receipts, per-subject migrations
 crates/ftll-keychain  device tokens in the macOS Keychain, the Secret Service, or a private file
 crates/ftll-mcp       FTLL's MCP server: agent tools' schemas, their registry, the loopback endpoint
@@ -78,6 +79,10 @@ cargo ftll join 'ftll://…'                      # on the other machine: pair i
 cargo ftll devices                              # list, approve or revoke paired machines and apps
 cargo ftll machines                             # the machines, and whether each link is direct, LAN or relayed
 cargo ftll doctor                               # check OpenCode, the service, the port, the data folder and FTLL.app
+cargo ftll loadout import --dry-run             # what agent setups this machine has (Claude Code, OpenCode, Codex, Cursor)
+cargo ftll loadout new base && cargo ftll loadout add base skill ~/.claude/skills/pdf
+cargo ftll loadout assign base --global         # every machine gets it; `ftll loadout status` shows drift
+cargo ftll secret set GITHUB_TOKEN              # stored encrypted on the commander; reference it as secret:GITHUB_TOKEN
 ftll service install                            # run `ftll up` from login as a launchd agent or systemd user unit
 ftll service status | logs -f | uninstall       # ...and look after it (`--role commander|satellite`, `--label`)
 scripts/bundle-macos.sh --check                 # build target/bundle/FTLL.app and check it starts its own `ftll up`

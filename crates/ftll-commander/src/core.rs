@@ -104,7 +104,12 @@ impl Core {
         std::fs::create_dir_all(dir.join(MIRRORS))?;
         let store = ftll_store::Store::open(
             &dir.join(DATABASE),
-            &[&COMMANDER, &crate::auth::TRUST, &crate::tools::TOOLS],
+            &[
+                &COMMANDER,
+                &crate::auth::TRUST,
+                &crate::tools::TOOLS,
+                &crate::loadout::CONFIG,
+            ],
         )?;
         let registry = Registry::load(store.conn())?;
         let rows: Vec<(String, String, i64)> = {

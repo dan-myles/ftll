@@ -125,6 +125,8 @@ pub async fn command(
         }
         // Agent tools
         Command::Tool(command) => crate::tools::ask::command(commander, command).await,
+        // Loadouts
+        Command::Config(command) => crate::loadout::command(commander, id, command).await,
         command if !command.is_machine_command() => Err(RpcError::new(
             ErrorCode::Unsupported,
             "this commander does not do that yet",

@@ -103,9 +103,18 @@ async fn handle(
             let _ = answer(incoming, result);
             return;
         }
-        Request::BlobGet { .. } | Request::BlobPut { .. } => {
-            let error = RpcError::new(ErrorCode::Unsupported, "this commander keeps no blobs yet");
-            let _ = incoming.fail(error);
+        // Loadouts: skill files go to the commander's blob store before a loadout names them.
+        Request::BlobGet { blob } => {
+            let link = link.clone();
+            commander.loadouts().blobs().get(incoming, link, blob);
+            return;
+        }
+        Request::BlobPut { blob, size, ticket } => {
+            let link = link.clone();
+            commander
+                .loadouts()
+                .blobs()
+                .put(incoming, link, blob, size, ticket);
             return;
         }
         Request::SubscribeLive { .. } => {

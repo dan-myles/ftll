@@ -171,3 +171,7 @@ async fn ftll_up_moves_a_satellite_from_before_the_commander_and_keeps_its_threa
     drop(client);
     up.stop();
 }
+
+// Loadouts (unit C6): the CLI against a real `ftll up`.
+#[path = "up/loadout.rs"]
+mod loadout;

@@ -54,7 +54,7 @@ pub async fn serve(
     };
     let registration = match request.decode::<Uplink>() {
         Ok(Uplink::Register(registration)) => registration,
-        Ok(Uplink::ToolCall(_) | Uplink::Reach) => {
+        Ok(Uplink::ToolCall(_) | Uplink::Reach | Uplink::ConfigBlob { .. }) => {
             let _ = request.fail(RpcError::new(ErrorCode::BadRequest, "register first"));
             link.close("register first");
             return Err(LinkError::closed("the satellite did not register"));
@@ -97,6 +97,13 @@ pub async fn serve(
         .map(|linked| linked.relays)
         .unwrap_or_default();
     tokio::spawn(router::deliver(commander.clone(), machine.clone()));
+    // Loadouts: the machine's config, now and after every change, while this link is its newest.
+    tokio::spawn(crate::loadout::push::follow(
+        commander.clone(),
+        machine.clone(),
+        link.clone(),
+        registered.generation,
+    ));
 
     let fed = feed(
         &commander,
@@ -239,6 +246,16 @@ impl Feeding<'_> {
     /// Sorts one message from the satellite into the batch or the load, and answers any request.
     fn take(&mut self, inbound: Inbound) {
         match inbound {
+            // Loadouts: a bundle that waited for OpenCode to go idle has now been taken.
+            Inbound::Notify(payload)
+                if let Ok(UplinkNotice::ConfigApplied { rev, hash, took }) =
+                    payload.decode::<UplinkNotice>() =>
+            {
+                let (commander, machine) = (self.commander.clone(), self.machine.clone());
+                tokio::spawn(async move {
+                    crate::loadout::push::record_applied(&commander, &machine, rev, &hash, took, None).await;
+                });
+            }
             Inbound::Notify(payload) => {
                 notice(payload, self.subscription, self.relays, self.batch, self.load)
             }
@@ -270,6 +287,31 @@ fn uplink(commander: &Arc<Commander>, machine: &MachineId, request: ftll_link::I
                 ErrorCode::Conflict,
                 "this link is already registered",
             ));
+        }
+        // Loadouts: a skill file the pushed bundle names. Only blobs some loadout names are served.
+        Ok(Uplink::ConfigBlob { blob }) => {
+            let commander = commander.clone();
+            tokio::spawn(async move {
+                let wanted = blob.clone();
+                let named = commander
+                    .read(move |core| crate::loadout::names_blob(core, &wanted))
+                    .await;
+                match named {
+                    Ok(true) => {
+                        let link = request.link().clone();
+                        commander.loadouts().blobs().get(request, link, blob);
+                    }
+                    Ok(false) => {
+                        let _ = request.fail(RpcError::new(
+                            ErrorCode::NotFound,
+                            format!("no loadout names the blob {blob}"),
+                        ));
+                    }
+                    Err(error) => {
+                        let _ = request.fail(RpcError::new(ErrorCode::Internal, error.to_string()));
+                    }
+                }
+            });
         }
         Err(error) => {
             let _ = request.fail(RpcError::new(ErrorCode::BadRequest, error.to_string()));
@@ -303,6 +345,7 @@ fn notice(
     }
     match payload.decode::<UplinkNotice>() {
         Ok(UplinkNotice::Load(reported)) => *load = Some(reported),
+        Ok(UplinkNotice::ConfigApplied { .. }) => {}
         Err(error) => tracing::debug!(%error, "ignored a notification from a satellite"),
     }
 }

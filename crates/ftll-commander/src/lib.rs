@@ -22,13 +22,17 @@
 //!   clients' commands to the satellite that runs them.
 //! - [`tools`]: FTLL's agent tools (`ftll_thread`, `ftll_machines`, `ask_user`), which satellites
 //!   forward their agents' calls to.
+//! - [`loadout`]: loadouts, assignments and secrets, and pushing each satellite its config.
+//! - [`blobs`]: content-addressed files (skill files, for now), moved on lanes.
 //!
 //! The commander never depends on an agent backend: it runs no model (`tests/dependencies.rs`).
 
 pub mod auth;
+pub mod blobs;
 pub mod config;
 pub mod core;
 pub mod listen;
+pub mod loadout;
 pub mod mirror;
 pub mod network;
 pub mod outbox;

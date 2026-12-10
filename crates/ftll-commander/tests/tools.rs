@@ -863,3 +863,7 @@ fn local_via(commander: &Commander, addr: SocketAddr) -> Target {
 fn machine(id: &str) -> MachineId {
     MachineId(id.into())
 }
+
+// Loadouts (unit C6): in this binary rather than one of their own, to keep test links few.
+#[path = "tools/loadouts.rs"]
+mod loadouts;

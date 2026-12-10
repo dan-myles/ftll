@@ -132,6 +132,8 @@ pub fn run(args: Vec<String>) -> ExitCode {
     findings.push(port_held(options.port, &options.data_dir, &services.running));
     findings.extend(network(options.port, &options.data_dir));
     findings.extend(bundles(options.app.as_deref()));
+    // Loadouts
+    findings.push(deadbolt());
     let mut failed = false;
     for finding in &findings {
         let mark = match finding.verdict {
@@ -146,6 +148,26 @@ pub fn run(args: Vec<String>) -> ExitCode {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+// Loadouts
+/// Whether `deadbolt://` references in loadouts can resolve here. deadbolt is optional.
+fn deadbolt() -> Finding {
+    use ftll_satellite::loadout::deadbolt::{Deadbolt, Probe};
+    match Deadbolt::from_env().probe() {
+        Probe::Missing => note(
+            "deadbolt isn't installed: loadouts' secret: references work; deadbolt:// ones need deadbolt on each machine \
+             that uses them"
+                .into(),
+        ),
+        Probe::Unlocked => ok("deadbolt is installed and unlocked: loadouts' deadbolt:// references resolve here".into()),
+        Probe::Locked => note(
+            "deadbolt is installed but locked: loadouts' deadbolt:// references fail here until `deadbolt unlock` (or \
+             DEADBOLT_PASSPHRASE for an unattended machine)"
+                .into(),
+        ),
+        Probe::Other(said) => note(format!("deadbolt answered `status` with: {said}")),
     }
 }
 

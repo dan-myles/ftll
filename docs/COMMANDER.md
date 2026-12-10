@@ -375,6 +375,92 @@ and never copies a subscription login between machines. API keys the user explic
 secrets are the only credentials that are distributed. Account switching stays a user action; a
 captain cannot switch accounts unless the user turned rotation on for that provider.
 
+**As built (unit C6, loadouts).** Code: `ftll-protocol/src/config.rs`, `ftll-commander/src/loadout/`
+(store, resolution, sealed secrets, push) and `blobs.rs`, `ftll-satellite/src/loadout/` (applying,
+the owned folder, deadbolt), `ftll-opencode/src/config.rs` (the file OpenCode reads, restarts),
+`apps/cli/src/loadout.rs` and `secret.rs`. The commander and satellite modules are named `loadout`
+because both crates already have a `config.rs` for their flags; the protocol module and wire names
+stay `config.*`.
+
+- **Loadouts** (after `loadout`, sazlin's and the Beaulist fork): a named bundle of items (`mcp`,
+  `skill`, `agent`, `rule`, `setting`; an item's reference is `kind:name`) that may `extend` others,
+  narrowed by `include` and `exclude` patterns. **Assignments** apply one globally, per project or
+  per machine. A machine's set is resolved global, then project, then machine, each reference kept
+  once and the closer scope winning; within a scope, loadouts apply in name order. A project
+  assignment reaches every machine holding a checkout of it (the union, as above: one `opencode
+  serve` serves every project on a machine). Every change is a **revision** with a snapshot of the
+  config it made (`config_revisions`, never a secret's value); each machine's applied revision and
+  hash are recorded, so a different hash is drift. `config.loadout_put` takes `expect` (`new`, `at
+  { revision }`, `any`) so two edits can't overwrite each other unseen; every change answers a
+  repeat of its request id from a receipt.
+- **The MCP catalog.** Every MCP server is defined once on the commander (`config.mcp_list|get|
+  put|delete`, table `config_mcp`), and loadouts reference entries by name (`mcp_ref` items, whose
+  reference is `mcp:<name>`, so they override and dedupe like inline servers). Every bundle carries
+  the catalog's definition in place of the reference, so satellites never see one, and changing an
+  entry reaches every machine whose loadouts use it. An entry a loadout references can't be
+  removed, and a loadout can't reference an entry that isn't there. `ftll loadout add … mcp` and
+  `import` put definitions in the catalog and add references; `export` writes them inline so a
+  folder stands on its own, and `apply-dir` catalogs them again. `ftll_commander::loadout::mcp` is
+  the catalog's API inside the commander (for `ftll mcp`, unit E1); inline `mcp` items still work.
+- **What OpenCode 2.4.6 does** (measured): `OPENCODE_CONFIG` names one more config file, layered
+  above the user's global config and below project config, and **watched**: rewriting it by rename
+  reloads skills, agents, instructions and MCP servers in the running server. `skills` (folders),
+  `instructions` (files), `agents` and `mcp.servers` from every layer merge. `OPENCODE_CONFIG_DIR`
+  replaces `~/.config/opencode` rather than layering, so it isn't used. Config text substitutes
+  `{env:NAME}`. `GET /api/mcp` lists servers once the MCP service has started (lazily).
+- **The satellite** writes `<data>/opencode/`: `opencode.json` (last), `rules/<name>.md`,
+  `skills/<name>/…`, and `loadout.json`, which records every file it owns by hash. It first records
+  the old and new files together, writes, removes what only the old set had, then records the new
+  set, so a crash never leaves a file it wrote unowned and removing a loadout removes exactly its
+  files. Approvals runs OpenCode isolated from the user's own config, on both of its servers (the
+  native one and the one for projects run without their config), so loadouts are how agent config
+  reaches it; the file takes the place of the empty `OPENCODE_CONFIG` file the isolation names.
+  Permission rules aren't loadout items: FTLL's approvals decide every permission, and rules given
+  to OpenCode could loosen them, so a loadout carrying any is refused. Skill files come from the
+  commander's blob store over the link (`config.blob`, only blobs some loadout names).
+- **Live or restart.** Skills, agents, rules, settings and MCP servers are live (the file reload).
+  Only a **new secret value** needs a restart (of both servers), because values reach `opencode
+  serve` only as its environment (`FTLL_SECRET_<NAME>`, written in the file as `{env:…}`). From the moment a restart is
+  wanted, new runs wait at a gate in front of the one place runs start; when no run is going,
+  `opencode serve` restarts (its supervisor swaps the start-up config) and the gate opens. If runs
+  don't end within two minutes the gate opens for a while and the restart waits for the next quiet
+  moment. A server whose secret the running OpenCode doesn't have yet is written `disabled` until
+  it does. The answer says which (`live`, `restarted`, `restart_waiting { runs }`, `no_backend`);
+  a restart that waited is reported with an uplink notice when it happens.
+- **Secrets** are sealed with AES-256-GCM, bound to their name, under a key in the OS keychain
+  (`ftll-keychain`). Values go to a satellite only inside `config.apply`, are held in memory, and
+  are never in an event, receipt, revision, synced file or log (`Secrets` and `ServerConfig` print
+  names only). A satellite that restarts has none until its commander pushes again on link-up.
+- **Push.** One task per satellite link sends `config.apply` on link-up and after every change,
+  unless the machine already runs that hash; `config.sync` rewrites every file. A refused hash isn't
+  sent again on the same link until something changes. An offline machine runs its cached files and
+  converges when it links again.
+- **Scopes:** reading loadouts, resolving and status need `read`; changing loadouts, assignments or
+  secrets needs `admin`; only a commander sends `config.apply`, and only on the link its satellite
+  dialed.
+- **CLI.** `ftll loadout list|show|new|edit|add|rm|delete|assign|unassign|resolve|status|sync|import
+  |export|apply-dir` and `ftll secret set|list|rm`, with `--json`. They link to this machine's
+  commander with its local token, or to a commander this machine paired with as a client (`ftll
+  join --role client`; changing config needs `admin`), over `ftll-link` directly as `ftll devices`
+  does: `ftll-client`'s connection is shaped for the app (commands answered through its update
+  stream, no pinned TLS for a paired device). `import` reads Claude Code, OpenCode, Codex and
+  Cursor setups, shows what it found (secret-looking values hidden, as `secret:` references), and
+  writes nothing until confirmed (`--yes` in scripts, `--dry-run` to only look).
+- **deadbolt** (alpha-dependent; github.com/anomalyco/deadbolt). A value may be
+  `deadbolt://[vault/]item/field`, resolved by each satellite from its own vault (the machine is a
+  paired deadbolt device), never by the commander. A local MCP server's environment references and
+  brokered routes start the server under `deadbolt run [--broker --route …] --env K=REF -- cmd`, so
+  OpenCode never holds those values, and with `--broker` neither does the server. A remote server's
+  headers are sent by OpenCode itself, so those references are read on the satellite (`deadbolt
+  read`) into OpenCode's environment like commander secrets. Every reference is checked before
+  anything is written (`deadbolt run --env …=REF -- true`, which prints nothing), with a deadline;
+  a locked vault is an apply error that says how to unlock. `ftll doctor` and `ftll loadout status`
+  say whether deadbolt resolves; `ftll loadout add NAME deadbolt-mcp` adds deadbolt's own MCP server.
+- **Not yet:** a settings UI (it will call the same commands); per-location (per worktree) config
+  rather than per machine; swarm and captain scopes; blob garbage collection for skills no loadout
+  names; deadbolt's broker in front of OpenCode itself, which would keep remote servers' keys out of
+  OpenCode too (deadbolt's broker re-frames bodies, so streamed MCP responses need checking first).
+
 ## 3. Orchestration as a first-class feature
 
 ### 3.1 The one mechanism

@@ -8,6 +8,8 @@ publish.workspace = true
 # Never a backend crate (ftll-backend, ftll-opencode): the commander runs no model.
 # `tests/dependencies.rs` holds the build to that. Tests may use them, through scripted satellites.
 [dependencies]
+aws-lc-rs.workspace = true
+ftll-keychain.workspace = true
 ftll-link.workspace = true
 ftll-mcp.workspace = true
 ftll-protocol.workspace = true
@@ -18,8 +20,9 @@ iroh-relay = { workspace = true, features = ["server"] }
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs"] }
 tracing.workspace = true
 
 [dev-dependencies]

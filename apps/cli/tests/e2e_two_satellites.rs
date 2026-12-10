@@ -213,3 +213,7 @@ async fn two_satellites_answer_through_one_commander() {
         assert!(streamed.to_lowercase().contains("pong"), "streamed {streamed:?}");
     }
 }
+
+// Loadouts (unit C6) on a real fleet.
+#[path = "e2e_two_satellites/loadouts.rs"]
+mod loadouts;

@@ -331,4 +331,9 @@ pub enum Reply {
     Terminals {
         terminals: Vec<crate::terminal::TerminalInfo>,
     },
+    // Loadouts
+    /// The answer to a `config.*` command: untagged and last, its variants carry their own dotted
+    /// names (`config.status`).
+    #[serde(untagged)]
+    Config(crate::config::Reply),
 }

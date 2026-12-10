@@ -41,8 +41,29 @@ impl Blobs {
         Self { dir }
     }
 
-    fn path(&self, blob: &BlobId) -> PathBuf {
+    pub fn path(&self, blob: &BlobId) -> PathBuf {
         self.dir.join(blob.as_str())
+    }
+
+    // Loadouts
+    /// Takes the blob on the lane of `ticket`, which the other side of `link` opened, and stores
+    /// it once its size and SHA-256 match: how a satellite fetches a skill file its commander
+    /// names.
+    pub async fn fetch(
+        &self,
+        link: &Link,
+        ticket: &LaneTicket,
+        blob: &BlobId,
+        size: u64,
+    ) -> Result<(), RpcError> {
+        if size > MAX_BLOB {
+            return Err(RpcError::new(
+                ErrorCode::BadRequest,
+                format!("a blob may be at most {MAX_BLOB} bytes"),
+            ));
+        }
+        let lane = link.accept_lane(ticket).await.map_err(from_link)?;
+        self.receive(lane, blob, size).await
     }
 
     /// Answers `request` with a lane ticket, then sends the blob on it. Returns at once.

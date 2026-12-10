@@ -84,7 +84,8 @@ impl FakeCommander {
                 };
                 return record;
             }
-            let UplinkNotice::Load(_) = payload.decode().unwrap();
+            let notice: UplinkNotice = payload.decode().unwrap();
+            assert!(matches!(notice, UplinkNotice::Load(_)), "{notice:?}");
         }
     }
 }

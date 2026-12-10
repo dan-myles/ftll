@@ -45,6 +45,7 @@ ftll-mcp = { path = "crates/ftll-mcp" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
 
+aws-lc-rs = "1"
 base64 = "0.22"
 futures-util = "0.3"
 getrandom = "0.3"
@@ -66,6 +67,7 @@ qrcode = { version = "0.14", default-features = false }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 security-framework = "3"
+serde_norway = "0.9"
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 # `rustls` gives reqwest its own aws-lc provider: iroh turns on reqwest's TLS without one, and with
 # ring and aws-lc both in rustls there is no process default, so a client would panic when built.
@@ -76,6 +78,7 @@ serde_json = "1"
 sha2 = "0.10"
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 tempfile = "3"
+toml = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "process", "sync", "time", "signal"] }
 tracing = "0.1"

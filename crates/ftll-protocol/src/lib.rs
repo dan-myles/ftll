@@ -15,8 +15,8 @@
 //! - [`git`]: where a thread works, its git status, branches, worktrees and diffs.
 //! - [`terminal`]: integrated terminals: their ids, sizes and the frames on their lanes.
 //! - The commander's subjects, one module each: [`machine`] (the registry and the satellite
-//!   uplink), [`placement`], [`config`], [`hub`], [`automation`], [`captain`]. Each has its own
-//!   `Command` and `Event`, wrapped by [`Command`] and [`Event`].
+//!   uplink), [`placement`], [`config`] (loadouts), [`hub`], [`automation`], [`captain`]. Each has
+//!   its own `Command` and `Event`, wrapped by [`Command`] and [`Event`].
 //! - [`tool`]: FTLL's agent tools: a call on its way from a satellite to the commander, and the
 //!   questions agents ask the user.
 //!
@@ -76,7 +76,9 @@ use serde::{Deserialize, Serialize};
 /// agents ask the user (12 and 13 are taken by other branches).
 /// 15: terminals: `terminal_*` requests, their replies, and terminal lanes.
 /// 16: runtime modes and grants, questions, project trust, and threads waiting on the user.
-pub const PROTOCOL_VERSION: u32 = 16;
+/// 17: loadouts: `config.*` commands, replies and events, `config.apply` to satellites, and the
+/// `config.blob` uplink.
+pub const PROTOCOL_VERSION: u32 = 17;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

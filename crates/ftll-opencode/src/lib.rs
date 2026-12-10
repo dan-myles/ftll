@@ -17,12 +17,15 @@
 //! - [`approvals`], [`requests`], [`instructions`]: what OpenCode is told about permissions, its
 //!   requests and questions as items, the isolated config FTLL runs it with, and the project's
 //!   instructions on the server that reads no project config.
+//! - [`config`]: loadouts: the config file FTLL writes for `opencode serve`, and restarting it
+//!   with new secret values ([`OpenCode::restart`]).
 //!
 //! [`BackendEvent`]: ftll_backend::BackendEvent
 
 pub mod api;
 pub mod approvals;
 pub mod coalesce;
+pub mod config;
 pub mod held;
 pub mod http;
 pub mod ids;
@@ -58,6 +61,15 @@ const FIRST_RESTART: Duration = Duration::from_secs(1);
 const MAX_RESTART: Duration = Duration::from_secs(30);
 /// A server that ran this long before exiting counts as having worked: the next restart is quick.
 const STABLE: Duration = Duration::from_secs(60);
+/// How long a planned restart waits for the old server to be gone.
+const PLANNED_STOP: Duration = Duration::from_secs(10);
+
+// Loadouts
+/// A change to the start-up config, and who waits for the restarted server.
+type Restart = (
+    Box<dyn FnOnce(&mut ServerConfig) + Send>,
+    oneshot::Sender<Result<()>>,
+);
 
 /// The OpenCode [`Backend`]. Dropping it stops the event streams and the servers.
 ///
@@ -74,7 +86,8 @@ pub struct OpenCode {
 pub const RESTRICTED: &str = "restricted:";
 
 struct Restricted {
-    config: ServerConfig,
+    /// Loadouts: changed by a restart, so a server started later takes the change too.
+    config: std::sync::Mutex<ServerConfig>,
     events: EventSink,
     instance: tokio::sync::OnceCell<Instance>,
 }
@@ -83,15 +96,35 @@ struct Restricted {
 struct Instance {
     shared: Arc<Shared>,
     tasks: Vec<JoinHandle<()>>,
+    // Loadouts
+    /// Planned restarts for its supervisor; `None` for a server something else runs.
+    restarts: Option<tokio::sync::mpsc::UnboundedSender<Restart>>,
 }
 
 impl Instance {
     async fn start(config: &ServerConfig, events: EventSink) -> Result<Self> {
         let (server, client) = Server::start(config).await?;
         let mut instance = Self::attach(client, events).await?;
-        let supervise = supervise(server, config.clone(), instance.shared.clone());
+        let (restarts, planned) = tokio::sync::mpsc::unbounded_channel();
+        let supervise = supervise(server, config.clone(), instance.shared.clone(), planned);
         instance.tasks.push(tokio::spawn(supervise));
+        instance.restarts = Some(restarts);
         Ok(instance)
+    }
+
+    // Loadouts
+    /// Restarts this server with its start-up config changed by `change`.
+    async fn restart(&self, change: Box<dyn FnOnce(&mut ServerConfig) + Send>) -> Result<()> {
+        let restarts = self.restarts.as_ref().ok_or_else(|| {
+            BackendError::Other("FTLL doesn't run this OpenCode, so it can't restart it".into())
+        })?;
+        let (done, answer) = oneshot::channel();
+        restarts
+            .send((change, done))
+            .map_err(|_| BackendError::NotRunning("opencode"))?;
+        answer
+            .await
+            .unwrap_or_else(|_| Err(BackendError::Other("the OpenCode supervisor stopped".into())))
     }
 
     /// The API client for the server running now, or an error saying none is.
@@ -105,6 +138,7 @@ impl Instance {
         let instance = Self {
             shared,
             tasks: vec![pump],
+            restarts: None,
         };
         let limit = instance.shared.wait_limit();
         let mut connected = instance.shared.connected.subscribe();
@@ -185,7 +219,7 @@ impl OpenCode {
         Ok(Self {
             native,
             restricted: Some(Restricted {
-                config: restricted,
+                config: std::sync::Mutex::new(restricted),
                 events,
                 instance: tokio::sync::OnceCell::new(),
             }),
@@ -208,6 +242,7 @@ impl OpenCode {
             native: Instance {
                 shared: shared.clone(),
                 tasks: Vec::new(),
+                restarts: None,
             },
             restricted: None,
         };
@@ -257,7 +292,12 @@ impl OpenCode {
             .instance
             .get_or_try_init(|| async {
                 let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ftll_backend::BackendEvent>();
-                let mut instance = Instance::start(&restricted.config, tx).await?;
+                let config = restricted
+                    .config
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                let mut instance = Instance::start(&config, tx).await?;
                 instance.shared.instructions.enable();
                 let events = restricted.events.clone();
                 instance.tasks.push(tokio::spawn(async move {
@@ -273,6 +313,34 @@ impl OpenCode {
             .await
     }
 
+    // Loadouts
+    /// Restarts `opencode serve` with its start-up config changed by `change` (new secret
+    /// values), and returns once the new server answers and its events flow: the native server,
+    /// and the one for projects run without their config if it is running (else it starts with
+    /// the change when first needed). The caller makes sure no run is going: runs a server was
+    /// executing fail as after a crash.
+    pub async fn restart(
+        &self,
+        change: impl Fn(&mut ServerConfig) + Send + Sync + Clone + 'static,
+    ) -> Result<()> {
+        if let Some(restricted) = &self.restricted {
+            change(
+                &mut restricted
+                    .config
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+        }
+        let native = change.clone();
+        self.native
+            .restart(Box::new(move |config| native(config)))
+            .await?;
+        if let Some(instance) = self.restricted.as_ref().and_then(|r| r.instance.get()) {
+            instance.restart(Box::new(move |config| change(config))).await?;
+        }
+        Ok(())
+    }
+
     /// The server `session` lives on, and its id there.
     async fn route(&self, session: &SessionId) -> Result<(&Instance, SessionId)> {
         match session.0.strip_prefix(RESTRICTED) {
@@ -285,11 +353,57 @@ impl OpenCode {
 /// Waits on the server for as long as the backend lives. When it is gone (and everything in its
 /// process group with it), the runs it was executing fail and a new server starts, with backoff
 /// that grows while servers keep dying soon after starting.
-async fn supervise(mut server: Server, config: ServerConfig, shared: Arc<Shared>) {
+async fn supervise(
+    mut server: Server,
+    mut config: ServerConfig,
+    shared: Arc<Shared>,
+    mut planned: tokio::sync::mpsc::UnboundedReceiver<Restart>,
+) {
     let mut backoff = FIRST_RESTART;
     let mut started = tokio::time::Instant::now();
+    let mut open = true;
     loop {
-        let status = match server.wait().await {
+        // Loadouts: a planned restart, with new start-up config, while idle.
+        let exited = tokio::select! {
+            exited = server.wait() => exited,
+            restart = planned.recv(), if open => {
+                let Some((change, done)) = restart else {
+                    open = false;
+                    continue;
+                };
+                change(&mut config);
+                tracing::info!("restarting opencode serve to take new config");
+                shared.server_down("OpenCode restarted to take new config.").await;
+                server.stop(PLANNED_STOP).await;
+                let outcome = Server::start(&config).await;
+                server = match outcome {
+                    Ok((next, client)) => {
+                        shared.server_up(Arc::new(client.clone()), Some(client)).await;
+                        let _ = done.send(Ok(()));
+                        tracing::info!("opencode serve restarted with new config");
+                        next
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, "opencode serve didn't start with the new config; retrying");
+                        let _ = done.send(Err(error));
+                        loop {
+                            tokio::time::sleep(backoff).await;
+                            backoff = (backoff * 2).min(MAX_RESTART);
+                            match Server::start(&config).await {
+                                Ok((next, client)) => {
+                                    shared.server_up(Arc::new(client.clone()), Some(client)).await;
+                                    break next;
+                                }
+                                Err(error) => tracing::error!(%error, "could not restart opencode serve"),
+                            }
+                        }
+                    }
+                };
+                started = tokio::time::Instant::now();
+                continue;
+            }
+        };
+        let status = match exited {
             Ok(status) => status.to_string(),
             Err(error) => error.to_string(),
         };
