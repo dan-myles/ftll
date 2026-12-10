@@ -88,7 +88,9 @@ use serde::{Deserialize, Serialize};
 /// the `executor.mcp` uplink and its reply, and the `executor` MCP transport.
 /// 22: the Fleet UI: `subscribe_fleet` and `StreamItem::Fleet`, `machine.rename` with
 /// `machine.renamed`, and backend health on the uplink (21 is the composer's).
-pub const PROTOCOL_VERSION: u32 = 22;
+/// 23: a mirror whose machine's history went backwards: `SubscribeLog.at`, `Machine::diverged`,
+/// the `machine.diverged` and `machine.remirrored` events, and `machine.remirror`.
+pub const PROTOCOL_VERSION: u32 = 23;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

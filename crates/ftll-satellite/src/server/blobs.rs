@@ -45,6 +45,13 @@ impl Blobs {
         self.dir.join(blob.as_str())
     }
 
+    /// Removes staged uploads a crash left in `<dir>/tmp` (a finished one is renamed out of it,
+    /// and a failed one removes itself). Blocking; called at start-up, before anything uploads.
+    /// Returns how many were removed.
+    pub fn sweep_staged(&self) -> std::io::Result<usize> {
+        sweep(&self.dir.join("tmp"))
+    }
+
     // Loadouts
     /// Takes the blob on the lane of `ticket`, which the other side of `link` opened, and stores
     /// it once its size and SHA-256 match: how a satellite fetches a skill file its commander
@@ -157,6 +164,27 @@ impl Blobs {
     }
 }
 
+/// Removes every file in `staging`, if it exists. Blocking.
+fn sweep(staging: &std::path::Path) -> std::io::Result<usize> {
+    let entries = match std::fs::read_dir(staging) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let mut removed = 0;
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            std::fs::remove_file(entry.path())?;
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        tracing::info!(removed, staging = %staging.display(), "removed uploads a crash left half done");
+    }
+    Ok(removed)
+}
+
 /// A temporary file removed when dropped, however the transfer ends (an error, a cancelled
 /// request), unless kept.
 struct Staged(Option<PathBuf>);
@@ -252,4 +280,22 @@ pub fn hex(bytes: &[u8]) -> String {
         out.push(DIGITS[usize::from(byte & 0xf)] as char);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    /// C2b: an upload a crash cut off leaves its staged file; start-up removes it and keeps the
+    /// blobs stored.
+    #[test]
+    fn start_up_sweeps_uploads_a_crash_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let blobs = super::Blobs::new(dir.path().to_owned());
+        assert_eq!(blobs.sweep_staged().unwrap(), 0, "nothing staged yet");
+        std::fs::create_dir_all(dir.path().join("tmp")).unwrap();
+        std::fs::write(dir.path().join("tmp").join("abc.123"), b"half").unwrap();
+        std::fs::write(dir.path().join("abc"), b"kept").unwrap();
+        assert_eq!(blobs.sweep_staged().unwrap(), 1);
+        assert_eq!(std::fs::read_dir(dir.path().join("tmp")).unwrap().count(), 0);
+        assert!(dir.path().join("abc").is_file());
+    }
 }

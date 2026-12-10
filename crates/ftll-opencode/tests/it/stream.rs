@@ -1996,6 +1996,7 @@ async fn a_subagent_request_expires_when_the_server_dies_with_no_run_going() {
     inbox
         .send(Input::ServerDown {
             message: "opencode exited".into(),
+            at: 0.0,
         })
         .await
         .unwrap();

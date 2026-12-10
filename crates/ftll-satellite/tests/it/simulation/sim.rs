@@ -1242,11 +1242,7 @@ impl Sim {
                             && matches!(&found[0].body, TurnItemBody::CommandExecution { output: Some(o), .. } if *o == Execution::output(command))
                             && found[0].status == ItemStatus::Completed
                     };
-                    // Relaxed for a server death (S2 backlog, from approvals; seed 4995): a child
-                    // period whose server died after it started, its events held for a read-back
-                    // the death voided, may show none of its tools; any it shows is right.
-                    let lost = execution.epoch != w.epoch && found.is_empty();
-                    if *finished && !shown && !lost {
+                    if *finished && !shown {
                         out.push(format!("execution {index}'s tool {id} shows as {found:?}"));
                     }
                 }
@@ -1296,9 +1292,7 @@ impl Sim {
                 run = landed.clone();
             }
             if let Some(run) = &run {
-                if let Some(other) = owners.insert(run.clone(), index)
-                    && !after_death(&w.executions, other, index)
-                {
+                if let Some(other) = owners.insert(run.clone(), index) {
                     out.push(format!("executions {other} and {index} are both run {run}"));
                 }
                 if let Some(ending) = execution.ending {
@@ -1415,9 +1409,8 @@ impl Sim {
                     }
                 }
                 Some(Ending::Killed) => {
-                    // Relaxed for a server death (S2 backlog, from approvals; seed 973): its run has
-                    // to end, and fail unless a period of its session carried it on (checked once
-                    // every execution's run is known).
+                    // Its run has to end, and fail: a later period of its session is another run
+                    // (seed 973, relaxed until S2).
                     if let Some(run) = &run {
                         killed.push((index, run.clone(), outcome.cloned()));
                     }
@@ -1433,15 +1426,11 @@ impl Sim {
             }
         }
         for (index, run, outcome) in killed {
-            let carried = owners
-                .get(&run)
-                .is_some_and(|&last| after_death(&w.executions, index, last));
             match outcome {
                 None => out.push(format!(
                     "execution {index} died with its server and its run {run} never ended"
                 )),
                 Some(RunOutcome::Failed { .. }) => {}
-                Some(_) if carried => {}
                 outcome => out.push(format!(
                     "execution {index} died with its server but its run ended {outcome:?}"
                 )),
@@ -1687,15 +1676,6 @@ fn downgrade(before: &TurnItem, after: &TurnItem) -> Vec<String> {
 fn subsequence(part: &str, whole: &str) -> bool {
     let mut whole = whole.chars();
     part.chars().all(|c| whole.any(|w| w == c))
-}
-
-/// Whether `next` began in the session `dead` ran in after `dead` died with its server. With no
-/// idle marker between them, a read of the new server can't tell them apart: one run spans both
-/// (S2 backlog, from approvals; seed 973).
-fn after_death(executions: &[Execution], dead: usize, next: usize) -> bool {
-    next > dead
-        && executions[dead].ending == Some(Ending::Killed)
-        && executions[dead].session == executions[next].session
 }
 
 /// Whether a run's end is the one its period had.

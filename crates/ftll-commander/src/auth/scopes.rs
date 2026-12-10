@@ -101,7 +101,9 @@ fn command_scope(command: &Command) -> Scope {
             | machine::Command::DeviceApprove { .. }
             | machine::Command::DeviceRevoke { .. }
             // Fleet UI
-            | machine::Command::Rename { .. } => Scope::Admin,
+            | machine::Command::Rename { .. }
+            // Recovery
+            | machine::Command::Remirror { .. } => Scope::Admin,
         },
         // Loadouts: reading needs `read`; changing loadouts, assignments or secrets needs `admin`.
         Command::Config(command) if command.changes() => Scope::Admin,
@@ -206,7 +208,13 @@ mod tests {
             required(&command(r#"{"command":"device.pair","role":"client"}"#)),
             Scope::Admin
         );
-        assert_eq!(required(&Request::SubscribeLog { after: None }), Scope::Admin);
+        assert_eq!(
+            required(&Request::SubscribeLog {
+                after: None,
+                at: None
+            }),
+            Scope::Admin
+        );
     }
 
     #[test]

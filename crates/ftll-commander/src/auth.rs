@@ -240,7 +240,7 @@ pub fn local_token(dir: &Path) -> io::Result<String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    std::fs::create_dir_all(dir)?;
+    crate::private_dir(dir)?;
     let token = pairing::new_token();
     tls::write_private(&path, token.as_bytes())?;
     Ok(token)
@@ -835,7 +835,10 @@ pub async fn command(
 ) -> Option<Result<Reply, RpcError>> {
     let (trust, identity, command) = (trust.clone(), identity.clone(), command.clone());
     let outcome = tokio::task::spawn_blocking(move || match command {
-        machine::Command::List | machine::Command::Network | machine::Command::Rename { .. } => None,
+        machine::Command::List
+        | machine::Command::Network
+        | machine::Command::Rename { .. }
+        | machine::Command::Remirror { .. } => None,
         machine::Command::DeviceList => Some(trust.list().map(|devices| Reply::Devices { devices })),
         machine::Command::DevicePair {
             role,

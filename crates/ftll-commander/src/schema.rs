@@ -34,6 +34,11 @@ pub const COMMANDER: Subject = Subject {
     );
     CREATE INDEX outbox_waiting ON outbox (machine, state, id);
     ",
+        // 3: recovery: a mirror started over after its machine's history went backwards. Cursors
+        // at or before `floor` are the old mirror's, and get a snapshot instead of events.
+        "
+    ALTER TABLE mirrors ADD COLUMN floor INTEGER NOT NULL DEFAULT 0;
+    ",
     ],
     legacy: &[],
 };

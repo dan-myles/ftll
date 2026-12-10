@@ -11,8 +11,8 @@
 //! On macOS it is a launchd agent (`~/Library/LaunchAgents/<label>.plist`), on Linux a systemd
 //! user unit (`~/.config/systemd/user/<label>.service`). Both run `ftll <role>` with
 //! `FTLL_DATA_DIR` set to the data folder, restart it when it exits with a failure or is killed,
-//! and append its output to `<data folder>/logs/<label>.log`. Nothing needs root, and nothing else
-//! is installed. The label defaults to `dev.ftll.<role>`; a different `--label` and `--data-dir`
+//! and append its output to `<data folder>/logs/<label>.log`, which the role itself keeps within
+//! bounds ([`rotate`]). Nothing needs root, and nothing else is installed. The label defaults to `dev.ftll.<role>`; a different `--label` and `--data-dir`
 //! give a throwaway service that leaves the real one alone.
 //!
 //! A service starts with launchd's or systemd's bare environment, so the install records the
@@ -23,6 +23,7 @@
 pub mod files;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod launchd;
+pub mod rotate;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod systemd;
 
@@ -109,6 +110,8 @@ impl Spec {
         env.insert("FTLL_DATA_DIR".into(), self.data_dir.display().to_string());
         // tracing writes colour codes unless told not to; the log is a file.
         env.insert("NO_COLOR".into(), "1".into());
+        // The role keeps the file launchd or systemd appends its output to within bounds.
+        env.insert(rotate::LOG_VAR.into(), self.log.display().to_string());
         env
     }
 }
@@ -143,7 +146,7 @@ fn kept_environment(vars: impl IntoIterator<Item = (String, String)>) -> BTreeMa
             key == "PATH"
                 || key == "HOSTNAME"
                 || key == "RUST_LOG"
-                || (key.starts_with("FTLL_") && key != "FTLL_DATA_DIR")
+                || (key.starts_with("FTLL_") && key != "FTLL_DATA_DIR" && key != rotate::LOG_VAR)
         })
         .collect()
 }

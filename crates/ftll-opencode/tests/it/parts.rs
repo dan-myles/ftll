@@ -19,7 +19,7 @@ fn replay(raw: &[u8]) -> (Vec<BackendEvent>, Mapper) {
     let mut coalescer = Coalescer::default();
     let mut out = Vec::new();
     for line in raw.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
-        for data in decoder.push(&[line, b"\n\n"].concat()) {
+        for data in decoder.push(&[line, b"\n\n"].concat()).unwrap() {
             let event: Value = serde_json::from_str(&data).expect("fixture lines are JSON");
             for mapped in mapper.map(&event) {
                 out.extend(coalescer.push(mapped));

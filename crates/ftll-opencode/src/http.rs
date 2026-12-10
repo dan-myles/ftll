@@ -17,7 +17,14 @@ const ERROR_BODY_LIMIT: usize = 4096;
 /// Messages per page when reading a run back.
 const MESSAGE_PAGE: u32 = 50;
 /// Pages read back at most, so a run with no prompt in reach can't page forever.
-const MESSAGE_PAGES: usize = 100;
+pub const MESSAGE_PAGES: usize = 100;
+/// Recovery: bytes one paged read takes in all, at most; past it, the read stops as at the page
+/// limit.
+pub const HISTORY_BYTES: usize = 128 * 1024 * 1024;
+/// Recovery: bytes one response body may have, at most.
+pub const RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+/// Recovery: bytes a sequence-number read may have (it is one marker), at most.
+const LOG_BYTES: usize = 1024 * 1024;
 
 /// The one OpenCode version FTLL drives.
 pub const OPENCODE_VERSION: &str = "2.4.6";
@@ -63,6 +70,44 @@ impl std::fmt::Debug for Client {
 
 fn http_error(operation: &str, error: reqwest::Error) -> BackendError {
     BackendError::Other(format!("opencode {operation}: {}", error.without_url()))
+}
+
+/// Recovery: `response`'s body, refused once it passes `limit` bytes (a body that claims more is
+/// refused before it is read).
+pub(crate) async fn bounded_body(operation: &str, mut response: Response, limit: usize) -> Result<Vec<u8>> {
+    let too_large = || {
+        BackendError::Other(format!(
+            "opencode {operation}: the answer is larger than {limit} bytes"
+        ))
+    };
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit as u64)
+    {
+        return Err(too_large());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| http_error(operation, e))? {
+        if body.len() + chunk.len() > limit {
+            return Err(too_large());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+/// Recovery: reads a response's JSON body within [`RESPONSE_BYTES`].
+pub(crate) trait BoundedJson {
+    async fn bounded_json<T: serde::de::DeserializeOwned>(self) -> std::result::Result<T, String>;
+}
+
+impl BoundedJson for Response {
+    async fn bounded_json<T: serde::de::DeserializeOwned>(self) -> std::result::Result<T, String> {
+        let body = bounded_body("response", self, RESPONSE_BYTES)
+            .await
+            .map_err(|error| error.to_string())?;
+        serde_json::from_slice(&body).map_err(|error| error.to_string())
+    }
 }
 
 /// Splits `provider/model` into OpenCode's `Model.Ref`.
@@ -147,22 +192,34 @@ impl Client {
 
     /// Like [`Self::json`], but `None` when OpenCode answers 404: what was asked about is gone.
     async fn json_or_gone(&self, operation: &str, request: RequestBuilder) -> Result<Option<Value>> {
+        Ok(self
+            .sized_json_or_gone(operation, request)
+            .await?
+            .map(|(value, _)| value))
+    }
+
+    /// As [`Self::json_or_gone`], with the body's size.
+    async fn sized_json_or_gone(
+        &self,
+        operation: &str,
+        request: RequestBuilder,
+    ) -> Result<Option<(Value, usize)>> {
         let response = request.send().await.map_err(|e| http_error(operation, e))?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
         }
         let response = self.check(operation, response).await?;
-        response
-            .json()
-            .await
-            .map(Some)
-            .map_err(|e| http_error(operation, e))
+        let body = bounded_body(operation, response, RESPONSE_BYTES).await?;
+        let value = serde_json::from_slice(&body)
+            .map_err(|e| BackendError::Other(format!("opencode {operation}: {e}")))?;
+        Ok(Some((value, body.len())))
     }
 
     pub(crate) async fn json(&self, operation: &str, request: RequestBuilder) -> Result<Value> {
         let response = request.send().await.map_err(|e| http_error(operation, e))?;
         let response = self.check(operation, response).await?;
-        response.json().await.map_err(|e| http_error(operation, e))
+        let body = bounded_body(operation, response, RESPONSE_BYTES).await?;
+        serde_json::from_slice(&body).map_err(|e| BackendError::Other(format!("opencode {operation}: {e}")))
     }
 
     /// The server's version. Fails unless it is an OpenCode 2 server that accepts our password.
@@ -245,7 +302,8 @@ impl Client {
             .header(reqwest::header::ACCEPT, "text/event-stream");
         let response = request.send().await.map_err(|e| http_error("session.log", e))?;
         let response = self.check("session.log", response).await?;
-        let body = response.text().await.map_err(|e| http_error("session.log", e))?;
+        let body = bounded_body("session.log", response, LOG_BYTES).await?;
+        let body = String::from_utf8_lossy(&body);
         for line in body.lines() {
             let Some(data) = line.strip_prefix("data:") else {
                 continue;
@@ -264,10 +322,25 @@ impl Client {
 
     /// Whether a running execution was stopped. Prompts others steered into it still go on
     /// (`resume`); only what is running stops. No overall deadline (see [`Client::prompt`]).
+    ///
+    /// Recovery: [`BackendError::InDoubt`] when the request went out and its answer was lost, so
+    /// OpenCode may still act on it. Any other error is settled: the request never reached
+    /// OpenCode (it couldn't connect), or OpenCode answered it.
     pub async fn interrupt(&self, session: &SessionId) -> Result<bool> {
+        const OPERATION: &str = "session.interrupt";
         let path = format!("/api/session/{session}/interrupt");
         let request = self.unbounded(Method::POST, &path).query(&[("resume", "true")]);
-        let reply = self.json("session.interrupt", request).await?;
+        let in_doubt = |error: reqwest::Error| {
+            if error.is_connect() {
+                return http_error(OPERATION, error);
+            }
+            tracing::warn!(%session, error = %error.without_url(), "an interrupt went out and its answer was lost");
+            BackendError::InDoubt
+        };
+        let response = request.send().await.map_err(in_doubt)?;
+        let response = self.check(OPERATION, response).await?;
+        // Answered, so its effect is done; a body that can't be read only hides what it was.
+        let reply: Value = response.json().await.map_err(|e| http_error(OPERATION, e))?;
         Ok(reply.get("interrupted").and_then(Value::as_bool).unwrap_or(false))
     }
 
@@ -449,18 +522,27 @@ impl Client {
     /// A session's messages, newest first, back to and including the message `stop`, or the newest
     /// idle marker (the end of the last busy period) when `stop` is `None`.
     pub async fn messages_back_to(&self, session: &SessionId, stop: Option<&str>) -> Result<Vec<Value>> {
+        Ok(self.history_back_to(session, stop).await?.0)
+    }
+
+    /// As [`Self::messages_back_to`], and whether it got there, rather than stopping at the page
+    /// or byte limit.
+    pub async fn history_back_to(
+        &self,
+        session: &SessionId,
+        stop: Option<&str>,
+    ) -> Result<(Vec<Value>, bool)> {
         let reached = |m: &Value| match stop {
             Some(stop) => m.get("id").and_then(Value::as_str) == Some(stop),
             None => m.get("type").and_then(Value::as_str) == Some("idle"),
         };
         self.pages(session, reached)
             .await?
-            .map(|(messages, _)| messages)
             .ok_or_else(|| BackendError::Other(format!("opencode has no session {session}")))
     }
 
     /// A session's whole history, newest first, and whether it really is whole: reading stops
-    /// after [`MESSAGE_PAGES`] pages. `None` if the session is gone.
+    /// after [`MESSAGE_PAGES`] pages or [`HISTORY_BYTES`]. `None` if the session is gone.
     pub async fn messages_all(&self, session: &SessionId) -> Result<Option<(Vec<Value>, bool)>> {
         self.pages(session, |_| false).await
     }
@@ -476,6 +558,7 @@ impl Client {
         let path = format!("/api/session/{session}/message");
         let mut messages = Vec::new();
         let mut cursor: Option<String> = None;
+        let mut bytes = 0;
         for _ in 0..MESSAGE_PAGES {
             let mut query = vec![("limit", MESSAGE_PAGE.to_string())];
             match &cursor {
@@ -484,9 +567,10 @@ impl Client {
                 None => query.push(("order", "desc".to_owned())),
             }
             let request = self.request(Method::GET, &path).query(&query);
-            let Some(page) = self.json_or_gone("session.message.list", request).await? else {
+            let Some((page, size)) = self.sized_json_or_gone("session.message.list", request).await? else {
                 return Ok(None);
             };
+            bytes += size;
             let data = page
                 .get("data")
                 .and_then(Value::as_array)
@@ -500,6 +584,9 @@ impl Client {
                 .map(str::to_owned);
             if found || cursor.is_none() {
                 return Ok(Some((messages, true)));
+            }
+            if bytes > HISTORY_BYTES {
+                break;
             }
         }
         Ok(Some((messages, false)))

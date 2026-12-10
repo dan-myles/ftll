@@ -88,6 +88,8 @@ struct Restricted {
     config: std::sync::Mutex<ServerConfig>,
     events: EventSink,
     instance: tokio::sync::OnceCell<Instance>,
+    /// Recovery: its sessions the satellite keeps, by their id on it, told to it once it starts.
+    known: std::sync::Mutex<Vec<SessionId>>,
 }
 
 /// One `opencode serve` (or what stands in for it) and the tasks driving it.
@@ -220,6 +222,7 @@ impl OpenCode {
                 config: std::sync::Mutex::new(restricted),
                 events,
                 instance: tokio::sync::OnceCell::new(),
+                known: std::sync::Mutex::default(),
             }),
         })
     }
@@ -249,8 +252,37 @@ impl OpenCode {
 
     /// Sessions the daemon keeps (from earlier runs, say): kept up to date after a gap, though no
     /// event has come for them yet.
+    ///
+    /// Recovery: each is kept by the server it lives on. One run without its project's config
+    /// (`restricted:`) is known, by its id there, to that server, once it runs.
     pub fn know(&self, sessions: impl IntoIterator<Item = SessionId>) {
-        self.native.shared.know(sessions);
+        let (restricted, native): (Vec<SessionId>, Vec<SessionId>) = sessions
+            .into_iter()
+            .partition(|session| session.0.starts_with(RESTRICTED));
+        self.native.shared.know(native);
+        let Some(owner) = &self.restricted else {
+            if !restricted.is_empty() {
+                tracing::warn!(
+                    count = restricted.len(),
+                    "sessions run without project config, but no server for them"
+                );
+            }
+            return;
+        };
+        let ids = restricted.into_iter().filter_map(|session| {
+            session
+                .0
+                .strip_prefix(RESTRICTED)
+                .map(|id| SessionId(id.to_owned()))
+        });
+        match owner.instance.get() {
+            Some(instance) => instance.shared.know(ids),
+            None => owner
+                .known
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend(ids),
+        }
     }
 
     /// Keeps `session`'s task (and what it knows) alive while the guard lives: for work outside
@@ -297,6 +329,13 @@ impl OpenCode {
                     .clone();
                 let mut instance = Instance::start(&config, tx).await?;
                 instance.shared.instructions.enable();
+                // Recovery: the satellite's sessions on it, known before it started.
+                instance.shared.know(std::mem::take(
+                    &mut *restricted
+                        .known
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                ));
                 let events = restricted.events.clone();
                 instance.tasks.push(tokio::spawn(async move {
                     while let Some(mut event) = rx.recv().await {
@@ -365,6 +404,26 @@ async fn supervise(
         // Loadouts: a planned restart, with new start-up config, while idle.
         let exited = tokio::select! {
             exited = server.wait() => exited,
+            // Recovery: an interrupt's answer was lost on this server, and nothing else runs on
+            // it: replacing it settles the interrupt, so the session's prompts can go out.
+            () = shared.retirement_due() => {
+                tracing::warn!("restarting opencode serve to settle a Stop it never answered");
+                shared.server_down("OpenCode restarted to settle a Stop it never answered.").await;
+                server.stop(PLANNED_STOP).await;
+                server = loop {
+                    match Server::start(&config).await {
+                        Ok((next, client)) => {
+                            shared.server_up(Arc::new(client.clone()), Some(client)).await;
+                            break next;
+                        }
+                        Err(error) => tracing::error!(%error, "could not restart opencode serve"),
+                    }
+                    tokio::time::sleep(backoff).await;
+                    backoff = (backoff * 2).min(max);
+                };
+                started = tokio::time::Instant::now();
+                continue;
+            }
             restart = planned.recv(), if open => {
                 let Some((change, done)) = restart else {
                     open = false;
@@ -685,6 +744,37 @@ mod tests {
         assert!(
             fork_cut(&ids(&["msg_c", "msg_a"]), &at).is_err(),
             "a kept message after the cut"
+        );
+    }
+
+    /// S2-2 (approvals review): on restart, the satellite's sessions run without project config
+    /// are kept by the server they live on, by their id there, never by the native server.
+    #[tokio::test]
+    async fn restricted_sessions_are_known_to_their_own_server() {
+        use ftll_backend::SessionId;
+        let (sink, _events) = tokio::sync::mpsc::unbounded_channel();
+        let api = std::sync::Arc::new(crate::http::Client::new("http://127.0.0.1:1".into(), "x"));
+        let options = crate::session::Options {
+            wait_limit: std::time::Duration::from_secs(1),
+            evict_after: std::time::Duration::from_secs(1),
+            inbox: 8,
+        };
+        let (mut backend, native) = super::OpenCode::with_api(api, sink.clone(), options);
+        backend.restricted = Some(super::Restricted {
+            config: std::sync::Mutex::new(super::ServerConfig::default()),
+            events: sink,
+            instance: tokio::sync::OnceCell::new(),
+            known: std::sync::Mutex::default(),
+        });
+        let theirs = SessionId(format!("{}ses_b", super::RESTRICTED));
+        backend.know([SessionId("ses_a".into()), theirs.clone()]);
+        assert!(native.knows(&SessionId("ses_a".into())));
+        assert!(!native.knows(&theirs) && !native.knows(&SessionId("ses_b".into())));
+        let waiting = backend.restricted.as_ref().unwrap().known.lock().unwrap().clone();
+        assert_eq!(
+            waiting,
+            [SessionId("ses_b".into())],
+            "told to its server once it starts"
         );
     }
 

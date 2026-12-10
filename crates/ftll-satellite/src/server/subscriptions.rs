@@ -200,19 +200,46 @@ const LOG_PAGE: usize = 512;
 
 /// Where a log subscription starts: `after`, or the beginning. Refused when `after` is past the
 /// end of this log: the subscriber holds a cursor this log never issued.
+/// Recovery: a cursor past this log's end, or one whose event here was written at another time
+/// than `at` says (the mirror's), means this log was restored from an older backup: refused with
+/// [`ErrorCode::Conflict`], so the commander stops following it rather than mirror a history that
+/// isn't the one it holds.
 pub async fn start_log<B: Backend>(
     orchestrator: &Orchestrator<B>,
     after: Option<Seq>,
+    at: Option<ftll_protocol::Millis>,
 ) -> Result<Seq, RpcError> {
     let after = after.unwrap_or_default();
-    let last = orchestrator
-        .read(|store| store.last_seq())
+    let (last, there) = orchestrator
+        .read(move |store| {
+            let last = store.last_seq()?;
+            let there = match after.0.checked_sub(1) {
+                Some(before) if after <= last => store.log_after(Seq(before), 1)?.into_iter().next(),
+                _ => None,
+            };
+            Ok::<_, ftll_store::StoreError>((last, there))
+        })
         .await
         .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?;
     if after > last {
         return Err(RpcError::new(
             ErrorCode::Conflict,
-            format!("this log ends at {}, before the cursor {}", last.0, after.0),
+            format!(
+                "this machine's log ends at {}, before the {} events the commander mirrored: it was restored from an older backup",
+                last.0, after.0
+            ),
+        ));
+    }
+    if let (Some(at), Some(there)) = (at, there)
+        && there.seq == after
+        && there.at != at
+    {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            format!(
+                "this machine's log was rewritten at event {}, which the commander mirrored before: it was restored from an older backup",
+                after.0
+            ),
         ));
     }
     Ok(after)

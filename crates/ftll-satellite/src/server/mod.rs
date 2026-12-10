@@ -219,8 +219,9 @@ impl<B: Backend> Server<B> {
                 return;
             }
             // Commander
-            Request::SubscribeLog { after } => {
-                self.subscribe_log(incoming, link, subscriptions, id, after).await;
+            Request::SubscribeLog { after, at } => {
+                self.subscribe_log(incoming, link, subscriptions, id, after, at)
+                    .await;
                 return;
             }
             Request::SubscribeLive { thread } => {
@@ -300,6 +301,7 @@ impl<B: Backend> Server<B> {
         subscriptions: &mut HashMap<RequestId, AbortHandle>,
         id: RequestId,
         after: Option<ftll_protocol::Seq>,
+        at: Option<ftll_protocol::Millis>,
     ) {
         if link.remote().role != Role::Commander {
             let error = RpcError::new(ErrorCode::BadRequest, "only a commander may follow this log");
@@ -315,7 +317,7 @@ impl<B: Backend> Server<B> {
             return;
         }
         let live = self.orchestrator.live();
-        let cursor = match subscriptions::start_log(&self.orchestrator, after).await {
+        let cursor = match subscriptions::start_log(&self.orchestrator, after, at).await {
             Ok(cursor) => cursor,
             Err(error) => {
                 let _ = incoming.fail(error);

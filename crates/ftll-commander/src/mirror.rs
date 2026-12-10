@@ -24,6 +24,9 @@ pub struct Mirror {
     pub machine: MachineId,
     pub last: Seq,
     pub relayed: Seq,
+    /// Recovery: where an earlier mirror of this log ended, when it was started over
+    /// ([`crate::Core::remirror`]). A subscriber's cursor at or before it is the old mirror's.
+    pub floor: Seq,
     /// Shell events after `relayed` may be missing from the commander's log: set when a batch
     /// with some is mirrored, cleared when they are relayed.
     pub unrelayed: bool,
@@ -32,7 +35,7 @@ pub struct Mirror {
 }
 
 impl Mirror {
-    pub fn open(dir: &Path, log: &LogId, machine: MachineId, relayed: Seq) -> Result<Self> {
+    pub fn open(dir: &Path, log: &LogId, machine: MachineId, relayed: Seq, floor: Seq) -> Result<Self> {
         let store = ftll_store::Store::open_mirror(&path(dir, log)?, log)?;
         let last = store.last_seq()?;
         // Shell events after `relayed`, if any, were mirrored and never relayed: a crash.
@@ -42,6 +45,7 @@ impl Mirror {
             machine,
             last,
             relayed,
+            floor,
             unrelayed,
             live: broadcast::channel(LIVE_BUFFER).0,
         })
@@ -67,6 +71,22 @@ impl Mirror {
         }
         Ok(mirrored)
     }
+}
+
+/// Recovery: moves the mirror file at `path` (closed) aside, with its journal, to
+/// `<path>.diverged-<at>`: kept, never deleted, so the history only it holds stays readable.
+pub fn set_aside(path: &Path, at: ftll_protocol::Millis) -> std::io::Result<()> {
+    for suffix in ["", "-wal", "-shm"] {
+        let mut from = path.as_os_str().to_owned();
+        from.push(suffix);
+        let mut to = path.as_os_str().to_owned();
+        to.push(format!(".diverged-{at}{suffix}"));
+        match std::fs::rename(&from, &to) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Where the mirror of `log` lives under the commander's data folder. A log id comes from a

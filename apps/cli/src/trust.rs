@@ -23,7 +23,7 @@ use ftll_link::transport::tcp::TcpDialer;
 use ftll_link::{Dialer, Link, LinkConfig, LinkError};
 use ftll_protocol::link::{RefusalCode, Role, Welcome};
 use ftll_protocol::machine::{self, Credential, Device, DeviceStatus, Scope};
-use ftll_protocol::{ClientRequest, Command, Reply, Request, RequestId};
+use ftll_protocol::{ClientRequest, Command, MachineId, Reply, Request, RequestId};
 
 const SOFTWARE: &str = concat!("ftll ", env!("CARGO_PKG_VERSION"));
 /// How long dialing and the handshake may take.
@@ -32,7 +32,7 @@ const CONNECT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_secs(1);
 
 pub const PAIR_USAGE: &str = "ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--transport iroh|tcp] [--port N] [--data-dir PATH]";
-pub const MACHINES_USAGE: &str = "ftll machines [--port N] [--data-dir PATH]";
+pub const MACHINES_USAGE: &str = "ftll machines [list | remirror MACHINE] [--port N] [--data-dir PATH]";
 pub const JOIN_USAGE: &str =
     "ftll join <ftll://link | host:port> [--role satellite|client] [--name NAME] [--data-dir PATH]";
 pub const DEVICES_USAGE: &str =
@@ -928,10 +928,44 @@ pub fn machines(args: Vec<String>) -> ExitCode {
 
 fn run_machines(args: Vec<String>) -> Result<(), Failure> {
     let mut local = Local::defaults()?;
+    let mut words = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
-        if !local.take(&arg, &mut args)? {
+        if local.take(&arg, &mut args)? {
+            continue;
+        }
+        if arg.starts_with("--") {
             return Err(Failure::Usage(format!("unknown argument {arg}")));
+        }
+        words.push(arg);
+    }
+    match words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        [] | ["list"] => {}
+        // Recovery: the user's consent to mirror a machine whose history went backwards again.
+        ["remirror", name] => {
+            let machine = MachineId((*name).to_owned());
+            run(async {
+                let link = local.link("ftll machines").await?;
+                request(
+                    &link,
+                    machine::Command::Remirror {
+                        machine: machine.clone(),
+                    },
+                )
+                .await?;
+                link.close("done");
+                Ok(())
+            })?;
+            println!(
+                "Mirroring {name} again from the start of its log. The old mirror is kept beside it, in the commander's mirrors folder."
+            );
+            return Ok(());
+        }
+        _ => {
+            return Err(Failure::Usage(format!(
+                "unknown machines command {:?}",
+                words.join(" ")
+            )));
         }
     }
     let (machines, network) = run(async {
@@ -961,6 +995,12 @@ fn run_machines(args: Vec<String>) -> Result<(), Failure> {
             }
         };
         println!("  {}  {} {}  {status}", machine.id, machine.os, machine.arch);
+        if let Some(diverged) = &machine.diverged {
+            println!(
+                "      Its history went backwards, so the commander stopped mirroring it: {}. Run `ftll machines remirror {}` to mirror it again from the start of its log.",
+                diverged.reason, machine.id
+            );
+        }
     }
     if let Some(network) = network {
         let clients: Vec<_> = network

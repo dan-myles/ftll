@@ -271,9 +271,15 @@ where
     // Loadouts: OpenCode starts on the last applied config, before the commander pushes again.
     let loadout_dir = config.data_dir.join(loadout::FOLDER);
     let prepared = (loadout_dir.clone(), setup.user_file.clone());
-    tokio::task::spawn_blocking(move || loadout::prepare(&prepared.0, prepared.1.as_deref()))
-        .await
-        .map_err(std::io::Error::other)??;
+    let blobs = server::Blobs::new(config.data_dir.join(config::BLOBS));
+    tokio::task::spawn_blocking(move || {
+        // A crash mid-upload leaves a staged file behind; one satellite per folder, so none is in
+        // use now.
+        blobs.sweep_staged()?;
+        loadout::prepare(&prepared.0, prepared.1.as_deref())
+    })
+    .await
+    .map_err(std::io::Error::other)??;
     let (sink, events) = backends::channel();
     let sessions = store.sessions().map_err(std::io::Error::other)?;
     let backend = start(sessions.into_iter().map(|(_, session)| session).collect(), sink).await?;

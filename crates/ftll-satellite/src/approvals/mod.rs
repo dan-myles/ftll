@@ -462,12 +462,19 @@ pub fn expire_all(store: &Store) -> Result<Vec<Event>, StoreError> {
 /// FTLL ran OpenCode with its own data, and FTLL never falls back to the user's own OpenCode.
 pub const PRE_ISOLATION: &str = "This thread was started before FTLL kept its own agent data, so it can't continue. Start a new thread to keep going.";
 
-/// The OpenCode config the project at `path` has, read off the async workers.
-async fn config_of(path: &str) -> Option<std::path::PathBuf> {
+/// The OpenCode config the project at `path` has, read off the async workers. Recovery: an error
+/// when that couldn't be checked, never taken for "none".
+async fn config_of(path: &str) -> Result<Option<std::path::PathBuf>, RpcError> {
     let path = std::path::PathBuf::from(path);
-    tokio::task::spawn_blocking(move || project_config::found(&path))
+    let scanned = tokio::task::spawn_blocking(move || project_config::found(&path))
         .await
-        .unwrap_or(None)
+        .map_err(|error| std::io::Error::other(error.to_string()));
+    scanned.and_then(|found| found).map_err(|error| {
+        RpcError::new(
+            ErrorCode::Internal,
+            format!("FTLL couldn't check whether this folder has its own OpenCode config, so it won't start the agent there yet: {error}"),
+        )
+    })
 }
 
 /// What the user is asked when a project has OpenCode config of its own, in plain words: what it
@@ -844,7 +851,7 @@ impl<B: Backend> Orchestrator<B> {
         match project.trust {
             ProjectTrust::Trusted => Ok(true),
             ProjectTrust::WithoutProjectConfig => Ok(false),
-            ProjectTrust::Undecided => match config_of(&project.path).await {
+            ProjectTrust::Undecided => match config_of(&project.path).await? {
                 None => Ok(true),
                 Some(source) => Err(untrusted(&source)),
             },
@@ -872,7 +879,7 @@ impl<B: Backend> Orchestrator<B> {
         if !thread.project_config || project.trust == ProjectTrust::Trusted {
             return Ok(());
         }
-        let Some(source) = config_of(&project.path).await else {
+        let Some(source) = config_of(&project.path).await? else {
             return Ok(());
         };
         if project.trust == ProjectTrust::WithoutProjectConfig {

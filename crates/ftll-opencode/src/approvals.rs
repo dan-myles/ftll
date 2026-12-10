@@ -16,7 +16,7 @@ use futures_util::StreamExt;
 use reqwest::{Method, StatusCode};
 use serde_json::{Map, Value, json};
 
-use crate::http::Client;
+use crate::http::{BoundedJson, Client};
 use crate::requests::Pending;
 
 /// A decline with a message lets the agent carry on without the action; without one, OpenCode
@@ -234,7 +234,7 @@ impl Client {
             .send("session.get", self.request(Method::GET, &path))
             .await
             .map_err(Failure::into_error)?
-            .json()
+            .bounded_json()
             .await
             .map_err(|e| BackendError::Other(format!("opencode session.get: {e}")))?;
         Ok(info.pointer("/data/permissions").cloned().unwrap_or(Value::Null))
@@ -256,7 +256,7 @@ impl Client {
             .send("permission.create", request)
             .await
             .map_err(Failure::into_error)?
-            .json()
+            .bounded_json()
             .await
             .map_err(|e| BackendError::Other(format!("opencode permission.create: {e}")))?;
         let field = |name: &str| reply.pointer(&format!("/data/{name}")).and_then(Value::as_str);
@@ -285,7 +285,7 @@ impl Client {
             .send("permission.create", request)
             .await
             .map_err(Failure::into_error)?
-            .json()
+            .bounded_json()
             .await
             .map_err(|e| BackendError::Other(format!("opencode permission.create: {e}")))?;
         let field = |name: &str| reply.pointer(&format!("/data/{name}")).and_then(Value::as_str);
@@ -316,7 +316,7 @@ impl Client {
             .send("session.create", request)
             .await
             .map_err(Failure::into_error)?
-            .json()
+            .bounded_json()
             .await
             .map_err(|e| BackendError::Other(format!("opencode session.create: {e}")))?;
         reply
@@ -342,7 +342,7 @@ impl Client {
                 .send("session.list", request)
                 .await
                 .map_err(Failure::into_error)?
-                .json()
+                .bounded_json()
                 .await
                 .map_err(|e| BackendError::Other(format!("opencode session.list: {e}")))?;
             let list = page
@@ -432,7 +432,7 @@ impl Client {
             return Ok(true);
         }
         let form: Value = response
-            .json()
+            .bounded_json()
             .await
             .map_err(|e| BackendError::Other(format!("opencode form.get: {e}")))?;
         Ok(form.pointer("/data/state/status").and_then(Value::as_str) == Some("pending"))
@@ -535,7 +535,7 @@ impl Client {
             other => other.map_err(Failure::into_error)?,
         };
         let form: Value = form
-            .json()
+            .bounded_json()
             .await
             .map_err(|e| BackendError::Other(format!("opencode form.get: {e}")))?;
         if form.pointer("/data/state/status").and_then(Value::as_str) != Some("pending") {
@@ -579,7 +579,7 @@ impl Client {
                     .send("request.list", self.request(Method::GET, &path))
                     .await
                     .map_err(Failure::into_error)?
-                    .json()
+                    .bounded_json()
                     .await
                     .map_err(|e| BackendError::Other(format!("opencode {kind}.list: {e}")))?;
                 into.extend(

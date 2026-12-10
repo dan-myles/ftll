@@ -58,6 +58,10 @@ async fn wait_machine(
         if let Some(found) = machines.into_iter().find(|m| m.id.as_str() == id)
             && until(&found)
         {
+            // From F1: a machine shown online has its link, for whatever is routed to it.
+            if found.status == MachineStatus::Online {
+                assert!(commander.is_online(&found.id), "{id} is online without a link");
+            }
             return found;
         }
         assert!(Instant::now() < deadline, "machine {id} never got there");
@@ -491,4 +495,131 @@ async fn a_thread_stays_readable_while_its_satellite_is_offline_and_after_a_comm
         .await
         .unwrap_err();
     assert_eq!(missing.code, ErrorCode::NotFound);
+}
+
+/// C4a: a satellite restored from an older backup comes back under the same log id, its log
+/// behind the mirror, and moves on (here past the mirror's cursor, the case only the cursor's
+/// timestamp tells). The commander sees its history went backwards and stops following it, with
+/// the machine linked and saying so; on the user's word it starts the mirror over from the log's
+/// start, keeping the old mirror's file, and a client's old cursor gets a fresh snapshot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_satellite_restored_from_an_old_backup_is_flagged_then_re_mirrored_on_request() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let dir = root.path().join("commander");
+    let (commander, addr, _serve) = commander(&dir).await;
+    let mut sat = Daemon::start(&prepared(root.path(), "sat")).await;
+    let uplink = sat.dial_commander("sat", local(&commander, addr), HEARTBEAT);
+    wait_machine(&commander, "sat", |m| m.status == MachineStatus::Online).await;
+    let mut direct = Client::connect(sat.addr).await;
+    let first = thread_on(&mut direct, folder.path()).await;
+    wait_mirrored(&commander, &sat).await;
+
+    // The backup, then more work the mirror takes and the backup lacks.
+    let restored = prepared(root.path(), "restored");
+    let source =
+        rusqlite::Connection::open(root.path().join("sat").join(ftll_satellite::config::DATABASE)).unwrap();
+    source
+        .execute(
+            "VACUUM INTO ?1",
+            [restored.join(ftll_satellite::config::DATABASE).to_str().unwrap()],
+        )
+        .unwrap();
+    drop(source);
+    thread_on(&mut direct, folder.path()).await;
+    let mirrored = wait_mirrored(&commander, &sat).await.last().unwrap().seq;
+    uplink.abort();
+    drop(direct);
+    sat.stop();
+    wait_machine(&commander, "sat", |m| m.status == MachineStatus::Offline).await;
+
+    // Restored, it works on before it links again: its log passes the mirror's cursor.
+    let mut sat = Daemon::start(&restored).await;
+    let mut direct = Client::connect(sat.addr).await;
+    while sat.orchestrator.read(|store| store.last_seq()).await.unwrap() <= mirrored {
+        thread_on(&mut direct, folder.path()).await;
+    }
+    sat.dial_commander("sat", local(&commander, addr), HEARTBEAT);
+    let flagged = wait_machine(&commander, "sat", |m| m.diverged.is_some()).await;
+    let diverged = flagged.diverged.unwrap();
+    assert_eq!(diverged.mirrored, mirrored);
+    assert!(
+        diverged.reason.contains("restored from an older backup"),
+        "{}",
+        diverged.reason
+    );
+    assert_eq!(flagged.status, MachineStatus::Online, "it stays linked");
+    let log = sat.orchestrator.log().clone();
+    let stale = commander
+        .read({
+            let log = log.clone();
+            move |core| core.mirror_cursor(&log)
+        })
+        .await;
+    assert_eq!(
+        stale,
+        Some(mirrored),
+        "nothing of the new history is mirrored over the old"
+    );
+
+    // The user says so: the mirror starts over, and catches up with the machine's log.
+    let mut app = linked(&commander, addr).await;
+    let reply = app
+        .command(Command::Machine(machine::Command::Remirror {
+            machine: "sat".into(),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(reply, Reply::Accepted);
+    wait_machine(&commander, "sat", |m| {
+        m.diverged.is_none() && m.status == MachineStatus::Online
+    })
+    .await;
+    wait_mirrored(&commander, &sat).await;
+    let set_aside = std::fs::read_dir(dir.join("mirrors"))
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().contains(".diverged-"))
+        .count();
+    assert!(set_aside >= 1, "the old mirror is kept");
+    let again = app
+        .command(Command::Machine(machine::Command::Remirror {
+            machine: "sat".into(),
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(again.code, ErrorCode::Conflict, "in step: nothing to re-mirror");
+    // The sidebar lists what the machine has: the thread only the lost history held is gone,
+    // and each other is listed once.
+    let shell = commander.read(|core| core.shell_snapshot().unwrap()).await;
+    let mut listed: Vec<_> = shell.threads.iter().map(|thread| thread.id.clone()).collect();
+    let mut kept: Vec<_> = sat
+        .orchestrator
+        .read(|store| store.threads().unwrap())
+        .await
+        .into_iter()
+        .map(|thread| thread.id)
+        .collect();
+    listed.sort();
+    kept.sort();
+    assert_eq!(listed, kept);
+
+    // A cursor from the old mirror gets a snapshot of the thread as it is now.
+    let watch = app.id();
+    app.request_as(
+        watch.clone(),
+        Request::SubscribeThread {
+            thread: first.id.clone(),
+            after: Some(mirrored),
+        },
+    )
+    .await
+    .unwrap();
+    let mut items = Vec::new();
+    read_until(&mut app, &watch, &mut items, |_| true).await;
+    assert!(
+        matches!(&items[0], StreamItem::Thread(snapshot) if snapshot.thread.id == first.id),
+        "{:?}",
+        items[0]
+    );
 }

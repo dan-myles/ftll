@@ -16,7 +16,7 @@ fn replay() -> Vec<BackendEvent> {
     let mut periods = 0;
     // Blank lines between events were dropped from the fixture; restore the SSE framing.
     for line in raw.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
-        for data in decoder.push(&[line, b"\n\n"].concat()) {
+        for data in decoder.push(&[line, b"\n\n"].concat()).unwrap() {
             let event: serde_json::Value = serde_json::from_str(&data).expect("fixture lines are JSON");
             // As the session task tells it: which period is going, and the messages it writes,
             // so a tool's ask is that period's.

@@ -21,6 +21,33 @@ use ftll_satellite::store::Store;
 use ftll_testkit::Client;
 
 const MODEL: &str = "opencode/big-pickle";
+
+/// Not a test: this test binary plays the satellite's watchdog when started as one (the `ftll`
+/// binary is the watchdog in a real satellite).
+#[test]
+fn watchdog_entry() {
+    if std::env::var_os(ftll_opencode::watchdog::SPEC_ENV).is_some() {
+        std::process::exit(ftll_opencode::watchdog::run());
+    }
+}
+
+/// OpenCode's start-up config, with this test binary as its watchdog.
+fn server_config() -> ServerConfig {
+    let exe = std::env::current_exe().unwrap();
+    ServerConfig {
+        watchdog: ftll_opencode::watchdog::Launch(
+            [
+                exe.into_os_string(),
+                "--exact".into(),
+                "e2e_sidebar::watchdog_entry".into(),
+                "--nocapture".into(),
+                "--test-threads=1".into(),
+            ]
+            .into(),
+        ),
+        ..ServerConfig::default()
+    }
+}
 const WAIT: Duration = Duration::from_secs(180);
 
 async fn command(client: &mut Client, command: Command) -> Reply {
@@ -71,6 +98,8 @@ async fn converse(addr: std::net::SocketAddr, thread: &ThreadId, text: &str) -> 
                 }
                 _ => {}
             },
+            // Git status and other news of the thread's workspace.
+            StreamItem::Git(_) => {}
             other => panic!("unexpected {other:?}"),
         }
     }
@@ -105,7 +134,7 @@ async fn opencode_titles_forks_and_deletes_sessions() {
     let data = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
     let (sink, events) = tokio::sync::mpsc::unbounded_channel();
-    let backend = Arc::new(OpenCode::start(&ServerConfig::default(), sink).await.unwrap());
+    let backend = Arc::new(OpenCode::start(&server_config(), sink).await.unwrap());
     let opencode = backend.client().expect("opencode is running");
     let store = Store::open(&data.path().join("ftlld.sqlite")).unwrap();
     let orchestrator = Orchestrator::with_options(store, Some(backend.clone()), Options::default()).unwrap();
@@ -276,7 +305,7 @@ async fn a_fork_after_a_failed_send_keeps_only_the_turns_shown() {
     let folder = tempfile::tempdir().unwrap();
     let directory = folder.path().canonicalize().unwrap().display().to_string();
     let (sink, events) = tokio::sync::mpsc::unbounded_channel();
-    let backend = Arc::new(OpenCode::start(&ServerConfig::default(), sink).await.unwrap());
+    let backend = Arc::new(OpenCode::start(&server_config(), sink).await.unwrap());
     let opencode = backend.client().expect("opencode is running");
     let source_session = backend
         .start_session(StartSession {

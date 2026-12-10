@@ -8,7 +8,7 @@
 //! ftll pair [--role satellite|client] [--scopes …] [--ttl 15m] [--host H] [--port N] [--data-dir D]
 //! ftll join <ftll://link | host:port> [--role satellite|client] [--name N] [--data-dir D]
 //! ftll devices [list | approve ID | revoke ID] [--port N] [--data-dir D]
-//! ftll machines [--port N] [--data-dir D]
+//! ftll machines [list | remirror MACHINE] [--port N] [--data-dir D]
 //! ftll service install [--role up|commander|satellite] [--label L] [--data-dir D] [-- FLAGS…] | uninstall | status | logs
 //! ftll doctor [--port N] [--data-dir D] [--opencode-bin P] [--label L] [--app P]
 //! ftll loadout list | show | new | edit | add | rm | assign | unassign | resolve | status | sync | import | export | apply-dir
@@ -62,7 +62,7 @@ ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--nam
 ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--transport iroh|tcp] [--port N] [--data-dir PATH]
 ftll join <ftll://link | host:port> [--role satellite|client] [--name NAME] [--data-dir PATH]
 ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--port N] [--data-dir PATH]
-ftll machines [--port N] [--data-dir PATH]
+ftll machines [list | remirror MACHINE] [--port N] [--data-dir PATH]
 ftll up [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]
 ftll service install [--role up|commander|satellite] [--label LABEL] [--data-dir PATH] [-- ROLE FLAGS…] | uninstall | status | logs [-f]
 ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [--app PATH]
@@ -128,6 +128,7 @@ fn up_role(args: Vec<String>) -> ExitCode {
     };
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
     tracing_subscriber::fmt().with_env_filter(filter).init();
+    service::rotate::spawn();
     shell_path::find_opencode(&mut config.satellite.opencode);
     match run_up(config) {
         Ok(()) => ExitCode::SUCCESS,
@@ -178,6 +179,7 @@ fn satellite_role(args: Vec<String>) -> ExitCode {
     } else {
         tracing_subscriber::fmt().with_env_filter(filter).init();
     }
+    service::rotate::spawn();
     shell_path::find_opencode(&mut config.opencode);
     match satellite(config) {
         Ok(()) => ExitCode::SUCCESS,
@@ -221,6 +223,7 @@ fn commander(args: Vec<String>) -> ExitCode {
     };
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
     tracing_subscriber::fmt().with_env_filter(filter).init();
+    service::rotate::spawn();
     match run_commander(config) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

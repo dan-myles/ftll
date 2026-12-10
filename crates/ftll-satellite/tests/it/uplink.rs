@@ -54,7 +54,7 @@ impl FakeCommander {
     async fn subscribe(&self, id: &str, after: Option<Seq>) -> Result<Reply, ftll_protocol::RpcError> {
         let request = ClientRequest {
             id: RequestId(id.into()),
-            request: Request::SubscribeLog { after },
+            request: Request::SubscribeLog { after, at: None },
             delivery: Default::default(),
         };
         match self
@@ -177,7 +177,10 @@ async fn a_client_may_not_follow_a_satellites_log() {
     let daemon = Daemon::start(data.path()).await;
     let mut client = Client::connect(daemon.addr).await;
     let refused = client
-        .request(Request::SubscribeLog { after: None })
+        .request(Request::SubscribeLog {
+            after: None,
+            at: None,
+        })
         .await
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::BadRequest);

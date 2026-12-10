@@ -45,6 +45,20 @@ pub struct Machine {
     /// What a person renamed it to on the commander ([`Command::Rename`]); `name` otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    // Recovery
+    /// Its log went backwards (restored from an older backup): the commander's mirror is ahead
+    /// of it, so nothing new is mirrored until the user re-mirrors it ([`Command::Remirror`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diverged: Option<Diverged>,
+}
+
+/// How a machine's log and the commander's mirror of it parted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Diverged {
+    /// Where the mirror stands.
+    pub mirrored: crate::Seq,
+    /// What the machine said, in a sentence.
+    pub reason: String,
 }
 
 impl Machine {
@@ -262,6 +276,12 @@ pub enum Command {
     /// [`crate::Reply::Accepted`]. Needs `admin`.
     #[serde(rename = "machine.rename")]
     Rename { machine: MachineId, name: String },
+    // Recovery
+    /// Recovery: mirror a machine whose history went backwards ([`Machine::diverged`]) again,
+    /// from its log's start. The old mirror is kept beside the new one, not deleted. Replies
+    /// [`crate::Reply::Accepted`]. Needs `admin`.
+    #[serde(rename = "machine.remirror")]
+    Remirror { machine: MachineId },
 }
 
 /// What happened to the registry, in the commander's log.
@@ -284,6 +304,13 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
     },
+    // Recovery
+    /// Recovery: its log went backwards; the mirror stops following it.
+    #[serde(rename = "machine.diverged")]
+    Diverged { machine: MachineId, diverged: Diverged },
+    /// Recovery: the user had it mirrored again from its log's start.
+    #[serde(rename = "machine.remirrored")]
+    Remirrored { machine: MachineId },
 }
 
 // Trust

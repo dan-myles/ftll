@@ -15,7 +15,7 @@ fn replay() -> Vec<BackendEvent> {
     let mut mapper = Mapper::default();
     let mut out = Vec::new();
     for line in raw.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
-        for data in decoder.push(&[line, b"\n\n"].concat()) {
+        for data in decoder.push(&[line, b"\n\n"].concat()).unwrap() {
             out.extend(mapper.map(&serde_json::from_str(&data).expect("fixture lines are JSON")));
         }
     }

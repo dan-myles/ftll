@@ -90,11 +90,33 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// Takes the commander's data folder `dir`, creating it: one commander per folder. Held while the
 /// returned file is; the OS releases it however the process exits.
 pub fn lock(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
-    std::fs::create_dir_all(dir)?;
+    private_dir(dir)?;
     let lock = std::fs::File::create(dir.join(config::LOCK))?;
     lock.try_lock()
         .map_err(|_| std::io::Error::other(format!("another ftll commander is using {}", dir.display())))?;
     Ok(lock)
+}
+
+/// Makes the commander's data folder `dir`, private to this user (0700): it holds the local
+/// token, the certificate and keys. A folder already there with more open permissions (made by an
+/// earlier version, 0755) is tightened; its parents keep theirs.
+pub fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        builder.mode(0o700);
+        builder.create(dir)?;
+        let mode = std::fs::metadata(dir)?.permissions().mode();
+        if mode & 0o077 != 0 {
+            tracing::info!(dir = %dir.display(), mode = format!("{:03o}", mode & 0o777), "made the commander's folder private");
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    builder.create(dir)
 }
 
 /// Runs the commander `config` describes until a listener fails. `listening` is told the loopback
@@ -155,5 +177,34 @@ pub async fn listen_and_serve(
         Some(Ok(served)) => served,
         Some(Err(error)) => Err(std::io::Error::other(error)),
         None => Ok(()),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    /// P1 and C2b: the commander's folder holds its token, certificate and keys. A new one is made
+    /// 0700, and one an earlier version made 0755 is tightened when the commander opens it; an
+    /// upload a crash cut off is swept then, and stored blobs stay.
+    #[tokio::test]
+    async fn opening_makes_the_folder_private_and_sweeps_cut_off_uploads() {
+        let root = tempfile::tempdir().unwrap();
+        let mode = |dir: &std::path::Path| std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+        let fresh = root.path().join("ftll").join("commander");
+        drop(super::lock(&fresh).unwrap());
+        assert_eq!(mode(&fresh), 0o700);
+
+        let old = root.path().join("old");
+        let blobs = old.join(crate::blobs::FOLDER);
+        std::fs::create_dir_all(blobs.join("tmp")).unwrap();
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(blobs.join("tmp").join("abc.1.0"), b"half").unwrap();
+        std::fs::write(blobs.join("abc"), b"kept").unwrap();
+        let commander = crate::Commander::open(&old, "hq").await.unwrap();
+        assert_eq!(mode(&old), 0o700);
+        assert_eq!(std::fs::read_dir(blobs.join("tmp")).unwrap().count(), 0);
+        assert!(blobs.join("abc").is_file());
+        drop(commander);
     }
 }

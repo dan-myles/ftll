@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use ftll_protocol::machine::{self, Load, Machine, Registration};
 use ftll_protocol::{Event, EventRecord, LogId, MachineId, Millis, Seq, ShellSnapshot, Thread, ThreadId};
 use ftll_store::{Append, RawThread};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use tokio::sync::broadcast;
 
 use crate::mirror::{LIVE_BUFFER, Mirror};
@@ -94,6 +94,12 @@ pub struct Generation(pub u64);
 pub struct Registered {
     pub generation: Generation,
     pub cursor: Seq,
+    /// Recovery: when the mirror's event at `cursor` was written, for the satellite to check
+    /// its log still holds that event.
+    pub at: Option<Millis>,
+    /// Recovery: the machine's history went backwards and it isn't re-mirrored yet: nothing is
+    /// followed.
+    pub diverged: bool,
 }
 
 impl Core {
@@ -101,6 +107,7 @@ impl Core {
     /// shell events mirrored but not yet relayed are relayed, and machines the log still shows
     /// online go offline, since no link survives a restart.
     pub fn open(dir: &Path) -> Result<Self> {
+        crate::private_dir(dir)?;
         std::fs::create_dir_all(dir.join(MIRRORS))?;
         let store = ftll_store::Store::open(
             &dir.join(DATABASE),
@@ -114,19 +121,21 @@ impl Core {
             ],
         )?;
         let registry = Registry::load(store.conn())?;
-        let rows: Vec<(String, String, i64)> = {
+        let rows: Vec<(String, String, i64, i64)> = {
             let mut statement = store
                 .conn()
-                .prepare("SELECT log, machine, relayed FROM mirrors ORDER BY log")?;
-            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+                .prepare("SELECT log, machine, relayed, floor FROM mirrors ORDER BY log")?;
+            let rows =
+                statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
             rows.collect::<rusqlite::Result<_>>()?
         };
         let mut mirrors = BTreeMap::new();
         let mut directory = HashMap::new();
-        for (log, machine, relayed) in rows {
+        for (log, machine, relayed, floor) in rows {
             let log = LogId(log);
             let relayed = Seq(u64::try_from(relayed).unwrap_or_default());
-            let mirror = Mirror::open(&dir.join(MIRRORS), &log, MachineId(machine), relayed)?;
+            let floor = Seq(u64::try_from(floor).unwrap_or_default());
+            let mirror = Mirror::open(&dir.join(MIRRORS), &log, MachineId(machine), relayed, floor)?;
             for thread in mirror.store.threads()? {
                 directory.insert(thread.id, log.clone());
             }
@@ -244,12 +253,27 @@ impl Core {
         let event = self.registry.register(registration, name, now);
         let opened = match self.mirrors.get(&log) {
             Some(_) => None,
-            None => Some(Mirror::open(
-                &self.dir.join(MIRRORS),
-                &log,
-                machine.clone(),
-                Seq(0),
-            )?),
+            None => {
+                // A mirror started over keeps its row, with where the old one ended.
+                let (relayed, floor): (i64, i64) = self
+                    .store
+                    .conn()
+                    .query_row(
+                        "SELECT relayed, floor FROM mirrors WHERE log = ?1",
+                        params![log.as_str()],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?
+                    .unwrap_or_default();
+                let seq = |n: i64| Seq(u64::try_from(n).unwrap_or_default());
+                Some(Mirror::open(
+                    &self.dir.join(MIRRORS),
+                    &log,
+                    machine.clone(),
+                    seq(relayed),
+                    seq(floor),
+                )?)
+            }
         };
         let (row_log, row_machine) = (log.clone(), machine.clone());
         self.write_machine(vec![event], now, move |tx| {
@@ -267,11 +291,106 @@ impl Core {
         let mirror = self.mirrors.get_mut(&log).expect("registered above");
         mirror.machine = machine.clone();
         let cursor = mirror.last;
+        let at = match cursor.0.checked_sub(1) {
+            Some(before) => mirror
+                .store
+                .log_after(Seq(before), 1)?
+                .into_iter()
+                .next()
+                .filter(|record| record.seq == cursor)
+                .map(|record| record.at),
+            None => None,
+        };
+        let diverged = self
+            .registry
+            .get(&machine)
+            .is_some_and(|known| known.log == log && known.diverged.is_some());
         let generation = Generation(self.next_generation);
         self.next_generation += 1;
         self.links.insert(machine, generation);
-        self.feeds.insert(log, generation);
-        Ok(Registered { generation, cursor })
+        if !diverged {
+            self.feeds.insert(log, generation);
+        }
+        Ok(Registered {
+            generation,
+            cursor,
+            at,
+            diverged,
+        })
+    }
+
+    /// Recovery: `machine`'s satellite refused its mirror's cursor, on link `generation`: its log
+    /// went backwards. The mirror stops following it, as the machine's registry entry says, until
+    /// the user has it re-mirrored ([`Core::remirror`]). Nothing if a newer link took over.
+    pub fn diverge(
+        &mut self,
+        machine: &MachineId,
+        log: &LogId,
+        generation: Generation,
+        reason: String,
+        now: Millis,
+    ) -> Result<()> {
+        if !self.is_current(machine, generation) {
+            return Ok(());
+        }
+        if self.feeds.get(log) == Some(&generation) {
+            self.feeds.remove(log);
+        }
+        let mirrored = self.mirrors.get(log).map_or(Seq(0), |mirror| mirror.last);
+        let event = machine::Event::Diverged {
+            machine: machine.clone(),
+            diverged: machine::Diverged { mirrored, reason },
+        };
+        self.write_machine(vec![event], now, |_| Ok(()))?;
+        Ok(())
+    }
+
+    /// Recovery: starts `machine`'s mirror over, with the user's consent, after its history went
+    /// backwards. The old mirror file is set aside (kept, with the history only it holds), its
+    /// threads leave the directory until the new feed brings them back, and cursors from it get
+    /// a snapshot from the new one. False if the machine isn't diverged. The caller ends the
+    /// machine's link, so it registers again and its feed starts from the log's beginning.
+    pub fn remirror(&mut self, machine: &MachineId, now: Millis) -> Result<bool> {
+        let Some(log) = self
+            .registry
+            .get(machine)
+            .filter(|known| known.diverged.is_some())
+            .map(|known| known.log.clone())
+        else {
+            return Ok(false);
+        };
+        let (floor, threads) = match self.mirrors.get(&log) {
+            Some(mirror) => (mirror.last.max(mirror.floor), mirror.store.threads()?),
+            None => (Seq(0), Vec::new()),
+        };
+        // One transaction: the registry entry, the floor, and the old mirror's threads leaving
+        // the sidebar (the new feed relays back each the machine still has). The file is set
+        // aside only once that commits; a crash in between leaves the old file to be refused and
+        // flagged again.
+        let event = machine::Event::Remirrored {
+            machine: machine.clone(),
+        };
+        let mut registry = self.registry.clone();
+        let mut append = self.store.begin()?;
+        registry.apply(append.tx(), &event, now)?;
+        append.event(Event::Machine(event))?;
+        for thread in threads {
+            append.relay(Event::ThreadDeleted { thread: thread.id }, now)?;
+        }
+        append.tx().execute(
+            "UPDATE mirrors SET relayed = 0, floor = ?2 WHERE log = ?1",
+            params![log.as_str(), i64::try_from(floor.0).unwrap_or(i64::MAX)],
+        )?;
+        let records = append.commit()?;
+        self.registry = registry;
+        self.publish(&records);
+        self.directory.retain(|_, held| *held != log);
+        self.feeds.remove(&log);
+        if let Some(mirror) = self.mirrors.remove(&log) {
+            drop(mirror);
+            crate::mirror::set_aside(&crate::mirror::path(&self.dir.join(MIRRORS), &log)?, now)?;
+        }
+        Ok(true)
     }
 
     /// Whether `generation` is the newest link of `machine`.
@@ -472,7 +591,9 @@ impl Core {
         let mirror = &self.mirrors[log];
         let live = mirror.live.subscribe();
         let last = mirror.last;
-        let start = match after.filter(|after| *after <= last) {
+        // Recovery: a cursor from a mirror that was started over is no place in this one.
+        let floor = mirror.floor;
+        let start = match after.filter(|after| *after <= last && *after > floor) {
             Some(after) => ThreadStart::Events(mirror.store.events_after(after, Some(thread))?),
             None => match mirror.store.thread_snapshot_raw(thread)? {
                 Some(raw) => ThreadStart::Raw(Box::new(raw)),

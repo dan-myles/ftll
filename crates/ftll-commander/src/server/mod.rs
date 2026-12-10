@@ -116,6 +116,9 @@ impl Commander {
             let mut core = Core::open(&dir).map_err(std::io::Error::other)?;
             core.set_home(at_home);
             let trust = Trust::open(&dir, &dir.join(crate::core::DATABASE))?;
+            // A crash mid-upload leaves a staged file behind; one commander per folder, so none is
+            // in use now.
+            crate::blobs::Blobs::new(dir.join(crate::blobs::FOLDER)).sweep_staged()?;
             Ok::<_, std::io::Error>((core, trust))
         })
         .await

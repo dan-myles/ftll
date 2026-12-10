@@ -491,6 +491,8 @@ pub(crate) mod tests {
 \t\t<string>/Users/me/.ftll-test</string>
 \t\t<key>FTLL_MACHINE</key>
 \t\t<string>studio</string>
+\t\t<key>FTLL_SERVICE_LOG</key>
+\t\t<string>/Users/me/.ftll-test/logs/dev.ftll.up.log</string>
 \t\t<key>NO_COLOR</key>
 \t\t<string>1</string>
 \t\t<key>PATH</key>
@@ -571,6 +573,7 @@ Type=simple
 ExecStart=\"/Applications/FTLL.app/Contents/MacOS/ftll\" \"up\" \"--listen\" \"lan\"
 Environment=\"FTLL_DATA_DIR=/Users/me/.ftll-test\"
 Environment=\"FTLL_MACHINE=studio\"
+Environment=\"FTLL_SERVICE_LOG=/Users/me/.ftll-test/logs/dev.ftll.up.log\"
 Environment=\"NO_COLOR=1\"
 Environment=\"PATH=/opt/homebrew/bin:/usr/bin:/bin\"
 WorkingDirectory=/Users/me/.ftll-test

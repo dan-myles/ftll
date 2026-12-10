@@ -273,6 +273,14 @@ As built (unit N1, iroh):
 - **Satellite → commander**: the satellite owns reconnecting (jittered backoff, as `ftll-client`
   does today). On `Welcome` the commander re-issues `subscribe_log { after: <mirror cursor> }`. A
   satellite whose `LogId` changed (wiped data) gets a fresh mirror; the old one is kept read-only.
+- **A satellite restored from an older backup** keeps its `LogId` but its log went backwards. The
+  commander sends the time of its cursor's event with `subscribe_log`; a satellite whose log ends
+  before the cursor, or holds another event there, refuses with `Conflict`. The commander then
+  stops following it (`Machine::diverged`, a `machine.diverged` event; the link stays up) and
+  `ftll machines` says so. `ftll machines remirror NAME` (admin) is the user's consent to start
+  over: the old mirror file is set aside, its threads leave the sidebar, the feed starts from the
+  log's beginning, and a client cursor from the old mirror (at or before the mirror's `floor`) gets
+  a snapshot.
 - **Runs survive the commander.** A satellite with no uplink keeps running its agents and appending
   to its log. Nothing is buffered specially: the log is the buffer.
 - **Commands to an offline satellite.** Every routed command carries `delivery`:

@@ -36,6 +36,19 @@ pub trait Api: Send + Sync + 'static {
     fn session_seq(&self, session: SessionId) -> Call<Option<u64>>;
     /// Messages newest first, back to and including `stop` (the newest idle marker when `None`).
     fn messages_back_to(&self, session: SessionId, stop: Option<String>) -> Call<Vec<Value>>;
+    /// Recovery: the time now on the server's clock, as its messages' `time.created` count it
+    /// (milliseconds since the epoch: OpenCode runs on this machine).
+    fn clock(&self) -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |since| since.as_millis() as f64)
+    }
+    /// Recovery: as [`Api::messages_back_to`], and whether the read got there, rather than
+    /// stopping at its bounds (pages, bytes).
+    fn history_back_to(&self, session: SessionId, stop: Option<String>) -> Call<(Vec<Value>, bool)> {
+        let messages = self.messages_back_to(session, stop);
+        Box::pin(async move { Ok((messages.await?, true)) })
+    }
     fn pending_permissions(&self, session: SessionId) -> Call<Vec<Value>>;
     /// Prompts admitted but not yet taken into the session's work.
     fn pending_prompts(&self, session: SessionId) -> Call<Vec<String>>;
@@ -174,6 +187,11 @@ impl Api for Client {
     fn messages_back_to(&self, session: SessionId, stop: Option<String>) -> Call<Vec<Value>> {
         let client = self.clone();
         Box::pin(async move { client.messages_back_to(&session, stop.as_deref()).await })
+    }
+
+    fn history_back_to(&self, session: SessionId, stop: Option<String>) -> Call<(Vec<Value>, bool)> {
+        let client = self.clone();
+        Box::pin(async move { client.history_back_to(&session, stop.as_deref()).await })
     }
 
     fn pending_permissions(&self, session: SessionId) -> Call<Vec<Value>> {

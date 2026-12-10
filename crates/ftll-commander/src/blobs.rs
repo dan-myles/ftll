@@ -51,6 +51,30 @@ impl Blobs {
         self.dir.join(blob.as_str())
     }
 
+    /// Removes staged uploads a crash left in `<dir>/tmp` (a finished one is renamed out of it,
+    /// and a failed one removes itself). Blocking; called when the commander opens, before
+    /// anything uploads. Returns how many were removed.
+    pub fn sweep_staged(&self) -> std::io::Result<usize> {
+        let staging = self.dir.join("tmp");
+        let entries = match std::fs::read_dir(&staging) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(error),
+        };
+        let mut removed = 0;
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_type()?.is_file() {
+                std::fs::remove_file(entry.path())?;
+                removed += 1;
+            }
+        }
+        if removed > 0 {
+            tracing::info!(removed, "removed uploads a crash left half done");
+        }
+        Ok(removed)
+    }
+
     /// Whether the blob is here. Blocking.
     pub fn has(&self, blob: &BlobId) -> bool {
         self.path(blob).is_file()

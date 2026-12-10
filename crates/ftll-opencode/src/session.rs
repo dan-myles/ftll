@@ -27,7 +27,9 @@
 //!   prompt goes out while an interrupt is unanswered, or until the session is seen idle after one
 //!   that stopped something. An interrupt whose answer never came while its server lived may
 //!   still land on whatever runs next; no read can show it won't, so prompts wait until that
-//!   server is gone.
+//!   server is gone. FTLL retires a server it runs for that once nothing else depends on it
+//!   ([`Shared::retirement_due`]). An interrupt that never reached OpenCode, or that OpenCode
+//!   answered with an error, is settled: a read shows what it did.
 //! - **Gaps.** Losing the stream (or the server) owes a read-back: a snapshot of the session's
 //!   activity, stored messages, pending asks, pending prompts and title, bracketed by its durable
 //!   event sequence number so it is a single point in the event order. Stored messages are cut
@@ -35,7 +37,10 @@
 //!   is settling the period that marker closed, not running a new one. Live events wait meanwhile;
 //!   afterwards, durable ones the snapshot already covers are dropped.
 //! - **Server death.** The period going waits for the next server's read-back to say how it ended
-//!   (its idle marker), or fails; an interrupt for it would only wake the next server. A prompt
+//!   (its idle marker), or fails; an interrupt for it would only wake the next server. What that
+//!   read shows stored after the death (on the dead server's clock, [`Api::clock`]) is a later
+//!   period's: the next server may start one (a subagent's report wakes the session) before its
+//!   read lands, and the dead period has no idle marker to end it. A prompt
 //!   OpenCode still holds after its server died is sent again under its id, which wakes the
 //!   session; one whose run ended before OpenCode said it never ran is withdrawn once a read finds
 //!   it pending.
@@ -62,7 +67,7 @@
 //!   started, each on its own, versioned against live work (see [`Session::recover_children`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -89,9 +94,6 @@ const MAX_RECOVERY_RETRY: Duration = Duration::from_secs(5);
 /// Bracketed reads per snapshot before giving up for now: a session busy without pause keeps
 /// moving its sequence number, and is read again later rather than in a loop.
 const SNAPSHOT_TRIES: u32 = 4;
-/// Live events held during a read-back, at most. Past this they are dropped and the read-back is
-/// owed again: never handled out of order.
-const HELD_LIMIT: usize = 10_000;
 /// How long a run whose server died waits for the next server to say how it ended.
 const ORPHAN_LIMIT: Duration = Duration::from_secs(120);
 /// Subagent starts a task remembers for its Stops, at most; past it only the latest periods'.
@@ -129,6 +131,8 @@ pub enum Input {
     /// The server is gone.
     ServerDown {
         message: String,
+        /// Recovery: when it was found dead, on its clock: no message of its is newer.
+        at: f64,
     },
     /// A restarted server replaced it; `server` counts replacements.
     ServerUp {
@@ -225,6 +229,9 @@ pub struct ChildSnapshot {
     /// The child's sequence number the read stands at, if it was one point in the child's order
     /// (everything up to it is in the items).
     pub covered: Option<u64>,
+    /// Recovery: its sequence number stood still while it was read. A read the child kept moving
+    /// under is shown, but read again.
+    pub consistent: bool,
     /// How its latest period ended, with its last reply.
     pub ended: Option<(ItemStatus, Option<String>)>,
     /// Idle, with prompts in its inbox that a period will take once something starts it.
@@ -240,7 +247,7 @@ enum Routing {
     Live(Value),
     Up,
     Down,
-    ServerDown(String),
+    ServerDown(String, f64),
     ServerUp(u64),
     /// OpenCode's answer to lookup attempt `.1` about session `.0`.
     Answer(String, u64, Result<Lookup>),
@@ -254,6 +261,8 @@ pub struct Snapshot {
     active: bool,
     /// Newest first, back to the cursor (or the newest idle marker without one).
     messages: Vec<Value>,
+    /// Recovery: the read got back there, rather than stopping at its bounds.
+    whole: bool,
     /// Prompts admitted but not yet taken.
     inbox: Vec<String>,
     title: Option<String>,
@@ -326,6 +335,14 @@ pub struct Shared {
     pub settlements: crate::requests::Settlements,
     /// The project instructions attached to each session.
     pub instructions: crate::instructions::Attached,
+    // Recovery
+    /// Sessions with work on the server a restart would cut (a period, a prompt it holds, an
+    /// interrupt or sweep out, a subagent at work, a request waiting on the user).
+    holding: Mutex<BTreeSet<SessionId>>,
+    /// An interrupt's answer was lost on the server running now: retiring it settles that.
+    retire: AtomicBool,
+    /// Bumped whenever `holding` or `retire` changes.
+    retire_changed: watch::Sender<u64>,
 }
 
 /// Something outside a session's task still needs it; see [`Shared::oblige`]. Dropping it lets
@@ -382,6 +399,55 @@ impl Shared {
             asks: Mutex::default(),
             settlements: crate::requests::Settlements::default(),
             instructions: crate::instructions::Attached::default(),
+            holding: Mutex::default(),
+            retire: AtomicBool::new(false),
+            retire_changed: watch::channel(0).0,
+        }
+    }
+
+    // Recovery
+
+    /// Asks for the server running now to be retired: an interrupt's answer was lost on it, and
+    /// only its end shows the interrupt won't land on what runs next.
+    fn want_retirement(&self) {
+        if !self.retire.swap(true, Ordering::SeqCst) {
+            self.retire_changed.send_modify(|n| *n += 1);
+        }
+    }
+
+    /// Whether a retirement is wanted, for tests.
+    pub fn retirement_wanted(&self) -> bool {
+        self.retire.load(Ordering::SeqCst)
+    }
+
+    /// Notes whether `session` has work on the server a restart would cut.
+    fn set_holding(&self, session: &SessionId, holding: bool) {
+        let changed = {
+            let mut sessions = lock(&self.holding);
+            if holding {
+                sessions.insert(session.clone())
+            } else {
+                sessions.remove(session)
+            }
+        };
+        if changed {
+            self.retire_changed.send_modify(|n| *n += 1);
+        }
+    }
+
+    /// Returns once the server should be retired: an interrupt's answer was lost on it, and no
+    /// session has work on it a restart would cut. Whoever runs the server then replaces it
+    /// ([`Shared::server_down`], [`Shared::server_up`]); the replacement settles the interrupt.
+    /// Cancel-safe.
+    pub async fn retirement_due(&self) {
+        let mut changed = self.retire_changed.subscribe();
+        loop {
+            if self.retire.load(Ordering::SeqCst) && lock(&self.holding).is_empty() {
+                return;
+            }
+            if changed.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
         }
     }
 
@@ -409,6 +475,11 @@ impl Shared {
         for session in sessions {
             known.entry(session).or_default();
         }
+    }
+
+    /// Whether `session` is one this server's sessions are kept up to date for.
+    pub fn knows(&self, session: &SessionId) -> bool {
+        lock(&self.known).contains_key(session)
     }
 
     /// Keeps `session`'s task alive until the returned guard is dropped: something outside it
@@ -462,41 +533,7 @@ impl Shared {
         }
         let mark = lock(&self.known).entry(session.clone()).or_default().clone();
         let (inbox, inputs) = mpsc::channel(self.options.inbox);
-        let task = Session {
-            id: session.clone(),
-            shared: Arc::downgrade(self),
-            inbox: inbox.downgrade(),
-            sink: self.sink.clone(),
-            mapper: Mapper::for_root(&session.0, self.held.clone()),
-            coalescer: Coalescer::default(),
-            connected: *self.connected.borrow(),
-            server: *self.servers.borrow(),
-            period: None,
-            prompt: None,
-            losses: 0,
-            owed: None,
-            fetches: 0,
-            mark,
-            held: Vec::new(),
-            held_covered: 0,
-            stale: Vec::new(),
-            interrupts: 0,
-            sweeps: 0,
-            periods: 0,
-            births: HashMap::new(),
-            request_cards: HashMap::new(),
-            quarantine: Quarantine::Clear,
-            idle_since: Instant::now(),
-            evict_after: self.options.evict_after,
-            serials: 0,
-            cards: HashMap::new(),
-            cards_order: std::collections::VecDeque::new(),
-            children: HashMap::new(),
-            budget: Budget::default(),
-            recovering: None,
-            subagents_held: None,
-            notices: 0,
-        };
+        let task = Session::new(self, session, mark, inbox.downgrade());
         tokio::spawn(task.run(inputs));
         sessions.insert(session.clone(), inbox.clone());
         inbox
@@ -534,13 +571,18 @@ impl Shared {
     /// The server is gone.
     pub async fn server_down(self: &Arc<Self>, message: &str) {
         self.connected.send_replace(false);
-        self.route(Routing::ServerDown(message.to_owned())).await;
+        let at = self.api().clock();
+        self.route(Routing::ServerDown(message.to_owned(), at)).await;
     }
 
     /// A restarted server replaced the old one; `client` reaches it, `api` stands for it.
     pub async fn server_up(self: &Arc<Self>, api: Arc<dyn Api>, client: Option<Client>) {
         *lock(&self.api) = api;
         *lock(&self.client) = client;
+        // Recovery: whatever was sent to the old server can't land on this one.
+        if self.retire.swap(false, Ordering::SeqCst) {
+            self.retire_changed.send_modify(|n| *n += 1);
+        }
         self.servers.send_modify(|server| *server += 1);
         let server = *self.servers.borrow();
         self.route(Routing::ServerUp(server)).await;
@@ -731,10 +773,11 @@ async fn route_events(
                 shared.tell_all(|| Input::Lost).await;
                 continue;
             }
-            Some(Routing::ServerDown(message)) => {
+            Some(Routing::ServerDown(message, at)) => {
                 shared
                     .tell_all(|| Input::ServerDown {
                         message: message.clone(),
+                        at,
                     })
                     .await;
                 continue;
@@ -884,11 +927,14 @@ struct Session {
     owed: Option<Owed>,
     fetches: u64,
     mark: Mark,
-    /// Live events waiting for a read-back.
-    held: Vec<Value>,
-    /// Approvals: how many of `held` came before the latest read-back went out. What they asked,
-    /// its read of the session's requests covers: an ask among them it doesn't list is gone.
-    held_covered: usize,
+    /// Live events wait for a read-back, in [`Shared::held`] under [`Session::held_key`]: one
+    /// budget with every other place events are held (Recovery). Past it some are dropped, and
+    /// the read-back is owed again: never handled out of order.
+    held: bool,
+    /// Approvals: where the held events stood when the latest read-back went out. What those
+    /// before it asked, its read of the session's requests covers: an ask among them it doesn't
+    /// list is gone.
+    held_mark: u64,
     /// Interrupt requests out.
     interrupts: u32,
     /// Approvals: Stops stopping subagents. No prompt goes out until they are done, so a Stop
@@ -923,6 +969,18 @@ struct Session {
     /// answers and end still need this task (see [`Shared::oblige`]).
     subagents_held: Option<Obligation>,
     notices: u64,
+    // Recovery
+    /// Whether [`Shared::set_holding`] was last told this task has work a restart would cut.
+    holding: bool,
+    /// Interrupts OpenCode refused in a row: the read after the next waits longer.
+    refused: u32,
+    /// Children whose events a server's death dropped while they were held: read back once the
+    /// next server is up, as nothing else may read them again.
+    reread: BTreeSet<String>,
+    /// When the last server was found dead, on its clock, until the next server's read lands: a
+    /// message stored after it is a later period's, on the next server, where one may start
+    /// before that read.
+    died_at: Option<f64>,
 }
 
 /// One child session being read back.
@@ -971,6 +1029,48 @@ fn kind_of(event: &Value) -> &str {
 }
 
 impl Session {
+    fn new(shared: &Arc<Shared>, session: &SessionId, mark: Mark, inbox: mpsc::WeakSender<Input>) -> Self {
+        Session {
+            id: session.clone(),
+            shared: Arc::downgrade(shared),
+            inbox,
+            sink: shared.sink.clone(),
+            mapper: Mapper::for_root(&session.0, shared.held.clone()),
+            coalescer: Coalescer::default(),
+            connected: *shared.connected.borrow(),
+            server: *shared.servers.borrow(),
+            period: None,
+            prompt: None,
+            losses: 0,
+            owed: None,
+            fetches: 0,
+            mark,
+            held: false,
+            held_mark: 0,
+            stale: Vec::new(),
+            interrupts: 0,
+            sweeps: 0,
+            periods: 0,
+            births: HashMap::new(),
+            request_cards: HashMap::new(),
+            quarantine: Quarantine::Clear,
+            idle_since: Instant::now(),
+            evict_after: shared.options.evict_after,
+            serials: 0,
+            cards: HashMap::new(),
+            cards_order: std::collections::VecDeque::new(),
+            children: HashMap::new(),
+            budget: Budget::default(),
+            recovering: None,
+            subagents_held: None,
+            notices: 0,
+            holding: false,
+            refused: 0,
+            reread: BTreeSet::new(),
+            died_at: None,
+        }
+    }
+
     async fn run(mut self, mut inputs: mpsc::Receiver<Input>) {
         let mut flush = tokio::time::interval(FLUSH_EVERY);
         flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -998,6 +1098,28 @@ impl Session {
             self.oblige_for_subagents();
             if self.busy() {
                 self.idle_since = Instant::now();
+            }
+            self.report_holding();
+        }
+    }
+
+    /// Recovery: tells [`Shared`] whether this session has work on the server a restart would
+    /// cut, when that changed.
+    fn report_holding(&mut self) {
+        let prompt_out = self
+            .prompt
+            .as_ref()
+            .is_some_and(|prompt| !matches!(prompt.phase, PromptPhase::Waiting { .. }));
+        let holding = self.period.is_some()
+            || prompt_out
+            || self.interrupts > 0
+            || self.sweeps > 0
+            || self.mapper.has_live_children()
+            || self.mapper.requests_ref().obligations();
+        if holding != self.holding {
+            self.holding = holding;
+            if let Some(shared) = self.shared.upgrade() {
+                shared.set_holding(&self.id, holding);
             }
         }
     }
@@ -1198,7 +1320,7 @@ impl Session {
                 }
             }
             Input::Lost => self.lost(),
-            Input::ServerDown { message } => self.server_down(&message),
+            Input::ServerDown { message, at } => self.server_down(&message, at),
             Input::ServerUp { server } => {
                 // The old server's shells are gone, and their cursors mean nothing to the new one.
                 self.server = server;
@@ -1208,6 +1330,17 @@ impl Session {
                 // Whatever was sent to the old server can't land on this one.
                 if self.quarantine == Quarantine::Unanswered {
                     self.quarantine = Quarantine::Clear;
+                }
+                // Recovery: children whose held events the old server's death dropped.
+                let claims: Vec<Claim> = std::mem::take(&mut self.reread)
+                    .into_iter()
+                    .filter_map(|child| {
+                        let card = self.mapper.card_of(&child)?;
+                        Some(Claim { child, card })
+                    })
+                    .collect();
+                if !claims.is_empty() {
+                    self.recover_children(claims, None);
                 }
             }
             Input::Dispatched {
@@ -1247,8 +1380,12 @@ impl Session {
                         self.request_event(event.kind);
                     }
                 }
+                // Recovery: unknown, and nothing else would end its card. A read-back reads every
+                // pending request and closes a shown card that isn't one; it is owed (and retried
+                // with backoff) until it lands.
                 Err(error) => {
-                    tracing::debug!(session = %self.id, %key, %error, "could not check a request");
+                    tracing::debug!(session = %self.id, %key, %error, "could not check a request; reading the session");
+                    self.owe();
                 }
             },
             Input::Verified { .. } => {}
@@ -1272,7 +1409,7 @@ impl Session {
             || self.interrupts > 0
             || self.sweeps > 0
             || self.quarantine != Quarantine::Clear
-            || !self.held.is_empty()
+            || self.held
             || !self.coalescer.is_empty()
             || !self.children.is_empty()
             || self.mapper.next_deadline().is_some()
@@ -1330,7 +1467,7 @@ impl Session {
         self.connected
             && self.period.is_none()
             && self.owed.is_none()
-            && self.held.is_empty()
+            && !self.held
             && self.interrupts == 0
             && self.sweeps == 0
             && self.quarantine == Quarantine::Clear
@@ -1561,6 +1698,9 @@ impl Session {
             // A dead server can't carry it out.
             return;
         }
+        if result.is_ok() {
+            self.refused = 0;
+        }
         match result {
             // Stopping: the period's end follows.
             Ok(true) if self.period.is_some() => self.quarantine = Quarantine::UntilIdle,
@@ -1571,12 +1711,31 @@ impl Session {
             }
             // Nothing was running when it landed.
             Ok(false) => {}
-            Err(error) => {
+            Err(BackendError::InDoubt) => {
                 // Received or not, it may still land on whatever runs next, and a read can't show
                 // otherwise (OpenCode picks the execution to stop when it acts on it). No prompt
-                // goes out until this server is gone.
-                tracing::warn!(session = %self.id, %error, "an interrupt's answer was lost");
+                // goes out until this server is gone; FTLL retires one it runs once nothing else
+                // depends on it.
+                tracing::warn!(session = %self.id, "an interrupt's answer was lost; holding prompts until its server is replaced");
                 self.quarantine = Quarantine::Unanswered;
+                if let Some(shared) = self.shared.upgrade() {
+                    shared.want_retirement();
+                }
+            }
+            Err(error) => {
+                // Settled: it never reached OpenCode, or OpenCode answered it. What it stopped, if
+                // anything, a read shows; a Stop still wanted on a busy session goes again then.
+                tracing::warn!(session = %self.id, %error, "an interrupt failed; reading the session");
+                self.quarantine = Quarantine::Unknown;
+                self.owe();
+                // Not at once: a server refusing every interrupt would be asked in a loop.
+                let wait = (FIRST_RECOVERY_RETRY * 2u32.saturating_pow(self.refused)).min(MAX_RECOVERY_RETRY);
+                self.refused = self.refused.saturating_add(1);
+                if let Some(owed) = self.owed.as_mut()
+                    && matches!(owed.state, Recovery::Pending)
+                {
+                    owed.state = Recovery::RetryAt(Instant::now() + wait);
+                }
             }
         }
     }
@@ -1584,17 +1743,19 @@ impl Session {
     // --- live events ------------------------------------------------------------------------
 
     fn live(&mut self, event: Value) {
-        if self.owed.is_some() || !self.held.is_empty() {
-            if self.held.len() >= HELD_LIMIT {
-                // Too much to hold: drop it all and read the session again.
-                self.held.clear();
-                self.held_covered = 0;
-                self.owe();
+        if self.owed.is_some() || self.held {
+            if let Some(shared) = self.shared.upgrade() {
+                shared.held.push(&self.held_key(), event);
+                self.held = true;
             }
-            self.held.push(event);
             return;
         }
         self.attribute(&event, false);
+    }
+
+    /// Where this session's live events wait for its read-back.
+    fn held_key(&self) -> String {
+        format!("{}/held", self.id)
     }
 
     /// Hands a live event to the period it belongs to. `replayed` events were held during a
@@ -2104,14 +2265,28 @@ impl Session {
         self.owe();
     }
 
-    fn server_down(&mut self, message: &str) {
+    fn server_down(&mut self, message: &str, at: f64) {
         // Approvals: nothing asked on the dead server can be answered.
         for event in self.mapper.requests().expire_all() {
             self.request_event(event.kind);
         }
         // What the dead server was streaming died with it; the next server's read covers it.
-        self.held.clear();
-        self.held_covered = 0;
+        // Recovery: not a child's, whose card may be closed by then: each is read back.
+        if std::mem::take(&mut self.held)
+            && let Some(shared) = self.shared.upgrade()
+            && let Some(taken) = shared.held.take(&self.held_key())
+        {
+            for (event, _) in taken.events {
+                if let Some(child) = event
+                    .pointer("/data/sessionID")
+                    .and_then(Value::as_str)
+                    .filter(|session| *session != self.id.0)
+                {
+                    self.reread.insert(child.to_owned());
+                }
+            }
+        }
+        self.held_mark = 0;
         self.gap();
         // Transcript: so did what children being read back streamed.
         if let Some(shared) = self.shared.upgrade() {
@@ -2135,6 +2310,8 @@ impl Session {
             // It may have ended before the server died: the next server's read says how.
             period.orphaned = Some((message.to_owned(), until));
         }
+        // Recovery: what the next server's read shows stored after this is another period's.
+        self.died_at = Some(at);
         if let Some(prompt) = self.prompt.as_mut() {
             match prompt.phase {
                 // Never sent: it goes to the next server.
@@ -2171,12 +2348,12 @@ impl Session {
             .upgrade()
             .map_or(0, |shared| shared.settlements.mark());
         let known = self.mapper.requests().begin_read(mark);
-        self.held_covered = self.held.len();
+        self.held_mark = self.shared.upgrade().map_or(0, |shared| shared.held.mark());
         let call: Call<Snapshot> = Box::pin(async move {
             for _ in 0..SNAPSHOT_TRIES {
                 let before = api.session_seq(session.clone()).await?;
                 let active = api.active_sessions().await?.contains(&session);
-                let messages = api.messages_back_to(session.clone(), stop.clone()).await?;
+                let (messages, whole) = api.history_back_to(session.clone(), stop.clone()).await?;
                 // Approvals: asks (made on their own too) come with the session tree's requests.
                 let pending = api.pending_requests(session.clone()).await?;
                 let inbox = api.pending_prompts(session.clone()).await?;
@@ -2188,6 +2365,7 @@ impl Session {
                         seq: after,
                         active,
                         messages,
+                        whole,
                         inbox,
                         title,
                         requests: Some(Box::new(RequestsFound {
@@ -2274,7 +2452,26 @@ impl Session {
                     .iter()
                     .any(|m| m.get("id").and_then(Value::as_str) == Some(cursor))
             });
-        if cursor.is_some() && !found {
+        if !snapshot.whole {
+            // Recovery: more happened than one read takes; what is older than it isn't shown.
+            tracing::warn!(session = %self.id, "the read-back stopped at its bounds; older work isn't shown");
+            self.notices += 1;
+            let key = format!("history:{}", self.notices);
+            self.emit_loose(
+                None,
+                BackendEventKind::Item {
+                    key,
+                    status: ItemStatus::Completed,
+                    body: TurnItemBody::SystemNotice {
+                        message: format!(
+                            "OpenCode did more while the connection was down than FTLL reads back at once (its newest {} messages); older work from then isn't shown.",
+                            snapshot.messages.len()
+                        ),
+                    },
+                    parent: None,
+                },
+            );
+        } else if cursor.is_some() && !found {
             tracing::warn!(session = %self.id, "the last message seen is gone; treating what is stored as history");
         }
         // Without a cursor (or with one OpenCode no longer has), what came before is history:
@@ -2287,8 +2484,29 @@ impl Session {
             .iter()
             .position(|m| cursor.is_some() && m.get("id").and_then(Value::as_str) == cursor.as_deref())
             .unwrap_or(snapshot.messages.len());
-        let fresh: Vec<Value> = snapshot.messages[..at].to_vec();
+        let mut fresh: Vec<Value> = snapshot.messages[..at].to_vec();
+        // Recovery: a period whose server died, read after the next server ran something in the
+        // session (a subagent's report woke it, say): what was stored after the death is later
+        // periods', the rest the dead one's. Read as one, the dead one would be carried on by the
+        // next and end as it does.
+        let died = self.died_at.take();
+        let newer = match died {
+            Some(died) => {
+                let cut = fresh
+                    .iter()
+                    .position(|m| {
+                        m.pointer("/time/created")
+                            .and_then(Value::as_f64)
+                            .is_none_or(|created| created <= died)
+                    })
+                    .unwrap_or(fresh.len());
+                let older = fresh.split_off(cut);
+                std::mem::replace(&mut fresh, older)
+            }
+            None => Vec::new(),
+        };
         let (ended, open) = periods(&fresh);
+        let mut dead_end: Option<String> = None;
         if !baseline {
             // Periods that ended live since the cursor are told already.
             for period in ended.iter().skip(self.mark.markers as usize) {
@@ -2303,7 +2521,31 @@ impl Session {
                 }
             }
         }
-        let mut dead_end: Option<String> = None;
+        let open = if newer.is_empty() {
+            open
+        } else {
+            if !baseline {
+                // The dead period ends failed, with what it stored; then the later periods.
+                if !open.is_empty() || self.period.is_some() {
+                    dead_end = self.end_dead(&open);
+                }
+                let (ended, _) = periods(&newer);
+                for period in &ended {
+                    let recovered = recover(period, &[], false);
+                    let claims = subagents(&recovered.items);
+                    self.take_period(period, recovered.items);
+                    self.recover_children(claims, run_start(period));
+                    if let Some(outcome) = recovered.outcome {
+                        self.close_period(outcome);
+                    }
+                }
+                if !ended.is_empty() {
+                    // Accounted up to the newest idle marker, past the dead period.
+                    dead_end = None;
+                }
+            }
+            periods(&newer).1
+        };
         let prompt_stored = self.prompt.as_ref().is_some_and(|prompt| {
             open.iter()
                 .any(|m| m.get("id").and_then(Value::as_str) == Some(prompt.id.as_str()))
@@ -2379,30 +2621,7 @@ impl Session {
             let died = !open.is_empty() || self.period.is_some();
             if died && !baseline {
                 // Work after the last idle marker with nothing running: it stopped without one.
-                if self.period.is_none() {
-                    self.open_period();
-                }
-                if prompt_stored {
-                    self.claim();
-                }
-                let recovered = recover(&open, &[], false);
-                let claims = subagents(&recovered.items);
-                self.take_items(recovered.items);
-                // Its calls send nothing more; their children are read for how they ended.
-                self.mapper.cards_died(&claims);
-                self.recover_children(claims, run_start(&open));
-                let message = self
-                    .period
-                    .as_ref()
-                    .and_then(|period| period.orphaned.as_ref().map(|(m, _)| m.clone()))
-                    .unwrap_or_else(|| "OpenCode stopped before this run finished.".into());
-                self.fail_period(&message);
-                // Dead, so final: accounted for, though no idle marker closes it.
-                dead_end = open
-                    .first()
-                    .and_then(|m| m.get("id"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
+                dead_end = self.end_dead(&open);
             }
             // Idle: an interrupt that was answered has done what it will. One that never was may
             // still land, whatever a read shows.
@@ -2487,6 +2706,41 @@ impl Session {
         for claim in self.mapper.unfinished_children() {
             self.recover_children(vec![claim], None);
         }
+    }
+
+    /// Ends the period `messages` (newest first) stored, which stopped without an idle marker (its
+    /// server died), as failed: what it did shows, its calls send nothing more and their children
+    /// are read for how they ended. Returns its last message, where it is accounted to.
+    fn end_dead(&mut self, messages: &[Value]) -> Option<String> {
+        if self.period.is_none() {
+            self.open_period();
+        }
+        let stored = self.prompt.as_ref().is_some_and(|prompt| {
+            messages
+                .iter()
+                .any(|m| m.get("id").and_then(Value::as_str) == Some(prompt.id.as_str()))
+        });
+        if stored {
+            self.claim();
+        }
+        let recovered = recover(messages, &[], false);
+        let claims = subagents(&recovered.items);
+        self.take_items(recovered.items);
+        // Its calls send nothing more; their children are read for how they ended.
+        self.mapper.cards_died(&claims);
+        self.recover_children(claims, run_start(messages));
+        let message = self
+            .period
+            .as_ref()
+            .and_then(|period| period.orphaned.as_ref().map(|(m, _)| m.clone()))
+            .unwrap_or_else(|| "OpenCode stopped before this run finished.".into());
+        self.fail_period(&message);
+        // Dead, so final: accounted for, though no idle marker closes it.
+        messages
+            .first()
+            .and_then(|m| m.get("id"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
     }
 
     /// Opens (or continues) the period a stored, ended period's messages belong to, and hands it
@@ -2684,14 +2938,7 @@ impl Session {
     /// While children are read back, a notice at the top of the thread says so; once none is, it
     /// says the reading is done.
     fn note_recovering(&mut self) {
-        // The mapper can't tell how far a child read back (its live events held) has got.
-        self.mapper.set_reading(
-            self.children
-                .iter()
-                .filter(|(_, read)| !read.after_end)
-                .map(|(child, _)| child.clone())
-                .collect(),
-        );
+        self.sync_reading();
         let reading = self.children.values().any(|read| !read.after_end);
         let (key, status, message) = match (&self.recovering, reading) {
             (None, true) => {
@@ -2720,6 +2967,18 @@ impl Session {
             },
             parent: None,
         });
+    }
+
+    /// Tells the mapper which children are being read back: it can't tell how far one whose live
+    /// events are held has got.
+    fn sync_reading(&mut self) {
+        self.mapper.set_reading(
+            self.children
+                .iter()
+                .filter(|(_, read)| !read.after_end)
+                .map(|(child, _)| child.clone())
+                .collect(),
+        );
     }
 
     /// Says, at the top of the thread, how many subagents the read-back left out.
@@ -2818,6 +3077,9 @@ impl Session {
         read.retry_at = None;
         read.asked = Some(read.revision);
         read.clock = self.mapper.card_clock();
+        // Recovery: its live events wait while any read of it is out, also one asked once it ran
+        // (after a gap, or its end): passed on, they'd be overwritten by the older read.
+        read.after_end = false;
         let (cards, since, child, revision) =
             (read.cards.clone(), read.since, child.to_owned(), read.revision);
         let shown = self.mapper.shown(&child);
@@ -2833,7 +3095,7 @@ impl Session {
                 // in it. A child that kept changing is read as it came back, covering nothing, so
                 // its live events still all merge in.
                 let mut tries = 0;
-                let (messages, whole, active, permissions, pending, covered) = loop {
+                let (messages, whole, active, permissions, pending, covered, consistent) = loop {
                     tries += 1;
                     let before = api.session_seq(id.clone()).await?;
                     let active = api.active_sessions().await?.contains(&id);
@@ -2852,8 +3114,9 @@ impl Session {
                     let pending = pending && !active;
                     let after = api.session_seq(id.clone()).await?;
                     if before == after || tries >= SNAPSHOT_TRIES {
-                        let covered = if before == after { after } else { None };
-                        break (messages, whole, active, permissions, pending, covered);
+                        let consistent = before == after;
+                        let covered = if consistent { after } else { None };
+                        break (messages, whole, active, permissions, pending, covered, consistent);
                     }
                 };
                 // A history read only in part that doesn't reach back to the run's start would
@@ -2893,6 +3156,7 @@ impl Session {
                     items,
                     active,
                     covered,
+                    consistent,
                     ended,
                     pending,
                     history,
@@ -2906,6 +3170,7 @@ impl Session {
             server,
             result,
         });
+        self.sync_reading();
     }
 
     fn child_recovered(&mut self, child: String, revision: u64, server: u64, result: Result<ChildBack>) {
@@ -2932,6 +3197,7 @@ impl Session {
                 mut items,
                 active,
                 covered,
+                consistent,
                 ended,
                 pending,
                 history,
@@ -2944,11 +3210,20 @@ impl Session {
                 if let Some(seq) = covered {
                     self.mapper.child_read_to(&child, seq);
                 }
-                if active {
+                if active || !consistent {
                     // Read again once it ends: until then its live end may be lost to a gap.
+                    // Recovery: and one that kept moving under the read is read again soon, its
+                    // live events going on meanwhile: that read isn't proof of where it stands.
                     if let Some(read) = self.children.get_mut(&child) {
                         read.after_end = true;
-                        read.attempt = 0;
+                        if consistent {
+                            read.attempt = 0;
+                        } else {
+                            read.attempt += 1;
+                            let wait = (FIRST_RECOVERY_RETRY * 2u32.saturating_pow(read.attempt))
+                                .min(MAX_RECOVERY_RETRY);
+                            read.retry_at = Some(Instant::now() + wait);
+                        }
                     }
                 } else {
                     self.children.remove(&child);
@@ -3087,19 +3362,31 @@ impl Session {
         for key in self.mapper.requests().take_unsure() {
             self.verify(&key);
         }
-        if self.owed.is_none() {
-            let covered = std::mem::take(&mut self.held_covered);
-            for (index, event) in std::mem::take(&mut self.held).into_iter().enumerate() {
-                // What the read covered of requests and subagents' work, it read as it stood.
-                if index < covered
-                    && matches!(
-                        kind_of(&event),
-                        "permission.asked" | "form.created" | crate::requests::SUBAGENT_STARTED
-                    )
-                {
-                    continue;
+        if self.owed.is_none() && std::mem::take(&mut self.held) {
+            let mark = std::mem::take(&mut self.held_mark);
+            let taken = self
+                .shared
+                .upgrade()
+                .and_then(|shared| shared.held.take(&self.held_key()))
+                .unwrap_or_default();
+            if taken.dropped > 0 {
+                // Too much to hold: some were dropped, so none can be handled in order. Read the
+                // session again; what comes meanwhile is held for that read.
+                tracing::warn!(session = %self.id, dropped = taken.dropped, "dropped events held for a read-back; reading again");
+                self.owe();
+            } else {
+                for (event, at) in taken.events {
+                    // What the read covered of requests and subagents' work, it read as it stood.
+                    if at <= mark
+                        && matches!(
+                            kind_of(&event),
+                            "permission.asked" | "form.created" | crate::requests::SUBAGENT_STARTED
+                        )
+                    {
+                        continue;
+                    }
+                    self.attribute(&event, true);
                 }
-                self.attribute(&event, true);
             }
         }
         self.dispatch();
@@ -3156,7 +3443,8 @@ impl Session {
             // Never sent: no run to end. The caller reports the failure.
             let why = if self.quarantine == Quarantine::Unanswered {
                 "OpenCode never answered a Stop in this session, which may still land; FTLL sends \
-                 nothing more here until OpenCode restarts"
+                 nothing more here until OpenCode restarts, which FTLL does once nothing else runs \
+                 on it"
             } else {
                 "the opencode event stream is not connected"
             };
@@ -3229,4 +3517,185 @@ impl Session {
 /// Whether `kind` is an approval or question item.
 fn is_request(kind: &BackendEventKind) -> bool {
     matches!(kind, BackendEventKind::Item { body, .. } if body.request().is_some())
+}
+
+/// Recovery (S2, from the transcript review): the session task driven directly, with read answers
+/// handed in by the test.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn task() -> (Session, Arc<Shared>, mpsc::UnboundedReceiver<BackendEvent>) {
+        let (sink, events) = mpsc::unbounded_channel();
+        let api = Arc::new(Client::new("http://127.0.0.1:1".into(), "x"));
+        let options = Options {
+            wait_limit: Duration::from_secs(30),
+            evict_after: Duration::from_secs(300),
+            inbox: 64,
+        };
+        let shared = Arc::new(Shared::with_api(api, sink, options));
+        shared.connected.send_replace(true);
+        let (inbox, _inputs) = mpsc::channel(64);
+        let id = SessionId("root".into());
+        let mut task = Session::new(&shared, &id, Mark::default(), inbox.downgrade());
+        // The channel lives as long as the test: answers posted to it are never read.
+        std::mem::forget(inbox);
+        task.connected = true;
+        (task, shared, events)
+    }
+
+    /// Folds what `events` show of item `key` into `shown`, as a client does.
+    fn fold(events: &mut mpsc::UnboundedReceiver<BackendEvent>, key: &str, shown: &mut String) {
+        while let Ok(event) = events.try_recv() {
+            match event.kind {
+                BackendEventKind::Item {
+                    key: at,
+                    body: TurnItemBody::AssistantMessage { text, .. },
+                    ..
+                } if at == key => *shown = text,
+                BackendEventKind::TextDelta { key: at, text } if at == key => shown.push_str(&text),
+                _ => {}
+            }
+        }
+    }
+
+    fn snapshot(text: &str, active: bool, consistent: bool) -> ChildBack {
+        ChildBack::Items(ChildSnapshot {
+            items: vec![BackendEventKind::Item {
+                key: "child/text:m:0".into(),
+                status: if active {
+                    ItemStatus::Running
+                } else {
+                    ItemStatus::Completed
+                },
+                body: TurnItemBody::AssistantMessage {
+                    text: text.into(),
+                    streaming: active,
+                },
+                parent: Some("tool:first".into()),
+            }],
+            active,
+            covered: consistent.then_some(99),
+            consistent,
+            ended: None,
+            pending: false,
+            history: Vec::new(),
+            steps: Vec::new(),
+        })
+    }
+
+    /// A child under a card, read once while it ran: waiting to be read again after its end.
+    fn reading_child(task: &mut Session) {
+        let card = BackendEventKind::Item {
+            key: "tool:first".into(),
+            status: ItemStatus::Running,
+            body: TurnItemBody::Subagent {
+                session: "child".into(),
+                agent: "explore".into(),
+                description: "work".into(),
+                prompt: String::new(),
+                result: None,
+            },
+            parent: None,
+        };
+        let recovered = Recovered {
+            items: vec![card],
+            outcome: None,
+            unsettled: false,
+        };
+        task.mapper.recovered(&task.id, &recovered);
+        task.children.insert(
+            "child".into(),
+            ChildRead {
+                cards: vec![Claim {
+                    child: "child".into(),
+                    card: "tool:first".into(),
+                }],
+                since: None,
+                revision: 0,
+                asked: None,
+                attempt: 0,
+                retry_at: None,
+                after_end: true,
+                clock: 0,
+            },
+        );
+    }
+
+    /// A second read of a child, asked after a gap while the first read had left it running, can
+    /// come back older than live text that arrives meanwhile. That text waits for the read, so
+    /// what shows never goes backwards, and the text's end brings all of it.
+    #[tokio::test]
+    async fn a_second_child_read_never_takes_back_newer_live_text() {
+        let (mut task, _shared, mut events) = task();
+        let key = "child/text:m:0";
+        let mut shown = String::new();
+        let mut seen = Vec::new();
+        let mut look = |task: &mut Session, shown: &mut String| {
+            task.flush();
+            fold(&mut events, key, shown);
+            seen.push(shown.clone());
+        };
+        reading_child(&mut task);
+        task.live(json!({"type":"session.text.started","durable":{"seq":99},"data":{"sessionID":"child","assistantMessageID":"m","ordinal":0}}));
+        task.live(json!({"type":"session.text.delta","data":{"sessionID":"child","assistantMessageID":"m","ordinal":0,"delta":"old"}}));
+        look(&mut task, &mut shown);
+        // A gap: the child is read again. Its text grows live before the read's answer, which
+        // was taken at "old".
+        task.handle(Input::Connected);
+        let asked = task.children["child"].asked.expect("read again");
+        task.live(json!({"type":"session.text.delta","data":{"sessionID":"child","assistantMessageID":"m","ordinal":0,"delta":" fresh"}}));
+        look(&mut task, &mut shown);
+        task.child_recovered(
+            "child".into(),
+            asked,
+            task.server,
+            Ok(snapshot("old", true, true)),
+        );
+        look(&mut task, &mut shown);
+        task.live(json!({"type":"session.text.ended","durable":{"seq":100},"data":{"sessionID":"child","assistantMessageID":"m","ordinal":0,"text":"old fresh"}}));
+        look(&mut task, &mut shown);
+        for pair in seen.windows(2) {
+            assert!(pair[1].starts_with(pair[0].as_str()), "went back: {seen:?}");
+        }
+        assert_eq!(shown, "old fresh", "{seen:?}");
+    }
+
+    /// A child that kept moving under every bracket of its read is shown as read, but the read
+    /// isn't taken as final: it is read again, though the read said it was over.
+    #[tokio::test]
+    async fn an_inconsistent_child_read_is_read_again() {
+        let (mut task, _shared, _events) = task();
+        reading_child(&mut task);
+        task.fetch_child("child");
+        let asked = task.children["child"].asked.unwrap();
+        task.child_recovered(
+            "child".into(),
+            asked,
+            task.server,
+            Ok(snapshot("done", false, false)),
+        );
+        let read = task.children.get("child").expect("still owed a read");
+        assert!(read.retry_at.is_some() && read.asked.is_none());
+    }
+
+    /// Events held for the root's read-back, its children's included, are held under the
+    /// backend's one budget, which counts them.
+    #[tokio::test]
+    async fn events_held_for_a_read_back_obey_the_one_budget() {
+        let (mut task, shared, _events) = task();
+        task.owe();
+        for n in 0..10 {
+            task.live(json!({"type":"session.text.ended","data":{"sessionID":"child","assistantMessageID":format!("m{n}"),"text":"x".repeat(3_500_000)}}));
+        }
+        let held = shared.held.bytes();
+        assert!(held > 0, "counted");
+        assert!(held <= crate::held::TOTAL_BYTES, "{held} bytes held");
+        // Some were dropped to stay within it: once the read lands, the session is read again.
+        task.owed = None;
+        task.advance();
+        assert!(task.owed.is_some(), "read again, none handled out of order");
+        assert_eq!(shared.held.bytes(), 0);
+    }
 }

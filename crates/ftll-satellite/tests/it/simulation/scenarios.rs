@@ -1547,3 +1547,21 @@ fn seed_18013_a_card_placed_in_a_period_closes_with_its_read() {
 fn seed_26346_held_events_of_a_rebound_child_go_under_its_new_card() {
     clean(crate::simulation::random(26346));
 }
+
+/// S2 (from approvals, relaxed until now): a child's period, its events held for a read-back of
+/// its parent, lost them when the server died; once its call's card had closed, nothing read the
+/// child again, and its finished tools never showed. A child whose held events a death dropped is
+/// read back once the next server is up.
+#[test]
+fn seed_4995_a_childs_work_held_when_its_server_died_is_read_back() {
+    clean(crate::simulation::random(4995));
+}
+
+/// S2 (from approvals, relaxed until now; seeds 973, 3051, 4340, 5229): a period that died with
+/// its server writes no idle marker, and a subagent's report woke the session on the next server
+/// before its read landed. Read as one open period, the dead one's run was carried on by the next
+/// and ended Completed. What was stored after the death is the later period's; the dead one fails.
+#[test]
+fn seed_3051_a_period_after_a_server_death_is_not_the_dead_ones_run() {
+    clean(crate::simulation::random(3051));
+}

@@ -59,7 +59,11 @@ async fn read(
                     None => return "closed by the server".into(),
                 };
                 silence.as_mut().reset(tokio::time::Instant::now() + SILENCE);
-                for data in decoder.push(&chunk) {
+                let Ok(events) = decoder.push(&chunk) else {
+                    // Recovery: what it said comes back with the read-back that follows.
+                    return format!("an event was larger than {} bytes", crate::sse::MAX_EVENT);
+                };
+                for data in events {
                     let Ok(event) = serde_json::from_str::<Value>(&data) else {
                         tracing::debug!("skipped an unreadable opencode event");
                         continue;

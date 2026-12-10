@@ -72,17 +72,24 @@ impl Registry {
         let label = self.machines.get(&machine).and_then(|known| known.label.clone());
         Event::Registered {
             machine: Machine {
-                id: machine,
                 name,
                 os,
                 arch,
                 software,
-                log,
                 status: MachineStatus::Online,
                 last_seen: now,
                 load: Some(load),
                 route: None,
                 label,
+                // Recovery: a mirror that parted from this log stays so until re-mirrored; a new
+                // log (a wiped machine) gets a mirror of its own.
+                diverged: self
+                    .machines
+                    .get(&machine)
+                    .filter(|known| known.log == log)
+                    .and_then(|known| known.diverged.clone()),
+                id: machine,
+                log,
             },
         }
     }
@@ -123,6 +130,19 @@ impl Registry {
             Event::Renamed { machine, label } => {
                 if let Some(known) = self.machines.get_mut(machine) {
                     known.label.clone_from(label);
+                }
+                machine
+            }
+            // Recovery
+            Event::Diverged { machine, diverged } => {
+                if let Some(known) = self.machines.get_mut(machine) {
+                    known.diverged = Some(diverged.clone());
+                }
+                machine
+            }
+            Event::Remirrored { machine } => {
+                if let Some(known) = self.machines.get_mut(machine) {
+                    known.diverged = None;
                 }
                 machine
             }

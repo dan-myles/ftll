@@ -25,6 +25,12 @@ struct State {
     interrupts: usize,
     cancel_fails: bool,
     interrupt_fails: bool,
+    /// OpenCode answers the interrupt with an error: settled.
+    interrupt_refused: bool,
+    /// Reads of pending permissions that fail before one answers.
+    permission_reads_fail: usize,
+    /// Reads of the history stop at their bounds before reaching where they were asked to.
+    history_cut: bool,
     delayed_prompts: bool,
     answers: Vec<oneshot::Sender<Result<()>>>,
     seq_reads: usize,
@@ -69,10 +75,14 @@ impl Api for Server {
         Box::pin(async move {
             let mut s = state.lock().unwrap();
             s.interrupts += 1;
+            if s.interrupt_refused {
+                return Err(BackendError::Other(
+                    "opencode session.interrupt returned HTTP 500".into(),
+                ));
+            }
             if s.interrupt_fails {
-                Err(BackendError::Other(
-                    "response timed out; received remote request can still execute".into(),
-                ))
+                // The request went out and its answer was lost: OpenCode may still act on it.
+                Err(BackendError::InDoubt)
             } else {
                 Ok(s.active)
             }
@@ -117,8 +127,19 @@ impl Api for Server {
     fn messages_back_to(&self, _: SessionId, _: Option<String>) -> Call<Vec<Value>> {
         self.read(|s| s.messages.clone())
     }
+    fn history_back_to(&self, _: SessionId, _: Option<String>) -> Call<(Vec<Value>, bool)> {
+        self.read(|s| (s.messages.clone(), !s.history_cut))
+    }
     fn pending_permissions(&self, _: SessionId) -> Call<Vec<Value>> {
-        self.read(|s| s.permissions.clone())
+        let state = self.0.clone();
+        Box::pin(async move {
+            let mut s = state.lock().unwrap();
+            if s.permission_reads_fail > 0 {
+                s.permission_reads_fail -= 1;
+                return Err(BackendError::Other("opencode permission.list: timed out".into()));
+            }
+            Ok(s.permissions.clone())
+        })
     }
     fn pending_prompts(&self, _: SessionId) -> Call<Vec<String>> {
         self.read(|s| s.inbox.clone())
@@ -419,6 +440,76 @@ async fn an_idle_standalone_permission_must_not_be_lost() {
     );
 }
 
+/// S2-1 (approvals review): a standalone ask that arrives late, after OpenCode stopped holding
+/// it, shows and is checked. The check fails: a read-back is owed, and it closes the card, which
+/// nothing else would. And one whose server dies closes with it.
+#[tokio::test(start_paused = true)]
+async fn a_late_standalone_ask_whose_check_fails_is_closed_by_a_read() {
+    let mut h = H::new().await;
+    h.state.lock().unwrap().permission_reads_fail = 1;
+    let request = json!({"id":"per_late","sessionID":"s","action":"shell","resources":["ls"]});
+    h.event("permission.asked", request, false).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    tick().await;
+    let statuses: Vec<_> = h
+        .events()
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            K::Item { key, status, .. } if key.contains("per_late") => Some(status),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        statuses.first(),
+        Some(&ftll_protocol::ItemStatus::Running),
+        "it showed"
+    );
+    assert!(
+        statuses
+            .last()
+            .is_some_and(|status| *status != ftll_protocol::ItemStatus::Running),
+        "the read-back closed the card: {statuses:?}"
+    );
+
+    // From the spine's report: a standalone card whose ask died with its server closes too.
+    let request = json!({"id":"per_dies","sessionID":"s","action":"shell","resources":["ls"]});
+    h.state.lock().unwrap().permissions = vec![request.clone()];
+    h.event("permission.asked", request, false).await;
+    h.state.lock().unwrap().permissions.clear();
+    h.shared.server_down("OpenCode stopped unexpectedly.").await;
+    tick().await;
+    let statuses: Vec<_> = h
+        .events()
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            K::Item { key, status, .. } if key.contains("per_dies") => Some(status),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        statuses
+            .last()
+            .is_some_and(|status| *status != ftll_protocol::ItemStatus::Running),
+        "the dead server's ask closed: {statuses:?}"
+    );
+}
+
+/// Recovery (the 100-page read cap): a read-back that stops at its bounds before reaching where
+/// FTLL left off says so at the top of the thread, rather than taking what it read as all there is.
+#[tokio::test(start_paused = true)]
+async fn a_read_back_cut_short_by_its_bounds_says_so() {
+    let mut h = H::new().await;
+    h.begin("A").await;
+    h.stored_end(false);
+    h.state.lock().unwrap().history_cut = true;
+    h.gap().await;
+    let notice = h.events().into_iter().any(|e| {
+        matches!(&e.kind, K::Item { body: ftll_protocol::TurnItemBody::SystemNotice { message }, .. }
+            if message.contains("older work from then isn't shown"))
+    });
+    assert!(notice, "the thread says older work isn't shown");
+}
+
 #[tokio::test(start_paused = true)]
 async fn changing_seq_has_a_bounded_retry_and_recovers() {
     let mut h = H::new().await;
@@ -483,27 +574,85 @@ async fn an_old_ephemeral_ask_must_not_be_attached_to_the_recovered_next_period(
     assert!(!events.iter().any(|e|matches!(&e.kind,K::Item{body:ftll_protocol::TurnItemBody::ApprovalRequest{approval,..},..} if approval.0=="per_A")),"A's ended permission was made an answerable item on B");
 }
 
-/// For unit S2. An interrupt whose answer was lost while its server lived holds the session's
-/// prompts until that server is gone (no read can show it won't still land), so today the next
-/// Send fails at its wait limit. S2 settles the uncertainty instead (retiring the owned server and
-/// confirming it is gone, or an interrupt OpenCode can match to its period), and the Send goes out.
+/// S2 (from the spine's final report): an interrupt whose answer was lost while its server lived
+/// may still land on whatever runs next, so the session's prompts wait for that server to go. FTLL
+/// asks for it to be retired once nothing else runs on it (here a stand-in for the supervisor
+/// replaces it), and the next Send goes out on the new server. While another session still works,
+/// the retirement waits for it.
 #[tokio::test(start_paused = true)]
-#[ignore = "S2: a lost interrupt answer is settled without waiting for OpenCode to restart"]
-async fn s2_a_lost_interrupt_answer_is_settled_and_the_next_send_goes_out() {
+async fn a_lost_interrupt_answer_is_settled_by_retiring_the_server_once_it_is_quiet() {
     let mut h = H::new().await;
     h.begin("A").await;
-    h.stored_end(false);
     h.state.lock().unwrap().interrupt_fails = true;
     h.stop("A").await;
-    let b = h.send("B").await;
-    tokio::time::advance(Duration::from_secs(10)).await;
+    // A ends (whether the interrupt did it isn't known); B must not go out on this server.
+    h.stored_end(false);
+    h.event("session.execution.interrupted", json!({"reason":"user"}), true)
+        .await;
+    h.state.lock().unwrap().interrupt_fails = false;
+    // Another session is still working on the server: no retirement under it.
+    h.shared
+        .live(json!({"type":"session.execution.started","data":{"sessionID":"other"},"durable":{"aggregateID":"other","seq":1,"version":1}}))
+        .await;
     tick().await;
+    let b = h.send("B").await;
+    assert_eq!(h.state.lock().unwrap().prompts.len(), 1, "B waits");
+    assert!(h.shared.retirement_wanted());
+    let supervisor = {
+        let (shared, state) = (h.shared.clone(), h.state.clone());
+        tokio::spawn(async move {
+            shared.retirement_due().await;
+            shared
+                .server_down("OpenCode restarted to settle a Stop it never answered.")
+                .await;
+            shared.server_up(Arc::new(Server(state)), None).await;
+            shared.stream_up().await;
+        })
+    };
+    tick().await;
+    assert!(
+        !supervisor.is_finished(),
+        "the other session's work holds the server"
+    );
+    h.shared
+        .live(json!({"type":"session.execution.succeeded","data":{"sessionID":"other"},"durable":{"aggregateID":"other","seq":2,"version":1}}))
+        .await;
+    tick().await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    tick().await;
+    assert!(supervisor.is_finished(), "retired once quiet");
+    assert!(!h.shared.retirement_wanted());
     assert_eq!(
         h.state.lock().unwrap().prompts.len(),
         2,
         "B went out once the lost interrupt was settled"
     );
-    drop(b);
+    assert!(b.await.unwrap().is_ok());
+}
+
+/// An interrupt that never reached OpenCode, or that OpenCode answered with an error, is settled:
+/// a read shows what it did, a Stop still wanted goes again, and no server is retired for it.
+#[tokio::test(start_paused = true)]
+async fn a_failed_interrupt_that_was_answered_is_read_and_asked_again() {
+    let mut h = H::new().await;
+    h.begin("A").await;
+    h.state.lock().unwrap().interrupt_refused = true;
+    h.stop("A").await;
+    assert_eq!(h.state.lock().unwrap().interrupts, 1);
+    // Refused again and again: asked again after a read, with a growing wait, not in a loop.
+    tokio::time::advance(Duration::from_secs(10)).await;
+    tick().await;
+    let refused = h.state.lock().unwrap().interrupts;
+    assert!((2..=6).contains(&refused), "{refused} interrupts in 10 s");
+    h.state.lock().unwrap().interrupt_refused = false;
+    tokio::time::advance(Duration::from_secs(6)).await;
+    tick().await;
+    assert_eq!(
+        h.state.lock().unwrap().interrupts,
+        refused + 1,
+        "the read found A still running, so the Stop went again, and was answered"
+    );
+    assert!(!h.shared.retirement_wanted());
 }
 
 /// The Transcript unit's seed 29655: a prompt stopped on its way was taken (its period started

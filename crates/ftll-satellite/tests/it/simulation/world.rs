@@ -165,8 +165,6 @@ pub struct Execution {
     pub settled: bool,
     /// Transcript: a child session's period.
     pub child: bool,
-    /// The server it ran on.
-    pub epoch: u64,
     /// Approvals: asks by id, with the tool each asked for.
     ask_tools: BTreeMap<String, String>,
     /// Approvals: tools whose ask was rejected: they fail, and the model goes on.
@@ -867,7 +865,6 @@ impl World {
             ending: None,
             settled: false,
             child: self.sessions.get(session).is_some_and(|s| s.parent.is_some()),
-            epoch: self.epoch,
             ask_tools: BTreeMap::new(),
             rejected: BTreeSet::new(),
         });
@@ -1896,6 +1893,10 @@ impl Api for Server {
         self.bounded("session.log", None, move |w| {
             Ok(w.sessions.get(&session.0).map(|s| s.seq).filter(|seq| *seq > 0))
         })
+    }
+
+    fn clock(&self) -> f64 {
+        lock(&self.world).now() as f64
     }
 
     fn messages_back_to(&self, session: SessionId, stop: Option<String>) -> Call<Vec<Value>> {

@@ -309,7 +309,12 @@ async fn follow(
                     return;
                 }
             },
-            Err(broadcast::error::RecvError::Closed) => return,
+            // Recovery: the mirror was started over ([`crate::Core::remirror`]). The client links
+            // again and resubscribes; its cursor is the old mirror's, so it gets a snapshot.
+            Err(broadcast::error::RecvError::Closed) => {
+                link.close("this machine's mirror started over; subscribe again");
+                return;
+            }
         };
         for record in records {
             if record.seq <= cursor {

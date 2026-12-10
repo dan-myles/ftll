@@ -115,6 +115,8 @@ pub async fn command(
             }
             Ok(Reply::Accepted)
         }
+        // Recovery
+        Command::Machine(machine::Command::Remirror { machine }) => remirror(commander, machine).await,
         Command::ProjectList => Ok(Reply::Projects {
             projects: commander.read(|core| core.projects()).await.map_err(internal)?,
         }),
@@ -534,4 +536,38 @@ async fn search(commander: &Arc<Commander>, query: String, limit: u32) -> Result
     }
     hits.truncate(limit as usize);
     Ok(Reply::SearchResults { query, hits })
+}
+
+/// Recovery: starts the mirror of `machine`, whose history went backwards, over from its log's
+/// start. Its link ends, so it registers again and the new feed begins.
+async fn remirror(commander: &Arc<Commander>, machine: MachineId) -> Result<Reply, RpcError> {
+    let known = commander
+        .read({
+            let machine = machine.clone();
+            move |core| core.machines().into_iter().any(|known| known.id == machine)
+        })
+        .await;
+    if !known {
+        return Err(RpcError::new(
+            ErrorCode::NotFound,
+            format!("no machine {machine}"),
+        ));
+    }
+    let target = machine.clone();
+    let started = commander
+        .with(move |inner| inner.core.remirror(&target, ftll_store::now()))
+        .await
+        .map_err(internal)?;
+    if !started {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            format!("{machine}'s history is in step with its mirror; there is nothing to re-mirror"),
+        ));
+    }
+    tracing::info!(%machine, "mirroring the machine again from its log's start");
+    commander.fleet().touch();
+    if let Some(linked) = commander.linked(&machine) {
+        linked.link.close("the commander is mirroring this machine again");
+    }
+    Ok(Reply::Accepted)
 }

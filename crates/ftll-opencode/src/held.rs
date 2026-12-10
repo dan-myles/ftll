@@ -279,6 +279,12 @@ impl HeldStore {
         }
     }
 
+    /// The place the next event held goes in the stream order: every event held from now on has
+    /// a greater one ([`Taken::events`]).
+    pub fn mark(&self) -> u64 {
+        self.lock().seq
+    }
+
     /// Bytes held and kept in all.
     pub fn bytes(&self) -> usize {
         self.lock().bytes

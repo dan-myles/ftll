@@ -76,10 +76,14 @@ pub enum Request {
     // Commander
     /// Every event in the machine's log after `after` (from the start when `None`), in order,
     /// then live: the commander's replication feed for its mirror. Only a commander may ask, on
-    /// the link its satellite dialed. Items are [`StreamItem::Event`]s; a cursor this log has not
-    /// reached is refused with [`ErrorCode::Conflict`].
+    /// the link its satellite dialed. Items are [`StreamItem::Event`]s. A cursor this log has not
+    /// reached is refused with [`ErrorCode::Conflict`], and so is one whose event here was not
+    /// written at `at` (the time of the event at `after` in the mirror): the log was restored from
+    /// an older backup and has moved on since, under the same id.
     SubscribeLog {
         after: Option<Seq>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<crate::Millis>,
     },
     /// A thread's items that are not in its log ([`StreamItem::Git`]), first the current ones and
     /// then each change: what a commander relays beside the thread it serves from its mirror.

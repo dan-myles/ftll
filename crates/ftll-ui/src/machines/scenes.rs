@@ -38,6 +38,7 @@ fn machine(id: &str, os: &str, arch: &str, online: bool, route: Option<Route>, r
         load: online.then_some(Load { running_runs: runs }),
         route,
         label: None,
+        diverged: None,
     }
 }
 

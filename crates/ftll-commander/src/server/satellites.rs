@@ -90,7 +90,6 @@ pub async fn serve(
     };
     let _ = request.reply(&Reply::Accepted);
     tracing::info!(%machine, %log, peer = %link.remote().peer, "satellite online");
-    commander.add_link(&machine, registered.generation, link.clone());
     let relays = commander
         .linked(&machine)
         .filter(|linked| linked.generation == registered.generation)
@@ -133,9 +132,12 @@ pub async fn serve(
 }
 
 /// Records the registration, which makes this link the machine's newest in the core.
+/// Recovery (from F1): the link is added in the same turn of the core as the registration, so
+/// whatever sees the machine online (placement reads the registry, a client the `machine.online`
+/// event, both through the core) finds its link too.
 async fn register(
-    commander: &Commander,
-    _link: &Link,
+    commander: &Arc<Commander>,
+    link: &Link,
     registration: Registration,
     name: String,
 ) -> Result<Registered, RpcError> {
@@ -148,8 +150,14 @@ async fn register(
         commander.fleet().backend(&machine, health);
     }
     commander.fleet().load(&machine, runs, ftll_store::now());
+    let (linking, link) = (commander.clone(), link.clone());
     commander
-        .with(move |inner: &mut Inner| inner.core.register(registration, name, ftll_store::now()))
+        .with(move |inner: &mut Inner| {
+            let machine = registration.machine.clone();
+            let registered = inner.core.register(registration, name, ftll_store::now())?;
+            linking.add_link(&machine, registered.generation, link);
+            Ok::<_, crate::Error>(registered)
+        })
         .await
         .map_err(|error| {
             tracing::error!(%error, "could not register a satellite");
@@ -168,22 +176,52 @@ async fn feed(
     registered: Registered,
     relays: &Relays,
 ) -> Result<(), LinkError> {
-    let Registered { generation, cursor } = registered;
+    let Registered {
+        generation,
+        cursor,
+        at,
+        diverged,
+    } = registered;
     let subscription = RequestId(format!("mirror:{log}:{}", generation.0));
     let subscribe = ClientRequest::new(
         subscription.clone(),
-        Request::SubscribeLog { after: Some(cursor) },
+        Request::SubscribeLog {
+            after: Some(cursor),
+            at,
+        },
     );
-    match link.request::<_, Reply>(&subscribe).await {
-        Ok(Reply::Subscribed) => {}
-        Ok(other) => {
-            return Err(LinkError::closed(format!(
-                "the satellite answered subscribe_log with {other:?}"
-            )));
-        }
-        Err(error) => {
-            tracing::error!(%machine, %log, %error, "could not follow the satellite's log");
-            return Err(error);
+    // Recovery: a machine whose history went backwards stays linked (its tools, load and relays
+    // go on), but nothing is mirrored until the user has it re-mirrored.
+    if diverged {
+        tracing::warn!(%machine, %log, "the machine's history went backwards; not mirroring it until it is re-mirrored");
+    } else {
+        match link.request::<_, Reply>(&subscribe).await {
+            Ok(Reply::Subscribed) => {}
+            Ok(other) => {
+                return Err(LinkError::closed(format!(
+                    "the satellite answered subscribe_log with {other:?}"
+                )));
+            }
+            Err(LinkError::Remote(error)) if error.code == ErrorCode::Conflict => {
+                tracing::error!(%machine, %log, reason = %error.message, "the machine's history went backwards");
+                let (machine, log) = (machine.clone(), log.clone());
+                commander
+                    .with(move |inner| {
+                        inner
+                            .core
+                            .diverge(&machine, &log, generation, error.message, ftll_store::now())
+                    })
+                    .await
+                    .map_err(|error| {
+                        LinkError::closed(format!("could not record the divergence: {error}"))
+                    })?;
+                // Fleet UI: the Machines screen shows it at once.
+                commander.fleet().touch();
+            }
+            Err(error) => {
+                tracing::error!(%machine, %log, %error, "could not follow the satellite's log");
+                return Err(error);
+            }
         }
     }
     loop {
