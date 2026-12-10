@@ -7,7 +7,7 @@ use bytes::Bytes;
 use ftll_client::{Budget, LocalFile};
 use ftll_protocol::composer::{MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MAX_MESSAGE_BYTES};
 use ftll_protocol::{Attachment, AttachmentKind};
-use rune::{ClipboardContent, El, FileDialogOptions, Tx, col, row};
+use rune::{ClipboardContent, El, FileDialogOptions, Tx, row};
 
 use crate::app::State;
 use crate::theme::{Theme, glass, motion, parts, radius, size, space, text};
@@ -269,19 +269,20 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
     if s.composer.attachments.is_empty() {
         return None;
     }
-    // One per line, each inside the card: a long name ends in an ellipsis.
-    let mut strip = col()
+    // The context strip: a row of 28 pt chips that wraps, each its kind, its name and a remove;
+    // a long name ends in an ellipsis. Other context (a review comment, an @ file) joins it.
+    let mut strip = row()
         .key("attachments")
         .w_full()
+        .flex_wrap()
         .px(space::X3)
         .pt(space::X3)
-        .gap(space::X1)
-        .items_start();
+        .gap(space::X1);
     for pending in &s.composer.attachments {
-        let icon = match pending.kind {
+        let kind = match pending.kind {
             AttachmentKind::Image => "Image",
             AttachmentKind::File => "File",
-            AttachmentKind::Path => "Folder, by path",
+            AttachmentKind::Path => "Folder",
         };
         let id = pending.id;
         strip = strip.child(
@@ -289,15 +290,17 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
                 th,
                 row()
                     .key(format!("attachment-{id}"))
-                    .max_w(480.0)
+                    .label(format!("{kind} {}", pending.name))
+                    .h(size::PILL)
+                    .max_w(280.0)
                     .min_w(0.0)
                     .shrink()
                     .pl(space::X2)
-                    .gap(space::X2)
+                    .gap(space::X1 + 2.0)
                     .center_y(),
                 radius::CHIP,
             )
-            .child(text::line(th, icon, text::UI).color(th.ink3))
+            .child(text::line(th, kind, text::FIGURE).color(th.ink3))
             .child(
                 text::clipped(
                     th,
@@ -309,9 +312,19 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
                 .min_w(0.0),
             )
             .child(
-                super::chip(th, &format!("remove-attachment-{id}"), "×")
-                    .label(format!("Remove {}", pending.name))
-                    .on_press(move |s: &mut State| s.remove_attachment(id)),
+                motion::hover(
+                    row()
+                        .key(format!("remove-attachment-{id}"))
+                        .role("button")
+                        .label(format!("Remove {}", pending.name))
+                        .hit()
+                        .size(size::PILL, size::PILL)
+                        .center()
+                        .radius(radius::CHIP),
+                    th.hover,
+                )
+                .child(parts::glyph(parts::Glyph::Close, th.ink3))
+                .on_press(move |s: &mut State| s.remove_attachment(id)),
             ),
         );
     }

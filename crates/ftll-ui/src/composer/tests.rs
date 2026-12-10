@@ -800,3 +800,70 @@ fn a_removed_message_that_may_have_arrived_shows_discarded_in_place() {
     assert!(rt.find("undelivered-u1").is_some());
     assert!(rt.find("edit-from-u1").is_none());
 }
+
+/// The toolbar gives way in order as the window narrows (DESIGN §11.1): the context meter first,
+/// then the effort; the model's name stays whole and both of a run's discs stay.
+#[test]
+fn a_narrowing_toolbar_drops_the_meter_then_the_effort_and_keeps_the_model_whole() {
+    let mut seen = Vec::new();
+    for window in [1180.0, 1060.0, 1020.0, 980.0, 940.0] {
+        let mut state = State::default();
+        scenes::queue(&mut state);
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
+        let mut rt = Runtime::new(state, view, (window, 760.0), env);
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let at = |key: &str| rt.find(key).is_some();
+        let (meter, effort) = (at("context-usage"), at("effort-chip"));
+        assert!(!meter || effort, "at {window} the effort went before the meter");
+        assert!(at("stop") && at("send"), "both discs at {window}");
+        let chip = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("model-chip"))
+            .unwrap();
+        let name = rt.state.current_model().map(|m| m.name.clone()).unwrap();
+        let natural = rune::text::measure(
+            &name,
+            &[],
+            crate::theme::Theme::new(true).text(crate::theme::text::UI),
+            None,
+        )
+        .0;
+        assert!(
+            chip.rect[2] >= natural,
+            "{name} is cut at {window}: {:.0} < {natural:.0}",
+            chip.rect[2]
+        );
+        seen.push((meter, effort));
+    }
+    assert_eq!(seen.first(), Some(&(true, true)), "wide, all of it shows");
+    assert_eq!(
+        seen.last(),
+        Some(&(false, false)),
+        "narrow, both gave way: {seen:?}"
+    );
+}
+
+/// While a run goes, the send disc says which Return does: queue or steer, by its glyph and its
+/// accessible name.
+#[test]
+fn the_running_send_disc_says_whether_return_queues_or_steers() {
+    let (mut rt, _) = runtime(scenes::queue);
+    let label = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("send"))
+            .and_then(|e| e.label)
+    };
+    rt.update(|s, _| s.composer.prefs.follow_up = super::prefs::FollowUp::Queue);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(label(&rt).as_deref(), Some("Queue"));
+    rt.update(|s, _| s.composer.prefs.follow_up = super::prefs::FollowUp::Steer);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(label(&rt).as_deref(), Some("Steer"));
+}

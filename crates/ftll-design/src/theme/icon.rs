@@ -121,6 +121,12 @@ lucide!(
     "arrow-up",
     r#"<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>"#
 );
+// The composer's disc while a run goes and Return queues: add it after.
+lucide!(
+    LIST_PLUS,
+    "list-plus",
+    r#"<path d="M11 12H3"/><path d="M16 6H3"/><path d="M16 18H3"/><path d="M18 9v6"/><path d="M21 12h-6"/>"#
+);
 lucide!(
     SQUARE,
     "square",
@@ -242,7 +248,7 @@ lucide!(
 );
 
 /// Every icon in the set, for the audit and the gallery.
-pub fn all() -> [&'static Icon; 43] {
+pub fn all() -> [&'static Icon; 44] {
     [
         &SQUARE_PEN,
         &SEARCH,
@@ -262,6 +268,7 @@ pub fn all() -> [&'static Icon; 43] {
         &FILE_DIFF,
         &UNDO_2,
         &ARROW_UP,
+        &LIST_PLUS,
         &SQUARE,
         &X,
         &ELLIPSIS,

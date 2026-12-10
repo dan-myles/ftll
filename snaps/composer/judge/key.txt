@@ -1,0 +1,5 @@
+1 composer-idle-dark top=before bottom=after
+2 composer-queue-dark top=before bottom=after
+3 composer-attachments-light top=before bottom=after
+4 composer-models-dark top=after bottom=before
+5 hub-1180 top=after bottom=before
