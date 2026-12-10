@@ -9,8 +9,8 @@
 
 mod actions;
 mod archived;
-pub mod inbox;
 pub mod layout;
+pub mod list;
 mod menus;
 pub mod orchestrators;
 pub mod projects;
@@ -145,6 +145,8 @@ pub struct Sidebar {
     pub hidden: HashSet<ThreadId>,
     /// Sections folded away.
     pub folded: HashSet<Section>,
+    /// The list, flattened, built once per change to what it holds.
+    pub list: list::Cache,
 }
 
 /// The sidebar's top-level sections.
@@ -213,52 +215,17 @@ pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
         .collect()
 }
 
-/// The Threads view: the swarms, then the threads by project (or by time).
-fn tree(s: &State, th: &Theme, layout: &Layout) -> El {
-    let mut list = col().key("projects").w_full();
-    if !s.orchestrators.is_empty() {
-        let count = s.orchestrators.len();
-        list = list.child(section_heading(s, th, Section::Swarms, count, true, Vec::new()));
-        if !s.sidebar.folded.contains(&Section::Swarms) {
-            list = list.children(orchestrators::rows(s, th, |_| true));
-        }
-    }
-    let none = s.store.shell.seq.is_some() && layout.projects.is_empty();
-    if s.store.shell.seq.is_some() {
-        let count = layout.groups.iter().map(layout::Group::len).sum();
-        list = list.child(section_heading(
-            s,
-            th,
-            Section::Threads,
-            count,
-            s.orchestrators.is_empty(),
-            threads_actions(s, th),
-        ));
-    }
-    if s.sidebar.folded.contains(&Section::Threads) {
-        return list;
-    }
-    if none {
-        list = list.child(
-            text::para(th, "Press + to add a project folder.", text::UI)
-                .key("no-projects")
-                .color(th.ink3)
-                .px(space::X2)
-                .pt(space::X1),
-        );
-    }
-    for (i, group) in layout.groups.iter().enumerate() {
-        list = list.child(projects::group(s, th, group, i == 0));
-    }
-    list
-}
-
 /// The foot of the Threads view, at the very bottom of the sidebar across every project: the
 /// snoozed and settled folds and the archive, quiet. An open fold's threads list above its
 /// heading's neighbours, scrolling past a few.
-fn quiet_entries(s: &State, th: &Theme, layout: &Layout) -> El {
+fn quiet_entries(s: &State, th: &Theme) -> El {
+    let index = list::index(s);
+    let (snoozed, settled) = (
+        list::fold(s, &index, layout::Fold::Snoozed),
+        list::fold(s, &index, layout::Fold::Settled),
+    );
     let archived = archived::count(s);
-    let any = !layout.snoozed.is_empty() || !layout.settled.is_empty() || archived > 0;
+    let any = !snoozed.is_empty() || !settled.is_empty() || archived > 0;
     col()
         .key("quiet-entries")
         .w_full()
@@ -270,8 +237,8 @@ fn quiet_entries(s: &State, th: &Theme, layout: &Layout) -> El {
                 .fill(th.line)
                 .self_stretch()
         }))
-        .children(projects::fold(s, th, &layout.snoozed, layout::Fold::Snoozed))
-        .children(projects::fold(s, th, &layout.settled, layout::Fold::Settled))
+        .children(projects::fold(s, th, &snoozed, layout::Fold::Snoozed))
+        .children(projects::fold(s, th, &settled, layout::Fold::Settled))
         .children((archived > 0).then(|| {
             quiet_row(
                 th,
@@ -323,7 +290,7 @@ fn quiet_row(
 
 /// A section's header (Swarms, Threads), set apart from the project groups under it as
 /// `SectionStyle` says. `first` is the topmost section, which never has a rule above it.
-fn section_heading(
+pub(super) fn section_heading(
     s: &State,
     th: &Theme,
     section: Section,
@@ -348,13 +315,13 @@ fn section_heading(
         .pr(space::X1)
         .gap(space::X2)
         .center_y();
+    // Space above and below is padding, never margin: the list knows each row's height.
     if style == SectionStyle::Plain {
-        return base
-            .h(size::ROW)
-            .mt(space::X3)
-            .child(text::line(th, name, text::UI).color(th.ink3).grow(1.0))
-            .children(actions)
-            .mb(size::SECTION_GAP);
+        return col().w_full().pt(space::X3).pb(size::SECTION_GAP).child(
+            base.h(size::ROW)
+                .child(text::line(th, name, text::UI).color(th.ink3).grow(1.0))
+                .children(actions),
+        );
     }
     let lead = if style == SectionStyle::Chevron {
         projects::chevron(th, !folded)
@@ -390,11 +357,8 @@ fn section_heading(
     let rule = style == SectionStyle::Rule && !first;
     col()
         .w_full()
-        .mt(match (first, rule) {
-            (true, _) => space::X1,
-            (false, true) => space::X3,
-            (false, false) => space::X5,
-        })
+        .pt(heading_top(style, first))
+        .pb(size::SECTION_GAP)
         .children(rule.then(|| {
             el().h(1.0)
                 .mx(space::X2)
@@ -402,7 +366,34 @@ fn section_heading(
                 .fill(th.line)
                 .self_stretch()
         }))
-        .child(head.mb(size::SECTION_GAP))
+        .child(head)
+}
+
+/// The space above a section's heading: a little when it opens the list, a section's gap after
+/// another, less over the rule (which brings its own).
+fn heading_top(style: SectionStyle, first: bool) -> f32 {
+    match (style, first) {
+        (SectionStyle::Plain, _) => space::X3,
+        (_, true) => space::X1,
+        (SectionStyle::Rule, false) => space::X3,
+        (_, false) => space::X5,
+    }
+}
+
+/// A section heading's whole height in the list: the space above, the rule, the heading and the
+/// gap to its first row.
+pub(super) fn heading_height(style: SectionStyle, first: bool) -> f32 {
+    let rule = if style == SectionStyle::Rule && !first {
+        1.0 + space::X2
+    } else {
+        0.0
+    };
+    let head = if style == SectionStyle::Plain {
+        size::ROW
+    } else {
+        HEADING
+    };
+    heading_top(style, first) + rule + head + size::SECTION_GAP
 }
 
 /// A section header's height: a step taller than a project group's.
@@ -410,7 +401,7 @@ const HEADING: f32 = 32.0;
 
 /// The Threads section's actions: group the other way, and a + that adds a project folder
 /// through the folder chooser (by project) or starts a thread (by time).
-fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
+pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
     let by_time = s.sidebar.grouping == layout::Grouping::Time;
     let plus = if by_time {
         projects::icon_button(
@@ -501,14 +492,8 @@ fn version(s: &State, th: &Theme) -> u64 {
     (hidden, &s.hub.open).hash(&mut h);
     let mut folded: Vec<String> = sidebar.folded.iter().map(|f| format!("{f:?}")).collect();
     folded.sort();
-    (
-        sidebar.settings,
-        s.appearance.texture,
-        sidebar.bare,
-        sidebar.section_style,
-        folded,
-    )
-        .hash(&mut h);
+    // Not `settings`: an overlay opening over the sidebar never rebuilds it (U1).
+    (s.appearance.texture, sidebar.bare, sidebar.section_style, folded).hash(&mut h);
     let search = &sidebar.search;
     (&search.answered, search.cursor, search.pending.is_some()).hash(&mut h);
     for hit in &search.hits {
@@ -566,7 +551,6 @@ pub fn panel(s: &State, th: &Theme) -> Option<El> {
     };
     let th = &glass_th;
     Some(rune::memo("sidebar-panel", version(s, th), || {
-        let layout = Layout::new(&s.store.shell, &s.sidebar);
         col()
             .w_full()
             .h_full()
@@ -595,7 +579,7 @@ pub fn panel(s: &State, th: &Theme) -> Option<El> {
             )
             // One sheet under every row and header, the picture above it and in its margins.
             .child(
-                theme::sheet(th, build(s, th, &layout))
+                theme::sheet(th, build(s, th))
                     .w_full()
                     .grow(1.0)
                     .shrink()
@@ -609,8 +593,7 @@ pub const BRAND_ROW: f32 = 44.0;
 
 /// The rail as the L frame's left leg.
 pub fn rail_chrome(s: &State, th: &Theme) -> El {
-    let layout = Layout::new(&s.store.shell, &s.sidebar);
-    rail::chrome(s, th, &layout)
+    rail::chrome(s, th, list::index(s).inbox)
 }
 
 /// The sidebar, or nothing while it is closed.
@@ -626,7 +609,6 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
     };
     let th = &glass_th;
     Some(rune::memo("sidebar", version(s, th), || {
-        let layout = Layout::new(&s.store.shell, &s.sidebar);
         let look = s.appearance.look;
         let bar = parts::titlebar_height(look);
         // The frame's gutter: the panel's left edge in the window.
@@ -649,7 +631,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 row()
                     .w_full()
                     .h_full()
-                    .child(rail::view(s, th, &layout, bar))
+                    .child(rail::view(s, th, list::index(s).inbox, bar))
                     .child(
                         col()
                             .grow(1.0)
@@ -657,14 +639,14 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                             .w(0.0)
                             .h_full()
                             .child(el().w_full().h(bar))
-                            .child(build(s, th, &layout).w_full().grow(1.0).shrink().min_h(0.0)),
+                            .child(build(s, th).w_full().grow(1.0).shrink().min_h(0.0)),
                     ),
             )
             .child(title.absolute(0.0, 0.0))
     }))
 }
 
-fn build(s: &State, th: &Theme, layout: &Layout) -> El {
+fn build(s: &State, th: &Theme) -> El {
     #[cfg(test)]
     BUILDS.with(|builds| builds.set(builds.get() + 1));
     let (head, body) = match s.sidebar.view {
@@ -680,12 +662,12 @@ fn build(s: &State, th: &Theme, layout: &Layout) -> El {
                     .pt(space::X1)
             },
         ),
-        View::Inbox => (None, inbox::view(s, th, layout)),
+        View::Inbox => (None, list::view(s, th, "inbox")),
         View::Threads if s.sidebar.pane == Pane::Archived => (None, archived::view(s, th)),
-        View::Threads => (None, tree(s, th, layout)),
+        View::Threads => (None, list::view(s, th, "projects")),
     };
     let foot = match s.sidebar.view {
-        View::Threads if s.sidebar.pane == Pane::Threads => quiet_entries(s, th, layout),
+        View::Threads if s.sidebar.pane == Pane::Threads => quiet_entries(s, th),
         _ => el(),
     };
     parts::sidebar_with(th, BrandPlace::Outside, head, body, foot.pb(space::X2))

@@ -486,6 +486,21 @@ Rules added to v2 §7.2:
    under 10% of the window.
 4. Dither slots are culled when clipped away (Rune skips slots whose scissor is empty).
 
+The sidebar (sidebar-virtual, U1's 690 ms overlay frame): the list is a Rune `virtual_rows`
+column over `sidebar::list::Index`, one row per heading, swarm, project header and thread, each
+with its key and a height known without layout. The index is built once per change to what the
+list holds (the shell's seq, folds, grouping, view), never per frame, selection or overlay; rows
+are built only near the view and memoised; the panel's memo key leaves out the overlays.
+Release, headless, the whole window, median of 21 frames
+(`sidebar::tests::frames_over_a_huge_sidebar_stay_under_2_ms`):
+
+| Threads | Frame | Before (main 43ec054) | After |
+| --- | --- | --- | --- |
+| 10,000 | Settings opening or closing | 390 ms | 0.82 ms |
+| 10,000 | Scroll step | 62 ms | 0.24 ms |
+| 50,000 | Settings opening or closing | 2,153 ms | 0.81 ms |
+| 50,000 | Scroll step | 373 ms | 0.25 ms |
+
 ## 9. Migration from v2 for the D1 crate
 
 D1 (`crates/ftll-design`, branch `feat/design-foundation`, PR #7, head `adc4c34`) keeps all of its

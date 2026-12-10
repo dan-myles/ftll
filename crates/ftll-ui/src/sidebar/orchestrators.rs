@@ -3,10 +3,9 @@
 //! them yet: the hub fills [`crate::app::State::orchestrators`] once it lands, and until then the
 //! section draws nothing. Its title and noun are in [`crate::copy`].
 
-use rune::{El, col};
+use rune::El;
 
 use crate::app::State;
-use crate::copy;
 use crate::theme::{Status, Theme, parts, size, space, text};
 
 /// One orchestrator as the sidebar shows it.
@@ -25,60 +24,48 @@ pub struct Orchestrator {
     pub running: bool,
 }
 
-/// The rows of the orchestrators `keep` picks.
-pub fn rows(s: &State, th: &Theme, keep: impl Fn(&Orchestrator) -> bool) -> Vec<El> {
-    s.orchestrators
-        .iter()
-        .filter(|o| keep(o))
-        .map(|o| {
-            // Hub core: a swarm's row opens its page.
-            let project = ftll_protocol::ProjectId(o.id.clone());
-            let open = s.hub.open.as_ref() == Some(&project);
-            let status = if o.waiting > 0 || o.paused {
-                Status::Waiting
-            } else if o.running {
-                Status::Running
-            } else {
-                Status::Idle
-            };
-            let row = parts::orchestrator_row(
-                th,
-                parts::OrchestratorRow {
-                    key: &format!("orchestrator-{}", o.id),
-                    status,
-                    name: &o.name,
-                    goal: &o.goal,
-                    agents: o.agents,
-                    waiting: o.waiting,
-                    paused: o.paused,
-                },
-            )
-            .role("button")
-            .focusable(true)
-            .hit();
-            // The open swarm reads as selected, as an open thread's row does.
-            let row = if open {
-                crate::theme::glass::lit(th, row)
-            } else {
-                crate::theme::motion::hover(row, th.hover)
-            };
-            row.on_press(move |s: &mut State| s.open_hub(project.clone()))
-        })
-        .collect()
+impl Orchestrator {
+    /// Whether it waits on you: an agent asking, or its brake tripped (paused). It is amber, in the
+    /// Inbox and in its count.
+    pub fn waits(&self) -> bool {
+        self.waiting > 0 || self.paused
+    }
 }
 
-/// The section, or nothing while there are none.
-pub fn section(s: &State, th: &Theme) -> Option<El> {
-    if s.orchestrators.is_empty() {
-        return None;
-    }
-    Some(
-        col()
-            .key("orchestrators")
-            .w_full()
-            .child(heading(th, copy::ORCHESTRATORS_TITLE))
-            .children(rows(s, th, |_| true)),
+/// One swarm's row: it opens the swarm's page, and reads as selected while that page is open.
+pub fn row(s: &State, th: &Theme, o: &Orchestrator) -> El {
+    // Hub core: a swarm's row opens its page.
+    let project = ftll_protocol::ProjectId(o.id.clone());
+    let open = s.hub.open.as_ref() == Some(&project);
+    let status = if o.waits() {
+        Status::Waiting
+    } else if o.running {
+        Status::Running
+    } else {
+        Status::Idle
+    };
+    let row = parts::orchestrator_row(
+        th,
+        parts::OrchestratorRow {
+            key: &format!("orchestrator-{}", o.id),
+            status,
+            name: &o.name,
+            goal: &o.goal,
+            agents: o.agents,
+            waiting: o.waiting,
+            paused: o.paused,
+        },
     )
+    .role("button")
+    .focusable(true)
+    .hit();
+    // The open swarm reads as selected, as an open thread's row does.
+    let row = if open {
+        crate::theme::glass::lit(th, row)
+    } else {
+        crate::theme::motion::hover(row, th.hover)
+    };
+    row.on_press(move |s: &mut State| s.open_hub(project.clone()))
 }
 
 /// A quiet section heading in the sidebar.

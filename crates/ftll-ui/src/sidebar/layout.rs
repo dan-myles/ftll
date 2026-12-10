@@ -81,7 +81,71 @@ pub struct Group<'a> {
     pub threads: Vec<&'a Thread>,
 }
 
+/// What a group's header shows, owned, so the list can keep it past the [`Layout`] it came from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Head {
+    Project { id: ProjectId, name: String },
+    Scratch,
+    When(When),
+}
+
+/// A group's header: what it gathers, how many threads, how many wait on you.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupHead {
+    pub of: Head,
+    pub len: usize,
+    pub waiting: usize,
+}
+
+impl GroupHead {
+    /// The id it collapses under, by project.
+    pub fn id(&self) -> Option<ProjectId> {
+        match &self.of {
+            Head::Project { id, .. } => Some(id.clone()),
+            Head::Scratch => Some(SCRATCH.into()),
+            Head::When(_) => None,
+        }
+    }
+
+    pub fn title(&self) -> String {
+        match &self.of {
+            Head::Project { name, .. } => name.clone(),
+            Head::Scratch => "Scratch".into(),
+            Head::When(w) => w.title().into(),
+        }
+    }
+
+    /// Its row's key: the project's, or the time's.
+    pub fn key(&self) -> String {
+        match self.id() {
+            Some(id) => format!("project-header-{id}"),
+            None => format!("group-{}", self.title().to_lowercase()),
+        }
+    }
+}
+
 impl Group<'_> {
+    /// Its header, owned.
+    pub fn head(&self) -> GroupHead {
+        GroupHead {
+            of: match self.of {
+                Of::Project(p) => Head::Project {
+                    id: p.id.clone(),
+                    name: p.name.clone(),
+                },
+                Of::Scratch => Head::Scratch,
+                Of::When(w) => Head::When(w),
+            },
+            len: self.len(),
+            waiting: self
+                .pinned
+                .iter()
+                .chain(&self.threads)
+                .filter(|t| Glance::of(t).is_some_and(Glance::waits))
+                .count(),
+        }
+    }
+
     /// The id it collapses under, by project.
     pub fn id(&self) -> Option<ProjectId> {
         match self.of {

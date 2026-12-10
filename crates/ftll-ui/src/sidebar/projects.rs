@@ -6,8 +6,8 @@ use std::rc::Rc;
 use ftll_protocol::ThreadId;
 use rune::{El, PointerPress, Tx, col, row};
 
-use super::layout::{Fold, Group, Of};
-use super::threads::{self, drop_line};
+use super::layout::{Fold, GroupHead, Head};
+use super::threads;
 use super::{MenuState, Target};
 use crate::app::State;
 use crate::theme::{Theme, icon, motion, radius, size, space, text};
@@ -76,15 +76,13 @@ pub const HEADER: f32 = 28.0;
 /// (quiet); under the pointer the counts give way to the project's menu and a + for a new
 /// thread. A press folds the group away; a secondary press opens the menu. By time it is a
 /// small muted label.
-fn header(s: &State, th: &Theme, group: &Group) -> El {
+/// A group's header: the project's name, quiet, with its menu and + under the pointer; by time,
+/// the time.
+pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
     let title = group.title();
     let Some(id) = group.id() else {
-        let key = match &group.of {
-            Of::When(w) => format!("group-{}", w.title().to_lowercase()),
-            _ => "group".into(),
-        };
         return row()
-            .key(key)
+            .key(group.key())
             .w_full()
             .h(size::ROW)
             .pl(space::X2)
@@ -97,20 +95,16 @@ fn header(s: &State, th: &Theme, group: &Group) -> El {
             );
     };
     let collapsed = s.sidebar.collapsed.contains(&id);
-    let waiting = group
-        .pinned
-        .iter()
-        .chain(&group.threads)
-        .filter(|t| threads::Glance::of(t).is_some_and(threads::Glance::waits))
-        .count();
+    let waiting = group.waiting;
     // Folded away, it says how many it holds; open, the rows say it.
-    let counts =
-        row().gap(space::X2).center_y().group_opacity(1.0, 0.0).children(
-            collapsed.then(|| text::line(th, group.len().to_string(), text::FIGURE).color(th.ink3)),
-        );
+    let counts = row()
+        .gap(space::X2)
+        .center_y()
+        .group_opacity(1.0, 0.0)
+        .children(collapsed.then(|| text::line(th, group.len.to_string(), text::FIGURE).color(th.ink3)));
     let label = match waiting {
-        0 => format!("{title}, {} threads", group.len()),
-        n => format!("{title}, {} threads, {n} waiting", group.len()),
+        0 => format!("{title}, {} threads", group.len),
+        n => format!("{title}, {} threads, {n} waiting", group.len),
     };
     let toggle = id.clone();
     let h = motion::hover(
@@ -143,9 +137,9 @@ fn header(s: &State, th: &Theme, group: &Group) -> El {
         .center_y()
         .group_opacity(0.0, 1.0);
     let plus = || icon::small(&icon::PLUS, th.ink2);
-    match group.of {
-        Of::Project(project) => {
-            let (menu, secondary, new) = (project.id.clone(), project.id.clone(), project.id.clone());
+    match &group.of {
+        Head::Project { id: project, .. } => {
+            let (menu, secondary, new) = (project.clone(), project.clone(), project.clone());
             h.on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| {
                 s.sidebar.menu = Some(MenuState::new(
                     Target::Project(secondary.clone()),
@@ -157,7 +151,7 @@ fn header(s: &State, th: &Theme, group: &Group) -> El {
                     .child(
                         icon_button(
                             th,
-                            format!("project-menu-{}", project.id),
+                            format!("project-menu-{project}"),
                             "Project actions",
                             more(th.ink2),
                         )
@@ -169,7 +163,7 @@ fn header(s: &State, th: &Theme, group: &Group) -> El {
                         }),
                     )
                     .child(
-                        icon_button(th, format!("new-thread-{}", project.id), "New thread", plus())
+                        icon_button(th, format!("new-thread-{project}"), "New thread", plus())
                             .on_press(move |s: &mut State| s.new_thread(new.clone())),
                     ),
             )
@@ -181,19 +175,6 @@ fn header(s: &State, th: &Theme, group: &Group) -> El {
             ),
         ),
     }
-}
-
-fn section(s: &State, th: &Theme, rows: &mut Vec<El>, threads: &[&ftll_protocol::Thread], drags: bool) {
-    let ids: Rc<[ThreadId]> = if drags {
-        threads.iter().map(|t| t.id.clone()).collect()
-    } else {
-        Rc::from([])
-    };
-    for (index, thread) in threads.iter().enumerate() {
-        rows.extend(drop_line(s, th, &ids, index));
-        rows.push(threads::row_for(s, th, thread, &ids, index));
-    }
-    rows.extend(drop_line(s, th, &ids, ids.len()));
 }
 
 /// A quiet fold at the very end of the list, across every project: Snoozed or Settled, with its
@@ -253,26 +234,4 @@ pub fn fold(s: &State, th: &Theme, threads: &[&ftll_protocol::Thread], fold: Fol
                 .flatten(),
             ),
     )
-}
-
-/// One group: its header, then its pinned and other threads (dragged within each by project).
-/// `first` is the section's first group: it sits `size::SECTION_GAP` under the section's header,
-/// as the first swarm does.
-pub fn group(s: &State, th: &Theme, group: &Group, first: bool) -> El {
-    let drags = matches!(group.of, Of::Project(_) | Of::Scratch);
-    let mut rows = Vec::new();
-    if !group.id().is_some_and(|id| s.sidebar.collapsed.contains(&id)) {
-        section(s, th, &mut rows, &group.pinned, drags);
-        section(s, th, &mut rows, &group.threads, drags);
-    }
-    let key = group.id().map_or_else(
-        || format!("group-{}", group.title().to_lowercase()),
-        |id| format!("project-{id}"),
-    );
-    col()
-        .key(key)
-        .w_full()
-        .mt(if first { 0.0 } else { space::X4 })
-        .child(header(s, th, group))
-        .children(rows)
 }

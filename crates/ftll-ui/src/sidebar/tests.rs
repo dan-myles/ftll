@@ -576,6 +576,86 @@ fn a_sidebar_of_500_threads_builds_in_under_2_ms() {
     assert!(each.as_secs_f64() < 0.002, "took {each:?}");
 }
 
+/// The median of `n` frames, each after `step` changes the state or input: the CPU work of one
+/// frame of the whole window, headless.
+fn median_frame(rt: &mut Runtime<State>, n: usize, mut step: impl FnMut(&mut Runtime<State>, usize)) -> f64 {
+    let mut took: Vec<f64> = (0..n)
+        .map(|i| {
+            step(rt, i);
+            let started = Instant::now();
+            rt.frame(1.0 / 60.0);
+            started.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    took.sort_by(f64::total_cmp);
+    took[n / 2]
+}
+
+/// U1: an overlay over 10,000 threads took ~690 ms a frame, because the sidebar built and drew
+/// every row whatever was open. With the list virtualised, a frame that opens or closes an
+/// overlay, and a scroll step, each cost the rows in view: under 2 ms at 10k and 50k threads.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --lib frames_over_a_huge_sidebar -- --nocapture"
+)]
+fn frames_over_a_huge_sidebar_stay_under_2_ms() {
+    for n in [10_000, 50_000] {
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
+        let mut state = big_shell(n);
+        // A few swarms above the threads, one waiting and one paused, as H1 has them.
+        state.orchestrators = (0..4)
+            .map(|i| crate::sidebar::orchestrators::Orchestrator {
+                id: format!("swarm-{i}"),
+                name: format!("Swarm {i}"),
+                goal: "Keep the sidebar fast".into(),
+                agents: 3 + i,
+                waiting: u32::from(i == 0),
+                paused: i == 1,
+                running: i > 1,
+            })
+            .collect();
+        let mut rt = Runtime::new(state, view, (1440.0, 904.0), env);
+        rt.frame(0.0);
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find("orchestrator-swarm-0").is_some(), "the swarms are drawn");
+        let rows = |rt: &Runtime<State>| {
+            rt.elements()
+                .iter()
+                .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("row-thread-")))
+                .count()
+        };
+        assert!(rows(&rt) > 10, "{n} threads: the list draws its rows");
+        assert!(
+            rows(&rt) < 200,
+            "{n} threads: only the rows near the view are built"
+        );
+        let overlay = median_frame(&mut rt, 21, |rt, _| rt.update(|s, _| s.toggle_settings()));
+        assert!(
+            rt.state.sidebar.settings,
+            "an odd number of toggles leaves Settings open"
+        );
+        assert!(rt.find("settings").is_some(), "the overlay is drawn");
+        rt.update(|s, _| s.close_settings());
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+        let scroll = median_frame(&mut rt, 21, |rt, i| {
+            let dy = if i % 2 == 0 { -120.0 } else { 120.0 };
+            rt.wheel(200.0, 500.0, dy);
+        });
+        println!("{n} threads: overlay frame {overlay:.2} ms, scroll frame {scroll:.2} ms");
+        assert!(
+            overlay < 2.0,
+            "{n} threads: an overlay frame took {overlay:.2} ms"
+        );
+        assert!(scroll < 2.0, "{n} threads: a scroll frame took {scroll:.2} ms");
+    }
+}
+
 // Regressions from the review of bfd6358.
 
 #[test]
@@ -995,4 +1075,166 @@ fn the_settings_sheet_sets_texture_grouping_and_the_backdrop() {
         frame(&mut rt);
     }
     assert!(!rt.state.sidebar.settings);
+}
+
+/// A sidebar of `n` threads in a runtime with the window `height` tall, settled.
+fn big_runtime(n: usize, height: f32) -> Runtime<State> {
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(big_shell(n), view, (1180.0, height), env);
+    rt.on_key = Some(app::on_key);
+    rt.frame(0.0);
+    rt.settle_all();
+    frame(&mut rt);
+    rt
+}
+
+fn y_of(rt: &Runtime<State>, key: &str) -> Option<f32> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .map(|e| e.rect[1])
+}
+
+/// U1: an overlay over the sidebar never rebuilds it, and the list builds only the rows near
+/// the view however many threads there are.
+#[test]
+fn opening_settings_over_a_long_sidebar_rebuilds_nothing_and_builds_only_what_shows() {
+    let mut rt = big_runtime(2_000, 760.0);
+    let built = rt
+        .elements()
+        .iter()
+        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("row-thread-")))
+        .count();
+    assert!((5..120).contains(&built), "{built} of 2,000 rows built");
+    let before = crate::sidebar::BUILDS.with(std::cell::Cell::get);
+    rt.update(|s, _| s.toggle_settings());
+    frame(&mut rt);
+    assert!(rt.find("settings").is_some());
+    rt.update(|s, _| s.close_settings());
+    frame(&mut rt);
+    assert_eq!(crate::sidebar::BUILDS.with(std::cell::Cell::get), before);
+}
+
+/// A thread arriving above the view, or one settling out of it, leaves the rows the reader is
+/// looking at where they were.
+#[test]
+fn rows_coming_and_going_above_the_view_leave_the_reader_in_place() {
+    let mut rt = big_runtime(600, 760.0);
+    for _ in 0..12 {
+        rt.wheel(200.0, 400.0, -300.0);
+        frame(&mut rt);
+    }
+    rt.settle_all();
+    frame(&mut rt);
+    let reader = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("thread-t") && !k.contains("menu"))
+        })
+        .find(|e| e.rect[1] > 300.0)
+        .and_then(|e| e.key)
+        .unwrap();
+    let y = y_of(&rt, &reader).unwrap();
+    assert!(
+        y_of(&rt, "projects-heading").is_none_or(|top| top < -1_000.0),
+        "the reader scrolled well down the list"
+    );
+    // The newest thread arrives (top of its project), then the first thread settles away.
+    rt.update(|s, _| {
+        let mut threads = s.store.shell.threads.clone();
+        let mut new = threads[0].clone();
+        new.id = "t-new".into();
+        new.updated_at = i64::MAX / 2;
+        threads.insert(0, new);
+        threads[1].sidebar.shelf = Shelf::Settled;
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Shell(ShellSnapshot {
+                default_runtime_mode: Default::default(),
+                seq: Seq(2),
+                projects: s.store.shell.projects.clone(),
+                threads,
+            }),
+        });
+    });
+    for _ in 0..30 {
+        frame(&mut rt);
+    }
+    rt.settle_all();
+    frame(&mut rt);
+    let after = y_of(&rt, &reader).unwrap();
+    assert!(
+        (after - y).abs() < 1.0,
+        "{reader} moved from {y:.1} to {after:.1}"
+    );
+}
+
+/// Stepping through threads with the keyboard past the bottom of the view keeps the selected
+/// row in view.
+#[test]
+fn stepping_past_the_view_brings_the_selected_row_into_it() {
+    let mut rt = big_runtime(600, 760.0);
+    let next = (
+        Key::Command(']'),
+        Mods {
+            cmd: true,
+            shift: true,
+            ..Mods::default()
+        },
+    );
+    for _ in 0..40 {
+        key(&mut rt, next.0.clone(), next.1);
+    }
+    rt.settle_all();
+    frame(&mut rt);
+    let selected = rt.state.selected.clone().unwrap();
+    let y = y_of(&rt, &format!("thread-{selected}")).expect("the selected row is built");
+    assert!(
+        (0.0..760.0).contains(&y),
+        "{selected} is at {y:.1}, outside the window"
+    );
+}
+
+/// The virtual list places the rows it hasn't built by heights it knows without laying them out
+/// (`list::Index::height`), so a scroll offset maps to rows without measuring 10,000 of them. In
+/// every section style, by project and by time and in the Inbox, each built row measures exactly
+/// what the list knew.
+#[test]
+fn every_row_measures_the_height_the_list_knows_for_it() {
+    for scene in [
+        crate::scenes::hill::hill as fn(&mut State),
+        crate::scenes::hill::sections_plain,
+        crate::scenes::hill::sections_rule,
+        crate::scenes::hill::by_time,
+        crate::scenes::hill::inbox,
+    ] {
+        let (rt, _) = runtime(scene);
+        let index = crate::sidebar::list::index(&rt.state);
+        let mut checked = 0;
+        for e in rt.elements() {
+            let Some(i) = e
+                .key
+                .as_ref()
+                .and_then(|k| index.keys.iter().position(|x| x == k))
+            else {
+                continue;
+            };
+            if let Some(known) = index.height(&rt.state, i) {
+                assert!(
+                    (e.rect[3] - known).abs() < 0.5,
+                    "{} measures {:.1}, the list knew {known:.1}",
+                    index.keys[i],
+                    e.rect[3]
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 1, "the list draws its rows");
+    }
 }

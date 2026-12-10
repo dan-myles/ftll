@@ -7,7 +7,6 @@ use ftll_protocol::{
 };
 use rune::TextEdit;
 
-use super::layout::Layout;
 use super::toasts::{PendingUndo, Toast};
 use super::{Pane, View};
 use crate::app::State;
@@ -477,9 +476,7 @@ impl State {
 
     /// Opens the thread `step` rows away from the open one in sidebar order.
     pub fn step_thread(&mut self, step: isize) {
-        let target = Layout::new(&self.store.shell, &self.sidebar)
-            .step(self.selected.as_ref(), step)
-            .cloned();
+        let target = super::list::index(self).step(self.selected.as_ref(), step);
         if let Some(id) = target {
             self.open_thread(id);
         }
@@ -487,10 +484,7 @@ impl State {
 
     /// Opens the `n`th thread row (1-based).
     pub fn jump_to(&mut self, n: usize) {
-        let target = Layout::new(&self.store.shell, &self.sidebar)
-            .order
-            .get(n.wrapping_sub(1))
-            .map(|id| (*id).clone());
+        let target = super::list::index(self).order.get(n.wrapping_sub(1)).cloned();
         if let Some(id) = target {
             self.open_thread(id);
         }

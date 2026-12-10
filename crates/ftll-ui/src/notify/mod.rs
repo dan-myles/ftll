@@ -16,7 +16,6 @@ use ftll_client::{Topic, Update};
 use ftll_protocol::{Shelf, StreamItem, Thread, ThreadId, ThreadStatus};
 
 use crate::app::State;
-use crate::sidebar::Glance;
 
 /// Why a thread notifies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,27 +154,11 @@ fn change(before: Seen, now: Seen) -> Option<Kind> {
     None
 }
 
-/// The Inbox's count: threads that wait on you or failed, out of the archive.
+/// The Inbox's count: threads that wait on you or failed, out of the archive, and the swarms
+/// with steps that wait. From the sidebar's index, built once per change to the shell.
 pub fn inbox_count(s: &State) -> u32 {
-    let shell = &s.store.shell;
-    let archived = |t: &Thread| {
-        t.sidebar.shelf == Shelf::Archived
-            || shell
-                .projects
-                .iter()
-                .any(|p| p.id == t.project && p.sidebar.archived)
-    };
-    let threads = shell
-        .threads
-        .iter()
-        .filter(|t| !archived(t) && Glance::of(t).is_some_and(Glance::needs_you))
-        .count();
-    // Hub core: a paused swarm waits on you too.
-    let swarms = s
-        .orchestrators
-        .iter()
-        .filter(|o| o.waiting > 0 || o.paused)
-        .count();
+    let threads = crate::sidebar::list::index(s).inbox;
+    let swarms = s.orchestrators.iter().filter(|o| o.waits()).count();
     (threads + swarms) as u32
 }
 

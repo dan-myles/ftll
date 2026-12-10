@@ -457,10 +457,13 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
 }
 
 /// The line a dragged row would land on, drawn before the row at `index`.
-pub fn drop_line(s: &State, th: &Theme, section: &[ThreadId], index: usize) -> Option<El> {
-    let dragging = s.sidebar.drag.as_ref()?;
-    if dragging.section != section || dragging.to == dragging.from {
-        return None;
+/// Whether the drag in progress drops before row `index` of `section`.
+pub fn drop_line_at(s: &State, section: &[ThreadId], index: usize) -> bool {
+    let Some(dragging) = s.sidebar.drag.as_ref() else {
+        return false;
+    };
+    if dragging.section.as_slice() != section || dragging.to == dragging.from {
+        return false;
     }
     // Moving down lands after the target row; up, before it.
     let before = if dragging.to > dragging.from {
@@ -468,7 +471,11 @@ pub fn drop_line(s: &State, th: &Theme, section: &[ThreadId], index: usize) -> O
     } else {
         dragging.to
     };
-    (before == index).then(|| {
+    before == index
+}
+
+pub fn drop_line(s: &State, th: &Theme, section: &[ThreadId], index: usize) -> Option<El> {
+    drop_line_at(s, section, index).then(|| {
         row()
             .key("drop-line")
             .w_full()
