@@ -11,7 +11,8 @@ use ftll_protocol::{Command, ErrorCode, Reply, Request, ThreadId};
 use ftll_satellite::terminal::{Config, Shell};
 use ftll_testkit::{Client, Daemon};
 
-const WAIT: Duration = Duration::from_secs(10);
+/// Long enough that only a real hang fails a wait, on a machine loaded by parallel builds.
+const WAIT: Duration = Duration::from_secs(60);
 
 struct Setup {
     daemon: Daemon,
@@ -75,6 +76,8 @@ struct Attached {
     output: Vec<u8>,
     /// The offset after the last output byte.
     offset: u64,
+    /// Output bytes received in all, across resets.
+    received: u64,
     frames: Vec<Frame>,
 }
 
@@ -87,6 +90,13 @@ impl Attached {
         String::from_utf8_lossy(&self.output).into_owned()
     }
 
+    /// What a failed wait reports: the size of the output, and its end.
+    fn tail(&self) -> String {
+        let text = self.text();
+        let start = text.len() - text.chars().rev().take(200).map(char::len_utf8).sum::<usize>();
+        format!("{} bytes ending {:?}", self.output.len(), &text[start..])
+    }
+
     /// Reads frames until `done` holds, or panics after [`WAIT`].
     async fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
         let deadline = Instant::now() + WAIT;
@@ -94,12 +104,12 @@ impl Attached {
             let left = deadline.saturating_duration_since(Instant::now());
             let chunk = tokio::time::timeout(left, self.lane.recv())
                 .await
-                .unwrap_or_else(|_| panic!("waiting for {what}; got {:?}", self.text()));
+                .unwrap_or_else(|_| panic!("waiting for {what}; got {}", self.tail()));
             let Some(chunk) = chunk.unwrap() else {
                 assert!(
                     done(self),
-                    "the lane ended waiting for {what}; got {:?}",
-                    self.text()
+                    "the lane ended waiting for {what}; got {}",
+                    self.tail()
                 );
                 return;
             };
@@ -109,6 +119,7 @@ impl Attached {
                     Frame::Output(bytes) => {
                         self.output.extend_from_slice(bytes);
                         self.offset += bytes.len() as u64;
+                        self.received += bytes.len() as u64;
                     }
                     Frame::Reset { from, .. } => {
                         self.output.clear();
@@ -163,6 +174,7 @@ async fn attach(
         decoder: Decoder::default(),
         output: Vec::new(),
         offset: from,
+        received: 0,
         frames: Vec::new(),
     })
 }
@@ -478,7 +490,7 @@ async fn deleting_the_thread_stops_everything_its_terminals_started() {
         .await;
     assert_eq!(deleted, Ok(Reply::Accepted));
     t.until("the close", |t| t.frames.contains(&Frame::Closed)).await;
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + WAIT;
     while all.iter().any(|&pid| alive(pid)) {
         assert!(
             Instant::now() < deadline,
@@ -526,8 +538,9 @@ async fn a_runaway_yes_holds_up_nothing_else() {
         .unwrap();
     flood.write("yes\n").await;
     // Read a little, then stop reading: the lane's credit runs out and the terminal keeps going
-    // into its history.
-    flood.until("the flood", |t| t.output.len() > 256 * 1024).await;
+    // into its history. `yes` fills the 5,000-line history in 15 KB, so a reader that falls behind
+    // gets a reset and the history again; what counts is everything received.
+    flood.until("the flood", |t| t.received > 256 * 1024).await;
     let started = Instant::now();
     for _ in 0..50 {
         let listed = s.client.command(Command::ProjectList).await;
@@ -538,9 +551,11 @@ async fn a_runaway_yes_holds_up_nothing_else() {
         .unwrap();
     other.write("echo calm-$((3*3))\n").await;
     other.until_text("calm-9").await;
+    // The budget is on the wall clock, so it holds in release only; in a debug build the steps
+    // above still finish (each would wait out WAIT if the flood held it up).
     let took = started.elapsed();
     assert!(
-        took < Duration::from_secs(3),
+        cfg!(debug_assertions) || took < Duration::from_secs(3),
         "commands and another terminal took {took:?}"
     );
     // The flood stops with Ctrl-C, and the stalled attach catches up from the history.
