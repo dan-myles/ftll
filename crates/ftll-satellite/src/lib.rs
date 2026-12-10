@@ -26,6 +26,8 @@
 pub mod approvals;
 pub mod backends;
 pub mod config;
+pub mod deferred;
+pub mod doctor;
 pub mod executor;
 pub mod git;
 pub mod hub;
@@ -150,9 +152,12 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
         (tunnel(native), tunnel(restricted))
     });
     let restarter = loadout::RestarterSlot::default();
+    // Onboarding: the doctor asks the backend how it is, once it is up.
+    let harness = doctor::HarnessSlot::default();
     let setup = Setup {
         user_file,
         restarter: restarter.clone(),
+        harness: harness.clone(),
         executor: Some((executor, executor_endpoint)),
     };
     run_inner(
@@ -162,16 +167,17 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
         Some((tools, endpoint)),
         setup,
         |sessions, sink| async move {
-            let backend = backends::start(opencode, sink)
-                .await
-                .map_err(std::io::Error::other)?;
-            if let Some(backend) = &backend {
-                // Every thread's session is kept up to date, from the start.
-                backend.know(sessions);
-                // Loadouts: new secret values restart it, while idle.
-                let _ = restarter.set(backend.clone() as Arc<dyn loadout::Restarter>);
-            }
-            Ok(backend)
+            // Onboarding: an OpenCode that can't start (missing, or the wrong version) leaves the
+            // satellite running without it, so the agent check can say why and fix it; the fix
+            // starts it in place ([`deferred`]).
+            let Some((native, restricted)) = opencode else {
+                return Ok(None);
+            };
+            let backend = deferred::Deferred::boot(native, restricted, sink, sessions).await;
+            // Loadouts: new secret values restart it, while idle.
+            let _ = restarter.set(backend.clone() as Arc<dyn loadout::Restarter>);
+            let _ = harness.set(backend.clone() as Arc<dyn doctor::Harness>);
+            Ok(Some(backend))
         },
     )
     .await
@@ -184,6 +190,8 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
 struct Setup {
     user_file: Option<std::path::PathBuf>,
     restarter: loadout::RestarterSlot,
+    // Onboarding
+    harness: doctor::HarnessSlot,
     // Executor
     /// The tunnel's listener and endpoint, bound before the backend was configured.
     executor: Option<(TcpListener, ftll_mcp::Endpoint)>,
@@ -328,11 +336,23 @@ where
         .git
         .configure_forge(Arc::new(git::forge::Gh::new(gh)), git::pr::Timing::default());
     tokio::spawn(orchestrator.clone().keep_prs());
+    // Onboarding
+    let mut checkup = doctor::Doctor::new(
+        MachineId(config.machine.clone()),
+        config.data_dir.clone(),
+        config
+            .opencode
+            .as_ref()
+            .map(|opencode| doctor::resolve(&opencode.binary)),
+        setup.harness,
+    );
+    checkup.applier = Some(applier.clone());
     let server = Arc::new(
         Server::new(MachineId(config.machine), orchestrator)
             .with_blobs(config.data_dir.join(config::BLOBS))
             .with_uplink(uplink_slot)
-            .with_loadout(applier),
+            .with_loadout(applier)
+            .with_doctor(Arc::new(checkup)),
     );
     // Agent tools, for this machine's agents, forwarded up the uplink.
     let (tools, endpoint) = match tools {

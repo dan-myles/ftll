@@ -1,6 +1,7 @@
 # FTLL onboarding
 
-Status: design for unit O1, 2026-12-09. It follows `DESIGN.md` version 2 and the flow in
+Status: built by O1, 2026-12-10; section 10 is what shipped and where it differs from the design
+below. Sections 1 to 9 are the original design for unit O1, 2026-12-09. It follows `DESIGN.md` version 2 and the flow in
 `DECISIONS.md`. A prototype in `/tmp/ftll-arch/proto-onboarding/` renders every step in dark and
 light (section 8). It shares `theme.rs` and `parts.rs` with `proto-v2`, so it is the same system, not
 a look-alike.
@@ -272,3 +273,64 @@ Added by this design:
 4. Idle: on every step with nothing running, no frame is requested for 5 s.
 5. A test that kills the app at each step, relaunches, and lands on the same card with no repeated
    question.
+
+## 10. As built (O1, design v4)
+
+The flow, the copy rules and the keys above stand. What shipped looks like v4 (`DESIGN.md` §16,
+§17) rather than v2's glass card, and runs real commands at every step.
+
+**Frame.** One flat window. On the left, a panel printed with the theme's photograph (the Pillars of
+Creation in dark, Sounion in light) through Monocode's colour Bayer dither, as the app's sidebar is.
+The welcome opens it at about half the window with the FTLL mark resolving at its foot (1.1 s on the
+display clock, then no frames); every other step narrows it to the sidebar's width and lays the
+ledger over it, under one wash, so its text clears 4.6:1 on any dot. The step sits on the plain
+ground to the right: its title (`DISPLAY`), a sentence or two, what it shows, and a foot bar that
+stays put while the step scrolls: the filled action with ↵, Back with esc, Skip with ⌘. where it is
+safe. Done widens the panel again with the mark settled, so setup ends where it began.
+
+**Steps and what each runs** (`crates/ftll-ui/src/onboarding`, `ftll_protocol::setup`):
+
+| Step | Runs | Settles as |
+| --- | --- | --- |
+| Welcome | nothing | |
+| Commander | nothing for this Mac (the app already runs `ftll up`); to join another, C5's connect dialog | "stapler is the commander" |
+| Agent | `setup.doctor` on the home satellite: the `opencode` binary and its version, its server answering, a default model, the data folder. A failed check's fix runs with `setup.fix` (`npm install --global @opencode/cli@2.4.6` then a restart, or a restart alone) | "OpenCode 2.4.6 is ready" |
+| Your setup | `setup.import_scan` (a dry run of `ftll loadout import` on the commander's machine; secrets are named, never sent), then `setup.import_apply` with the items the user kept, into the loadout `imported`, assigned everywhere | "Brought 3 items from stapler" |
+| Tools | `executor.status`, then for Executor: `executor.configure` (managed), `executor.install`, `config.assign executor global`, one request at a time | "Executor holds your tools" or "Tools stay per machine" |
+| First project | the folder chooser, `project.add`, and where new threads work (a worktree by default) | "ftll is the first project" |
+| Other machines | `device.pair` (satellite), shown as a QR code and the `ftll join` line; `machine.list` once a second while the link is up | "forge joined" or "Only stapler, for now" |
+| Done | `thread.create` in the first project, opened in the app | |
+
+Where onboarding is (`setup.state`, `setup.save`) lives on the commander, in the `setup` subject:
+the app asks once per connection and opens the saved step, settled lines filled in. A commander
+with projects and no saved progress predates onboarding and reads as finished. Settings has "Set
+up again". Live waits (the doctor, the scan, the copy, the install, a pairing link) step the
+thinking strip or the progress track on the app's 12 fps pacer and draw nothing at rest.
+
+**Differences from sections 1 to 9, and why.**
+
+- No Providers or First-thread card: OpenCode's sign-in is its own (`opencode auth login`), and the
+  agent check says which model new threads use; Done opens a real first thread instead of sending
+  "pong" from inside setup.
+- "Connect to a commander you already run" is the Commander step's second option. Continue opens
+  the Fleet UI's connect dialog (C5: paste the link, compare the six words); once the app links to
+  that commander, onboarding gives way to the app on it, whose own setup is its own.
+- A Mac without OpenCode (or with a version FTLL can't drive) still runs `ftll up`: the satellite
+  boots with its backend deferred (`ftll_satellite::deferred`), agent calls fail saying OpenCode
+  isn't running and why, and the agent check reports "OpenCode isn't installed". Its fix installs
+  OpenCode and starts it in place, with the config, secrets and sessions it would have had at
+  boot, without restarting `ftll up`.
+- The welcome's action is "Get started"; the machine's name is in the sentence above it
+  ("on this Mac (stapler)"), since few people know their Mac's hostname.
+- The ledger's lit line follows the step as it changes: "Checking OpenCode", then "OpenCode 2.4.6
+  is ready" or what failed.
+- Labels above titles were dropped in the deslop review: the ledger's lit line already names the
+  step.
+
+**Evidence.** Runtime tests (`onboarding::tests`): every step by keys alone, resume at the saved
+step, a failing agent check and its fix, a cancelled import whose late answer is dropped, the
+Executor chain in order, and no title wrapping at 1440, 1100 and 900 pt. The design audits cover
+every `ob-*` scene. `scripts/e2e-onboarding.sh` runs the real app with `--realtime --script` against
+a real `ftll up` in a throwaway home and data folder, through every step to the first thread, and
+reads back what the commander kept.
+

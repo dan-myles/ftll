@@ -54,13 +54,18 @@ async fn wait_machine(
 ) -> machine::Machine {
     let deadline = Instant::now() + WAIT;
     loop {
+        // The link is looked at on both sides of the read: the commander changes it in the same
+        // turn of the core as the registry, so one of the two sees it when the read shows the
+        // machine online.
+        let before = commander.is_online(&ftll_protocol::MachineId::from(id));
         let machines = commander.read(|core| core.machines()).await;
+        let after = commander.is_online(&ftll_protocol::MachineId::from(id));
         if let Some(found) = machines.into_iter().find(|m| m.id.as_str() == id)
             && until(&found)
         {
             // From F1: a machine shown online has its link, for whatever is routed to it.
             if found.status == MachineStatus::Online {
-                assert!(commander.is_online(&found.id), "{id} is online without a link");
+                assert!(before || after, "{id} is online without a link");
             }
             return found;
         }

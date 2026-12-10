@@ -11,6 +11,7 @@
 //! a new revision and its receipt in one transaction, and only then wakes the pushes. A request id
 //! answers every repeat with its first outcome.
 
+pub mod import;
 pub mod mcp;
 pub mod push;
 pub mod resolve;

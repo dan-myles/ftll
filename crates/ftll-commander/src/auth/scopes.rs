@@ -123,6 +123,10 @@ fn command_scope(command: &Command) -> Scope {
         Command::Executor(command) if command.changes() => Scope::Admin,
         Command::Catalog(command) if command.changes() => Scope::Admin,
         Command::Executor(_) | Command::Catalog(_) => Scope::Read,
+        // Onboarding: reading where it is needs `read`; the rest reads the commander machine's
+        // agent setups, runs fixes or changes loadouts, so it needs `admin`.
+        Command::Setup(ftll_protocol::setup::Command::State) => Scope::Read,
+        Command::Setup(_) => Scope::Admin,
     }
 }
 

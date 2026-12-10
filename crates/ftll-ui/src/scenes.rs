@@ -19,6 +19,26 @@ pub mod hill;
 pub type Scene = (&'static str, fn(&mut State));
 
 pub const SCENES: &[Scene] = &[
+    // Onboarding
+    ("ob-welcome", crate::onboarding::scenes::welcome),
+    ("ob-commander", crate::onboarding::scenes::commander),
+    ("ob-commander-join", crate::onboarding::scenes::commander_join),
+    ("ob-agent-checking", crate::onboarding::scenes::agent_checking),
+    ("ob-agent", crate::onboarding::scenes::agent_ready),
+    ("ob-agent-failed", crate::onboarding::scenes::agent_failed),
+    ("ob-agent-missing", crate::onboarding::scenes::agent_missing),
+    ("ob-agent-fixing", crate::onboarding::scenes::agent_fixing),
+    ("ob-import", crate::onboarding::scenes::import),
+    ("ob-import-copying", crate::onboarding::scenes::import_copying),
+    ("ob-import-done", crate::onboarding::scenes::import_done),
+    ("ob-import-empty", crate::onboarding::scenes::import_empty),
+    ("ob-tools", crate::onboarding::scenes::tools),
+    ("ob-tools-installing", crate::onboarding::scenes::tools_installing),
+    ("ob-project", crate::onboarding::scenes::project),
+    ("ob-project-chosen", crate::onboarding::scenes::project_chosen),
+    ("ob-machines", crate::onboarding::scenes::machines),
+    ("ob-machines-pairing", crate::onboarding::scenes::machines_pairing),
+    ("ob-done", crate::onboarding::scenes::done),
     ("empty", empty),
     // Restyle: Settings' Texture Off, which draws a flat well where the empty state's band was.
     ("empty-texture-off", empty_texture_off),

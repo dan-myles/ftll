@@ -201,6 +201,11 @@ impl MachineCommand {
             | C::Tool(_)
             | C::Executor(_)
             | C::Catalog(_) => Target::Commander,
+            // Onboarding
+            C::Setup(command) => match command.on_machine() {
+                Some(_) => Target::Home,
+                None => Target::Commander,
+            },
         }
     }
 }

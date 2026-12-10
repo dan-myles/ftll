@@ -23,6 +23,7 @@
 //! - [`keys`]: every action in one registry, the keys in effect, the app menu, quit-hold, and
 //!   what the window remembers. [`palette`]: the command palette over them. [`notify`]: system
 //!   notifications and the dock badge.
+//! - [`onboarding`]: the first run, and Settings' "Set up again".
 //! - [`scenes`]: named states for headless snapshots.
 
 pub mod app;
@@ -40,6 +41,7 @@ pub mod keys;
 pub mod machines;
 pub mod notify;
 pub mod offline;
+pub mod onboarding;
 pub mod palette;
 pub mod panel;
 pub mod scenes;

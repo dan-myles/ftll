@@ -1,0 +1,684 @@
+//! Onboarding (`docs/ONBOARDING.md`, design `docs/DESIGN.md` §6.8): the first thing FTLL shows,
+//! and what Settings runs again.
+//!
+//! Every step drives a real command through the commander: `setup.doctor` and `setup.fix` for the
+//! agent check, `setup.import_scan` and `setup.import_apply` for bringing a setup over (nothing is
+//! written before the user confirms), `executor.*` and `config.assign` for tools, `project.add`
+//! for the first project, `device.pair` for another machine. Where the user is lives on the
+//! commander (`setup.state`, `setup.save`), so a crash or a restart opens the step they left.
+//!
+//! - [`view`]: the frame (the photograph panel with the ledger, the step beside it) and each step.
+//! - [`scenes`]: every step and state, for snapshots.
+
+mod view;
+
+pub mod scenes;
+
+use std::collections::BTreeSet;
+
+use ftll_client::Update;
+use ftll_protocol::config::{self, Assignment, Scope};
+use ftll_protocol::executor::{self, Mode};
+use ftll_protocol::link::Role;
+use ftll_protocol::machine::{self, Pairing};
+use ftll_protocol::setup::{self, Fact, Fix, Imported, Progress, Report, Scan, Step};
+use ftll_protocol::{Command, Project, Reply, RequestId, RpcError};
+use rune::{KeyEvent, Tx};
+
+use crate::app::State;
+
+pub use view::{lit_line, primary_action, view};
+
+/// What the Tools step chose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tools {
+    /// One MCP server, Executor, run on the commander (recommended, pre-selected).
+    #[default]
+    Executor,
+    /// Each machine runs its own servers from its loadouts.
+    PerMachine,
+}
+
+/// A request in flight, so a late answer to one the user moved past is dropped.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Ask {
+    pub id: Option<RequestId>,
+    /// The app clock when it was sent, for elapsed time.
+    pub since: f64,
+}
+
+impl Ask {
+    pub fn busy(&self) -> bool {
+        self.id.is_some()
+    }
+
+    fn is(&self, request: &RequestId) -> bool {
+        self.id.as_ref() == Some(request)
+    }
+}
+
+#[derive(Default)]
+pub struct Onboarding {
+    /// Shown instead of the app.
+    pub open: bool,
+    pub step: Step,
+    /// The Commander step's choice: connect to a commander already running elsewhere.
+    pub join: bool,
+    /// The commander the app was on when the connect dialog opened: a connection to any other
+    /// is the joined one.
+    joining_from: Option<String>,
+    /// The facts settled so far, as the commander keeps them.
+    pub facts: Vec<Fact>,
+    /// `setup.state`, sent once per connection.
+    state: Ask,
+    /// The step's last failure, in a sentence.
+    pub error: Option<String>,
+    /// The app clock now, and when the step opened.
+    pub now: f64,
+    pub opened: f64,
+    // Agent
+    pub report: Option<Report>,
+    pub doctor: Ask,
+    pub fixing: Ask,
+    pub fix: Option<Fix>,
+    // Import
+    pub scan: Option<Scan>,
+    pub scanning: Ask,
+    /// The items the user keeps: every found item at first.
+    pub kept: BTreeSet<String>,
+    pub applying: Ask,
+    pub imported: Option<Imported>,
+    // Tools
+    pub tools: Tools,
+    pub executor: Option<executor::Status>,
+    pub executor_ask: Ask,
+    /// Configure, install, assign: the chain the Tools step runs, one request at a time.
+    pub installing: Ask,
+    // Project
+    pub project: Option<Project>,
+    pub adding: Ask,
+    // Machines
+    pub pairing: Option<Pairing>,
+    pub pairing_ask: Ask,
+    /// The machines the commander knew when the link was made, and whether a list is asked for:
+    /// one not known before is the one that joined.
+    pub known_machines: Option<Vec<ftll_protocol::MachineId>>,
+    pub machines_ask: Ask,
+}
+
+impl Onboarding {
+    pub fn fact(&self, step: Step) -> Option<&str> {
+        self.facts
+            .iter()
+            .find(|f| f.step == step)
+            .map(|f| f.text.as_str())
+    }
+
+    fn settle(&mut self, step: Step, text: impl Into<String>) {
+        let text: String = text.into().chars().take(setup::MAX_FACT / 2).collect();
+        self.facts.retain(|f| f.step != step);
+        self.facts.push(Fact { step, text });
+    }
+
+    /// Whether anything on this step is running: the live dither steps and the button waits.
+    pub fn running(&self) -> bool {
+        match self.step {
+            Step::Agent => self.doctor.busy() || self.fixing.busy(),
+            Step::Import => self.scanning.busy() || self.applying.busy(),
+            Step::Tools => self.installing.busy() || self.executor_ask.busy(),
+            Step::Project => self.adding.busy(),
+            Step::Machines => self.pairing_ask.busy(),
+            _ => false,
+        }
+    }
+
+    /// Whether something on screen moves: work running, or a pairing link waiting for a machine.
+    pub fn live(&self) -> bool {
+        self.running() || self.waiting_for_machine()
+    }
+
+    /// A pairing link is up and no machine has joined with it yet.
+    pub fn waiting_for_machine(&self) -> bool {
+        self.step == Step::Machines
+            && self.pairing.is_some()
+            && !self.fact(Step::Machines).is_some_and(|f| f.ends_with(" joined"))
+    }
+
+    /// Whether this step may be skipped: not the agent check, which every thread needs.
+    pub fn skippable(&self) -> bool {
+        matches!(
+            self.step,
+            Step::Import | Step::Tools | Step::Project | Step::Machines
+        )
+    }
+}
+
+/// The machine this app is connected to, as onboarding names it.
+pub fn machine(s: &State) -> String {
+    match &s.store.connection {
+        ftll_client::Connection::Connected { machine } => machine.0.clone(),
+        _ => "this Mac".into(),
+    }
+}
+
+impl State {
+    fn ob_ask(&mut self, command: Command) -> Ask {
+        let id = self.send(command);
+        if id.is_none() {
+            self.onboarding.error = Some("FTLL isn't connected to this Mac's commander yet.".into());
+        }
+        Ask {
+            id,
+            since: self.onboarding.now,
+        }
+    }
+
+    /// Keeps where onboarding is on the commander. Best effort: the step shows either way.
+    fn save_progress(&mut self, finished: bool) {
+        let progress = Progress {
+            step: self.onboarding.step,
+            finished,
+            facts: self.onboarding.facts.clone(),
+            saved: None,
+        };
+        if let Some(outbox) = &self.outbox {
+            outbox.send(Command::Setup(setup::Command::Save { progress }));
+        }
+    }
+
+    /// Opens `step` and starts what it runs on arrival.
+    pub fn onboarding_go(&mut self, step: Step) {
+        let ob = &mut self.onboarding;
+        ob.step = step;
+        ob.error = None;
+        ob.opened = ob.now;
+        self.save_progress(false);
+        match step {
+            Step::Agent if self.onboarding.report.is_none() => self.run_doctor(),
+            Step::Import if self.onboarding.scan.is_none() => self.scan_setups(),
+            Step::Tools if self.onboarding.executor.is_none() => {
+                self.onboarding.executor_ask = self.ob_ask(Command::Executor(executor::Command::Status));
+            }
+            _ => {}
+        }
+    }
+
+    /// The primary action: settles this step and opens the next.
+    pub fn onboarding_continue(&mut self) {
+        if self.onboarding.running() {
+            return;
+        }
+        let name = machine(self);
+        let ob = &self.onboarding;
+        match ob.step {
+            Step::Welcome => self.onboarding_go(Step::Commander),
+            // Connecting happens in the Fleet UI's dialog; once linked, that commander is set up.
+            Step::Commander if ob.join => {
+                self.onboarding.joining_from = Some(name);
+                self.open_connect();
+            }
+            Step::Commander => {
+                self.onboarding
+                    .settle(Step::Commander, format!("{name} is the commander"));
+                self.onboarding_go(Step::Agent);
+            }
+            Step::Agent => match &ob.report {
+                Some(report) if report.passed() => {
+                    let fact = match &report.harness {
+                        Some(harness) => format!("{harness} is ready"),
+                        None => "The agent check passed".into(),
+                    };
+                    self.onboarding.settle(Step::Agent, fact);
+                    self.onboarding_go(Step::Import);
+                }
+                Some(report) => match report.first_failure().and_then(|c| c.fix) {
+                    Some(fix) => self.run_fix(fix),
+                    None => self.run_doctor(),
+                },
+                None => self.run_doctor(),
+            },
+            Step::Import => {
+                let nothing = ob.scan.as_ref().is_some_and(|scan| scan.found.is_empty());
+                if ob.imported.is_some() || nothing || ob.kept.is_empty() {
+                    let fact = match &ob.imported {
+                        Some(imported) => {
+                            format!("Brought {} from {name}", count(imported.items.len(), "item"))
+                        }
+                        None => "Nothing brought over".into(),
+                    };
+                    self.onboarding.settle(Step::Import, fact);
+                    self.onboarding_go(Step::Tools);
+                } else {
+                    self.apply_import();
+                }
+            }
+            Step::Tools => match ob.tools {
+                Tools::PerMachine => {
+                    self.onboarding.settle(Step::Tools, "Tools stay per machine");
+                    self.onboarding_go(Step::Project);
+                }
+                Tools::Executor => self.install_executor(),
+            },
+            Step::Project => {
+                let fact = match &ob.project {
+                    Some(project) => format!("{} is the first project", project.name),
+                    None => "No project yet".into(),
+                };
+                self.onboarding.settle(Step::Project, fact);
+                self.onboarding_go(Step::Machines);
+            }
+            Step::Machines => {
+                if self.onboarding.fact(Step::Machines).is_none() {
+                    self.onboarding
+                        .settle(Step::Machines, format!("Only {name}, for now"));
+                }
+                self.onboarding_go(Step::Done);
+            }
+            Step::Done => self.onboarding_finish(),
+        }
+    }
+
+    /// Back: the previous step, its choices kept. Going back never undoes a settled fact.
+    pub fn onboarding_back(&mut self) {
+        let step = self.onboarding.step;
+        if step == Step::Welcome || self.onboarding.running() {
+            return;
+        }
+        self.onboarding_go(step.previous());
+    }
+
+    /// Skip, where it is safe: the step settles as not done and the next opens.
+    pub fn onboarding_skip(&mut self) {
+        if !self.onboarding.skippable() || self.onboarding.running() {
+            return;
+        }
+        let step = self.onboarding.step;
+        let name = machine(self);
+        let fact = match step {
+            Step::Import => "Nothing brought over".to_owned(),
+            Step::Tools => "Tools: not set up".to_owned(),
+            Step::Project => "No project yet".to_owned(),
+            _ => format!("Only {name}, for now"),
+        };
+        self.onboarding.settle(step, fact);
+        self.onboarding_go(step.next());
+    }
+
+    /// Leaves setup for now: the app opens, and Settings can run it again.
+    pub fn onboarding_leave(&mut self) {
+        self.save_progress(true);
+        self.onboarding.open = false;
+    }
+
+    /// Done: into the app, with a first thread in the first project when there is one.
+    pub fn onboarding_finish(&mut self) {
+        if let Some(project) = self.onboarding.project.clone() {
+            // The thread opens when its reply comes, as a new thread from the sidebar does.
+            self.new_thread(project.id);
+        }
+        self.save_progress(true);
+        self.onboarding.open = false;
+    }
+
+    /// Settings: run onboarding again from the commander step, with what is settled kept.
+    pub fn onboarding_again(&mut self) {
+        self.onboarding.open = true;
+        self.close_settings();
+        self.onboarding_go(Step::Commander);
+    }
+
+    // Agent
+
+    pub fn run_doctor(&mut self) {
+        self.onboarding.report = None;
+        self.onboarding.doctor = self.ob_ask(Command::Setup(setup::Command::Doctor { machine: None }));
+    }
+
+    pub fn run_fix(&mut self, fix: Fix) {
+        if self.onboarding.fixing.busy() {
+            return;
+        }
+        self.onboarding.error = None;
+        self.onboarding.fix = Some(fix);
+        self.onboarding.fixing = self.ob_ask(Command::Setup(setup::Command::Fix { fix, machine: None }));
+    }
+
+    // Import
+
+    pub fn scan_setups(&mut self) {
+        self.onboarding.scan = None;
+        self.onboarding.kept.clear();
+        self.onboarding.imported = None;
+        self.onboarding.scanning = self.ob_ask(Command::Setup(setup::Command::ImportScan {
+            sources: setup::Source::ALL.to_vec(),
+        }));
+    }
+
+    pub fn toggle_kept(&mut self, item: &str) {
+        if self.onboarding.applying.busy() || self.onboarding.imported.is_some() {
+            return;
+        }
+        if !self.onboarding.kept.remove(item) {
+            self.onboarding.kept.insert(item.to_owned());
+        }
+    }
+
+    pub fn apply_import(&mut self) {
+        if self.onboarding.applying.busy() || self.onboarding.kept.is_empty() {
+            return;
+        }
+        self.onboarding.error = None;
+        let items = self.onboarding.kept.iter().cloned().collect();
+        self.onboarding.applying = self.ob_ask(Command::Setup(setup::Command::ImportApply {
+            sources: setup::Source::ALL.to_vec(),
+            items,
+        }));
+    }
+
+    /// Stops waiting on the import: its answer is dropped and nothing more is sent. Copying the
+    /// commander already started finishes there (each step is one request, safe to send again).
+    pub fn cancel_import(&mut self) {
+        if self.onboarding.applying.busy() {
+            self.onboarding.applying = Ask::default();
+            self.onboarding.error =
+                Some("Stopped waiting. Whatever the commander already copied stays in the loadout.".into());
+        }
+    }
+
+    // Tools
+
+    pub fn choose_tools(&mut self, tools: Tools) {
+        if !self.onboarding.installing.busy() {
+            self.onboarding.tools = tools;
+        }
+    }
+
+    /// Sends the next command the Tools chain needs: configure a managed Executor, install it,
+    /// then assign the `executor` loadout everywhere.
+    fn install_executor(&mut self) {
+        let command = match self.onboarding.executor.clone() {
+            None => Command::Executor(executor::Command::Status),
+            Some(status) if executor_running(Some(&status)) => Command::Config(config::Command::Assign {
+                assignment: Assignment {
+                    loadout: "executor".into(),
+                    scope: Scope::Global,
+                },
+            }),
+            Some(status) if status.mode != Mode::Managed => {
+                Command::Executor(executor::Command::Configure { mode: Mode::Managed })
+            }
+            Some(status) if status.state == executor::State::NotInstalled => {
+                Command::Executor(executor::Command::Install)
+            }
+            // Starting: ask again; the commander's answer waits for it to settle.
+            Some(_) => Command::Executor(executor::Command::Status),
+        };
+        let since = if self.onboarding.installing.busy() {
+            self.onboarding.installing.since
+        } else {
+            self.onboarding.now
+        };
+        self.onboarding.error = None;
+        let ask = self.ob_ask(command);
+        self.onboarding.installing = Ask { since, ..ask };
+    }
+
+    // Project
+
+    pub fn onboarding_project(&mut self, path: String) {
+        let path = path.trim().to_owned();
+        if path.is_empty() || self.onboarding.adding.busy() {
+            return;
+        }
+        self.onboarding.adding = self.ob_ask(Command::ProjectAdd { path });
+    }
+
+    // Machines
+
+    pub fn add_machine(&mut self) {
+        if self.onboarding.pairing_ask.busy() {
+            return;
+        }
+        self.onboarding.known_machines = None;
+        self.onboarding.machines_ask = self.ob_ask(Command::Machine(machine::Command::List));
+        self.onboarding.pairing_ask = self.ob_ask(Command::Machine(machine::Command::DevicePair {
+            role: Role::Satellite,
+            scopes: Vec::new(),
+            ttl_secs: None,
+            host: None,
+            transport: None,
+        }));
+    }
+
+    /// Replies and failures for onboarding's requests, and the connection's arrival.
+    pub(crate) fn onboarding_update(&mut self, update: &Update) {
+        match update {
+            // Joined another commander from the Commander step: it is set up already, so the app
+            // opens on it. Its own onboarding state is its own.
+            Update::Connected { machine, .. }
+                if self.onboarding.open
+                    && self
+                        .onboarding
+                        .joining_from
+                        .as_ref()
+                        .is_some_and(|from| *from != machine.0) =>
+            {
+                self.onboarding.open = false;
+                self.onboarding.joining_from = None;
+            }
+            // Where onboarding is, asked on every connection; a step open now stays open.
+            Update::Connected { .. } if !self.onboarding.open => {
+                // Quietly: the app works without an answer, so a missing one is no banner.
+                let id = self
+                    .outbox
+                    .as_ref()
+                    .map(|o| o.send(Command::Setup(setup::Command::State)));
+                self.onboarding.state = Ask {
+                    id,
+                    since: self.onboarding.now,
+                };
+            }
+            Update::Replied { request, reply } => self.onboarding_replied(request, reply),
+            Update::Failed { request, error, .. } => self.onboarding_failed(request, error),
+            _ => {}
+        }
+    }
+
+    /// While a pairing link is up, asks the commander which machines it knows, so the one that
+    /// joins settles the step. Once a second at most: the app polls, the commander answers.
+    fn watch_machines(&mut self) {
+        let ob = &self.onboarding;
+        if ob.step == Step::Machines
+            && ob.pairing.is_some()
+            && !ob.machines_ask.busy()
+            && ob.now - ob.machines_ask.since >= 1.0
+        {
+            // Quietly: a missed poll is retried, and is no failure to show.
+            let id = self
+                .outbox
+                .as_ref()
+                .map(|o| o.send(Command::Machine(machine::Command::List)));
+            self.onboarding.machines_ask = Ask {
+                id,
+                since: self.onboarding.now,
+            };
+        }
+    }
+
+    fn onboarding_replied(&mut self, request: &RequestId, reply: &Reply) {
+        let ob = &mut self.onboarding;
+        if ob.state.is(request) {
+            ob.state = Ask::default();
+            if let Reply::Setup(setup::Reply::Progress { progress }) = reply
+                && !progress.finished
+            {
+                ob.open = true;
+                ob.facts = progress.facts.clone();
+                self.onboarding_go(progress.step);
+            }
+        } else if ob.doctor.is(request) || ob.fixing.is(request) {
+            ob.doctor = Ask::default();
+            ob.fixing = Ask::default();
+            if let Reply::Setup(setup::Reply::Report { report }) = reply {
+                ob.report = Some(report.clone());
+            }
+        } else if ob.scanning.is(request) {
+            ob.scanning = Ask::default();
+            if let Reply::Setup(setup::Reply::Scan { scan }) = reply {
+                ob.kept = scan.found.iter().map(|f| f.item.clone()).collect();
+                ob.scan = Some(scan.clone());
+            }
+        } else if ob.applying.is(request) {
+            ob.applying = Ask::default();
+            if let Reply::Setup(setup::Reply::Imported { imported }) = reply {
+                ob.imported = Some(imported.clone());
+            }
+        } else if ob.executor_ask.is(request) {
+            ob.executor_ask = Ask::default();
+            if let Reply::Executor(executor::Reply::Status { status }) = reply {
+                ob.executor = Some(status.clone());
+            }
+        } else if ob.installing.is(request) {
+            match reply {
+                Reply::Executor(executor::Reply::Status { status }) => {
+                    ob.executor = Some(status.clone());
+                    if status.state == executor::State::Unreachable {
+                        ob.installing = Ask::default();
+                        ob.error = Some(
+                            status
+                                .detail
+                                .clone()
+                                .unwrap_or_else(|| "Executor is installed, but it isn't answering.".into()),
+                        );
+                    } else {
+                        self.install_executor();
+                    }
+                }
+                Reply::Config(config::Reply::Changed { .. }) => {
+                    ob.installing = Ask::default();
+                    ob.settle(Step::Tools, "Executor holds your tools");
+                    if ob.step == Step::Tools {
+                        self.onboarding_go(Step::Project);
+                    }
+                }
+                _ => ob.installing = Ask::default(),
+            }
+        } else if ob.adding.is(request) {
+            ob.adding = Ask::default();
+            if let Reply::Project { project } = reply {
+                ob.project = Some(project.clone());
+                // Threads work in a worktree beside the folder unless the user says otherwise.
+                self.git
+                    .defaults
+                    .entry(project.id.clone())
+                    .or_insert(ftll_protocol::WorkspaceChoice::NewWorktree { base: None });
+            }
+        } else if ob.machines_ask.is(request) {
+            ob.machines_ask.id = None;
+            if let Reply::Machines { machines } = reply {
+                let ids: Vec<_> = machines.iter().map(|m| m.id.clone()).collect();
+                match &ob.known_machines {
+                    None => ob.known_machines = Some(ids),
+                    Some(known) => {
+                        if let Some(joined) = machines.iter().find(|m| !known.contains(&m.id)) {
+                            let text = format!("{} joined", joined.name);
+                            ob.settle(Step::Machines, text);
+                            ob.known_machines = Some(ids);
+                        }
+                    }
+                }
+            }
+        } else if ob.pairing_ask.is(request) {
+            ob.pairing_ask = Ask::default();
+            if let Reply::Pairing { pairing } = reply {
+                ob.pairing = Some(pairing.clone());
+            }
+        }
+    }
+
+    fn onboarding_failed(&mut self, request: &RequestId, error: &RpcError) {
+        let ob = &mut self.onboarding;
+        let mut ours = false;
+        for ask in [
+            &mut ob.state,
+            &mut ob.doctor,
+            &mut ob.fixing,
+            &mut ob.scanning,
+            &mut ob.applying,
+            &mut ob.executor_ask,
+            &mut ob.installing,
+            &mut ob.adding,
+            &mut ob.pairing_ask,
+            &mut ob.machines_ask,
+        ] {
+            if ask.is(request) {
+                *ask = Ask::default();
+                ours = true;
+            }
+        }
+        if ours {
+            ob.error = Some(sentence(&error.message));
+        }
+    }
+
+    /// Watches for a joining machine while a pairing link is up. The live dither steps on the
+    /// app's pacer ([`State::live`]). Idle, it asks for no frames.
+    pub(crate) fn onboarding_poll(&mut self, now: f64, _: &mut Tx) -> bool {
+        self.onboarding.now = now;
+        if self.onboarding.open && self.onboarding.waiting_for_machine() {
+            self.watch_machines();
+        }
+        false
+    }
+}
+
+/// Keys on every step: ↵ the primary action, esc back, ⌘. skip, ⌘, Settings (later).
+pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    use rune::Key;
+    if !s.onboarding.open {
+        return false;
+    }
+    // Fleet UI: the connect dialog's keys first while it is open.
+    if s.machines_dialog() {
+        return crate::machines::dialogs::on_key(s, key, tx);
+    }
+    match &key.key {
+        Key::Enter if !key.mods.shift && !key.mods.cmd => s.onboarding_continue(),
+        Key::Escape => s.onboarding_back(),
+        Key::Command('.') if key.mods.cmd => s.onboarding_skip(),
+        Key::Text(text) if text == "." && key.mods.cmd => s.onboarding_skip(),
+        _ => return false,
+    }
+    true
+}
+
+/// Whether Executor runs and serves.
+pub fn executor_running(status: Option<&executor::Status>) -> bool {
+    status.is_some_and(|s| s.mode != Mode::Off && s.state == executor::State::Running)
+}
+
+/// `n things`, singular for one.
+pub fn count(n: usize, noun: &str) -> String {
+    if n == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{n} {noun}s")
+    }
+}
+
+/// An error message as a sentence: a capital and a full stop.
+fn sentence(message: &str) -> String {
+    let message = message.trim();
+    let mut chars = message.chars();
+    let mut out = match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
+        None => return "Something went wrong.".into(),
+    };
+    if !out.ends_with(['.', '!', '?']) {
+        out.push('.');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

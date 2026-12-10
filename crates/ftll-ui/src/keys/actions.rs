@@ -433,10 +433,23 @@ const MACHINES: &[Action] = &[
     ),
 ];
 
+// Onboarding
+/// Setup again, from the palette as from Settings.
+const SETUP: &[Action] = &[action(
+    "setup.again",
+    "Set up again",
+    Group::App,
+    &[],
+    None,
+    |s, _| s.onboarding_again(),
+)];
+
 /// Every area's actions, in the order Settings lists them. A unit with actions of its own adds
 /// its slice here.
 pub const AREAS: &[&[Action]] = &[
     APP,
+    // Onboarding
+    SETUP,
     THREADS,
     NAVIGATION,
     VIEW,

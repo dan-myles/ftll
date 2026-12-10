@@ -239,6 +239,9 @@ pub enum Command {
     Executor(crate::executor::Command),
     #[serde(untagged)]
     Catalog(crate::catalog::Command),
+    // Onboarding
+    #[serde(untagged)]
+    Setup(crate::setup::Command),
 }
 
 impl Command {
@@ -256,6 +259,8 @@ impl Command {
                 | Command::Tool(_)
                 | Command::Executor(_)
                 | Command::Catalog(_)
+                // Onboarding: the commander answers, forwarding `setup.doctor` and `setup.fix`.
+                | Command::Setup(_)
         )
     }
 }
@@ -411,4 +416,7 @@ pub enum Reply {
     Executor(crate::executor::Reply),
     #[serde(untagged)]
     Catalog(crate::catalog::Reply),
+    // Onboarding
+    #[serde(untagged)]
+    Setup(crate::setup::Reply),
 }

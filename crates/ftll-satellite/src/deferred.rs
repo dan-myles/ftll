@@ -1,0 +1,240 @@
+//! OpenCode that may start later. On a Mac without OpenCode (or with a version FTLL can't drive),
+//! `opencode serve` fails to start; the satellite still runs, so the app connects and onboarding's
+//! agent check can say what is wrong and fix it. Until OpenCode starts, every agent call fails
+//! saying why; once `setup.fix` installs it, [`Deferred::start`] starts it with the config,
+//! secrets and sessions it would have had at boot, and from then on every call goes to it. `ftll
+//! up` never restarts.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use ftll_backend::{
+    Backend, BackendError, Capabilities, ForkPoint, Forked, MessageRef, Result, SessionId, StartSession,
+};
+use ftll_opencode::{OpenCode, ServerConfig};
+use ftll_protocol::{Answers, ApprovalDecision, ApprovalId, RunId};
+use futures_util::future::BoxFuture;
+
+use crate::backends::Sink;
+
+/// What a start needs, kept until one succeeds.
+struct Pending {
+    native: ServerConfig,
+    restricted: ServerConfig,
+    sink: Sink,
+    sessions: Vec<SessionId>,
+}
+
+pub struct Deferred {
+    running: OnceLock<Arc<OpenCode>>,
+    pending: Mutex<Option<Pending>>,
+    /// Why it isn't running, while it isn't.
+    why: Mutex<String>,
+    /// One start at a time.
+    starting: tokio::sync::Mutex<()>,
+}
+
+impl Deferred {
+    /// Starts OpenCode with `native` and `restricted` now if it can. If it can't, the satellite
+    /// runs on without it, keeping what a later [`Deferred::start`] needs.
+    pub async fn boot(
+        native: ServerConfig,
+        restricted: ServerConfig,
+        sink: Sink,
+        sessions: Vec<SessionId>,
+    ) -> Arc<Self> {
+        let deferred = Arc::new(Self {
+            running: OnceLock::new(),
+            pending: Mutex::new(Some(Pending {
+                native,
+                restricted,
+                sink,
+                sessions,
+            })),
+            why: Mutex::new(String::new()),
+            starting: tokio::sync::Mutex::new(()),
+        });
+        if let Err(error) = deferred.start().await {
+            tracing::warn!(%error, "opencode serve didn't start; running without it until it is fixed");
+        }
+        deferred
+    }
+
+    /// The running OpenCode, once it started.
+    pub fn get(&self) -> Option<&Arc<OpenCode>> {
+        self.running.get()
+    }
+
+    /// Starts OpenCode if it isn't running. Ok when it runs, now or already.
+    pub async fn start(&self) -> std::result::Result<(), String> {
+        let _one = self.starting.lock().await;
+        if self.running.get().is_some() {
+            return Ok(());
+        }
+        let (native, restricted, sink, sessions) = {
+            let pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(p) = pending.as_ref() else {
+                return Err("OpenCode has nothing to start with".into());
+            };
+            (
+                p.native.clone(),
+                p.restricted.clone(),
+                p.sink.clone(),
+                p.sessions.clone(),
+            )
+        };
+        match OpenCode::start_with_restricted(&native, restricted, sink).await {
+            Ok(opencode) => {
+                // Every thread's session is kept up to date, from the start.
+                opencode.know(sessions);
+                let _ = self.running.set(Arc::new(opencode));
+                *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                self.why.lock().unwrap_or_else(PoisonError::into_inner).clear();
+                tracing::info!("opencode serve started");
+                Ok(())
+            }
+            Err(error) => {
+                let why = format!("it didn't start ({error})");
+                *self.why.lock().unwrap_or_else(PoisonError::into_inner) = why.clone();
+                Err(why)
+            }
+        }
+    }
+
+    /// Why it isn't running, in a phrase: "it didn't start (…)".
+    fn why(&self) -> String {
+        let why = self.why.lock().unwrap_or_else(PoisonError::into_inner);
+        if why.is_empty() {
+            "it hasn't started yet".into()
+        } else {
+            why.clone()
+        }
+    }
+
+    fn running(&self) -> Result<&Arc<OpenCode>> {
+        self.running.get().ok_or_else(|| {
+            BackendError::Other(format!("OpenCode isn't running on this machine: {}", self.why()))
+        })
+    }
+}
+
+// Loadouts: pushed secrets restart a running OpenCode, or wait in the config it will start with.
+impl crate::loadout::Restarter for Deferred {
+    fn restart(&self, secrets: BTreeMap<String, String>) -> BoxFuture<'_, std::result::Result<(), String>> {
+        Box::pin(async move {
+            if let Some(opencode) = self.running.get() {
+                return crate::loadout::Restarter::restart(opencode.as_ref(), secrets).await;
+            }
+            let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(p) = pending.as_mut() {
+                ftll_opencode::config::set_secrets(&mut p.native, &secrets);
+                ftll_opencode::config::set_secrets(&mut p.restricted, &secrets);
+            }
+            Ok(())
+        })
+    }
+}
+
+// Onboarding: the doctor's view of it.
+impl crate::doctor::Harness for Deferred {
+    fn health(&self) -> BoxFuture<'_, std::result::Result<crate::doctor::Health, String>> {
+        Box::pin(async move {
+            match self.running.get() {
+                Some(opencode) => crate::doctor::Harness::health(opencode.as_ref()).await,
+                None => Err(self.why()),
+            }
+        })
+    }
+
+    fn started(&self) -> bool {
+        self.running.get().is_some()
+    }
+
+    fn start(&self) -> BoxFuture<'_, std::result::Result<(), String>> {
+        Box::pin(Deferred::start(self))
+    }
+}
+
+impl Backend for Deferred {
+    fn id(&self) -> &'static str {
+        "opencode"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        ftll_opencode::CAPABILITIES
+    }
+
+    async fn version(&self) -> Result<String> {
+        self.running()?.version().await
+    }
+
+    async fn start_session(&self, request: StartSession) -> Result<SessionId> {
+        self.running()?.start_session(request).await
+    }
+
+    async fn send(&self, session: &SessionId, run: &RunId, message: &MessageRef, text: String) -> Result<()> {
+        self.running()?.send(session, run, message, text).await
+    }
+
+    fn new_message_ref(&self) -> MessageRef {
+        match self.running.get() {
+            Some(opencode) => opencode.new_message_ref(),
+            None => MessageRef(format!("msg_{}", uuid::Uuid::new_v4().simple())),
+        }
+    }
+
+    async fn interrupt(&self, session: &SessionId, run: &RunId) -> Result<()> {
+        self.running()?.interrupt(session, run).await
+    }
+
+    async fn answer_approval(
+        &self,
+        session: &SessionId,
+        approval: &ApprovalId,
+        decision: ApprovalDecision,
+    ) -> Result<()> {
+        self.running()?.answer_approval(session, approval, decision).await
+    }
+
+    async fn answer_question(
+        &self,
+        session: &SessionId,
+        request: &ApprovalId,
+        answers: Option<Answers>,
+    ) -> Result<()> {
+        self.running()?.answer_question(session, request, answers).await
+    }
+
+    async fn prepare_session(&self, session: &SessionId) -> Result<()> {
+        self.running()?.prepare_session(session).await
+    }
+
+    async fn delete_session(&self, session: &SessionId) -> Result<()> {
+        self.running()?.delete_session(session).await
+    }
+
+    async fn fork_session(&self, session: &SessionId, at: ForkPoint) -> Result<Forked> {
+        self.running()?.fork_session(session, at).await
+    }
+
+    async fn set_title(&self, session: &SessionId, title: &str) -> Result<()> {
+        self.running()?.set_title(session, title).await
+    }
+
+    async fn generate_title(&self, session: &SessionId) -> Result<String> {
+        self.running()?.generate_title(session).await
+    }
+
+    async fn generate_text(&self, session: &SessionId, prompt: &str) -> Result<String> {
+        self.running()?.generate_text(session, prompt).await
+    }
+
+    // Hub core: a swarm's standing instructions reach the running OpenCode.
+    async fn set_context(
+        &self,
+        session: &SessionId,
+        context: Option<&ftll_protocol::hub::Context>,
+    ) -> Result<()> {
+        self.running()?.set_context(session, context).await
+    }
+}

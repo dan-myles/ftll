@@ -223,6 +223,21 @@ impl Applier {
         &self.dir
     }
 
+    // Onboarding
+    /// Starts the backend again now, with the config and secrets it runs with, for the doctor's
+    /// fix. Refused while a run is going, rather than cutting it off.
+    pub async fn restart_backend(&self) -> Result<(), String> {
+        let Some(restarter) = self.restarter.get() else {
+            return Err("there is no agent server to start again".into());
+        };
+        let _closed = self.gate.lock.write().await;
+        if self.runs.running().await > 0 {
+            return Err("a thread is running; start OpenCode again once it finishes".into());
+        }
+        let state = self.state.lock().await;
+        restarter.restart(state.running.clone()).await
+    }
+
     // Deadbolt
     /// Uses `deadbolt` (a stand-in, in tests) for `deadbolt://` references.
     pub fn use_deadbolt(&self, deadbolt: deadbolt::Deadbolt) {

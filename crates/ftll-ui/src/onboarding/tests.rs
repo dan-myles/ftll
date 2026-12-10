@@ -1,0 +1,555 @@
+//! Onboarding, driven the way a person drives it: keys and presses through `rune::Runtime`, the
+//! commander's answers folded in as `Update`s. Navigation, skip and resume, a failing agent check,
+//! and an import cancelled while the commander works.
+
+use std::sync::{Arc, Mutex};
+
+use ftll_client::{Connection, Outbox, Update};
+use ftll_protocol::setup::{self, Check, Fix, Found, Progress, Report, Scan, Source, Step, Verdict};
+use ftll_protocol::{Command, ErrorCode, MachineId, Reply, RequestId, RpcError, ThreadId};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+use crate::app::State;
+use crate::view;
+
+#[derive(Default)]
+struct Recorder {
+    sent: Mutex<Vec<Command>>,
+}
+
+impl Outbox for Recorder {
+    fn send(&self, command: Command) -> RequestId {
+        let mut sent = self.sent.lock().unwrap();
+        sent.push(command);
+        RequestId(format!("r{}", sent.len()))
+    }
+
+    fn watch(&self, _: ThreadId) {}
+
+    fn unwatch(&self, _: ThreadId) {}
+}
+
+impl Recorder {
+    /// The commands sent so far, `setup.save` left out (every step sends one).
+    fn asked(&self) -> Vec<Command> {
+        self.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| !matches!(c, Command::Setup(setup::Command::Save { .. })))
+            .cloned()
+            .collect()
+    }
+
+    /// The id of the last command matching `pick`.
+    fn id_of(&self, pick: impl Fn(&Command) -> bool) -> RequestId {
+        let sent = self.sent.lock().unwrap();
+        let at = sent.iter().rposition(pick).expect("sent");
+        RequestId(format!("r{}", at + 1))
+    }
+
+    fn saved(&self) -> Option<Progress> {
+        self.sent.lock().unwrap().iter().rev().find_map(|c| match c {
+            Command::Setup(setup::Command::Save { progress }) => Some(progress.clone()),
+            _ => None,
+        })
+    }
+}
+
+fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
+    let recorder = Arc::new(Recorder::default());
+    let mut state = State::default();
+    scene(&mut state);
+    state.outbox = Some(recorder.clone());
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, (1180.0, 760.0), env);
+    rt.on_key = Some(crate::app::on_key);
+    rt.frame(0.0);
+    (rt, recorder)
+}
+
+fn key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    rt.frame(1.0 / 60.0);
+}
+
+fn enter(rt: &mut Runtime<State>) {
+    key(rt, Key::Enter, Mods::default());
+}
+
+fn reply(rt: &mut Runtime<State>, request: RequestId, reply: Reply) {
+    rt.update(move |s: &mut State, _| s.apply(Update::Replied { request, reply }));
+    rt.frame(1.0 / 60.0);
+}
+
+fn report(ok: bool) -> Report {
+    Report {
+        machine: MachineId("forge".into()),
+        checks: vec![if ok {
+            Check {
+                id: "opencode".into(),
+                verdict: Verdict::Ok,
+                sentence: "OpenCode 2.4.6 is installed (/usr/local/bin/opencode).".into(),
+                next: None,
+                fix: None,
+            }
+        } else {
+            Check {
+                id: "opencode".into(),
+                verdict: Verdict::Fail,
+                sentence: "OpenCode isn't installed: there is no opencode.".into(),
+                next: Some("Install OpenCode 2.4.6.".into()),
+                fix: Some(Fix::InstallOpenCode),
+            }
+        }],
+        harness: ok.then(|| "OpenCode 2.4.6".into()),
+    }
+}
+
+fn scan() -> Scan {
+    let found = |item: &str| Found {
+        source: Source::Claude,
+        item: item.into(),
+        from: "~/.claude.json".into(),
+        detail: "local: npx server".into(),
+        secrets: vec![],
+    };
+    Scan {
+        machine: "forge".into(),
+        found: vec![found("mcp:github"), found("skill:review")],
+        notes: vec![],
+    }
+}
+
+/// A connected app that hasn't opened onboarding yet; the machine is `forge`, not the prototype's
+/// `stapler`, so every name on screen has to come from the commander.
+fn connected(s: &mut State) {
+    s.store.connection = Connection::Connected {
+        machine: MachineId("forge".into()),
+    };
+}
+
+/// Welcome to Done with keys only: each step's real command goes out, its answer settles the
+/// ledger line, esc goes back with choices kept, ⌘. skips where that is safe, and Done opens the
+/// first project's first thread.
+#[test]
+fn keys_alone_walk_every_step_and_each_sends_its_command() {
+    let (mut rt, rec) = runtime(|s| {
+        connected(s);
+        super::scenes::welcome(s);
+        s.store.connection = Connection::Connected {
+            machine: MachineId("forge".into()),
+        };
+    });
+    assert!(rt.find("welcome").is_some());
+    assert_eq!(super::primary_action(&rt.state).as_deref(), Some("Get started"));
+    enter(&mut rt);
+    assert_eq!(rt.state.onboarding.step, Step::Commander);
+    assert!(rt.find("commander-facts").is_some());
+    enter(&mut rt);
+    // The agent check runs on arrival; Continue waits for it.
+    assert_eq!(rt.state.onboarding.step, Step::Agent);
+    assert_eq!(
+        rec.asked(),
+        [Command::Setup(setup::Command::Doctor { machine: None })]
+    );
+    enter(&mut rt);
+    assert_eq!(
+        rt.state.onboarding.step,
+        Step::Agent,
+        "nothing to continue with yet"
+    );
+    assert_eq!(
+        super::lit_line(&rt.state),
+        "Checking OpenCode",
+        "the ledger while the check runs"
+    );
+    let doctor = rec.id_of(|c| matches!(c, Command::Setup(setup::Command::Doctor { .. })));
+    reply(
+        &mut rt,
+        doctor,
+        Reply::Setup(setup::Reply::Report { report: report(true) }),
+    );
+    assert!(rt.find("check-opencode").is_some());
+    assert_eq!(
+        super::lit_line(&rt.state),
+        "OpenCode 2.4.6 is ready",
+        "the ledger follows the check's outcome"
+    );
+    enter(&mut rt);
+    assert_eq!(
+        rt.state.onboarding.fact(Step::Agent),
+        Some("OpenCode 2.4.6 is ready")
+    );
+    // Import: a dry run first, then only what the user kept.
+    assert_eq!(rt.state.onboarding.step, Step::Import);
+    let scan_id = rec.id_of(|c| matches!(c, Command::Setup(setup::Command::ImportScan { .. })));
+    reply(
+        &mut rt,
+        scan_id,
+        Reply::Setup(setup::Reply::Scan { scan: scan() }),
+    );
+    rt.click("found-skill:review");
+    rt.frame(1.0 / 60.0);
+    enter(&mut rt);
+    let apply = rec.asked().pop().unwrap();
+    assert_eq!(
+        apply,
+        Command::Setup(setup::Command::ImportApply {
+            sources: Source::ALL.to_vec(),
+            items: vec!["mcp:github".into()],
+        })
+    );
+    let apply_id = rec.id_of(|c| matches!(c, Command::Setup(setup::Command::ImportApply { .. })));
+    let imported = setup::Imported {
+        loadout: "imported".into(),
+        items: vec!["mcp:github".into()],
+        stored: vec![],
+        unset: vec![],
+    };
+    reply(
+        &mut rt,
+        apply_id,
+        Reply::Setup(setup::Reply::Imported { imported }),
+    );
+    enter(&mut rt);
+    assert_eq!(
+        rt.state.onboarding.fact(Step::Import),
+        Some("Brought 1 item from forge")
+    );
+    // Tools: per machine, so nothing is installed.
+    assert_eq!(rt.state.onboarding.step, Step::Tools);
+    let status = rec.id_of(|c| matches!(c, Command::Executor(_)));
+    let off = ftll_protocol::executor::Status {
+        mode: ftll_protocol::executor::Mode::Off,
+        state: ftll_protocol::executor::State::Off,
+        url: None,
+        version: None,
+        pinned: ftll_protocol::executor::PINNED.into(),
+        detail: None,
+        next: None,
+    };
+    reply(
+        &mut rt,
+        status,
+        Reply::Executor(ftll_protocol::executor::Reply::Status { status: off }),
+    );
+    assert_eq!(
+        super::primary_action(&rt.state).as_deref(),
+        Some("Install and continue")
+    );
+    rt.click("tools-per-machine");
+    rt.frame(1.0 / 60.0);
+    enter(&mut rt);
+    assert_eq!(
+        rt.state.onboarding.fact(Step::Tools),
+        Some("Tools stay per machine")
+    );
+    // Project: skipped with ⌘., then esc comes back to it.
+    assert_eq!(rt.state.onboarding.step, Step::Project);
+    let cmd = Mods {
+        cmd: true,
+        ..Mods::default()
+    };
+    key(&mut rt, Key::Command('.'), cmd);
+    assert_eq!(rt.state.onboarding.step, Step::Machines);
+    assert_eq!(rt.state.onboarding.fact(Step::Project), Some("No project yet"));
+    key(&mut rt, Key::Escape, Mods::default());
+    assert_eq!(rt.state.onboarding.step, Step::Project);
+    rt.update(|s: &mut State, _| s.onboarding_project("/src/app".into()));
+    let add = rec.id_of(|c| matches!(c, Command::ProjectAdd { .. }));
+    let project = ftll_protocol::Project {
+        id: "p-app".into(),
+        name: "app".into(),
+        path: "/src/app".into(),
+        created_at: 0,
+        sidebar: Default::default(),
+        checkouts: vec![],
+        trust: Default::default(),
+    };
+    reply(&mut rt, add, Reply::Project { project });
+    enter(&mut rt);
+    assert_eq!(
+        rt.state.onboarding.fact(Step::Project),
+        Some("app is the first project")
+    );
+    enter(&mut rt);
+    assert_eq!(rt.state.onboarding.step, Step::Done);
+    assert!(rt.find("done-facts").is_some());
+    enter(&mut rt);
+    assert!(!rt.state.onboarding.open, "into the app");
+    assert!(
+        matches!(rec.asked().last(), Some(Command::ThreadCreate { project, workspace, .. })
+            if project.as_str() == "p-app"
+                && matches!(workspace, ftll_protocol::WorkspaceChoice::NewWorktree { .. })),
+        "the first project's first thread, in a worktree"
+    );
+    assert!(
+        rec.saved().is_some_and(|p| p.finished),
+        "the commander keeps it finished"
+    );
+}
+
+/// A connection asks where onboarding is: unfinished, it opens at the saved step with its facts
+/// in the ledger; finished, the app opens as usual.
+#[test]
+fn a_restart_resumes_at_the_saved_step() {
+    let (mut rt, rec) = runtime(connected);
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Connected {
+            machine: MachineId("forge".into()),
+            log: "log".into(),
+        })
+    });
+    assert_eq!(rec.asked(), [Command::Setup(setup::Command::State)]);
+    let progress = Progress {
+        step: Step::Tools,
+        finished: false,
+        facts: vec![setup::Fact {
+            step: Step::Commander,
+            text: "forge is the commander".into(),
+        }],
+        saved: Some(1),
+    };
+    reply(
+        &mut rt,
+        "r1".into(),
+        Reply::Setup(setup::Reply::Progress { progress }),
+    );
+    assert!(rt.state.onboarding.open);
+    assert_eq!(rt.state.onboarding.step, Step::Tools);
+    assert!(rt.find("ledger-1").is_some());
+    assert!(
+        rec.asked()
+            .contains(&Command::Executor(ftll_protocol::executor::Command::Status)),
+        "the resumed step runs what it runs on arrival"
+    );
+    // Finished elsewhere: nothing opens.
+    let (mut rt, _) = runtime(connected);
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Connected {
+            machine: MachineId("forge".into()),
+            log: "log".into(),
+        })
+    });
+    let progress = Progress {
+        finished: true,
+        ..Progress::default()
+    };
+    reply(
+        &mut rt,
+        "r1".into(),
+        Reply::Setup(setup::Reply::Progress { progress }),
+    );
+    assert!(!rt.state.onboarding.open);
+}
+
+/// A failed check names its one fix on the button; ↵ runs it on the machine; a fix that fails
+/// says why and leaves the step where it was.
+#[test]
+fn a_failing_agent_check_offers_its_fix_and_reports_its_failure() {
+    let (mut rt, rec) = runtime(|s| {
+        super::scenes::agent_ready(s);
+        connected(s);
+        s.onboarding.report = Some(report(false));
+    });
+    assert_eq!(
+        super::primary_action(&rt.state).as_deref(),
+        Some("Install OpenCode 2.4.6")
+    );
+    enter(&mut rt);
+    assert_eq!(
+        rec.asked(),
+        [Command::Setup(setup::Command::Fix {
+            fix: Fix::InstallOpenCode,
+            machine: None,
+        })]
+    );
+    assert!(
+        rt.find("onboarding-progress").is_some(),
+        "it shows the work running"
+    );
+    enter(&mut rt);
+    assert_eq!(rec.asked().len(), 1, "no second fix while one runs");
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Failed {
+            request: "r1".into(),
+            command: None,
+            error: RpcError::new(ErrorCode::Backend, "npm didn't run (No such file)"),
+        })
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.onboarding.step, Step::Agent);
+    assert_eq!(
+        rt.state.onboarding.error.as_deref(),
+        Some("Npm didn't run (No such file).")
+    );
+    assert!(rt.find("onboarding-error").is_some());
+    assert_eq!(
+        super::primary_action(&rt.state).as_deref(),
+        Some("Install OpenCode 2.4.6"),
+        "try again"
+    );
+}
+
+/// Stopping the wait drops the import's late answer: the step shows nothing was confirmed as
+/// copied, sends nothing more, and a new import can start.
+#[test]
+fn a_cancelled_import_ignores_its_late_answer() {
+    let (mut rt, rec) = runtime(|s| {
+        super::scenes::import(s);
+        connected(s);
+    });
+    enter(&mut rt);
+    let apply = rec.id_of(|c| matches!(c, Command::Setup(setup::Command::ImportApply { .. })));
+    rt.click("import-cancel");
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.onboarding.applying.busy());
+    assert!(rt.state.onboarding.error.is_some());
+    let imported = setup::Imported {
+        loadout: "imported".into(),
+        items: vec!["mcp:github".into()],
+        stored: vec![],
+        unset: vec![],
+    };
+    let before = rec.asked().len();
+    reply(&mut rt, apply, Reply::Setup(setup::Reply::Imported { imported }));
+    assert!(
+        rt.state.onboarding.imported.is_none(),
+        "the stale answer is dropped"
+    );
+    assert_eq!(rec.asked().len(), before);
+    enter(&mut rt);
+    assert!(
+        matches!(
+            rec.asked().last(),
+            Some(Command::Setup(setup::Command::ImportApply { .. }))
+        ),
+        "a new import starts"
+    );
+}
+
+/// No step title wraps at the widths a window takes, at text scale 1 and 1.3.
+#[test]
+fn step_titles_fit_one_line() {
+    for (name, scene) in super::scenes::SCENES {
+        for width in [1440.0, 1100.0, 900.0] {
+            let mut state = State::default();
+            scene(&mut state);
+            let mut rt = Runtime::new(
+                state,
+                view,
+                (width, 800.0),
+                Env {
+                    system_dark: true,
+                    scale: 2.0,
+                },
+            );
+            rt.frame(0.0);
+            if let Some(([_, _, _, h], _)) = rt.presented("step-title") {
+                let lines = (h / 38.0).round();
+                assert!(lines <= 1.0, "{name} at {width}: the title takes {lines} lines");
+            }
+        }
+    }
+}
+
+/// Executor, recommended and chosen: one press runs the chain one request at a time (a managed
+/// Executor, its install, then the `executor` loadout everywhere) and settles the step at the end.
+#[test]
+fn executor_installs_in_order_then_settles_tools() {
+    use ftll_protocol::config;
+    use ftll_protocol::executor::{self, Mode, State as Ex};
+    let status = |mode: Mode, state: Ex| executor::Status {
+        mode,
+        state,
+        url: None,
+        version: None,
+        pinned: executor::PINNED.into(),
+        detail: None,
+        next: None,
+    };
+    let (mut rt, rec) = runtime(|s| {
+        super::scenes::tools(s);
+        connected(s);
+    });
+    enter(&mut rt);
+    let last = || rec.asked().pop().unwrap();
+    assert_eq!(
+        last(),
+        Command::Executor(executor::Command::Configure { mode: Mode::Managed })
+    );
+    let id = rec.id_of(|c| matches!(c, Command::Executor(_)));
+    let wrap = |s| Reply::Executor(executor::Reply::Status { status: s });
+    reply(&mut rt, id, wrap(status(Mode::Managed, Ex::NotInstalled)));
+    assert_eq!(last(), Command::Executor(executor::Command::Install));
+    enter(&mut rt);
+    assert_eq!(
+        last(),
+        Command::Executor(executor::Command::Install),
+        "↵ waits for the install"
+    );
+    let id = rec.id_of(|c| matches!(c, Command::Executor(executor::Command::Install)));
+    reply(&mut rt, id, wrap(status(Mode::Managed, Ex::Running)));
+    assert!(
+        matches!(last(), Command::Config(config::Command::Assign { assignment })
+        if assignment.loadout == "executor" && assignment.scope == config::Scope::Global)
+    );
+    let id = rec.id_of(|c| matches!(c, Command::Config(_)));
+    reply(
+        &mut rt,
+        id,
+        Reply::Config(config::Reply::Changed {
+            rev: Default::default(),
+            changed: true,
+        }),
+    );
+    assert_eq!(
+        rt.state.onboarding.fact(Step::Tools),
+        Some("Executor holds your tools")
+    );
+    assert_eq!(rt.state.onboarding.step, Step::Project);
+}
+
+/// Connect to a commander already running: ↵ opens the Fleet UI's connect dialog, and once the app
+/// is linked to that other commander, onboarding gives way to the app on it.
+#[test]
+fn joining_another_commander_opens_the_app_on_it() {
+    let (mut rt, _) = runtime(|s| {
+        super::scenes::commander(s);
+        connected(s);
+    });
+    rt.click("commander-join");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(super::primary_action(&rt.state).as_deref(), Some("Paste a link"));
+    enter(&mut rt);
+    assert!(rt.state.machines.connect.is_some(), "the connect dialog");
+    assert!(rt.state.onboarding.open);
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Connected {
+            machine: MachineId("tower".into()),
+            log: "log-tower".into(),
+        })
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.onboarding.open, "the app opens on tower");
+}
+
+/// "Set up again" from the command palette's registry reopens onboarding at the commander step.
+#[test]
+fn set_up_again_is_an_action() {
+    let (mut rt, _) = runtime(connected);
+    let action = crate::keys::actions::AREAS
+        .iter()
+        .flat_map(|area| area.iter())
+        .find(|a| a.id == "setup.again")
+        .expect("registered");
+    assert!(action.palette, "offered in ⌘K");
+    let run = action.run;
+    rt.update(move |s: &mut State, tx| run(s, tx));
+    assert!(rt.state.onboarding.open);
+    assert_eq!(rt.state.onboarding.step, Step::Commander);
+}

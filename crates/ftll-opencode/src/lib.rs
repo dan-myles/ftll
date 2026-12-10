@@ -491,6 +491,18 @@ async fn supervise(
     }
 }
 
+/// What OpenCode can do, whether or not its server runs yet.
+pub const CAPABILITIES: Capabilities = Capabilities {
+    interrupt: true,
+    permissions: true,
+    multiple_accounts: true,
+    custom_mcp_tools: true,
+    generate_title: true,
+    fork: true,
+    generate_text: true,
+    session_context: true,
+};
+
 impl Backend for OpenCode {
     fn id(&self) -> &'static str {
         ID
@@ -505,16 +517,7 @@ impl Backend for OpenCode {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities {
-            interrupt: true,
-            permissions: true,
-            multiple_accounts: true,
-            custom_mcp_tools: true,
-            generate_title: true,
-            fork: true,
-            generate_text: true,
-            session_context: true,
-        }
+        CAPABILITIES
     }
 
     async fn start_session(&self, request: StartSession) -> Result<SessionId> {

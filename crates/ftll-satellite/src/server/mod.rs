@@ -52,6 +52,9 @@ pub struct Server<B> {
     // Loadouts
     /// Applies the config the commander pushes; `None` refuses it.
     pub loadout: Option<Arc<crate::loadout::Applier>>,
+    // Onboarding
+    /// Answers `setup.doctor` and `setup.fix`; `None` refuses them.
+    pub doctor: Option<Arc<crate::doctor::Doctor>>,
 }
 
 impl<B: Backend> Server<B> {
@@ -65,7 +68,14 @@ impl<B: Backend> Server<B> {
             blobs: None,
             uplink,
             loadout: None,
+            doctor: None,
         }
+    }
+
+    // Onboarding
+    pub fn with_doctor(mut self, doctor: Arc<crate::doctor::Doctor>) -> Self {
+        self.doctor = Some(doctor);
+        self
     }
 
     // Loadouts
@@ -173,6 +183,14 @@ impl<B: Backend> Server<B> {
                 bundle,
             })) => {
                 self.apply_config(incoming, link, bundle);
+                return;
+            }
+            // Onboarding: the agent check and its fixes.
+            Request::Command(ftll_protocol::Command::Setup(command)) if command.on_machine().is_some() => {
+                let doctor = self.doctor.clone();
+                tokio::spawn(async move {
+                    let _ = answer(incoming, crate::doctor::answer(doctor.as_deref(), command).await);
+                });
                 return;
             }
             Request::Command(command) => {

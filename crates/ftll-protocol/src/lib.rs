@@ -18,6 +18,7 @@
 //!   uplink), [`placement`], [`config`] (loadouts), [`executor`], [`catalog`] (MCP servers into Executor), [`hub`],
 //!   [`automation`], [`captain`]. Each has its own
 //!   `Command` and `Event`, wrapped by [`Command`] and [`Event`].
+//! - [`setup`]: onboarding: its progress, the agent check, and importing agent setups.
 //! - [`tool`]: FTLL's agent tools: a call on its way from a satellite to the commander, and the
 //!   questions agents ask the user.
 //!
@@ -40,6 +41,7 @@ pub mod machine;
 pub mod model;
 pub mod placement;
 pub mod rpc;
+pub mod setup;
 pub mod shell;
 pub mod sidebar;
 pub mod terminal;
@@ -92,7 +94,8 @@ use serde::{Deserialize, Serialize};
 /// the `machine.diverged` and `machine.remirrored` events, and `machine.remirror`.
 /// 25: the project hub: `hub.*` commands and events, `subscribe_hub` and `StreamItem::Hub`, and
 /// the `hub.context` uplink with its reply (24 is onboarding's).
-pub const PROTOCOL_VERSION: u32 = 25;
+/// 26: onboarding: `setup.*` commands and replies (24 was held for it; it landed after 25).
+pub const PROTOCOL_VERSION: u32 = 26;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

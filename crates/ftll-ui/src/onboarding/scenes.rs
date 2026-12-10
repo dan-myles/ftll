@@ -1,0 +1,372 @@
+//! Onboarding's steps and states for snapshots (`--scene ob-…`). Each builds its state the way the
+//! commander's answers would, so the views draw what a real run draws.
+
+use ftll_client::Connection;
+use ftll_protocol::executor::{self, Mode};
+use ftll_protocol::link::Role;
+use ftll_protocol::machine::Pairing;
+use ftll_protocol::setup::{
+    Check, Fact, Fix, Found, FoundSecret, Imported, Report, Scan, Source, Step, Verdict,
+};
+use ftll_protocol::{MachineId, Project, ProjectId, RequestId};
+
+use super::{Ask, Tools};
+use crate::app::State;
+
+pub const SCENES: &[crate::scenes::Scene] = &[
+    ("ob-welcome", welcome),
+    ("ob-commander", commander),
+    ("ob-commander-join", commander_join),
+    ("ob-agent-checking", agent_checking),
+    ("ob-agent", agent_ready),
+    ("ob-agent-failed", agent_failed),
+    ("ob-agent-missing", agent_missing),
+    ("ob-agent-fixing", agent_fixing),
+    ("ob-import", import),
+    ("ob-import-copying", import_copying),
+    ("ob-import-done", import_done),
+    ("ob-import-empty", import_empty),
+    ("ob-tools", tools),
+    ("ob-tools-installing", tools_installing),
+    ("ob-project", project),
+    ("ob-project-chosen", project_chosen),
+    ("ob-machines", machines),
+    ("ob-machines-pairing", machines_pairing),
+    ("ob-done", done),
+];
+
+const MACHINE: &str = "stapler";
+
+fn base(s: &mut State, step: Step, settled: &[(Step, &str)]) {
+    s.appearance.look = crate::APP_LOOK;
+    s.store.connection = Connection::Connected {
+        machine: MachineId(MACHINE.into()),
+    };
+    let ob = &mut s.onboarding;
+    ob.open = true;
+    ob.step = step;
+    ob.facts = settled
+        .iter()
+        .map(|(step, text)| Fact {
+            step: *step,
+            text: (*text).into(),
+        })
+        .collect();
+}
+
+fn busy(id: &str) -> Ask {
+    Ask {
+        id: Some(RequestId::from(id)),
+        since: -7.0,
+    }
+}
+
+const COMMANDER: (Step, &str) = (Step::Commander, "stapler is the commander");
+const AGENT: (Step, &str) = (Step::Agent, "OpenCode 2.4.6 is ready");
+const IMPORT: (Step, &str) = (Step::Import, "Brought 7 items from stapler");
+const TOOLS: (Step, &str) = (Step::Tools, "Executor holds your tools");
+const PROJECT: (Step, &str) = (Step::Project, "ftll is the first project");
+
+pub fn welcome(s: &mut State) {
+    base(s, Step::Welcome, &[]);
+}
+
+pub fn commander(s: &mut State) {
+    base(s, Step::Commander, &[]);
+}
+
+pub fn commander_join(s: &mut State) {
+    base(s, Step::Commander, &[]);
+    s.onboarding.join = true;
+}
+
+pub fn agent_checking(s: &mut State) {
+    base(s, Step::Agent, &[COMMANDER]);
+    s.onboarding.doctor = busy("doctor");
+}
+
+fn report(ok: bool) -> Report {
+    let mut checks = vec![
+        Check {
+            id: "opencode".into(),
+            verdict: Verdict::Ok,
+            sentence: "OpenCode 2.4.6 is installed (/opt/homebrew/bin/opencode).".into(),
+            next: None,
+            fix: None,
+        },
+        Check {
+            id: "server".into(),
+            verdict: Verdict::Ok,
+            sentence: "OpenCode 2.4.6 answers on stapler, with its own password.".into(),
+            next: None,
+            fix: None,
+        },
+        Check {
+            id: "models".into(),
+            verdict: Verdict::Note,
+            sentence: "No provider is signed in, so new threads use the free opencode/big-pickle.".into(),
+            next: Some("Sign in to one any time with `opencode auth login`.".into()),
+            fix: None,
+        },
+        Check {
+            id: "data".into(),
+            verdict: Verdict::Ok,
+            sentence: "Threads and their history are kept in ~/.ftll/satellite.".into(),
+            next: None,
+            fix: None,
+        },
+    ];
+    if !ok {
+        checks[0] = Check {
+            id: "opencode".into(),
+            verdict: Verdict::Fail,
+            sentence: "OpenCode 2.3.1 is installed (/opt/homebrew/bin/opencode), and FTLL needs 2.4.6."
+                .into(),
+            next: Some("Install OpenCode 2.4.6.".into()),
+            fix: Some(Fix::InstallOpenCode),
+        };
+    }
+    Report {
+        machine: MachineId(MACHINE.into()),
+        checks,
+        harness: Some("OpenCode 2.4.6".into()),
+    }
+}
+
+pub fn agent_ready(s: &mut State) {
+    base(s, Step::Agent, &[COMMANDER]);
+    s.onboarding.report = Some(report(true));
+}
+
+pub fn agent_failed(s: &mut State) {
+    base(s, Step::Agent, &[COMMANDER]);
+    s.onboarding.report = Some(report(false));
+}
+
+/// A Mac with no OpenCode at all: `ftll up` runs without it, and the check says so.
+pub fn agent_missing(s: &mut State) {
+    base(s, Step::Agent, &[COMMANDER]);
+    s.onboarding.report = Some(Report {
+        machine: MachineId(MACHINE.into()),
+        checks: vec![
+            Check {
+                id: "opencode".into(),
+                verdict: Verdict::Fail,
+                sentence: "OpenCode isn't installed: there is no opencode.".into(),
+                next: Some("Install OpenCode 2.4.6.".into()),
+                fix: Some(Fix::InstallOpenCode),
+            },
+            Check {
+                id: "server".into(),
+                verdict: Verdict::Fail,
+                sentence: "OpenCode isn't running on stapler: it didn't start (opencode: no such file)."
+                    .into(),
+                next: Some("It starts once OpenCode is installed.".into()),
+                fix: None,
+            },
+            Check {
+                id: "data".into(),
+                verdict: Verdict::Ok,
+                sentence: "Threads and their history are kept in ~/.ftll/satellite.".into(),
+                next: None,
+                fix: None,
+            },
+        ],
+        harness: None,
+    });
+}
+
+pub fn agent_fixing(s: &mut State) {
+    agent_failed(s);
+    s.onboarding.fix = Some(Fix::InstallOpenCode);
+    s.onboarding.fixing = busy("fix");
+}
+
+fn scan() -> Scan {
+    let found = |source, item: &str, from: &str, detail: &str, secrets: Vec<FoundSecret>| Found {
+        source,
+        item: item.into(),
+        from: from.into(),
+        detail: detail.into(),
+        secrets,
+    };
+    Scan {
+        machine: MACHINE.into(),
+        found: vec![
+            found(
+                Source::Claude,
+                "mcp:github",
+                "~/.claude.json",
+                "local: npx -y @modelcontextprotocol/server-github",
+                vec![FoundSecret {
+                    name: "GITHUB_TOKEN".into(),
+                    what: "env GITHUB_TOKEN of mcp:github".into(),
+                    has_value: true,
+                }],
+            ),
+            found(
+                Source::Claude,
+                "skill:review",
+                "~/.claude/skills/review",
+                "3 files, 12 KB",
+                vec![],
+            ),
+            found(
+                Source::Claude,
+                "skill:release-notes",
+                "~/.claude/skills/release-notes",
+                "1 file, 4 KB",
+                vec![],
+            ),
+            found(
+                Source::Claude,
+                "rule:claude-md",
+                "~/.claude/CLAUDE.md",
+                "38 lines of house rules",
+                vec![],
+            ),
+            found(
+                Source::OpenCode,
+                "mcp:linear",
+                "~/.config/opencode/opencode.json",
+                "remote: https://mcp.linear.app/sse",
+                vec![],
+            ),
+            found(
+                Source::OpenCode,
+                "agent:reviewer",
+                "~/.config/opencode/agent/reviewer.md",
+                "subagent, read-only tools",
+                vec![],
+            ),
+            found(
+                Source::Codex,
+                "rule:codex-agents-md",
+                "~/.codex/AGENTS.md",
+                "12 lines",
+                vec![],
+            ),
+        ],
+        notes: vec![],
+    }
+}
+
+pub fn import(s: &mut State) {
+    base(s, Step::Import, &[COMMANDER, AGENT]);
+    let scan = scan();
+    s.onboarding.kept = scan.found.iter().map(|f| f.item.clone()).collect();
+    s.onboarding.kept.remove("rule:codex-agents-md");
+    s.onboarding.scan = Some(scan);
+}
+
+pub fn import_copying(s: &mut State) {
+    import(s);
+    s.onboarding.applying = busy("apply");
+}
+
+pub fn import_done(s: &mut State) {
+    import(s);
+    s.onboarding.imported = Some(Imported {
+        loadout: "imported".into(),
+        items: s.onboarding.kept.iter().cloned().collect(),
+        stored: vec!["GITHUB_TOKEN".into()],
+        unset: vec![],
+    });
+}
+
+pub fn import_empty(s: &mut State) {
+    base(s, Step::Import, &[COMMANDER, AGENT]);
+    s.onboarding.scan = Some(Scan {
+        machine: MACHINE.into(),
+        ..Scan::default()
+    });
+}
+
+fn status(mode: Mode, state: executor::State) -> executor::Status {
+    executor::Status {
+        mode,
+        state,
+        url: None,
+        version: None,
+        pinned: executor::PINNED.into(),
+        detail: None,
+        next: None,
+    }
+}
+
+pub fn tools(s: &mut State) {
+    base(s, Step::Tools, &[COMMANDER, AGENT, IMPORT]);
+    s.onboarding.executor = Some(status(Mode::Off, executor::State::Off));
+    s.onboarding.tools = Tools::Executor;
+}
+
+pub fn tools_installing(s: &mut State) {
+    tools(s);
+    s.onboarding.executor = Some(status(Mode::Managed, executor::State::NotInstalled));
+    s.onboarding.installing = busy("install");
+}
+
+fn ftll_project() -> Project {
+    Project {
+        id: ProjectId::from("p-ftll"),
+        name: "ftll".into(),
+        path: "/Volumes/Development/personal/ftll".into(),
+        created_at: 0,
+        sidebar: Default::default(),
+        checkouts: Vec::new(),
+        trust: Default::default(),
+    }
+}
+
+pub fn project(s: &mut State) {
+    base(s, Step::Project, &[COMMANDER, AGENT, IMPORT, TOOLS]);
+}
+
+pub fn project_chosen(s: &mut State) {
+    project(s);
+    let p = ftll_project();
+    s.git.defaults.insert(
+        p.id.clone(),
+        ftll_protocol::WorkspaceChoice::NewWorktree { base: None },
+    );
+    s.onboarding.project = Some(p);
+}
+
+pub fn machines(s: &mut State) {
+    base(s, Step::Machines, &[COMMANDER, AGENT, IMPORT, TOOLS, PROJECT]);
+    s.onboarding.project = Some(ftll_project());
+}
+
+pub fn machines_pairing(s: &mut State) {
+    machines(s);
+    let expires = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+        + 14 * 60_000
+        + 32_000;
+    s.onboarding.pairing = Some(Pairing {
+        link: "ftll://3mh7q2xbd5cfi6yzkt4wdkq6n4zqvzc2xdpr2sbqjfjcfsxj6tfa?relay=commander&addr=192.168.1.20%3A7421#k2vb7qz5y3xjw4hcm6tdl4a2pe".into(),
+        role: Role::Satellite,
+        scopes: vec![],
+        expires,
+        fingerprint: String::new(),
+        warning: None,
+    });
+}
+
+pub fn done(s: &mut State) {
+    base(
+        s,
+        Step::Done,
+        &[
+            COMMANDER,
+            AGENT,
+            IMPORT,
+            TOOLS,
+            PROJECT,
+            (Step::Machines, "Only stapler, for now"),
+        ],
+    );
+    s.onboarding.project = Some(ftll_project());
+}

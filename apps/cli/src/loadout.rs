@@ -19,8 +19,10 @@
 //! Every command takes `--port N` and `--data-dir D` (this machine's commander) and `--json`.
 
 pub mod connect;
-pub mod import;
 pub mod portable;
+
+/// The scanner lives on the commander, which runs it for onboarding (`setup.import_scan`).
+pub use ftll_commander::loadout::import;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, IsTerminal, Write};
@@ -1201,71 +1203,12 @@ fn import_command(args: &Args) -> Result<(), Failure> {
     }
     let (rev, stored, unset) = run_async(async {
         let link = link(args).await?;
-        let mut stored = Vec::new();
-        let mut unset = Vec::new();
-        for (secret, found) in &secrets {
-            match (&found.value, copy) {
-                (Some(value), true) => {
-                    connect::call(
-                        &link,
-                        config::Command::SecretSet {
-                            name: secret.clone(),
-                            value: SecretValue(value.clone()),
-                        },
-                    )
-                    .await?;
-                    stored.push(secret.clone());
-                }
-                _ => unset.push(secret.clone()),
-            }
-        }
-        let mut items = Vec::new();
-        for found in &scan.found {
-            items.push(match &found.candidate {
-                // MCP catalog
-                import::Candidate::Item(Item::Mcp(server)) => catalogue(&link, server.clone()).await?,
-                import::Candidate::Item(item) => item.clone(),
-                import::Candidate::Skill {
-                    name,
-                    description,
-                    files,
-                } => portable::skill(name.clone(), description.clone(), upload(&link, files).await?),
-            });
-        }
-        let existing = match connect::call(&link, config::Command::LoadoutGet { name: name.clone() }).await {
-            Ok(config::Reply::Loadout { saved }) => Some(*saved),
-            _ => None,
-        };
-        let (mut loadout, expect) = match existing {
-            Some(saved) => (
-                saved.loadout,
-                Expect::At {
-                    revision: saved.revision,
-                },
-            ),
-            None => {
-                let mut loadout = Loadout::new(name.clone());
-                loadout.description = "Copied from this machine's agent setups by ftll loadout import".into();
-                (loadout, Expect::New)
-            }
-        };
-        for item in items {
-            let reference = item.reference();
-            match loadout
-                .items
-                .iter_mut()
-                .find(|known| known.reference() == reference)
-            {
-                Some(known) => *known = item,
-                None => loadout.items.push(item),
-            }
-        }
-        let reply = connect::call(&link, config::Command::LoadoutPut { loadout, expect }).await?;
+        let found: Vec<&import::Found> = scan.found.iter().collect();
+        let applied = import::apply(&LinkSink(&link), &found, &name, copy)
+            .await
+            .map_err(Failure::failed)?;
         link.close("done");
-        let config::Reply::Changed { rev, .. } = reply else {
-            return Err(Failure::failed(format!("the commander answered {reply:?}")));
-        };
-        Ok((rev, stored, unset))
+        Ok((applied.rev, applied.stored, applied.unset))
     })?;
     println!(
         "Copied {} item{} into the loadout {name} ({rev}).",
@@ -1280,6 +1223,27 @@ fn import_command(args: &Args) -> Result<(), Failure> {
     }
     println!("Apply it everywhere with `ftll loadout assign {name} --global`.");
     Ok(())
+}
+
+/// `ftll loadout import` writes over its link to the commander.
+struct LinkSink<'a>(&'a Link);
+
+impl import::Sink for LinkSink<'_> {
+    async fn call(&self, command: config::Command) -> Result<config::Reply, String> {
+        connect::call(self.0, command)
+            .await
+            .map_err(|failure| match failure {
+                Failure::Usage(message) | Failure::Failed(message) => message,
+            })
+    }
+
+    async fn put_blob(&self, bytes: Vec<u8>) -> Result<ftll_protocol::lane::BlobId, String> {
+        connect::put_blob(self.0, bytes)
+            .await
+            .map_err(|failure| match failure {
+                Failure::Usage(message) | Failure::Failed(message) => message,
+            })
+    }
 }
 
 fn print_scan(scan: &import::Scan, home: &Path, project: &Path, sources: &[import::Source]) {

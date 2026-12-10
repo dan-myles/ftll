@@ -125,6 +125,8 @@ impl Core {
                 &crate::catalog::CATALOG,
                 // Hub core
                 &crate::hub::HUB,
+                // Onboarding
+                &crate::setup::SETUP,
             ],
         )?;
         let registry = Registry::load(store.conn())?;

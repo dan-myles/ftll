@@ -65,6 +65,26 @@ impl Picture {
     /// The hardest ground the picture can print over `ground`, of every dot at any size
     /// ([`photo::dots`]): the brightest on dark, where the inks are light, the darkest on light.
     fn extreme(self, dark: bool, ground: rune::Color) -> rune::Color {
+        // Every dot of the picture, decoded: tens of milliseconds, so once per picture, theme and
+        // ground. A view that isn't memoised (onboarding's panel) asks on every rebuild.
+        type Key = (Picture, bool, [u32; 4]);
+        thread_local! {
+            static EXTREMES: RefCell<HashMap<Key, rune::Color>> = RefCell::new(HashMap::new());
+        }
+        let key = (
+            self,
+            dark,
+            [ground.r, ground.g, ground.b, ground.a].map(f32::to_bits),
+        );
+        if let Some(found) = EXTREMES.with(|cache| cache.borrow().get(&key).copied()) {
+            return found;
+        }
+        let found = self.extreme_now(dark, ground);
+        EXTREMES.with(|cache| cache.borrow_mut().insert(key, found));
+        found
+    }
+
+    fn extreme_now(self, dark: bool, ground: rune::Color) -> rune::Color {
         use crate::audit::contrast::luminance;
         let decode = rune::theme::srgb_decode;
         photo::dots(self.photo(), dark)

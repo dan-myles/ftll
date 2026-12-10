@@ -22,19 +22,19 @@ struct Up {
 
 impl Up {
     fn start(data: &Path) -> std::io::Result<Self> {
+        Self::start_with(data, |command| {
+            command.arg("--no-opencode");
+        })
+    }
+
+    /// As [`Up::start`], with `more` adding flags and environment.
+    fn start_with(data: &Path, more: impl FnOnce(&mut Process)) -> std::io::Result<Self> {
         let mut command = Process::new(FTLL);
         command
-            .args([
-                "up",
-                "--port",
-                "0",
-                "--no-opencode",
-                "--name",
-                "home",
-                "--data-dir",
-            ])
+            .args(["up", "--port", "0", "--name", "home", "--data-dir"])
             .arg(data)
             .env("RUST_LOG", "warn");
+        more(&mut command);
         let (child, addr) = spawn(command, UP_LISTENING, "ftll up")?;
         Ok(Self { child, addr })
     }
@@ -175,3 +175,5 @@ async fn ftll_up_moves_a_satellite_from_before_the_commander_and_keeps_its_threa
 // Loadouts (unit C6): the CLI against a real `ftll up`.
 #[path = "up/loadout.rs"]
 mod loadout;
+// Onboarding
+mod onboarding;

@@ -79,7 +79,8 @@ impl State {
 
     /// Whether live dither is on screen: the thinking strip under a streaming reply.
     pub fn live(&self) -> bool {
-        self.running()
+        // Onboarding: its running work and a wait for a machine step the same pacer.
+        self.running() || self.onboarding.open && self.onboarding.live()
     }
 
     /// The design's share of the app's poll. True when something it draws changed.

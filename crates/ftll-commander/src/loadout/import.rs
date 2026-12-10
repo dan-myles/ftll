@@ -11,14 +11,16 @@
 //! become `secret:NAME` references, with their values set aside to store encrypted on the
 //! commander. A value that names an environment variable (`${GITHUB_TOKEN}`) becomes a reference
 //! too, with the variable's value here if it is set. `deadbolt://` references stay as they are.
-//! Scanning only reads; nothing is written here.
+//! Scanning only reads. [`apply`] writes what the user kept, through a [`Sink`]: a link for
+//! `ftll loadout import`, the commander itself for onboarding (`setup.import_apply`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ftll_protocol::config::{
-    Agent, AgentMode, Item, McpServer, Part, Rule, Transport, is_deadbolt_ref, is_secret_name, parts,
+    self, Agent, AgentMode, Item, McpServer, Part, Rule, Transport, is_deadbolt_ref, is_secret_name, parts,
 };
+use ftll_protocol::lane::BlobId;
 use serde_json::Value;
 
 /// The most files and bytes one skill folder may have to be imported.
@@ -980,6 +982,137 @@ fn cursor(home: &Path, project: &Path, env: &dyn Fn(&str) -> Option<String>, sca
         if let Some(json) = read_json(&path) {
             mcp_servers(source, &path, json.get("mcpServers"), env, scan);
         }
+    }
+}
+
+// Writing an import
+
+/// Where an import writes: the commander, over a link or in process.
+pub trait Sink {
+    fn call(&self, command: config::Command) -> impl Future<Output = Result<config::Reply, String>> + Send;
+    fn put_blob(&self, bytes: Vec<u8>) -> impl Future<Output = Result<BlobId, String>> + Send;
+}
+
+/// What [`apply`] wrote.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Applied {
+    pub rev: config::Rev,
+    pub items: Vec<String>,
+    pub stored: Vec<String>,
+    pub unset: Vec<String>,
+}
+
+/// Copies `found` into the loadout `name` on the commander (made if it isn't there, an item of the
+/// same reference replaced), with each secret's value when `copy_secrets` and one was found.
+/// Secrets go first, so the loadout never names one the commander can't fill.
+pub async fn apply<S: Sink>(
+    sink: &S,
+    found: &[&Found],
+    name: &str,
+    copy_secrets: bool,
+) -> Result<Applied, String> {
+    let secrets: BTreeMap<String, &FoundSecret> = found
+        .iter()
+        .flat_map(|found| &found.secrets)
+        .map(|secret| (secret.name.clone(), secret))
+        .collect();
+    let (mut stored, mut unset) = (Vec::new(), Vec::new());
+    for (secret, found) in &secrets {
+        match (&found.value, copy_secrets) {
+            (Some(value), true) => {
+                sink.call(config::Command::SecretSet {
+                    name: secret.clone(),
+                    value: config::SecretValue(value.clone()),
+                })
+                .await?;
+                stored.push(secret.clone());
+            }
+            _ => unset.push(secret.clone()),
+        }
+    }
+    let mut items = Vec::new();
+    for found in found {
+        items.push(match &found.candidate {
+            // MCP catalog: a server goes in the catalog, the loadout names it.
+            Candidate::Item(Item::Mcp(server)) => {
+                let name = server.name.clone();
+                sink.call(config::Command::McpPut {
+                    server: server.clone(),
+                    expect: config::Expect::Any,
+                })
+                .await?;
+                Item::McpRef(config::McpRef { name })
+            }
+            Candidate::Item(item) => item.clone(),
+            Candidate::Skill {
+                name,
+                description,
+                files,
+            } => {
+                let mut stored = Vec::new();
+                for file in files {
+                    let bytes = tokio::fs::read(&file.source)
+                        .await
+                        .map_err(|error| format!("{}: {error}", file.source.display()))?;
+                    let size = bytes.len() as u64;
+                    let blob = sink.put_blob(bytes).await?;
+                    stored.push(config::SkillFile {
+                        path: file.path.clone(),
+                        blob,
+                        size,
+                        executable: file.executable,
+                    });
+                }
+                Item::Skill(config::Skill {
+                    name: name.clone(),
+                    description: description.clone(),
+                    files: stored,
+                })
+            }
+        });
+    }
+    let existing = match sink
+        .call(config::Command::LoadoutGet {
+            name: name.to_owned(),
+        })
+        .await
+    {
+        Ok(config::Reply::Loadout { saved }) => Some(*saved),
+        _ => None,
+    };
+    let (mut loadout, expect) = match existing {
+        Some(saved) => (
+            saved.loadout,
+            config::Expect::At {
+                revision: saved.revision,
+            },
+        ),
+        None => {
+            let mut loadout = config::Loadout::new(name.to_owned());
+            loadout.description = "Copied from this machine's agent setups by ftll loadout import".into();
+            (loadout, config::Expect::New)
+        }
+    };
+    let references: Vec<String> = items.iter().map(Item::reference).collect();
+    for item in items {
+        let reference = item.reference();
+        match loadout
+            .items
+            .iter_mut()
+            .find(|known| known.reference() == reference)
+        {
+            Some(known) => *known = item,
+            None => loadout.items.push(item),
+        }
+    }
+    match sink.call(config::Command::LoadoutPut { loadout, expect }).await? {
+        config::Reply::Changed { rev, .. } => Ok(Applied {
+            rev,
+            items: references,
+            stored,
+            unset,
+        }),
+        reply => Err(format!("the commander answered {reply:?}")),
     }
 }
 

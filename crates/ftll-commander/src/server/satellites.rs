@@ -121,10 +121,16 @@ pub async fn serve(
     )
     .await;
     link.close("the mirror stopped");
-    commander.remove_link(&machine, registered.generation);
-    let (gone, generation) = (machine.clone(), registered.generation);
+    // Recovery: the link goes in the same turn of the core that records the machine offline, as
+    // `register` adds it in the turn that records it online. Removed before that turn, a reader
+    // of the registry could see the machine online with no link to route to.
+    let (gone, generation, unlinking) = (machine.clone(), registered.generation, commander.clone());
     let offline = commander
-        .with(move |inner| inner.core.disconnect(&gone, &log, generation, ftll_store::now()))
+        .with(move |inner| {
+            let offline = inner.core.disconnect(&gone, &log, generation, ftll_store::now());
+            unlinking.remove_link(&gone, generation);
+            offline
+        })
         .await;
     match offline {
         Ok(true) => tracing::info!(%machine, "satellite offline"),

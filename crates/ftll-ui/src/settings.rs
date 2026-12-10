@@ -169,6 +169,14 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 .key("settings-keybindings")
                 .on_press(|s: &mut State| s.keys.page = true),
         ))
+        // Onboarding
+        .child(setting(
+            th,
+            "Setup",
+            "The commander, the agent check, your setup, tools, a project and other machines.",
+            crate::theme::button(th, "settings-setup-again", "Set up again", parts::Tone::Quiet)
+                .on_press(|s: &mut State| s.onboarding_again()),
+        ))
         .child(el().w_full().h(1.0).fill(th.line))
         .child(
             row()

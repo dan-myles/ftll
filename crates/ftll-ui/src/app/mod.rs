@@ -15,6 +15,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let th = s.theme(cx);
     ftll_design::theme::install(&th, cx);
     let window = cx.window_size();
+    // Onboarding: shown instead of the app until it is done or left.
+    if s.onboarding.open {
+        return crate::onboarding::view(s, &th, window);
+    }
     let column = col()
         .key("main-column")
         .grow(1.0)
@@ -119,6 +123,10 @@ fn window_focus(s: &mut State, focused: bool, _: &mut Tx) {
 pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     // git: the diff panel, its find, the branch picker and the bar's menus; first, so an open
     // picker gets its arrows.
+    // Onboarding: while it is open, its keys and nothing else of the app's.
+    if s.onboarding.open {
+        return crate::onboarding::on_key(s, key, tx);
+    }
     crate::settings::on_key(s, key, tx)
         // Fleet UI: the open dialog's keys.
         || crate::machines::dialogs::on_key(s, key, tx)
@@ -147,7 +155,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // Palette, keys and notifications: the palette's rows, quit-hold's hint, the menu bar.
     let palette = crate::palette::poll(s);
     let keys = crate::keys::poll(s, now, tx);
-    sidebar || thread || motion || git || terminal || palette || keys
+    // Onboarding: its live dither, and a machine joining.
+    let onboarding = s.onboarding_poll(now, tx);
+    sidebar || thread || motion || git || terminal || palette || keys || onboarding
 }
 
 /// One line about the connection or the last failure, when there is something to say.

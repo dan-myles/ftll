@@ -44,6 +44,8 @@ pub struct State {
     pub notify: crate::notify::Notify,
     // Hub core
     pub hub: crate::hub::HubUi,
+    // Onboarding
+    pub onboarding: crate::onboarding::Onboarding,
 }
 
 impl State {
@@ -74,6 +76,8 @@ impl State {
         {
             self.transcript.observe(item);
         }
+        // Onboarding: its replies, and where it is once connected.
+        self.onboarding_update(&update);
         let log = self.store.log.clone();
         let retry = self.approvals.on_update(&update);
         // Palette, keys and notifications: what the update touches, before the store takes it.
