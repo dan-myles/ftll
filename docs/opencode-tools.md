@@ -33,7 +33,8 @@ denied tools, which shows the check can see them.
 | `opencode.worktree_list` (Code Mode) | Lists worktrees | Read only |
 | `opencode.worktree_remove` (Code Mode) | Removes a worktree | Asks (`edit`) |
 | Other `opencode` namespace tools (Code Mode, 6 in all under FTLL's rules) | Read models, sessions and artifacts | Read only |
-| MCP tools, from FTLL's config or a project's | Whatever the server does | Ask, as `<server>_<tool>`. FTLL's modes ask for them everywhere but full access |
+| FTLL's own tools (its `ftll` server) | `machines` and `thread` list, read and wait read the fleet; `ask_user` asks the user; `thread` launch and send act | Ask, as `ftll_<tool>`, the call's input in the request. The reading ones and `ask_user` go through in every mode; launch and send follow the mode |
+| Other MCP tools, from FTLL's config or a project's | Whatever the server does | Ask, as `<server>_<tool>`. FTLL's modes ask for them everywhere but full access |
 
 ## Denied: they change state without asking
 
@@ -65,6 +66,13 @@ else asks: commands, edits outside auto-accept-edits, edits to OpenCode config i
 access (OpenCode loads it at once, MCP servers and plugins included), folders outside the project,
 secret files, web requests that may change something, MCP tools and their resource wrappers, and
 any action a later OpenCode adds. Full access lets everything through but publishing an artifact.
+
+FTLL's own agent tools are the one set of MCP tools let through (`policy.rs`, `FTLL_READS`):
+`ftll_machines`, `ftll_ask_user` (itself a question to the user), and `ftll_thread` when the call's
+`action` is `list`, `read` or `wait`. OpenCode's MCP wrapper asks with `*` and puts the call's input
+in the request's metadata, so FTLL reads the action there; a call with no action, or `launch` or
+`send`, follows the mode. Only a server named `ftll` can take these names: FTLL's config names its
+own, and a project's config that named another loads only once the user trusted the project.
 
 ## Known gap
 

@@ -168,6 +168,30 @@ pub const READS: &[&str] = &[
     "todowrite",
 ];
 
+/// FTLL's own agent tools that only read or ask the user, as OpenCode names them
+/// (`<server>_<tool>`): every mode lets them through. `ftll_thread` is one tool for reading and
+/// for acting; only [`FTLL_THREAD_READS`] of its actions pass, so launching and sending a thread
+/// follow the mode, as every other server's tools do.
+///
+/// Only a server named `ftll` can take these names. FTLL's config names its own; a project's
+/// config could name another, which OpenCode loads only once the user trusted the project, and a
+/// trusted project's config runs outside FTLL's modes anyway.
+pub const FTLL_READS: &[&str] = &["ftll_machines", "ftll_ask_user"];
+/// `ftll_thread` as OpenCode names it; the request's resource is the call's `action`.
+pub const FTLL_THREAD: &str = "ftll_thread";
+/// The actions of `ftll_thread` that only read.
+pub const FTLL_THREAD_READS: &[&str] = &["list", "read", "wait"];
+
+/// Whether `action` is one of FTLL's own tools reading or asking the user.
+fn ftll_reads(action: &str, resources: &[String]) -> bool {
+    FTLL_READS.contains(&action)
+        || (action == FTLL_THREAD
+            && !resources.is_empty()
+            && resources
+                .iter()
+                .all(|resource| FTLL_THREAD_READS.contains(&resource.as_str())))
+}
+
 /// An edit to OpenCode config: what it names can run as soon as OpenCode reloads it (MCP servers,
 /// plugins, formatter commands), so it asks even where edits otherwise don't.
 fn edits_opencode_config(resources: &[String]) -> bool {
@@ -187,7 +211,8 @@ fn by_mode(mode: RuntimeMode, action: &str, resources: &[String]) -> Verdict {
     if action == "artifact_publish" {
         return Verdict::Ask;
     }
-    let reads = READS.contains(&action) && !reads_a_secret(action, resources);
+    let reads =
+        (READS.contains(&action) && !reads_a_secret(action, resources)) || ftll_reads(action, resources);
     let asks = match mode {
         RuntimeMode::FullAccess => false,
         RuntimeMode::AutoAcceptEdits => !(reads || (action == "edit" && !edits_opencode_config(resources))),
@@ -399,6 +424,63 @@ mod tests {
             assert_eq!(
                 by_mode(RuntimeMode::ApprovalRequired, &action, &["*".into()]),
                 Verdict::Ask
+            );
+        }
+        // FTLL's own tools are the names OpenCode gives the tools of FTLL's server.
+        use ftll_mcp::tools::{ask, machines, thread};
+        assert_eq!(effective(ftll_mcp::SERVER, machines::NAME), "ftll_machines");
+        assert_eq!(effective(ftll_mcp::SERVER, ask::NAME), "ftll_ask_user");
+        assert_eq!(effective(ftll_mcp::SERVER, thread::NAME), FTLL_THREAD);
+        for name in FTLL_READS {
+            assert!(
+                [machines::NAME, ask::NAME]
+                    .iter()
+                    .any(|tool| effective(ftll_mcp::SERVER, tool) == *name),
+                "{name}"
+            );
+        }
+    }
+
+    // The coordinator's ruling on FTLL's agent tools: those that only read or ask the user pass in
+    // every mode; launching and sending a thread, and other servers' tools, follow the mode.
+    #[test]
+    fn ftlls_own_reading_tools_pass_and_its_acting_ones_follow_the_mode() {
+        use RuntimeMode::*;
+        let ask = |mode, action: &str, resource: &str| decide(mode, &[], action, &[resource.into()]);
+        for mode in [ApprovalRequired, Auto, AutoAcceptEdits, FullAccess] {
+            assert_eq!(ask(mode, "ftll_machines", "*"), Verdict::Allow, "{mode:?}");
+            assert_eq!(ask(mode, "ftll_ask_user", "*"), Verdict::Allow, "{mode:?}");
+            for action in FTLL_THREAD_READS {
+                assert_eq!(
+                    ask(mode, FTLL_THREAD, action),
+                    Verdict::Allow,
+                    "{mode:?} {action}"
+                );
+            }
+        }
+        for mode in [ApprovalRequired, Auto, AutoAcceptEdits] {
+            for action in ["launch", "send", "*", "fly"] {
+                assert_eq!(ask(mode, FTLL_THREAD, action), Verdict::Ask, "{mode:?} {action}");
+            }
+            assert_eq!(
+                decide(mode, &[], FTLL_THREAD, &[]),
+                Verdict::Ask,
+                "no action known"
+            );
+            assert_eq!(
+                decide(mode, &[], FTLL_THREAD, &["list".into(), "launch".into()]),
+                Verdict::Ask
+            );
+            assert_eq!(ask(mode, "executor_call", "*"), Verdict::Ask, "another server's");
+            assert_eq!(ask(mode, "ftllx_machines", "*"), Verdict::Ask);
+        }
+        assert_eq!(ask(FullAccess, FTLL_THREAD, "launch"), Verdict::Allow);
+        // Each action that passes is one the tool has.
+        for action in FTLL_THREAD_READS {
+            let args = serde_json::json!({ "action": action, "thread": "t1" });
+            assert!(
+                ftll_mcp::tools::parse::<ftll_mcp::tools::thread::Action>(&args, "").is_ok(),
+                "{action}"
             );
         }
     }

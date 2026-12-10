@@ -268,6 +268,35 @@ impl Client {
         }
     }
 
+    /// Raises a permission request as OpenCode 2.4.6's MCP tool wrapper does for a call of tool
+    /// `action` (`<server>_<tool>`) with `input`: `*`, saved as `*`, the input in its metadata.
+    /// Returns its id and the effect OpenCode's rules gave it.
+    pub async fn ask_tool_permission(
+        &self,
+        session: &SessionId,
+        action: &str,
+        input: Value,
+    ) -> Result<(ApprovalId, String)> {
+        let path = format!("/api/session/{session}/permission");
+        let request = self.request(Method::POST, &path).json(&json!({
+            "action": action, "resources": ["*"], "save": ["*"], "metadata": { "input": input },
+        }));
+        let reply: Value = self
+            .send("permission.create", request)
+            .await
+            .map_err(Failure::into_error)?
+            .json()
+            .await
+            .map_err(|e| BackendError::Other(format!("opencode permission.create: {e}")))?;
+        let field = |name: &str| reply.pointer(&format!("/data/{name}")).and_then(Value::as_str);
+        match (field("id"), field("effect")) {
+            (Some(id), Some(effect)) => Ok((ApprovalId(id.to_owned()), effect.to_owned())),
+            _ => Err(BackendError::Other(
+                "opencode permission.create returned no effect".into(),
+            )),
+        }
+    }
+
     /// Replies `always` to a permission, saving a grant for the whole repository the way
     /// OpenCode's own clients do. FTLL never sends it; tests use it to seed such a grant.
     pub async fn always_allow(&self, session: &SessionId, approval: &ApprovalId) -> Result<()> {

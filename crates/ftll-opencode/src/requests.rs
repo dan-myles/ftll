@@ -309,7 +309,16 @@ fn diff(metadata: Option<&Value>) -> Option<String> {
 
 /// What a request acts on: its resources, then any other file its edit preview changes, so every
 /// file is named even when the diff is cut.
+/// FTLL's own thread tool, as OpenCode names it (`<server>_<tool>`). OpenCode asks for an MCP
+/// tool with `*` and the call's input in `metadata.input`, so what a call does is its `action`.
+pub const FTLL_THREAD: &str = "ftll_thread";
+
 fn targets(data: &Value) -> Vec<String> {
+    if str_at(data, "action") == Some(FTLL_THREAD)
+        && let Some(action) = data.pointer("/metadata/input/action").and_then(Value::as_str)
+    {
+        return vec![action.to_owned()];
+    }
     let mut targets = strings(data.get("resources"));
     let files = data
         .pointer("/metadata/files")
@@ -931,6 +940,39 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    // FTLL's agent tools: OpenCode's MCP wrapper asks with `*` and the call's input in
+    // `metadata.input` (2.4.6), so a thread call's action is what the request is about.
+    #[test]
+    fn a_thread_tool_call_is_about_its_action() {
+        let asked = |input: Value| {
+            let (_, body) = approval(&json!({
+                "id": "per_1", "sessionID": "s", "action": FTLL_THREAD, "resources": ["*"],
+                "save": ["*"], "metadata": { "input": input },
+            }))
+            .unwrap();
+            match body {
+                TurnItemBody::ApprovalRequest { resources, .. } => resources,
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(asked(json!({"action": "list"})), ["list"]);
+        assert_eq!(asked(json!({"action": "launch", "brief": "go"})), ["launch"]);
+        assert_eq!(
+            asked(json!({})),
+            ["*"],
+            "without an action, what it asks stays as asked"
+        );
+        let (_, other) = approval(&json!({
+            "id": "per_2", "sessionID": "s", "action": "probe_touch", "resources": ["*"],
+            "metadata": { "input": {"action": "list"} },
+        }))
+        .unwrap();
+        assert!(
+            matches!(other, TurnItemBody::ApprovalRequest { resources, .. } if resources == ["*"]),
+            "another server's tool is as asked"
+        );
+    }
 
     #[test]
     fn a_form_with_a_field_ftll_cannot_show_has_no_questions() {

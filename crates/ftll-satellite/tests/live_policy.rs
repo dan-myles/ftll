@@ -134,6 +134,36 @@ async fn raise(
         .await
         .unwrap();
     assert_eq!(effect, "ask", "OpenCode asks FTLL");
+    settle(live, root, thread, action, id, started).await
+}
+
+/// As [`raise`], for a call of MCP tool `action` with `input`, as OpenCode's MCP wrapper asks.
+async fn raise_tool(
+    live: &Live,
+    root: &SessionId,
+    thread: &ThreadId,
+    action: &str,
+    input: serde_json::Value,
+) -> bool {
+    let started = Instant::now();
+    let (id, effect) = live
+        .opencode
+        .ask_tool_permission(root, action, input)
+        .await
+        .unwrap();
+    assert_eq!(effect, "ask", "OpenCode asks FTLL");
+    settle(live, root, thread, action, id, started).await.0
+}
+
+/// Whether request `id` was let through (`true`) or shown as a card, and how long that took.
+async fn settle(
+    live: &Live,
+    root: &SessionId,
+    thread: &ThreadId,
+    action: &str,
+    id: ApprovalId,
+    started: Instant,
+) -> (bool, Duration, ApprovalId) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let waiting = live.opencode.pending(root).await.unwrap();
@@ -258,6 +288,39 @@ async fn ftll_decides_each_request_under_the_mode_it_has_when_the_request_arrive
         if through { "let through" } else { "card" }
     );
     assert!(through);
+}
+
+// FTLL's agent tools, asked about as OpenCode's MCP wrapper asks (the call's input in the request's
+// metadata): in approval-required mode, those that only read or ask the user go through without a
+// card; launching or sending a thread, and another server's tool, show one.
+#[tokio::test]
+#[ignore = "needs opencode 2.x on PATH"]
+async fn ftlls_own_reading_tools_go_through_and_its_acting_ones_ask() {
+    use serde_json::json;
+    let live = start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (_client, thread, root) = thread(&live, folder.path()).await;
+    for (tool, input, expected) in [
+        ("ftll_machines", json!({}), true),
+        ("ftll_ask_user", json!({ "question": "Which branch?" }), true),
+        ("ftll_thread", json!({ "action": "list" }), true),
+        ("ftll_thread", json!({ "action": "read", "thread": "t1" }), true),
+        ("ftll_thread", json!({ "action": "wait", "thread": "t1" }), true),
+        ("ftll_thread", json!({ "action": "launch", "brief": "go" }), false),
+        (
+            "ftll_thread",
+            json!({ "action": "send", "thread": "t1", "text": "hi" }),
+            false,
+        ),
+        ("executor_call", json!({ "action": "list" }), false),
+    ] {
+        let through = raise_tool(&live, &root, &thread.id, tool, input.clone()).await;
+        println!(
+            "approval-required: {tool} {input} -> {}",
+            if through { "let through" } else { "card" }
+        );
+        assert_eq!(through, expected, "{tool} {input}");
+    }
 }
 
 // Review 3, item 9: the reviewer's probe. Under full access, 32 requests raised at once across a
