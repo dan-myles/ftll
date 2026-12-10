@@ -1,0 +1,148 @@
+//! Snapshots of git actions: the actions menu, the message sheet (written and being written), the
+//! Pull request tab with a pull request and without, Work on a pull request, and the menu on a
+//! machine without the GitHub CLI.
+
+use ftll_client::{Topic, Update};
+use ftll_protocol::git::{Forge, GitAction, GitStatus, PrChecks, PrInfo, PrReview, PrState, ThreadPr};
+use ftll_protocol::{StreamItem, ThreadId};
+use rune::TextEdit;
+
+use super::Tab;
+use super::actions::{Sheet, Work};
+use crate::app::State;
+
+const THREAD: &str = "t-stream";
+
+/// A feature branch with three files changed and two commits pushed.
+pub fn status() -> GitStatus {
+    GitStatus {
+        workspace: "/Users/you/.ftll/worktrees/ftll/outbox-answers".into(),
+        worktree: true,
+        repo: true,
+        branch: Some("ftll/outbox-answers".into()),
+        head: Some("1f2e3d4".into()),
+        upstream: Some("origin/ftll/outbox-answers".into()),
+        ahead: 0,
+        behind: 0,
+        staged: 0,
+        unstaged: 3,
+        untracked: 0,
+        conflicted: 0,
+        base: Some("origin/main".into()),
+        at: 0,
+        remote: Some("origin".into()),
+        ahead_of_base: Some(2),
+    }
+}
+
+pub fn pr(checks: PrChecks, watch: bool) -> ThreadPr {
+    ThreadPr {
+        number: 128,
+        url: "https://github.com/you/ftll/pull/128".into(),
+        state: PrState::Open,
+        checks,
+        review: PrReview::ChangesRequested,
+        title: "Deliver answers through the outbox".into(),
+        head: "ftll/outbox-answers".into(),
+        base: "main".into(),
+        watch,
+    }
+}
+
+/// The streaming thread on a feature branch, its machine signed in to GitHub.
+fn base(s: &mut State, forge: Forge) {
+    crate::scenes::streaming(s);
+    s.apply(Update::Stream {
+        topic: Topic::Thread(THREAD.into()),
+        item: StreamItem::Git(status()),
+    });
+    s.git.actions.forge.insert(THREAD.into(), forge);
+}
+
+fn ready() -> Forge {
+    Forge::Ready {
+        login: Some("you".into()),
+    }
+}
+
+/// Links `pr` to the scene's thread, in the shell and the open view, as a `thread.pr_linked`
+/// event would.
+pub fn link(s: &mut State, pr: Option<ThreadPr>) {
+    let id: ThreadId = THREAD.into();
+    if let Some(t) = s.store.shell.threads.iter_mut().find(|t| t.id == id) {
+        t.pr = pr.clone();
+    }
+    if let Some(v) = s.store.threads.get_mut(&id) {
+        v.thread.pr = pr;
+    }
+}
+
+pub fn menu(s: &mut State) {
+    base(s, ready());
+    s.git.actions.menu = true;
+}
+
+pub fn no_gh(s: &mut State) {
+    base(s, Forge::Missing);
+    s.git.actions.menu = true;
+}
+
+fn sheet_of(action: GitAction) -> Sheet {
+    let mut sheet = Sheet::new(THREAD.into(), action);
+    sheet.subject = TextEdit::new("Deliver answers through the outbox");
+    sheet.body =
+        TextEdit::new("- Outbox::answer returns the effects to deliver\n- the captain resumes on an answer");
+    sheet.title = TextEdit::new("Deliver answers through the outbox");
+    sheet.pr_body = TextEdit::new(
+        "## Summary\n- Answers reach the captain that asked, also after a restart\n\n## Testing\n- cargo test -p ftll-commander",
+    );
+    sheet
+}
+
+pub fn sheet(s: &mut State) {
+    base(s, ready());
+    s.git.actions.sheet = Some(sheet_of(GitAction::CommitPushPr));
+}
+
+pub fn sheet_writing(s: &mut State) {
+    base(s, ready());
+    let mut sheet = Sheet::new(THREAD.into(), GitAction::Commit);
+    sheet.writing = true;
+    s.git.actions.sheet = Some(sheet);
+}
+
+pub fn pr_tab(s: &mut State) {
+    base(s, ready());
+    link(s, Some(pr(PrChecks::Failing, true)));
+    s.git.open = true;
+    s.git.tab = Tab::Pr;
+}
+
+pub fn pr_tab_empty(s: &mut State) {
+    base(s, ready());
+    s.git.open = true;
+    s.git.tab = Tab::Pr;
+}
+
+pub fn work_on_pr(s: &mut State) {
+    base(s, ready());
+    let project = s.selected_project().unwrap_or_else(|| "p1".into());
+    s.git.actions.work = Some(Work {
+        field: TextEdit::new("128"),
+        found: Some(PrInfo {
+            number: 128,
+            url: "https://github.com/you/ftll/pull/128".into(),
+            title: "Deliver answers through the outbox".into(),
+            state: PrState::Open,
+            head: "ftll/outbox-answers".into(),
+            base: "main".into(),
+            author: Some("ana".into()),
+            body: String::new(),
+            same_repo: true,
+            additions: 42,
+            deletions: 7,
+            files: 3,
+        }),
+        ..Work::new(project)
+    });
+}

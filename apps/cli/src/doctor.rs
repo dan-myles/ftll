@@ -8,6 +8,7 @@
 //! service, and on macOS that `FTLL.app`'s embedded `ftll` is the version the bundle says. With a
 //! commander running, it reports how other machines reach it: its iroh key, the relay mode and
 //! whether its relay is reachable, and whether each link goes direct, on the LAN or relayed.
+//! It notes whether the GitHub CLI (`gh`, or `FTLL_GH`) is there and signed in, for pull requests.
 
 use std::io::Write;
 use std::net::{SocketAddr, TcpListener};
@@ -126,6 +127,8 @@ pub fn run(args: Vec<String>) -> ExitCode {
     };
     let services = services(options.label.as_deref());
     let mut findings = vec![opencode(options.opencode.as_deref())];
+    // Git actions
+    findings.push(github_cli());
     findings.extend(services.findings.iter().map(Finding::clone));
     findings.push(data_dir(&options.data_dir));
     findings.extend(privacy(&options.data_dir));
@@ -236,6 +239,42 @@ fn opencode(binary: Option<&Path>) -> Finding {
             "OpenCode {place} printed no version FTLL can read: {:?}.",
             output.trim()
         )),
+    }
+}
+
+// Git actions
+/// Whether pull requests can work: `gh` (or `FTLL_GH`) found and signed in. Only a note when not:
+/// FTLL runs without it and hides pull requests.
+fn github_cli() -> Finding {
+    let found = match std::env::var_os("FTLL_GH") {
+        Some(bin) => Some(PathBuf::from(bin)).filter(|p| p.is_file()),
+        None => on_path("gh"),
+    };
+    let signed_in = found.as_deref().map(|bin| {
+        let mut command = Command::new(bin);
+        command
+            .args(["auth", "status"])
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("GH_NO_UPDATE_NOTIFIER", "1");
+        output_within(command, PATIENCE).is_ok_and(|out| out.status.success())
+    });
+    github_finding(found.as_deref(), signed_in)
+}
+
+fn github_finding(found: Option<&Path>, signed_in: Option<bool>) -> Finding {
+    match (found, signed_in) {
+        (Some(bin), Some(true)) => ok(format!(
+            "The GitHub CLI at {} is signed in, so pull requests work.",
+            bin.display()
+        )),
+        (Some(bin), _) => note(format!(
+            "The GitHub CLI at {} is not signed in. Run gh auth login for pull requests.",
+            bin.display()
+        )),
+        (None, _) => note(
+            "The GitHub CLI (gh) is not on PATH. Pull requests need it: install gh, then run gh auth login."
+                .into(),
+        ),
     }
 }
 
@@ -853,6 +892,20 @@ fn versions(shown: &str, version: Option<String>, embedded: Option<String>) -> F
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Git actions
+    #[test]
+    fn the_github_cli_is_a_note_unless_signed_in() {
+        let bin = Path::new("/opt/bin/gh");
+        let signed = github_finding(Some(bin), Some(true));
+        assert_eq!(signed.verdict, Verdict::Ok);
+        let out = github_finding(Some(bin), Some(false));
+        assert_eq!(out.verdict, Verdict::Note);
+        assert!(out.sentence.contains("gh auth login"));
+        let missing = github_finding(None, None);
+        assert_eq!(missing.verdict, Verdict::Note);
+        assert!(missing.sentence.contains("not on PATH"));
+    }
 
     #[test]
     fn the_network_reads_as_sentences() {

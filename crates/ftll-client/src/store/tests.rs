@@ -26,6 +26,7 @@ fn thread(id: &str) -> Thread {
         updated_at: 0,
         sidebar: Default::default(),
         workspace: None,
+        pr: None,
         machine: None,
         runtime_mode: Default::default(),
         grants: Vec::new(),

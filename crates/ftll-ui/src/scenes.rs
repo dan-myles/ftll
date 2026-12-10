@@ -86,6 +86,17 @@ pub const SCENES: &[Scene] = &[
     ("git-worktree-bar", crate::git::scenes::worktree_bar),
     ("git-worktree-question", crate::git::scenes::worktree_question),
     ("git-worktree-dirty", crate::git::scenes::worktree_dirty),
+    // Git actions
+    ("git-actions-menu", crate::git::actions_scenes::menu),
+    ("git-actions-no-gh", crate::git::actions_scenes::no_gh),
+    ("git-actions-sheet", crate::git::actions_scenes::sheet),
+    (
+        "git-actions-sheet-writing",
+        crate::git::actions_scenes::sheet_writing,
+    ),
+    ("git-pr-tab", crate::git::actions_scenes::pr_tab),
+    ("git-pr-tab-empty", crate::git::actions_scenes::pr_tab_empty),
+    ("git-work-on-pr", crate::git::actions_scenes::work_on_pr),
     // Commander
     ("offline", crate::offline::scene),
     // terminal
@@ -166,6 +177,7 @@ fn thread(id: &str, project: &str, title: &str, status: ThreadStatus) -> Thread 
         updated_at: SCENE_EPOCH,
         sidebar: Default::default(),
         workspace: None,
+        pr: None,
         machine: None,
         runtime_mode: Default::default(),
         grants: Vec::new(),

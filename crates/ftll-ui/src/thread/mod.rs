@@ -71,6 +71,11 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         }),
         // Approvals
         waiting: crate::approvals::waiting_label(s),
+        // Git actions
+        actions: s.actions_bar().map(|mut a| {
+            a.compact = !wide;
+            a
+        }),
     };
     // The bar changes only with what it shows, so typing and streaming don't rebuild it.
     let header = memo("thread-header", hash(&bar_of), || bar(th, bar_of));
@@ -158,6 +163,8 @@ struct Bar {
     git: Option<crate::git::workspace::BarInfo>,
     /// Approvals: what waits on the user, while the agent works on.
     waiting: Option<String>,
+    // Git actions
+    actions: Option<crate::git::actions_view::ActionsInfo>,
 }
 
 /// The thread's bar: the title, its project, its state when it has one, and icon buttons for
@@ -226,6 +233,12 @@ fn bar(th: &Theme, b: Bar) -> El {
             }),
     )
     .child(el().grow(1.0))
+    // Git actions: the pull request, the quick action and its menu.
+    .children(
+        b.actions
+            .as_ref()
+            .map(|a| crate::git::actions_view::control(th, a).mr(space::X2)),
+    )
     .child(
         parts::icon_button(th, &icon::LIST_FILTER, "Tool calls")
             .key("tool-visibility")

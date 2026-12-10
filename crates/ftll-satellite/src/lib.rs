@@ -294,6 +294,12 @@ where
         .await
         .map_err(std::io::Error::other)??
     };
+    // Git actions: pull requests through `gh` (`FTLL_GH` names another), synced while this runs.
+    let gh = std::env::var_os("FTLL_GH").unwrap_or_else(|| "gh".into());
+    orchestrator
+        .git
+        .configure_forge(Arc::new(git::forge::Gh::new(gh)), git::pr::Timing::default());
+    tokio::spawn(orchestrator.clone().keep_prs());
     let server = Arc::new(
         Server::new(MachineId(config.machine), orchestrator)
             .with_blobs(config.data_dir.join(config::BLOBS))

@@ -28,6 +28,7 @@ fn thread() -> Thread {
         updated_at: 1,
         sidebar: Default::default(),
         workspace: None,
+        pr: None,
         machine: None,
         runtime_mode: Default::default(),
         grants: Vec::new(),
@@ -318,7 +319,7 @@ fn upgrading_a_database_indexes_what_it_already_holds() {
     // Back to legacy schema 3, as a database from before search (and before subjects) was.
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE search; DROP TABLE search_docs; DROP TABLE search_titles; DROP TABLE message_refs; DROP TABLE git_checkpoints;
+        "DROP TABLE search; DROP TABLE search_docs; DROP TABLE search_titles; DROP TABLE message_refs; DROP TABLE git_checkpoints; DROP TABLE git_pr_marks; DROP TABLE git_pr_wakes;
          DROP TABLE schema_versions;
          UPDATE threads SET json = json_remove(json, '$.sidebar'); PRAGMA user_version = 3;",
     )

@@ -977,6 +977,7 @@ mod tests {
                 ..ThreadSidebar::default()
             },
             workspace: None,
+            pr: None,
             machine: None,
         }
     }

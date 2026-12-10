@@ -50,6 +50,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Sidebar & thread management
     let mut overlays = sidebar::overlays(s, &th);
     overlays.extend(crate::git::workspace::overlays(s, &th, window));
+    // Git actions
+    overlays.extend(crate::git::actions_view::overlays(s, &th));
     parts::window_with(
         &th,
         s.appearance.look,

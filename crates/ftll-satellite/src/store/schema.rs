@@ -48,6 +48,26 @@ pub const SATELLITE: Subject = Subject {
         PRIMARY KEY (thread, seq)
     );
     ",
+        // 5 (git actions): what a pull request's watch has already told the agent, which linked
+        // pull requests the user unlinked, when each watch began (`git_pr_marks`); and the
+        // follow-ups owed to agents, kept until delivered (`git_pr_wakes`).
+        "
+    CREATE TABLE git_pr_marks (
+        thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+        key TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (thread, key)
+    );
+    CREATE TABLE git_pr_wakes (
+        id TEXT PRIMARY KEY,
+        thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+        text TEXT NOT NULL,
+        attempt INTEGER NOT NULL DEFAULT 0,
+        done INTEGER NOT NULL DEFAULT 0,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX git_pr_wakes_open ON git_pr_wakes (done, thread);
+    ",
     ],
     // Legacy 1 had sessions; 3 added item keys; 4 added message refs.
     legacy: &[0, 1, 1, 2, 3],

@@ -179,6 +179,15 @@ impl MachineCommand {
             | C::QuestionRespond { thread, .. }
             | C::ThreadRuntimeModeSet { thread, .. }
             | C::ThreadGrantRevoke { thread, .. } => Target::Thread(thread),
+            // Git actions
+            | C::GitMessage { thread, .. }
+            | C::GitAction { thread, .. }
+            | C::GitForge { thread }
+            | C::GitPrLink { thread, .. }
+            | C::GitPrUnlink { thread }
+            | C::GitPrWatch { thread, .. }
+            | C::GitPrRefresh { thread } => Target::Thread(thread),
+            C::GitPrResolve { project, .. } => Target::Project(project),
             C::ThreadReorder { threads } => Target::Threads(threads),
             C::ThreadSearch { .. } => Target::Fleet,
             // Commander

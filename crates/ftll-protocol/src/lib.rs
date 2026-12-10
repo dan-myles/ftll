@@ -45,7 +45,7 @@ pub mod tool;
 
 pub use command::{Command, Reply};
 pub use event::{Event, EventRecord};
-pub use git::{Diff, DiffFile, DiffKind, GitStatus, Workspace, WorkspaceChoice};
+pub use git::{Diff, DiffFile, DiffKind, GitStatus, ThreadPr, Workspace, WorkspaceChoice};
 pub use ids::{ApprovalId, LogId, MachineId, ProjectId, RequestId, RunId, Seq, ThreadId, TurnItemId};
 pub use model::{
     Answers, ApprovalDecision, ApprovalKind, FilePatch, ImagePart, ItemStatus, PermissionGrant, Project,
@@ -78,7 +78,10 @@ use serde::{Deserialize, Serialize};
 /// 16: runtime modes and grants, questions, project trust, and threads waiting on the user.
 /// 17: loadouts: `config.*` commands, replies and events, `config.apply` to satellites, and the
 /// `config.blob` uplink.
-pub const PROTOCOL_VERSION: u32 = 17;
+/// 18: taken by the executor (E1).
+/// 19: git actions and pull requests: `git.message`, `git.action`, `git.forge`, `git.pr_*`,
+/// `Thread::pr` with the `thread.pr_*` events, and `WorkspaceChoice::PullRequest`.
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

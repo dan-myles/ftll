@@ -463,7 +463,13 @@ fn deleting_a_thread_alone_in_its_worktree_asks_and_never_discards_work_unasked(
     frame(&mut rt);
     press(&mut rt, "confirm-delete-yes");
     assert!(matches!(rt.state.git.remove, Some(Remove::Ask { .. })));
-    assert!(sent.take().is_empty(), "nothing is deleted before the answer");
+    // Git actions: asking whether the machine can open pull requests is a read.
+    assert!(
+        sent.take()
+            .iter()
+            .all(|(_, c)| matches!(c, Command::GitForge { .. })),
+        "nothing is deleted before the answer"
+    );
     press(&mut rt, "worktree-delete");
     let (id, command) = sent
         .last(|c| matches!(c, Command::GitWorktreeRemove { .. }))
@@ -508,7 +514,13 @@ fn keeping_the_worktree_deletes_only_the_thread_and_cancel_deletes_nothing() {
     press(&mut rt, "confirm-delete-yes");
     key(&mut rt, Key::Escape, Mods::default());
     assert!(rt.state.git.remove.is_none());
-    assert!(sent.take().is_empty(), "cancel deletes nothing");
+    // Git actions: asking whether the machine can open pull requests is a read.
+    assert!(
+        sent.take()
+            .iter()
+            .all(|(_, c)| matches!(c, Command::GitForge { .. })),
+        "cancel deletes nothing"
+    );
 
     rt.update(|s, _| s.ask_delete("t-sqlite".into()));
     frame(&mut rt);

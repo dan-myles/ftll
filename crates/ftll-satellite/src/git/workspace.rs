@@ -146,6 +146,9 @@ async fn has_ref(dir: &Path, full: &str) -> bool {
 /// worktree being reused can't be removed in between.
 pub struct Prepared {
     pub workspace: Option<Workspace>,
+    // Git actions
+    /// The pull request a thread made for one starts linked to.
+    pub pr: Option<ftll_protocol::ThreadPr>,
     _held: Option<tokio::sync::OwnedMutexGuard<()>>,
 }
 
@@ -163,6 +166,7 @@ pub async fn prepare(
     if matches!(choice, WorkspaceChoice::Local) {
         return Ok(Prepared {
             workspace: None,
+            pr: None,
             _held: None,
         });
     }
@@ -176,6 +180,7 @@ pub async fn prepare(
         .await?
         .ok_or_else(|| bad(format!("{} is not a git repository", project.name)))?;
     let held = lock.repo_lock(&common).lock_owned().await;
+    let mut pr = None;
     let workspace = match choice {
         WorkspaceChoice::Local => None,
         WorkspaceChoice::Worktree { path } => {
@@ -221,11 +226,98 @@ pub async fn prepare(
                 worktree: true,
             })
         }
+        // Git actions
+        WorkspaceChoice::PullRequest { number } => {
+            let Some(worktrees) = &config.worktrees else {
+                return Err(RpcError::new(
+                    ErrorCode::Unsupported,
+                    "This machine has no folder for worktrees",
+                ));
+            };
+            let (path, linked) =
+                pull_request(request, project, &root, worktrees, &config.prefix, *number, lock).await?;
+            pr = Some(linked);
+            Some(Workspace {
+                path: path.to_string_lossy().into_owned(),
+                worktree: true,
+            })
+        }
     };
     Ok(Prepared {
         workspace,
+        pr,
         _held: Some(held),
     })
+}
+
+/// A worktree on pull request `number`'s head: GitHub keeps every pull request's head at
+/// `refs/pull/<n>/head` on its repository, forks included. A head in the same repository becomes
+/// the branch's upstream, so a push from the thread updates the pull request.
+async fn pull_request(
+    request: &RequestId,
+    project: &Project,
+    root: &Path,
+    worktrees: &Path,
+    prefix: &str,
+    number: u64,
+    git_state: &super::Git,
+) -> Result<(PathBuf, ftll_protocol::ThreadPr), RpcError> {
+    let forge = git_state.forge();
+    if let Some(why) = forge.status().await.why() {
+        return Err(RpcError::new(ErrorCode::Unsupported, why));
+    }
+    let detail = forge
+        .view(root, &number.to_string())
+        .await
+        .map_err(super::pr::forge_error)?
+        .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("No pull request #{number}")))?;
+    let remotes = git(root, ["remote"]).output().await.map_err(git_error)?;
+    let remotes: Vec<String> = remotes
+        .lines()
+        .map(str::to_owned)
+        .filter(|r| !r.is_empty())
+        .collect();
+    let remote = super::ops::push_remote(None, &remotes)
+        .ok_or_else(|| conflict("This repository has no remote to fetch the pull request from"))?;
+    let local = format!("refs/ftll/pr/{number}");
+    let fetch = format!("+refs/pull/{number}/head:{local}");
+    git(
+        root,
+        ["fetch", "--no-tags", "--quiet", remote.as_str(), fetch.as_str()],
+    )
+    .deadline(super::actions::SLOW)
+    .output()
+    .await
+    .map_err(git_error)?;
+    let title = slug(&detail.title);
+    let stem: String = format!("pr-{number}-{title}").chars().take(48).collect();
+    let stem = stem.trim_end_matches('-').to_owned();
+    let name = Some(slug(&project.name)).filter(|s| !s.is_empty());
+    let folder = worktrees.join(name.unwrap_or_else(|| "project".into()));
+    let path = make(root, &folder, prefix, &stem, &local, request).await?;
+    if detail.same_repo && !detail.head.is_empty() {
+        let tracking = format!("+refs/heads/{0}:refs/remotes/{remote}/{0}", detail.head);
+        let fetched = git(
+            root,
+            [
+                "fetch",
+                "--no-tags",
+                "--quiet",
+                remote.as_str(),
+                tracking.as_str(),
+            ],
+        )
+        .deadline(super::actions::SLOW)
+        .output()
+        .await;
+        if fetched.is_ok() {
+            let upstream = format!("{remote}/{}", detail.head);
+            let _ = git(&path, ["branch", "--set-upstream-to", upstream.as_str()])
+                .output()
+                .await;
+        }
+    }
+    Ok((path, detail.thread_pr(false)))
 }
 
 async fn current_branch(dir: &Path) -> Result<Option<String>, RpcError> {

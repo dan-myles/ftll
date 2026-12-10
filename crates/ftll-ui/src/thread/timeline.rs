@@ -507,6 +507,7 @@ mod tests {
                 updated_at: 0,
                 sidebar: Default::default(),
                 workspace: None,
+                pr: None,
                 machine: None,
             },
             runs: runs

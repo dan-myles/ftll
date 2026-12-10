@@ -9,6 +9,8 @@ use crate::model::{Answers, ApprovalDecision, PermissionGrant, Project, ProjectT
 use crate::sidebar::{Placement, SearchHit, Shelf};
 // git
 use crate::git::{Commit, Diff, DiffKind, GitRef, WorkspaceChoice, WorktreeInfo};
+// Git actions
+use crate::git::{CommitMessage, Forge, GitAction, GitActionDone, GitMessage, PrInfo, PrText};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command")]
@@ -171,6 +173,42 @@ pub enum Command {
     /// that reads the config only goes on while the project is trusted.
     #[serde(rename = "project.trust.set")]
     ProjectTrustSet { project: ProjectId, trust: ProjectTrust },
+    // Git actions
+    /// Draft the messages `action` needs, written by the thread's model from its diff and
+    /// conversation. Nothing runs: the user edits them and sends `git.action`.
+    #[serde(rename = "git.message")]
+    GitMessage { thread: ThreadId, action: GitAction },
+    /// Commit (everything not committed, untracked files included), push, open a pull request, or
+    /// a combination, in that order, with these messages. A step whose work is already done (a
+    /// retry after a crash) is skipped: nothing to commit, nothing to push, a pull request already
+    /// open for the branch.
+    #[serde(rename = "git.action")]
+    GitAction {
+        thread: ThreadId,
+        action: GitAction,
+        #[serde(default)]
+        commit: Option<CommitMessage>,
+        #[serde(default)]
+        pr: Option<PrText>,
+    },
+    /// Whether this machine can work with pull requests ([`Reply::Forge`]).
+    #[serde(rename = "git.forge")]
+    GitForge { thread: ThreadId },
+    /// Link pull request `pr` (a number or a URL) to the thread, replacing any other.
+    #[serde(rename = "git.pr_link")]
+    GitPrLink { thread: ThreadId, pr: String },
+    /// Unlink the thread's pull request. It isn't linked again by its branch.
+    #[serde(rename = "git.pr_unlink")]
+    GitPrUnlink { thread: ThreadId },
+    /// Tell the thread's agent when checks fail or reviews and comments come in, or stop.
+    #[serde(rename = "git.pr_watch")]
+    GitPrWatch { thread: ThreadId, watch: bool },
+    /// Read the linked pull request again now. Its new state arrives as an event.
+    #[serde(rename = "git.pr_refresh")]
+    GitPrRefresh { thread: ThreadId },
+    /// Look pull request `pr` (a number or a URL) up in the project's repository.
+    #[serde(rename = "git.pr_resolve")]
+    GitPrResolve { project: ProjectId, pr: String },
     // Commander
     /// Add a folder on this machine as its checkout of `project`, a project another machine
     /// already has: a commander sends it for `placement.project_add` with a project. The same
@@ -266,6 +304,19 @@ pub enum Reply {
     },
     Commits {
         commits: Vec<Commit>,
+    },
+    // Git actions
+    GitMessage {
+        message: GitMessage,
+    },
+    GitActionDone {
+        done: GitActionDone,
+    },
+    Forge {
+        forge: Forge,
+    },
+    PullRequest {
+        pr: PrInfo,
     },
     // Commander
     /// The answer to [`crate::machine::Command::List`].

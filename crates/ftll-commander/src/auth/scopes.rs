@@ -49,7 +49,10 @@ fn command_scope(command: &Command) -> Scope {
         | Command::GitRefs { .. }
         | Command::GitWorktrees { .. }
         | Command::GitDiff { .. }
-        | Command::GitCommits { .. } => Scope::Read,
+        | Command::GitCommits { .. }
+        // Git actions
+        | Command::GitForge { .. }
+        | Command::GitPrResolve { .. } => Scope::Read,
         Command::ProjectAdd { .. }
         | Command::ThreadCreate { .. }
         | Command::MessageSend { .. }
@@ -72,6 +75,13 @@ fn command_scope(command: &Command) -> Scope {
         | Command::GitBranchCreate { .. }
         | Command::GitSwitch { .. }
         | Command::GitWorktreeRemove { .. }
+        // Git actions: drafting a message runs the thread's model, which costs.
+        | Command::GitMessage { .. }
+        | Command::GitAction { .. }
+        | Command::GitPrLink { .. }
+        | Command::GitPrUnlink { .. }
+        | Command::GitPrWatch { .. }
+        | Command::GitPrRefresh { .. }
         // Commander
         | Command::ProjectAttach { .. }
         // Approvals: answering requests and questions, a thread's mode and grants, the mode new

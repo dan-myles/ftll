@@ -5,6 +5,11 @@
 //! in a worktree of the project. Its status arrives on the thread's own subscription as
 //! [`crate::StreamItem::Git`], whenever the satellite sees the checkout change; everything else is
 //! asked for with a `git.*` command. Large diffs travel as blobs on a lane ([`crate::lane`]).
+//!
+//! Git actions (commit, push, open a pull request, and the three combined) run on the satellite
+//! too, with a message the user saw and could edit first (`git.message` drafts one with the
+//! thread's model). A pull request a thread made or found is the thread's [`ThreadPr`], kept in
+//! the log (`thread.pr_*` events) so every client's sidebar sees it.
 
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +50,9 @@ pub enum WorkspaceChoice {
     },
     /// A worktree the project already has, by its path.
     Worktree { path: String },
+    // Git actions
+    /// A new worktree checked out on pull request `number`'s head, linked to it.
+    PullRequest { number: u64 },
 }
 
 /// A workspace's git state, as `git status` reports it.
@@ -72,6 +80,14 @@ pub struct GitStatus {
     pub base: Option<String>,
     /// When the satellite read it.
     pub at: Millis,
+    // Git actions
+    /// The remote a push goes to: the upstream's, else `origin`, else the only one. `None` with
+    /// no remote at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    /// Commits on HEAD that `base` doesn't have: what a pull request would carry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ahead_of_base: Option<u32>,
 }
 
 impl GitStatus {
@@ -180,6 +196,206 @@ pub struct Commit {
 
 /// Why `git.worktree_remove` refused.
 pub const DIRTY_WORKTREE: &str = "The worktree has uncommitted changes";
+
+// Git actions
+
+/// Longest commit subject or pull request title a satellite takes.
+pub const MAX_SUBJECT: usize = 256;
+/// Longest commit or pull request body a satellite takes (GitHub's own limit).
+pub const MAX_BODY: usize = 65_536;
+/// Longest pull request reference (a number or a URL).
+pub const MAX_PR_REF: usize = 512;
+
+/// What a git action does, always in this order: commit, push, open a pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitAction {
+    Commit,
+    Push,
+    /// Push, then open a pull request: a branch needs to be on the remote before one can.
+    CreatePr,
+    CommitPush,
+    CommitPushPr,
+}
+
+impl GitAction {
+    pub fn commits(self) -> bool {
+        matches!(self, Self::Commit | Self::CommitPush | Self::CommitPushPr)
+    }
+
+    pub fn pushes(self) -> bool {
+        !matches!(self, Self::Commit)
+    }
+
+    pub fn opens_pr(self) -> bool {
+        matches!(self, Self::CreatePr | Self::CommitPushPr)
+    }
+
+    /// What a button running it says.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Commit => "Commit",
+            Self::Push => "Push",
+            Self::CreatePr => "Push & create PR",
+            Self::CommitPush => "Commit & push",
+            Self::CommitPushPr => "Commit, push & PR",
+        }
+    }
+}
+
+/// A commit's message: its subject line and an optional body.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct CommitMessage {
+    pub subject: String,
+    #[serde(default)]
+    pub body: String,
+}
+
+/// A pull request's title and description.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct PrText {
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    /// Open it as a draft.
+    #[serde(default)]
+    pub draft: bool,
+}
+
+/// What `git.message` drafted for an action. Only the parts the action needs are filled.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct GitMessage {
+    pub commit: Option<CommitMessage>,
+    pub pr: Option<PrText>,
+    /// Why nothing was written for a part the action needs (the backend can't write text, or the
+    /// model gave nothing usable), for the editor to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unwritten: Option<String>,
+}
+
+/// What a `git.action` did.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct GitActionDone {
+    /// The new commit, abbreviated.
+    pub commit: Option<String>,
+    /// The branch on the remote it pushed to, as `origin/feat/x`.
+    pub pushed: Option<String>,
+    /// The pull request it opened, or found already open for the branch.
+    pub pr: Option<ThreadPr>,
+}
+
+/// A pull request's state, as the forge says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrState {
+    #[default]
+    Open,
+    Draft,
+    Merged,
+    Closed,
+}
+
+impl PrState {
+    /// Open or draft: still changing, so worth following.
+    pub fn is_open(self) -> bool {
+        matches!(self, Self::Open | Self::Draft)
+    }
+}
+
+/// Its checks, summed up: any failing is failing, else any still running is pending.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrChecks {
+    Pending,
+    Passing,
+    Failing,
+    /// No checks reported.
+    #[default]
+    None,
+}
+
+/// Its review decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrReview {
+    Approved,
+    ChangesRequested,
+    #[default]
+    None,
+}
+
+/// The pull request a thread is linked to, as last synced: on [`crate::Thread::pr`], so the
+/// sidebar shows it for every thread.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct ThreadPr {
+    pub number: u64,
+    pub url: String,
+    pub state: PrState,
+    pub checks: PrChecks,
+    pub review: PrReview,
+    #[serde(default)]
+    pub title: String,
+    /// The branch it merges from, and into.
+    #[serde(default)]
+    pub head: String,
+    #[serde(default)]
+    pub base: String,
+    /// The thread's agent hears about failing checks and new reviews and comments.
+    #[serde(default)]
+    pub watch: bool,
+}
+
+/// Whether a machine can work with pull requests, through the GitHub CLI.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Forge {
+    /// Not known yet.
+    #[default]
+    Unknown,
+    /// `gh` is installed and signed in, as `login`.
+    Ready { login: Option<String> },
+    /// No `gh` on this machine.
+    Missing,
+    /// `gh` is installed but not signed in.
+    SignedOut,
+}
+
+impl Forge {
+    pub fn ready(&self) -> bool {
+        matches!(self, Self::Ready { .. })
+    }
+
+    /// One line on why pull requests aren't available, or `None` when they are (or it isn't
+    /// known yet).
+    pub fn why(&self) -> Option<&'static str> {
+        match self {
+            Self::Missing => {
+                Some("Pull requests need the GitHub CLI. Install gh on this machine, then run gh auth login.")
+            }
+            Self::SignedOut => Some("Pull requests need GitHub sign-in. Run gh auth login on this machine."),
+            Self::Ready { .. } | Self::Unknown => None,
+        }
+    }
+}
+
+/// A pull request as `git.pr_resolve` finds it, before a thread works on it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PrInfo {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    pub state: PrState,
+    pub head: String,
+    pub base: String,
+    pub author: Option<String>,
+    /// Its description, cut to a few thousand characters.
+    pub body: String,
+    /// Its head branch lives in the same repository, so a push from the thread updates it.
+    pub same_repo: bool,
+    pub additions: u32,
+    pub deletions: u32,
+    pub files: u32,
+}
 
 #[cfg(test)]
 mod tests {

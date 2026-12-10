@@ -73,7 +73,7 @@ which is how "the commander never runs a model" is enforced by the build.
 | `shell` | The sidebar stream's snapshot: every project and thread |
 | `thread` | One thread's snapshot: its runs and items |
 | `sidebar` | Where threads and projects sit (shelf, rank, unread; pinned, archived, scratch), the rules both sides apply to them, and search hits |
-| `git` | Where a thread works (`Workspace`, `WorkspaceChoice` on `thread.create`), its `GitStatus` (on the thread stream as `StreamItem::Git`), branches, worktrees, diff kinds and commits; `git.*` commands (protocol 8) |
+| `git` | Where a thread works (`Workspace`, `WorkspaceChoice` on `thread.create`), its `GitStatus` (on the thread stream as `StreamItem::Git`), branches, worktrees, diff kinds and commits; `git.*` commands (protocol 8). Git actions and pull requests: `git.message`, `git.action`, `git.forge`, `git.pr_*`, `ThreadPr` on `Thread::pr` with the `thread.pr_*` events (protocol 16) |
 | `terminal` | Terminal ids and sizes, `TerminalInfo`, the frames on a terminal's lane (output, reset with a mode preamble, resize, exit, close) and their bounds; `terminal_*` requests (protocol 15) |
 
 A request id is chosen by the client and unique across reconnects. The daemon runs each command's
@@ -258,6 +258,24 @@ beside an agent using git in the same checkout. What git prints is read by pure 
   worktree refuses uncommitted changes unless forced, and refuses while another thread works there.
   Read-only commands (`git.refs`, `git.diff`, `git.commits`, `git.worktrees`, `git.refresh`) store
   no receipt; changes are idempotent by request id like every command.
+- **Git actions** (`git/actions.rs`). `git.message` asks the thread's backend for a commit message
+  and a pull request's text (`Backend::generate_text`, behind `Capabilities::generate_text`; the
+  model sees the conversation and the diff), and runs nothing: the app's sheet shows them for
+  editing, and only `git.action` runs commit, push and open a pull request, in that order, under
+  the repository's lock. Each step re-reads the status there and is skipped when its work is done
+  (nothing to commit, nothing to push, a pull request already open for the branch), so a retry
+  after a crash finishes the action and a second click can't double it. An action that opens a
+  pull request is refused before it commits when `gh` isn't ready.
+- **Pull requests** (`git/forge.rs`, `git/pr.rs`). GitHub through the user's own `gh` (or
+  `FTLL_GH`), behind a `Forge` trait. A thread's pull request is `Thread::pr`, changed only by
+  `thread.pr_linked`, `thread.pr_updated` and `thread.pr_unlinked`, so the commander's mirror
+  and every sidebar carry it. One loop (`keep_prs`) reads linked, open pull requests on a
+  schedule with backoff and a rate-limit pause, links ones found on a thread's branch, and
+  delivers follow-ups. A watch's news (new failing check runs, new reviews and comments) is
+  marked in `git_pr_marks` and queued in `git_pr_wakes` in the transaction that records the
+  read; a follow-up is sent with `message.send` once the agent is free, under the request id
+  `prwake-<id>-<attempt>`, so a crash after sending replays the receipt instead of sending
+  again. Every change to one thread's pull request runs under that thread's lock.
 - **Status is pushed.** A thread subscription also carries its workspace's `GitStatus`. One
   watcher per folder, shared by every subscriber: `notify` on the repository's git folders (HEAD,
   index, refs, packed refs; object and log writes ignored), a turn ending in it, `git.refresh` (the

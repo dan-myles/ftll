@@ -108,6 +108,8 @@ pub fn body(s: &State, th: &Theme) -> El {
         Tab::Terminal => placeholder(th, "Terminal", "Terminals for this thread open here."),
         Tab::Files => placeholder(th, "Files", "This thread's files open here."),
         Tab::Plan => plan(s, th),
+        // Git actions
+        Tab::Pr => super::actions_view::tab(s, th),
     }
 }
 
@@ -116,6 +118,10 @@ pub fn tabs(s: &State) -> Vec<Tab> {
     let mut tabs = vec![Tab::Diff, Tab::Terminal, Tab::Files];
     if latest_plan(s).is_some() {
         tabs.push(Tab::Plan);
+    }
+    // Git actions: once the thread has a pull request, or its machine can open one.
+    if s.thread_pr().is_some() || s.thread_forge().ready() {
+        tabs.push(Tab::Pr);
     }
     tabs
 }

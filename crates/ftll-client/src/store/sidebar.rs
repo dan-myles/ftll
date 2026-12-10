@@ -70,6 +70,7 @@ mod tests {
             updated_at,
             sidebar: Default::default(),
             workspace: None,
+            pr: None,
             machine: None,
         }
     }

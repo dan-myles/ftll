@@ -97,6 +97,8 @@ fn status(branch: &str, worktree: bool) -> GitStatus {
         conflicted: 0,
         base: Some("origin/main".into()),
         at: 0,
+        remote: Some("origin".into()),
+        ahead_of_base: Some(2),
     }
 }
 

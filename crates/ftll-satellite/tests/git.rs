@@ -793,3 +793,1005 @@ async fn a_large_diff_comes_as_a_blob_on_a_lane() {
     );
     daemon.stop();
 }
+
+// Git actions
+mod actions {
+    // Git actions and pull requests on a satellite, against real temporary repositories with a bare
+    // remote, and a fake `gh` (a shell script answering from canned JSON) for GitHub: commit, push
+    // and the combined actions; messages drafted by the thread's model and edited; linking; status
+    // sync from open through failing and passing checks to merged; a watch waking the agent once
+    // per new failure or review; read backoff, rate limits and stopping; and no `gh` at all.
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+
+    use ftll_protocol::git::{
+        CommitMessage, Forge, GitAction, PrChecks, PrReview, PrState, PrText, ThreadPr, WorkspaceChoice,
+    };
+    use ftll_protocol::{Command, ErrorCode, Project, Reply, RequestId, Thread, ThreadId, ThreadStatus};
+    use ftll_satellite::git::Config;
+    use ftll_satellite::git::forge::Gh;
+    use ftll_satellite::git::pr::Timing;
+    use ftll_testkit::{Client, Daemon};
+
+    const WAIT: Duration = Duration::from_secs(15);
+
+    fn sh(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    fn write(dir: &Path, file: &str, text: &str) {
+        let path = dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// A repository on `main` with one commit, pushed to a bare remote it tracks, with an identity
+    /// for the satellite's commits.
+    fn repo(root: &Path) -> (PathBuf, PathBuf) {
+        let upstream = root.join("upstream.git");
+        let work = root.join("app");
+        std::fs::create_dir_all(&work).unwrap();
+        sh(
+            root,
+            &["init", "-q", "--bare", "-b", "main", upstream.to_str().unwrap()],
+        );
+        sh(&work, &["init", "-q", "-b", "main"]);
+        sh(&work, &["config", "user.name", "Test"]);
+        sh(&work, &["config", "user.email", "test@example.com"]);
+        write(&work, "README.md", "# app\n");
+        sh(&work, &["add", "-A"]);
+        sh(&work, &["commit", "-q", "-m", "first"]);
+        sh(&work, &["remote", "add", "origin", upstream.to_str().unwrap()]);
+        sh(&work, &["push", "-q", "-u", "origin", "main"]);
+        sh(&work, &["remote", "set-head", "origin", "main"]);
+        (work.canonicalize().unwrap(), upstream)
+    }
+
+    /// A fake `gh` in `dir`: it logs each call to `calls`, is signed in while `authed` exists (as
+    /// the login in `login`), answers `pr view` with `view.json` (none while it's missing), fails
+    /// every call while `fail` exists and hits the rate limit while `rate` does, and on `pr create`
+    /// moves `created.json` to `view.json` and prints its URL.
+    struct FakeGh {
+        dir: PathBuf,
+    }
+
+    const SCRIPT: &str = r#"#!/bin/sh
+    d="$(cd "$(dirname "$0")" && pwd)"
+    echo "$*" >> "$d/calls"
+    if [ -f "$d/rate" ]; then echo "API rate limit exceeded for user ID 1." >&2; exit 1; fi
+    if [ -f "$d/fail" ]; then echo "HTTP 502: Bad Gateway" >&2; exit 1; fi
+    case "$1 $2" in
+      "auth status")
+        if [ -f "$d/authed" ]; then echo "Logged in"; exit 0; fi
+        echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2; exit 1 ;;
+      "api user") cat "$d/login"; exit 0 ;;
+      "pr view")
+        if [ -f "$d/view.json" ]; then cat "$d/view.json"; exit 0; fi
+        echo "no pull requests found for branch \"$3\"" >&2; exit 1 ;;
+      "pr create")
+        mv "$d/created.json" "$d/view.json"
+        echo "Creating pull request"
+        echo "https://github.com/o/app/pull/12"
+        exit 0 ;;
+    esac
+    echo "unknown command $*" >&2
+    exit 1
+    "#;
+
+    impl FakeGh {
+        fn new(root: &Path) -> Self {
+            let dir = root.join("gh");
+            std::fs::create_dir_all(&dir).unwrap();
+            let bin = dir.join("gh");
+            std::fs::write(&bin, SCRIPT).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            std::fs::write(dir.join("authed"), "").unwrap();
+            std::fs::write(dir.join("login"), "me\n").unwrap();
+            Self { dir }
+        }
+
+        fn bin(&self) -> PathBuf {
+            self.dir.join("gh")
+        }
+
+        fn set(&self, file: &str, on: bool) {
+            let path = self.dir.join(file);
+            if on {
+                std::fs::write(path, "").unwrap();
+            } else {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+
+        fn view(&self, json: &str) {
+            std::fs::write(self.dir.join("view.json"), json).unwrap();
+        }
+
+        fn will_create(&self, json: &str) {
+            std::fs::write(self.dir.join("created.json"), json).unwrap();
+        }
+
+        fn calls(&self) -> Vec<String> {
+            std::fs::read_to_string(self.dir.join("calls"))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        }
+
+        fn count(&self, starts: &str) -> usize {
+            self.calls().iter().filter(|c| c.starts_with(starts)).count()
+        }
+    }
+
+    /// `gh pr view --json` for pull request 12 from `feat/x` into `main`.
+    fn pr_json(state: &str, checks: &str, decision: &str, remarks: &str) -> String {
+        format!(
+            r#"{{"number":12,"url":"https://github.com/o/app/pull/12","title":"Scripted change",
+            "state":"{state}","isDraft":false,"headRefName":"feat/x","baseRefName":"main",
+            "headRefOid":"0123456789","reviewDecision":"{decision}","statusCheckRollup":[{checks}],
+            "reviews":[{remarks}],"comments":[],"author":{{"login":"me"}},"body":"Body",
+            "isCrossRepository":false,"additions":1,"deletions":0,"changedFiles":1}}"#
+        )
+    }
+
+    const FAILING: &str =
+        r#"{"name":"test","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://ci/run/1"}"#;
+    const RERUN_FAILING: &str =
+        r#"{"name":"test","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://ci/run/2"}"#;
+    const PASSING: &str =
+        r#"{"name":"test","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://ci/run/3"}"#;
+    const PENDING: &str = r#"{"name":"test","status":"IN_PROGRESS","conclusion":""}"#;
+
+    /// A review comment. (Not "changes requested": the scripted agent takes any message with
+    /// "hang" in it as one to hang on.)
+    fn review(id: &str, who: &str, body: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","author":{{"login":"{who}"}},"body":"{body}","state":"COMMENTED","submittedAt":"2099-01-01T00:00:00Z"}}"#
+        )
+    }
+
+    /// Reads an hour apart, backing off to at most six hours, so a test drives every read itself
+    /// (`pr_sync`, `pr_pass` with `due_now`); threads are searched for pull requests on every pass.
+    fn timing() -> Timing {
+        Timing {
+            open: Duration::from_secs(3600),
+            idle: Duration::from_secs(3600),
+            backoff_max: Duration::from_secs(6 * 3600),
+            rate_pause: Duration::from_secs(3600),
+            discover: Duration::ZERO,
+            ..Timing::default()
+        }
+    }
+
+    async fn daemon(data: &Path, gh: &Path) -> Daemon {
+        let daemon = Daemon::start(data).await;
+        daemon.orchestrator.git.configure(Config {
+            worktrees: Some(data.join("worktrees")),
+            prefix: "ftll/".into(),
+            blobs: Some(data.join(ftll_satellite::config::BLOBS)),
+        });
+        daemon
+            .orchestrator
+            .git
+            .configure_forge(Arc::new(Gh::new(gh)), timing());
+        daemon
+    }
+
+    async fn project(client: &mut Client, path: &Path) -> Project {
+        match client
+            .command(Command::ProjectAdd {
+                path: path.to_str().unwrap().into(),
+            })
+            .await
+        {
+            Ok(Reply::Project { project }) => project,
+            other => panic!("expected a project, got {other:?}"),
+        }
+    }
+
+    async fn thread_in(client: &mut Client, project: &Project, workspace: WorkspaceChoice) -> Thread {
+        match client
+            .command(Command::ThreadCreate {
+                project: project.id.clone(),
+                title: Some("Work".into()),
+                model: None,
+                workspace,
+            })
+            .await
+        {
+            Ok(Reply::Thread { thread }) => thread,
+            other => panic!("expected a thread, got {other:?}"),
+        }
+    }
+
+    async fn stored(daemon: &Daemon, thread: &ThreadId) -> Thread {
+        let id = thread.clone();
+        daemon
+            .orchestrator
+            .read(move |store| store.thread(&id))
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn pr_of(daemon: &Daemon, thread: &ThreadId) -> Option<ThreadPr> {
+        stored(daemon, thread).await.pr
+    }
+
+    fn commit(subject: &str) -> Option<CommitMessage> {
+        Some(CommitMessage {
+            subject: subject.into(),
+            body: String::new(),
+        })
+    }
+
+    fn pr_text() -> Option<PrText> {
+        Some(PrText {
+            title: "Scripted change".into(),
+            body: "## Summary".into(),
+            draft: false,
+        })
+    }
+
+    async fn act(
+        client: &mut Client,
+        thread: &Thread,
+        action: GitAction,
+        commit: Option<CommitMessage>,
+        pr: Option<PrText>,
+    ) -> Result<Reply, ftll_protocol::RpcError> {
+        client
+            .command(Command::GitAction {
+                thread: thread.id.clone(),
+                action,
+                commit,
+                pr,
+            })
+            .await
+    }
+
+    fn remote_log(upstream: &Path, branch: &str) -> String {
+        sh(upstream, &["log", "--format=%s", branch])
+    }
+
+    /// Waits on the log's live events, never a clock, until `thread` has no run going.
+    async fn idle(daemon: &Daemon, thread: &ThreadId) {
+        let mut live = daemon.orchestrator.live();
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while stored(daemon, thread).await.status == ThreadStatus::Running {
+            let _ = tokio::time::timeout_at(deadline, live.recv())
+                .await
+                .expect("the thread to go idle");
+        }
+    }
+
+    /// Reads the pull request now, then delivers what the watch owes once the agent is free.
+    async fn sync_and_tell(daemon: &Daemon, thread: &ThreadId) {
+        daemon.orchestrator.pr_sync(thread, true).await.unwrap();
+        idle(daemon, thread).await;
+        daemon.orchestrator.pr_deliver().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn commit_push_and_the_combined_actions_reach_a_bare_remote() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (work, upstream) = repo(root.path());
+        let gh = FakeGh::new(root.path());
+        let daemon = daemon(data.path(), &gh.bin()).await;
+        let mut client = Client::connect(daemon.addr).await;
+        let project = project(&mut client, &work).await;
+        let thread = thread_in(&mut client, &project, WorkspaceChoice::Local).await;
+
+        // Commit alone: everything, untracked files included, under the edited message.
+        write(&work, "src/a.rs", "fn a() {}\n");
+        write(&work, "README.md", "# app!\n");
+        let done = act(&mut client, &thread, GitAction::Commit, commit("Add a"), None).await;
+        let Ok(Reply::GitActionDone { done }) = done else {
+            panic!("{done:?}")
+        };
+        assert!(done.commit.is_some() && done.pushed.is_none());
+        assert_eq!(sh(&work, &["log", "-1", "--format=%s"]).trim(), "Add a");
+        assert_eq!(sh(&work, &["status", "--porcelain"]), "");
+        // Nothing left: a second commit is refused rather than made empty.
+        let again = act(&mut client, &thread, GitAction::Commit, commit("Again"), None).await;
+        assert_eq!(again.unwrap_err().code, ErrorCode::Conflict);
+
+        // Push alone, then nothing to push.
+        let pushed = act(&mut client, &thread, GitAction::Push, None, None).await;
+        assert!(
+            matches!(pushed, Ok(Reply::GitActionDone { ref done }) if done.pushed.as_deref() == Some("origin/main"))
+        );
+        assert_eq!(remote_log(&upstream, "main").lines().next(), Some("Add a"));
+        let nothing = act(&mut client, &thread, GitAction::Push, None, None).await;
+        assert_eq!(nothing.unwrap_err().code, ErrorCode::Conflict);
+
+        // Commit and push in one.
+        write(&work, "src/b.rs", "fn b() {}\n");
+        act(&mut client, &thread, GitAction::CommitPush, commit("Add b"), None)
+            .await
+            .unwrap();
+        assert_eq!(remote_log(&upstream, "main").lines().next(), Some("Add b"));
+
+        // On a new branch with no upstream: commit, push (setting it) and open a pull request.
+        client
+            .command(Command::GitBranchCreate {
+                thread: thread.id.clone(),
+                name: "feat/x".into(),
+                from: None,
+            })
+            .await
+            .unwrap();
+        write(&work, "src/c.rs", "fn c() {}\n");
+        gh.will_create(&pr_json("OPEN", PENDING, "", ""));
+        let done = act(
+            &mut client,
+            &thread,
+            GitAction::CommitPushPr,
+            commit("Add c"),
+            pr_text(),
+        )
+        .await;
+        let Ok(Reply::GitActionDone { done }) = done else {
+            panic!("{done:?}")
+        };
+        assert_eq!(done.pushed.as_deref(), Some("origin/feat/x"));
+        let pr = done.pr.unwrap();
+        assert_eq!(
+            (pr.number, pr.state, pr.checks),
+            (12, PrState::Open, PrChecks::Pending)
+        );
+        assert_eq!(remote_log(&upstream, "feat/x").lines().next(), Some("Add c"));
+        assert_eq!(
+            sh(&work, &["rev-parse", "--abbrev-ref", "feat/x@{upstream}"]).trim(),
+            "origin/feat/x"
+        );
+        assert!(
+            gh.calls()
+                .iter()
+                .any(|c| c.starts_with("pr create --head feat/x --base main --title Scripted change"))
+        );
+        // Linked on the thread, in the log, for every client.
+        assert_eq!(pr_of(&daemon, &thread.id).await.map(|p| p.number), Some(12));
+
+        // The same action again under a new request id: nothing to commit or push, and the pull
+        // request already open is found, not opened twice.
+        let again = act(
+            &mut client,
+            &thread,
+            GitAction::CommitPushPr,
+            commit("Add c"),
+            pr_text(),
+        )
+        .await;
+        assert!(
+            matches!(again, Ok(Reply::GitActionDone { ref done }) if done.commit.is_none() && done.pushed.is_none() && done.pr.is_some())
+        );
+        assert_eq!(gh.count("pr create"), 1);
+        daemon.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_commits_at_once_make_one() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (work, _) = repo(root.path());
+        let gh = FakeGh::new(root.path());
+        let daemon = daemon(data.path(), &gh.bin()).await;
+        let mut first = Client::connect(daemon.addr).await;
+        let mut second = Client::connect(daemon.addr).await;
+        let project = project(&mut first, &work).await;
+        let thread = thread_in(&mut first, &project, WorkspaceChoice::Local).await;
+        write(&work, "src/a.rs", "fn a() {}\n");
+        let (a, b) = tokio::join!(
+            act(&mut first, &thread, GitAction::Commit, commit("One"), None),
+            act(&mut second, &thread, GitAction::Commit, commit("Two"), None),
+        );
+        assert_eq!([&a, &b].iter().filter(|r| r.is_ok()).count(), 1, "{a:?} {b:?}");
+        assert_eq!(sh(&work, &["rev-list", "--count", "HEAD"]).trim(), "2");
+        daemon.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn messages_come_from_the_threads_model_and_are_edited_before_they_run() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (work, upstream) = repo(root.path());
+        let gh = FakeGh::new(root.path());
+        let daemon = daemon(data.path(), &gh.bin()).await;
+        let mut client = Client::connect(daemon.addr).await;
+        let project = project(&mut client, &work).await;
+        let thread = thread_in(&mut client, &project, WorkspaceChoice::Local).await;
+        client
+            .command(Command::GitBranchCreate {
+                thread: thread.id.clone(),
+                name: "feat/x".into(),
+                from: None,
+            })
+            .await
+            .unwrap();
+        write(&work, "src/login.rs", "fn login() {}\n");
+
+        let drafted = client
+            .command(Command::GitMessage {
+                thread: thread.id.clone(),
+                action: GitAction::CommitPushPr,
+            })
+            .await;
+        let Ok(Reply::GitMessage { message }) = drafted else {
+            panic!("{drafted:?}")
+        };
+        let mut written = message.commit.unwrap();
+        assert_eq!(written.subject, "Add the scripted change");
+        assert_eq!(written.body, "- one file\n- another");
+        let pr = message.pr.unwrap();
+        assert_eq!(pr.title, "Scripted change");
+        assert!(pr.body.starts_with("## Summary"));
+        assert_eq!(message.unwritten, None);
+        // The model saw the change: the commit prompt carries the new file, the pull request's the
+        // commit about to be made.
+        let prompts = daemon.backend.generated.lock().unwrap().clone();
+        assert!(prompts[0].contains("commit message") && prompts[0].contains("src/login.rs"));
+        assert!(prompts[1].contains("Add the scripted change (about to be committed)"));
+        // Drafting ran nothing.
+        assert_eq!(sh(&work, &["rev-list", "--count", "HEAD"]).trim(), "1");
+
+        // The user's edit is what's committed.
+        written.subject = "Add a login form".into();
+        gh.will_create(&pr_json("OPEN", "", "", ""));
+        act(
+            &mut client,
+            &thread,
+            GitAction::CommitPushPr,
+            Some(written),
+            Some(pr),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            remote_log(&upstream, "feat/x").lines().next(),
+            Some("Add a login form")
+        );
+        let body = sh(&work, &["log", "-1", "--format=%b"]);
+        assert_eq!(body.trim(), "- one file\n- another");
+
+        // A model answer with no message in it says so, and leaves the fields for the user.
+        daemon.backend.texts.lock().unwrap().push_back("   ".into());
+        write(&work, "src/more.rs", "fn more() {}\n");
+        let Ok(Reply::GitMessage { message }) = client
+            .command(Command::GitMessage {
+                thread: thread.id.clone(),
+                action: GitAction::Commit,
+            })
+            .await
+        else {
+            panic!("no message")
+        };
+        assert_eq!(message.commit.unwrap().subject, "");
+        assert!(message.unwritten.is_some());
+
+        // A backend that can't write text says so instead of pretending.
+        daemon.backend.abilities.store(false, Ordering::SeqCst);
+        let Ok(Reply::GitMessage { message }) = client
+            .command(Command::GitMessage {
+                thread: thread.id.clone(),
+                action: GitAction::Commit,
+            })
+            .await
+        else {
+            panic!("no message")
+        };
+        assert_eq!(
+            message.unwritten.as_deref(),
+            Some(ftll_satellite::git::actions::CANT_WRITE)
+        );
+        daemon.stop();
+    }
+
+    /// A thread on `feat/x`, pushed, with pull request 12 linked by hand.
+    async fn linked(root: &Path, data: &Path) -> (Daemon, Client, Thread, FakeGh, PathBuf) {
+        let (work, _) = repo(root);
+        let gh = FakeGh::new(root);
+        let daemon = daemon(data, &gh.bin()).await;
+        let mut client = Client::connect(daemon.addr).await;
+        let project = project(&mut client, &work).await;
+        let thread = thread_in(&mut client, &project, WorkspaceChoice::Local).await;
+        gh.view(&pr_json("OPEN", PENDING, "", ""));
+        let linked = client
+            .command(Command::GitPrLink {
+                thread: thread.id.clone(),
+                pr: "#12".into(),
+            })
+            .await;
+        assert_eq!(linked, Ok(Reply::Accepted));
+        (daemon, client, thread, gh, work)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_linked_pull_request_syncs_from_open_through_failing_and_passing_to_merged() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (daemon, mut client, thread, gh, _) = linked(root.path(), data.path()).await;
+        let o = &daemon.orchestrator;
+        let pr = pr_of(&daemon, &thread.id).await.unwrap();
+        assert_eq!(
+            (pr.state, pr.checks, pr.watch),
+            (PrState::Open, PrChecks::Pending, false)
+        );
+
+        gh.view(&pr_json("OPEN", FAILING, "CHANGES_REQUESTED", ""));
+        assert_eq!(o.pr_sync(&thread.id, false).await, Ok(true));
+        let pr = pr_of(&daemon, &thread.id).await.unwrap();
+        assert_eq!(
+            (pr.checks, pr.review),
+            (PrChecks::Failing, PrReview::ChangesRequested)
+        );
+
+        gh.view(&pr_json("OPEN", PASSING, "APPROVED", ""));
+        o.pr_sync(&thread.id, false).await.unwrap();
+        let pr = pr_of(&daemon, &thread.id).await.unwrap();
+        assert_eq!((pr.checks, pr.review), (PrChecks::Passing, PrReview::Approved));
+
+        // The thread's place in recency order doesn't move for its pull request.
+        let before = stored(&daemon, &thread.id).await.updated_at;
+        gh.view(&pr_json("MERGED", PASSING, "APPROVED", ""));
+        assert_eq!(o.pr_sync(&thread.id, false).await, Ok(false));
+        let merged = stored(&daemon, &thread.id).await;
+        assert_eq!(merged.pr.unwrap().state, PrState::Merged);
+        assert_eq!(merged.updated_at, before);
+
+        // Merged isn't read again by the loop, only when asked.
+        let reads = o.git.prs.reads();
+        o.pr_pass().await;
+        assert_eq!(o.git.prs.reads(), reads);
+        let refreshed = client
+            .command(Command::GitPrRefresh {
+                thread: thread.id.clone(),
+            })
+            .await;
+        assert_eq!(refreshed, Ok(Reply::Accepted));
+        assert_eq!(o.git.prs.reads(), reads + 1);
+
+        // Unlinked, it stays unlinked: finding it again by its branch skips it.
+        client
+            .command(Command::GitPrUnlink {
+                thread: thread.id.clone(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(pr_of(&daemon, &thread.id).await, None);
+        daemon.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_watch_wakes_the_agent_once_per_new_failure_or_review() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (daemon, mut client, thread, gh, _) = linked(root.path(), data.path()).await;
+        let o = &daemon.orchestrator;
+        let sent = || {
+            daemon
+                .backend
+                .sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|t| t.starts_with("Update on pull request #12"))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        // A review from before the watch began isn't news.
+        gh.view(&pr_json(
+            "OPEN",
+            PENDING,
+            "",
+            &review("old", "ana", "From before").replace("2099", "2001"),
+        ));
+        client
+            .command(Command::GitPrWatch {
+                thread: thread.id.clone(),
+                watch: true,
+            })
+            .await
+            .unwrap();
+        assert!(pr_of(&daemon, &thread.id).await.unwrap().watch);
+        o.pr_pass().await;
+        assert!(sent().is_empty());
+
+        // Checks fail: one follow-up, with the failing check.
+        gh.view(&pr_json("OPEN", FAILING, "", ""));
+        sync_and_tell(&daemon, &thread.id).await;
+        assert_eq!(sent().len(), 1);
+        assert!(sent()[0].contains("- Checks failed on 0123456:\n  - test https://ci/run/1"));
+        // Read again with nothing new: nothing more.
+        sync_and_tell(&daemon, &thread.id).await;
+        assert_eq!(sent().len(), 1);
+
+        // A review comes in (my own comment doesn't count): one more.
+        let reviews = format!(
+            "{},{}",
+            review("r1", "bo", "Rename it"),
+            review("r2", "me", "Noted")
+        );
+        gh.view(&pr_json("OPEN", FAILING, "CHANGES_REQUESTED", &reviews));
+        sync_and_tell(&daemon, &thread.id).await;
+        assert_eq!(sent().len(), 2);
+        assert!(sent()[1].contains("- 1 new comment:\n  - bo: \"Rename it\""));
+        assert!(!sent()[1].contains("Noted"));
+
+        // The check is re-run and fails again: that run is news.
+        gh.view(&pr_json("OPEN", RERUN_FAILING, "CHANGES_REQUESTED", &reviews));
+        sync_and_tell(&daemon, &thread.id).await;
+        assert_eq!(sent().len(), 3);
+        sync_and_tell(&daemon, &thread.id).await;
+        assert_eq!(sent().len(), 3);
+
+        // Watching stops on its own once merged, and says so.
+        gh.view(&pr_json("MERGED", PASSING, "APPROVED", &reviews));
+        sync_and_tell(&daemon, &thread.id).await;
+        assert_eq!(sent().len(), 4);
+        assert!(sent()[3].contains("It was merged, so FTLL stopped watching it"));
+        assert!(!pr_of(&daemon, &thread.id).await.unwrap().watch);
+        daemon.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_follow_up_waits_for_a_busy_agent_and_survives_a_restart_without_doubling() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (daemon, mut client, thread, gh, _) = linked(root.path(), data.path()).await;
+        client
+            .command(Command::GitPrWatch {
+                thread: thread.id.clone(),
+                watch: true,
+            })
+            .await
+            .unwrap();
+        // The agent is busy: a run that doesn't end.
+        let Ok(Reply::MessageSent { run, .. }) = client
+            .command(Command::MessageSend {
+                thread: thread.id.clone(),
+                text: "hang".into(),
+            })
+            .await
+        else {
+            panic!("not sent")
+        };
+        gh.view(&pr_json("OPEN", FAILING, "", ""));
+        daemon.orchestrator.pr_pass().await;
+        let id = thread.id.clone();
+        let owed = daemon
+            .orchestrator
+            .read(move |store| store.pr_wakes_of(&id))
+            .await
+            .unwrap();
+        assert_eq!(owed.len(), 1);
+        assert!(!owed[0].1, "held while the agent works");
+        let count = || {
+            daemon
+                .backend
+                .sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|t| t.starts_with("Update on pull request"))
+                .count()
+        };
+        assert_eq!(count(), 0);
+
+        // A crash right after the follow-up went out, before it was marked sent: the first attempt's
+        // request id already ran. The run is stopped first, so the agent is free.
+        client
+            .command(Command::RunInterrupt {
+                thread: thread.id.clone(),
+                run,
+            })
+            .await
+            .unwrap();
+        idle(&daemon, &thread.id).await;
+        let wakes = daemon.orchestrator.read(|store| store.pr_wakes()).await.unwrap();
+        let first = RequestId(format!("prwake-{}-{}", wakes[0].id, wakes[0].attempt));
+        daemon
+            .orchestrator
+            .handle(
+                first,
+                Command::MessageSend {
+                    thread: thread.id.clone(),
+                    text: wakes[0].text.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(count(), 1);
+        // The satellite restarts on the same data folder and delivers what it still owes.
+        daemon.stop();
+        let daemon = self::daemon(data.path(), &gh.bin()).await;
+        daemon.orchestrator.pr_deliver().await;
+        let id = thread.id.clone();
+        let owed = daemon
+            .orchestrator
+            .read(move |store| store.pr_wakes_of(&id))
+            .await
+            .unwrap();
+        assert!(owed.iter().all(|(_, done)| *done));
+        // The scripted backend restarted with the satellite: it heard nothing again.
+        assert_eq!(
+            daemon
+                .backend
+                .sent
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|t| t.starts_with("Update on pull request"))
+                .count(),
+            0
+        );
+        daemon.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn reads_back_off_pause_on_the_rate_limit_and_stop_once_merged() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (daemon, _client, thread, gh, _) = linked(root.path(), data.path()).await;
+        let o = &daemon.orchestrator;
+        let prs = &o.git.prs;
+        let hours = |d: Option<Duration>| d.map(|d| (d.as_secs_f64() / 3600.0).round() as u64);
+        // Linking makes it due now; once read, it is due again in an hour, and not before.
+        assert_eq!(o.pr_pass().await, 1);
+        assert_eq!(hours(prs.due_in(&thread.id)), Some(1));
+        assert_eq!(o.pr_pass().await, 0);
+
+        // Failing reads back off: two hours, four, then the six-hour cap.
+        gh.set("fail", true);
+        for expected in [2, 4, 6, 6] {
+            prs.due_now(&thread.id);
+            assert_eq!(o.pr_pass().await, 1);
+            assert_eq!(hours(prs.due_in(&thread.id)), Some(expected));
+        }
+        gh.set("fail", false);
+
+        // The rate limit pauses every read, then reads go on.
+        gh.set("rate", true);
+        prs.due_now(&thread.id);
+        o.pr_pass().await;
+        assert!(prs.paused());
+        let views = gh.count("pr view");
+        prs.due_now(&thread.id);
+        assert_eq!(o.pr_pass().await, 0);
+        assert_eq!(gh.count("pr view"), views, "no reads while paused");
+        gh.set("rate", false);
+        prs.resume();
+        assert_eq!(o.pr_pass().await, 1);
+        assert_eq!(
+            hours(prs.due_in(&thread.id)),
+            Some(1),
+            "a good read ends the backoff"
+        );
+
+        // Merged: read once more, then never again.
+        gh.view(&pr_json("MERGED", PASSING, "", ""));
+        prs.due_now(&thread.id);
+        assert_eq!(o.pr_pass().await, 1);
+        assert_eq!(prs.due_in(&thread.id), None);
+        let views = gh.count("pr view");
+        assert_eq!(o.pr_pass().await, 0);
+        assert_eq!(gh.count("pr view"), views);
+        daemon.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_pull_request_on_the_threads_branch_links_when_found_unless_unlinked() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (work, _) = repo(root.path());
+        let gh = FakeGh::new(root.path());
+        let daemon = daemon(data.path(), &gh.bin()).await;
+        let mut client = Client::connect(daemon.addr).await;
+        let project = project(&mut client, &work).await;
+        let thread = thread_in(&mut client, &project, WorkspaceChoice::Local).await;
+        client
+            .command(Command::GitBranchCreate {
+                thread: thread.id.clone(),
+                name: "feat/x".into(),
+                from: None,
+            })
+            .await
+            .unwrap();
+        write(&work, "x.txt", "x\n");
+        act(&mut client, &thread, GitAction::CommitPush, commit("X"), None)
+            .await
+            .unwrap();
+        // Someone opened a pull request from the branch outside FTLL.
+        gh.view(&pr_json("OPEN", PASSING, "", ""));
+        daemon.orchestrator.pr_pass().await;
+        assert_eq!(pr_of(&daemon, &thread.id).await.map(|p| p.number), Some(12));
+
+        client
+            .command(Command::GitPrUnlink {
+                thread: thread.id.clone(),
+            })
+            .await
+            .unwrap();
+        daemon.orchestrator.pr_pass().await;
+        assert_eq!(pr_of(&daemon, &thread.id).await, None, "unlinked stays unlinked");
+        daemon.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn without_gh_or_its_sign_in_pull_requests_say_why_and_nothing_is_committed() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (work, _) = repo(root.path());
+        let daemon = daemon(data.path(), &root.path().join("no-such-gh")).await;
+        let mut client = Client::connect(daemon.addr).await;
+        let project = project(&mut client, &work).await;
+        let thread = thread_in(&mut client, &project, WorkspaceChoice::Local).await;
+        let forge = client
+            .command(Command::GitForge {
+                thread: thread.id.clone(),
+            })
+            .await;
+        assert_eq!(
+            forge,
+            Ok(Reply::Forge {
+                forge: Forge::Missing
+            })
+        );
+
+        // Opening a pull request is refused before anything is committed or pushed.
+        write(&work, "x.txt", "x\n");
+        let refused = act(
+            &mut client,
+            &thread,
+            GitAction::CommitPushPr,
+            commit("X"),
+            pr_text(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Unsupported);
+        assert!(refused.message.contains("GitHub CLI"));
+        assert_eq!(sh(&work, &["rev-list", "--count", "HEAD"]).trim(), "1");
+        // Commit and push still work without gh.
+        act(&mut client, &thread, GitAction::CommitPush, commit("X"), None)
+            .await
+            .unwrap();
+        // No gh: the loop reads nothing.
+        daemon.orchestrator.pr_pass().await;
+        assert_eq!(daemon.orchestrator.git.prs.reads(), 0);
+        daemon.stop();
+
+        // Installed but signed out.
+        let gh = FakeGh::new(root.path());
+        gh.set("authed", false);
+        let data = tempfile::tempdir().unwrap();
+        let daemon = self::daemon(data.path(), &gh.bin()).await;
+        let mut client = Client::connect(daemon.addr).await;
+        let project = self::project(&mut client, &work).await;
+        let thread = thread_in(&mut client, &project, WorkspaceChoice::Local).await;
+        let forge = client
+            .command(Command::GitForge {
+                thread: thread.id.clone(),
+            })
+            .await;
+        assert_eq!(
+            forge,
+            Ok(Reply::Forge {
+                forge: Forge::SignedOut
+            })
+        );
+        assert!(Forge::SignedOut.why().unwrap().contains("gh auth login"));
+        daemon.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn work_on_a_pull_request_makes_a_worktree_thread_on_its_head() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (work, upstream) = repo(root.path());
+        // The pull request's head: a branch on the remote, and GitHub's `refs/pull/12/head`.
+        let other = root.path().join("other");
+        sh(
+            root.path(),
+            &["clone", "-q", upstream.to_str().unwrap(), other.to_str().unwrap()],
+        );
+        sh(&other, &["switch", "-q", "-c", "feat/x"]);
+        write(&other, "pr.txt", "from the pull request\n");
+        sh(&other, &["add", "-A"]);
+        sh(&other, &["commit", "-q", "-m", "PR work"]);
+        sh(
+            &other,
+            &["push", "-q", "origin", "feat/x", "feat/x:refs/pull/12/head"],
+        );
+        let head = sh(&other, &["rev-parse", "HEAD"]);
+
+        let gh = FakeGh::new(root.path());
+        gh.view(&pr_json("OPEN", PASSING, "", ""));
+        let daemon = daemon(data.path(), &gh.bin()).await;
+        let mut client = Client::connect(daemon.addr).await;
+        let project = project(&mut client, &work).await;
+        let resolved = client
+            .command(Command::GitPrResolve {
+                project: project.id.clone(),
+                pr: "https://github.com/o/app/pull/12".into(),
+            })
+            .await;
+        let Ok(Reply::PullRequest { pr: info }) = resolved else {
+            panic!("{resolved:?}")
+        };
+        assert_eq!(
+            (info.number, info.head.as_str(), info.same_repo),
+            (12, "feat/x", true)
+        );
+
+        let thread = thread_in(&mut client, &project, WorkspaceChoice::PullRequest { number: 12 }).await;
+        let workspace = thread.workspace.clone().expect("a worktree");
+        assert!(workspace.worktree);
+        assert!(
+            workspace.path.contains("pr-12-scripted-change"),
+            "{}",
+            workspace.path
+        );
+        let dir = Path::new(&workspace.path);
+        assert_eq!(sh(dir, &["rev-parse", "HEAD"]), head);
+        assert_eq!(
+            sh(dir, &["rev-parse", "--abbrev-ref", "@{upstream}"]).trim(),
+            "origin/feat/x"
+        );
+        assert_eq!(thread.pr.as_ref().map(|p| p.number), Some(12));
+        // A push from the thread updates the pull request's branch.
+        write(dir, "more.txt", "more\n");
+        act(&mut client, &thread, GitAction::CommitPush, commit("More"), None)
+            .await
+            .unwrap();
+        assert_eq!(remote_log(&upstream, "feat/x").lines().next(), Some("More"));
+        daemon.stop();
+    }
+
+    /// Against GitHub itself, through the real `gh` signed in on this machine. Run it by hand with
+    /// `FTLL_GH_TEST_REPO` set to a clone of a throwaway repository of your own (never a real
+    /// project): it reads that repository's pull request 1, read-only.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "talks to GitHub; set FTLL_GH_TEST_REPO to a clone of a throwaway repository"]
+    async fn real_gh_reads_a_pull_request_of_a_throwaway_repository() {
+        let Some(clone) = std::env::var_os("FTLL_GH_TEST_REPO") else {
+            panic!("set FTLL_GH_TEST_REPO");
+        };
+        let data = tempfile::tempdir().unwrap();
+        let daemon = daemon(data.path(), Path::new("gh")).await;
+        let mut client = Client::connect(daemon.addr).await;
+        let project = project(&mut client, Path::new(&clone)).await;
+        let forge = daemon.orchestrator.git.forge().status().await;
+        assert!(forge.ready(), "{forge:?}");
+        let resolved = client
+            .command(Command::GitPrResolve {
+                project: project.id.clone(),
+                pr: "1".into(),
+            })
+            .await;
+        assert!(matches!(resolved, Ok(Reply::PullRequest { .. })), "{resolved:?}");
+        daemon.stop();
+    }
+}

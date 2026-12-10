@@ -82,6 +82,10 @@ pub struct Thread {
     /// Where it works when not in its project's folder: a worktree. Boxed: most threads have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<Box<crate::git::Workspace>>,
+    // Git actions
+    /// The pull request it is linked to, as last synced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<crate::git::ThreadPr>,
     // Commander
     /// The machine it runs on, filled by a commander. `None` from a satellite: it is that one.
     #[serde(default, skip_serializing_if = "Option::is_none")]

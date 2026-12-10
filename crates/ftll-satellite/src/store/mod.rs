@@ -9,6 +9,7 @@
 //! - `messages`: the backend's ids for user messages.
 
 mod messages;
+pub mod prs;
 pub mod schema;
 
 pub use ftll_store::{Outcome, RawThread, Result, StoreError, now, search};
@@ -32,6 +33,9 @@ pub struct Batch {
     // Sidebar & thread management
     /// The backend's ids for user messages in `events`, as `(item, message)`.
     pub messages: Vec<(TurnItemId, String)>,
+    // Git actions
+    /// Pull request marks and follow-ups, written with the events that make them true.
+    pub prs: Vec<prs::Row>,
 }
 
 /// Where a backend item key landed: the item, its run and place, and whether it is still open.
@@ -101,6 +105,10 @@ impl Store {
                 "INSERT OR REPLACE INTO message_refs (item, backend) VALUES (?1, ?2)",
                 params![item.as_str(), message],
             )?;
+        }
+        // Git actions
+        for row in batch.prs {
+            prs::write(tx, row)?;
         }
         if let Some((request, reply)) = batch.receipt {
             append.receipt(&request, reply)?;

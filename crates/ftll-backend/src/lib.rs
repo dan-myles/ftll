@@ -114,6 +114,9 @@ pub struct Capabilities {
     pub generate_title: bool,
     /// [`Backend::fork_session`] works.
     pub fork: bool,
+    // Git actions
+    /// [`Backend::generate_text`] works.
+    pub generate_text: bool,
 }
 
 /// A backend's own id for a message it was sent, which a fork cuts at.
@@ -234,6 +237,20 @@ pub trait Backend: Send + Sync + 'static {
     fn generate_title(&self, session: &SessionId) -> impl Future<Output = Result<String>> + Send {
         let _ = session;
         async { Err(unsupported(self.id(), "generating titles")) }
+    }
+
+    // Git actions
+
+    /// Text for `prompt`, written by the session's model with the conversation as context, without
+    /// adding to the session's history: commit messages and pull request descriptions. Every
+    /// harness can ask its model for text, so this is a method; one that can't says so.
+    fn generate_text(
+        &self,
+        session: &SessionId,
+        prompt: &str,
+    ) -> impl Future<Output = Result<String>> + Send {
+        let _ = (session, prompt);
+        async { Err(unsupported(self.id(), "generating text")) }
     }
 }
 

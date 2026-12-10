@@ -37,9 +37,27 @@ pub async fn status(dir: &Path, worktree: bool) -> GitStatus {
         ],
     )
     .output();
-    let (out, base) = tokio::join!(read, base(dir));
+    let (out, base, remotes) = tokio::join!(read, base(dir), git(dir, ["remote"]).output());
     let Ok(out) = out else { return status };
     let s = parse::status(&out);
+    // Git actions: where a push goes, and what a pull request would carry.
+    let remotes: Vec<String> = remotes
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .filter(|r| !r.is_empty())
+        .collect();
+    status.remote = push_remote(s.upstream.as_deref(), &remotes);
+    if let Some(base) = &base
+        && s.oid.is_some()
+    {
+        let range = format!("{base}..HEAD");
+        status.ahead_of_base = git(dir, ["rev-list", "--count", range.as_str(), "--"])
+            .output()
+            .await
+            .ok()
+            .and_then(|n| n.trim().parse().ok());
+    }
     status.repo = true;
     status.branch = s.branch;
     status.head = s.oid.map(|oid| oid.chars().take(7).collect());
@@ -52,6 +70,25 @@ pub async fn status(dir: &Path, worktree: bool) -> GitStatus {
     status.conflicted = s.conflicted;
     status.base = base;
     status
+}
+
+/// The remote a push goes to: the upstream's, else `origin`, else the only one.
+pub fn push_remote(upstream: Option<&str>, remotes: &[String]) -> Option<String> {
+    if let Some(upstream) = upstream
+        && let Some(remote) = remotes
+            .iter()
+            .filter(|r| upstream.starts_with(&format!("{r}/")))
+            .max_by_key(|r| r.len())
+    {
+        return Some(remote.clone());
+    }
+    if remotes.iter().any(|r| r == "origin") {
+        return Some("origin".into());
+    }
+    match remotes {
+        [only] => Some(only.clone()),
+        _ => None,
+    }
 }
 
 /// The branch a "branch vs base" diff compares with: `origin`'s default branch, else `main` or
@@ -480,6 +517,22 @@ mod tests {
         let (refs, truncated) = order(all, None, Some(" feat/"), 3);
         assert_eq!(refs.len(), 3);
         assert!(truncated);
+    }
+
+    #[test]
+    fn a_push_goes_to_the_upstreams_remote_else_origin_else_the_only_one() {
+        let names = |list: &[&str]| list.iter().map(|r| (*r).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            push_remote(Some("fork/feat/x"), &names(&["origin", "fork"])).as_deref(),
+            Some("fork")
+        );
+        assert_eq!(
+            push_remote(None, &names(&["up", "origin"])).as_deref(),
+            Some("origin")
+        );
+        assert_eq!(push_remote(None, &names(&["up"])).as_deref(), Some("up"));
+        assert_eq!(push_remote(None, &names(&["a", "b"])), None);
+        assert_eq!(push_remote(None, &[]), None);
     }
 
     #[test]

@@ -9,7 +9,14 @@
 //!   the commit list.
 //! - [`workspace`]: the workspace and branch controls, and the worktree question on delete.
 //! - [`scenes`]: snapshots of each state, for `--snap`.
+//! - [`actions`] and [`actions_view`]: commit, push and pull requests, with the message sheet,
+//!   the Pull request tab and Work on a pull request; [`actions_scenes`] snapshots them.
 
+pub mod actions;
+pub mod actions_scenes;
+#[cfg(test)]
+mod actions_tests;
+pub mod actions_view;
 pub mod panel;
 pub mod scenes;
 pub mod workspace;
@@ -38,6 +45,8 @@ pub enum Tab {
     Terminal,
     Files,
     Plan,
+    // Git actions
+    Pr,
 }
 
 impl Tab {
@@ -47,6 +56,7 @@ impl Tab {
             Tab::Terminal => "Terminal",
             Tab::Files => "Files",
             Tab::Plan => "Plan",
+            Tab::Pr => "Pull request",
         }
     }
 }
@@ -186,6 +196,8 @@ pub struct GitState {
     pub reveal: Option<String>,
     /// How many of the transcript's intents were handled.
     intents_seen: usize,
+    // Git actions
+    pub actions: actions::Actions,
 }
 
 impl Default for GitState {
@@ -215,6 +227,7 @@ impl Default for GitState {
             admission: workspace::Admissions::default(),
             reveal: None,
             intents_seen: 0,
+            actions: actions::Actions::default(),
         }
     }
 }
@@ -483,6 +496,8 @@ impl State {
 
     /// Notes what an update means for git, before the store applies it.
     pub fn git_update(&mut self, update: &Update) {
+        // Git actions: replies to its own requests.
+        self.actions_update(update);
         match update {
             Update::Replied { request, reply } => {
                 if let Some(pending) = self.git.pending.remove(request) {
@@ -682,6 +697,8 @@ impl State {
     /// The app's poll: a fetched blob lands, and reloads queued by stream events go out.
     pub fn git_poll(&mut self, tx: &mut Tx) -> bool {
         self.git_follow_selection();
+        // Git actions: whether this thread's machine can open pull requests, asked once.
+        self.ask_forge();
         let mut changed = self.git_intents();
         if self.git.load == Load::Shown
             && let Some(path) = self.git.reveal.take()
@@ -1093,7 +1110,24 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    // Git actions: the sheet runs on ⌘Return; Escape closes the sheet, the dialog or the menu.
+    if s.git.actions.sheet.is_some() && key.key == Key::Enter && key.mods.cmd {
+        s.run_sheet();
+        return true;
+    }
     if key.key == Key::Escape {
+        if s.git.actions.sheet.is_some() {
+            s.close_sheet();
+            return true;
+        }
+        if s.git.actions.work.is_some() {
+            s.close_work_on_pr();
+            return true;
+        }
+        if s.git.actions.menu {
+            s.close_actions_menu();
+            return true;
+        }
         if s.git.remove.is_some() {
             s.cancel_remove();
             return true;

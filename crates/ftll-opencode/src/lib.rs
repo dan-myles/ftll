@@ -444,6 +444,7 @@ impl Backend for OpenCode {
             custom_mcp_tools: true,
             generate_title: true,
             fork: true,
+            generate_text: true,
         }
     }
 
@@ -589,6 +590,12 @@ impl Backend for OpenCode {
         let (instance, session) = self.route(session).await?;
         let text = instance.running()?.generate(&session, TITLE_PROMPT).await?;
         title_from(&text).ok_or_else(|| ftll_backend::BackendError::Other("the model gave no title".into()))
+    }
+
+    // Git actions
+    async fn generate_text(&self, session: &SessionId, prompt: &str) -> Result<String> {
+        let (instance, session) = self.route(session).await?;
+        instance.running()?.generate(&session, prompt).await
     }
 }
 

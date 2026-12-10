@@ -87,6 +87,12 @@ pub struct Scripted {
     /// Requests asked and not yet answered, by session: a Stop expires them, as an execution's end
     /// does in OpenCode.
     pub asking: Mutex<Vec<(SessionId, RunId, String, TurnItemBody)>>,
+    // Git actions
+    /// Every prompt `generate_text` was given, in order.
+    pub generated: Mutex<Vec<String>>,
+    /// Answers `generate_text` gives next, oldest first; when empty it answers [`COMMIT_TEXT`] to
+    /// a commit prompt and [`PR_TEXT`] to any other.
+    pub texts: Mutex<std::collections::VecDeque<String>>,
 }
 
 impl Scripted {
@@ -125,6 +131,13 @@ pub fn question(answers: Option<Answers>) -> TurnItemBody {
     }
 }
 
+// Git actions
+/// What the scripted model writes for a commit message.
+pub const COMMIT_TEXT: &str = r#"{"subject":"Add the scripted change","body":"- one file\n- another"}"#;
+/// What the scripted model writes for a pull request.
+pub const PR_TEXT: &str =
+    r###"{"title":"Scripted change","body":"## Summary\n- a change\n\n## Testing\n- Not run"}"###;
+
 /// How far apart a "drip" reply's deltas come.
 pub const DRIP: Duration = Duration::from_millis(5);
 
@@ -158,6 +171,8 @@ impl Scripted {
             forgot_sessions: Default::default(),
             project_config: Mutex::default(),
             asking: Mutex::default(),
+            generated: Mutex::default(),
+            texts: Mutex::default(),
         })
     }
 
@@ -388,6 +403,7 @@ impl Backend for Scripted {
         Capabilities {
             generate_title: able,
             fork: able,
+            generate_text: able,
             ..Capabilities::default()
         }
     }
@@ -640,6 +656,20 @@ impl Backend for Scripted {
             self.release_title.notified().await;
         }
         Ok("A generated title".into())
+    }
+
+    // Git actions
+    async fn generate_text(&self, _: &SessionId, prompt: &str) -> Result<String> {
+        self.generated.lock().unwrap().push(prompt.to_owned());
+        if let Some(text) = self.texts.lock().unwrap().pop_front() {
+            return Ok(text);
+        }
+        Ok(if prompt.contains("commit message") {
+            COMMIT_TEXT
+        } else {
+            PR_TEXT
+        }
+        .to_owned())
     }
 }
 

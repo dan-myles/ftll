@@ -194,6 +194,14 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         | Event::ThreadPermissionsGranted { .. }
         | Event::ThreadPermissionRevoked { .. }
         | Event::ProjectTrustSet { .. } => super::approvals::apply(tx, event, at)?,
+        // Git actions: a pull request's changes aren't the thread's activity, so it keeps its
+        // place in recency order.
+        Event::ThreadPrLinked { thread, pr } | Event::ThreadPrUpdated { thread, pr } => {
+            place_thread(tx, thread.as_str(), |t| t.pr = Some(pr.clone()))?;
+        }
+        Event::ThreadPrUnlinked { thread } => {
+            place_thread(tx, thread.as_str(), |t| t.pr = None)?;
+        }
         // Commander: its subjects project into tables of their own, in the same transaction.
         Event::Machine(_)
         | Event::Placement(_)

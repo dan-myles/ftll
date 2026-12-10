@@ -161,6 +161,7 @@ fn store(threads: &[(ThreadId, SessionId)]) -> Store {
             updated_at: 0,
             sidebar: Default::default(),
             workspace: None,
+            pr: None,
             machine: None,
             runtime_mode: Default::default(),
             grants: Vec::new(),

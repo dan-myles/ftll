@@ -46,6 +46,7 @@ fn thread(
         // `at` orders the fixture's activity, newest highest, seven minutes apart.
         updated_at: super::SCENE_EPOCH + at * 7 * 60_000,
         workspace: None,
+        pr: None,
         sidebar: ThreadSidebar {
             shelf,
             unread,

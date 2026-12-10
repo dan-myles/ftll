@@ -44,6 +44,7 @@ fn origin(threads: usize) -> ftll_store::Store {
                 updated_at: 1,
                 sidebar: Default::default(),
                 workspace: Default::default(),
+                pr: None,
                 machine: None,
                 runtime_mode: Default::default(),
                 grants: Vec::new(),

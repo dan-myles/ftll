@@ -11,10 +11,16 @@
 //! - [`ops`]: status, branches, worktrees, diffs and commits.
 //! - [`checkpoint`]: a tree of the workspace as each turn ends, for turn diffs.
 //! - [`watch`]: status pushed to thread subscriptions when the checkout changes.
+//! - [`actions`]: commit, push and open a pull request, with drafted messages.
+//! - [`forge`]: pull requests on GitHub, through `gh`, behind a small trait.
+//! - [`pr`]: a thread's pull request: linking, sync and watch.
 
+pub mod actions;
 pub mod checkpoint;
+pub mod forge;
 pub mod ops;
 pub mod parse;
+pub mod pr;
 pub mod run;
 pub mod watch;
 pub mod workspace;
@@ -46,6 +52,8 @@ pub struct Git {
     /// Diff blobs this satellite wrote, oldest first.
     blobs: Mutex<VecDeque<PathBuf>>,
     pub(crate) watch: watch::Hub,
+    // Git actions
+    pub prs: pr::Prs,
 }
 
 #[derive(Clone, Debug)]
@@ -76,6 +84,7 @@ impl Default for Git {
             locks: Mutex::default(),
             blobs: Mutex::default(),
             watch: watch::Hub::default(),
+            prs: pr::Prs::default(),
         }
     }
 }
@@ -91,6 +100,17 @@ impl Git {
 
     pub fn config(&self) -> Config {
         lock(&self.config).clone()
+    }
+
+    // Git actions
+    /// The forge pull requests go to.
+    pub fn forge(&self) -> Arc<dyn forge::Forge> {
+        self.prs.forge()
+    }
+
+    /// Uses `forge` for pull requests, read on `timing`.
+    pub fn configure_forge(&self, forge: Arc<dyn forge::Forge>, timing: pr::Timing) {
+        self.prs.configure(forge, timing);
     }
 
     /// The lock for the repository whose common git folder is `common`.
@@ -119,6 +139,10 @@ pub fn is_read(command: &Command) -> bool {
             | Command::GitWorktrees { .. }
             | Command::GitDiff { .. }
             | Command::GitCommits { .. }
+            // Git actions
+            | Command::GitForge { .. }
+            | Command::GitPrRefresh { .. }
+            | Command::GitPrResolve { .. }
     )
 }
 
@@ -206,6 +230,20 @@ impl<B: Backend> Orchestrator<B> {
                     commits: ops::commits(&target, limit).await?,
                 })
             }
+            // Git actions
+            Command::GitMessage { thread, action } => self.git_message(thread, action).await,
+            Command::GitAction {
+                thread,
+                action,
+                commit,
+                pr,
+            } => self.git_action(thread, action, commit, pr).await,
+            command @ (Command::GitForge { .. }
+            | Command::GitPrLink { .. }
+            | Command::GitPrUnlink { .. }
+            | Command::GitPrWatch { .. }
+            | Command::GitPrRefresh { .. }
+            | Command::GitPrResolve { .. }) => self.pr_command(command).await,
             _ => Err(RpcError::new(ErrorCode::Internal, "not a git command")),
         }
     }

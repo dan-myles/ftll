@@ -515,6 +515,8 @@ impl<B: Backend> Orchestrator<B> {
                     ..threads::new_thread(project.id, backend.id(), model, title, now())
                 };
                 thread.workspace = workspace.map(Box::new);
+                // Git actions: a thread made for a pull request starts linked to it.
+                thread.pr = prepared.pr.clone();
                 // Sidebar & thread management
                 thread.sidebar.can = crate::manage::abilities(backend.capabilities());
                 let backend_id = backend.id().to_owned();
@@ -599,7 +601,16 @@ impl<B: Backend> Orchestrator<B> {
             | Command::GitWorktrees { .. }
             | Command::GitWorktreeRemove { .. }
             | Command::GitDiff { .. }
-            | Command::GitCommits { .. }) => self.git_command(command).await,
+            | Command::GitCommits { .. }
+            // Git actions
+            | Command::GitMessage { .. }
+            | Command::GitAction { .. }
+            | Command::GitForge { .. }
+            | Command::GitPrLink { .. }
+            | Command::GitPrUnlink { .. }
+            | Command::GitPrWatch { .. }
+            | Command::GitPrRefresh { .. }
+            | Command::GitPrResolve { .. }) => self.git_command(command).await,
             // Commander
             Command::ProjectAttach { project, path } => {
                 projects::check_id(&project)?;

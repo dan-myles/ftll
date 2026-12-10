@@ -77,6 +77,21 @@ pub enum Event {
     /// The user chose whether a project's own OpenCode config runs.
     #[serde(rename = "project.trust_set")]
     ProjectTrustSet { project: ProjectId, trust: ProjectTrust },
+    // Git actions
+    /// A pull request was linked to the thread, by a git action, its branch or the user.
+    #[serde(rename = "thread.pr_linked")]
+    ThreadPrLinked {
+        thread: ThreadId,
+        pr: crate::git::ThreadPr,
+    },
+    /// The linked pull request changed: its state, checks, review or watch.
+    #[serde(rename = "thread.pr_updated")]
+    ThreadPrUpdated {
+        thread: ThreadId,
+        pr: crate::git::ThreadPr,
+    },
+    #[serde(rename = "thread.pr_unlinked")]
+    ThreadPrUnlinked { thread: ThreadId },
     // Commander
     // One variant per subject, as in [`crate::Command`]: untagged, last, each wrapping the
     // subject's own enum with dotted names. These live in the commander's log only.
@@ -120,6 +135,10 @@ impl Event {
             | Event::ThreadPermissionsGranted { thread, .. }
             | Event::ThreadPermissionRevoked { thread, .. } => Some(thread),
             Event::DefaultRuntimeModeSet { .. } | Event::ProjectTrustSet { .. } => None,
+            // Git actions
+            Event::ThreadPrLinked { thread, .. }
+            | Event::ThreadPrUpdated { thread, .. }
+            | Event::ThreadPrUnlinked { thread } => Some(thread),
             // Commander
             Event::Machine(_)
             | Event::Placement(_)

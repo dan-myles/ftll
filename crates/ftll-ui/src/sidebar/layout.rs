@@ -323,6 +323,7 @@ mod tests {
             },
             machine: None,
             workspace: None,
+            pr: None,
         }
     }
 

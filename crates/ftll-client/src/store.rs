@@ -172,6 +172,17 @@ impl Shell {
                     known.trust = *trust;
                 }
             }
+            // Git actions: in place, without moving the thread up.
+            Event::ThreadPrLinked { thread, pr } | Event::ThreadPrUpdated { thread, pr } => {
+                if let Some(t) = self.threads.iter_mut().find(|t| &t.id == thread) {
+                    t.pr = Some(pr.clone());
+                }
+            }
+            Event::ThreadPrUnlinked { thread } => {
+                if let Some(t) = self.threads.iter_mut().find(|t| &t.id == thread) {
+                    t.pr = None;
+                }
+            }
             // Commander: its subjects reach the app on streams of their own.
             Event::Machine(_)
             | Event::Placement(_)
@@ -291,6 +302,11 @@ impl ThreadView {
             }
             Event::ThreadPermissionRevoked { grant, .. } => self.thread.grants.retain(|held| held != grant),
             Event::ProjectTrustSet { .. } => {}
+            // Git actions
+            Event::ThreadPrLinked { pr, .. } | Event::ThreadPrUpdated { pr, .. } => {
+                self.thread.pr = Some(pr.clone());
+            }
+            Event::ThreadPrUnlinked { .. } => self.thread.pr = None,
             // Commander: its subjects reach the app on streams of their own.
             Event::Machine(_)
             | Event::Placement(_)

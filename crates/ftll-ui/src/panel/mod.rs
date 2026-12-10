@@ -39,6 +39,12 @@ pub fn spec(tab: Tab) -> PanelTab {
             name: "Plan",
             icon: &icon::LIST_TREE,
         },
+        // Git actions
+        Tab::Pr => PanelTab {
+            key: "pr",
+            name: "Pull request",
+            icon: &icon::GIT_PULL_REQUEST,
+        },
     }
 }
 

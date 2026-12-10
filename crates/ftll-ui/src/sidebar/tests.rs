@@ -531,6 +531,7 @@ fn big_shell(threads: usize) -> State {
             created_at: 0,
             updated_at: i64::try_from(i).unwrap(),
             workspace: None,
+            pr: None,
             sidebar: ftll_protocol::ThreadSidebar {
                 shelf: if i % 7 == 0 { Shelf::Pinned } else { Shelf::Active },
                 unread: i % 3 == 0,
