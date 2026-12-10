@@ -19,6 +19,9 @@
 //!   between frames.
 //! - [`widgets`]: overlays any area can use: menu, toast, confirm.
 //! - [`approvals`]: approval and question cards, the runtime mode picker, and their shortcuts.
+//! - [`keys`]: every action in one registry, the keys in effect, the app menu, quit-hold, and
+//!   what the window remembers. [`palette`]: the command palette over them. [`notify`]: system
+//!   notifications and the dock badge.
 //! - [`scenes`]: named states for headless snapshots.
 
 pub mod app;
@@ -28,9 +31,13 @@ pub mod chrome;
 pub mod composer;
 pub mod copy;
 pub mod git;
+// Palette, keys and notifications
+pub mod keys;
 // Fleet UI
 pub mod machines;
+pub mod notify;
 pub mod offline;
+pub mod palette;
 pub mod panel;
 pub mod scenes;
 pub mod settings;
@@ -71,9 +78,45 @@ fn initial() -> State {
     s
 }
 
+/// What a host gives the app beyond its connection.
+#[derive(Default)]
+pub struct Platform {
+    /// Makes the notifier once the window is up: the host's notifications and badge.
+    #[allow(clippy::type_complexity)]
+    pub notifier: Option<Box<dyn FnOnce(&rune::WindowHandle, AppHandle<State>) -> Arc<dyn notify::Notifier>>>,
+}
+
 /// Opens the app and connects it with `config` once the window is up. Headless runs
 /// (`--snap out.png --scene NAME`) never connect: they draw the scene.
 pub fn run(config: ClientConfig) {
+    run_with(config, Platform::default());
+}
+
+/// The app's own files, saved through `ftll-client` off the UI thread.
+struct UserFiles(ftll_client::userdata::Writer);
+
+impl keys::Files for UserFiles {
+    fn save(&self, name: &'static str, contents: String) {
+        self.0.save(name, contents);
+    }
+
+    fn save_now(&self, name: &'static str, contents: String) {
+        self.0.save_now(name, contents);
+    }
+}
+
+/// [`run`] with the host's [`Platform`].
+pub fn run_with(config: ClientConfig, platform: Platform) {
+    // Palette, keys and notifications: what the last launch left, read before the window opens
+    // (it places the window). Small files, and no frame waits on them.
+    let read = |name| ftll_client::userdata::read(name).ok().flatten();
+    let keybindings = read(ftll_client::userdata::KEYBINDINGS);
+    let remembered = read(ftll_client::userdata::WINDOW)
+        .map(|text| keys::Remembered::parse(&text))
+        .unwrap_or_default();
+    let placement = remembered.placement;
+    let scheme = remembered.scheme;
+    let mut notifier = platform.notifier;
     let app = App::new(AppSpec {
         scenes: scenes::SCENES,
         fonts: ftll_design::window::FONTS,
@@ -90,10 +133,35 @@ pub fn run(config: ClientConfig) {
         poll: Some(app::poll),
         ..AppSpec::new(APP_NAME, (1180.0, 760.0), initial, view)
     });
-    let app = ftll_design::window::apply(app, APP_LOOK);
+    let mut app = ftll_design::window::apply(app, APP_LOOK)
+        // Palette, keys and notifications: Edit's and Window's standard items, quit-hold, and
+        // the window's place kept between launches.
+        .standard_menus()
+        .color_scheme(scheme.rune())
+        .on_quit_request_with_reason(keys::quit::on_quit_request)
+        .on_modifiers(keys::quit::on_modifiers)
+        .on_placement(keys::on_placement)
+        .on_close(keys::on_close);
+    if let Some(placement) = placement {
+        app = app.window_placement(placement);
+    }
     let handle = app.handle();
     let mut config = Some(config);
-    app.on_ready(move |_| {
+    let mut remembered = Some((keybindings, remembered));
+    app.on_ready(move |window| {
+        // Palette, keys and notifications
+        if let Some((keybindings, remembered)) = remembered.take() {
+            let notifier = notifier.take().map(|make| make(window, handle.clone()));
+            let app = handle.clone();
+            handle.update(move |s: &mut State, _| {
+                s.load_keybindings(keybindings.as_deref());
+                s.remember(remembered);
+                s.keys.files = Some(Arc::new(UserFiles(ftll_client::userdata::Writer::start())));
+                s.keys.app = Some(app);
+                s.notify.sink = notifier;
+                keys::menu::sync(s);
+            });
+        }
         let Some(config) = config.take() else { return };
         // Fleet UI: the connection can move to another commander, so it is the host's to restart.
         let host = Host(Arc::new(Inner {

@@ -181,6 +181,18 @@ pub fn key_cap(th: &Theme, k: Keys) -> El {
         .child(keys_row(th, k, th.ink2))
 }
 
+/// [`key_cap`] for keys the user chose, such as a rebound `⇧⌘K`.
+pub fn key_cap_label(th: &Theme, label: &str) -> El {
+    row()
+        .min_h(size::KEY_CAP)
+        .min_w(size::KEY_CAP)
+        .px(5.0)
+        .center()
+        .radius(radius::CHIP)
+        .border(1.0, th.line_strong)
+        .child(line(th, label, text::FIGURE).color(th.ink2))
+}
+
 /// A quiet fact about a thing: a project, a machine, a branch. A hairline, no fill; mono for
 /// paths and refs.
 pub fn chip(th: &Theme, label: &str, mono: bool, look: Look) -> El {

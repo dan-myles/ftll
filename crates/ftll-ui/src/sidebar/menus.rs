@@ -47,7 +47,15 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
     }
 
     let shelf = thread.sidebar.shelf;
-    let mut entries = vec![Entry::item("menu-rename", "Rename", with(State::start_rename)).hint("F2")];
+    // Palette, keys and notifications: each hint is the keys its action has now.
+    let keys = |id: &str, entry: Entry<State>| match s.keys.label(id) {
+        Some(label) => entry.hint(&label),
+        None => entry,
+    };
+    let mut entries = vec![keys(
+        "thread.rename",
+        Entry::item("menu-rename", "Rename", with(State::start_rename)),
+    )];
     if thread.sidebar.can.generate_title {
         entries.push(Entry::item(
             "menu-regenerate",
@@ -64,15 +72,16 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
         entries.push(Entry::item("menu-resume", "Resume", with(State::resume)));
     }
     entries.push(Entry::Separator);
-    entries.push(
+    entries.push(keys(
+        "thread.pin",
         Entry::item(
             "menu-pin",
             if shelf == Shelf::Pinned { "Unpin" } else { "Pin" },
             with(State::toggle_pin),
-        )
-        .hint("⌘⇧P"),
-    );
-    entries.push(
+        ),
+    ));
+    entries.push(keys(
+        "thread.settle",
         Entry::item(
             "menu-settle",
             if shelf == Shelf::Settled {
@@ -81,9 +90,8 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
                 "Settle"
             },
             with(State::toggle_settle),
-        )
-        .hint("⌘⇧S"),
-    );
+        ),
+    ));
     entries.push(match shelf {
         Shelf::Snoozed { .. } => Entry::item("menu-wake", "Wake", {
             let id = id.clone();
@@ -113,13 +121,13 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
         ));
     }
     entries.push(Entry::Separator);
-    entries.push(
+    entries.push(keys(
+        "thread.copyId",
         Entry::item("menu-copy-id", "Copy thread ID", {
             let id = id.clone();
             move |_: &mut State, tx: &mut Tx| tx.copy(id.to_string())
-        })
-        .hint("⌘⇧C"),
-    );
+        }),
+    ));
     if let Some(path) = s
         .store
         .shell

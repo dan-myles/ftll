@@ -38,6 +38,10 @@ pub struct State {
     pub approvals: crate::approvals::Ui,
     // Fleet UI
     pub machines: crate::machines::Machines,
+    // Palette, keys and notifications
+    pub palette: crate::palette::Palette,
+    pub keys: crate::keys::Keys,
+    pub notify: crate::notify::Notify,
 }
 
 impl State {
@@ -70,7 +74,12 @@ impl State {
         }
         let log = self.store.log.clone();
         let retry = self.approvals.on_update(&update);
+        // Palette, keys and notifications: what the update touches, before the store takes it.
+        let touch = crate::notify::Touch::of(&update);
         self.store.apply(update);
+        if let Some(touch) = touch {
+            self.notify_update(touch);
+        }
         if let Some(command) = retry {
             self.retry(command);
         }
@@ -191,6 +200,8 @@ impl State {
         }
         // Fleet UI: opening a thread leaves the Machines screen.
         self.machines.open = false;
+        // Palette, keys and notifications: its notification has been seen.
+        self.notify_opened(&thread);
         // An open thread is a tab, at the end, until it is closed.
         if !self.sidebar.tabs.contains(&thread) {
             self.sidebar.tabs.push(thread.clone());

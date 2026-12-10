@@ -7,6 +7,7 @@
 //! - [`local`]: starts this machine's FTLL (`ftll up`) when none is running.
 //! - [`terminal`]: terminals on the machine: attach, input, resize, close, across reconnects.
 //! - [`remote`]: a commander on another machine: pairing with it from a link, dialing it pinned.
+//! - [`userdata`]: the app's own small files: keybindings, and what the window remembers.
 //!
 //! The UI never touches the machine; this crate is how it reaches one.
 
@@ -16,6 +17,8 @@ pub mod local;
 pub mod remote;
 pub mod store;
 pub mod terminal;
+// Palette, keys and notifications
+pub mod userdata;
 
 pub use connection::{BlobResult, Client, ClientConfig, Outbox, blob_id, new_request_id};
 pub use local::LocalDaemon;

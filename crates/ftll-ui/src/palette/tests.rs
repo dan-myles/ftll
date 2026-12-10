@@ -1,0 +1,146 @@
+//! The palette driven like a user: ⌘K, typing, arrows, return, and what it remembers.
+
+use std::sync::{Arc, Mutex};
+
+use ftll_client::Outbox;
+use ftll_protocol::{Command, RequestId, ThreadId};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+use crate::app::{self, State};
+use crate::keys::Files;
+use crate::{scenes, view};
+
+#[derive(Default)]
+struct Sent(Mutex<Vec<Command>>);
+
+impl Outbox for Sent {
+    fn send(&self, command: Command) -> RequestId {
+        let mut sent = self.0.lock().unwrap();
+        sent.push(command);
+        RequestId(format!("r{}", sent.len()))
+    }
+    fn watch(&self, _: ThreadId) {}
+    fn unwatch(&self, _: ThreadId) {}
+}
+
+#[derive(Default)]
+struct Saved(Mutex<Vec<(&'static str, String)>>);
+
+impl Files for Saved {
+    fn save(&self, name: &'static str, contents: String) {
+        self.0.lock().unwrap().push((name, contents));
+    }
+    fn save_now(&self, name: &'static str, contents: String) {
+        self.save(name, contents);
+    }
+}
+
+fn runtime() -> (Runtime<State>, Arc<Saved>) {
+    let saved = Arc::new(Saved::default());
+    let mut state = State::default();
+    scenes::sidebar_statuses(&mut state);
+    state.outbox = Some(Arc::new(Sent::default()));
+    state.keys.files = Some(saved.clone());
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, (1180.0, 900.0), env);
+    rt.on_key = Some(app::on_key);
+    rt.poll = Some(app::poll);
+    rt.frame(0.0);
+    (rt, saved)
+}
+
+fn key(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    rt.frame(1.0 / 60.0);
+}
+
+fn command_k(rt: &mut Runtime<State>) {
+    key(
+        rt,
+        Key::Command('k'),
+        Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    );
+}
+
+#[test]
+fn the_palette_opens_in_a_frame_filters_runs_and_remembers() {
+    let (mut rt, saved) = runtime();
+    rt.update(|s: &mut State, _| s.deselect());
+    command_k(&mut rt);
+    assert!(rt.state.palette.open);
+    assert!(
+        rt.find("palette-query").is_some(),
+        "the query field is drawn in the frame ⌘K opened it"
+    );
+    // Before typing: what waits on you comes first, under its heading.
+    assert!(rt.find("palette-thread-t-approve").is_some());
+    // Without an open thread, actions that need one aren't offered.
+    let offers = |s: &State, id: &str| {
+        s.palette
+            .items
+            .iter()
+            .any(|it| matches!(it.pick, super::Pick::Action(i) if crate::keys::registry()[i].id == id))
+    };
+    assert!(!offers(&rt.state, "thread.pin"));
+    assert!(offers(&rt.state, "sidebar.toggle"));
+
+    key(&mut rt, Key::Text("migration".into()), Mods::default());
+    let first = rt.state.palette.shown[0].1 as usize;
+    assert_eq!(
+        rt.state.palette.items[first].label,
+        "Run the migration on staging"
+    );
+    key(&mut rt, Key::Enter, Mods::default());
+    assert!(!rt.state.palette.open);
+    assert_eq!(rt.state.selected, Some("t-approve".into()));
+
+    // A command, chosen with the arrows, through `>`.
+    command_k(&mut rt);
+    assert!(offers(&rt.state, "thread.pin"), "with a thread open, Pin applies");
+    key(&mut rt, Key::Text(">hide sidebar".into()), Mods::default());
+    assert!(
+        rt.state
+            .palette
+            .shown
+            .iter()
+            .all(|&(_, i)| matches!(rt.state.palette.items[i as usize].pick, super::Pick::Action(_))),
+        "`>` lists actions only"
+    );
+    key(&mut rt, Key::Down, Mods::default());
+    key(&mut rt, Key::Up, Mods::default());
+    let closed = rt.state.sidebar.closed;
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_ne!(rt.state.sidebar.closed, closed, "Show or hide the sidebar ran");
+
+    // Both picks are recent, newest first, and saved for the next launch.
+    assert_eq!(
+        rt.state.palette.recents,
+        ["action:sidebar.toggle", "thread:t-approve"]
+    );
+    let window = saved
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|(n, _)| *n == ftll_client::userdata::WINDOW)
+        .map(|(_, c)| c.clone())
+        .unwrap();
+    assert_eq!(
+        crate::keys::Remembered::parse(&window).recents,
+        rt.state.palette.recents
+    );
+    command_k(&mut rt);
+    assert_eq!(rt.state.palette.shown[0].0, super::Section::Recent);
+    let first = rt.state.palette.shown[0].1 as usize;
+    assert_eq!(rt.state.palette.items[first].label, "Show or hide the sidebar");
+    // ⌘K again closes it; escape does too.
+    command_k(&mut rt);
+    assert!(!rt.state.palette.open);
+}

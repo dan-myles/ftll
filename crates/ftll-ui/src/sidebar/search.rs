@@ -142,7 +142,13 @@ pub fn field(s: &State, th: &Theme) -> El {
             .on_edit(|s: &mut State| &mut s.sidebar.search.query)
             .on_input_key(on_key),
     )
-    .children((!s.sidebar.search.active()).then(|| text::line(th, "⌘⇧F", text::FIGURE).color(th.ink3)))
+    // Palette, keys and notifications: the keys Search has now.
+    .children(
+        (!s.sidebar.search.active())
+            .then(|| s.keys.label("view.search"))
+            .flatten()
+            .map(|keys| text::line(th, keys, text::FIGURE).color(th.ink3)),
+    )
 }
 
 pub fn view(s: &State, th: &Theme) -> El {

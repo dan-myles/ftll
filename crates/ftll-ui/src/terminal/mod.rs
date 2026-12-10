@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, HashMap};
 use ftll_client::TerminalSpec;
 use ftll_protocol::terminal::{Open, Size, TerminalId, TerminalInfo};
 use ftll_protocol::{RpcError, ThreadId};
-use rune::{Key, KeyEvent, Tx};
+use rune::Tx;
 
 use crate::app::State;
 use crate::git::Tab as PanelTab;
@@ -528,15 +528,6 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         changed |= s.terminal.threads.len() != before;
     }
     changed
-}
-
-/// The terminal's app-wide keys: ⌘J anywhere.
-pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    if key.key == Key::Command('j') && key.mods.cmd && !key.mods.shift {
-        s.terminal_toggle(tx);
-        return true;
-    }
-    false
 }
 
 #[cfg(test)]

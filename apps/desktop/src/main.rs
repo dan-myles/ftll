@@ -21,7 +21,74 @@ fn main() {
         Some("--version" | "-V") => println!("ftll-desktop {}", env!("CARGO_PKG_VERSION")),
         Some("--check") => std::process::exit(check()),
         // Fleet UI: the commander this app paired with, else this machine's.
-        _ => ftll_ui::run(ftll_client::app_config("ftll-desktop")),
+        _ => ftll_ui::run_with(
+            ftll_client::app_config("ftll-desktop"),
+            ftll_ui::Platform {
+                notifier: Some(Box::new(notifier)),
+            },
+        ),
+    }
+}
+
+/// This platform's notifications and Dock badge: `rune-notify` posts (from a bundled `FTLL.app`;
+/// an unbundled build has no notifications, and says so once), and the window's taskbar state
+/// carries the badge. A click opens the thread and brings the window forward.
+struct Desktop {
+    window: rune::WindowHandle,
+    posts: bool,
+}
+
+fn notifier(
+    window: &rune::WindowHandle,
+    app: rune::AppHandle<ftll_ui::State>,
+) -> std::sync::Arc<dyn ftll_ui::notify::Notifier> {
+    let posts = rune_notify::available();
+    if posts {
+        rune_notify::request_permission(|_| {});
+        rune_notify::on_click(move |click| {
+            app.update(move |s: &mut ftll_ui::State, _| {
+                rune_notify::bring_to_front();
+                s.open_notified(&click.id);
+            });
+        });
+    } else {
+        eprintln!("ftll-desktop: notifications need the bundled app (scripts/bundle-macos.sh)");
+    }
+    std::sync::Arc::new(Desktop {
+        window: window.clone(),
+        posts,
+    })
+}
+
+impl ftll_ui::notify::Notifier for Desktop {
+    fn post(&self, note: &ftll_ui::notify::Note) {
+        if cfg!(debug_assertions) {
+            eprintln!("ftll-desktop: notify {}: {} ({})", note.id, note.title, note.body);
+        }
+        if self.posts {
+            rune_notify::post(
+                &rune_notify::Notification::new(&note.id, &note.title)
+                    .body(&note.body)
+                    .info("thread", note.thread.to_string()),
+            );
+        }
+    }
+
+    fn withdraw(&self, id: &str) {
+        if self.posts {
+            rune_notify::remove(&[id]);
+        }
+    }
+
+    fn badge(&self, count: u32) {
+        let said = match count {
+            1 => "1 thread waits on you".to_owned(),
+            n => format!("{n} threads wait on you"),
+        };
+        if cfg!(debug_assertions) {
+            eprintln!("ftll-desktop: badge {count}");
+        }
+        self.window.set_taskbar(rune::Taskbar::new().badge(count, said));
     }
 }
 

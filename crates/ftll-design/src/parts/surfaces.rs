@@ -697,7 +697,7 @@ pub fn palette_query(th: &Theme, query: &str) -> El {
             .center_y()
             .gap(space::X1)
             .child(cursor(th, h))
-            .child(line(th, "Search threads, captains, commands", text::READ).color(th.ink3))
+            .child(line(th, "Search threads, swarms, commands", text::READ).color(th.ink3))
     } else {
         row()
             .center_y()
@@ -715,7 +715,7 @@ pub fn palette_field(th: &Theme, edit: &TextEdit) -> El {
         .label("Search")
         .single_line()
         .color(th.ink)
-        .placeholder("Search threads, captains, commands", th.ink3)
+        .placeholder("Search threads, swarms, commands", th.ink3)
         .caret(th.ink, th.select)
 }
 
@@ -725,6 +725,23 @@ pub fn palette_field(th: &Theme, edit: &TextEdit) -> El {
 /// than `MAX_FLOAT_SHARE` of a `window`; `count` the number of results. With none, the footer
 /// offers what `↵` does with the text.
 pub fn palette(th: &Theme, input: El, items: Vec<El>, count: usize, window: (f32, f32)) -> El {
+    let hints: &[(Keys, &str)] = if count == 0 {
+        &[(Keys::Return, "New thread with this text")]
+    } else {
+        &[(Keys::Return, "Open"), (Keys::CmdReturn, "Open beside")]
+    };
+    palette_with(th, input, items, count, window, hints)
+}
+
+/// [`palette`] with the footer's own key hints: what `↵` and the other keys do here.
+pub fn palette_with(
+    th: &Theme,
+    input: El,
+    items: Vec<El>,
+    count: usize,
+    window: (f32, f32),
+    hints: &[(Keys, &str)],
+) -> El {
     let (window_w, window_h) = window;
     let rule = || el().w_full().h(1.0).fill(th.line);
     let input = row()
@@ -743,18 +760,22 @@ pub fn palette(th: &Theme, input: El, items: Vec<El>, count: usize, window: (f32
             .child(key_cap(th, k))
             .child(line(th, what, text::UI).color(th.ink3))
     };
-    let foot = row().w_full().min_h(40.0).px(space::X5).center_y().gap(space::X4);
+    let foot = row()
+        .w_full()
+        .min_h(40.0)
+        .px(space::X5)
+        .center_y()
+        .gap(space::X4)
+        .children(hints.iter().map(|(k, what)| hint(*k, what)));
     let foot = if count == 0 {
-        foot.child(hint(Keys::Return, "New thread with this text"))
+        foot
     } else {
         let results = if count == 1 {
             "1 result".to_string()
         } else {
             format!("{count} results")
         };
-        foot.child(hint(Keys::Return, "Open"))
-            .child(hint(Keys::CmdReturn, "Open beside"))
-            .child(el().grow(1.0))
+        foot.child(el().grow(1.0))
             .child(line(th, results, text::FIGURE).color(th.ink3))
     };
     let top = PALETTE_TOP.min(window_h * 0.15);

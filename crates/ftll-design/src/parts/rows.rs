@@ -344,6 +344,29 @@ pub fn palette_item(
     kind: &str,
     keys: Option<Keys>,
 ) -> El {
+    palette_item_with(
+        th,
+        selected,
+        status,
+        label,
+        kind,
+        keys.map(|k| key_cap(th, k)),
+        &[],
+    )
+}
+
+/// [`palette_item`] with any cap at its end, such as [`key_cap_label`] for keys the user chose,
+/// and the query's `matched` byte ranges of `label` drawn in `ink` at `UI_STRONG`'s weight
+/// over the rest of it in `ink2`.
+pub fn palette_item_with(
+    th: &Theme,
+    selected: bool,
+    status: Option<Status>,
+    label: &str,
+    kind: &str,
+    cap: Option<El>,
+    matched: &[std::ops::Range<usize>],
+) -> El {
     let mut r = row()
         .key(format!("palette-{label}"))
         .role("option")
@@ -364,18 +387,26 @@ pub fn palette_item(
         el().size(size::MARK, size::MARK)
             .children(status.map(|s| mark(th, s))),
     );
+    let marks: Vec<rune::Span> = matched
+        .iter()
+        .filter(|m| m.start < m.end && m.end <= label.len())
+        .map(|m| {
+            rune::Span::new(m.start, m.end)
+                .color(th.ink)
+                .weight(text::UI_STRONG.weight)
+        })
+        .collect();
+    let ink = if marks.is_empty() { th.ink } else { th.ink2 };
     r = r
         .child(
             clipped(th, label, if selected { text::UI_STRONG } else { text::UI })
-                .color(th.ink)
+                .color(ink)
+                .spans(marks)
                 .shrink(),
         )
         .child(line(th, kind, text::UI).color(th.ink3))
         .child(el().grow(1.0));
-    match keys {
-        Some(k) => r.child(key_cap(th, k)),
-        None => r,
-    }
+    r.children(cap)
 }
 
 /// A 30 pt row in a menu or picker.

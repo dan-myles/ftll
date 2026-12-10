@@ -1,0 +1,281 @@
+//! The palette's search: every item's text lowercased once into one buffer when the palette
+//! opens (or what it lists changes), and a fuzzy match over it per keystroke that allocates
+//! nothing but the result list, which it reuses.
+//!
+//! A query matches an item when its characters appear in order. The score favours matches at
+//! the start of words, runs of adjacent characters, and a whole word or prefix; recent picks get
+//! a small lift. Names come far before details (a thread's project, an action's group): a query
+//! shorter than [`DETAIL_FROM`] matches names only, as a run or word initials, and a longer one
+//! that reaches into the detail ranks below every match within a name.
+
+use std::ops::Range;
+
+/// The most results a query shows.
+pub const LIMIT: usize = 60;
+
+/// Queries this long or longer also match an item's detail.
+pub const DETAIL_FROM: usize = 4;
+
+/// What a match within the detail scores at most: below any match within a name.
+const DETAIL_CEILING: u32 = 40;
+
+/// One searchable item: where its text sits in the buffer, and how much of it is the name.
+#[derive(Debug, Clone)]
+struct Entry {
+    hay: Range<u32>,
+    /// Bytes of `hay` that are the name; the rest is detail (a project, a kind).
+    name: u32,
+    /// Added to a match's score: recency, or a waiting thread's.
+    lift: u32,
+}
+
+#[derive(Debug, Default)]
+pub struct Index {
+    hay: Vec<u8>,
+    entries: Vec<Entry>,
+}
+
+impl Index {
+    pub fn clear(&mut self) {
+        self.hay.clear();
+        self.entries.clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Adds an item with `name` and `detail`; its place is the order of `push` calls.
+    pub fn push(&mut self, name: &str, detail: &str, lift: u32) {
+        let start = self.hay.len() as u32;
+        fold_into(&mut self.hay, name);
+        let name_len = self.hay.len() as u32 - start;
+        if !detail.is_empty() {
+            self.hay.push(b' ');
+            fold_into(&mut self.hay, detail);
+        }
+        self.entries.push(Entry {
+            hay: start..self.hay.len() as u32,
+            name: name_len,
+            lift,
+        });
+    }
+
+    /// The items `query` (already folded with [`fold_into`]) matches, best first, at most
+    /// [`LIMIT`], into `out` as `(score, item)`.
+    pub fn search(&self, query: &[u8], out: &mut Vec<(u32, u32)>) {
+        out.clear();
+        if query.is_empty() {
+            return;
+        }
+        let details = query.len() >= DETAIL_FROM;
+        for (i, e) in self.entries.iter().enumerate() {
+            let end = if details { e.hay.end } else { e.hay.start + e.name };
+            let hay = &self.hay[e.hay.start as usize..end as usize];
+            if let Some(score) = score(hay, e.name as usize, query) {
+                out.push((score + e.lift, i as u32));
+            }
+        }
+        let best = |a: &(u32, u32), b: &(u32, u32)| b.0.cmp(&a.0).then(a.1.cmp(&b.1));
+        if out.len() > LIMIT {
+            out.select_nth_unstable_by(LIMIT - 1, best);
+            out.truncate(LIMIT);
+        }
+        out.sort_unstable_by(best);
+    }
+}
+
+/// Appends `text` lowercased, for matching without case.
+pub fn fold_into(out: &mut Vec<u8>, text: &str) {
+    for c in text.chars() {
+        if c.is_ascii() {
+            out.push(c.to_ascii_lowercase() as u8);
+        } else {
+            let mut buf = [0u8; 4];
+            for lower in c.to_lowercase() {
+                out.extend_from_slice(lower.encode_utf8(&mut buf).as_bytes());
+            }
+        }
+    }
+}
+
+fn starts_word(hay: &[u8], at: usize) -> bool {
+    at == 0 || matches!(hay[at - 1], b' ' | b'-' | b'_' | b'/' | b'.' | b':' | b'(')
+}
+
+/// How well `query` matches `hay`, or `None` when its characters aren't all in it, in order.
+fn score(hay: &[u8], name: usize, query: &[u8]) -> Option<u32> {
+    // A run of the whole query is the strongest match; at a word start in the name, more so.
+    if let Some(at) = find(hay, query) {
+        let mut s = 1000 + 20 * query.len() as u32;
+        if starts_word(hay, at) {
+            s += 400;
+        }
+        if at == 0 {
+            s += 300;
+            if query.len() == name {
+                s += 300;
+            }
+        }
+        if at + query.len() > name {
+            s = DETAIL_CEILING;
+        }
+        return Some(s);
+    }
+    // Otherwise the characters in order, each at the first place it fits, preferring a word
+    // start just ahead.
+    let mut s: u32 = 100;
+    let mut at = 0;
+    let mut last: Option<usize> = None;
+    let mut in_detail = false;
+    for &q in query {
+        let rest = &hay[at..];
+        let next = rest.iter().position(|&h| h == q)? + at;
+        // A word start a little further on reads better than a letter mid-word.
+        let pick = if starts_word(hay, next) {
+            next
+        } else {
+            hay[next..hay.len().min(next + 12)]
+                .iter()
+                .enumerate()
+                .find(|&(i, &h)| h == q && starts_word(hay, next + i))
+                .map_or(next, |(i, _)| next + i)
+        };
+        let joined = last.is_some_and(|l| l + 1 == pick);
+        // A short query reads as initials or a run, never letters scattered through a word.
+        if query.len() < DETAIL_FROM && !joined && !starts_word(hay, pick) {
+            return None;
+        }
+        let mut point = 10;
+        if starts_word(hay, pick) {
+            point += 30;
+        }
+        if joined {
+            point += 25;
+        }
+        in_detail |= pick >= name;
+        // Letters far apart read as a worse match than letters close together.
+        let gap = pick - last.map_or(0, |l| l + 1);
+        s += point;
+        s = s.saturating_sub(gap.min(8) as u32);
+        last = Some(pick);
+        at = pick + 1;
+    }
+    Some(if in_detail { s.min(DETAIL_CEILING - 1) } else { s })
+}
+
+/// The byte ranges of `name` a query matches, for drawing them brighter: the query as one run
+/// where it appears whole, else its characters in order, word starts first. Case-insensitive.
+pub fn highlights(name: &str, query: &str) -> Vec<Range<usize>> {
+    let whole: Vec<char> = query.trim().chars().flat_map(char::to_lowercase).collect();
+    let query: Vec<char> = whole.iter().copied().filter(|c| !c.is_whitespace()).collect();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let chars: Vec<(usize, char)> = name
+        .char_indices()
+        .map(|(i, c)| (i, c.to_lowercase().next().unwrap_or(c)))
+        .collect();
+    let end_of = |k: usize| chars.get(k + 1).map_or(name.len(), |(i, _)| *i);
+    let starts = |k: usize| k == 0 || !chars[k - 1].1.is_alphanumeric();
+    if let Some(k) = (0..chars.len()).find(|&k| {
+        whole.len() <= chars.len() - k && whole.iter().enumerate().all(|(j, q)| chars[k + j].1 == *q)
+    }) {
+        let run = chars[k].0..end_of(k + whole.len() - 1);
+        return std::iter::once(run).collect();
+    }
+    let mut out: Vec<Range<usize>> = Vec::new();
+    let mut k = 0;
+    for q in &query {
+        let next = (k..chars.len()).find(|&n| chars[n].1 == *q);
+        let Some(next) = next else { return Vec::new() };
+        let pick = (next..chars.len().min(next + 12))
+            .find(|&n| chars[n].1 == *q && starts(n))
+            .filter(|_| !starts(next))
+            .unwrap_or(next);
+        let range = chars[pick].0..end_of(pick);
+        match out.last_mut() {
+            Some(last) if last.end == range.start => last.end = range.end,
+            _ => out.push(range),
+        }
+        k = pick + 1;
+    }
+    out
+}
+
+/// Where `needle` first appears in `hay`.
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.len() > hay.len() {
+        return None;
+    }
+    let first = needle[0];
+    let last_start = hay.len() - needle.len();
+    let mut at = 0;
+    while at <= last_start {
+        let off = hay[at..=last_start].iter().position(|&h| h == first)?;
+        at += off;
+        if &hay[at..at + needle.len()] == needle {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn q(s: &str) -> Vec<u8> {
+        let mut v = Vec::new();
+        fold_into(&mut v, s);
+        v
+    }
+
+    #[test]
+    fn word_starts_and_whole_words_rank_first_and_misses_drop() {
+        let mut index = Index::default();
+        index.push("Fix the sqlite migration", "site", 0);
+        index.push("Settings", "Command", 0);
+        index.push("Show or hide the sidebar", "Command", 0);
+        index.push("Search threads", "Command", 0);
+        let mut out = Vec::new();
+        index.search(&q("set"), &mut out);
+        assert_eq!(out[0].1, 1, "a prefix of the name wins");
+        index.search(&q("sth"), &mut out);
+        assert_eq!(out[0].1, 3, "Search THreads by word starts");
+        index.search(&q("zzz"), &mut out);
+        assert!(out.is_empty());
+        index.search(&q("SQLITE"), &mut out);
+        assert_eq!(out.len(), 1);
+        // Short queries look at names only; a longer one reaching a detail ranks under names.
+        index.push("Tighten the landing page copy", "marketing-site", 0);
+        index.push("Run the migration", "ftll", 0);
+        index.search(&q("mig"), &mut out);
+        assert_eq!(
+            out.iter().map(|o| o.1).collect::<Vec<_>>(),
+            [0, 5],
+            "not the marketing-site one"
+        );
+        index.push("New thread in marketing-site", "Project", 0);
+        index.search(&q("mig"), &mut out);
+        assert!(
+            !out.iter().any(|o| o.1 == 6),
+            "m…i…g scattered in a word doesn't match"
+        );
+        index.search(&q("marketing"), &mut out);
+        assert_eq!(out.iter().map(|o| o.1).collect::<Vec<_>>(), [6, 4]);
+        assert_eq!(
+            highlights("Run the migration", "mig"),
+            vec![std::ops::Range { start: 8, end: 11 }]
+        );
+        assert_eq!(
+            highlights("Show or hide the sidebar", "hsb"),
+            [8..9, 17..18, 21..22]
+        );
+    }
+}

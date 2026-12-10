@@ -19,6 +19,9 @@ impl State {
     pub fn toggle_settings(&mut self) {
         self.sidebar.settings = !self.sidebar.settings;
         self.sidebar.menu = None;
+        // Palette, keys and notifications
+        self.keys.page = false;
+        self.keys.recording = None;
     }
 
     pub fn close_settings(&mut self) {
@@ -155,6 +158,17 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 },
             ),
         ))
+        // Palette, keys and notifications: the keybindings page.
+        .child(setting(
+            th,
+            "Keybindings",
+            "Every action's keys. Rebind one, or see where two share keys.",
+            parts::Button::new("Edit")
+                .tone(parts::Tone::Quiet)
+                .build(th)
+                .key("settings-keybindings")
+                .on_press(|s: &mut State| s.keys.page = true),
+        ))
         .child(el().w_full().h(1.0).fill(th.line))
         .child(
             row()
@@ -172,18 +186,34 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                         .grow(1.0),
                 ),
         );
+    // Palette, keys and notifications: the keybindings page in place of the list.
+    let (title, body) = if s.keys.page {
+        ("Keybindings", crate::keys::settings::page(s, th))
+    } else {
+        ("Settings", body)
+    };
     let sheet = s.sidebar.settings.then(|| {
         col()
             .key("settings")
             .role("dialog")
-            .label("Settings")
+            .label(title)
             .w(size::DIALOG)
             .gap(space::X2)
             .child(
                 row()
                     .w_full()
                     .center_y()
-                    .child(text::line(th, "Settings", text::TITLE).color(th.ink).grow(1.0)),
+                    .child(text::line(th, title, text::TITLE).color(th.ink).grow(1.0))
+                    .children(s.keys.page.then(|| {
+                        parts::Button::new("Back")
+                            .tone(parts::Tone::Quiet)
+                            .build(th)
+                            .key("settings-back")
+                            .on_press(|s: &mut State| {
+                                s.keys.page = false;
+                                s.keys.recording = None;
+                            })
+                    })),
             )
             .child(body)
     });

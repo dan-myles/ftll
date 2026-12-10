@@ -26,7 +26,7 @@ fn runtime_with(state: State) -> Runtime<State> {
         scale: 2.0,
     };
     let mut rt = Runtime::new(state, view, (1180.0, 760.0), env);
-    rt.on_key = Some(super::on_key);
+    rt.on_key = Some(crate::app::on_key);
     rt.poll = Some(super::poll);
     rt.frame(0.0);
     rt
@@ -1472,7 +1472,7 @@ fn hill() -> Runtime<State> {
         scale: 2.0,
     };
     let mut rt = Runtime::new(state, view, crate::scenes::hill::WINDOW, env);
-    rt.on_key = Some(super::on_key);
+    rt.on_key = Some(crate::app::on_key);
     rt.poll = Some(super::poll);
     rt.frame(0.0);
     rt
@@ -1591,7 +1591,7 @@ fn hill_frame_times() {
         scale: 2.0,
     };
     let mut rt = Runtime::new(state, view, crate::scenes::hill::WINDOW, env);
-    rt.on_key = Some(super::on_key);
+    rt.on_key = Some(crate::app::on_key);
     rt.poll = Some(super::poll);
     rt.frame(0.0);
     for _ in 0..30 {

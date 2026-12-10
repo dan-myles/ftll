@@ -1096,10 +1096,6 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if s.selected.is_none() {
         return false;
     }
-    if key.is_command('d') {
-        s.toggle_panel(Tab::Diff);
-        return true;
-    }
     if s.git.picker.is_some() {
         match key.key {
             Key::Escape => s.close_branch_picker(),

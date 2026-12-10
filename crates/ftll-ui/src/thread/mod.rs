@@ -126,10 +126,6 @@ pub fn poll(s: &mut State, _: f64, _: &mut Tx) -> bool {
 
 /// mod+F finds in the thread; Escape closes the find bar or the zoomed image.
 pub fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
-    if key.is_command('f') && s.selected.is_some() {
-        s.open_find();
-        return true;
-    }
     if key.key == Key::Escape {
         if s.transcript.zoomed.is_some() {
             s.transcript.zoom(None);

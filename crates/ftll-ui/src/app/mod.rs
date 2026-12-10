@@ -47,6 +47,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.extend(crate::git::workspace::overlays(s, &th, window));
     // Git actions
     overlays.extend(crate::git::actions_view::overlays(s, &th));
+    // Palette, keys and notifications: quit-hold's hint, and the palette over everything.
+    overlays.extend(crate::keys::quit::hint(s, &th));
+    overlays.push(crate::palette::view::view(s, &th, window));
     // The L frame (v4): the rail and the top bar one L of chrome, the sidebar panel and the main
     // row inset in it.
     if s.appearance.look.frame == ftll_design::window::Frame::L {
@@ -67,11 +70,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 overlays,
             },
         )
-        .on_window_focus(|s: &mut State, focused, _: &mut Tx| {
-            if focused {
-                s.git_focused();
-            }
-        })
+        .on_window_focus(window_focus)
         // Approvals: the waiting card's keys come before the focused control's.
         .on_key_preview(approvals::on_key);
     }
@@ -98,13 +97,19 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         overlays,
     )
     // git: the app regaining focus reads the thread's status again.
-    .on_window_focus(|s: &mut State, focused, _: &mut Tx| {
-        if focused {
-            s.git_focused();
-        }
-    })
+    .on_window_focus(window_focus)
     // Approvals: the waiting card's keys come before the focused control's.
     .on_key_preview(approvals::on_key)
+}
+
+/// The window comes to the front or leaves it.
+fn window_focus(s: &mut State, focused: bool, _: &mut Tx) {
+    // git: the app regaining focus reads the thread's status again.
+    if focused {
+        s.git_focused();
+    }
+    // Palette, keys and notifications: the open thread notifies while the window is behind.
+    s.notify.background = !focused;
 }
 
 /// App-wide keys the focused control didn't use.
@@ -118,12 +123,10 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         // Approvals: the open card's keys (↵ allows once, ⇧↵ always, esc denies), then the mode
         // picker's.
         || crate::approvals::on_key(s, key, tx)
-        // Sidebar & thread management
-        || sidebar::on_key(s, key, tx)
-        // Transcript: find in thread, and the zoomed image.
+        // Palette, keys and notifications: every bound action, from the one registry.
+        || crate::keys::on_key(s, key, tx)
+        // Transcript: escape closes find and the zoomed image.
         || thread::on_key(s, key, tx)
-        // terminal: ⌘J shows or hides it.
-        || crate::terminal::on_key(s, key, tx)
 }
 
 /// Runs at the start of every frame with the app clock in seconds. True when state changed.
@@ -138,7 +141,10 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let git = s.git_poll(tx);
     // terminal: lists to load, screens with new output.
     let terminal = crate::terminal::poll(s, tx);
-    sidebar || thread || motion || git || terminal
+    // Palette, keys and notifications: the palette's rows, quit-hold's hint, the menu bar.
+    let palette = crate::palette::poll(s);
+    let keys = crate::keys::poll(s, now, tx);
+    sidebar || thread || motion || git || terminal || palette || keys
 }
 
 /// One line about the connection or the last failure, when there is something to say.

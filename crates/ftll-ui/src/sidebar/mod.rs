@@ -5,12 +5,11 @@
 //! - [`projects`], [`threads`]: project groups and thread rows.
 //! - [`search`], [`archived`]: the other two panes.
 //! - [`menus`], [`toasts`]: context menus, the delete confirmation and the undo toast.
-//! - [`actions`], [`keys`]: what the user can do, and the shortcuts for it.
+//! - [`actions`]: what the user can do. Its keys are `crate::keys`'.
 
 mod actions;
 mod archived;
 pub mod inbox;
-mod keys;
 pub mod layout;
 mod menus;
 pub mod orchestrators;
@@ -27,7 +26,7 @@ mod tests;
 use std::collections::HashSet;
 
 use ftll_protocol::{ProjectId, RequestId, ThreadId};
-use rune::{El, FileDialogOptions, KeyEvent, TextEdit, Tx, col, el, row, text_input};
+use rune::{El, FileDialogOptions, TextEdit, Tx, col, el, row, text_input};
 
 pub use actions::UNDO_LIMIT;
 pub use layout::{Fold, Layout};
@@ -201,10 +200,6 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let toasted = toasts::poll(s, now, tx);
     s.keep_read();
     searched || toasted
-}
-
-pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    keys::on_key(s, key, tx)
 }
 
 /// The sidebar's floating layers: its menu, the delete question and the undo toast.

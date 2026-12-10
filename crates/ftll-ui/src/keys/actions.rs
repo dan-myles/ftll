@@ -1,0 +1,438 @@
+//! Every action the app offers by name: the one list the command palette, the app menu, the
+//! keybindings and their Settings page read. An action is typed (`run` takes the state), says
+//! when it applies (`when`), and names its default keys.
+//!
+//! To add one, add an [`Action`] to your area's slice below (or a slice of your own, listed in
+//! [`AREAS`]). Ids are stable: the user's keybindings file names them.
+
+use rune::Tx;
+
+use crate::app::State;
+use crate::sidebar::View;
+
+/// Where an action sits in Settings and the app menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Group {
+    App,
+    Threads,
+    Navigation,
+    View,
+    Appearance,
+    Machines,
+    Swarms,
+}
+
+impl Group {
+    pub fn title(self) -> &'static str {
+        match self {
+            Group::App => "App",
+            Group::Threads => "Threads",
+            Group::Navigation => "Navigation",
+            Group::View => "View",
+            Group::Appearance => "Appearance",
+            Group::Machines => "Machines",
+            Group::Swarms => "Swarms",
+        }
+    }
+}
+
+pub struct Action {
+    /// Stable, for the keybindings file: `thread.pin`.
+    pub id: &'static str,
+    /// What the palette, the menu and Settings call it, in sentence case.
+    pub title: &'static str,
+    pub group: Group,
+    /// Its keys until the user rebinds them, as chords (`mod+shift+p`).
+    pub keys: &'static [&'static str],
+    /// When it applies ([`super::when`]); `None` is always.
+    pub when: Option<&'static str>,
+    /// Offered in the palette. Actions only a key makes sense for (jump to the third thread)
+    /// are not.
+    pub palette: bool,
+    pub run: fn(&mut State, &mut Tx),
+}
+
+const fn action(
+    id: &'static str,
+    title: &'static str,
+    group: Group,
+    keys: &'static [&'static str],
+    when: Option<&'static str>,
+    run: fn(&mut State, &mut Tx),
+) -> Action {
+    Action {
+        id,
+        title,
+        group,
+        keys,
+        when,
+        palette: true,
+        run,
+    }
+}
+
+const fn key_only(mut a: Action) -> Action {
+    a.palette = false;
+    a
+}
+
+fn on_selected(s: &mut State, f: fn(&mut State, ftll_protocol::ThreadId)) {
+    if let Some(id) = s.selected.clone() {
+        f(s, id);
+    }
+}
+
+/// The palette's own, quitting, and Settings.
+pub const QUIT: &str = "app.quit";
+pub const PALETTE: &str = "palette.toggle";
+pub const KEYBINDINGS: &str = "keybindings.open";
+
+const APP: &[Action] = &[
+    key_only(action(
+        PALETTE,
+        "Command palette",
+        Group::App,
+        &["mod+k"],
+        None,
+        |s, tx| s.toggle_palette(tx),
+    )),
+    action(
+        "settings.open",
+        "Settings",
+        Group::App,
+        &["mod+,"],
+        None,
+        |s, _| s.open_settings(false),
+    ),
+    action(KEYBINDINGS, "Keybindings", Group::App, &[], None, |s, _| {
+        s.open_settings(true)
+    }),
+    // ⌘Q goes through quit-hold (`super::quit`); picking it in the menu quits at once.
+    action(QUIT, "Quit FTLL", Group::App, &["mod+q"], None, |_, tx| tx.quit()),
+];
+
+const THREADS: &[Action] = &[
+    action(
+        "thread.new",
+        "New thread",
+        Group::Threads,
+        &["mod+n"],
+        None,
+        |s, _| s.new_thread_here(),
+    ),
+    action(
+        "thread.newScratch",
+        "New scratch thread",
+        Group::Threads,
+        &["mod+alt+n"],
+        None,
+        |s, _| s.new_scratch_thread(),
+    ),
+    action(
+        "project.add",
+        "Add project",
+        Group::Threads,
+        &[],
+        None,
+        |_, tx| crate::sidebar::choose_project(tx),
+    ),
+    action(
+        "thread.rename",
+        "Rename thread",
+        Group::Threads,
+        &["f2"],
+        Some("threadOpen"),
+        |s, _| on_selected(s, State::start_rename),
+    ),
+    action(
+        "thread.pin",
+        "Pin or unpin thread",
+        Group::Threads,
+        &["mod+shift+p"],
+        Some("threadOpen"),
+        |s, _| on_selected(s, State::toggle_pin),
+    ),
+    action(
+        "thread.settle",
+        "Settle or unsettle thread",
+        Group::Threads,
+        &["mod+shift+s"],
+        Some("threadOpen"),
+        |s, _| on_selected(s, State::toggle_settle),
+    ),
+    action(
+        "thread.markUnread",
+        "Mark thread unread",
+        Group::Threads,
+        &[],
+        Some("threadOpen"),
+        |s, _| on_selected(s, State::mark_unread),
+    ),
+    action(
+        "thread.stop",
+        "Stop thread",
+        Group::Threads,
+        &[],
+        Some("threadRunning"),
+        |s, _| s.stop(),
+    ),
+    action(
+        "thread.find",
+        "Find in thread",
+        Group::Threads,
+        &["mod+f"],
+        Some("threadOpen"),
+        |s, _| s.open_find(),
+    ),
+    action(
+        "thread.copyId",
+        "Copy thread ID",
+        Group::Threads,
+        &["mod+shift+c"],
+        Some("threadOpen"),
+        |s, tx| {
+            if let Some(id) = &s.selected {
+                tx.copy(id.to_string());
+            }
+        },
+    ),
+    action(
+        "thread.close",
+        "Close thread tab",
+        Group::Threads,
+        &["mod+w"],
+        Some("threadOpen"),
+        |s, _| {
+            s.close_open_tab();
+        },
+    ),
+    action(
+        "thread.archive",
+        "Archive thread",
+        Group::Threads,
+        &[],
+        Some("threadOpen"),
+        |s, _| on_selected(s, |s, id| s.shelve(id, ftll_protocol::Shelf::Archived)),
+    ),
+    action(
+        "thread.undo",
+        "Undo last sidebar change",
+        Group::Threads,
+        &["mod+z"],
+        None,
+        |s, _| {
+            s.undo();
+        },
+    ),
+];
+
+macro_rules! jump {
+    ($n:literal, $id:literal, $title:literal, $key:literal) => {
+        key_only(action($id, $title, Group::Navigation, &[$key], None, |s, _| {
+            s.jump_to($n)
+        }))
+    };
+}
+
+const NAVIGATION: &[Action] = &[
+    action(
+        "thread.next",
+        "Next thread",
+        Group::Navigation,
+        &["mod+shift+]"],
+        None,
+        |s, _| s.step_thread(1),
+    ),
+    action(
+        "thread.previous",
+        "Previous thread",
+        Group::Navigation,
+        &["mod+shift+["],
+        None,
+        |s, _| s.step_thread(-1),
+    ),
+    action(
+        "navigation.back",
+        "Back",
+        Group::Navigation,
+        &["mod+["],
+        None,
+        |s, _| s.go_back(),
+    ),
+    action(
+        "navigation.forward",
+        "Forward",
+        Group::Navigation,
+        &["mod+]"],
+        None,
+        |s, _| s.go_forward(),
+    ),
+    action(
+        "view.inbox",
+        "Show inbox",
+        Group::Navigation,
+        &[],
+        None,
+        |s, tx| {
+            s.sidebar.closed = false;
+            s.show_view(View::Inbox, tx)
+        },
+    ),
+    action(
+        "view.threads",
+        "Show threads",
+        Group::Navigation,
+        &[],
+        None,
+        |s, tx| {
+            s.sidebar.closed = false;
+            s.show_view(View::Threads, tx)
+        },
+    ),
+    action(
+        "view.search",
+        "Search threads",
+        Group::Navigation,
+        &["mod+shift+f"],
+        None,
+        |s, tx| {
+            s.sidebar.closed = false;
+            s.show_view(View::Search, tx)
+        },
+    ),
+    jump!(1, "thread.jump.1", "Open thread 1", "mod+1"),
+    jump!(2, "thread.jump.2", "Open thread 2", "mod+2"),
+    jump!(3, "thread.jump.3", "Open thread 3", "mod+3"),
+    jump!(4, "thread.jump.4", "Open thread 4", "mod+4"),
+    jump!(5, "thread.jump.5", "Open thread 5", "mod+5"),
+    jump!(6, "thread.jump.6", "Open thread 6", "mod+6"),
+    jump!(7, "thread.jump.7", "Open thread 7", "mod+7"),
+    jump!(8, "thread.jump.8", "Open thread 8", "mod+8"),
+    jump!(9, "thread.jump.9", "Open thread 9", "mod+9"),
+];
+
+const VIEW: &[Action] = &[
+    action(
+        "sidebar.toggle",
+        "Show or hide the sidebar",
+        Group::View,
+        &["mod+b"],
+        None,
+        |s, _| s.toggle_sidebar(),
+    ),
+    action(
+        "terminal.toggle",
+        "Show or hide the terminal",
+        Group::View,
+        &["mod+j"],
+        Some("threadOpen"),
+        |s, tx| s.terminal_toggle(tx),
+    ),
+    action(
+        "diff.toggle",
+        "Show or hide the diff",
+        Group::View,
+        &["mod+d"],
+        Some("threadOpen"),
+        |s, _| s.toggle_panel(crate::git::Tab::Diff),
+    ),
+    action(
+        "view.groupByProject",
+        "Group threads by project",
+        Group::View,
+        &[],
+        None,
+        |s, _| s.sidebar.grouping = crate::sidebar::layout::Grouping::Project,
+    ),
+    action(
+        "view.groupByTime",
+        "Group threads by time",
+        Group::View,
+        &[],
+        None,
+        |s, _| s.sidebar.grouping = crate::sidebar::layout::Grouping::Time,
+    ),
+];
+
+const APPEARANCE: &[Action] = &[
+    action(
+        "theme.system",
+        "Follow the system appearance",
+        Group::Appearance,
+        &[],
+        None,
+        |s, tx| s.set_scheme(super::Scheme::System, tx),
+    ),
+    action(
+        "theme.dark",
+        "Use the dark appearance",
+        Group::Appearance,
+        &[],
+        None,
+        |s, tx| s.set_scheme(super::Scheme::Dark, tx),
+    ),
+    action(
+        "theme.light",
+        "Use the light appearance",
+        Group::Appearance,
+        &[],
+        None,
+        |s, tx| s.set_scheme(super::Scheme::Light, tx),
+    ),
+    action(
+        "texture.full",
+        "Full texture",
+        Group::Appearance,
+        &[],
+        None,
+        |s, _| s.appearance.texture = crate::theme::Texture::Full,
+    ),
+    action(
+        "texture.quiet",
+        "Quiet texture",
+        Group::Appearance,
+        &[],
+        None,
+        |s, _| s.appearance.texture = crate::theme::Texture::Quiet,
+    ),
+    action(
+        "texture.off",
+        "Texture off",
+        Group::Appearance,
+        &[],
+        None,
+        |s, _| s.appearance.texture = crate::theme::Texture::Off,
+    ),
+];
+
+// Fleet UI
+const MACHINES: &[Action] = &[
+    action(
+        "machines.show",
+        "Show machines",
+        Group::Machines,
+        &[],
+        None,
+        |s, _| s.open_machines(),
+    ),
+    action(
+        "machines.pair",
+        "Pair a machine",
+        Group::Machines,
+        &[],
+        None,
+        |s, _| s.pair_machine(),
+    ),
+    action(
+        "machines.connect",
+        "Connect to a commander",
+        Group::Machines,
+        &[],
+        None,
+        |s, _| s.open_connect(),
+    ),
+];
+
+/// Every area's actions, in the order Settings lists them. A unit with actions of its own adds
+/// its slice here (the hub: "Start a swarm for this project" under `Group::Swarms`).
+pub const AREAS: &[&[Action]] = &[APP, THREADS, NAVIGATION, VIEW, APPEARANCE, MACHINES];

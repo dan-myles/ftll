@@ -68,6 +68,16 @@ pub const SCENES: &[Scene] = &[
     ("sidebar-toast", sidebar::toast),
     ("sidebar-confirm", sidebar::confirm),
     ("sidebar-rename", sidebar::rename),
+    // Palette, keys and notifications
+    ("palette", crate::palette::scenes::empty),
+    ("palette-query", crate::palette::scenes::query),
+    ("palette-thread", crate::palette::scenes::thread),
+    ("palette-action", crate::palette::scenes::action),
+    ("keybindings", crate::palette::scenes::keybindings),
+    (
+        "keybindings-conflict",
+        crate::palette::scenes::keybindings_conflict,
+    ),
     // Transcript
     ("markdown", crate::thread::scenes::markdown),
     ("tools", crate::thread::scenes::tools),
