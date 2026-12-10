@@ -235,7 +235,7 @@ impl Api for Holds {
     fn create_session(&self, _: String, _: Option<String>) -> Call<SessionId> {
         Box::pin(async { Ok(SessionId("ses_1".into())) })
     }
-    fn prompt(&self, _: SessionId, _: String, _: String) -> Call<()> {
+    fn prompt(&self, _: SessionId, _: String, _: ftll_backend::Prompt) -> Call<()> {
         Box::pin(async { Ok(()) })
     }
     fn interrupt(&self, _: SessionId) -> Call<bool> {

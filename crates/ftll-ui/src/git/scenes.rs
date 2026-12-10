@@ -353,6 +353,10 @@ pub fn workspace_menu(s: &mut State) {
                 runs: vec![],
                 items: vec![],
                 log: None,
+                queue: vec![],
+                usage: None,
+                session_from: None,
+                undelivered: vec![],
             }),
         });
         s.apply(Update::Stream {

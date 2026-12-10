@@ -69,6 +69,8 @@ async fn converse(client: &mut Client, daemon: &Daemon, thread: &ThreadId, text:
         .command(Command::MessageSend {
             thread: thread.clone(),
             text: text.into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();
@@ -187,6 +189,8 @@ async fn search_finds_a_reply_after_a_restart_and_follows_renames_and_deletes() 
         .command(Command::MessageSend {
             thread: other.id.clone(),
             text: "hello?".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap_err();
@@ -264,7 +268,8 @@ async fn a_fork_from_a_reply_copies_the_history_up_to_it() {
         bodies,
         [
             TurnItemBody::UserMessage {
-                text: "say first answer".into()
+                text: "say first answer".into(),
+                attachments: Vec::new(),
             },
             TurnItemBody::AssistantMessage {
                 text: "first answer".into(),
@@ -560,6 +565,8 @@ async fn an_archive_racing_a_send_never_lets_a_run_start_after_it() {
             sender.command(Command::MessageSend {
                 thread: thread.id.clone(),
                 text: "hang".into(),
+                attachments: Vec::new(),
+                delivery: ftll_protocol::composer::Delivery::Queue,
             }),
             archiver.command(Command::ThreadShelve {
                 thread: thread.id.clone(),
@@ -1096,7 +1103,9 @@ async fn an_upgrade_keeps_a_named_threads_title_and_lets_an_unnamed_one_take_the
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute_batch(
         "DROP TABLE search; DROP TABLE search_docs; DROP TABLE search_titles; DROP TABLE message_refs; DROP TABLE git_checkpoints; DROP TABLE git_pr_marks; DROP TABLE git_pr_wakes;
-         DROP TABLE schema_versions;
+         DROP TABLE schema_versions; DROP TABLE thread_composer;
+         DROP TRIGGER item_blobs; DROP TABLE queue_attachments; DROP TABLE queue; DROP TABLE usage;
+         DROP TABLE outbox; DROP TABLE session_starts; DROP TABLE attachment_blobs;
          UPDATE threads SET json = json_remove(json, '$.sidebar');
          INSERT INTO sessions (thread, backend, session) VALUES ('named', 'scripted', 'ses_named');
          INSERT INTO sessions (thread, backend, session) VALUES ('unnamed', 'scripted', 'ses_unnamed');

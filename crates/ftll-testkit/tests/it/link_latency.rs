@@ -60,6 +60,8 @@ impl Bench {
             .command(Command::MessageSend {
                 thread: thread.id.clone(),
                 text: "hang".into(),
+                attachments: Vec::new(),
+                delivery: ftll_protocol::composer::Delivery::Queue,
             })
             .await
         else {

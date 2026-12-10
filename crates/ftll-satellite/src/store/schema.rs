@@ -68,6 +68,57 @@ pub const SATELLITE: Subject = Subject {
     );
     CREATE INDEX git_pr_wakes_open ON git_pr_wakes (done, thread);
     ",
+        // 6 (composer): queued messages in sending order and their attachments, kept out of the
+        // event log because they hold file bytes; each thread's context usage; the outbox, where a
+        // message waits with its bytes until the backend has it (or, `failed`, until the user
+        // retries or discards it; `sent`, until the run it went in ends); where each thread's
+        // current backend session starts; and attachment bytes, as raw blobs written in place, so a
+        // large attachment is never also a base64 string or a second copy in memory. A sent
+        // message's blobs belong to its item, for previews, and go when it does.
+        "
+    CREATE TABLE queue (
+        id TEXT PRIMARY KEY,
+        thread TEXT NOT NULL REFERENCES threads (id),
+        position INTEGER NOT NULL,
+        json TEXT NOT NULL
+    );
+    CREATE INDEX queue_by_thread ON queue (thread, position);
+    CREATE TABLE queue_attachments (id TEXT PRIMARY KEY REFERENCES queue (id) ON DELETE CASCADE, json TEXT NOT NULL);
+    CREATE TABLE usage (thread TEXT PRIMARY KEY REFERENCES threads (id), json TEXT NOT NULL);
+    CREATE TABLE outbox (
+        item TEXT PRIMARY KEY REFERENCES items (id) ON DELETE CASCADE,
+        thread TEXT NOT NULL REFERENCES threads (id),
+        session TEXT NOT NULL,
+        message TEXT NOT NULL,
+        json TEXT NOT NULL,
+        failed TEXT,
+        refused INTEGER NOT NULL DEFAULT 0,
+        discarded INTEGER NOT NULL DEFAULT 0,
+        -- Back in the queue, as this entry, after the backend was too busy to take it.
+        queued TEXT,
+        -- Admitted by the backend: kept until the run it went in ends, since the backend may yet
+        -- not take it, and a restart before then sends it again.
+        sent INTEGER NOT NULL DEFAULT 0,
+        -- The user stopped the run it went in: a restart before that run's end shows it
+        -- undelivered rather than sending it again.
+        stopped INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE session_starts (thread TEXT PRIMARY KEY REFERENCES threads (id), ordinal INTEGER NOT NULL);
+    CREATE TABLE attachment_blobs (
+        owner TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        name TEXT NOT NULL DEFAULT '',
+        mime TEXT NOT NULL DEFAULT '',
+        data BLOB NOT NULL,
+        PRIMARY KEY (owner, position)
+    );
+    CREATE TRIGGER item_blobs AFTER DELETE ON items BEGIN
+        DELETE FROM attachment_blobs WHERE owner = 'item:' || old.id;
+    END;
+    CREATE TRIGGER queue_blobs AFTER DELETE ON queue BEGIN
+        DELETE FROM attachment_blobs WHERE owner = 'queue:' || old.id;
+    END;
+    ",
     ],
     // Legacy 1 had sessions; 3 added item keys; 4 added message refs.
     legacy: &[0, 1, 1, 2, 3],

@@ -137,6 +137,7 @@ fn chat(s: &mut State) {
             "r1",
             TurnItemBody::UserMessage {
                 text: "Split the hub work across the machines and keep me posted.".into(),
+                attachments: Vec::new(),
             },
         ),
         item(
@@ -165,6 +166,7 @@ fn chat(s: &mut State) {
                     ),
                     inbox::WAKE_CLOSE,
                 ),
+                attachments: Vec::new(),
             },
         ),
         TurnItem {
@@ -204,6 +206,11 @@ fn chat(s: &mut State) {
             ],
             items,
             log: None,
+            // Composer
+            queue: Vec::new(),
+            usage: None,
+            session_from: None,
+            undelivered: Vec::new(),
         }),
     });
 }

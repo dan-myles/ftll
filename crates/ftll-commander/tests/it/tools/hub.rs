@@ -54,6 +54,8 @@ async fn a_swarm_makes_its_pm_where_it_should_and_a_worker_finishing_elsewhere_w
         .command(Command::MessageSend {
             thread: busy.id.clone(),
             text: "hang".into(),
+            attachments: Vec::new(),
+            delivery: Default::default(),
         })
         .await;
     assert!(matches!(sent, Ok(Reply::MessageSent { .. })), "{sent:?}");

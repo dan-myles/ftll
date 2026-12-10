@@ -344,6 +344,8 @@ async fn branches_are_listed_made_and_switched_and_a_dirty_tree_refuses_a_switch
         .command(Command::MessageSend {
             thread: busy.id.clone(),
             text: "hang".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await;
     assert!(matches!(sent, Ok(Reply::MessageSent { .. })), "{sent:?}");
@@ -694,6 +696,8 @@ async fn a_turns_diff_is_what_changed_while_it_ran() {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "hang".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
     else {
@@ -1498,6 +1502,8 @@ mod actions {
             .command(Command::MessageSend {
                 thread: thread.id.clone(),
                 text: "hang".into(),
+                attachments: Default::default(),
+                delivery: Default::default(),
             })
             .await
         else {
@@ -1544,6 +1550,8 @@ mod actions {
                 Command::MessageSend {
                     thread: thread.id.clone(),
                     text: wakes[0].text.clone(),
+                    attachments: Default::default(),
+                    delivery: Default::default(),
                 },
             )
             .await

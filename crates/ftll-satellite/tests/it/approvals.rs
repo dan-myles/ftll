@@ -41,6 +41,8 @@ async fn send(client: &mut Client, thread: &Thread, text: &str) -> RunId {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: text.into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await;
     let Ok(Reply::MessageSent { run, .. }) = sent else {
@@ -433,6 +435,8 @@ async fn a_thread_the_backend_no_longer_knows_says_to_start_a_new_one() {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "hello".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .expect_err("the message can't go out");
@@ -956,6 +960,8 @@ async fn no_run_starts_while_a_thread_stops_its_subagents() {
     let message = Command::MessageSend {
         thread: thread.id.clone(),
         text: "next".into(),
+        attachments: Vec::new(),
+        delivery: ftll_protocol::composer::Delivery::Queue,
     };
     assert_eq!(
         other.command(message).await.map_err(|e| e.code),
@@ -1009,6 +1015,8 @@ async fn two_stops_at_once_for_the_subagents_are_one_and_hold_new_runs_until_don
     let message = Command::MessageSend {
         thread: thread.id.clone(),
         text: "next".into(),
+        attachments: Vec::new(),
+        delivery: ftll_protocol::composer::Delivery::Queue,
     };
     let during = third.command(message).await;
     assert_eq!(
@@ -1323,6 +1331,8 @@ async fn config_added_to_a_project_later_holds_its_next_prompt_for_the_choice() 
     let message = |text: &str| Command::MessageSend {
         thread: thread.id.clone(),
         text: text.into(),
+        attachments: Vec::new(),
+        delivery: ftll_protocol::composer::Delivery::Queue,
     };
     let refused = client.command(message("go")).await.unwrap_err();
     assert_eq!(refused.code, ErrorCode::Untrusted);

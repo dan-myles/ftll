@@ -8,16 +8,19 @@
 //! - [`schema`]: the satellite's tables, as a [`ftll_store::Subject`].
 //! - `messages`: the backend's ids for user messages.
 
+mod composer;
 mod messages;
 pub mod prs;
 pub mod schema;
 
 pub use ftll_store::{Outcome, RawThread, Result, StoreError, now, search};
 
+pub use composer::{Outbound, OutboundPrompt, Queued};
+
 use std::path::Path;
 
 use ftll_backend::SessionId;
-use ftll_protocol::{Event, EventRecord, Reply, RequestId, ThreadId, TurnItemId};
+use ftll_protocol::{Attachment, Event, EventRecord, QueuedId, Reply, RequestId, ThreadId, TurnItemId};
 use rusqlite::{OptionalExtension, params};
 
 /// Everything one transaction writes.
@@ -36,6 +39,11 @@ pub struct Batch {
     // Git actions
     /// Pull request marks and follow-ups, written with the events that make them true.
     pub prs: Vec<prs::Row>,
+    // Composer
+    /// The attachments of a message joining the queue in this batch.
+    pub queued: Option<(QueuedId, Vec<Attachment>)>,
+    /// A message admitted in this batch, on its way to the backend.
+    pub outbound: Option<Outbound>,
 }
 
 /// Where a backend item key landed: the item, its run and place, and whether it is still open.
@@ -84,13 +92,22 @@ impl Store {
             if let Event::ThreadDeleted { thread } = &event {
                 // The satellite's rows refer to the thread's items, so they go first.
                 forget_thread(append.tx(), thread)?;
+                composer::forget_thread(append.tx(), thread)?;
             }
+            // Composer: before the log's projections, which may delete items its rows refer to.
+            composer::apply(append.tx(), &event)?;
             append.event(event)?;
         }
         let tx = append.tx();
+        if let Some((id, attachments)) = &batch.queued {
+            composer::save_queued_attachments(tx, id, attachments)?;
+        }
+        if let Some(outbound) = &batch.outbound {
+            composer::save_outbound(tx, outbound)?;
+        }
         if let Some((thread, backend, session)) = batch.session {
             tx.execute(
-                "INSERT INTO sessions (thread, backend, session) VALUES (?1, ?2, ?3)",
+                "INSERT OR REPLACE INTO sessions (thread, backend, session) VALUES (?1, ?2, ?3)",
                 params![thread.as_str(), backend, session.0],
             )?;
         }

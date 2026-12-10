@@ -48,6 +48,10 @@
 //!
 //! It also checks what only the server can see: no prompt goes out while an interrupt for that
 //! session is unanswered, and no shell reader keeps reading a server that is gone.
+//!
+//! Composer: every message taken into a period is counted, in order, for the exactly-once and
+//! order checks, and a prompt meant to start a run that lands on a busy session whose period FTLL
+//! had been told of is a violation.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -163,6 +167,22 @@ pub struct Execution {
     pub ending: Option<Ending>,
     /// Done settling: the session no longer counts it as active.
     pub settled: bool,
+    /// Its `session.execution.started` went out on the stream, as announcement number `n`.
+    announced: Option<u64>,
+    /// Its announcement may have been lost with the stream before FTLL read it.
+    unheard: bool,
+    /// What it took first wasn't a user's prompt: OpenCode's own work, which may take one of
+    /// FTLL's later.
+    pub self_started: bool,
+    /// Composer: killed when ftlld restarted, taking its server with it. The daemon that heard
+    /// of it is gone, so how it ended is known only if a replay finds it.
+    pub restart_killed: bool,
+    /// Composer: it existed when ftlld restarted, so the new daemon learns of it only from a replay
+    /// of its message that went out.
+    pub before_restart: bool,
+    /// A server died while it ran, or it took a message a dying server held: how its run is
+    /// labelled may be off (S2), though the run must still end and its transcript hold together.
+    pub faulted: bool,
     /// Transcript: a child session's period.
     pub child: bool,
     /// Approvals: asks by id, with the tool each asked for.
@@ -278,7 +298,9 @@ pub struct World {
     /// Stored, not yet published.
     outbox: VecDeque<Value>,
     frames: mpsc::UnboundedSender<Frame>,
-    interrupts_out: BTreeMap<String, u32>,
+    /// Interrupts sent and not yet answered, by session and the server they went to: one to a
+    /// server that died (with ftlld, say) is moot.
+    interrupts_out: BTreeMap<(String, u64), u32>,
     hold_interrupts: watch::Sender<bool>,
     hold_messages: watch::Sender<bool>,
     pub violations: Vec<String>,
@@ -323,6 +345,19 @@ pub struct World {
     pub calls: BTreeMap<String, SubagentCall>,
     /// Children's reports waiting to reach their parents.
     reports: VecDeque<Report>,
+    /// Composer: how many times each message (by text) was taken into a period.
+    pub taken: BTreeMap<String, u32>,
+    /// The order messages were taken in, per session.
+    pub taken_order: BTreeMap<String, Vec<String>>,
+    /// Starts sent while a period FTLL had been told of was open, by text and session.
+    pub starts_into_open: Vec<(String, String)>,
+    /// Periods announced on the stream so far, and how many of them FTLL has surely read: every
+    /// task that could run has run since (see `Sim::taken_in`). One announced later may still be
+    /// on its way to the session's task, which may decide on a start before reading it.
+    announcements: u64,
+    pub read_through: u64,
+    /// Messages a server held untaken when it died.
+    pub faulted_texts: BTreeSet<String>,
 }
 
 pub type Shared = Arc<Mutex<World>>;
@@ -384,6 +419,12 @@ impl World {
             in_flight: 0,
             calls: BTreeMap::new(),
             reports: VecDeque::new(),
+            taken: BTreeMap::new(),
+            taken_order: BTreeMap::new(),
+            starts_into_open: Vec::new(),
+            announcements: 0,
+            read_through: 0,
+            faulted_texts: BTreeSet::new(),
         };
         (Arc::new(Mutex::new(world)), receiver)
     }
@@ -465,8 +506,26 @@ impl World {
                 return;
             };
             if self.stream_up {
+                if event["type"] == "session.execution.started"
+                    && let Some(session) = event["data"]["sessionID"].as_str()
+                    && let Some(execution) = self
+                        .executions
+                        .iter_mut()
+                        .find(|e| e.session == session && e.announced.is_none())
+                {
+                    self.announcements += 1;
+                    execution.announced = Some(self.announcements);
+                }
                 let _ = self.frames.send(Frame::Event(event));
             }
+        }
+    }
+
+    /// Everything announced so far has been read: the backend went idle since, with no call to the
+    /// server waiting on an answer (routing holds a child's events while it looks its root up).
+    pub fn read_all(&mut self) {
+        if self.in_flight == 0 {
+            self.read_through = self.announcements;
         }
     }
 
@@ -482,6 +541,14 @@ impl World {
         if self.stream_up {
             self.trace.push("stream down".into());
             self.stream_up = false;
+            // A period announced since FTLL last surely read the stream may be lost with it: FTLL
+            // learns of it from its read-back instead, so it no longer counts as known.
+            let read = self.read_through;
+            for execution in &mut self.executions {
+                if execution.announced.is_some_and(|n| n > read) {
+                    execution.unheard = true;
+                }
+            }
             let _ = self.frames.send(Frame::Down);
         }
     }
@@ -505,9 +572,14 @@ impl World {
         // Shells die with their server, and reports not yet delivered with them.
         self.shells.clear();
         self.reports.clear();
+        for session in self.sessions.values() {
+            self.faulted_texts
+                .extend(session.inbox.iter().filter(|e| e.user).map(|e| e.text.clone()));
+        }
         for session in self.sessions.values_mut() {
             if let Some(index) = session.running.take() {
                 let execution = &mut self.executions[index];
+                execution.faulted = true;
                 if execution.ending.is_none() {
                     execution.ending = Some(Ending::Killed);
                 }
@@ -867,6 +939,12 @@ impl World {
             child: self.sessions.get(session).is_some_and(|s| s.parent.is_some()),
             ask_tools: BTreeMap::new(),
             rejected: BTreeSet::new(),
+            announced: None,
+            unheard: false,
+            self_started: false,
+            restart_killed: false,
+            before_restart: false,
+            faulted: false,
         });
         let plan = self.plan(index);
         self.executions[index].plan = plan;
@@ -1129,11 +1207,15 @@ impl World {
             .messages
             .push(json!({ "id": entry.id, "type": kind, "text": entry.text, "time": { "created": now } }));
         self.serve(entry.call.as_deref(), index);
+        let faulted = entry.user && self.faulted_texts.contains(&entry.text);
         let execution = &mut self.executions[index];
+        execution.self_started |= !execution.took && !entry.user;
         execution.took = true;
         if entry.user {
+            execution.faulted |= faulted;
             execution.asked_first |= !execution.asks.is_empty();
-            execution.prompts.push(entry.text);
+            execution.prompts.push(entry.text.clone());
+            self.took(&session, &entry.text);
         }
         self.publish(
             "session.inbox.delivered",
@@ -1472,6 +1554,14 @@ impl World {
 
     // --- the API's effects --------------------------------------------------------------------
 
+    fn took(&mut self, session: &str, text: &str) {
+        *self.taken.entry(text.to_owned()).or_default() += 1;
+        self.taken_order
+            .entry(session.to_owned())
+            .or_default()
+            .push(text.to_owned());
+    }
+
     fn prompt(&mut self, session: &str, id: String, text: String) -> Result<()> {
         let Some(state) = self.sessions.get(session) else {
             return Err(BackendError::Other("no such session".into()));
@@ -1724,12 +1814,13 @@ struct Server {
 struct Outstanding {
     world: Shared,
     session: String,
+    epoch: u64,
 }
 
 impl Drop for Outstanding {
     fn drop(&mut self) {
         let mut world = lock(&self.world);
-        if let Some(count) = world.interrupts_out.get_mut(&self.session) {
+        if let Some(count) = world.interrupts_out.get_mut(&(self.session.clone(), self.epoch)) {
             *count -= 1;
         }
     }
@@ -1839,13 +1930,32 @@ impl Api for Server {
         Box::pin(async { Err(BackendError::Other("the simulation seeds its sessions".into())) })
     }
 
-    fn prompt(&self, session: SessionId, id: String, text: String) -> Call<()> {
+    fn prompt(&self, session: SessionId, id: String, prompt: ftll_backend::Prompt) -> Call<()> {
+        let text = prompt.text;
         {
             let mut w = lock(&self.world);
-            if w.interrupts_out.get(&session.0).copied().unwrap_or(0) > 0 {
+            if w.interrupts_out
+                .get(&(session.0.clone(), self.epoch))
+                .copied()
+                .unwrap_or(0)
+                > 0
+            {
                 w.violations.push(format!(
                     "a prompt for {session} went out while an interrupt for it was unanswered"
                 ));
+            }
+            // A start must not go while FTLL had been told of a period open (it would join it).
+            let known_open = w
+                .sessions
+                .get(&session.0)
+                .and_then(|state| state.running)
+                .is_some_and(|index| {
+                    w.executions[index].announced.is_some_and(|n| n <= w.read_through)
+                        && !w.executions[index].unheard
+                        && w.executions[index].ending.is_none()
+                });
+            if prompt.intent == ftll_backend::Intent::Start && known_open && !prompt.replay {
+                w.starts_into_open.push((text.clone(), session.0.clone()));
             }
         }
         self.call("session.prompt", None, move |w| w.prompt(&session.0, id, text))
@@ -1854,11 +1964,12 @@ impl Api for Server {
     fn interrupt(&self, session: SessionId) -> Call<bool> {
         *lock(&self.world)
             .interrupts_out
-            .entry(session.0.clone())
+            .entry((session.0.clone(), self.epoch))
             .or_default() += 1;
         let outstanding = Outstanding {
             world: self.world.clone(),
             session: session.0.clone(),
+            epoch: self.epoch,
         };
         let call = self.call("session.interrupt", Some(Hold::Interrupts), move |w| {
             w.interrupt(&session.0)

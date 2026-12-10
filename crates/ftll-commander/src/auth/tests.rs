@@ -431,6 +431,8 @@ fn scopes_narrow_what_a_client_may_ask_and_hand_out() {
     let send = Request::Command(ftll_protocol::Command::MessageSend {
         thread: "t".into(),
         text: "hi".into(),
+        attachments: Vec::new(),
+        delivery: ftll_protocol::composer::Delivery::Queue,
     });
     let refused = reader.allow(&send).unwrap_err();
     assert_eq!(refused.code, ErrorCode::Forbidden);

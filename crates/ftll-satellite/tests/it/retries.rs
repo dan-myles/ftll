@@ -3,6 +3,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use ftll_protocol::composer::Delivery;
 use ftll_protocol::{
     Command, ErrorCode, Event, Project, Reply, Request, RunOutcome, StreamItem, Thread, TurnItemBody,
 };
@@ -41,6 +42,8 @@ async fn send_when_idle(client: &mut Client, thread: &Thread, text: &str) -> Rep
         let send = Command::MessageSend {
             thread: thread.id.clone(),
             text: text.into(),
+            attachments: Vec::new(),
+            delivery: Delivery::Queue,
         };
         if let Ok(reply) = client.command(send).await {
             return reply;
@@ -92,11 +95,13 @@ async fn a_replayed_interrupt_answers_from_its_receipt_and_spares_the_next_run()
     let busy = Command::MessageSend {
         thread: thread.id.clone(),
         text: "third".into(),
+        attachments: Vec::new(),
+        delivery: Delivery::Queue,
     };
-    assert_eq!(
-        client.command(busy).await.unwrap_err().code,
-        ErrorCode::Conflict,
-        "the second run {second} is still going"
+    let queued = client.command(busy).await;
+    assert!(
+        matches!(queued, Ok(Reply::MessageQueued { .. })),
+        "the second run {second} is still going, so the message waits: {queued:?}"
     );
 }
 
@@ -155,6 +160,8 @@ async fn a_failed_send_is_accepted_ends_its_run_failed_and_replays_the_same_repl
     let send = Request::Command(Command::MessageSend {
         thread: thread.id.clone(),
         text: "please fail".into(),
+        attachments: Vec::new(),
+        delivery: Delivery::Queue,
     });
     let id = client.id();
     let first = client.request_as(id.clone(), send.clone()).await;

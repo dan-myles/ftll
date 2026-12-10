@@ -845,7 +845,12 @@ async fn execute(commander: &Arc<Commander>, action: Action) -> bool {
             text,
             ..
         } => {
-            let send = Command::MessageSend { thread, text };
+            let send = Command::MessageSend {
+                thread,
+                text,
+                attachments: Vec::new(),
+                delivery: ftll_protocol::composer::Delivery::Queue,
+            };
             let delivery = Delivery::WhenOnline {
                 ttl: crate::tools::thread::AGENT_TTL,
             };

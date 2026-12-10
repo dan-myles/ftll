@@ -3,6 +3,8 @@
 //! Messages are JSON payloads in the frames of a link ([`link`]): in memory, over TCP, or over an
 //! SSH session's stdio. Nothing here may assume the client and the machine share a filesystem.
 //!
+//! - [`composer`]: attachments, delivery while running, queued messages, models, slash commands,
+//!   workspace files and context usage.
 //! - [`link`]: the link framing, its handshake and roles.
 //! - [`lane`]: bulk byte streams beside a link's control traffic, and blob ids.
 //! - [`rpc`]: what a client asks for and what comes back: requests, errors, stream items.
@@ -30,6 +32,7 @@ pub mod automation;
 pub mod captain;
 pub mod catalog;
 pub mod command;
+pub mod composer;
 pub mod config;
 pub mod event;
 pub mod executor;
@@ -53,9 +56,15 @@ pub mod thread;
 pub mod tool;
 
 pub use command::{Command, Reply};
+pub use composer::{
+    Attachment, AttachmentBytes, AttachmentKind, AttachmentMeta, ComposerState, DeliveryState, FileMatch,
+    InteractionMode, ModelInfo, QueuedMessage, SlashCommand, Undelivered, Usage,
+};
 pub use event::{Event, EventRecord};
 pub use git::{Diff, DiffFile, DiffKind, GitStatus, ThreadPr, Workspace, WorkspaceChoice};
-pub use ids::{ApprovalId, LogId, MachineId, ProjectId, RequestId, RunId, Seq, ThreadId, TurnItemId};
+pub use ids::{
+    ApprovalId, LogId, MachineId, ProjectId, QueuedId, RequestId, RunId, Seq, ThreadId, TurnItemId,
+};
 pub use model::{
     Answers, ApprovalDecision, ApprovalKind, FilePatch, ImagePart, ItemStatus, PermissionGrant, Project,
     ProjectTrust, Question, QuestionOption, Run, RunOutcome, RunStatus, RuntimeMode, Thread, ThreadStatus,
@@ -72,7 +81,7 @@ use serde::{Deserialize, Serialize};
 /// Bumped on any change old clients or daemons would misread. 2: commands, the event log, and the
 /// shell and thread streams. 3: `run.interrupt` names the run it stops.
 /// 4: thread statuses, shelves, search and thread management. 6: todo, subagent, compaction and
-/// usage items; item times and parents (5 is taken by another branch). 7: clients and satellites
+/// usage items; item times and parents (5 went to another branch). 7: clients and satellites
 /// talk over `ftll-link` (framing `FTLL-LINK/1`) instead of JSON lines; blobs travel on lanes.
 /// 8: git: thread workspaces, `git.*` commands and git status on thread streams.
 /// 9: the commander: satellites register and stream their log to it (`subscribe_log`), thread
@@ -92,8 +101,9 @@ use serde::{Deserialize, Serialize};
 /// `Thread::pr` with the `thread.pr_*` events, and `WorkspaceChoice::PullRequest`.
 /// 20: Executor and the MCP catalog: `executor.*` and `catalog.*` commands, replies and events,
 /// the `executor.mcp` uplink and its reply, and the `executor` MCP transport.
+/// 21: reserved for the composer, which landed as 28.
 /// 22: the Fleet UI: `subscribe_fleet` and `StreamItem::Fleet`, `machine.rename` with
-/// `machine.renamed`, and backend health on the uplink (21 is the composer's).
+/// `machine.renamed`, and backend health on the uplink.
 /// 23: a mirror whose machine's history went backwards: `SubscribeLog.at`, `Machine::diverged`,
 /// the `machine.diverged` and `machine.remirrored` events, and `machine.remirror`.
 /// 25: the project hub: `hub.*` commands and events, `subscribe_hub` and `StreamItem::Hub`, and
@@ -101,13 +111,32 @@ use serde::{Deserialize, Serialize};
 /// 26: onboarding: `setup.*` commands and replies (24 was held for it; it landed after 25).
 /// 27: settings and providers: `settings.*` and `provider.*` commands and replies, and
 /// `Bundle::settings`.
-pub const PROTOCOL_VERSION: u32 = 27;
+/// 28: the composer's attachments, delivery, queue, models, slash commands, file search, rewind
+/// and usage.
+pub const PROTOCOL_VERSION: u32 = 28;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {
     let mut line = serde_json::to_string(message)?;
     line.push('\n');
     Ok(line)
+}
+
+/// How long [`encode`]'s line would be, without its newline and without building it.
+pub fn encoded_len<T: Serialize>(message: &T) -> serde_json::Result<usize> {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, message)?;
+    Ok(count.0)
 }
 
 /// Decodes one line produced by [`encode`].

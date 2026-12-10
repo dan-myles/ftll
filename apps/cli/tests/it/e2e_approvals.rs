@@ -187,6 +187,8 @@ async fn run(
         Command::MessageSend {
             thread: thread.id.clone(),
             text: text.into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         },
     )
     .await;
@@ -540,6 +542,8 @@ async fn subagent_write(
         Command::MessageSend {
             thread: thread.id.clone(),
             text: text.clone(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         },
     )
     .await;

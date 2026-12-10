@@ -818,6 +818,14 @@ impl Connection {
             if error.code == ErrorCode::NotFound {
                 self.state.watched.remove(&thread);
             }
+            // Composer: the transcript says why it can't show, and offers to ask again.
+            emit(
+                &self.sink,
+                Update::Unavailable {
+                    topic: Topic::Thread(thread),
+                    reason: error.message.clone(),
+                },
+            );
         }
         emit(
             &self.sink,

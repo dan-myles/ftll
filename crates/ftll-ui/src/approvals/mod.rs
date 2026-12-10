@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use ftll_client::Update;
 
 pub use keys::on_key;
-pub use mode::picker;
+pub use mode::{picker, picker_menu};
 pub use trust::card as trust_card;
 
 use ftll_protocol::{

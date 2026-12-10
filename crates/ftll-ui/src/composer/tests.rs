@@ -1,0 +1,802 @@
+//! The composer driven like a user would: keys into the field, presses on the toolbar.
+
+use std::sync::{Arc, Mutex};
+
+use ftll_client::{Outbox, Update};
+use ftll_protocol::composer::Delivery;
+use ftll_protocol::{Command, DeliveryState, FileMatch, InteractionMode, Reply, RequestId, ThreadId};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+use super::prefs::SendKey;
+use super::{Pending, Picker, Popover, scenes};
+use crate::app::State;
+use crate::view;
+
+#[derive(Default)]
+struct Recorder {
+    sent: Mutex<Vec<(RequestId, Command)>>,
+    watched: Mutex<Vec<ThreadId>>,
+}
+
+impl Outbox for Recorder {
+    fn send(&self, command: Command) -> RequestId {
+        let mut sent = self.sent.lock().unwrap();
+        let id = RequestId(format!("r{}", sent.len() + 1));
+        sent.push((id.clone(), command));
+        id
+    }
+
+    fn watch(&self, thread: ThreadId) {
+        self.watched.lock().unwrap().push(thread);
+    }
+
+    fn unwatch(&self, _: ThreadId) {}
+}
+
+impl Recorder {
+    fn commands(&self) -> Vec<Command> {
+        self.sent.lock().unwrap().iter().map(|(_, c)| c.clone()).collect()
+    }
+
+    fn last(&self) -> (RequestId, Command) {
+        self.sent
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .expect("something was sent")
+    }
+}
+
+fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
+    let recorder = Arc::new(Recorder::default());
+    let mut state = State::default();
+    scene(&mut state);
+    state.outbox = Some(recorder.clone());
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, (1180.0, 760.0), env);
+    // App-wide keys: the composer's actions are in the registry.
+    rt.on_key = Some(crate::app::on_key);
+    rt.frame(0.0);
+    rt.click("composer-input");
+    rt.frame(1.0 / 60.0);
+    (rt, recorder)
+}
+
+fn press(rt: &mut Runtime<State>, key: Key, mods: Mods) {
+    rt.key(KeyEvent { key, mods });
+    rt.frame(1.0 / 60.0);
+}
+
+fn typed(rt: &mut Runtime<State>, text: &str) {
+    for c in text.chars() {
+        press(rt, Key::Text(c.to_string()), Mods::default());
+    }
+}
+
+fn cmd() -> Mods {
+    Mods {
+        cmd: true,
+        ..Mods::default()
+    }
+}
+
+fn sends(recorder: &Recorder) -> Vec<(String, Delivery)> {
+    recorder
+        .commands()
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::MessageSend { text, delivery, .. } => Some((text, delivery)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn return_sends_what_was_typed() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    typed(&mut rt, "hello");
+    assert_eq!(rt.state.composer.draft.text, "hello");
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(sends(&recorder), [("hello".to_owned(), Delivery::Queue)]);
+    assert!(rt.state.composer.draft.text.is_empty());
+}
+
+#[test]
+fn with_mod_return_to_send_return_breaks_the_line() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    rt.update(|s: &mut State, _| s.composer.prefs.send_key = SendKey::ModEnter);
+    rt.frame(1.0 / 60.0);
+    typed(&mut rt, "one");
+    press(&mut rt, Key::Enter, Mods::default());
+    typed(&mut rt, "two");
+    assert_eq!(rt.state.composer.draft.text, "one\ntwo");
+    assert!(sends(&recorder).is_empty());
+    press(&mut rt, Key::Enter, cmd());
+    assert_eq!(sends(&recorder), [("one\ntwo".to_owned(), Delivery::Queue)]);
+}
+
+#[test]
+fn while_running_return_queues_and_mod_return_steers() {
+    let (mut rt, recorder) = runtime(scenes::queue);
+    rt.update(|s: &mut State, _| s.composer.set_draft(""));
+    rt.frame(1.0 / 60.0);
+    typed(&mut rt, "later");
+    press(&mut rt, Key::Enter, Mods::default());
+    typed(&mut rt, "now");
+    press(&mut rt, Key::Enter, cmd());
+    assert_eq!(
+        sends(&recorder),
+        [
+            ("later".to_owned(), Delivery::Queue),
+            ("now".to_owned(), Delivery::Steer)
+        ]
+    );
+}
+
+#[test]
+fn arrow_up_recalls_sent_prompts_and_down_comes_back() {
+    let (mut rt, _) = runtime(scenes::idle);
+    press(&mut rt, Key::Up, Mods::default());
+    assert_eq!(
+        rt.state.composer.draft.text,
+        "Where does the daemon write events?"
+    );
+    press(&mut rt, Key::Down, Mods::default());
+    assert!(rt.state.composer.draft.text.is_empty());
+    press(&mut rt, Key::Up, Mods::default());
+    typed(&mut rt, " Briefly.");
+    assert_eq!(
+        rt.state.composer.recall, None,
+        "editing a recalled prompt makes it a draft"
+    );
+}
+
+#[test]
+fn at_opens_file_search_and_return_mentions_the_pick() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    typed(&mut rt, "see @proj");
+    let (request, command) = recorder.last();
+    assert_eq!(
+        command,
+        Command::FileSearch {
+            project: "p-ftll".into(),
+            query: "proj".into(),
+            limit: super::popovers::FILE_RESULTS,
+        }
+    );
+    let file = |path: &str| FileMatch {
+        path: path.into(),
+        directory: false,
+        positions: Vec::new(),
+    };
+    let files = vec![
+        file("apps/daemon/src/store/projections.rs"),
+        file("apps/daemon/src/projects.rs"),
+    ];
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Replied {
+            request,
+            reply: Reply::Files { files },
+        })
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("mention-1").is_some(), "the results show");
+    press(&mut rt, Key::Down, Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.composer.draft.text, "see @apps/daemon/src/projects.rs ");
+    assert_eq!(rt.state.composer.popover, Popover::Closed);
+    typed(&mut rt, "please");
+    press(&mut rt, Key::Enter, Mods::default());
+    match recorder.last().1 {
+        Command::MessageSend { attachments, .. } => assert_eq!(
+            attachments,
+            [ftll_protocol::Attachment::Path {
+                path: "apps/daemon/src/projects.rs".into()
+            }]
+        ),
+        other => panic!("expected a message, got {other:?}"),
+    }
+}
+
+#[test]
+fn slash_lists_commands_and_return_runs_one() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    typed(&mut rt, "/cl");
+    assert!(rt.find("slash-clear").is_some());
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(
+        recorder.last().1,
+        Command::ThreadClear {
+            thread: "t-sqlite".into()
+        }
+    );
+    assert!(rt.state.composer.draft.text.is_empty());
+}
+
+#[test]
+fn mod_shift_m_opens_the_model_picker_and_return_picks() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    let shift_cmd = Mods {
+        cmd: true,
+        shift: true,
+        ..Mods::default()
+    };
+    press(&mut rt, Key::Command('m'), shift_cmd);
+    assert!(matches!(rt.state.composer.picker, Some(Picker::Model { .. })));
+    assert!(rt.find("model-opencode/big-pickle").is_some());
+    typed(&mut rt, "muse");
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.composer.picker, None);
+    assert_eq!(
+        recorder.last().1,
+        Command::ThreadConfigure {
+            thread: "t-sqlite".into(),
+            model: Some("opencode/muse-ember-1.1-free".into()),
+            variant: Some("high".into()),
+            mode: InteractionMode::Default,
+        },
+        "the effort carries over when the new model has it"
+    );
+    assert_eq!(
+        rt.state.composer.prefs.default_model.as_deref(),
+        Some("opencode/muse-ember-1.1-free"),
+        "new threads start on it"
+    );
+}
+
+#[test]
+fn the_model_picker_offers_models_added_in_settings_and_hides_providers_turned_off() {
+    use ftll_protocol::settings::{Level, Values};
+    let (mut rt, _) = runtime(scenes::idle);
+    let mut values = Values::default();
+    values.put(
+        "models.custom",
+        Level::Global,
+        Some(serde_json::json!([
+            {"provider": "opencode", "id": "big-pickle-long", "name": "Big Pickle, long context"},
+            {"provider": "local", "id": "qwen"},
+        ])),
+    );
+    let first = values.clone();
+    rt.update(move |s: &mut State, _| {
+        s.settings.commander = Some(first.clone());
+        s.open_model_picker();
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.find("model-opencode/big-pickle-long").is_some(),
+        "with OpenCode's models"
+    );
+    assert!(
+        rt.find("model-local/qwen").is_some(),
+        "a provider the machine doesn't list"
+    );
+    values.put(
+        "providers.disabled",
+        Level::Global,
+        Some(serde_json::json!(["opencode"])),
+    );
+    rt.update(move |s: &mut State, _| s.settings.commander = Some(values.clone()));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.find("model-opencode/big-pickle").is_none(),
+        "a provider turned off"
+    );
+    assert!(rt.find("model-local/qwen").is_some());
+}
+
+#[test]
+fn mod_shift_e_picks_an_effort() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    let shift_cmd = Mods {
+        cmd: true,
+        shift: true,
+        ..Mods::default()
+    };
+    press(&mut rt, Key::Command('e'), shift_cmd);
+    assert!(rt.find("effort-max").is_some());
+    rt.click("effort-max");
+    rt.frame(1.0 / 60.0);
+    assert!(matches!(
+        recorder.last().1,
+        Command::ThreadConfigure { variant: Some(v), .. } if v == "max"
+    ));
+}
+
+#[test]
+fn mod_s_stashes_the_draft_and_brings_it_back() {
+    let (mut rt, _) = runtime(scenes::idle);
+    typed(&mut rt, "half a thought");
+    press(&mut rt, Key::Command('s'), cmd());
+    assert!(rt.state.composer.draft.text.is_empty());
+    assert_eq!(rt.state.composer.prefs.stash, ["half a thought"]);
+    press(&mut rt, Key::Command('s'), cmd());
+    assert_eq!(rt.state.composer.draft.text, "half a thought");
+}
+
+#[test]
+fn the_queue_list_sends_now_edits_and_moves() {
+    let (mut rt, recorder) = runtime(scenes::queue);
+    rt.click("queued-send-q2");
+    rt.frame(1.0 / 60.0);
+    rt.click("queued-up-q2");
+    rt.frame(1.0 / 60.0);
+    rt.click("queued-edit-q1");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.composer.draft.text,
+        "Then add a test for a failed batch."
+    );
+    rt.click("send");
+    rt.frame(1.0 / 60.0);
+    let thread: ThreadId = "t-sqlite".into();
+    let tail: Vec<Command> = recorder
+        .commands()
+        .into_iter()
+        .filter(|c| !matches!(c, Command::ModelList { .. } | Command::SlashCommandList { .. }))
+        .collect();
+    assert_eq!(
+        tail,
+        [
+            Command::QueueSendNow {
+                thread: thread.clone(),
+                id: "q2".into()
+            },
+            Command::QueueMove {
+                thread: thread.clone(),
+                id: "q2".into(),
+                to: 0
+            },
+            Command::QueueUpdate {
+                thread,
+                id: "q1".into(),
+                text: "Then add a test for a failed batch.".into()
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_long_paste_becomes_a_file_and_an_image_paste_an_image() {
+    let (mut rt, _) = runtime(scenes::idle);
+    rt.paste_content(rune::ClipboardContent::new(
+        "x".repeat(super::attachments::LONG_PASTE_BYTES),
+    ));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.composer.draft.text.is_empty());
+    assert_eq!(rt.state.composer.attachments.len(), 1);
+    assert_eq!(
+        rt.state.composer.attachments[0].kind,
+        ftll_protocol::AttachmentKind::File
+    );
+    rt.click("remove-attachment-1");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.composer.attachments.is_empty());
+}
+
+#[test]
+fn a_message_over_the_limit_is_held_back() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    let long = "x".repeat(ftll_protocol::composer::MAX_PROMPT_CHARS + 1);
+    rt.update(move |s: &mut State, _| s.composer.set_draft(long));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("composer-length").is_some());
+    rt.state.send_message();
+    assert!(sends(&recorder).is_empty());
+    assert!(rt.state.notice.is_some());
+}
+
+#[test]
+fn edit_from_here_rewinds_and_returns_the_text() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    rt.click("edit-from-u1");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        recorder.last().1,
+        Command::ThreadRewind {
+            thread: "t-sqlite".into(),
+            item: "u1".into()
+        }
+    );
+    assert_eq!(
+        rt.state.composer.draft.text,
+        "Where does the daemon write events?"
+    );
+}
+
+/// Records reads instead of touching the disk.
+#[derive(Default)]
+struct Reads(Mutex<Vec<u64>>, Mutex<Vec<ftll_client::Budget>>);
+
+impl ftll_client::Device for Reads {
+    fn read(&self, request: u64, _: std::path::PathBuf, budget: ftll_client::Budget) {
+        self.0.lock().unwrap().push(request);
+        self.1.lock().unwrap().push(budget);
+    }
+
+    fn save_prefs(&self, _: String) {}
+}
+
+fn with_device(scene: fn(&mut State)) -> (State, Arc<Reads>, Arc<Recorder>) {
+    let mut state = State::default();
+    scene(&mut state);
+    let reads = Arc::new(Reads::default());
+    let recorder = Arc::new(Recorder::default());
+    state.device = Some(reads.clone());
+    state.outbox = Some(recorder.clone());
+    (state, reads, recorder)
+}
+
+fn read_done(request: u64, data: &[u8]) -> ftll_client::DeviceEvent {
+    ftll_client::DeviceEvent::Read {
+        request,
+        path: "notes.txt".into(),
+        result: Ok(ftll_client::LocalFile::File {
+            name: "notes.txt".into(),
+            mime: "text/plain".into(),
+            data: data.to_vec().into(),
+        }),
+    }
+}
+
+/// Regression (review of #5): a read finishing after a thread switch attached to the new thread.
+#[test]
+fn a_file_read_for_one_thread_never_lands_in_another() {
+    let (mut s, reads, _) = with_device(scenes::idle);
+    s.attach_paths(&["notes.txt".into()]);
+    let request = reads.0.lock().unwrap()[0];
+    s.select("t-proto".into());
+    s.on_device(read_done(request, b"meant for t-sqlite"));
+    assert!(s.composer.attachments.is_empty());
+}
+
+#[test]
+fn a_message_waits_for_its_files_to_be_read() {
+    let (mut s, reads, recorder) = with_device(scenes::idle);
+    s.composer.set_draft("see the notes");
+    s.attach_paths(&["notes.txt".into()]);
+    s.send_message();
+    assert!(sends(&recorder).is_empty(), "held while the file is read");
+    assert!(s.notice.as_deref().is_some_and(|n| n.contains("Wait")));
+    let request = reads.0.lock().unwrap()[0];
+    s.on_device(read_done(request, b"notes"));
+    s.send_message();
+    assert_eq!(sends(&recorder).len(), 1);
+    match &recorder.last().1 {
+        Command::MessageSend { attachments, .. } => assert_eq!(attachments.len(), 1, "it went with its file"),
+        other => panic!("expected a message, got {other:?}"),
+    }
+}
+
+/// Regression (review of #5): limits were only checked by the daemon, after the copy and send.
+#[test]
+fn oversized_pastes_and_too_many_files_are_refused_before_copying() {
+    let (mut s, _, _) = with_device(scenes::idle);
+    let huge = "x".repeat(ftll_protocol::composer::MAX_ATTACHMENT_BYTES + 1);
+    assert!(
+        s.paste(&rune::ClipboardContent::new(huge)),
+        "the paste doesn't fall through into the field"
+    );
+    assert!(s.composer.attachments.is_empty());
+    assert!(s.notice.as_deref().is_some_and(|n| n.contains("at most 20 MB")));
+    let many: Vec<std::path::PathBuf> = (0..=ftll_protocol::composer::MAX_ATTACHMENTS)
+        .map(|n| format!("{n}.txt").into())
+        .collect();
+    s.attach_paths(&many);
+    assert!(!s.composer.reading(), "nothing read");
+    assert!(
+        s.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("at most 20 attachments"))
+    );
+}
+
+/// Regression (review of #5): a refused message was gone from the field.
+#[test]
+fn a_refused_message_comes_back_to_the_field() {
+    let (mut s, _, recorder) = with_device(scenes::idle);
+    s.composer.set_draft("too much");
+    s.send_message();
+    assert!(s.composer.draft.text.is_empty());
+    let (request, _) = recorder.last();
+    s.apply(Update::Failed {
+        request,
+        command: None,
+        error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::BadRequest, "too big"),
+    });
+    assert_eq!(s.composer.draft.text, "too much");
+}
+
+#[test]
+fn a_stopped_queue_says_it_is_paused_and_how_to_go_on() {
+    let mut s = State::default();
+    scenes::queue(&mut s);
+    let view = s.store.threads.get_mut(&"t-sqlite".into()).unwrap();
+    view.thread.status = ftll_protocol::ThreadStatus::Idle;
+    view.runs[0].status = ftll_protocol::RunStatus::Interrupted;
+    let queue = s.thread().unwrap().queue.clone();
+    assert_eq!(
+        super::queue::status(&s, &queue),
+        "2 queued, paused after Stop. Send now to go on."
+    );
+}
+
+#[test]
+fn messages_from_before_a_clear_offer_no_edit() {
+    let (mut rt, _) = runtime(scenes::idle);
+    assert!(rt.find("edit-from-u1").is_some());
+    rt.update(|s: &mut State, _| {
+        s.store.threads.get_mut(&"t-sqlite".into()).unwrap().session_from = Some(5);
+    });
+    rt.frame(2.0 / 60.0);
+    assert!(rt.find("edit-from-u1").is_none());
+}
+
+/// Re-review of #5: a message that may not have reached the agent says so, with Retry and Discard.
+#[test]
+fn an_undelivered_message_offers_retry_and_discard() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    rt.update(|s: &mut State, _| {
+        s.store.threads.get_mut(&"t-sqlite".into()).unwrap().undelivered = vec![ftll_protocol::Undelivered {
+            item: "u1".into(),
+            error: "connection reset".into(),
+            state: DeliveryState::Unconfirmed,
+        }];
+    });
+    rt.frame(2.0 / 60.0);
+    assert!(rt.find("undelivered-u1").is_some());
+    assert!(
+        rt.find("edit-from-u1").is_none(),
+        "no rewind while it may not have arrived"
+    );
+    rt.click("retry-u1");
+    rt.frame(3.0 / 60.0);
+    assert_eq!(
+        recorder.last().1,
+        Command::DeliveryRetry {
+            thread: "t-sqlite".into(),
+            item: "u1".into()
+        }
+    );
+    rt.click("discard-u1");
+    rt.frame(4.0 / 60.0);
+    assert_eq!(
+        recorder.last().1,
+        Command::DeliveryDiscard {
+            thread: "t-sqlite".into(),
+            item: "u1".into()
+        }
+    );
+}
+
+/// Regression (third review of #5): every failure said "Not delivered", even when the agent may
+/// have it, and a discarded message went back to offering "Edit from here".
+#[test]
+fn an_undelivered_message_says_what_is_known_and_never_offers_a_rewind() {
+    use super::delivery_line;
+    assert_eq!(
+        delivery_line(DeliveryState::Refused, "400 Bad Request"),
+        ("Not delivered: 400 Bad Request".to_owned(), true)
+    );
+    assert_eq!(
+        delivery_line(DeliveryState::Unconfirmed, "connection reset"),
+        ("Delivery unconfirmed: connection reset".to_owned(), true)
+    );
+    assert_eq!(
+        delivery_line(
+            DeliveryState::Discarded {
+                maybe_received: false
+            },
+            "x"
+        ),
+        ("Not sent".to_owned(), false)
+    );
+    assert_eq!(
+        delivery_line(DeliveryState::Discarded { maybe_received: true }, "x"),
+        (
+            "Discarded. It may still have reached the agent.".to_owned(),
+            false
+        )
+    );
+    for state in [
+        DeliveryState::Refused,
+        DeliveryState::Unconfirmed,
+        DeliveryState::Discarded {
+            maybe_received: false,
+        },
+        DeliveryState::Discarded { maybe_received: true },
+    ] {
+        let line = delivery_line(state, "e").0;
+        assert!(!line.contains('\u{2014}'), "no em dashes: {line}");
+    }
+
+    let (mut rt, _) = runtime(scenes::idle);
+    for (frame, maybe_received) in [(2.0, false), (3.0, true)] {
+        rt.update(move |s: &mut State, _| {
+            s.store.threads.get_mut(&"t-sqlite".into()).unwrap().undelivered =
+                vec![ftll_protocol::Undelivered {
+                    item: "u1".into(),
+                    error: "connection reset".into(),
+                    state: DeliveryState::Discarded { maybe_received },
+                }];
+        });
+        rt.frame(frame / 60.0);
+        assert!(rt.find("undelivered-u1").is_some());
+        assert!(rt.find("retry-u1").is_none(), "nothing left to retry");
+        assert!(rt.find("discard-u1").is_none());
+        assert!(
+            rt.find("edit-from-u1").is_none(),
+            "no rewind to a message the agent may lack"
+        );
+    }
+}
+
+/// Regression (third review of #5): each read was bounded on its own, so files read together could
+/// overfill the message. Every read for a draft shares one budget, net of what's attached.
+#[test]
+fn files_read_together_share_the_drafts_room() {
+    let (mut s, reads, _) = with_device(scenes::idle);
+    s.composer.attachments.push(Pending::bytes(
+        1,
+        "a.bin".into(),
+        "application/octet-stream".into(),
+        vec![0u8; 1000],
+    ));
+    s.attach_paths(&["one.txt".into(), "two.txt".into()]);
+    let budgets = reads.1.lock().unwrap().clone();
+    assert_eq!(budgets.len(), 2);
+    let room = ftll_protocol::composer::MAX_MESSAGE_BYTES - 1000;
+    assert_eq!(budgets[0].left(), room, "net of what's attached");
+    assert!(
+        budgets[0].claim(room - 10),
+        "the first read takes nearly all of it"
+    );
+    assert_eq!(
+        budgets[1].left(),
+        10,
+        "the second read sees only what the first left"
+    );
+    s.attach_paths(&["three.txt".into()]);
+    assert_eq!(
+        reads.1.lock().unwrap()[2].left(),
+        10,
+        "a later drop while they read shares it too"
+    );
+    s.remove_attachment(1);
+    assert_eq!(
+        budgets[1].left(),
+        1010,
+        "removing an attachment gives its room back"
+    );
+}
+
+/// Third review of #5: a sent image's bytes come from `attachment.read` only when its preview is
+/// opened, and only a few previews stay open.
+#[test]
+fn a_preview_reads_the_attachment_only_when_opened() {
+    let (mut s, _, recorder) = with_device(scenes::idle);
+    s.toggle_preview("u1".into(), 0);
+    let (request, command) = recorder.last();
+    assert_eq!(
+        command,
+        Command::AttachmentRead {
+            thread: "t-sqlite".into(),
+            item: "u1".into(),
+            position: 0
+        }
+    );
+    assert!(matches!(
+        s.composer.previews.get(&"u1".into(), 0),
+        Some(super::Preview::Loading)
+    ));
+    s.apply(Update::Replied {
+        request,
+        reply: Reply::Attachment {
+            attachment: ftll_protocol::AttachmentBytes {
+                name: "a.png".into(),
+                mime: "image/png".into(),
+                data: vec![1, 2, 3].into(),
+            },
+        },
+    });
+    assert!(
+        matches!(s.composer.previews.get(&"u1".into(), 0), Some(super::Preview::Failed(why)) if why.contains("desktop app")),
+        "headless, it says where previews show"
+    );
+    s.toggle_preview("u1".into(), 0);
+    assert!(
+        s.composer.previews.get(&"u1".into(), 0).is_none(),
+        "pressed again, it closes"
+    );
+    for position in 0..10 {
+        s.toggle_preview("u1".into(), position);
+    }
+    assert_eq!(s.composer.previews.len(), super::previews::KEPT);
+}
+
+/// Fourth review of #5: a thread the daemon couldn't send offers Try again, which asks for it
+/// once more; choosing the same thread again did nothing.
+#[test]
+fn an_unavailable_thread_can_be_asked_for_again() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    rt.update(|s: &mut State, _| {
+        let thread: ThreadId = "t-sqlite".into();
+        s.store.threads.remove(&thread);
+        s.store
+            .unavailable
+            .insert(thread, "ftlld sent more than 80 MB at once".into());
+    });
+    rt.frame(2.0 / 60.0);
+    assert!(rt.find("retry-load").is_some());
+    let before = recorder.watched.lock().unwrap().len();
+    rt.click("retry-load");
+    rt.frame(3.0 / 60.0);
+    assert_eq!(
+        recorder.watched.lock().unwrap()[before..],
+        [ThreadId::from("t-sqlite")],
+        "watched again"
+    );
+    assert!(rt.find("retry-load").is_none(), "loading again, not failed");
+}
+
+/// Fifth review of #5: a message the agent was too busy for is back in the queue, saying why,
+/// with Send now and Remove; Edit too, unless it may already have reached the agent.
+#[test]
+fn a_returned_message_shows_in_the_queue_with_why_it_waits() {
+    let (mut rt, _) = runtime(scenes::queue_returned);
+    assert!(rt.find("queued-note-q1").is_some());
+    assert!(rt.find("item-u1").is_none(), "its transcript item waits hidden");
+    assert!(rt.find("queued-note-q2").is_none());
+    for key in ["queued-send-q1", "queued-edit-q1", "queued-remove-q1"] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    let first = rt.state.thread().unwrap().queue[0].clone();
+    assert_eq!(
+        super::queue::note(&first, true).as_deref(),
+        Some("Waiting for the agent to finish its own work.")
+    );
+    assert_eq!(
+        super::queue::note(&first, false),
+        None,
+        "idle, the queue's own line says why"
+    );
+    rt.update(|s: &mut State, _| {
+        s.store.threads.get_mut(&"t-sqlite".into()).unwrap().queue[0].maybe_received = true;
+    });
+    rt.frame(2.0 / 60.0);
+    assert!(rt.find("queued-edit-q1").is_none(), "it goes as it is");
+    assert!(rt.find("queued-send-q1").is_some() && rt.find("queued-remove-q1").is_some());
+    let first = rt.state.thread().unwrap().queue[0].clone();
+    assert_eq!(
+        super::queue::note(&first, true).as_deref(),
+        Some(
+            "Waiting for the agent to finish its own work. Delivery unconfirmed. It may already have reached the agent."
+        )
+    );
+}
+
+/// Sixth review of #5: removed from the queue, a message that may have arrived shows again in the
+/// transcript, discarded, with no rewind offered.
+#[test]
+fn a_removed_message_that_may_have_arrived_shows_discarded_in_place() {
+    let (mut rt, _) = runtime(scenes::queue_returned);
+    rt.update(|s: &mut State, _| {
+        let view = s.store.threads.get_mut(&"t-sqlite".into()).unwrap();
+        view.queue.remove(0);
+        view.undelivered = vec![ftll_protocol::Undelivered {
+            item: "u1".into(),
+            error: String::new(),
+            state: DeliveryState::Discarded { maybe_received: true },
+        }];
+        // Changed in place, so the transcript is told, as an update would.
+        s.transcript.sync(s.store.threads.get(&"t-sqlite".into()));
+    });
+    rt.frame(2.0 / 60.0);
+    assert!(rt.find("item-u1").is_some());
+    assert!(rt.find("undelivered-u1").is_some());
+    assert!(rt.find("edit-from-u1").is_none());
+}

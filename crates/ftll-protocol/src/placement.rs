@@ -155,7 +155,11 @@ impl MachineCommand {
             | C::ProjectArchive { project, .. }
             | C::GitWorktrees { project }
             // Approvals
-            | C::ProjectTrustSet { project, .. } => Target::Project(project),
+            | C::ProjectTrustSet { project, .. }
+            // Composer
+            | C::ModelList { project }
+            | C::SlashCommandList { project }
+            | C::FileSearch { project, .. } => Target::Project(project),
             C::MessageSend { thread, .. }
             | C::RunInterrupt { thread, .. }
             | C::ApprovalRespond { thread, .. }
@@ -178,7 +182,7 @@ impl MachineCommand {
             // Approvals
             | C::QuestionRespond { thread, .. }
             | C::ThreadRuntimeModeSet { thread, .. }
-            | C::ThreadGrantRevoke { thread, .. } => Target::Thread(thread),
+            | C::ThreadGrantRevoke { thread, .. }
             // Git actions
             | C::GitMessage { thread, .. }
             | C::GitAction { thread, .. }
@@ -186,7 +190,20 @@ impl MachineCommand {
             | C::GitPrLink { thread, .. }
             | C::GitPrUnlink { thread }
             | C::GitPrWatch { thread, .. }
-            | C::GitPrRefresh { thread } => Target::Thread(thread),
+            | C::GitPrRefresh { thread }
+            // Composer
+            | C::ThreadConfigure { thread, .. }
+            | C::ThreadCompact { thread }
+            | C::ThreadClear { thread }
+            | C::ThreadRewind { thread, .. }
+            | C::SlashCommandRun { thread, .. }
+            | C::QueueSendNow { thread, .. }
+            | C::QueueUpdate { thread, .. }
+            | C::QueueRemove { thread, .. }
+            | C::QueueMove { thread, .. }
+            | C::DeliveryRetry { thread, .. }
+            | C::DeliveryDiscard { thread, .. }
+            | C::AttachmentRead { thread, .. } => Target::Thread(thread),
             C::GitPrResolve { project, .. } => Target::Project(project),
             C::ThreadReorder { threads } => Target::Threads(threads),
             C::ThreadSearch { .. } => Target::Fleet,
@@ -286,6 +303,8 @@ mod tests {
         let send = MachineCommand::MessageSend {
             thread: thread.clone(),
             text: "hi".into(),
+            attachments: Vec::new(),
+            delivery: crate::composer::Delivery::Queue,
         };
         assert_eq!(send.target(), Target::Thread(&thread));
         assert_eq!(

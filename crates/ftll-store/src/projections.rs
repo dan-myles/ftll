@@ -1,6 +1,6 @@
 //! How each event changes the projection tables. Runs inside an [`crate::Append`]'s transaction.
 
-use ftll_protocol::{Event, Millis, Run, RunStatus, Thread, ThreadStatus, TurnItem};
+use ftll_protocol::{ComposerState, Event, Millis, Run, RunStatus, Thread, ThreadStatus, TurnItem};
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::{Result, StoreError};
@@ -68,6 +68,12 @@ fn save_item(tx: &Transaction<'_>, item: &TurnItem) -> Result<()> {
 
 pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
     super::search::index(tx, event)?;
+    // Composer: first, while a rewind's items are still there to look up.
+    if ComposerState::changes(event)
+        && let Some(thread) = event.thread()
+    {
+        fold_composer(tx, thread.as_str(), event)?;
+    }
     match event {
         Event::ProjectAdded { project } => {
             tx.execute(
@@ -175,6 +181,7 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         // A subject with rows that refer to the thread's (the satellite's backend sessions, say)
         // deletes them first, in the same transaction.
         Event::ThreadDeleted { thread } => {
+            tx.execute("DELETE FROM thread_composer WHERE thread = ?1", [thread.as_str()])?;
             tx.execute(
                 "DELETE FROM item_text WHERE item IN (SELECT id FROM items WHERE thread = ?1)",
                 [thread.as_str()],
@@ -202,6 +209,61 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         Event::ThreadPrUnlinked { thread } => {
             place_thread(tx, thread.as_str(), |t| t.pr = None)?;
         }
+        // Composer: the thread's model, variant and mode; not activity.
+        Event::ThreadConfigured {
+            thread,
+            model,
+            variant,
+            mode,
+        } => {
+            let text: String = tx
+                .query_row(
+                    "SELECT json FROM threads WHERE id = ?1",
+                    [thread.as_str()],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| StoreError::Invalid(format!("no thread {thread}")))?;
+            let mut stored: Thread = serde_json::from_str(&text)?;
+            stored.model.clone_from(model);
+            stored.variant.clone_from(variant);
+            stored.mode = *mode;
+            tx.execute(
+                "UPDATE threads SET json = ?2 WHERE id = ?1",
+                params![thread.as_str(), serde_json::to_string(&stored)?],
+            )?;
+        }
+        // A rewind: the thread's items from `ordinal` on go. (A subject with rows that refer to
+        // them deletes those first.)
+        Event::ItemsRemoved { thread, ordinal } => {
+            let ordinal = i64::try_from(*ordinal).unwrap_or(i64::MAX);
+            tx.execute(
+                "DELETE FROM item_text WHERE item IN (SELECT id FROM items WHERE thread = ?1 AND ordinal >= ?2)",
+                params![thread.as_str(), ordinal],
+            )?;
+            tx.execute(
+                "DELETE FROM items WHERE thread = ?1 AND ordinal >= ?2",
+                params![thread.as_str(), ordinal],
+            )?;
+        }
+        // A message the agent never took, taken back into the queue: its item goes.
+        Event::ItemWithdrawn { item, .. } => {
+            tx.execute("DELETE FROM item_text WHERE item = ?1", [item.as_str()])?;
+            tx.execute("DELETE FROM items WHERE id = ?1", [item.as_str()])?;
+        }
+        // The composer's queue, outbox, usage and sessions: the satellite's tables.
+        Event::ThreadUsage { .. }
+        | Event::QueueAdded { .. }
+        | Event::QueueUpdated { .. }
+        | Event::QueueRemoved { .. }
+        | Event::QueueMoved { .. }
+        | Event::QueueFailed { .. }
+        | Event::ThreadSessionStarted { .. }
+        | Event::DeliveryFailed { .. }
+        | Event::DeliveryRetrying { .. }
+        | Event::DeliveryDiscarded { .. }
+        | Event::QueueReturned { .. }
+        | Event::DeliveryCleared { .. } => {}
         // Commander: its subjects project into tables of their own, in the same transaction.
         Event::Machine(_)
         | Event::Placement(_)
@@ -213,5 +275,36 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         | Event::Executor(_)
         | Event::Catalog(_) => {}
     }
+    Ok(())
+}
+
+/// Folds a composer event into its thread's [`ComposerState`].
+fn fold_composer(tx: &Transaction<'_>, thread: &str, event: &Event) -> Result<()> {
+    let stored: Option<String> = tx
+        .query_row(
+            "SELECT json FROM thread_composer WHERE thread = ?1",
+            [thread],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let mut state: ComposerState = match stored {
+        Some(text) => serde_json::from_str(&text)?,
+        None => ComposerState::default(),
+    };
+    state.apply(event, |item| {
+        tx.query_row(
+            "SELECT ordinal FROM items WHERE id = ?1",
+            [item.as_str()],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .and_then(|at| u64::try_from(at).ok())
+    });
+    tx.execute(
+        "INSERT OR REPLACE INTO thread_composer (thread, json) VALUES (?1, ?2)",
+        params![thread, serde_json::to_string(&state)?],
+    )?;
     Ok(())
 }

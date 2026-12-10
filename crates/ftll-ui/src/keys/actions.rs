@@ -20,6 +20,8 @@ pub enum Group {
     Appearance,
     Machines,
     Swarms,
+    // Composer
+    Composer,
 }
 
 impl Group {
@@ -32,6 +34,7 @@ impl Group {
             Group::Appearance => "Appearance",
             Group::Machines => "Machines",
             Group::Swarms => "Swarms",
+            Group::Composer => "Composer",
         }
     }
 }
@@ -536,4 +539,6 @@ pub const AREAS: &[&[Action]] = &[
     crate::hub::keys::SWARMS,
     // Settings and providers
     SETTINGS,
+    // Composer
+    crate::composer::keys::COMPOSER,
 ];

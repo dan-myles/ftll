@@ -96,7 +96,7 @@ fn card_keys_apply(s: &State, tx: &Tx) -> bool {
         Some(key) => key == COMPOSER,
     };
     composer
-        && s.composer.text.trim().is_empty()
+        && s.composer.draft.text.trim().is_empty()
         && s.transcript.find.is_none()
         && s.transcript.zoomed.is_none()
         // git: its picker, menus and remove dialog take esc and the arrows.

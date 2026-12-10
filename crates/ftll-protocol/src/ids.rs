@@ -63,6 +63,11 @@ id!(
     /// A pending question from an agent that needs the user's answer.
     ApprovalId
 );
+// Composer
+id!(
+    /// A message the daemon holds until its thread's run completes.
+    QueuedId
+);
 id!(
     /// Chosen by the client, unique across reconnects. Sending a command again with the same id
     /// returns the first reply instead of doing it twice.

@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::composer::{QueuedMessage, Undelivered, Usage};
 use crate::ids::{LogId, Seq};
 use crate::model::{Run, Thread, TurnItem};
 
@@ -23,4 +24,16 @@ pub struct ThreadSnapshot {
     /// void and the client starts over from a snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log: Option<LogId>,
+    // Composer
+    /// Messages waiting for the run to complete, in sending order.
+    #[serde(default)]
+    pub queue: Vec<QueuedMessage>,
+    #[serde(default)]
+    pub usage: Option<Usage>,
+    /// The ordinal where the current backend session began, after a `/clear`.
+    #[serde(default)]
+    pub session_from: Option<u64>,
+    /// Messages the backend may not have, oldest first.
+    #[serde(default)]
+    pub undelivered: Vec<Undelivered>,
 }

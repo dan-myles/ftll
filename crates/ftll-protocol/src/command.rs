@@ -4,7 +4,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::{ApprovalId, ProjectId, RunId, ThreadId, TurnItemId};
+use crate::composer::{
+    Attachment, AttachmentBytes, Delivery, FileMatch, InteractionMode, ModelInfo, SlashCommand,
+};
+use crate::ids::{ApprovalId, ProjectId, QueuedId, RunId, ThreadId, TurnItemId};
 use crate::model::{Answers, ApprovalDecision, PermissionGrant, Project, ProjectTrust, RuntimeMode, Thread};
 use crate::sidebar::{Placement, SearchHit, Shelf};
 // git
@@ -31,9 +34,17 @@ pub enum Command {
         #[serde(default)]
         workspace: WorkspaceChoice,
     },
-    /// Start a run with this message. Fails while the thread already has a run going.
+    /// Start a run with this message. While a run is going, `delivery` queues it for when the run
+    /// completes or steers it into the run.
     #[serde(rename = "message.send")]
-    MessageSend { thread: ThreadId, text: String },
+    MessageSend {
+        thread: ThreadId,
+        text: String,
+        #[serde(default)]
+        attachments: Vec<Attachment>,
+        #[serde(default)]
+        delivery: Delivery,
+    },
     /// Ask the backend to stop `run`. The run ends with a `run.finished` event. Fails with
     /// `Conflict` once `run` is no longer the thread's running run, so a replayed interrupt can't
     /// stop a later one.
@@ -209,6 +220,73 @@ pub enum Command {
     /// Look pull request `pr` (a number or a URL) up in the project's repository.
     #[serde(rename = "git.pr_resolve")]
     GitPrResolve { project: ProjectId, pr: String },
+    // Composer
+    /// The models the project's backend can run, and its default.
+    #[serde(rename = "model.list")]
+    ModelList { project: ProjectId },
+    /// The backend's own slash commands for the project.
+    #[serde(rename = "command.list")]
+    SlashCommandList { project: ProjectId },
+    /// Fuzzy-match workspace paths against `query`, best first.
+    #[serde(rename = "file.search")]
+    FileSearch {
+        project: ProjectId,
+        query: String,
+        limit: u32,
+    },
+    /// Set the model, its variant and the interaction mode for the thread's next messages.
+    #[serde(rename = "thread.configure")]
+    ThreadConfigure {
+        thread: ThreadId,
+        model: Option<String>,
+        variant: Option<String>,
+        mode: InteractionMode,
+    },
+    /// Summarize the conversation so far to free the context window. Runs like a message.
+    #[serde(rename = "thread.compact")]
+    ThreadCompact { thread: ThreadId },
+    /// Start a fresh backend session in the same thread. The transcript stays; the agent forgets it.
+    #[serde(rename = "thread.clear")]
+    ThreadClear { thread: ThreadId },
+    /// Drop the user message `item` and everything after it, from the transcript and the agent's
+    /// history. Files are left as they are.
+    #[serde(rename = "thread.rewind")]
+    ThreadRewind { thread: ThreadId, item: TurnItemId },
+    /// Run one of the backend's slash commands, like a message.
+    #[serde(rename = "command.run")]
+    SlashCommandRun {
+        thread: ThreadId,
+        name: String,
+        arguments: String,
+    },
+    /// Send a queued message now: steered into the running run, or starting one.
+    #[serde(rename = "queue.send_now")]
+    QueueSendNow { thread: ThreadId, id: QueuedId },
+    #[serde(rename = "queue.update")]
+    QueueUpdate {
+        thread: ThreadId,
+        id: QueuedId,
+        text: String,
+    },
+    #[serde(rename = "queue.remove")]
+    QueueRemove { thread: ThreadId, id: QueuedId },
+    /// Move a queued message to position `to` (0 is sent first).
+    #[serde(rename = "queue.move")]
+    QueueMove { thread: ThreadId, id: QueuedId, to: u32 },
+    /// Send an undelivered message again, with the id it was first sent with.
+    #[serde(rename = "delivery.retry")]
+    DeliveryRetry { thread: ThreadId, item: TurnItemId },
+    /// Give up on an undelivered message. It stays in the transcript, marked as not sent.
+    #[serde(rename = "delivery.discard")]
+    DeliveryDiscard { thread: ThreadId, item: TurnItemId },
+    /// The bytes of attachment `position` (as listed in the message's attachments) of the user
+    /// message `item`, for a preview. One attachment at a time, so a reply stays small.
+    #[serde(rename = "attachment.read")]
+    AttachmentRead {
+        thread: ThreadId,
+        item: TurnItemId,
+        position: u32,
+    },
     // Commander
     /// Add a folder on this machine as its checkout of `project`, a project another machine
     /// already has: a commander sends it for `placement.project_add` with a project. The same
@@ -274,6 +352,8 @@ impl Command {
     }
 }
 
+// A reply is built once per request and serialized at once; a whole `Thread` inline is fine.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case")]
 pub enum Reply {
@@ -414,6 +494,25 @@ pub enum Reply {
     HubContext {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         context: Option<crate::hub::Context>,
+    },
+    // Composer
+    /// The message waits in the thread's queue.
+    MessageQueued {
+        id: QueuedId,
+    },
+    Models {
+        models: Vec<ModelInfo>,
+        /// `provider/model` the backend uses when a thread names none.
+        default: Option<String>,
+    },
+    SlashCommands {
+        commands: Vec<SlashCommand>,
+    },
+    Files {
+        files: Vec<FileMatch>,
+    },
+    Attachment {
+        attachment: AttachmentBytes,
     },
     // Loadouts
     /// The answer to a `config.*` command: untagged and last, its variants carry their own dotted

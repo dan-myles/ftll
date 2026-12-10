@@ -90,7 +90,7 @@ impl Find {
 /// The text find looks in for one item.
 fn haystack(item: &TurnItem) -> String {
     match &item.body {
-        TurnItemBody::UserMessage { text } => text.clone(),
+        TurnItemBody::UserMessage { text, .. } => text.clone(),
         TurnItemBody::AssistantMessage { text, .. } | TurnItemBody::Reasoning { text, .. } => text.clone(),
         TurnItemBody::CommandExecution { command, output, .. } => {
             format!("{command}\n{}", output.as_deref().unwrap_or_default())

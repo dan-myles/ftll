@@ -12,7 +12,7 @@ use crate::theme::{Theme, icon, motion, radius, size, space, text};
 
 /// The line a wake's message draws as, or `None` for any other item.
 pub fn item(item: &TurnItem, s: &State, th: &Theme) -> Option<El> {
-    let TurnItemBody::UserMessage { text: body } = &item.body else {
+    let TurnItemBody::UserMessage { text: body, .. } = &item.body else {
         return None;
     };
     let wake = parse_wake(body)?;

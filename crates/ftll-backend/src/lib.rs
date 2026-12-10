@@ -8,7 +8,10 @@
 //! Keep this trait small. A feature only some backends have goes in [`Capabilities`], so the UI can
 //! hide what a backend can't do instead of the trait growing a method per agent.
 
-use ftll_protocol::{Answers, ApprovalDecision, ApprovalId, ItemStatus, RunId, RunOutcome, TurnItemBody};
+use ftll_protocol::{
+    Answers, ApprovalDecision, ApprovalId, InteractionMode, ItemStatus, ModelInfo, RunId, RunOutcome,
+    SlashCommand, TurnItemBody,
+};
 use tokio::sync::mpsc;
 
 /// Where a backend reports what its agents do.
@@ -56,8 +59,21 @@ pub enum BackendEventKind {
     RunFinished {
         outcome: RunOutcome,
     },
+    // Composer
+    /// Tokens in the context window after the last model call.
+    Usage {
+        context_tokens: u64,
+    },
     Renamed {
         title: String,
+    },
+    /// A message [`Backend::send`] accepted never reached the agent after all: a Stop withdrew it
+    /// (`withdrawn`), or it was lost with the backend's server. Nothing of it is in the session's
+    /// history.
+    NotTaken {
+        message: MessageRef,
+        error: String,
+        withdrawn: bool,
     },
 }
 
@@ -90,6 +106,10 @@ pub enum BackendError {
     /// The agent no longer waits on this approval or question.
     #[error("the agent is no longer waiting on {0}")]
     RequestGone(ApprovalId),
+    /// The backend answered and turned the request down, so it didn't act on it. Anything else
+    /// (a dropped connection, a timeout) leaves that unknown.
+    #[error("{0}")]
+    Refused(String),
 }
 
 impl BackendError {
@@ -123,6 +143,15 @@ pub struct Capabilities {
     // Settings and providers
     /// [`Backend::providers`], [`Backend::sign_in`] and [`Backend::account`] work.
     pub providers: bool,
+    // Composer
+    /// [`Intent::Steer`]: a message reaches the agent mid-run.
+    pub steer: bool,
+    /// [`Backend::compact`].
+    pub compact: bool,
+    /// [`Backend::rewind`].
+    pub rewind: bool,
+    /// [`Backend::commands`] and [`Backend::run_command`].
+    pub slash_commands: bool,
 }
 
 // Settings and providers
@@ -175,10 +204,6 @@ pub enum SignInOutcome {
     State(ftll_protocol::provider::SignInState),
 }
 
-/// A backend's own id for a message it was sent, which a fork cuts at.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct MessageRef(pub String);
-
 /// Where a fork cuts a session, by the backend's ids for its user messages.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ForkPoint {
@@ -199,12 +224,87 @@ pub struct Forked {
 pub struct StartSession {
     /// Absolute path of the project folder on this machine.
     pub directory: String,
-    /// `provider/model`, or `None` for the backend's default.
-    pub model: Option<String>,
+    pub config: SessionConfig,
     /// Whether the agent reads the project's own config (its instructions, skills, commands,
     /// agents, MCP servers and plugins). Without it, the backend still gives the agent the
     /// project's instructions.
     pub project_config: bool,
+}
+
+/// What a session runs with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionConfig {
+    /// `provider/model`, or `None` for the backend's default.
+    pub model: Option<String>,
+    /// The model's variant (reasoning effort), or `None` for its default.
+    pub variant: Option<String>,
+    pub mode: InteractionMode,
+}
+
+/// A message for the agent, with its attachments resolved on this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prompt {
+    pub text: String,
+    pub files: Vec<PromptFile>,
+    pub intent: Intent,
+    /// Sent before, perhaps received: after a restart or a failed attempt. The backend checks
+    /// what became of it, so a reply it finished meanwhile still arrives.
+    pub replay: bool,
+}
+
+/// Whether a prompt starts a run or joins the one going. Kept apart all the way to the dispatch,
+/// so a message that was to wait for an idle session never slips into work the backend started
+/// on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intent {
+    /// Starts a run. If the session is running something, nothing is sent: the send fails with
+    /// [`BackendError::Busy`].
+    Start,
+    /// Joins the run going, before its next model call ([`Capabilities::steer`]); starts one
+    /// when the session is idle.
+    Steer,
+}
+
+/// Text alone, starting a run.
+impl From<String> for Prompt {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            files: Vec::new(),
+            intent: Intent::Start,
+            replay: false,
+        }
+    }
+}
+
+impl From<&str> for Prompt {
+    fn from(text: &str) -> Self {
+        text.to_owned().into()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptFile {
+    Bytes {
+        name: String,
+        mime: String,
+        data: bytes::Bytes,
+    },
+    /// An absolute path on this machine: a file or a folder.
+    Path { path: String },
+}
+
+/// A backend's own id for a message it was sent: what [`Backend::rewind`] takes back and a fork
+/// cuts at.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MessageRef(pub String);
+
+/// What [`Backend::models`] reports.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Models {
+    pub models: Vec<ModelInfo>,
+    /// `provider/model` used when a session names none.
+    pub default: Option<String>,
 }
 
 /// One agent harness, such as OpenCode.
@@ -223,16 +323,17 @@ pub trait Backend: Send + Sync + 'static {
 
     fn start_session(&self, request: StartSession) -> impl Future<Output = Result<SessionId>> + Send;
 
-    /// Start the agent on `text`, as the daemon's run `run`. Returns once the backend accepted it;
-    /// the work streams as events, tagged with `run`. `message` is the user message's id, from
-    /// [`Backend::new_message_ref`]: the backend sends it under that id, so the daemon knows it
-    /// before sending, and a send that arrives twice adds it once.
+    /// Give the agent `prompt` as the daemon's run `run`: starting it, or joining it when the
+    /// prompt steers ([`Intent::Steer`]). `message` is its id, from [`Backend::new_message_ref`]:
+    /// the backend sends it under that id, so the daemon knows it before sending, and a send that
+    /// arrives twice (a resend after a crash) adds it once. Returns once the backend accepted it;
+    /// the work streams as events, tagged with `run`.
     fn send(
         &self,
         session: &SessionId,
         run: &RunId,
         message: &MessageRef,
-        text: String,
+        prompt: Prompt,
     ) -> impl Future<Output = Result<()>> + Send;
 
     /// A fresh id for a message about to be sent, in the backend's own format.
@@ -269,6 +370,64 @@ pub trait Backend: Send + Sync + 'static {
     /// one under the thread's mode. Sessions the backend starts already do; this covers ones it
     /// started before. Called before each prompt a thread sends after the daemon starts.
     fn prepare_session(&self, session: &SessionId) -> impl Future<Output = Result<()>> + Send;
+
+    // Composer
+
+    /// The models a session in `directory` can run.
+    fn models(&self, directory: &str) -> impl Future<Output = Result<Models>> + Send {
+        let _ = directory;
+        async { Err(unsupported(self.id(), "listing models")) }
+    }
+
+    /// Run the session's next messages with `config`.
+    fn configure(
+        &self,
+        session: &SessionId,
+        config: SessionConfig,
+    ) -> impl Future<Output = Result<()>> + Send {
+        let _ = (session, config);
+        async { Err(unsupported(self.id(), "changing a session's model")) }
+    }
+
+    /// The backend's own slash commands in `directory`. See [`Capabilities::slash_commands`].
+    fn commands(&self, directory: &str) -> impl Future<Output = Result<Vec<SlashCommand>>> + Send {
+        let _ = directory;
+        async { Err(unsupported(self.id(), "slash commands")) }
+    }
+
+    /// Run slash command `name` as the daemon's run `run`. See [`Capabilities::slash_commands`].
+    fn run_command(
+        &self,
+        session: &SessionId,
+        run: &RunId,
+        name: &str,
+        arguments: &str,
+    ) -> impl Future<Output = Result<()>> + Send {
+        let _ = (session, run, name, arguments);
+        async { Err(unsupported(self.id(), "slash commands")) }
+    }
+
+    /// Summarize the session's history to free its context window, as the daemon's run `run`. See
+    /// [`Capabilities::compact`].
+    fn compact(&self, session: &SessionId, run: &RunId) -> impl Future<Output = Result<()>> + Send {
+        let _ = (session, run);
+        async { Err(unsupported(self.id(), "compacting")) }
+    }
+
+    /// Take back `message` if the backend holds it and its agent hasn't taken it: the user stopped
+    /// or gave up on a message that may still wait there, and nothing should run it behind their
+    /// back. Answers once asked; what became of it shows in the session.
+    fn withdraw(&self, session: &SessionId, message: &MessageRef) -> impl Future<Output = Result<()>> + Send {
+        let _ = (session, message);
+        async { Err(unsupported(self.id(), "withdrawing messages")) }
+    }
+
+    /// Drop `message` and everything after it from the session's history, leaving files alone.
+    /// See [`Capabilities::rewind`].
+    fn rewind(&self, session: &SessionId, message: &MessageRef) -> impl Future<Output = Result<()>> + Send {
+        let _ = (session, message);
+        async { Err(unsupported(self.id(), "rewinding")) }
+    }
 
     // Sidebar & thread management. Every harness has sessions it can title, copy and delete, so
     // these are methods; one that can't says so instead of pretending.

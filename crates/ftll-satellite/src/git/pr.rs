@@ -629,6 +629,8 @@ impl<B: Backend> Orchestrator<B> {
                     Command::MessageSend {
                         thread: wake.thread.clone(),
                         text: wake.text.clone(),
+                        attachments: Default::default(),
+                        delivery: Default::default(),
                     },
                 )
                 .await;

@@ -130,6 +130,8 @@ async fn the_commander_adds_under_2_ms_at_p99_to_a_streamed_delta() {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "hang".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
     else {

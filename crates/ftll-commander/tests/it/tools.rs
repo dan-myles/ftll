@@ -149,6 +149,8 @@ async fn agent(
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text,
+            attachments: Default::default(),
+            delivery: Default::default(),
         })
         .await
     {
@@ -560,6 +562,8 @@ async fn ask_user_waits_for_the_users_answer() {
         .command(Command::MessageSend {
             thread: lead.id.clone(),
             text: r#"tool ask_user {"question":"Ship it?","options":["yes","no"]}"#.into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
     {

@@ -3,8 +3,7 @@
 //! from its mirror), a strip above the composer says so, and a message goes to the commander to
 //! wait (`delivery: when_online`) instead of failing first. "Move" waits for thread transfer.
 
-use ftll_client::new_request_id;
-use ftll_protocol::{Command, Delivery, MachineId};
+use ftll_protocol::MachineId;
 use rune::{El, row};
 
 use super::{is_offline, machine, name_of};
@@ -28,30 +27,10 @@ pub fn selected_offline(s: &State) -> bool {
 }
 
 impl State {
-    /// Sends the composer's message to wait for the open thread's offline machine. Answered
+    /// Sends the composer's draft to wait for the open thread's offline machine. Answered
     /// `Queued` by the commander, which the offline banner already reports.
     pub fn send_when_back_now(&mut self) {
-        let Some(thread) = self.selected.clone() else {
-            return;
-        };
-        let text = self.composer.text.trim().to_owned();
-        if text.is_empty() {
-            return;
-        }
-        let Some(outbox) = self.outbox.clone() else {
-            self.notice = Some("Not connected to this machine yet.".into());
-            return;
-        };
-        let id = new_request_id();
-        outbox.resend(
-            id.clone(),
-            Command::MessageSend { thread, text },
-            Delivery::WhenOnline {
-                ttl: crate::offline::WAIT,
-            },
-        );
-        self.offline.queued = Some(id);
-        self.composer = rune::TextEdit::default();
+        self.submit_to(false, true);
     }
 }
 
@@ -96,7 +75,7 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
     }
     let name = m.machine.display_name().to_owned();
     let since = super::ago(s.sidebar.now(), m.machine.last_seen);
-    let has_text = !s.composer.text.trim().is_empty();
+    let has_text = !s.composer.draft.text.trim().is_empty() || !s.composer.attachments.is_empty();
     let send = parts::Button::new("Send when it's back")
         .tone(Tone::Primary)
         .look(if has_text { Look::Rest } else { Look::Disabled })

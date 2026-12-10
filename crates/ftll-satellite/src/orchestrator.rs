@@ -8,11 +8,15 @@
 //!   otherwise gets the outcome stored for it, success or error.
 //! - In-memory maps change only after the commit that makes them true.
 
+mod composer;
+
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use ftll_backend::{Backend, BackendError, BackendEvent, BackendEventKind, SessionId, StartSession};
+use ftll_backend::{
+    Backend, BackendError, BackendEvent, BackendEventKind, SessionConfig, SessionId, StartSession,
+};
 use ftll_protocol::{
     Command, ErrorCode, Event, EventRecord, ItemStatus, LogId, Reply, RequestId, RpcError, RunId, RunOutcome,
     Thread, ThreadId, TurnItem, TurnItemBody,
@@ -47,6 +51,13 @@ pub(crate) struct Inner {
     pub(crate) retitle: Vec<ThreadId>,
     // Approvals
     pub(crate) allowed: approvals::Allowed,
+    /// Composer: a run opened for a message the backend was too busy to take. It stays the run
+    /// going (so what comes next waits behind it) and stands in for the backend's own work: it ends
+    /// when that work shows up as a run of its own, or with that work's outcome.
+    unsent: HashMap<ThreadId, RunId>,
+    /// Composer: user's runs that waited while the backend did work of its own: that work showed
+    /// already, so a Busy answer for one of them has nothing left to stand in for.
+    overtaken: std::collections::HashSet<RunId>,
 }
 
 impl Inner {
@@ -57,8 +68,13 @@ impl Inner {
     }
 
     /// Takes `run` off the thread's runs going. The active run's end makes the newest waiting run
-    /// active again.
-    fn ended(&mut self, thread: &ThreadId, run: &RunId) {
+    /// active again. Composer: the messages sent in it reached the backend; their outbox rows go.
+    fn ended(&mut self, thread: &ThreadId, run: &RunId) -> Result<(), RpcError> {
+        self.store.clear_sent(run).map_err(internal)?;
+        self.overtaken.remove(run);
+        if self.unsent.get(thread) == Some(run) {
+            self.unsent.remove(thread);
+        }
         if self.active.get(thread) == Some(run) {
             self.active.remove(thread);
             self.keys.retain(|(t, _), _| t != thread);
@@ -73,6 +89,7 @@ impl Inner {
         if self.waiting.get(thread).is_some_and(Vec::is_empty) {
             self.waiting.remove(thread);
         }
+        Ok(())
     }
 }
 
@@ -116,6 +133,7 @@ pub struct Orchestrator<B> {
     log: LogId,
     /// Requests running now, with the repeats waiting for their outcome.
     inflight: Waiters,
+    composer: composer::Parts,
     /// Store work runs on the calling task instead of the blocking pool. Deterministic, for
     /// simulations; a real daemon must not block its async workers on SQLite.
     inline: bool,
@@ -130,6 +148,8 @@ pub struct Orchestrator<B> {
     pub terminals: crate::terminal::Terminals,
     // Approvals
     pub(crate) approvals: approvals::Gates,
+    /// Itself, for work a command leaves to run after its thread's gate is released (Approvals,
+    /// Composer).
     pub(crate) me: std::sync::Weak<Self>,
     // Loadouts
     /// Where new runs are admitted; a config restart holds it closed.
@@ -244,7 +264,7 @@ impl<B: Backend> Orchestrator<B> {
     /// Opens on `store`. Runs the last daemon left going can't still be going: they end as
     /// interrupted.
     pub fn new(store: Store, backend: Option<Arc<B>>) -> Result<Arc<Self>, StoreError> {
-        Self::open(store, backend, Options::default(), false)
+        Self::build(store, backend, Options::default(), false)
     }
 
     pub fn with_options(
@@ -252,16 +272,10 @@ impl<B: Backend> Orchestrator<B> {
         backend: Option<Arc<B>>,
         options: Options,
     ) -> Result<Arc<Self>, StoreError> {
-        Self::open(store, backend, options, false)
+        Self::build(store, backend, options, false)
     }
 
-    /// Like [`Orchestrator::new`], but store work runs on the calling task: no threads, so a
-    /// simulation on a single-threaded runtime replays exactly from its seed.
-    pub fn new_inline(store: Store, backend: Option<Arc<B>>) -> Result<Arc<Self>, StoreError> {
-        Self::open(store, backend, Options::default(), true)
-    }
-
-    fn open(
+    fn build(
         mut store: Store,
         backend: Option<Arc<B>>,
         options: Options,
@@ -294,6 +308,7 @@ impl<B: Backend> Orchestrator<B> {
             })?;
         }
         let sessions = store.sessions()?.into_iter().map(|(t, s)| (s, t)).collect();
+        let composer = composer::Parts::new(&store)?;
         let log = store.log().clone();
         Ok(Arc::new_cyclic(|me| Self {
             inner: Arc::new(Mutex::new(Inner {
@@ -301,6 +316,8 @@ impl<B: Backend> Orchestrator<B> {
                 sessions,
                 keys: HashMap::new(),
                 waiting: HashMap::new(),
+                unsent: HashMap::new(),
+                overtaken: std::collections::HashSet::new(),
                 active: HashMap::new(),
                 ordinals: HashMap::new(),
                 retitle: Vec::new(),
@@ -321,7 +338,28 @@ impl<B: Backend> Orchestrator<B> {
             hub: crate::hub::Hub::default(),
             // Settings and providers
             settings: crate::settings::Live::default(),
+            composer,
         }))
+    }
+
+    /// Like [`Orchestrator::new`], but store work runs on the calling task: no threads, so a
+    /// simulation on a single-threaded runtime replays exactly from its seed.
+    pub fn new_inline(store: Store, backend: Option<Arc<B>>) -> Result<Arc<Self>, StoreError> {
+        Self::build(store, backend, Options::default(), true)
+    }
+
+    /// For simulations: stops this daemon as a crash would, mid-flight. Work it still has going
+    /// finds a blank store, no sessions and no runs, so nothing it does lands anywhere.
+    #[doc(hidden)]
+    pub fn halt(&self) {
+        let mut inner = lock(&self.inner);
+        if let Ok(blank) = Store::open_in_memory() {
+            inner.store = blank;
+        }
+        inner.sessions.clear();
+        inner.active.clear();
+        inner.waiting.clear();
+        inner.unsent.clear();
     }
 
     pub fn log(&self) -> &LogId {
@@ -395,8 +433,11 @@ impl<B: Backend> Orchestrator<B> {
     }
 
     async fn handle_owned(&self, request: RequestId, command: Command) -> Outcome {
-        // git: reads keep no receipt; a diff can be large.
-        if matches!(command, Command::ProjectList) || crate::git::is_read(&command) {
+        // Reads that change nothing need no receipt (git's: a diff can be large); an attachment's
+        // bytes are never kept as one.
+        if matches!(command, Command::ProjectList | Command::AttachmentRead { .. })
+            || crate::git::is_read(&command)
+        {
             return self.execute(request, command).await;
         }
         // Settings and providers: asking the harness keeps no receipt; a catalog is large.
@@ -519,7 +560,10 @@ impl<B: Backend> Orchestrator<B> {
                 let session = backend
                     .start_session(StartSession {
                         directory,
-                        model: model.clone(),
+                        config: SessionConfig {
+                            model: model.clone(),
+                            ..SessionConfig::default()
+                        },
                         project_config,
                     })
                     .await
@@ -554,12 +598,37 @@ impl<B: Backend> Orchestrator<B> {
                 })
                 .await
             }
-            Command::MessageSend { thread, text } => self.send_message(request, thread, text).await,
+            // Composer
+            command @ (Command::MessageSend { .. }
+            | Command::ModelList { .. }
+            | Command::SlashCommandList { .. }
+            | Command::FileSearch { .. }
+            | Command::ThreadConfigure { .. }
+            | Command::ThreadCompact { .. }
+            | Command::ThreadClear { .. }
+            | Command::ThreadRewind { .. }
+            | Command::SlashCommandRun { .. }
+            | Command::QueueSendNow { .. }
+            | Command::QueueUpdate { .. }
+            | Command::QueueRemove { .. }
+            | Command::QueueMove { .. }
+            | Command::DeliveryRetry { .. }
+            | Command::DeliveryDiscard { .. }
+            | Command::AttachmentRead { .. }) => self.handle_composer(request, command).await,
             Command::RunInterrupt { thread, run } => {
                 let session = self.session(&thread).await?;
                 let backend = self.backend()?;
                 let (t, r) = (thread.clone(), run.clone());
-                let running = self.with(move |inner, _| inner.going(&t, &r)).await;
+                let running = self
+                    .with(move |inner, _| {
+                        let going = inner.going(&t, &r);
+                        // Composer: what it was sent is not sent again after a restart.
+                        if going {
+                            inner.store.stopped(&r).map_err(internal)?;
+                        }
+                        Ok::<_, RpcError>(going)
+                    })
+                    .await?;
                 if !running {
                     // Approvals: with no run of its own going, a thread may still wait on the
                     // subagents its last run started; Stop for that run reaches them
@@ -591,7 +660,7 @@ impl<B: Backend> Orchestrator<B> {
             // Sidebar & thread management
             Command::ThreadResume { thread, after } => {
                 let text = crate::manage::RESUME_TEXT.to_owned();
-                self.send_message_admitted(request, thread, text, crate::manage::Admit::Resume { after })
+                self.send_checked(request, thread, text, crate::manage::Admit::Resume { after })
                     .await
             }
             command @ (Command::ThreadRename { .. }
@@ -675,114 +744,37 @@ impl<B: Backend> Orchestrator<B> {
         }
     }
 
-    /// Records the run and the user's message, then hands the text to the backend. The reply means
-    /// the run was durably accepted: a backend failure after that ends the run as failed with an
-    /// error item, and the reply (stored before the backend call, so a retry can't send twice)
-    /// stays `message_sent`.
-    async fn send_message(&self, request: RequestId, thread: ThreadId, text: String) -> Outcome {
-        // Sidebar & thread management: admission also checks the thread's shelf and status.
-        self.send_message_admitted(request, thread, text, crate::manage::Admit::Message)
-            .await
-    }
-
-    async fn send_message_admitted(
-        &self,
-        request: RequestId,
-        thread: ThreadId,
-        text: String,
-        admit: crate::manage::Admit,
-    ) -> Outcome {
-        if text.trim().is_empty() {
-            return Err(RpcError::new(ErrorCode::BadRequest, "the message is empty"));
-        }
-        // Loadouts: a run waits while OpenCode restarts for new config, never the other way round.
-        let _admitted = self.gate.admit().await;
-        let session = self.session(&thread).await?;
-        let backend = self.backend()?;
-        self.before_dispatch(&thread, &session).await?;
-        // The user message's id in the backend, known before sending: kept with the message, it is
-        // where a fork cuts.
-        let message = backend.new_message_ref();
-        let (for_thread, for_text, for_message) = (thread.clone(), text.clone(), message.0.clone());
-        let (run, item) = self
-            .with(move |inner, live| {
-                let thread = for_thread;
-                if inner.active.contains_key(&thread) {
-                    return Err(RpcError::new(
-                        ErrorCode::Conflict,
-                        "this thread is already running; stop it or wait",
-                    ));
-                }
-                // Sidebar & thread management: under the same lock as the commit below, so an
-                // archive can't land between the check and the run.
-                admit.check(&inner.store, &thread)?;
-                if inner.allowed.stopping.contains_key(&thread) {
-                    return Err(RpcError::new(
-                        ErrorCode::Conflict,
-                        "this thread is stopping its subagents; send again in a moment",
-                    ));
-                }
-                let run = threads::new_run(thread.clone(), now());
-                let item = TurnItem {
-                    id: threads::new_item_id(),
-                    thread: thread.clone(),
-                    run: Some(run.id.clone()),
-                    ordinal: inner.next_ordinal(&thread)?,
-                    status: ItemStatus::Completed,
-                    body: TurnItemBody::UserMessage { text: for_text },
-                    parent: None,
-                    started_at: Some(run.started_at),
-                    ended_at: Some(run.started_at),
-                };
-                let reply = Reply::MessageSent {
-                    run: run.id.clone(),
-                    item: item.id.clone(),
-                };
-                let batch = Batch {
-                    events: vec![
-                        Event::RunStarted { run: run.clone() },
-                        Event::ItemUpserted { item: item.clone() },
-                    ],
-                    receipt: Some((request, reply)),
-                    messages: vec![(item.id.clone(), for_message)],
-                    ..Batch::default()
-                };
-                inner.commit(live, batch)?;
-                inner.active.insert(thread, run.id.clone());
-                Ok((run.id, item.id))
-            })
-            .await?;
-        if let Err(error) = backend.send(&session, &run, &message, text).await {
-            // Cancelled or in doubt: the backend reports how the run ends itself.
-            if !error.backend_ends_run() {
-                let message = backend_error(error).message;
-                self.fail_run(thread, run.clone(), message).await;
-            }
-        }
-        Ok(Reply::MessageSent { run, item })
-    }
-
     async fn fail_run(&self, thread: ThreadId, run: RunId, message: String) {
+        let outcome = RunOutcome::Failed {
+            message: message.clone(),
+        };
+        self.end_run(thread, run, outcome, Some(message)).await;
+    }
+
+    /// Ends `run`, if it is still going, with `outcome`, and an error item for `error`. A run
+    /// waiting behind it is active again.
+    async fn end_run(&self, thread: ThreadId, run: RunId, outcome: RunOutcome, error: Option<String>) {
+        let owner = thread.clone();
         let result = self
             .with(move |inner, live| {
                 if !inner.going(&thread, &run) {
-                    return Ok(());
+                    return Ok(false);
                 }
-                let error = TurnItem {
-                    id: threads::new_item_id(),
-                    thread: thread.clone(),
-                    run: Some(run.clone()),
-                    ordinal: inner.next_ordinal(&thread)?,
-                    status: ItemStatus::Failed,
-                    body: TurnItemBody::Error {
-                        message: message.clone(),
-                    },
-                    parent: None,
-                    started_at: Some(now()),
-                    ended_at: Some(now()),
-                };
-                let mut events = vec![Event::ItemUpserted { item: error }];
-                let outcome = RunOutcome::Failed { message };
+                let mut events = Vec::new();
+                if let Some(message) = error {
+                    let error = TurnItem {
+                        id: threads::new_item_id(),
+                        thread: thread.clone(),
+                        run: Some(run.clone()),
+                        ordinal: inner.next_ordinal(&thread)?,
+                        status: ItemStatus::Failed,
+                        body: TurnItemBody::Error { message },
+                        parent: None,
+                        started_at: Some(now()),
+                        ended_at: Some(now()),
+                    };
+                    events.push(Event::ItemUpserted { item: error });
+                }
                 events.extend(finish_run(&inner.store, &thread, &run, outcome).map_err(internal)?);
                 inner.commit(
                     live,
@@ -791,28 +783,40 @@ impl<B: Backend> Orchestrator<B> {
                         ..Batch::default()
                     },
                 )?;
-                inner.ended(&thread, &run);
-                Ok::<(), RpcError>(())
+                inner.ended(&thread, &run)?;
+                Ok::<_, RpcError>(!inner.active.contains_key(&thread))
             })
             .await;
-        if let Err(error) = result {
-            tracing::error!(%error, "could not record a failed run");
+        match result {
+            // Idle now: a queue held behind it may be due.
+            Ok(true) => {
+                if let Some(me) = self.me.upgrade() {
+                    tokio::spawn(me.drain_if_due(owner));
+                }
+            }
+            Ok(false) => {}
+            Err(error) => tracing::error!(%error, "could not record the end of a run"),
         }
     }
 
     /// Applies backend events in one transaction where it can. Events for sessions no thread owns
-    /// are dropped.
-    pub async fn on_backend(&self, batch: Vec<BackendEvent>) {
+    /// are dropped. Returns the threads whose run just completed with messages queued.
+    pub async fn on_backend(&self, batch: Vec<BackendEvent>) -> Vec<ThreadId> {
+        let mut drains = Vec::new();
         let (result, allowed) = self
-            .with(move |inner, live| (apply_backend(inner, live, batch), inner.allowed.take()))
+            .with(move |inner, live| {
+                let result = apply_backend(inner, live, batch, &mut drains).map(|()| drains);
+                (result, inner.allowed.take())
+            })
             .await;
         // Sidebar & thread management
         self.queue_retitles().await;
-        if let Err(error) = result {
-            tracing::error!(%error, "could not record backend events");
-        }
         // Approvals: let through what the thread's mode or grants allow.
         self.let_through(allowed);
+        result.unwrap_or_else(|error| {
+            tracing::error!(%error, "could not record backend events");
+            Vec::new()
+        })
     }
 
     /// Applies backend events, in batches of what has queued up, until every sender is gone.
@@ -825,7 +829,9 @@ impl<B: Backend> Orchestrator<B> {
                     Err(_) => break,
                 }
             }
-            self.on_backend(batch).await;
+            for thread in self.on_backend(batch).await {
+                tokio::spawn(self.clone().drain_queue(thread));
+            }
         }
     }
 }
@@ -848,7 +854,12 @@ fn find_slot(
 /// Applies backend events. The same item can arrive more than once (read back after a dropped
 /// stream, then live), so items are found by their backend key, and a closed item neither reopens
 /// nor grows.
-fn apply_backend(inner: &mut Inner, live: &Live, batch: Vec<BackendEvent>) -> Result<(), RpcError> {
+fn apply_backend(
+    inner: &mut Inner,
+    live: &Live,
+    batch: Vec<BackendEvent>,
+    drains: &mut Vec<ThreadId>,
+) -> Result<(), RpcError> {
     let mut events = Vec::new();
     // Keys placed in this batch, cached once it commits.
     let mut new_keys: Vec<((ThreadId, String), Slot)> = Vec::new();
@@ -881,6 +892,21 @@ fn apply_backend(inner: &mut Inner, live: &Live, batch: Vec<BackendEvent>) -> Re
                     }
                     // Transcript: the backend reports its best binding each time, so the latest
                     // parent that resolves replaces an earlier guess; one that doesn't keeps it.
+                    // Composer: an item of a run that has ended, told again for the run going: a
+                    // message sent again (after a restart, or a retry) was taken back then, and
+                    // what it did goes with it to the run it is in now.
+                    Some(slot)
+                        if named.is_some()
+                            && named.as_ref() == inner.active.get(&thread)
+                            && slot.run.as_ref().is_some_and(|run| Some(run) != named.as_ref()) =>
+                    {
+                        Slot {
+                            open,
+                            run: named.clone(),
+                            parent: parent.or(slot.parent.clone()),
+                            ..slot
+                        }
+                    }
                     Some(slot) => Slot {
                         open,
                         parent: parent.or(slot.parent.clone()),
@@ -985,21 +1011,44 @@ fn apply_backend(inner: &mut Inner, live: &Live, batch: Vec<BackendEvent>) -> Re
                 }
             }
             BackendEventKind::RunFinished { outcome } => {
+                // Composer: the run standing in for the backend's own work, if one does.
+                let stand_in = inner
+                    .unsent
+                    .get(&thread)
+                    .filter(|run| inner.active.get(&thread) == Some(*run))
+                    .cloned();
                 // The run it names, if that is going; an unnamed end is the active run's.
                 let run = match (&named, inner.active.get(&thread)) {
                     (Some(named), _) if inner.going(&thread, named) => named.clone(),
                     (None, Some(active)) => active.clone(),
-                    _ => {
-                        // The end of a run that is no longer going: never close another.
-                        tracing::debug!(?named, "ignored the end of a run that isn't going");
-                        continue;
-                    }
+                    // Composer: the work that kept the backend busy ended before it showed as a run:
+                    // the run standing in for it ends unsent.
+                    _ => match &stand_in {
+                        Some(run) => run.clone(),
+                        None => {
+                            // The end of a run that is no longer going: never close another.
+                            tracing::debug!(?named, "ignored the end of a run that isn't going");
+                            continue;
+                        }
+                    },
                 };
+                let stands_in = stand_in.as_ref() == Some(&run);
                 // Closing the run reads its open items, so what came before must be in the store.
                 commit_backend(inner, live, std::mem::take(&mut events), &mut new_keys)?;
+                // Whether the work completed decides if the queue goes on.
+                if composer::drains(inner, &thread, &outcome) {
+                    drains.push(thread.clone());
+                }
+                let outcome = if stands_in {
+                    RunOutcome::Interrupted {
+                        reason: STOOD_IN.into(),
+                    }
+                } else {
+                    outcome
+                };
                 let finish = finish_run(&inner.store, &thread, &run, outcome).map_err(internal)?;
                 commit_backend(inner, live, finish, &mut new_keys)?;
-                inner.ended(&thread, &run);
+                inner.ended(&thread, &run)?;
                 // Approvals: a subagent's requests outlive the run.
                 let going = inner.active.contains_key(&thread);
                 let waiting = approvals::status_now(&inner.store, &thread, going)
@@ -1008,6 +1057,19 @@ fn apply_backend(inner: &mut Inner, live: &Live, batch: Vec<BackendEvent>) -> Re
                 commit_backend(inner, live, waiting, &mut new_keys)?;
             }
             BackendEventKind::RunStarted => {
+                // Composer: the backend's own work shows up; the run standing in for it gives way.
+                if let Some(unsent) = inner.unsent.get(&thread).cloned()
+                    && inner.going(&thread, &unsent)
+                    && named.as_ref() != Some(&unsent)
+                {
+                    commit_backend(inner, live, std::mem::take(&mut events), &mut new_keys)?;
+                    let outcome = RunOutcome::Interrupted {
+                        reason: STOOD_IN.into(),
+                    };
+                    let finish = finish_run(&inner.store, &thread, &unsent, outcome).map_err(internal)?;
+                    commit_backend(inner, live, finish, &mut new_keys)?;
+                    inner.ended(&thread, &unsent)?;
+                }
                 if named.as_ref().is_some_and(|named| inner.going(&thread, named))
                     || (named.is_none() && inner.active.contains_key(&thread))
                 {
@@ -1017,6 +1079,7 @@ fn apply_backend(inner: &mut Inner, live: &Live, batch: Vec<BackendEvent>) -> Re
                 // shown as it happens, and the waiting run is active again once it ends.
                 if let Some(waiting) = inner.active.remove(&thread) {
                     inner.keys.retain(|(t, _), _| *t != thread);
+                    inner.overtaken.insert(waiting.clone());
                     inner.waiting.entry(thread.clone()).or_default().push(waiting);
                 }
                 // The backend started this run itself; it is a run like any other from here.
@@ -1047,6 +1110,15 @@ fn apply_backend(inner: &mut Inner, live: &Live, batch: Vec<BackendEvent>) -> Re
                     ftll_protocol::TitleSource::User => inner.retitle.push(thread),
                 }
             }
+            // Composer
+            BackendEventKind::Usage { context_tokens } => {
+                events.push(composer::usage(thread, context_tokens))
+            }
+            BackendEventKind::NotTaken {
+                message,
+                error,
+                withdrawn,
+            } => events.extend(composer::not_taken(inner, thread, &message, error, withdrawn)?),
         }
     }
     commit_backend(inner, live, events, &mut new_keys)
@@ -1080,3 +1152,5 @@ fn commit_backend(
     }
     Ok(())
 }
+
+pub use crate::queue::STOOD_IN;

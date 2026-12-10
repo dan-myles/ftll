@@ -83,6 +83,8 @@ impl Script {
                     title: title.into(),
                     backend: "opencode".into(),
                     model: Some("opencode/big-pickle".into()),
+                    variant: None,
+                    mode: Default::default(),
                     status: if running {
                         ThreadStatus::Running
                     } else {
@@ -98,6 +100,10 @@ impl Script {
                 runs: std::mem::take(&mut self.runs),
                 items: std::mem::take(&mut self.items),
                 log: None,
+                queue: Vec::new(),
+                usage: None,
+                session_from: None,
+                undelivered: Vec::new(),
             }),
         });
     }
@@ -120,7 +126,10 @@ pub fn open_turns(s: &mut State) {
 }
 
 pub fn user(text: &str) -> TurnItemBody {
-    TurnItemBody::UserMessage { text: text.into() }
+    TurnItemBody::UserMessage {
+        text: text.into(),
+        attachments: Vec::new(),
+    }
 }
 
 pub fn reply(text: &str) -> TurnItemBody {

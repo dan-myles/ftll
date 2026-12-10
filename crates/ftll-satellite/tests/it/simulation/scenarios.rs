@@ -1008,42 +1008,42 @@ fn seed_33995_a_period_whose_start_a_read_covered_still_counts_when_it_ends() {
 /// ask a read can't place is checked with another read.
 #[test]
 fn seed_1_a_held_ask_newer_than_the_read_is_shown() {
-    clean(crate::simulation::random(1));
+    clean(crate::simulation::random_spine(1));
 }
 
 /// Seed 13: an interrupt's answer from a server that died came after the news of its death and
 /// held prompts forever; a new server clears it.
 #[test]
 fn seed_13_an_interrupt_lost_with_its_server_holds_nothing_after_it() {
-    clean(crate::simulation::random(13));
+    clean(crate::simulation::random_spine(13));
 }
 
 /// Seed 150: an ask made on its own while a period was undecided decided it; it goes with the
 /// period going only if whose that is is known.
 #[test]
 fn seed_150_an_ask_made_on_its_own_decides_no_period() {
-    clean(crate::simulation::random(150));
+    clean(crate::simulation::random_spine(150));
 }
 
 /// Seed 468: a Stop for a period whose server died sent an interrupt to the next server, which
 /// resumed what its inbox held into a period merged with the dead one.
 #[test]
 fn seed_468_a_stop_for_a_dead_period_wakes_nothing() {
-    clean(crate::simulation::random(468));
+    clean(crate::simulation::random_spine(468));
 }
 
 /// Seed 565 (the Approvals unit's seed 27502 too): a prompt admitted and withdrawn while a read was
 /// out never ended its run; a read that can't place a prompt admitted while it ran reads again.
 #[test]
 fn seed_565_a_prompt_withdrawn_while_a_read_was_out_ends_its_run() {
-    clean(crate::simulation::random(565));
+    clean(crate::simulation::random_spine(565));
 }
 
 /// Seed 989: a prompt OpenCode still held after its server died was put back as unsent; a Stop
 /// ended its run while OpenCode kept it, and the next prompt's period took both.
 #[test]
 fn seed_989_a_prompt_kept_across_a_restart_stays_admitted() {
-    clean(crate::simulation::random(989));
+    clean(crate::simulation::random_spine(989));
 }
 
 /// Session tasks stay alive while anything is outstanding: an ask waits for its answer past the
@@ -1462,27 +1462,27 @@ fn a_late_report_leaves_the_follow_ups_card_open() {
 /// its tool raised after the gap shows in its run.
 #[test]
 fn seed_15_an_ask_raised_after_a_gap_goes_to_its_period() {
-    clean(crate::simulation::random(15));
+    clean(crate::simulation::random_spine(15));
 }
 
 /// A card ended one way (expired, or answered by the user) while the backend's other end was on
 /// its way. A card ends once, as it first ended.
 #[test]
 fn seed_40_a_card_ends_once() {
-    clean(crate::simulation::random(40));
+    clean(crate::simulation::random_spine(40));
 }
 
 /// A task kept for a card waiting, idle that long, reads its session again, and closes what
 /// OpenCode no longer holds.
 #[test]
 fn seed_59_a_task_kept_for_a_card_reads_again_once_idle() {
-    clean(crate::simulation::random(59));
+    clean(crate::simulation::random_spine(59));
 }
 
 /// An ask held during a read-back that no longer listed it reopened after the read.
 #[test]
 fn seed_139_an_ask_a_read_back_covered_is_not_reopened() {
-    clean(crate::simulation::random(139));
+    clean(crate::simulation::random_spine(139));
 }
 
 /// A child's period stopped by a Stop's sweep before it took the call's prompt left only its idle
@@ -1490,62 +1490,268 @@ fn seed_139_an_ask_a_read_back_covered_is_not_reopened() {
 /// the prompt to completion.
 #[test]
 fn seed_773_a_card_never_goes_to_a_period_that_took_no_prompt() {
-    clean(crate::simulation::random(773));
+    clean(crate::simulation::random_spine(773));
 }
 
 /// A late ask for a request that had already ended showed it again, waiting.
 #[test]
 fn seed_1003_a_closed_request_stays_closed() {
-    clean(crate::simulation::random(1003));
+    clean(crate::simulation::random_spine(1003));
 }
 
 /// A subagent's request answered after its child moved on to a later call stays under the card
 /// of the call that asked.
 #[test]
 fn seed_2934_a_subagents_request_keeps_its_card() {
-    clean(crate::simulation::random(2934));
+    clean(crate::simulation::random_spine(2934));
 }
 
 /// A Stop's sweep stopped a reused child, and a read-back found two calls' prompts in its periods
 /// with no way to tell them apart by time: each card goes to the period that took its own prompt.
 #[test]
 fn seed_23722_a_card_goes_to_the_period_that_took_its_prompt() {
-    clean(crate::simulation::random(23722));
+    clean(crate::simulation::random_spine(23722));
 }
 
 /// A call returned after a read of its child was asked: the read, older than the call's prompt,
 /// saw nothing pending and closed the card as never sent.
 #[test]
 fn seed_20161_a_read_older_than_a_calls_return_leaves_its_card_open() {
-    clean(crate::simulation::random(20161));
+    clean(crate::simulation::random_spine(20161));
 }
 
 /// A read-back listed a child's ask while the end of the child's earlier period was still held:
 /// that end expired an ask OpenCode still waited on, and the child never finished.
 #[test]
 fn seed_44818_a_read_back_ask_outlives_an_earlier_period_of_its_child() {
-    clean(crate::simulation::random(44818));
+    clean(crate::simulation::random_spine(44818));
 }
 
 /// A standalone card the backend told again after the mode moved to full access was answered by
 /// the policy, behind the card. Only a request arriving is decided.
 #[test]
 fn seed_8198_a_card_shown_is_never_decided_again() {
-    clean(crate::simulation::random(8198));
+    clean(crate::simulation::random_spine(8198));
 }
 
 /// A child's period ended in a stream gap while its card stood in that period; the call's return
 /// marked the card newer than the read that saw the end, and no read closed it.
 #[test]
 fn seed_18013_a_card_placed_in_a_period_closes_with_its_read() {
-    clean(crate::simulation::random(18013));
+    clean(crate::simulation::random_spine(18013));
 }
 
 /// A read found a reused child running for the call that followed it up; live events held
 /// during the read, tagged with the earlier call's card, went under it.
 #[test]
 fn seed_26346_held_events_of_a_rebound_child_go_under_its_new_card() {
-    clean(crate::simulation::random(26346));
+    clean(crate::simulation::random_spine(26346));
+}
+
+// Composer: findings from the simulation with the queue, steering, restarts and replays.
+
+/// A steer sent as its run's period ended lands on an idle session, and OpenCode starts a period
+/// for it. That period goes on as the run the steer joined, not as OpenCode's own.
+#[test]
+fn a_steer_that_lands_after_its_period_ended_carries_the_run_on() {
+    let report = scripted(
+        15,
+        |_| {},
+        &[
+            Send(0),
+            Wait(30),
+            // The period takes it as its first step begins.
+            Advance(0),
+            Publish(100),
+            Drain(100),
+            // The period ends in OpenCode; FTLL hasn't heard yet.
+            Finish(0),
+            Steer(0),
+            Wait(30),
+            Publish(100),
+            Wait(30),
+            Drain(100),
+            Finish(0),
+            Publish(100),
+            Wait(50),
+            Drain(100),
+        ],
+    );
+    assert!(
+        report.trace.iter().any(|t| t == "prompt \"prompt 2\" in ses_0"),
+        "the steer started a period of its own: {:?}",
+        report.trace
+    );
+    clean(report);
+}
+
+/// A Stop withdraws what was steered into the period and not yet taken, then interrupts:
+/// interrupted with it pending, OpenCode would start a period for it. The message shows as not
+/// sent.
+#[test]
+fn a_stop_withdraws_a_steer_before_it_interrupts() {
+    let report = scripted(
+        16,
+        |w| w.fixed_tools = Some(2),
+        &[
+            Send(0),
+            Wait(30),
+            // The period takes it as its first step begins.
+            Advance(0),
+            Publish(100),
+            Drain(100),
+            Steer(0),
+            Wait(30),
+            Stop(0, Current),
+            Wait(50),
+            Publish(100),
+            Wait(50),
+            Drain(100),
+        ],
+    );
+    assert!(
+        report.trace.iter().any(|t| t == "withdrawn \"prompt 2\""),
+        "the steer was withdrawn: {:?}",
+        report.trace
+    );
+    clean(report);
+}
+
+/// A steer OpenCode admitted dies with its server before a period takes it: the daemon is told
+/// it never reached the agent, and shows it undelivered instead of sent.
+#[test]
+fn a_steer_lost_with_its_server_shows_undelivered() {
+    clean(scripted(
+        17,
+        |w| w.fixed_tools = Some(2),
+        &[
+            Send(0),
+            Wait(30),
+            // The period takes it as its first step begins.
+            Advance(0),
+            Publish(100),
+            Drain(100),
+            Steer(0),
+            Wait(30),
+            ServerDown,
+            Wait(50),
+            ServerUp,
+            Wait(200),
+            Publish(100),
+            Wait(50),
+            Drain(100),
+        ],
+    ));
+}
+
+/// A run whose server died has no period the next server knows: a steer for it goes back to
+/// the queue rather than starting a period the dead run would claim.
+#[test]
+fn a_steer_into_a_run_whose_server_died_goes_back_to_the_queue() {
+    let report = scripted(
+        18,
+        |w| w.fixed_tools = Some(2),
+        &[
+            Send(0),
+            Wait(30),
+            // The period takes it as its first step begins.
+            Advance(0),
+            Publish(100),
+            Drain(100),
+            ServerDown,
+            Wait(10),
+            // The next server is up; the read that says how the run ended is still out.
+            Hold(Hold::Messages, true),
+            ServerUp,
+            StreamUp,
+            Wait(30),
+            Steer(0),
+            Wait(30),
+            Hold(Hold::Messages, false),
+            Wait(200),
+            Publish(100),
+            Wait(50),
+            Drain(100),
+            Wait(200),
+            Drain(100),
+        ],
+    );
+    // Back in the queue: the period the next server ran for the run's own prompt didn't take it.
+    assert!(
+        !report.trace.iter().any(|t| t == "1: takes \"prompt 2\""),
+        "the steer didn't join the dead run's period: {:?}",
+        report.trace
+    );
+    clean(report);
+}
+
+/// The daemon steers into run A, which has ended in OpenCode, which started work of its own
+/// since; neither news has reached the daemon. The steer is for A, so it doesn't join that work:
+/// it goes back to the queue.
+#[test]
+fn a_steer_joins_only_its_own_runs_period() {
+    let report = scripted(
+        19,
+        |_| {},
+        &[
+            Send(0),
+            Wait(30),
+            // The period takes it as its first step begins.
+            Advance(0),
+            Publish(100),
+            Drain(100),
+            Finish(0),
+            SelfStart(0),
+            Publish(100),
+            Wait(30),
+            Steer(0),
+            Wait(30),
+            Drain(100),
+            Finish(0),
+            Publish(100),
+            Wait(50),
+            Drain(100),
+            Wait(200),
+            Drain(100),
+        ],
+    );
+    assert!(
+        !report.trace.iter().any(|t| t == "1: takes \"prompt 2\""),
+        "OpenCode's own work didn't take the steer: {:?}",
+        report.trace
+    );
+    clean(report);
+}
+
+/// A message OpenCode admitted but hadn't taken when ftlld restarted (taking OpenCode's server
+/// with it) is sent again after the restart, with its id: it reaches OpenCode once.
+#[test]
+fn a_message_admitted_when_ftlld_restarted_is_sent_again() {
+    clean(scripted(
+        20,
+        |w| w.fixed_tools = Some(2),
+        &[
+            Send(0),
+            Wait(30),
+            // The period takes it as its first step begins.
+            Advance(0),
+            Publish(100),
+            Drain(100),
+            Steer(0),
+            Wait(30),
+            Restart,
+            Wait(200),
+            Publish(100),
+            Wait(50),
+            Drain(100),
+            Finish(0),
+            Publish(100),
+            Wait(50),
+            Drain(100),
+            Wait(200),
+            Drain(100),
+        ],
+    ));
 }
 
 /// S2 (from approvals, relaxed until now): a child's period, its events held for a read-back of

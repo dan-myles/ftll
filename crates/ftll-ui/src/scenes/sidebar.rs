@@ -41,6 +41,8 @@ fn thread(
         title: title.into(),
         backend: "opencode".into(),
         model: Some("opencode/big-pickle".into()),
+        variant: None,
+        mode: Default::default(),
         status,
         created_at: 0,
         // `at` orders the fixture's activity, newest highest, seven minutes apart.

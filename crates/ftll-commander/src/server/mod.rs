@@ -344,6 +344,11 @@ impl Commander {
         config.software = Some(SOFTWARE.into());
         config.machine = Some(MachineId(self.name.clone()));
         config.log = Some(self.log.clone());
+        // A message's attachments travel inline in its command (composer), which the commander
+        // routes on to its machine.
+        config.max_frame = config
+            .max_frame
+            .max(u32::try_from(ftll_protocol::composer::MAX_FRAME_BYTES).unwrap_or(u32::MAX));
         config
     }
 

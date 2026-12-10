@@ -21,6 +21,8 @@ fn thread(id: &str) -> Thread {
         title: "New thread".into(),
         backend: "opencode".into(),
         model: None,
+        variant: None,
+        mode: Default::default(),
         status: ThreadStatus::Idle,
         created_at: 0,
         updated_at: 0,
@@ -133,6 +135,10 @@ fn a_thread_folds_streamed_text_into_its_message() {
             runs: vec![],
             items: vec![],
             log: None,
+            queue: Vec::new(),
+            usage: None,
+            session_from: None,
+            undelivered: Vec::new(),
         }),
     );
     let run = Run {
@@ -193,6 +199,10 @@ fn a_late_item_lands_in_ordinal_order() {
         runs: vec![],
         items: vec![message("a", 0, "first", false), message("c", 2, "third", false)],
         log: None,
+        queue: Vec::new(),
+        usage: None,
+        session_from: None,
+        undelivered: Vec::new(),
     });
     view.apply(&EventRecord {
         seq: Seq(1),
@@ -258,6 +268,10 @@ fn a_new_log_drops_everything_from_the_old_one() {
             runs: vec![],
             items: vec![],
             log: None,
+            queue: Vec::new(),
+            usage: None,
+            session_from: None,
+            undelivered: Vec::new(),
         }),
     );
 
@@ -297,6 +311,10 @@ fn waiting_on_the_user_and_runtime_modes_fold_into_the_shell_and_the_thread() {
             runs: vec![],
             items: vec![],
             log: None,
+            queue: Default::default(),
+            session_from: Default::default(),
+            undelivered: Default::default(),
+            usage: Default::default(),
         }),
     );
     let waiting = Event::ThreadStatusChanged {

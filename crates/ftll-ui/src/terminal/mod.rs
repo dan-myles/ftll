@@ -394,9 +394,10 @@ impl State {
             return;
         };
         let excerpt: String = text.chars().take(EXCERPT).collect();
-        let before = self.composer.text.trim_end();
+        let before = self.composer.draft.text.trim_end();
         let gap = if before.is_empty() { "" } else { "\n\n" };
-        self.composer = rune::TextEdit::new(format!("{before}{gap}```\n{excerpt}\n```\n"));
+        let draft = format!("{before}{gap}```\n{excerpt}\n```\n");
+        self.composer.set_draft(draft);
         pane.session.with(|e| e.clear_selection());
     }
 

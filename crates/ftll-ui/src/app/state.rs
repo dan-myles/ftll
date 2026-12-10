@@ -4,9 +4,11 @@
 
 use std::sync::Arc;
 
-use ftll_client::{Outbox, Store, ThreadView, Update};
+use ftll_client::{Device, Outbox, Store, ThreadView, Update};
 use ftll_protocol::{Command, ProjectId, Reply, RequestId, ThreadId};
 use rune::TextEdit;
+
+use crate::composer::{self, Composer};
 
 #[derive(Default)]
 pub struct State {
@@ -14,7 +16,11 @@ pub struct State {
     /// `None` until connected (and always in headless scenes).
     pub outbox: Option<Arc<dyn Outbox>>,
     pub selected: Option<ThreadId>,
-    pub composer: TextEdit,
+    /// The folder path typed into the sidebar's add-project field.
+    pub project_path: TextEdit,
+    pub composer: Composer,
+    /// This machine, for files to attach and preferences. `None` in headless scenes.
+    pub device: Option<Arc<dyn Device>>,
     /// A thread.create whose reply should open the new thread.
     open_on_reply: Option<RequestId>,
     /// Shown when an action can't even be sent.
@@ -48,6 +54,8 @@ pub struct State {
     pub onboarding: crate::onboarding::Onboarding,
     // Settings and providers
     pub settings: crate::settings::Settings,
+    /// Decodes attachment previews. `None` in headless scenes.
+    pub images: Option<Arc<rune::ImageCache>>,
 }
 
 impl State {
@@ -62,6 +70,12 @@ impl State {
         self.machines_update(&update);
         // Settings and providers: the commander's values, providers and tools.
         self.settings_update(&update);
+        // Composer
+        match &update {
+            Update::Replied { request, reply } => self.composer_reply(request, Some(reply)),
+            Update::Failed { request, .. } => self.composer_reply(request, None),
+            _ => {}
+        }
         if let Update::Replied {
             request,
             reply: Reply::Thread { thread },
@@ -159,23 +173,42 @@ impl State {
         use ftll_protocol::placement::{self, Place};
         // git: where the user last chose to start this project's threads.
         let workspace = self.new_thread_workspace(&project);
+        // Composer: new threads start on the model last picked.
+        let model = self.composer.prefs.default_model.clone();
         let command = match on {
             Place::Auto => Command::ThreadCreate {
                 project,
                 title: None,
-                model: None,
+                model,
                 workspace,
             },
             // Fleet UI: a chosen machine.
             on => Command::Placement(placement::Command::ThreadCreate {
                 project,
                 title: None,
-                model: None,
+                model,
                 workspace,
                 on,
             }),
         };
         self.open_on_reply = self.send(command);
+        // Composer: and on its effort and mode, once the thread exists.
+        if let Some(id) = self.open_on_reply.clone() {
+            self.new_thread_asked(id);
+        }
+    }
+
+    /// Asks for the selected thread again after the daemon couldn't send it. Nothing fetches it
+    /// again on its own, so the same failure doesn't repeat by itself.
+    pub fn retry_load(&mut self) {
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        if self.store.unavailable.remove(&thread).is_some()
+            && let Some(outbox) = &self.outbox
+        {
+            outbox.watch(thread);
+        }
     }
 
     pub fn select(&mut self, thread: ThreadId) {
@@ -243,7 +276,8 @@ impl State {
             self.sidebar.tabs.push(thread.clone());
         }
         self.selected = Some(thread);
-        self.composer = TextEdit::default();
+        self.composer.reset();
+        composer::opened(self);
         // Transcript
         self.transcript.reset();
         let view = self.selected.as_ref().and_then(|id| self.store.threads.get(id));
@@ -259,7 +293,7 @@ impl State {
             outbox.unwatch(previous.clone());
             self.store.threads.remove(&previous);
         }
-        self.composer = TextEdit::default();
+        self.composer.reset();
         self.transcript.reset();
     }
 
@@ -272,24 +306,6 @@ impl State {
         match self.store.threads.get(id) {
             Some(view) => view.running(),
             None => self.store.shell.thread(id).is_some_and(|t| t.status.is_running()),
-        }
-    }
-
-    pub fn send_message(&mut self) {
-        let Some(thread) = self.selected.clone() else {
-            return;
-        };
-        let text = self.composer.text.trim().to_owned();
-        if text.is_empty() || self.running() {
-            return;
-        }
-        // Fleet UI: a machine known to be offline gets the message when it's back.
-        if crate::machines::thread::selected_offline(self) {
-            self.send_when_back_now();
-            return;
-        }
-        if self.send(Command::MessageSend { thread, text }).is_some() {
-            self.composer = TextEdit::default();
         }
     }
 

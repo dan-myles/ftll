@@ -1310,7 +1310,15 @@ impl Mapper {
                 total.cache_write += step.cache_write;
                 total.cost += step.cost;
                 let body = TurnItemBody::Usage { usage: *total };
-                vec![self.upsert("usage".into(), ItemStatus::Completed, body, None)]
+                let mut out = vec![self.upsert("usage".into(), ItemStatus::Completed, body, None)];
+                // Composer: the context window after this step, for the composer's meter.
+                let context = step.input + step.output + step.cache_read + step.cache_write;
+                if context > 0 {
+                    out.push(BackendEventKind::Usage {
+                        context_tokens: context,
+                    });
+                }
+                out
             }
             "session.execution.started" => {
                 if route.child.is_none() {

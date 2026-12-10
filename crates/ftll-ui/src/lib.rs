@@ -9,7 +9,7 @@
 //! - [`app`]: the shell layout, the state and every user action.
 //! - [`sidebar`]: projects, their threads, adding a project.
 //! - [`thread`]: the selected thread's header and transcript.
-//! - [`composer`]: the message field with Send and Stop.
+//! - [`composer`]: the message field, its pickers, popovers, queue and attachments.
 //! - [`git`]: the right panel's Diff tab, the workspace and branch controls.
 //! - [`hub`]: swarms: a project hub's row data, its page (overview and the orchestrator's chat).
 //! - [`offline`]: a message for a machine that is offline, and sending it when it's back.
@@ -55,7 +55,7 @@ pub mod widgets;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use ftll_client::{Client, ClientConfig};
+use ftll_client::{Client, ClientConfig, LocalDevice};
 use rune::{App, AppHandle, AppSpec};
 
 pub use app::{State, view};
@@ -173,6 +173,18 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
             });
         }
         let Some(config) = config.take() else { return };
+        // Composer: attachment previews, and the app's own machine (files to attach, prefs).
+        let wake = handle.clone();
+        let images = rune::ImageCache::new(Arc::new(move || wake.update(|_: &mut State, _| {})));
+        handle.update(move |s: &mut State, _| s.images = Some(Arc::new(images)));
+        let from_device = handle.clone();
+        let device = LocalDevice::start(ftll_client::device::prefs_path(), move |event| {
+            from_device.update(move |s: &mut State, _| s.on_device(event));
+        });
+        handle.update(move |s: &mut State, _| match device {
+            Ok(device) => s.device = Some(Arc::new(device)),
+            Err(error) => s.notice = Some(format!("Could not start the file reader: {error}")),
+        });
         // Fleet UI: the connection can move to another commander, so it is the host's to restart.
         let host = Host(Arc::new(Inner {
             handle: handle.clone(),

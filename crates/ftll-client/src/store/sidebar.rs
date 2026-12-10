@@ -65,6 +65,8 @@ mod tests {
             title: id.into(),
             backend: "opencode".into(),
             model: None,
+            variant: None,
+            mode: Default::default(),
             status: ThreadStatus::Idle,
             created_at: 0,
             updated_at,

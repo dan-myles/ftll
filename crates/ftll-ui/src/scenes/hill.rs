@@ -56,6 +56,8 @@ fn thread(id: &str, project: &str, title: &str, status: ThreadStatus, shelf: She
         runtime_mode: Default::default(),
         grants: Vec::new(),
         project_config: true,
+        mode: Default::default(),
+        variant: Default::default(),
     }
 }
 
@@ -205,6 +207,7 @@ fn items() -> Vec<TurnItem> {
             (0, 0),
             TurnItemBody::UserMessage {
                 text: "Sidebar rows read heavy next to the reference. Tighten the type scale and give every action an icon.".into(),
+                attachments: Default::default(),
             },
         ),
         item(
@@ -335,6 +338,7 @@ fn items() -> Vec<TurnItem> {
             (400_000, 400_000),
             TurnItemBody::UserMessage {
                 text: "Where do the icons get rasterised, and does that cost anything per frame?".into(),
+                attachments: Default::default(),
             },
         ),
         item(
@@ -451,6 +455,10 @@ pub fn hill(s: &mut State) {
             ],
             items: items(),
             log: None,
+            queue: Default::default(),
+            session_from: Default::default(),
+            undelivered: Default::default(),
+            usage: Default::default(),
         }),
     });
 }

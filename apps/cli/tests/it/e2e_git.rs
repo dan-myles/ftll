@@ -158,6 +158,8 @@ async fn a_worktree_thread_edits_its_worktree_and_its_turn_diff_shows_it() {
         Command::MessageSend {
             thread: thread.id.clone(),
             text: PROMPT.into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         },
     )
     .await;

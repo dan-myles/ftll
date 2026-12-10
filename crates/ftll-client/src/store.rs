@@ -5,9 +5,9 @@
 use std::collections::HashMap;
 
 use ftll_protocol::{
-    Command, Event, EventRecord, LogId, MachineId, Project, ProjectId, Reply, RequestId, RpcError, Run,
-    RunId, RunStatus, RuntimeMode, Seq, ShellSnapshot, StreamItem, Thread, ThreadId, ThreadSnapshot,
-    ThreadStatus, TurnItem, TurnItemId,
+    Command, Event, EventRecord, LogId, MachineId, Project, ProjectId, QueuedMessage, Reply, RequestId,
+    RpcError, Run, RunId, RunStatus, RuntimeMode, Seq, ShellSnapshot, StreamItem, Thread, ThreadId,
+    ThreadSnapshot, ThreadStatus, TurnItem, TurnItemId, Usage,
 };
 
 /// Which stream an item came from.
@@ -46,6 +46,11 @@ pub enum Update {
         request: RequestId,
         command: Option<Command>,
         error: RpcError,
+    },
+    /// FTLL refused to follow `topic` (a thread it couldn't read, say), so it isn't followed.
+    Unavailable {
+        topic: Topic,
+        reason: String,
     },
 }
 
@@ -199,6 +204,8 @@ impl Shell {
             | Event::Tool(_)
             | Event::Executor(_)
             | Event::Catalog(_) => {}
+            // Composer
+            event => composer::apply_shell(self, event),
         }
     }
 }
@@ -212,6 +219,14 @@ pub struct ThreadView {
     /// In transcript order.
     pub items: Vec<TurnItem>,
     index: HashMap<TurnItemId, usize>,
+    // Composer
+    /// Messages waiting for the run to complete, first to send first.
+    pub queue: Vec<QueuedMessage>,
+    pub usage: Option<Usage>,
+    /// The ordinal where the current backend session began: earlier messages can't be rewound to.
+    pub session_from: Option<u64>,
+    /// Messages the backend may not have, with why.
+    pub undelivered: Vec<ftll_protocol::Undelivered>,
 }
 
 impl ThreadView {
@@ -222,6 +237,10 @@ impl ThreadView {
             runs: snapshot.runs,
             items: Vec::new(),
             index: HashMap::new(),
+            queue: snapshot.queue,
+            usage: snapshot.usage,
+            session_from: snapshot.session_from,
+            undelivered: snapshot.undelivered,
         };
         for item in snapshot.items {
             view.upsert(item);
@@ -325,6 +344,8 @@ impl ThreadView {
             | Event::Tool(_)
             | Event::Executor(_)
             | Event::Catalog(_) => {}
+            // Composer
+            event => composer::apply_thread(self, event),
         }
     }
 }
@@ -336,6 +357,8 @@ pub struct Store {
     pub log: Option<LogId>,
     pub shell: Shell,
     pub threads: HashMap<ThreadId, ThreadView>,
+    /// Threads the daemon couldn't send, and why, until one is opened again.
+    pub unavailable: HashMap<ThreadId, String>,
     /// The latest failed command, for the UI to show until the next one succeeds.
     pub last_error: Option<String>,
     // git
@@ -369,6 +392,22 @@ impl Store {
             Update::Stream { topic, item } => self.apply_stream(topic, item),
             Update::Replied { .. } => self.last_error = None,
             Update::Failed { error, .. } => self.last_error = Some(error.message),
+            Update::Unavailable {
+                topic: Topic::Thread(thread),
+                reason,
+            } => {
+                self.threads.remove(&thread);
+                self.unavailable.insert(thread, reason);
+            }
+            Update::Unavailable {
+                topic: Topic::Shell,
+                reason,
+            } => self.last_error = Some(reason),
+            // Fleet UI and hub core: only a commander has these, and the app subscribes only there.
+            Update::Unavailable {
+                topic: Topic::Fleet | Topic::Hub,
+                ..
+            } => {}
         }
     }
 
@@ -383,6 +422,7 @@ impl Store {
                 }
             }
             (Topic::Thread(id), StreamItem::Thread(snapshot)) => {
+                self.unavailable.remove(&id);
                 self.threads.insert(id, ThreadView::from_snapshot(snapshot));
             }
             (Topic::Thread(id), StreamItem::Event(record)) => {
@@ -405,5 +445,6 @@ impl Store {
 
 mod sidebar;
 
+mod composer;
 #[cfg(test)]
 mod tests;

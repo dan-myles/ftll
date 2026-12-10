@@ -97,6 +97,7 @@ scripts/e2e-first-session.sh                    # a real session through `ftll u
 scripts/e2e/two-satellites.sh                   # two real satellites behind one commander
 scripts/e2e/delegate.sh                         # an agent on one satellite launches a thread on another (--stand-in: no hosted model)
 scripts/e2e-approvals.sh                        # approvals, runtime modes and questions, the same way
+scripts/e2e-composer.sh                         # queue, steer, attachments, /clear, /compact, rewind, through `ftll up`
 ```
 
 ### Performance budgets

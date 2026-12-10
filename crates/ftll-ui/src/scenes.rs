@@ -193,6 +193,15 @@ pub const SCENES: &[Scene] = &[
     ("requests-resolved", crate::approvals::scenes::resolved),
     ("mode-picker", crate::approvals::scenes::mode_picker),
     ("trust", crate::approvals::scenes::trust),
+    // Composer
+    ("composer-idle", crate::composer::scenes::idle),
+    ("composer-mention", crate::composer::scenes::mention),
+    ("composer-models", crate::composer::scenes::models),
+    ("composer-queue", crate::composer::scenes::queue),
+    ("composer-queue-paused", crate::composer::scenes::queue_paused),
+    ("composer-queue-returned", crate::composer::scenes::queue_returned),
+    ("composer-attachments", crate::composer::scenes::attachments),
+    ("composer-undelivered", crate::composer::scenes::undelivered),
 ];
 
 /// The moment fixture activity is stamped from, in ms.
@@ -249,13 +258,15 @@ pub(crate) fn scene_thread(id: &str, project: &str, title: &str, status: ThreadS
     thread(id, project, title, status)
 }
 
-fn thread(id: &str, project: &str, title: &str, status: ThreadStatus) -> Thread {
+pub(crate) fn thread(id: &str, project: &str, title: &str, status: ThreadStatus) -> Thread {
     Thread {
         id: id.into(),
         project: project.into(),
         title: title.into(),
         backend: "opencode".into(),
         model: Some("opencode/big-pickle".into()),
+        variant: None,
+        mode: Default::default(),
         status,
         created_at: 0,
         updated_at: SCENE_EPOCH,
@@ -326,6 +337,7 @@ pub fn streaming(s: &mut State) {
             ItemStatus::Completed,
             TurnItemBody::UserMessage {
                 text: "Where do streamed text deltas get coalesced, and how often do they flush?".into(),
+                attachments: Vec::new(),
             },
         ),
         item(
@@ -380,6 +392,10 @@ pub fn streaming(s: &mut State) {
             }],
             items,
             log: None,
+            queue: Vec::new(),
+            usage: None,
+            session_from: None,
+            undelivered: Vec::new(),
         }),
     });
 }

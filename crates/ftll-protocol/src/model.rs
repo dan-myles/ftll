@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::Millis;
+use crate::composer::{AttachmentMeta, InteractionMode};
 use crate::ids::{ApprovalId, ProjectId, RunId, ThreadId, TurnItemId};
 use crate::sidebar::{ProjectSidebar, ThreadSidebar};
 
@@ -72,6 +73,12 @@ pub struct Thread {
     pub backend: String,
     /// `provider/model`, or `None` for the backend's default.
     pub model: Option<String>,
+    // Composer
+    /// The model's variant (reasoning effort), or `None` for its default.
+    #[serde(default)]
+    pub variant: Option<String>,
+    #[serde(default)]
+    pub mode: InteractionMode,
     pub status: ThreadStatus,
     pub created_at: Millis,
     pub updated_at: Millis,
@@ -259,6 +266,9 @@ pub struct TurnItem {
 pub enum TurnItemBody {
     UserMessage {
         text: String,
+        // Composer
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<AttachmentMeta>,
     },
     /// Markdown. `streaming` while deltas may still arrive.
     AssistantMessage {

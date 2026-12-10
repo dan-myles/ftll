@@ -23,6 +23,8 @@ fn thread() -> Thread {
         title: "New thread".into(),
         backend: "opencode".into(),
         model: None,
+        variant: None,
+        mode: Default::default(),
         status: ThreadStatus::Idle,
         created_at: 1,
         updated_at: 1,
@@ -287,4 +289,83 @@ fn a_relayed_event_takes_this_logs_next_seq_and_changes_no_projection() {
     assert_eq!((records[0].seq, records[0].at), (Seq(1), 42));
     assert!(store.projects().unwrap().is_empty());
     assert_eq!(store.events_after(Seq(0), None).unwrap(), records);
+}
+
+/// Composer: every role that folds the log (the satellite, a commander's mirror) serves a thread's
+/// queue, usage and undelivered messages in its snapshot, the same as the app folds them.
+#[test]
+fn a_snapshot_carries_the_composer_state_its_events_left() {
+    let mut store = Store::open_in_memory(&[]).unwrap();
+    let queued = |id: &str| ftll_protocol::QueuedMessage {
+        id: id.into(),
+        text: format!("text {id}"),
+        attachments: Vec::new(),
+        error: None,
+        returned: false,
+        item: None,
+        maybe_received: false,
+    };
+    let user = TurnItem {
+        id: "u1".into(),
+        thread: "t1".into(),
+        run: None,
+        ordinal: 0,
+        status: ItemStatus::Completed,
+        body: TurnItemBody::UserMessage {
+            text: "hi".into(),
+            attachments: Vec::new(),
+        },
+        parent: None,
+        started_at: None,
+        ended_at: None,
+    };
+    store
+        .append_events(vec![
+            Event::ProjectAdded { project: project() },
+            Event::ThreadCreated { thread: thread() },
+            Event::ItemUpserted { item: user },
+            Event::QueueAdded {
+                thread: "t1".into(),
+                message: queued("q1"),
+            },
+            Event::QueueAdded {
+                thread: "t1".into(),
+                message: queued("q2"),
+            },
+            Event::QueueMoved {
+                thread: "t1".into(),
+                id: "q2".into(),
+                to: 0,
+            },
+            Event::ThreadUsage {
+                thread: "t1".into(),
+                usage: ftll_protocol::Usage {
+                    context_tokens: 42,
+                    context_window: Some(100),
+                },
+            },
+            Event::DeliveryFailed {
+                thread: "t1".into(),
+                item: "u1".into(),
+                error: "connection reset".into(),
+                refused: false,
+            },
+        ])
+        .unwrap();
+    let snapshot = store.thread_snapshot(&"t1".into()).unwrap().unwrap();
+    let order: Vec<&str> = snapshot.queue.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(order, ["q2", "q1"]);
+    assert_eq!(snapshot.usage.map(|u| u.context_tokens), Some(42));
+    assert_eq!(snapshot.undelivered.len(), 1);
+
+    // A rewind past the message drops what it said about it.
+    store
+        .append_events(vec![Event::ItemsRemoved {
+            thread: "t1".into(),
+            ordinal: 0,
+        }])
+        .unwrap();
+    let snapshot = store.thread_snapshot(&"t1".into()).unwrap().unwrap();
+    assert!(snapshot.undelivered.is_empty() && snapshot.items.is_empty());
+    assert_eq!(snapshot.queue.len(), 2);
 }

@@ -236,5 +236,5 @@ pub fn offline_thread(s: &mut State) {
     }
     s.offline.unsent = None;
     s.store.last_error = None;
-    s.composer = rune::TextEdit::new("Ship it once you're back");
+    s.composer.set_draft("Ship it once you're back");
 }

@@ -569,7 +569,9 @@ pub fn sent(
             }
             Ok(true)
         }
-        Ok(Reply::Queued { .. }) => {
+        // Waiting for the machine (`Queued`), or, composer, in the PM thread's queue behind a
+        // run that raced the busy check (`MessageQueued`): it goes on its own, under this id.
+        Ok(Reply::Queued { .. } | Reply::MessageQueued { .. }) => {
             core.write(Vec::new(), move |tx| {
                 tx.execute("UPDATE hub_wakes SET state = 'sent' WHERE id = ?1", [wake])?;
                 Ok(())

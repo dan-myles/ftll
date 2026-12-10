@@ -341,6 +341,8 @@ async fn a_satellite_killed_mid_run_comes_back_and_its_mirror_ends_equal_to_its_
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "drip 400".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();
@@ -352,6 +354,9 @@ async fn a_satellite_killed_mid_run_comes_back_and_its_mirror_ends_equal_to_its_
     fleet.restart(1).unwrap();
     online(&fleet, &["sat-1"]).await;
     app.finished(&thread.id, 1);
+    // Composer: the message the dead satellite had admitted is sent again (the backend may not
+    // have it), as a run of its own.
+    app.finished(&thread.id, 2);
 
     // It streams again after the restart.
     let mut direct = fleet.satellite(1).client().await;
@@ -359,10 +364,12 @@ async fn a_satellite_killed_mid_run_comes_back_and_its_mirror_ends_equal_to_its_
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "drip 30".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();
-    app.finished(&thread.id, 2);
+    app.finished(&thread.id, 3);
     let text = app.text(&thread.id);
     let second: String = (0..30).map(|i| format!("{i} ")).collect();
     assert_eq!(text.last(), Some(&second));
@@ -411,6 +418,8 @@ async fn the_commander_killed_mid_stream_resumes_its_mirror_from_its_cursor() {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "drip 600".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();
@@ -599,6 +608,8 @@ async fn a_satellite_joined_over_iroh_streams_and_resumes_after_restarts() {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "drip 400".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();
@@ -611,11 +622,15 @@ async fn a_satellite_joined_over_iroh_streams_and_resumes_after_restarts() {
     );
     app.finished(&thread.id, 1);
 
+    // Composer: the message the killed satellite had admitted is sent again (the backend may not
+    // have it), as a run of its own; this one waits in the queue behind it.
     let mut direct = satellite.client().await;
     direct
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "drip 300".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();
@@ -626,7 +641,7 @@ async fn a_satellite_joined_over_iroh_streams_and_resumes_after_restarts() {
         route_becomes(&fleet, "sat-0", machine::Route::Lan).await,
         Some(machine::Route::Lan)
     );
-    app.finished(&thread.id, 2);
+    app.finished(&thread.id, 3);
     let expected: String = (0..300).map(|i| format!("{i} ")).collect();
     assert_eq!(
         app.text(&thread.id).last(),

@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use ftll_backend::{
-    Backend, BackendError, Capabilities, ForkPoint, Forked, MessageRef, Result, SessionId, StartSession,
+    Backend, BackendError, Capabilities, ForkPoint, Forked, MessageRef, Models, Prompt, Result,
+    SessionConfig, SessionId, StartSession,
 };
 use ftll_opencode::{OpenCode, ServerConfig};
 use ftll_protocol::{Answers, ApprovalDecision, ApprovalId, RunId};
@@ -185,8 +186,14 @@ impl Backend for Deferred {
         self.running()?.start_session(request).await
     }
 
-    async fn send(&self, session: &SessionId, run: &RunId, message: &MessageRef, text: String) -> Result<()> {
-        self.running()?.send(session, run, message, text).await
+    async fn send(
+        &self,
+        session: &SessionId,
+        run: &RunId,
+        message: &MessageRef,
+        prompt: Prompt,
+    ) -> Result<()> {
+        self.running()?.send(session, run, message, prompt).await
     }
 
     fn new_message_ref(&self) -> MessageRef {
@@ -220,6 +227,35 @@ impl Backend for Deferred {
 
     async fn prepare_session(&self, session: &SessionId) -> Result<()> {
         self.running()?.prepare_session(session).await
+    }
+
+    // Composer: every one reaches the running OpenCode.
+    async fn models(&self, directory: &str) -> Result<Models> {
+        self.running()?.models(directory).await
+    }
+
+    async fn configure(&self, session: &SessionId, config: SessionConfig) -> Result<()> {
+        self.running()?.configure(session, config).await
+    }
+
+    async fn commands(&self, directory: &str) -> Result<Vec<ftll_protocol::SlashCommand>> {
+        self.running()?.commands(directory).await
+    }
+
+    async fn run_command(&self, session: &SessionId, run: &RunId, name: &str, arguments: &str) -> Result<()> {
+        self.running()?.run_command(session, run, name, arguments).await
+    }
+
+    async fn compact(&self, session: &SessionId, run: &RunId) -> Result<()> {
+        self.running()?.compact(session, run).await
+    }
+
+    async fn withdraw(&self, session: &SessionId, message: &MessageRef) -> Result<()> {
+        self.running()?.withdraw(session, message).await
+    }
+
+    async fn rewind(&self, session: &SessionId, message: &MessageRef) -> Result<()> {
+        self.running()?.rewind(session, message).await
     }
 
     async fn delete_session(&self, session: &SessionId) -> Result<()> {

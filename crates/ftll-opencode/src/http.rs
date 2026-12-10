@@ -68,7 +68,7 @@ impl std::fmt::Debug for Client {
     }
 }
 
-fn http_error(operation: &str, error: reqwest::Error) -> BackendError {
+pub(crate) fn http_error(operation: &str, error: reqwest::Error) -> BackendError {
     BackendError::Other(format!("opencode {operation}: {}", error.without_url()))
 }
 
@@ -156,8 +156,10 @@ impl Client {
         self.unbounded(method, path).timeout(self.deadlines.request)
     }
 
-    /// A request with no overall deadline, for the event stream.
-    fn unbounded(&self, method: Method, path: &str) -> RequestBuilder {
+    /// A request with no overall deadline: for the event stream, and for a request whose effect
+    /// can land after FTLL stops waiting (a prompt, an interrupt, a withdrawal), which is answered
+    /// or whose connection (or server) dies.
+    pub(crate) fn unbounded(&self, method: Method, path: &str) -> RequestBuilder {
         self.http
             .request(method, format!("{}{path}", self.base))
             .header(reqwest::header::AUTHORIZATION, &self.authorization)
@@ -166,7 +168,7 @@ impl Client {
     /// Passes a successful response through; turns any other into an error quoting the start of
     /// its body. The body read stops at [`ERROR_BODY_LIMIT`] bytes and never outlasts
     /// [`Deadlines::request`], so a server that sends headers and then stalls can't hold FTLL up.
-    async fn check(&self, operation: &str, mut response: Response) -> Result<Response> {
+    pub(crate) async fn check(&self, operation: &str, mut response: Response) -> Result<Response> {
         let status = response.status();
         if status.is_success() {
             return Ok(response);
@@ -183,11 +185,17 @@ impl Client {
         let _ = tokio::time::timeout(self.deadlines.request, read).await;
         body.truncate(ERROR_BODY_LIMIT);
         let body = String::from_utf8_lossy(&body);
-        Err(BackendError::Other(format!(
+        let message = format!(
             "opencode {operation} returned HTTP {}: {}",
             status.as_u16(),
             body.trim()
-        )))
+        );
+        // A 4xx is OpenCode saying no; a 5xx may come after it acted.
+        Err(if status.is_client_error() {
+            BackendError::Refused(message)
+        } else {
+            BackendError::Other(message)
+        })
     }
 
     /// Like [`Self::json`], but `None` when OpenCode answers 404: what was asked about is gone.
@@ -258,52 +266,6 @@ impl Client {
             .query(&[("location[directory]", directory)]);
         let reply = self.json("model.default", request).await?;
         Ok(reply.get("data").filter(|data| !data.is_null()).cloned())
-    }
-
-    /// Creates a session on `model`; with none, on OpenCode's default, or [`FALLBACK_MODEL`] when
-    /// OpenCode has no default (a fresh install), since a session without a model can't run.
-    pub async fn create_session(&self, directory: &str, model: Option<&str>) -> Result<SessionId> {
-        // Approvals: every session asks FTLL before acting, and its subagents copy that.
-        let mut body = json!({
-            "location": { "directory": directory },
-            "permissions": crate::approvals::fixed_rules(),
-        });
-        match model {
-            Some(model) => body["model"] = model_ref(model)?,
-            None if self.default_model(directory).await?.is_none() => {
-                body["model"] = model_ref(FALLBACK_MODEL)?;
-            }
-            None => {}
-        }
-        let created = self
-            .json(
-                "session.create",
-                self.request(Method::POST, "/api/session").json(&body),
-            )
-            .await?;
-        let id = created
-            .pointer("/data/id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| BackendError::Other("opencode session.create returned no id".into()))?;
-        Ok(SessionId(id.to_owned()))
-    }
-
-    /// Sends `text` under the client-chosen message id `id`, which OpenCode keeps as the prompt's
-    /// inbox id and user message id. A retry with the same id is answered with the first
-    /// admission, never a second prompt, and wakes the session.
-    ///
-    /// Like every request whose effect can land after FTLL stops waiting (an interrupt, a
-    /// withdrawal), it has no overall deadline: its answer comes, or its connection (or its
-    /// server) dies.
-    pub async fn prompt(&self, session: &SessionId, id: &str, text: &str) -> Result<()> {
-        let path = format!("/api/session/{session}/prompt");
-        self.json(
-            "session.prompt",
-            self.unbounded(Method::POST, &path)
-                .json(&json!({ "id": id, "text": text })),
-        )
-        .await
-        .map(drop)
     }
 
     /// The session's current durable event sequence number, from the `log.synced` marker of its

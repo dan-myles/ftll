@@ -1,0 +1,291 @@
+//! The app's own machine, off the UI thread: files the user picks or drops into the composer, read
+//! so their bytes can travel to a daemon anywhere, and the app's preferences file.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+
+use ftll_protocol::composer::MAX_ATTACHMENT_BYTES;
+
+/// A file or folder from this machine, ready to attach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalFile {
+    File {
+        name: String,
+        mime: String,
+        data: bytes::Bytes,
+    },
+    /// Sent by path; only meaningful to a daemon on this machine.
+    Folder { path: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceEvent {
+    /// The answer to [`Device::read`] for `request`.
+    Read {
+        request: u64,
+        path: PathBuf,
+        result: Result<LocalFile, String>,
+    },
+    /// The preferences file's contents, once at start; `None` when there is none yet.
+    PrefsLoaded(Option<String>),
+}
+
+/// The room left for attachment bytes in one draft, shared by every read on its way for it, so
+/// reads running together can't fill more than it has. Each read claims what it read.
+#[derive(Debug, Clone)]
+pub struct Budget(Arc<AtomicUsize>);
+
+impl Budget {
+    pub fn new(bytes: usize) -> Self {
+        Self(Arc::new(AtomicUsize::new(bytes)))
+    }
+
+    pub fn left(&self) -> usize {
+        self.0.load(Ordering::Acquire)
+    }
+
+    /// Takes `bytes` if there's room for them.
+    pub fn claim(&self, bytes: usize) -> bool {
+        self.0
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                left.checked_sub(bytes)
+            })
+            .is_ok()
+    }
+
+    /// Gives back `bytes` claimed earlier, as when an attachment is removed.
+    pub fn release(&self, bytes: usize) {
+        self.0.fetch_add(bytes, Ordering::AcqRel);
+    }
+}
+
+/// What the UI asks of its own machine. [`LocalDevice`] is the real one; tests record calls.
+pub trait Device: Send + Sync {
+    /// Read `path` into the draft's `budget`; the answer arrives as [`DeviceEvent::Read`] with
+    /// `request`.
+    fn read(&self, request: u64, path: PathBuf, budget: Budget);
+    /// Replace the preferences file with `json`.
+    fn save_prefs(&self, json: String);
+}
+
+enum Op {
+    Read(u64, PathBuf, Budget),
+    Save(String),
+}
+
+/// A worker thread that does the reading and writing. Dropping every handle stops it.
+pub struct LocalDevice {
+    ops: mpsc::Sender<Op>,
+}
+
+/// Where the app keeps its preferences: `FTLL_CONFIG_DIR`, else the platform's config folder.
+pub fn prefs_path() -> Option<PathBuf> {
+    let dir = match std::env::var_os("FTLL_CONFIG_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None if cfg!(target_os = "macos") => {
+            PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/FTLL")
+        }
+        None if cfg!(windows) => PathBuf::from(std::env::var_os("APPDATA")?).join("FTLL"),
+        None => match std::env::var_os("XDG_CONFIG_HOME") {
+            Some(config) => PathBuf::from(config).join("ftll"),
+            None => PathBuf::from(std::env::var_os("HOME")?).join(".config/ftll"),
+        },
+    };
+    Some(dir.join("prefs.json"))
+}
+
+/// The MIME type for a file, by its name's extension; text when the bytes are UTF-8.
+pub fn mime_for(name: &str, data: &[u8]) -> String {
+    ftll_protocol::composer::mime_for(name, data).to_owned()
+}
+
+/// Reads `path` as an attachment: no more than [`MAX_ATTACHMENT_BYTES`], nor more than is left in
+/// the draft's `budget`, which it claims.
+pub fn read_local(path: &Path, budget: &Budget) -> Result<LocalFile, String> {
+    let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+    let file = std::fs::File::open(path).map_err(failed)?;
+    if file.metadata().map_err(failed)?.is_dir() {
+        return Ok(LocalFile::Folder {
+            path: path.to_string_lossy().into_owned(),
+        });
+    }
+    // Opened once and read no further than one byte past the limit, so a file that grows after
+    // a size check can't be read whole.
+    let limit = MAX_ATTACHMENT_BYTES.min(budget.left());
+    let mut data = Vec::new();
+    file.take(limit as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(failed)?;
+    if data.len() > MAX_ATTACHMENT_BYTES {
+        return Err(format!(
+            "{} is over {} MB; attachments can be at most that",
+            path.display(),
+            MAX_ATTACHMENT_BYTES / (1024 * 1024)
+        ));
+    }
+    if data.len() > limit || !budget.claim(data.len()) {
+        return Err(format!(
+            "{} doesn't fit: the message has room for {} more",
+            path.display(),
+            size(budget.left())
+        ));
+    }
+    let name = path
+        .file_name()
+        .map_or_else(|| "file".to_owned(), |n| n.to_string_lossy().into_owned());
+    let mime = mime_for(&name, &data);
+    Ok(LocalFile::File {
+        name,
+        mime,
+        data: data.into(),
+    })
+}
+
+/// A byte count for people: `512 bytes`, `3.4 MB`.
+fn size(bytes: usize) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    match bytes {
+        0..1024 => format!("{bytes} bytes"),
+        1024..1_048_576 => format!("{} KB", bytes / 1024),
+        _ => format!("{:.1} MB", bytes as f64 / MB),
+    }
+}
+
+/// Writes through a temporary file and a rename, so a crash leaves the old file or the new.
+fn save(path: &Path, json: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, json)?;
+    std::fs::rename(temporary, path)
+}
+
+impl LocalDevice {
+    /// Starts the worker. It reports the preferences in `prefs` first, then answers reads.
+    pub fn start(
+        prefs: Option<PathBuf>,
+        on_event: impl Fn(DeviceEvent) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let (ops, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("ftll-device".into())
+            .spawn(move || {
+                let loaded = prefs.as_deref().and_then(|p| std::fs::read_to_string(p).ok());
+                on_event(DeviceEvent::PrefsLoaded(loaded));
+                for op in rx {
+                    match op {
+                        Op::Read(request, path, budget) => {
+                            let result = read_local(&path, &budget);
+                            on_event(DeviceEvent::Read {
+                                request,
+                                path,
+                                result,
+                            });
+                        }
+                        Op::Save(json) => {
+                            if let Some(path) = &prefs
+                                && let Err(error) = save(path, &json)
+                            {
+                                tracing::warn!(%error, path = %path.display(), "could not save preferences");
+                            }
+                        }
+                    }
+                }
+            })?;
+        Ok(Self { ops })
+    }
+}
+
+impl Device for LocalDevice {
+    fn read(&self, request: u64, path: PathBuf, budget: Budget) {
+        let _ = self.ops.send(Op::Read(request, path, budget));
+    }
+
+    fn save_prefs(&self, json: String) {
+        let _ = self.ops.send(Op::Save(json));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn files_are_read_with_a_type_and_folders_stay_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("notes.md"), "# hi").unwrap();
+        assert_eq!(
+            read_local(&dir.path().join("notes.md"), &Budget::new(usize::MAX)),
+            Ok(LocalFile::File {
+                name: "notes.md".into(),
+                mime: "text/plain".into(),
+                data: b"# hi".to_vec().into(),
+            })
+        );
+        assert!(matches!(
+            read_local(dir.path(), &Budget::new(usize::MAX)),
+            Ok(LocalFile::Folder { .. })
+        ));
+        assert!(read_local(&dir.path().join("missing"), &Budget::new(usize::MAX)).is_err());
+        assert_eq!(mime_for("shot.PNG", &[0x89]), "image/png");
+        assert_eq!(mime_for("blob", &[0xff, 0xfe]), "application/octet-stream");
+    }
+
+    /// Regression (re-review of #5): the size was checked, then the file read whole.
+    #[test]
+    fn a_file_over_the_limit_is_refused_without_reading_it_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("big.bin");
+        std::fs::write(&big, vec![0u8; MAX_ATTACHMENT_BYTES + 1]).unwrap();
+        let error = read_local(&big, &Budget::new(usize::MAX)).unwrap_err();
+        assert!(error.contains("over 20 MB"), "{error}");
+    }
+
+    /// Regression (third review of #5): each read was bounded by the per-file limit only, so
+    /// several files could each be read whole into a draft with room for none of them.
+    #[test]
+    fn a_file_over_the_drafts_room_is_refused_without_reading_it_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mid.bin");
+        std::fs::write(&file, vec![0u8; 4096]).unwrap();
+        let error = read_local(&file, &Budget::new(1024)).unwrap_err();
+        assert!(error.contains("room for 1 KB more"), "{error}");
+        let budget = Budget::new(6000);
+        assert!(matches!(read_local(&file, &budget), Ok(LocalFile::File { data, .. }) if data.len() == 4096));
+        assert_eq!(budget.left(), 6000 - 4096, "the read claims what it took");
+        let error = read_local(&file, &budget).unwrap_err();
+        assert!(
+            error.contains("room for 1 KB more"),
+            "a second read shares the room: {error}"
+        );
+    }
+
+    #[test]
+    fn the_worker_loads_prefs_then_saves_and_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefs = dir.path().join("nested/prefs.json");
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = events.clone();
+        let device = LocalDevice::start(Some(prefs.clone()), move |e| seen.lock().unwrap().push(e)).unwrap();
+        device.save_prefs("{\"a\":1}".into());
+        device.read(7, dir.path().join("nested/prefs.json"), Budget::new(usize::MAX));
+        for _ in 0..100 {
+            if events.lock().unwrap().len() == 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let events = events.lock().unwrap();
+        assert_eq!(events[0], DeviceEvent::PrefsLoaded(None));
+        assert!(
+            matches!(&events[1], DeviceEvent::Read { request: 7, result: Ok(LocalFile::File { data, .. }), .. } if data.as_ref() == b"{\"a\":1}"),
+            "saved before the read, in order: {events:?}"
+        );
+    }
+}

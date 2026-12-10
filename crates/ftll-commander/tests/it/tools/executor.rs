@@ -424,6 +424,8 @@ impl World {
         self.command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "hello".into(),
+            attachments: Default::default(),
+            delivery: Default::default(),
         })
         .await;
         let orchestrator = self.satellite.orchestrator.clone();

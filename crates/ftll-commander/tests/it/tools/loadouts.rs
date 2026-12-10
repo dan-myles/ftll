@@ -595,6 +595,8 @@ async fn new_secret_values_wait_for_idle_and_runs_sent_meanwhile_wait_too() {
         .command(Command::MessageSend {
             thread: busy.id.clone(),
             text: "hang".into(),
+            attachments: Default::default(),
+            delivery: Default::default(),
         })
         .await;
     let Ok(Reply::MessageSent { run, .. }) = sent else {
@@ -636,6 +638,8 @@ async fn new_secret_values_wait_for_idle_and_runs_sent_meanwhile_wait_too() {
             .command(Command::MessageSend {
                 thread: later_id,
                 text: "say after".into(),
+                attachments: Default::default(),
+                delivery: Default::default(),
             })
             .await
     });

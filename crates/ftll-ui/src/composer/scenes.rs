@@ -1,0 +1,255 @@
+//! The composer's scenes: idle with a model, typing with the `@` popover, the model picker, the
+//! queue while the agent works, and attachments.
+
+use ftll_client::{Topic, Update};
+use ftll_protocol::{
+    AttachmentMeta, FileMatch, ItemStatus, ModelInfo, QueuedMessage, Run, RunStatus, Seq, StreamItem,
+    ThreadSnapshot, ThreadStatus, TurnItem, TurnItemBody, Usage,
+};
+use rune::TextEdit;
+
+use super::{Models, Pending, Picker, Popover};
+use crate::app::State;
+use crate::scenes;
+
+fn model(id: &str, name: &str, variants: &[&str], context: u64) -> ModelInfo {
+    ModelInfo {
+        id: format!("opencode/{id}"),
+        name: name.into(),
+        provider: "opencode".into(),
+        provider_name: "OpenCode".into(),
+        variants: variants.iter().map(|v| (*v).into()).collect(),
+        context: Some(context),
+        images: !variants.is_empty(),
+    }
+}
+
+/// The `t-sqlite` thread open, with one exchange behind it and OpenCode's free models loaded.
+fn open(s: &mut State, status: ThreadStatus) {
+    scenes::projects(s);
+    s.selected = Some("t-sqlite".into());
+    let item = |id: &str, ordinal, body| TurnItem {
+        id: id.into(),
+        thread: "t-sqlite".into(),
+        run: Some("r1".into()),
+        ordinal,
+        status: ItemStatus::Completed,
+        body,
+        parent: None,
+        started_at: None,
+        ended_at: None,
+    };
+    let mut thread = scenes::thread("t-sqlite", "p-ftll", "Event log in SQLite", status);
+    thread.model = Some("opencode/deepseek-v4.1-flash-free".into());
+    thread.variant = Some("high".into());
+    s.apply(Update::Stream {
+        topic: Topic::Thread("t-sqlite".into()),
+        item: StreamItem::Thread(ThreadSnapshot {
+            seq: Seq(9),
+            thread,
+            runs: vec![Run {
+                id: "r1".into(),
+                thread: "t-sqlite".into(),
+                status: if status == ThreadStatus::Running {
+                    RunStatus::Running
+                } else {
+                    RunStatus::Completed
+                },
+                started_at: 0,
+                ended_at: None,
+            }],
+            items: vec![
+                item(
+                    "u1",
+                    0,
+                    TurnItemBody::UserMessage {
+                        text: "Where does the daemon write events?".into(),
+                        attachments: vec![
+                            AttachmentMeta {
+                                name: "apps/daemon/src/store/mod.rs".into(),
+                                kind: ftll_protocol::AttachmentKind::File,
+                                size: Some(4210),
+                                mime: Some("text/plain".into()),
+                            },
+                            AttachmentMeta {
+                                name: "schema.png".into(),
+                                kind: ftll_protocol::AttachmentKind::Image,
+                                size: Some(48_120),
+                                mime: Some("image/png".into()),
+                            },
+                        ],
+                    },
+                ),
+                item(
+                    "a1",
+                    1,
+                    TurnItemBody::AssistantMessage {
+                        text: "`Store::append` writes each batch in one SQLite transaction.".into(),
+                        streaming: status == ThreadStatus::Running,
+                    },
+                ),
+            ],
+            queue: Vec::new(),
+            usage: Some(Usage {
+                context_tokens: 48_200,
+                context_window: None,
+            }),
+            session_from: None,
+            undelivered: Vec::new(),
+            log: None,
+        }),
+    });
+    s.composer.models.insert(
+        "p-ftll".into(),
+        Models {
+            models: vec![
+                model("big-pickle", "Big Pickle", &[], 200_000),
+                model(
+                    "deepseek-v4.1-flash-free",
+                    "DeepSeek V4.1 Flash Free",
+                    &["low", "high", "max"],
+                    200_000,
+                ),
+                model(
+                    "muse-ember-1.1-free",
+                    "Muse Ember 1.1 Free",
+                    &["minimal", "low", "medium", "high"],
+                    1_048_576,
+                ),
+                model(
+                    "nemotron-3.5-lightning-free",
+                    "Nemotron 3.5 Lightning Free",
+                    &[],
+                    262_144,
+                ),
+            ],
+            default: Some("opencode/big-pickle".into()),
+        },
+    );
+}
+
+pub fn idle(s: &mut State) {
+    open(s, ThreadStatus::Idle);
+}
+
+pub fn mention(s: &mut State) {
+    open(s, ThreadStatus::Idle);
+    s.composer.draft = TextEdit::new("Compare the projections with @proj");
+    let file = |path: &str| FileMatch {
+        path: path.into(),
+        directory: false,
+        positions: Vec::new(),
+    };
+    s.composer.popover = Popover::Files {
+        start: 29,
+        query: "proj".into(),
+        selected: 0,
+        results: vec![
+            file("apps/daemon/src/store/projections.rs"),
+            file("apps/daemon/src/projects.rs"),
+            file("crates/ftll-protocol/src/model.rs"),
+        ],
+        asked: None,
+    };
+}
+
+pub fn models(s: &mut State) {
+    open(s, ThreadStatus::Idle);
+    s.composer.picker = Some(Picker::Model {
+        search: Box::default(),
+        selected: 1,
+    });
+}
+
+pub fn queue(s: &mut State) {
+    open(s, ThreadStatus::Running);
+    let view = s.store.threads.get_mut(&"t-sqlite".into()).expect("open made it");
+    view.queue = vec![
+        QueuedMessage {
+            id: "q1".into(),
+            text: "Then add a test for a failed batch.".into(),
+            attachments: Vec::new(),
+            error: None,
+            returned: false,
+            maybe_received: false,
+            item: None,
+        },
+        QueuedMessage {
+            id: "q2".into(),
+            text: "And document the migration.".into(),
+            attachments: vec![AttachmentMeta {
+                name: "notes.md".into(),
+                kind: ftll_protocol::AttachmentKind::File,
+                size: Some(812),
+                mime: None,
+            }],
+            error: None,
+            returned: false,
+            maybe_received: false,
+            item: None,
+        },
+    ];
+    s.composer.draft = TextEdit::new("Also check the receipts table");
+}
+
+/// A message that met the agent busy with work of its own, back at the head of the queue.
+pub fn queue_returned(s: &mut State) {
+    queue(s);
+    let view = s
+        .store
+        .threads
+        .get_mut(&"t-sqlite".into())
+        .expect("queue made it");
+    view.queue[0].returned = true;
+    // It came back from the first message's place in the transcript, which waits hidden.
+    view.queue[0].item = view.items.first().map(|item| item.id.clone());
+    s.composer.set_draft("");
+    // Changed in place, so the transcript is told, as an update would.
+    s.transcript.sync(s.store.threads.get(&"t-sqlite".into()));
+}
+
+/// The queue after Stop: idle, the last run interrupted, the first message unable to go.
+pub fn queue_paused(s: &mut State) {
+    queue(s);
+    let view = s
+        .store
+        .threads
+        .get_mut(&"t-sqlite".into())
+        .expect("queue made it");
+    view.thread.status = ThreadStatus::Idle;
+    view.runs[0].status = RunStatus::Interrupted;
+    view.queue[1].error = Some("notes.md doesn't exist in the project".into());
+    if let Some(item) = view.items.last_mut() {
+        item.body = TurnItemBody::AssistantMessage {
+            text: "`Store::append` writes each batch in one SQLite transaction.".into(),
+            streaming: false,
+        };
+    }
+    s.composer.set_draft("");
+}
+
+/// A message that may not have reached the agent: why, with Retry and Discard.
+pub fn undelivered(s: &mut State) {
+    open(s, ThreadStatus::Idle);
+    let view = s.store.threads.get_mut(&"t-sqlite".into()).expect("open made it");
+    view.undelivered = vec![ftll_protocol::Undelivered {
+        item: "u1".into(),
+        error: "opencode session.prompt: connection reset".into(),
+        state: ftll_protocol::DeliveryState::Unconfirmed,
+    }];
+}
+
+pub fn attachments(s: &mut State) {
+    open(s, ThreadStatus::Idle);
+    s.composer.draft = TextEdit::new("What's wrong in this screenshot?");
+    s.composer.attachments = vec![
+        Pending::bytes(
+            1,
+            "pasted-image-1.png".into(),
+            "image/png".into(),
+            vec![0; 184_320],
+        ),
+        Pending::bytes(2, "error.log".into(), "text/plain".into(), vec![b'x'; 2_400]),
+        Pending::path(3, "/Users/you/src/ftll/docs".into()),
+    ];
+}

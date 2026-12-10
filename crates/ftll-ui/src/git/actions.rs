@@ -797,7 +797,7 @@ impl State {
                     a.work = None;
                     let id = thread.id.clone();
                     self.select(id);
-                    self.composer = TextEdit::new(&brief);
+                    self.composer.set_draft(brief.clone());
                 }
                 Ok(_) => {}
                 Err(message) => {

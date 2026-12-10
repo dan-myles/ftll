@@ -1,0 +1,498 @@
+//! The composer's commands through the protocol, on a scripted backend: queue and steer while a
+//! run goes, the queue's edits, attachments, the thread's model, `/clear`, rewind, models and
+//! file search.
+
+use ftll_backend::PromptFile;
+use ftll_protocol::composer::Delivery;
+use ftll_protocol::{
+    Attachment, AttachmentKind, Command, ErrorCode, Event, InteractionMode, QueuedId, Reply, Request,
+    RunOutcome, StreamItem, Thread, ThreadSnapshot, TurnItemBody, TurnItemId,
+};
+use ftll_testkit::{Client, Daemon};
+
+struct Setup {
+    daemon: Daemon,
+    client: Client,
+    thread: Thread,
+    folder: tempfile::TempDir,
+    _data: tempfile::TempDir,
+}
+
+async fn setup() -> Setup {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(data.path()).await;
+    let mut client = Client::connect(daemon.addr).await;
+    let project = match client
+        .command(Command::ProjectAdd {
+            path: folder.path().to_str().unwrap().into(),
+        })
+        .await
+    {
+        Ok(Reply::Project { project }) => project,
+        other => panic!("expected a project, got {other:?}"),
+    };
+    let thread = match client
+        .command(Command::ThreadCreate {
+            project: project.id,
+            title: None,
+            model: None,
+            workspace: Default::default(),
+        })
+        .await
+    {
+        Ok(Reply::Thread { thread }) => thread,
+        other => panic!("expected a thread, got {other:?}"),
+    };
+    client
+        .request(Request::SubscribeThread {
+            thread: thread.id.clone(),
+            after: None,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(client.next_item().await, StreamItem::Thread(_)));
+    Setup {
+        daemon,
+        client,
+        thread,
+        folder,
+        _data: data,
+    }
+}
+
+fn send(thread: &Thread, text: &str, delivery: Delivery) -> Command {
+    Command::MessageSend {
+        thread: thread.id.clone(),
+        text: text.into(),
+        attachments: Vec::new(),
+        delivery,
+    }
+}
+
+/// Stream events until `stop` says so, returning all of them.
+async fn events_until(client: &mut Client, mut stop: impl FnMut(&Event) -> bool) -> Vec<Event> {
+    let mut seen = Vec::new();
+    loop {
+        if let StreamItem::Event(record) = client.next_item().await {
+            let done = stop(&record.event);
+            seen.push(record.event);
+            if done {
+                return seen;
+            }
+        }
+    }
+}
+
+fn user_texts(events: &[Event]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::ItemUpserted { item } => match &item.body {
+                TurnItemBody::UserMessage { text, .. } => Some(text.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+async fn snapshot(addr: std::net::SocketAddr, thread: &Thread) -> ThreadSnapshot {
+    let mut fresh = Client::connect(addr).await;
+    fresh
+        .request(Request::SubscribeThread {
+            thread: thread.id.clone(),
+            after: None,
+        })
+        .await
+        .unwrap();
+    match fresh.next_item().await {
+        StreamItem::Thread(snapshot) => snapshot,
+        other => panic!("expected a snapshot, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_queued_message_is_sent_when_the_run_completes() {
+    let Setup {
+        daemon,
+        mut client,
+        thread,
+        ..
+    } = setup().await;
+    client
+        .command(send(&thread, "hang", Delivery::Queue))
+        .await
+        .unwrap();
+    let queued = client
+        .command(send(&thread, "second", Delivery::Queue))
+        .await
+        .unwrap();
+    assert!(matches!(queued, Reply::MessageQueued { .. }), "got {queued:?}");
+    assert_eq!(snapshot(daemon.addr, &thread).await.queue.len(), 1);
+
+    daemon.backend.complete(&daemon.backend.last_session());
+    let mut finished = 0;
+    let events = events_until(&mut client, |e| {
+        if matches!(e, Event::RunFinished { .. }) {
+            finished += 1;
+        }
+        finished == 2
+    })
+    .await;
+    assert_eq!(user_texts(&events), ["hang", "second"]);
+    assert!(events.iter().any(|e| matches!(e, Event::QueueRemoved { .. })));
+    assert_eq!(*daemon.backend.sent.lock().unwrap(), ["hang", "second"]);
+    assert!(snapshot(daemon.addr, &thread).await.queue.is_empty());
+}
+
+#[tokio::test]
+async fn a_steered_message_reaches_the_agent_in_the_running_run() {
+    let Setup {
+        daemon,
+        mut client,
+        thread,
+        ..
+    } = setup().await;
+    let run = match client.command(send(&thread, "hang", Delivery::Queue)).await {
+        Ok(Reply::MessageSent { run, .. }) => run,
+        other => panic!("expected a run, got {other:?}"),
+    };
+    let steered = client
+        .command(send(&thread, "also check the tests", Delivery::Steer))
+        .await;
+    assert_eq!(steered, Ok(Reply::Accepted));
+    assert_eq!(
+        *daemon.backend.sent.lock().unwrap(),
+        ["hang", "also check the tests"]
+    );
+    let events = events_until(&mut client, |e| {
+        matches!(e, Event::ItemUpserted { item } if matches!(&item.body, TurnItemBody::UserMessage { text, .. } if text == "also check the tests"))
+    })
+    .await;
+    let Some(Event::ItemUpserted { item }) = events.last() else {
+        unreachable!()
+    };
+    assert_eq!(item.run.as_ref(), Some(&run), "the steer joins the running run");
+}
+
+#[tokio::test]
+async fn the_queue_can_be_edited_reordered_emptied_and_sent_now() {
+    let Setup {
+        daemon,
+        mut client,
+        thread,
+        ..
+    } = setup().await;
+    client
+        .command(send(&thread, "hang", Delivery::Queue))
+        .await
+        .unwrap();
+    let mut ids: Vec<QueuedId> = Vec::new();
+    for text in ["a", "b", "c"] {
+        match client.command(send(&thread, text, Delivery::Queue)).await {
+            Ok(Reply::MessageQueued { id }) => ids.push(id),
+            other => panic!("expected queued, got {other:?}"),
+        }
+    }
+    let ok = |result: Result<Reply, ftll_protocol::RpcError>| assert_eq!(result, Ok(Reply::Accepted));
+    ok(client
+        .command(Command::QueueUpdate {
+            thread: thread.id.clone(),
+            id: ids[0].clone(),
+            text: "a, edited to hang".into(),
+        })
+        .await);
+    ok(client
+        .command(Command::QueueMove {
+            thread: thread.id.clone(),
+            id: ids[2].clone(),
+            to: 0,
+        })
+        .await);
+    ok(client
+        .command(Command::QueueRemove {
+            thread: thread.id.clone(),
+            id: ids[1].clone(),
+        })
+        .await);
+    let texts: Vec<String> = snapshot(daemon.addr, &thread)
+        .await
+        .queue
+        .into_iter()
+        .map(|m| m.text)
+        .collect();
+    assert_eq!(texts, ["c", "a, edited to hang"]);
+
+    // Sending a queued message now steers it into the running run.
+    ok(client
+        .command(Command::QueueSendNow {
+            thread: thread.id.clone(),
+            id: ids[0].clone(),
+        })
+        .await);
+    assert_eq!(
+        *daemon.backend.sent.lock().unwrap(),
+        ["hang", "a, edited to hang"]
+    );
+    let texts: Vec<String> = snapshot(daemon.addr, &thread)
+        .await
+        .queue
+        .into_iter()
+        .map(|m| m.text)
+        .collect();
+    assert_eq!(texts, ["c"]);
+
+    let gone = client
+        .command(Command::QueueRemove {
+            thread: thread.id.clone(),
+            id: ids[1].clone(),
+        })
+        .await;
+    assert_eq!(gone.unwrap_err().code, ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn attachments_reach_the_backend_and_the_transcript_names_them() {
+    let Setup {
+        daemon,
+        mut client,
+        thread,
+        folder,
+        ..
+    } = setup().await;
+    std::fs::write(folder.path().join("notes.txt"), "secret").unwrap();
+    std::fs::create_dir(folder.path().join("docs")).unwrap();
+    let command = Command::MessageSend {
+        thread: thread.id.clone(),
+        text: "read these".into(),
+        attachments: vec![
+            Attachment::Path { path: "docs".into() },
+            Attachment::Inline {
+                name: "shot.png".into(),
+                mime: "image/png".into(),
+                data: vec![137, 80, 78, 71].into(),
+            },
+            Attachment::Path {
+                path: "notes.txt".into(),
+            },
+        ],
+        delivery: Delivery::Queue,
+    };
+    client.command(command).await.unwrap();
+    let prompt = daemon.backend.sent_prompts.lock().unwrap()[0].1.clone();
+    assert_eq!(
+        prompt.files,
+        [
+            PromptFile::Bytes {
+                name: "shot.png".into(),
+                mime: "image/png".into(),
+                data: vec![137, 80, 78, 71].into(),
+            },
+            PromptFile::Bytes {
+                name: "notes.txt".into(),
+                mime: "text/plain".into(),
+                data: b"secret".to_vec().into(),
+            },
+        ],
+        "a mentioned file is read in the project and goes as bytes"
+    );
+
+    let events = events_until(&mut client, |e| matches!(e, Event::RunFinished { .. })).await;
+    let (item, metas) = events
+        .iter()
+        .find_map(|e| match e {
+            Event::ItemUpserted { item } => match &item.body {
+                TurnItemBody::UserMessage { attachments, .. } => Some((item.id.clone(), attachments.clone())),
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap();
+    let shown: Vec<(&str, AttachmentKind)> = metas.iter().map(|a| (a.name.as_str(), a.kind)).collect();
+    assert_eq!(
+        shown,
+        [
+            ("shot.png", AttachmentKind::Image),
+            ("notes.txt", AttachmentKind::File),
+            ("docs/", AttachmentKind::Path)
+        ],
+        "what went, files in the order their bytes are kept, then folders"
+    );
+
+    // Third review of #5: the transcript names attachments; their bytes come one at a time, on
+    // request, for a preview.
+    let snapshot = snapshot(daemon.addr, &thread).await;
+    let line = serde_json::to_string(&snapshot).unwrap();
+    assert!(!line.contains("c2VjcmV0"), "no attachment bytes in a snapshot");
+    let read = |position| Command::AttachmentRead {
+        thread: thread.id.clone(),
+        item: item.clone(),
+        position,
+    };
+    match client.command(read(1)).await {
+        Ok(Reply::Attachment { attachment }) => {
+            assert_eq!(attachment.name, "notes.txt");
+            assert_eq!(attachment.mime, "text/plain");
+            assert_eq!(attachment.data.as_ref(), b"secret", "kept after delivery");
+        }
+        other => panic!("expected the attachment, got {other:?}"),
+    }
+    assert_eq!(
+        client.command(read(2)).await.unwrap_err().code,
+        ErrorCode::NotFound,
+        "a folder went by name; it has no bytes"
+    );
+
+    let missing = client
+        .command(Command::MessageSend {
+            thread: thread.id.clone(),
+            text: "x".into(),
+            attachments: vec![Attachment::Path {
+                path: "nope.txt".into(),
+            }],
+            delivery: Delivery::Queue,
+        })
+        .await;
+    assert_eq!(missing.unwrap_err().code, ErrorCode::BadRequest);
+}
+
+#[tokio::test]
+async fn configuring_sets_the_model_variant_and_mode() {
+    let Setup {
+        daemon,
+        mut client,
+        thread,
+        ..
+    } = setup().await;
+    let configure = Command::ThreadConfigure {
+        thread: thread.id.clone(),
+        model: Some("scripted/deep".into()),
+        variant: Some("high".into()),
+        mode: InteractionMode::Plan,
+    };
+    assert_eq!(client.command(configure).await, Ok(Reply::Accepted));
+    let config = daemon.backend.configured.lock().unwrap()[0].clone();
+    assert_eq!(
+        (config.model.as_deref(), config.variant.as_deref(), config.mode),
+        (Some("scripted/deep"), Some("high"), InteractionMode::Plan)
+    );
+    let stored = snapshot(daemon.addr, &thread).await.thread;
+    assert_eq!(stored.model.as_deref(), Some("scripted/deep"));
+    assert_eq!(stored.variant.as_deref(), Some("high"));
+    assert_eq!(stored.mode, InteractionMode::Plan);
+}
+
+#[tokio::test]
+async fn clear_starts_a_fresh_session_in_the_same_thread() {
+    let Setup {
+        daemon,
+        mut client,
+        thread,
+        ..
+    } = setup().await;
+    let before = daemon.backend.last_session();
+    assert_eq!(
+        client
+            .command(Command::ThreadClear {
+                thread: thread.id.clone()
+            })
+            .await,
+        Ok(Reply::Accepted)
+    );
+    let after = daemon.backend.last_session();
+    assert_ne!(before, after);
+    client
+        .command(send(&thread, "hello again", Delivery::Queue))
+        .await
+        .unwrap();
+    let events = events_until(&mut client, |e| matches!(e, Event::RunFinished { .. })).await;
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            Event::RunFinished {
+                outcome: RunOutcome::Completed,
+                ..
+            }
+        )),
+        "the new session's events reach the same thread"
+    );
+    assert!(events.iter().any(|e| matches!(e, Event::ItemUpserted { item } if matches!(&item.body, TurnItemBody::SystemNotice { .. }))));
+}
+
+#[tokio::test]
+async fn rewinding_drops_the_message_and_what_followed() {
+    let Setup {
+        daemon,
+        mut client,
+        thread,
+        ..
+    } = setup().await;
+    let mut items: Vec<TurnItemId> = Vec::new();
+    for text in ["first", "second"] {
+        match client.command(send(&thread, text, Delivery::Queue)).await {
+            Ok(Reply::MessageSent { item, .. }) => items.push(item),
+            other => panic!("expected a run, got {other:?}"),
+        }
+        events_until(&mut client, |e| matches!(e, Event::RunFinished { .. })).await;
+    }
+    let rewound = client
+        .command(Command::ThreadRewind {
+            thread: thread.id.clone(),
+            item: items[1].clone(),
+        })
+        .await;
+    assert_eq!(rewound, Ok(Reply::Accepted));
+    let second = daemon.backend.sent_prompts.lock().unwrap()[1].0.clone();
+    assert_eq!(
+        *daemon.backend.rewound.lock().unwrap(),
+        [second],
+        "the rewind names the id the second message was sent with"
+    );
+    let left = snapshot(daemon.addr, &thread).await.items;
+    let texts: Vec<&str> = left
+        .iter()
+        .map(|i| match &i.body {
+            TurnItemBody::UserMessage { text, .. } => text.as_str(),
+            TurnItemBody::AssistantMessage { text, .. } => text.as_str(),
+            _ => "?",
+        })
+        .collect();
+    assert_eq!(texts, ["first", "pong"]);
+}
+
+#[tokio::test]
+async fn models_and_workspace_files_come_from_the_daemon() {
+    let Setup {
+        mut client,
+        thread,
+        folder,
+        ..
+    } = setup().await;
+    std::fs::create_dir_all(folder.path().join("src")).unwrap();
+    std::fs::write(folder.path().join("src/orchestrator.rs"), "").unwrap();
+    std::fs::write(folder.path().join("README.md"), "").unwrap();
+    match client
+        .command(Command::ModelList {
+            project: thread.project.clone(),
+        })
+        .await
+    {
+        Ok(Reply::Models { models, default }) => {
+            assert_eq!(default.as_deref(), Some("scripted/fast"));
+            assert_eq!(models[1].variants, ["low", "high"]);
+        }
+        other => panic!("expected models, got {other:?}"),
+    }
+    match client
+        .command(Command::FileSearch {
+            project: thread.project.clone(),
+            query: "orch".into(),
+            limit: 5,
+        })
+        .await
+    {
+        Ok(Reply::Files { files }) => assert_eq!(files[0].path, "src/orchestrator.rs"),
+        other => panic!("expected files, got {other:?}"),
+    }
+}

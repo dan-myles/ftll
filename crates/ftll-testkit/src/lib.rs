@@ -19,13 +19,13 @@ use std::time::Duration;
 
 use ftll_backend::{
     Backend, BackendError, BackendEvent, BackendEventKind, Capabilities, EventSink, ForkPoint, Forked,
-    MessageRef, Result, SessionId, StartSession,
+    MessageRef, Models, Prompt, Result, SessionConfig, SessionId, StartSession,
 };
 use ftll_link::{Inbound, Incoming, Link, LinkConfig, LinkError, Payload, Stream};
 use ftll_protocol::link::{Role, Welcome};
 use ftll_protocol::{
-    Answers, ApprovalDecision, ApprovalId, ApprovalKind, ClientRequest, Command, ItemStatus, Notification,
-    Reply, Request, RequestId, RpcError, RunId, RunOutcome, StreamItem, TurnItemBody,
+    Answers, ApprovalDecision, ApprovalId, ApprovalKind, ClientRequest, Command, ItemStatus, ModelInfo,
+    Notification, Reply, Request, RequestId, RpcError, RunId, RunOutcome, StreamItem, TurnItemBody,
 };
 use ftll_satellite::Orchestrator;
 use ftll_satellite::store::Store;
@@ -99,6 +99,11 @@ pub struct Scripted {
     // Hub core
     /// Every context set on a session, in order: `None` for one taken off.
     pub contexts: Mutex<Vec<(SessionId, Option<ftll_protocol::hub::Context>)>>,
+    // Composer
+    /// Each prompt sent, with the id it went under.
+    pub sent_prompts: Mutex<Vec<(MessageRef, Prompt)>>,
+    pub configured: Mutex<Vec<SessionConfig>>,
+    pub rewound: Mutex<Vec<MessageRef>>,
 }
 
 impl Scripted {
@@ -181,6 +186,9 @@ impl Scripted {
             generated: Mutex::default(),
             texts: Mutex::default(),
             contexts: Mutex::default(),
+            sent_prompts: Mutex::default(),
+            configured: Mutex::default(),
+            rewound: Mutex::default(),
         })
     }
 
@@ -392,6 +400,25 @@ impl Scripted {
         );
     }
 
+    /// Ends the session's hung reply as completed.
+    pub fn complete(&self, session: &SessionId) {
+        let _ = self.sink.send(BackendEvent {
+            session: session.clone(),
+            run: None,
+            kind: BackendEventKind::RunFinished {
+                outcome: RunOutcome::Completed,
+            },
+        });
+    }
+
+    pub fn last_session(&self) -> SessionId {
+        let started = self.sessions_started.load(Ordering::SeqCst);
+        SessionId(format!(
+            "ses_{}",
+            started.checked_sub(1).expect("a session was started")
+        ))
+    }
+
     pub fn emit(&self, session: &SessionId, run: &RunId, kind: BackendEventKind) {
         let _ = self.sink.send(BackendEvent {
             session: session.clone(),
@@ -420,6 +447,11 @@ impl Backend for Scripted {
             session_context: true,
             // Settings and providers
             providers: true,
+            // Composer
+            steer: true,
+            compact: true,
+            rewind: true,
+            slash_commands: true,
             ..Capabilities::default()
         }
     }
@@ -516,7 +548,15 @@ impl Backend for Scripted {
         Ok(SessionId(format!("ses_{n}")))
     }
 
-    async fn send(&self, session: &SessionId, run: &RunId, message: &MessageRef, text: String) -> Result<()> {
+    async fn send(
+        &self,
+        session: &SessionId,
+        run: &RunId,
+        message: &MessageRef,
+        prompt: Prompt,
+    ) -> Result<()> {
+        let text = prompt.text.clone();
+        self.sent_prompts.lock().unwrap().push((message.clone(), prompt));
         self.sent.lock().unwrap().push(text.clone());
         self.prompts
             .lock()
@@ -699,6 +739,33 @@ impl Backend for Scripted {
         }
         Ok(())
     }
+
+    async fn models(&self, _: &str) -> Result<Models> {
+        let model = |id: &str, variants: &[&str]| ModelInfo {
+            id: format!("scripted/{id}"),
+            name: id.into(),
+            provider: "scripted".into(),
+            provider_name: "Scripted".into(),
+            variants: variants.iter().map(|v| (*v).into()).collect(),
+            context: Some(1000),
+            images: false,
+        };
+        Ok(Models {
+            models: vec![model("fast", &[]), model("deep", &["low", "high"])],
+            default: Some("scripted/fast".into()),
+        })
+    }
+
+    async fn configure(&self, _: &SessionId, config: SessionConfig) -> Result<()> {
+        self.configured.lock().unwrap().push(config);
+        Ok(())
+    }
+
+    async fn rewind(&self, _: &SessionId, message: &MessageRef) -> Result<()> {
+        self.rewound.lock().unwrap().push(message.clone());
+        Ok(())
+    }
+
     // Sidebar & thread management
 
     async fn delete_session(&self, session: &SessionId) -> Result<()> {

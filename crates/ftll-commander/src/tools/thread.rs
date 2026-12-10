@@ -141,6 +141,8 @@ async fn launch(ctx: &Ctx, launch: Launch) -> Done {
     let brief = Command::MessageSend {
         thread: thread.id.clone(),
         text: launch.brief,
+        attachments: Vec::new(),
+        delivery: ftll_protocol::composer::Delivery::Queue,
     };
     let (run, status) = match router::command(commander, ctx.derived("brief"), brief, agent_delivery()).await
     {
@@ -530,7 +532,7 @@ fn render(summary: &Summary, items: &[TurnItem]) -> String {
             ""
         };
         let entry = match &item.body {
-            TurnItemBody::UserMessage { text } => format!("User: {}", clip(text)),
+            TurnItemBody::UserMessage { text, .. } => format!("User: {}", clip(text)),
             TurnItemBody::AssistantMessage { text, .. } => format!("Assistant{running}: {}", clip(text)),
             TurnItemBody::Reasoning { .. } => continue,
             TurnItemBody::CommandExecution {
@@ -622,6 +624,8 @@ async fn send(ctx: &Ctx, send: Send) -> Done {
     let command = Command::MessageSend {
         thread: send.thread.clone(),
         text: send.text,
+        attachments: Vec::new(),
+        delivery: ftll_protocol::composer::Delivery::Queue,
     };
     match router::command(&ctx.commander, ctx.derived("send"), command, agent_delivery()).await {
         Ok(Reply::MessageSent { run, .. }) => {
@@ -699,6 +703,7 @@ mod tests {
                 0,
                 TurnItemBody::UserMessage {
                     text: "Reply with exactly: pong".into(),
+                    attachments: Default::default(),
                 },
             ),
             item(

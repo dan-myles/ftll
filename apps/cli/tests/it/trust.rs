@@ -255,6 +255,8 @@ async fn a_read_client_follows_but_is_refused_message_send() {
         .command(Command::MessageSend {
             thread: "any".into(),
             text: "hello".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap_err();

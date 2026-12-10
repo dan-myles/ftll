@@ -173,6 +173,8 @@ async fn a_tool_using_run_produces_only_known_items() {
         Command::MessageSend {
             thread: thread.id.clone(),
             text: PROMPT.into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         },
     )
     .await;

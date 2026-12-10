@@ -301,6 +301,8 @@ mod tests {
         Command::MessageSend {
             thread: thread.into(),
             text: "hi".into(),
+            attachments: Default::default(),
+            delivery: Default::default(),
         }
     }
 

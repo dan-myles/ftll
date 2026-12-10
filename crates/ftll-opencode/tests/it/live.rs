@@ -63,7 +63,13 @@ async fn start(home: &Path) -> (Server, Client) {
 
 async fn session(client: &Client, folder: &Path) -> SessionId {
     client
-        .create_session(folder.to_str().unwrap(), Some(MODEL))
+        .create_session(
+            folder.to_str().unwrap(),
+            &ftll_backend::SessionConfig {
+                model: Some(MODEL.into()),
+                ..Default::default()
+            },
+        )
         .await
         .unwrap()
 }
@@ -208,7 +214,7 @@ struct Offered {
 
 async fn offered(client: &Client, session: &SessionId) -> Offered {
     // The model call may well fail (no provider, or a rate limit): what it was offered is kept.
-    let _ = client.prompt(session, &fresh_id(), "hi").await;
+    let _ = client.prompt(session, &fresh_id(), &"hi".into()).await;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let context = client.model_context(session).await.unwrap();
@@ -363,7 +369,7 @@ async fn plugins_run_with_project_config_and_never_without_it() {
     let home = tempfile::tempdir().unwrap();
     let (server, client) = start(home.path()).await;
     let theirs = session(&client, &folder).await;
-    let _ = client.prompt(&theirs, &fresh_id(), "hi").await;
+    let _ = client.prompt(&theirs, &fresh_id(), &"hi".into()).await;
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     assert!(
         mark_dir.path().join("project").exists() && mark_dir.path().join("ancestor").exists(),
@@ -376,7 +382,7 @@ async fn plugins_run_with_project_config_and_never_without_it() {
     let home = tempfile::tempdir().unwrap();
     let (_server, client) = start_without_project_config(home.path()).await;
     let ftlls = session(&client, &folder).await;
-    let _ = client.prompt(&ftlls, &fresh_id(), "hi").await;
+    let _ = client.prompt(&ftlls, &fresh_id(), &"hi".into()).await;
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
     assert!(
         !mark_dir.path().join("project").exists(),
@@ -470,7 +476,7 @@ async fn ftlls_session_rules_hold_against_a_projects_own_config() {
 
 /// Everything OpenCode would send the model on `session`'s next turn, as text.
 async fn prompt_text(client: &Client, session: &SessionId) -> String {
-    let _ = client.prompt(session, &fresh_id(), "hi").await;
+    let _ = client.prompt(session, &fresh_id(), &"hi".into()).await;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let context = client.model_context(session).await.unwrap();
@@ -531,7 +537,10 @@ async fn thread_session(backend: &ftll_opencode::OpenCode, folder: &Path, projec
     backend
         .start_session(ftll_backend::StartSession {
             directory: folder.to_str().unwrap().into(),
-            model: Some(MODEL.into()),
+            config: ftll_backend::SessionConfig {
+                model: Some(MODEL.into()),
+                ..Default::default()
+            },
             project_config,
         })
         .await

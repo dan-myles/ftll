@@ -3,11 +3,15 @@
 
 mod approvals;
 mod backend_events;
+mod composer;
+mod composer_races;
+mod composer_recovery;
 mod e2e_sidebar;
 mod git;
 mod handshake;
 mod live_policy;
 mod mcp;
+mod peak_rss;
 mod retries;
 mod sessions;
 mod sidebar;

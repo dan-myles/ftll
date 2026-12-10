@@ -184,8 +184,10 @@ fn with_text_in_the_composer_return_is_the_composers() {
     let (mut rt, recorder) = runtime(scenes::approval_command);
     press(&mut rt, "composer-input");
     type_text(&mut rt, "hold on");
-    bare(&mut rt, Key::Enter, false);
+    // Composer: Return sends (queued behind the run) and empties the field, after which esc
+    // would rightly be the card's; so esc first, while the text is there.
     bare(&mut rt, Key::Escape, false);
+    bare(&mut rt, Key::Enter, false);
     assert_eq!(approvals_sent(&recorder), 0, "no card key fired");
 }
 
@@ -602,6 +604,8 @@ fn a_held_message_asks_about_the_folders_config_and_goes_once_the_user_chose() {
     let message = Command::MessageSend {
         thread: THREAD.into(),
         text: "push it".into(),
+        attachments: Vec::new(),
+        delivery: ftll_protocol::composer::Delivery::Queue,
     };
     held(&mut rt, "earlier", message.clone());
     assert!(rt.find("trust-card").is_some());

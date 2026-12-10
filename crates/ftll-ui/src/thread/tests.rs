@@ -883,7 +883,7 @@ fn typing_in_the_composer_rebuilds_no_transcript_rows() {
         step(&mut rt);
         times.push(started.elapsed().as_secs_f64() * 1000.0);
     }
-    assert_eq!(rt.state.composer.text.chars().count(), 50);
+    assert_eq!(rt.state.composer.draft.text.chars().count(), 50);
     assert_eq!(rt.state.transcript.row_builds.get(), before, "no row was rebuilt");
     times.sort_by(f64::total_cmp);
     println!(
@@ -1265,6 +1265,10 @@ fn a_snapshot_replacing_an_output_draws_the_new_text() {
         runs: view.runs.clone(),
         items: view.items.clone(),
         log: None,
+        queue: view.queue.clone(),
+        usage: view.usage,
+        session_from: view.session_from,
+        undelivered: view.undelivered.clone(),
     };
     snapshot.items[0].body = scenes::command("test", &format!("{header}new result\n"), None);
     rt.update(move |s, _| {

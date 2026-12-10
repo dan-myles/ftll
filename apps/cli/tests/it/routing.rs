@@ -90,6 +90,8 @@ fn send(thread: &ThreadId, text: &str) -> Command {
     Command::MessageSend {
         thread: thread.clone(),
         text: text.into(),
+        attachments: Default::default(),
+        delivery: Default::default(),
     }
 }
 
@@ -297,7 +299,7 @@ fn user_messages(events: &[EventRecord], thread: &ThreadId, text: &str) -> usize
         .filter(|record| match &record.event {
             Event::ItemUpserted { item } => {
                 item.thread == *thread
-                    && matches!(&item.body, TurnItemBody::UserMessage { text: t } if t == text)
+                    && matches!(&item.body, TurnItemBody::UserMessage { text: t, .. } if t == text)
             }
             _ => false,
         })
@@ -335,12 +337,15 @@ async fn a_thread_made_on_satellite_2_through_the_commander_streams_through_its_
     fleet.restart(1).unwrap();
     until_status(&fleet, &["sat-1"], MachineStatus::Online).await;
     app.finished(&thread.id, 1);
+    // Composer: the message the dead satellite had admitted is sent again (the backend may not
+    // have it), as a run of its own.
+    app.finished(&thread.id, 2);
 
     // Through the commander again, after the restart.
     let mut client = fleet.commander().client().await;
     let sent = client.command(send(&thread.id, "drip 30")).await;
     assert!(matches!(sent, Ok(Reply::MessageSent { .. })), "{sent:?}");
-    app.finished(&thread.id, 2);
+    app.finished(&thread.id, 3);
     let second: String = (0..30).map(|i| format!("{i} ")).collect();
     assert_eq!(app.text(&thread.id).last(), Some(&second));
 

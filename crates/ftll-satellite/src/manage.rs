@@ -705,6 +705,9 @@ impl<B: Backend> Orchestrator<B> {
         thread.runtime_mode = original.runtime_mode;
         thread.grants.clone_from(&original.grants);
         thread.project_config = original.project_config;
+        // Composer: the fork runs with the original's settings.
+        thread.variant.clone_from(&original.variant);
+        thread.mode = original.mode;
         let copy = fork_items(&snapshot.items, item.as_ref(), &thread.id)?;
         // Each user message's backend id, minted before it was sent (or recorded as a fork's copy).
         // One never recorded is left out; the backend then refuses a cut that would carry it
@@ -732,8 +735,23 @@ impl<B: Backend> Orchestrator<B> {
         if let Err(error) = backend.set_title(&forked.session, &thread.title).await {
             tracing::warn!(%error, "the fork kept the backend's title");
         }
-        self.open_thread(request, Vec::new(), thread, forked.session, copy.items, messages)
-            .await
+        let pairs = copy.kept.clone();
+        let reply = self
+            .open_thread(request, Vec::new(), thread, forked.session, copy.items, messages)
+            .await?;
+        // Composer: a copied message gets its own copy of its attachment bytes, for its previews.
+        let copied = self
+            .with(move |inner, _| {
+                for (source, copy) in &pairs {
+                    inner.store.copy_item_blobs(source, copy)?;
+                }
+                Ok::<_, StoreError>(())
+            })
+            .await;
+        if let Err(error) = copied {
+            tracing::warn!(%error, "a fork's messages lost their attachment previews");
+        }
+        Ok(reply)
     }
 
     /// Runs a search on its own read-only connection, off the store lock. A newer search on the
@@ -809,7 +827,10 @@ impl<B: Backend> Orchestrator<B> {
                 .start_session(StartSession {
                     project_config: true,
                     directory: project.path.clone(),
-                    model: model.clone(),
+                    config: ftll_backend::SessionConfig {
+                        model: model.clone(),
+                        ..ftll_backend::SessionConfig::default()
+                    },
                 })
                 .await
                 .map_err(backend_error)?;
@@ -970,6 +991,8 @@ mod tests {
             title: id.into(),
             backend: "opencode".into(),
             model: None,
+            variant: None,
+            mode: Default::default(),
             status,
             created_at: 0,
             updated_at,
@@ -1088,7 +1111,10 @@ mod tests {
     }
 
     fn user(text: &str) -> TurnItemBody {
-        TurnItemBody::UserMessage { text: text.into() }
+        TurnItemBody::UserMessage {
+            text: text.into(),
+            attachments: Vec::new(),
+        }
     }
 
     fn said(text: &str) -> TurnItemBody {

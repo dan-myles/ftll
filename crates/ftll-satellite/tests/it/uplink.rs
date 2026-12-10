@@ -161,6 +161,8 @@ async fn a_satellite_registers_and_streams_its_whole_log_in_order_from_any_curso
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "drip 30".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();

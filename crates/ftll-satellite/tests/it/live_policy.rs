@@ -418,6 +418,8 @@ async fn prompted(live: &Live, client: &mut Client, thread: &Thread) -> String {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "hi".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();

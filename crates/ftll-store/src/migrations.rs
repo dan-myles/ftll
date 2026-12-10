@@ -129,6 +129,15 @@ pub const LOG: Subject = Subject {
         SET json = json_set(json, '$.sidebar.title_source', 'user')
         WHERE json_extract(json, '$.title') != 'New thread';
     ",
+        // 4 (composer): each thread's composer state (queue, context usage, where its backend
+        // session starts, messages the backend may not have), folded from its events
+        // (`ComposerState`), so every role that folds the log serves the same.
+        "
+    CREATE TABLE thread_composer (
+        thread TEXT PRIMARY KEY REFERENCES threads (id),
+        json TEXT NOT NULL
+    );
+    ",
     ],
     // Legacy 1 had the log's step 1; 2 added streamed text; 3 touched only the satellite's tables;
     // 4 added search.
@@ -232,7 +241,7 @@ mod tests {
     fn a_new_database_gets_every_subject_at_its_latest() {
         let mut conn = Connection::open_in_memory().unwrap();
         migrate(&mut conn, &[&LOG, &OTHER]).unwrap();
-        assert_eq!(versions(&conn), [("log".into(), 3), ("other".into(), 1)]);
+        assert_eq!(versions(&conn), [("log".into(), 4), ("other".into(), 1)]);
         let user_version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
@@ -247,7 +256,7 @@ mod tests {
         migrate(&mut conn, &[&LOG, &OTHER_LATER, &THIRD]).unwrap();
         assert_eq!(
             versions(&conn),
-            [("log".into(), 3), ("other".into(), 2), ("third".into(), 1)]
+            [("log".into(), 4), ("other".into(), 2), ("third".into(), 1)]
         );
         // Opening again changes nothing, and a build without a subject leaves its tables alone.
         migrate(&mut conn, &[&LOG]).unwrap();

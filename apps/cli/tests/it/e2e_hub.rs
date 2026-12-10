@@ -161,6 +161,8 @@ async fn a_swarms_orchestrator_answers_and_carries_its_hub_context() {
         Command::MessageSend {
             thread: pm.clone(),
             text: "Reply with exactly: ack".into(),
+            attachments: Vec::new(),
+            delivery: Default::default(),
         },
     )
     .await;

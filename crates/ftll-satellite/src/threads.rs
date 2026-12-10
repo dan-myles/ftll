@@ -28,6 +28,8 @@ pub fn new_thread(
         title: title.unwrap_or_else(|| DEFAULT_TITLE.to_owned()),
         backend: backend.to_owned(),
         model,
+        variant: None,
+        mode: Default::default(),
         status: ThreadStatus::Idle,
         created_at: now,
         updated_at: now,

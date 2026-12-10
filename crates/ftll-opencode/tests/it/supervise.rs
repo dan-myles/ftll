@@ -152,6 +152,10 @@ async fn answer(conn: TcpStream, sessions: std::sync::Arc<std::sync::atomic::Ato
         _ if path.starts_with("GET /api/session/") && path.matches('/').count() == 3 => {
             serde_json::json!({ "data": { "permissions": PERMISSIONS.lock().unwrap().clone() } })
         }
+        // Like OpenCode, a prompt answers with its message's id.
+        prompt if prompt.starts_with("POST /api/session/") && prompt.ends_with("/prompt") => {
+            serde_json::json!({ "data": { "id": "msg_1" } })
+        }
         _ => serde_json::json!({ "data": {} }),
     };
     let body = json.to_string();
@@ -215,7 +219,7 @@ async fn a_server_that_dies_fails_its_runs_and_is_replaced() {
     let session = backend
         .start_session(StartSession {
             directory: dir.path().to_string_lossy().into_owned(),
-            model: None,
+            config: ftll_backend::SessionConfig::default(),
             project_config: true,
         })
         .await
@@ -235,14 +239,22 @@ async fn a_server_that_dies_fails_its_runs_and_is_replaced() {
     );
 
     let mut failed = Vec::new();
+    let mut not_taken = false;
     while failed.len() < 2 {
         let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
             .await
             .expect("the backend reports the lost run")
             .unwrap();
         assert_eq!(event.session, session);
+        // The message, admitted and then lost with the server, shows as undelivered.
+        if let BackendEventKind::NotTaken { withdrawn, .. } = event.kind {
+            assert!(!withdrawn);
+            not_taken = true;
+            continue;
+        }
         failed.push(event.kind);
     }
+    assert!(not_taken, "the daemon hears the message never reached the agent");
     assert!(
         matches!(&failed[0], BackendEventKind::Item { status: ItemStatus::Failed, body: TurnItemBody::Error { message }, .. } if message.contains("restarting")),
         "an error item says what happened: {failed:?}"
@@ -299,7 +311,7 @@ async fn a_restart_runs_only_the_audited_opencode_version() {
     let session = backend
         .start_session(StartSession {
             directory: dir.path().to_string_lossy().into_owned(),
-            model: None,
+            config: ftll_backend::SessionConfig::default(),
             project_config: true,
         })
         .await

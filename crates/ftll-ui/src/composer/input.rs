@@ -1,0 +1,309 @@
+//! The message field: what Return does, recalling sent prompts with ArrowUp, the stash on Cmd/Ctrl+S,
+//! the length limit, and turning the draft into a command.
+
+use ftll_protocol::composer::Delivery;
+use ftll_protocol::composer::MAX_PROMPT_CHARS;
+use ftll_protocol::{Attachment, Command, TurnItemBody, TurnItemId};
+use rune::{El, Key, KeyEvent, Tx, text_input};
+
+use super::popovers::{self, Slash};
+use super::prefs::SendKey;
+use super::{Popover, Recall};
+use crate::app::State;
+use crate::theme::{Theme, space, text};
+
+/// "⌘" on macOS, "Ctrl" elsewhere: the modifier in shortcut hints.
+pub fn mod_key() -> &'static str {
+    if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" }
+}
+
+/// Characters in the draft.
+pub fn length(s: &State) -> usize {
+    s.composer.draft.text.chars().count()
+}
+
+pub fn too_long(s: &State) -> bool {
+    length(s) > MAX_PROMPT_CHARS
+}
+
+fn placeholder(s: &State) -> String {
+    let send = match s.composer.prefs.send_key {
+        SendKey::Enter => "Return".to_owned(),
+        SendKey::ModEnter => format!("{}Return", mod_key()),
+    };
+    if s.composer.editing.is_some() {
+        return format!("Edit the queued message. {send} saves, Esc cancels.");
+    }
+    if s.running() {
+        let default = s.composer.prefs.follow_up;
+        let (now, other) = match default {
+            super::prefs::FollowUp::Queue => ("queues", "steers"),
+            super::prefs::FollowUp::Steer => ("steers", "queues"),
+        };
+        let opposite = match s.composer.prefs.send_key {
+            SendKey::Enter => format!("{}Return", mod_key()),
+            SendKey::ModEnter => format!("{}Shift+Return", mod_key()),
+        };
+        return format!("The agent is working. {send} {now} a follow-up; {opposite} {other} it.");
+    }
+    format!("Ask the agent… @ mentions a file, / runs a command. {send} sends.")
+}
+
+pub fn field(s: &State, th: &Theme) -> El {
+    text_input(&s.composer.draft, th.text(text::READ))
+        .key("composer-input")
+        .label("Message")
+        .placeholder(placeholder(s), th.ink3)
+        .color(th.ink)
+        .w_full()
+        .min_h(space::X10)
+        .max_h(260.0)
+        .px(space::X4)
+        .pt(space::X3)
+        .return_inserts_newline(s.composer.prefs.send_key == SendKey::ModEnter)
+        .on_edit(|s: &mut State| &mut s.composer.draft)
+        .on_input_change(|s: &mut State, _| s.draft_changed())
+        .on_input_key(key)
+        .on_input_paste(|s: &mut State, content, _| s.paste(content))
+        .on_submit(|s: &mut State, _| s.send_message())
+}
+
+/// Keys the field handles before the editor: the popover's, the opposite send, history, stash.
+fn key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    if popovers::key(s, key) {
+        return true;
+    }
+    match &key.key {
+        Key::Escape if s.composer.editing.is_some() => {
+            s.composer.editing = None;
+            s.composer.set_draft("");
+            true
+        }
+        Key::Enter if key.mods.cmd && (s.composer.prefs.send_key == SendKey::Enter || key.mods.shift) => {
+            s.submit(true);
+            true
+        }
+        Key::Up if !key.mods.shift && !key.mods.cmd => s.recall_older(),
+        Key::Down if !key.mods.shift && !key.mods.cmd => s.recall_newer(),
+        _ if key.is_command('s') && !key.mods.shift => {
+            s.stash();
+            tx.focus("composer-input", false);
+            true
+        }
+        _ => false,
+    }
+}
+
+impl State {
+    /// After every edit: end a recall the user typed over, and open or close the popovers.
+    pub(crate) fn draft_changed(&mut self) {
+        if self
+            .composer
+            .recall
+            .as_ref()
+            .is_some_and(|r| r.text != self.composer.draft.text)
+        {
+            self.composer.recall = None;
+        }
+        let (_, caret) = self.composer.draft.range();
+        let token = popovers::token(&self.composer.draft.text, caret);
+        if let Some(query) = self.composer.popover.update(token) {
+            self.search_files(query);
+        }
+    }
+
+    /// The thread's sent prompts, newest first.
+    fn sent_prompts(&self) -> Vec<&str> {
+        self.thread()
+            .map(|view| {
+                view.items
+                    .iter()
+                    .rev()
+                    .filter_map(|item| match &item.body {
+                        TurnItemBody::UserMessage { text, .. } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn recalling(&self) -> bool {
+        match &self.composer.recall {
+            Some(recall) => recall.text == self.composer.draft.text,
+            None => self.composer.draft.text.is_empty(),
+        }
+    }
+
+    /// ArrowUp in an empty field, or on a recalled prompt: the next older prompt.
+    pub(crate) fn recall_older(&mut self) -> bool {
+        if !self.recalling() {
+            return false;
+        }
+        let back = self.composer.recall.as_ref().map_or(0, |r| r.back + 1);
+        let Some(text) = self.sent_prompts().get(back).map(|t| (*t).to_owned()) else {
+            return self.composer.recall.is_some();
+        };
+        self.composer.set_draft(text.clone());
+        self.composer.recall = Some(Recall { back, text });
+        true
+    }
+
+    pub(crate) fn recall_newer(&mut self) -> bool {
+        let Some(recall) = self.composer.recall.clone() else {
+            return false;
+        };
+        if recall.text != self.composer.draft.text {
+            return false;
+        }
+        if recall.back == 0 {
+            self.composer.recall = None;
+            self.composer.set_draft("");
+            return true;
+        }
+        let back = recall.back - 1;
+        let text = self.sent_prompts()[back].to_owned();
+        self.composer.set_draft(text.clone());
+        self.composer.recall = Some(Recall { back, text });
+        true
+    }
+
+    /// Cmd/Ctrl+S: put the draft aside, or bring the last one back into an empty field.
+    pub fn stash(&mut self) {
+        let text = self.composer.draft.text.clone();
+        if text.trim().is_empty() {
+            let Some(last) = self.composer.prefs.stash.pop() else {
+                return;
+            };
+            self.composer.set_draft(last);
+        } else {
+            self.composer.prefs.push_stash(text);
+            self.composer.draft.clear();
+        }
+        self.save_prefs();
+    }
+
+    pub fn send_message(&mut self) {
+        self.submit(false);
+    }
+
+    /// Sends the draft. While the agent works, `opposite` steers when queueing is the default,
+    /// and queues when steering is.
+    pub fn submit(&mut self, opposite: bool) {
+        // Fleet UI: a machine known to be offline gets the message when it's back.
+        let when_back = crate::machines::thread::selected_offline(self);
+        self.submit_to(opposite, when_back);
+    }
+
+    /// Sends the draft, through the commander to wait for the thread's machine when `when_back`.
+    pub(crate) fn submit_to(&mut self, opposite: bool, when_back: bool) {
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        let text = self.composer.draft.text.trim().to_owned();
+        if let Some(id) = self.composer.editing.clone() {
+            if !text.is_empty() && self.send(Command::QueueUpdate { thread, id, text }).is_some() {
+                self.composer.editing = None;
+                self.composer.set_draft("");
+            }
+            return;
+        }
+        if text.is_empty() && self.composer.attachments.is_empty() {
+            return;
+        }
+        if too_long(self) {
+            self.notice = Some(format!(
+                "The message is over {MAX_PROMPT_CHARS} characters. Attach long text as a file."
+            ));
+            return;
+        }
+        if self.composer.reading() {
+            self.notice = Some("Wait until the attached files are read, then send.".into());
+            return;
+        }
+        if let Some(slash) = popovers::parse_slash(&text, self.composer_commands()) {
+            self.run_slash(slash);
+            return;
+        }
+        let mut attachments: Vec<Attachment> =
+            self.composer.attachments.iter().map(|a| a.attachment()).collect();
+        for path in &self.composer.mentions {
+            let written = format!("@{path}");
+            if text.contains(&written)
+                && !attachments
+                    .iter()
+                    .any(|a| matches!(a, Attachment::Path { path: p } if p == path))
+            {
+                attachments.push(Attachment::Path { path: path.clone() });
+            }
+        }
+        let follow_up = if opposite {
+            self.composer.prefs.follow_up.other()
+        } else {
+            self.composer.prefs.follow_up
+        };
+        let delivery = if self.running() {
+            follow_up.delivery()
+        } else {
+            Delivery::Queue
+        };
+        let command = Command::MessageSend {
+            thread,
+            text,
+            attachments,
+            delivery,
+        };
+        if self.send_draft_to(command, when_back) {
+            self.composer.draft.clear();
+            self.composer.attachments.clear();
+            self.composer.mentions.clear();
+            self.composer.recall = None;
+            self.composer.popover = Popover::Closed;
+        }
+    }
+
+    pub(crate) fn run_slash(&mut self, slash: Slash) {
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        let sent = match slash {
+            Slash::Model => {
+                self.open_model_picker();
+                true
+            }
+            Slash::Compact => self.send(Command::ThreadCompact { thread }).is_some(),
+            Slash::Clear => self.send(Command::ThreadClear { thread }).is_some(),
+            Slash::Backend { name, arguments } => self
+                .send(Command::SlashCommandRun {
+                    thread,
+                    name,
+                    arguments,
+                })
+                .is_some(),
+        };
+        if sent {
+            self.composer.draft.clear();
+            self.composer.popover = Popover::Closed;
+        }
+    }
+
+    /// "Edit from here": rewinds the conversation to before `item` and puts its text back.
+    pub fn edit_from(&mut self, item: TurnItemId) {
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        let text = self.thread().and_then(|view| {
+            view.items
+                .iter()
+                .find(|i| i.id == item)
+                .and_then(|i| match &i.body {
+                    TurnItemBody::UserMessage { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+        });
+        let Some(text) = text else { return };
+        if self.send(Command::ThreadRewind { thread, item }).is_some() {
+            self.composer.set_draft(text);
+        }
+    }
+}

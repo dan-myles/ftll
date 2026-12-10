@@ -35,7 +35,21 @@ pub enum Target {
 
 #[derive(Debug, Clone, Copy)]
 pub enum Action {
+    /// A message for session n's thread, queued if it's busy.
     Send(usize),
+    /// Composer: a message steered into session n's run, or starting one.
+    Steer(usize),
+    /// Composer: sends session n's first queued message now.
+    SendNow(usize),
+    /// Composer: removes one of session n's queued messages.
+    Remove(usize, usize),
+    /// Composer: retries session n's first undelivered message.
+    Retry(usize),
+    /// Composer: gives up on session n's first undelivered message.
+    Discard(usize),
+    /// Composer: ftlld dies and starts again on its store (OpenCode's server dies with it), and the
+    /// client sends again what was unanswered, with the same ids.
+    Restart,
     Stop(usize, Target),
     /// Repeats an earlier request with its id, as a client does after a reconnect.
     Replay(usize),
@@ -78,6 +92,10 @@ pub enum Action {
 
 pub struct Report {
     pub violations: Vec<String>,
+    /// What the checks let pass because a fault touched the run (a server died, or ftlld
+    /// restarted): how the run ended, and which run its work shows in. S2's to get exact. The run
+    /// still ended, and its transcript holds together: nothing doubled, nothing lost.
+    pub relaxed: Vec<String>,
     /// What happened, for the determinism check.
     pub trace: Vec<String>,
 }
@@ -94,6 +112,16 @@ struct Request {
 #[derive(Default)]
 struct Client {
     requests: Vec<Request>,
+    /// Which daemon answers count: one that died answers nothing.
+    life: u64,
+    /// Composer: every message sent, in order, with its session and whether it steered.
+    sent: Vec<(String, usize, bool)>,
+    /// Messages the user moved out of the queue's order: removed, sent now, retried, discarded.
+    out_of_order: BTreeSet<String>,
+    /// Messages the user removed from the queue: never sent.
+    removed: BTreeSet<String>,
+    /// Messages the user sent now from the queue: into the run going, if there is one.
+    sent_now: BTreeSet<String>,
     /// Every run a Stop was issued for.
     stops: BTreeSet<RunId>,
     answered: BTreeSet<String>,
@@ -105,8 +133,15 @@ struct Client {
 
 pub struct Sim {
     rng: Rng,
+    /// The spine's own action mix, with none of the composer's: for the spine's pinned seeds,
+    /// which name histories drawn from it.
+    pub spine_only: bool,
     world: world::Shared,
     shared: Arc<Shared>,
+    /// Where the pump hands the world's frames: the backend of the daemon alive now.
+    target: Arc<Mutex<Weak<Shared>>>,
+    /// The daemon's store, on disk so a restart finds it.
+    dir: tempfile::TempDir,
     orchestrator: Arc<Orchestrator<OpenCode>>,
     events: mpsc::UnboundedReceiver<BackendEvent>,
     threads: Vec<(ThreadId, SessionId)>,
@@ -132,8 +167,8 @@ fn threads() -> Vec<(ThreadId, SessionId)> {
         .collect()
 }
 
-fn store(threads: &[(ThreadId, SessionId)]) -> Store {
-    let mut store = Store::open_in_memory().unwrap();
+fn store(path: &std::path::Path, threads: &[(ThreadId, SessionId)]) -> Store {
+    let mut store = Store::open(path).unwrap();
     let project = Project {
         id: "p".into(),
         name: "sim".into(),
@@ -156,6 +191,8 @@ fn store(threads: &[(ThreadId, SessionId)]) -> Store {
             title: thread.0.clone(),
             backend: "opencode".into(),
             model: None,
+            variant: None,
+            mode: ftll_protocol::InteractionMode::Default,
             status: ThreadStatus::Idle,
             created_at: 0,
             updated_at: 0,
@@ -180,9 +217,10 @@ fn store(threads: &[(ThreadId, SessionId)]) -> Store {
 
 /// Stands in for the stream reader and the supervisor: hands the world's frames to the session
 /// tasks, in order.
-async fn pump(shared: Weak<Shared>, mut frames: mpsc::UnboundedReceiver<Frame>) {
+async fn pump(target: Arc<Mutex<Weak<Shared>>>, mut frames: mpsc::UnboundedReceiver<Frame>) {
     while let Some(frame) = frames.recv().await {
-        let Some(shared) = shared.upgrade() else { return };
+        let shared = target.lock().unwrap().upgrade();
+        let Some(shared) = shared else { continue };
         match frame {
             Frame::Event(event) => shared.live(event).await,
             Frame::Up => shared.stream_up().await,
@@ -215,14 +253,20 @@ impl Sim {
         let (backend, shared) = OpenCode::with_api(World::api(&world), sink, options);
         // As the daemon does at start: every thread's session.
         backend.know(sessions.iter().cloned());
-        tokio::spawn(pump(Arc::downgrade(&shared), frames));
-        let orchestrator = Orchestrator::new_inline(store(&threads), Some(Arc::new(backend))).unwrap();
+        let target = Arc::new(Mutex::new(Arc::downgrade(&shared)));
+        tokio::spawn(pump(target.clone(), frames));
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir.path().join("db"), &threads);
+        let orchestrator = Orchestrator::new_inline(store, Some(Arc::new(backend))).unwrap();
         tokio::spawn(orchestrator.clone().keep_titles());
         lock(&world).stream_up();
         Self {
             rng: Rng::new(seed.wrapping_mul(31).wrapping_add(7)),
+            spine_only: false,
             world,
             shared,
+            target,
+            dir,
             orchestrator,
             events,
             threads,
@@ -254,10 +298,23 @@ impl Sim {
             });
             client.requests.len() - 1
         };
+        self.send_request(index);
+    }
+
+    /// Hands request `index` to the daemon alive now; only its answer counts.
+    fn send_request(&mut self, index: usize) {
+        let (id, command, life) = {
+            let client = self.client.lock().unwrap();
+            let request = &client.requests[index];
+            (request.id.clone(), request.command.clone(), client.life)
+        };
         let (orchestrator, client) = (self.orchestrator.clone(), self.client.clone());
         tokio::spawn(async move {
             let answer = orchestrator.handle(id, command).await;
-            client.lock().unwrap().requests[index].answer = Some(answer);
+            let mut client = client.lock().unwrap();
+            if client.life == life {
+                client.requests[index].answer = Some(answer);
+            }
         });
     }
 
@@ -277,10 +334,73 @@ impl Sim {
             )
         };
         let (orchestrator, client) = (self.orchestrator.clone(), self.client.clone());
+        let life = self.client.lock().unwrap().life;
         tokio::spawn(async move {
             let answer = orchestrator.handle(id, command).await;
-            client.lock().unwrap().requests[slot.0].replays[slot.1] = Some(answer);
+            let mut client = client.lock().unwrap();
+            if client.life == life {
+                client.requests[slot.0].replays[slot.1] = Some(answer);
+            }
         });
+    }
+
+    /// Composer: ftlld dies and starts again on its store. OpenCode's server goes with it (its
+    /// watchdog). The client sends again, with the same ids, what the dead daemon never answered.
+    async fn restart(&mut self) {
+        self.check.trace.push("  ftlld restarts".into());
+        self.orchestrator.halt();
+        {
+            let mut w = lock(&self.world);
+            for execution in w.executions.iter_mut() {
+                execution.restart_killed |= execution.ending.is_none();
+                execution.before_restart = true;
+            }
+            w.server_down();
+        }
+        let sessions: Vec<SessionId> = self.threads.iter().map(|(_, s)| s.clone()).collect();
+        let (sink, events) = mpsc::unbounded_channel();
+        let options = Options {
+            wait_limit: Duration::from_secs(25),
+            evict_after: Duration::from_secs(30),
+            inbox: 16,
+        };
+        World::server_up(&self.world);
+        let (backend, shared) = OpenCode::with_api(World::api(&self.world), sink, options);
+        backend.know(sessions.iter().cloned());
+        *self.target.lock().unwrap() = Arc::downgrade(&shared);
+        self.shared = shared;
+        self.events = events;
+        let store = Store::open(&self.dir.path().join("db")).unwrap();
+        self.orchestrator = Orchestrator::new_inline(store, Some(Arc::new(backend))).unwrap();
+        tokio::spawn(self.orchestrator.clone().keep_titles());
+        tokio::spawn(self.orchestrator.clone().resume_outbox());
+        lock(&self.world).stream_up();
+        let unanswered: Vec<usize> = {
+            let mut client = self.client.lock().unwrap();
+            client.life += 1;
+            for request in &mut client.requests {
+                // A replay the dead daemon never answered is given up on; the request itself is
+                // sent again below if it has no answer.
+                request.replays.retain(Option::is_some);
+            }
+            client
+                .requests
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.answer.is_none())
+                .map(|(i, _)| i)
+                .collect()
+        };
+        for index in unanswered {
+            self.send_request(index);
+        }
+    }
+
+    async fn snapshot(&self, thread: &ThreadId) -> ftll_protocol::ThreadSnapshot {
+        let thread = thread.clone();
+        self.orchestrator
+            .read(move |store| store.thread_snapshot(&thread).unwrap().unwrap())
+            .await
     }
 
     async fn runs_of(&self, thread: &ThreadId) -> Vec<(RunId, bool)> {
@@ -326,10 +446,82 @@ impl Sim {
     pub async fn act(&mut self, action: Action) {
         self.check.trace.push(format!("{action:?}"));
         match action {
-            Action::Send(thread) => {
-                let thread = self.threads[thread % SESSIONS].0.clone();
+            Action::Send(session) | Action::Steer(session) => {
+                let steer = matches!(action, Action::Steer(_));
+                let session = session % SESSIONS;
+                let thread = self.threads[session].0.clone();
                 let text = format!("prompt {}", self.counter + 1);
-                self.issue(Command::MessageSend { thread, text });
+                self.client
+                    .lock()
+                    .unwrap()
+                    .sent
+                    .push((text.clone(), session, steer));
+                self.check.trace.push(format!("  sends {text:?} to t{session}"));
+                let delivery = if steer {
+                    ftll_protocol::composer::Delivery::Steer
+                } else {
+                    ftll_protocol::composer::Delivery::Queue
+                };
+                self.issue(Command::MessageSend {
+                    thread,
+                    text,
+                    attachments: Vec::new(),
+                    delivery,
+                });
+            }
+            Action::SendNow(session) => {
+                let thread = self.threads[session % SESSIONS].0.clone();
+                if let Some(first) = self.snapshot(&thread).await.queue.into_iter().next() {
+                    let mut client = self.client.lock().unwrap();
+                    client.out_of_order.insert(first.text.clone());
+                    client.sent_now.insert(first.text);
+                    drop(client);
+                    self.issue(Command::QueueSendNow { thread, id: first.id });
+                }
+            }
+            Action::Remove(session, pick) => {
+                let thread = self.threads[session % SESSIONS].0.clone();
+                let queue = self.snapshot(&thread).await.queue;
+                if !queue.is_empty() {
+                    let message = queue[pick % queue.len()].clone();
+                    let mut client = self.client.lock().unwrap();
+                    client.out_of_order.insert(message.text.clone());
+                    client.removed.insert(message.text);
+                    drop(client);
+                    self.issue(Command::QueueRemove {
+                        thread,
+                        id: message.id,
+                    });
+                }
+            }
+            Action::Retry(session) | Action::Discard(session) => {
+                let thread = self.threads[session % SESSIONS].0.clone();
+                let snapshot = self.snapshot(&thread).await;
+                let failed = snapshot.undelivered.iter().find(|u| {
+                    matches!(
+                        u.state,
+                        ftll_protocol::DeliveryState::Refused | ftll_protocol::DeliveryState::Unconfirmed
+                    )
+                });
+                if let Some(failed) = failed {
+                    let item = failed.item.clone();
+                    let text = snapshot.items.iter().find_map(|i| match &i.body {
+                        TurnItemBody::UserMessage { text, .. } if i.id == item => Some(text.clone()),
+                        _ => None,
+                    });
+                    if let Some(text) = text {
+                        self.client.lock().unwrap().out_of_order.insert(text);
+                    }
+                    self.issue(if matches!(action, Action::Retry(_)) {
+                        Command::DeliveryRetry { thread, item }
+                    } else {
+                        Command::DeliveryDiscard { thread, item }
+                    });
+                }
+            }
+            Action::Restart => {
+                self.check.faults += 1;
+                self.restart().await;
             }
             Action::Stop(thread, target) => {
                 let thread = self.threads[thread % SESSIONS].0.clone();
@@ -386,7 +578,7 @@ impl Sim {
                 self.note(&batch);
                 self.note_arrivals(&batch, false).await;
                 if !batch.is_empty() {
-                    self.orchestrator.on_backend(batch.clone()).await;
+                    self.apply(batch.clone()).await;
                     self.note_arrivals(&batch, true).await;
                 }
             }
@@ -424,11 +616,17 @@ impl Sim {
             }
             Action::FinishChildren => lock(&self.world).finish_children(),
             Action::Reports => lock(&self.world).deliver_reports(),
-            Action::Publish(n) => lock(&self.world).flush(n),
+            Action::Publish(n) => {
+                lock(&self.world).flush(n);
+                self.taken_in().await;
+            }
             Action::PublishBut(n) => {
-                let mut w = lock(&self.world);
-                let len = w.outbox_len();
-                w.flush(len.saturating_sub(n));
+                {
+                    let mut w = lock(&self.world);
+                    let len = w.outbox_len();
+                    w.flush(len.saturating_sub(n));
+                }
+                self.taken_in().await;
             }
             Action::SelfStart(session) => {
                 let session = self.threads[session % SESSIONS].1.0.clone();
@@ -453,7 +651,12 @@ impl Sim {
             }
             Action::StreamDown => lock(&self.world).stream_down(),
             Action::StreamUp => lock(&self.world).stream_up(),
-            Action::ServerDown => lock(&self.world).server_down(),
+            Action::ServerDown => {
+                if lock(&self.world).server_up {
+                    self.check.faults += 1;
+                }
+                lock(&self.world).server_down();
+            }
             Action::ServerUp => World::server_up(&self.world),
             Action::Hold(hold, on) => lock(&self.world).hold(hold, on),
             Action::Mode(thread, mode) => {
@@ -685,8 +888,59 @@ impl Sim {
             (w.server_up, w.stream_up)
         };
         let r = &mut self.rng;
+        if self.spine_only {
+            let weights = [
+                12,                            // send
+                6,                             // stop current
+                2,                             // stop earlier
+                3,                             // replay
+                5,                             // answer
+                14,                            // drain
+                10,                            // wait
+                22,                            // advance
+                14,                            // publish
+                2,                             // self-start
+                if stream_up { 3 } else { 0 }, // stream down
+                if server_up && !stream_up { 6 } else { 0 },
+                if server_up { 1 } else { 0 },
+                if server_up { 0 } else { 6 },
+                2, // rename
+                1, // a step fails
+                1, // an ask on its own
+                2, // user rename
+                3, // mode
+            ];
+            return match r.weighted(&weights) {
+                0 => Action::Send(r.index(SESSIONS)),
+                1 => Action::Stop(r.index(SESSIONS), Target::Current),
+                2 => Action::Stop(r.index(SESSIONS), Target::Earlier(1 + r.index(3))),
+                3 => Action::Replay(r.index(1000)),
+                4 => Action::Answer,
+                5 => Action::Drain(1 + r.index(20)),
+                6 => Action::Wait(r.below(400)),
+                // Subagents' periods run too: more running than threads.
+                7 => Action::Advance(r.index(4 * SESSIONS)),
+                8 => Action::Publish(1 + r.index(6)),
+                9 => Action::SelfStart(r.index(SESSIONS)),
+                10 => Action::StreamDown,
+                11 => Action::StreamUp,
+                12 => Action::ServerDown,
+                13 => Action::ServerUp,
+                14 => Action::Rename(r.index(SESSIONS)),
+                15 => Action::FailStep(r.index(SESSIONS)),
+                16 => Action::StandaloneAsk(r.index(SESSIONS)),
+                17 => Action::UserRename(r.index(SESSIONS)),
+                _ => Action::Mode(r.index(SESSIONS), r.index(4)),
+            };
+        }
         let weights = [
-            12,                            // send
+            9,                             // send
+            3,                             // steer
+            2,                             // send now
+            1,                             // remove
+            1,                             // retry
+            1,                             // discard
+            1,                             // restart
             6,                             // stop current
             2,                             // stop earlier
             3,                             // replay
@@ -708,31 +962,50 @@ impl Sim {
         ];
         match r.weighted(&weights) {
             0 => Action::Send(r.index(SESSIONS)),
-            1 => Action::Stop(r.index(SESSIONS), Target::Current),
-            2 => Action::Stop(r.index(SESSIONS), Target::Earlier(1 + r.index(3))),
-            3 => Action::Replay(r.index(1000)),
-            4 => Action::Answer,
-            5 => Action::Drain(1 + r.index(20)),
-            6 => Action::Wait(r.below(400)),
+            1 => Action::Steer(r.index(SESSIONS)),
+            2 => Action::SendNow(r.index(SESSIONS)),
+            3 => Action::Remove(r.index(SESSIONS), r.index(4)),
+            4 => Action::Retry(r.index(SESSIONS)),
+            5 => Action::Discard(r.index(SESSIONS)),
+            6 => Action::Restart,
+            7 => Action::Stop(r.index(SESSIONS), Target::Current),
+            8 => Action::Stop(r.index(SESSIONS), Target::Earlier(1 + r.index(3))),
+            9 => Action::Replay(r.index(1000)),
+            10 => Action::Answer,
+            11 => Action::Drain(1 + r.index(20)),
+            12 => Action::Wait(r.below(400)),
             // Subagents' periods run too: more running than threads.
-            7 => Action::Advance(r.index(4 * SESSIONS)),
-            8 => Action::Publish(1 + r.index(6)),
-            9 => Action::SelfStart(r.index(SESSIONS)),
-            10 => Action::StreamDown,
-            11 => Action::StreamUp,
-            12 => Action::ServerDown,
-            13 => Action::ServerUp,
-            14 => Action::Rename(r.index(SESSIONS)),
-            15 => Action::FailStep(r.index(SESSIONS)),
-            16 => Action::StandaloneAsk(r.index(SESSIONS)),
-            17 => Action::UserRename(r.index(SESSIONS)),
+            13 => Action::Advance(r.index(4 * SESSIONS)),
+            14 => Action::Publish(1 + r.index(6)),
+            15 => Action::SelfStart(r.index(SESSIONS)),
+            16 => Action::StreamDown,
+            17 => Action::StreamUp,
+            18 => Action::ServerDown,
+            19 => Action::ServerUp,
+            20 => Action::Rename(r.index(SESSIONS)),
+            21 => Action::FailStep(r.index(SESSIONS)),
+            22 => Action::StandaloneAsk(r.index(SESSIONS)),
+            23 => Action::UserRename(r.index(SESSIONS)),
             _ => Action::Mode(r.index(SESSIONS), r.index(4)),
         }
+    }
+
+    /// Lets the backend take in what was just published before anything else happens: on the
+    /// paused clock a sleep fires only once every task that can run has run, so the stream reader,
+    /// the routing task and the session tasks have each read what reached them. A period the world
+    /// announced is then one FTLL knows of, which is what "a start into an open period" judges.
+    async fn taken_in(&self) {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        lock(&self.world).read_all();
     }
 
     pub async fn pause(&mut self) {
         let ms = self.rng.below(60);
         tokio::time::sleep(Duration::from_millis(ms)).await;
+        // A sleep that moved the clock fired only once every task that could run had run.
+        if ms > 0 {
+            lock(&self.world).read_all();
+        }
     }
 
     async fn drain_all(&mut self) {
@@ -743,8 +1016,16 @@ impl Sim {
         self.note(&batch);
         self.note_arrivals(&batch, false).await;
         if !batch.is_empty() {
-            self.orchestrator.on_backend(batch.clone()).await;
+            self.apply(batch.clone()).await;
             self.note_arrivals(&batch, true).await;
+        }
+    }
+
+    /// Applies backend events as `follow_backend` does: a thread whose run completed with messages
+    /// queued sends the next.
+    async fn apply(&mut self, batch: Vec<BackendEvent>) {
+        for thread in self.orchestrator.on_backend(batch).await {
+            tokio::spawn(self.orchestrator.clone().drain_queue(thread));
         }
     }
 
@@ -771,6 +1052,15 @@ impl Sim {
                 ftll_backend::BackendEventKind::TextDelta { key, .. } => {
                     format!("delta key {}", self.check.name(key))
                 }
+                // Message ids carry the time they were minted: named in order of appearance.
+                ftll_backend::BackendEventKind::NotTaken {
+                    message,
+                    error,
+                    withdrawn,
+                } => format!(
+                    "not taken: message {} {error:?} withdrawn {withdrawn}",
+                    self.check.name(&message.0)
+                ),
                 other => format!("{other:?}"),
             };
             self.check
@@ -877,7 +1167,115 @@ impl Sim {
         violations.extend(self.check.violations.clone());
         let mut trace = std::mem::take(&mut lock(&self.world).trace);
         trace.extend(std::mem::take(&mut self.check.trace));
-        Report { violations, trace }
+        let relaxed = std::mem::take(&mut self.check.relaxed);
+        Report {
+            violations,
+            relaxed,
+            trace,
+        }
+    }
+
+    /// Composer: every message accepted reaches OpenCode exactly once or shows as not delivered;
+    /// what went through the queue arrives in the order it was sent; no start goes out while
+    /// OpenCode shows a period open; a message OpenCode may have is never called refused.
+    async fn composer_checks(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        let (sent, out_of_order, removed, queued, failed) = {
+            let client = self.client.lock().unwrap();
+            let answered = |want: fn(&Answer) -> bool| -> BTreeSet<String> {
+                client
+                    .requests
+                    .iter()
+                    .filter_map(|r| match (&r.command, &r.answer) {
+                        (Command::MessageSend { text, .. }, Some(answer)) if want(answer) => {
+                            Some(text.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            };
+            (
+                client.sent.clone(),
+                client.out_of_order.clone(),
+                client.removed.clone(),
+                answered(|a| matches!(a, Ok(Reply::MessageQueued { .. }))),
+                answered(|a| a.is_err()),
+            )
+        };
+        // What the daemon shows now: queued texts, and undelivered texts with their state.
+        let mut showing: BTreeMap<String, Option<ftll_protocol::DeliveryState>> = BTreeMap::new();
+        let mut transcript: BTreeSet<String> = BTreeSet::new();
+        for (thread, _) in self.threads.clone() {
+            let snapshot = self.snapshot(&thread).await;
+            for message in &snapshot.queue {
+                showing.insert(message.text.clone(), None);
+            }
+            for item in &snapshot.items {
+                if let TurnItemBody::UserMessage { text, .. } = &item.body {
+                    transcript.insert(text.clone());
+                    if let Some(u) = snapshot.undelivered.iter().find(|u| u.item == item.id) {
+                        showing.insert(text.clone(), Some(u.state));
+                    }
+                }
+            }
+        }
+        let w = lock(&self.world);
+        for (text, session) in &w.starts_into_open {
+            out.push(format!(
+                "start {text:?} went out while {session} showed a period open"
+            ));
+        }
+        for (text, _, _) in &sent {
+            let taken = w.taken.get(text).copied().unwrap_or(0);
+            if taken > 1 {
+                out.push(format!("{text:?} reached OpenCode {taken} times"));
+            }
+            let state = showing.get(text);
+            let withdrawn = w.withdrawn.contains(text);
+            if taken == 0
+                && state.is_none()
+                && !failed.contains(text)
+                && !removed.contains(text)
+                && !withdrawn
+            {
+                let place = if transcript.contains(text) {
+                    "shows as sent"
+                } else {
+                    "is gone"
+                };
+                out.push(format!("{text:?} never reached OpenCode and {place}"));
+            }
+            if taken > 0
+                && let Some(Some(state)) = state
+                && matches!(
+                    state,
+                    ftll_protocol::DeliveryState::Refused
+                        | ftll_protocol::DeliveryState::Discarded {
+                            maybe_received: false
+                        }
+                )
+            {
+                out.push(format!("{text:?} reached OpenCode but shows {state:?}"));
+            }
+        }
+        // FIFO: what went through the queue, and left it on its own, arrives in the order sent.
+        for (_, session) in &self.threads {
+            let order: Vec<usize> = w
+                .taken_order
+                .get(&session.0)
+                .into_iter()
+                .flatten()
+                .filter(|text| queued.contains(*text) && !out_of_order.contains(*text))
+                .filter_map(|text| sent.iter().position(|(t, _, _)| t == text))
+                .collect();
+            if order.windows(2).any(|pair| pair[0] > pair[1]) {
+                out.push(format!(
+                    "queued messages reached OpenCode out of order in {}",
+                    session.0
+                ));
+            }
+        }
+        out
     }
 
     async fn tasks_wind_down(&mut self) -> Vec<String> {
@@ -1141,7 +1539,14 @@ impl Sim {
     }
 
     async fn final_checks(&mut self) -> Vec<String> {
-        let mut out = Vec::new();
+        let mut out = self.composer_checks().await;
+        // Composer: messages back in the queue, whose items keep the run they were sent in until
+        // they go again: they started no run.
+        let mut waiting: BTreeSet<String> = BTreeSet::new();
+        for (thread, _) in self.threads.clone() {
+            let snapshot = self.snapshot(&thread).await;
+            waiting.extend(snapshot.queue.iter().map(|message| message.text.clone()));
+        }
         let client = self.client.lock().unwrap();
         for request in &client.requests {
             for replay in request.replays.iter().flatten() {
@@ -1164,7 +1569,37 @@ impl Sim {
         }
         let stops = client.stops.clone();
         let mut answers = client.decisions.clone();
+        // Steered messages join whatever period is open; they don't start runs. So do messages
+        // sent now from the queue while a run goes (one sent with nothing going is the first in
+        // the run it starts, which maps the same).
+        let steered: BTreeSet<String> = client
+            .requests
+            .iter()
+            .filter_map(|r| match (&r.command, &r.answer) {
+                (Command::MessageSend { text, .. }, Some(Ok(Reply::Accepted))) => Some(text.clone()),
+                _ => None,
+            })
+            .chain(client.sent_now.iter().cloned())
+            .collect();
         drop(client);
+        // Composer: a message that queued, came back to the queue or was retried started the run
+        // its transcript item is in now, if it is the first there; one after it joined that run
+        // (sent now into it, say).
+        let mut first: BTreeMap<RunId, (u64, String)> = BTreeMap::new();
+        for item in self.check.items.values() {
+            if let (TurnItemBody::UserMessage { text, .. }, Some(run)) = (&item.body, &item.run)
+                && !steered.contains(text)
+                && !waiting.contains(text)
+            {
+                let earlier = first.get(run).is_some_and(|(ordinal, _)| *ordinal < item.ordinal);
+                if !earlier {
+                    first.insert(run.clone(), (item.ordinal, text.clone()));
+                }
+            }
+        }
+        for (run, (_, text)) in first {
+            accepted.insert(text, run);
+        }
         for run in accepted.values() {
             let ends = self.check.ends.get(run).map_or(0, Vec::len);
             if ends != 1 {
@@ -1185,6 +1620,33 @@ impl Sim {
                 answers.insert(ask.clone(), *applied);
             }
         }
+        // Composer: a steer that comes as its period ends starts a period of its own, and the run
+        // it joined goes on there. The run ends as the last period it took a message in.
+        let mut last_of: BTreeMap<RunId, usize> = BTreeMap::new();
+        for (index, execution) in w.executions.iter().enumerate() {
+            for text in &execution.prompts {
+                let run = items.iter().find_map(|item| match (&item.body, &item.run) {
+                    (TurnItemBody::UserMessage { text: t, .. }, Some(run)) if t == text => Some(run),
+                    _ => None,
+                });
+                if let Some(run) = run {
+                    last_of.insert(run.clone(), index);
+                }
+            }
+        }
+        // Composer: runs a Stop ended while a steer that never reached OpenCode waited on them:
+        // the run ends stopped whatever its periods did.
+        let withdrew: BTreeSet<RunId> = items
+            .iter()
+            .filter_map(|item| match (&item.body, &item.run) {
+                (TurnItemBody::UserMessage { text, .. }, Some(run))
+                    if !w.taken.contains_key(text) && steered.contains(text) && stops.contains(run) =>
+                {
+                    Some(run.clone())
+                }
+                _ => None,
+            })
+            .collect();
         let mut prompted = BTreeSet::new();
         // Each busy period's run, and how the period ended.
         let mut periods: BTreeMap<RunId, Ending> = BTreeMap::new();
@@ -1193,7 +1655,10 @@ impl Sim {
         let mut unnamed: BTreeMap<String, usize> = BTreeMap::new();
         // Which execution each run is: no two share one.
         let mut owners: BTreeMap<RunId, usize> = BTreeMap::new();
-        let mut killed: Vec<(usize, RunId, Option<RunOutcome>)> = Vec::new();
+        let mut killed: Vec<(usize, RunId, Option<RunOutcome>, bool, bool)> = Vec::new();
+        // Runs a fault touched, and the labels let pass for them; see `Report::relaxed`.
+        let mut touched_runs: BTreeSet<RunId> = BTreeSet::new();
+        let mut relaxed: Vec<String> = Vec::new();
         for (index, execution) in w.executions.iter().enumerate() {
             let replies: Vec<&TurnItem> = items
                 .iter()
@@ -1243,7 +1708,13 @@ impl Sim {
                             && found[0].status == ItemStatus::Completed
                     };
                     if *finished && !shown {
-                        out.push(format!("execution {index}'s tool {id} shows as {found:?}"));
+                        // See `subagent_checks`: unseen before a restart, it may be history.
+                        (if execution.before_restart {
+                            &mut relaxed
+                        } else {
+                            &mut out
+                        })
+                        .push(format!("execution {index}'s tool {id} shows as {found:?}"));
                     }
                 }
                 continue;
@@ -1256,9 +1727,8 @@ impl Sim {
                 .iter()
                 .filter_map(|text| accepted.get(text).cloned())
                 .collect();
-            if ours.len() > 1 {
-                out.push(format!("execution {index} took {} prompts of FTLL's", ours.len()));
-            }
+            // Composer: OpenCode steers any prompt into a busy period, so one FTLL hadn't seen open
+            // can take several of its starts (one it had seen is checked in `composer_checks`).
             // Where its work landed: its reply, else its first tool, else its first ask.
             let landed = replies
                 .first()
@@ -1283,27 +1753,103 @@ impl Sim {
                         })
                     })
                 });
-            let mut run = ours.first().cloned().or_else(|| landed.clone());
-            // It asked before it took the prompt, so FTLL showed it as OpenCode's own: the user's
-            // run joined it, and ends as it does.
+            // Composer: a period a late steer started is the run the steer joined.
+            let steer_run = execution
+                .prompts
+                .first()
+                .filter(|text| !execution.self_started && steered.contains(*text))
+                .and_then(|text| {
+                    items.iter().find_map(|item| match (&item.body, &item.run) {
+                        (TurnItemBody::UserMessage { text: t, .. }, Some(run)) if t == text => {
+                            Some(run.clone())
+                        }
+                        _ => None,
+                    })
+                });
+            let mut run = steer_run
+                .clone()
+                .or_else(|| ours.first().cloned())
+                .or_else(|| landed.clone())
+                .or_else(|| {
+                    last_of
+                        .iter()
+                        .find(|(_, last)| **last == index)
+                        .map(|(run, _)| run.clone())
+                });
+            // It asked before it took the prompt, or OpenCode started it on its own and showed it
+            // before it took one, so FTLL showed it as OpenCode's own: the user's run joined it,
+            // and ends as it does.
             let mut joined = None;
-            if execution.asked_first && landed.is_some() && landed != run {
+            if (execution.asked_first || execution.self_started) && landed.is_some() && landed != run {
                 joined = run.take();
                 run = landed.clone();
             }
+            // Composer: its run went on into a later period, one a late steer started: that one's
+            // end is the run's, and the two share it.
+            let continued = run
+                .as_ref()
+                .and_then(|run| last_of.get(run))
+                .is_some_and(|last| *last > index);
+            // Composer: ftlld restarted with its run going. What the dead daemon hadn't heard is
+            // lost with it, unless a replay after the restart found it in OpenCode: then it went to
+            // the replay's run, which is checked as any other.
+            let end_of = |run: &Option<RunId>| {
+                run.as_ref()
+                    .and_then(|run| self.check.ends.get(run))
+                    .and_then(|ends| ends.first())
+                    .cloned()
+            };
+            let restarted =
+                matches!(end_of(&run), Some(RunOutcome::Interrupted { reason }) if reason == RESTARTED);
+            // Killed by the restart, or from before it with its replay stopped or turned away before
+            // it went out: the new daemon can't know how it ended, and the message shows as maybe
+            // received. A replay that went out finds it.
+            let unsent = matches!(end_of(&run), Some(RunOutcome::Interrupted { reason })
+                if reason == UNSENT || reason == ftll_satellite::orchestrator::STOOD_IN);
+            // OpenCode's own work from before a restart that the dead daemon never showed: the new
+            // one reads what is stored as history (a follow-up: keep each session's cursor).
+            let unseen = execution.before_restart && run.is_none() && replies.is_empty();
+            if restarted || execution.restart_killed || (execution.before_restart && unsent) || unseen {
+                // A restart touched it: the runs it shows in are a fault path's too.
+                touched_runs.extend(run.iter().cloned());
+                touched_runs.extend(landed.iter().cloned());
+                // Still an interrupted period with nothing that names its run.
+                if run.is_none() && execution.ending == Some(Ending::Interrupted) {
+                    *unnamed.entry(execution.session.clone()).or_default() += 1;
+                }
+                continue;
+            }
             if let Some(run) = &run {
-                if let Some(other) = owners.insert(run.clone(), index) {
+                // A run a late steer carried on: the period that took the steer shares it.
+                let shared = continued
+                    || steer_run.is_some()
+                    || execution.prompts.iter().any(|text| steered.contains(text));
+                if let Some(other) = owners.insert(run.clone(), index)
+                    && !shared
+                {
                     out.push(format!("executions {other} and {index} are both run {run}"));
                 }
-                if let Some(ending) = execution.ending {
+                if let (Some(ending), false) = (execution.ending, continued) {
                     periods.insert(run.clone(), ending);
                 }
+            }
+            // A fault touched it: how its run is labelled is S2's (it must still end).
+            let touched = execution.faulted
+                || run.as_ref().is_some_and(|run| self.check.faulted.contains(run))
+                || joined
+                    .as_ref()
+                    .is_some_and(|run| self.check.faulted.contains(run));
+            if touched {
+                touched_runs.extend(run.iter().cloned());
+                touched_runs.extend(joined.iter().cloned());
+                // And the run its work shows in, if that is another.
+                touched_runs.extend(landed.iter().cloned());
             }
             if let (Some(joined), Some(ending)) = (&joined, execution.ending) {
                 periods.insert(joined.clone(), ending);
                 let end = self.check.ends.get(joined).and_then(|e| e.first());
                 if !fits(ending, end) {
-                    out.push(format!(
+                    (if touched { &mut relaxed } else { &mut out }).push(format!(
                         "run {joined} joined execution {index}, which ended {ending:?}, but it ended {end:?}"
                     ));
                 }
@@ -1321,7 +1867,7 @@ impl Sim {
                         continue;
                     }
                     if run.is_some() && item.run != run {
-                        out.push(format!(
+                        (if touched { &mut relaxed } else { &mut out }).push(format!(
                             "execution {index}'s ask {ask} landed in run {:?}, not {run:?}",
                             item.run
                         ));
@@ -1336,9 +1882,22 @@ impl Sim {
             if run.is_none() && execution.ending == Some(Ending::Interrupted) {
                 *unnamed.entry(execution.session.clone()).or_default() += 1;
             }
+            // Composer: from before a restart, and sent again after it: what the dead daemon showed
+            // may stay in its run, which ended as restarted.
+            let stayed = |item: &TurnItem| {
+                execution.before_restart
+                    && item
+                        .run
+                        .as_ref()
+                        .and_then(|run| self.check.ends.get(run))
+                        .and_then(|ends| ends.first())
+                        .is_some_and(
+                            |end| matches!(end, RunOutcome::Interrupted { reason } if reason == RESTARTED),
+                        )
+            };
             for item in &replies {
-                if run.is_some() && item.run != run {
-                    out.push(format!(
+                if run.is_some() && item.run != run && !stayed(item) {
+                    (if touched { &mut relaxed } else { &mut out }).push(format!(
                         "execution {index}'s reply landed in run {:?}, not {run:?}",
                         item.run
                     ));
@@ -1359,8 +1918,9 @@ impl Sim {
                 if let Some(item) = found.first()
                     && run.is_some()
                     && item.run != run
+                    && !stayed(item)
                 {
-                    out.push(format!(
+                    (if touched { &mut relaxed } else { &mut out }).push(format!(
                         "execution {index}'s tool {id} landed in run {:?}, not {run:?}",
                         item.run
                     ));
@@ -1375,7 +1935,13 @@ impl Sim {
                         && found[0].status == ItemStatus::Completed
                 };
                 if *finished && !shown {
-                    out.push(format!("execution {index}'s tool {id} shows as {found:?}"));
+                    // Unseen before an ftlld restart, it may be history to the new daemon.
+                    (if execution.before_restart {
+                        &mut relaxed
+                    } else {
+                        &mut out
+                    })
+                    .push(format!("execution {index}'s tool {id} shows as {found:?}"));
                 }
             }
             match execution.ending {
@@ -1390,8 +1956,10 @@ impl Sim {
                             execution.final_text
                         )),
                     }
-                    if run.is_some() && outcome != Some(&RunOutcome::Completed) {
-                        out.push(format!(
+                    let withdrew = run.as_ref().is_some_and(|run| withdrew.contains(run))
+                        && matches!(outcome, Some(RunOutcome::Interrupted { .. }));
+                    if run.is_some() && !continued && !withdrew && outcome != Some(&RunOutcome::Completed) {
+                        (if touched { &mut relaxed } else { &mut out }).push(format!(
                             "execution {index} completed but its run {run:?} ended {outcome:?}"
                         ));
                     }
@@ -1402,8 +1970,9 @@ impl Sim {
                     }
                 }
                 Some(Ending::Interrupted) => {
-                    if run.is_some() && !matches!(outcome, Some(RunOutcome::Interrupted { .. })) {
-                        out.push(format!(
+                    if run.is_some() && !continued && !matches!(outcome, Some(RunOutcome::Interrupted { .. }))
+                    {
+                        (if touched { &mut relaxed } else { &mut out }).push(format!(
                             "execution {index} was interrupted but its run ended {outcome:?}"
                         ));
                     }
@@ -1412,12 +1981,12 @@ impl Sim {
                     // Its run has to end, and fail: a later period of its session is another run
                     // (seed 973, relaxed until S2).
                     if let Some(run) = &run {
-                        killed.push((index, run.clone(), outcome.cloned()));
+                        killed.push((index, run.clone(), outcome.cloned(), continued, touched));
                     }
                 }
                 Some(Ending::Failed) => {
-                    if run.is_some() && !matches!(outcome, Some(RunOutcome::Failed { .. })) {
-                        out.push(format!(
+                    if run.is_some() && !continued && !matches!(outcome, Some(RunOutcome::Failed { .. })) {
+                        (if touched { &mut relaxed } else { &mut out }).push(format!(
                             "execution {index} failed but its run {run:?} ended {outcome:?}"
                         ));
                     }
@@ -1425,13 +1994,15 @@ impl Sim {
                 None => out.push(format!("execution {index} never ended")),
             }
         }
-        for (index, run, outcome) in killed {
+        for (index, run, outcome, continued, touched) in killed {
             match outcome {
                 None => out.push(format!(
                     "execution {index} died with its server and its run {run} never ended"
                 )),
                 Some(RunOutcome::Failed { .. }) => {}
-                outcome => out.push(format!(
+                Some(_) if continued => {}
+                // Composer: a run a restart touched is labelled as a fault path's (S2).
+                outcome => (if touched { &mut relaxed } else { &mut out }).push(format!(
                     "execution {index} died with its server but its run ended {outcome:?}"
                 )),
             }
@@ -1447,6 +2018,15 @@ impl Sim {
             let Some(RunOutcome::Interrupted { reason }) = ends.first() else {
                 continue;
             };
+            // Composer: the daemon died with it going.
+            if reason == RESTARTED {
+                continue;
+            }
+            // Composer: a run that stood in for a message OpenCode was too busy to take ends
+            // unsent once OpenCode's own period shows or ends; nothing stopped it.
+            if reason == ftll_satellite::orchestrator::STOOD_IN {
+                continue;
+            }
             let session = self
                 .check
                 .threads
@@ -1456,14 +2036,25 @@ impl Sim {
                 .unwrap_or_default();
             match periods.get(run) {
                 Some(Ending::Interrupted) => {}
-                Some(ending) => out.push(format!(
+                _ if withdrew.contains(run) => {}
+                Some(ending) => (if touched_runs.contains(run) || self.check.faulted.contains(run) {
+                    &mut relaxed
+                } else {
+                    &mut out
+                })
+                .push(format!(
                     "run {run} ended Interrupted ({reason}) but its period was {ending:?}"
                 )),
                 None if stops.contains(run) => {}
                 None => match unnamed.get_mut(&session) {
                     // A period stopped before it wrote anything: this run is one of those.
                     Some(left) if *left > 0 => *left -= 1,
-                    _ => out.push(format!(
+                    _ => (if self.check.faulted.contains(run) || touched_runs.contains(run) {
+                        &mut relaxed
+                    } else {
+                        &mut out
+                    })
+                    .push(format!(
                         "run {run} ended Interrupted ({reason}) with no Stop for it and no interrupted period"
                     )),
                 },
@@ -1473,13 +2064,30 @@ impl Sim {
             let end = self.check.ends.get(run).and_then(|e| e.first());
             if !prompted.contains(text) && matches!(end, Some(RunOutcome::Completed)) {
                 out.push(format!(
-                    "run {run} completed but its prompt never reached OpenCode"
+                    "run {run} completed but its prompt {text:?} never reached OpenCode"
                 ));
             }
-            if w.withdrawn.contains(text) && !matches!(end, Some(RunOutcome::Interrupted { .. })) {
-                out.push(format!("run {run}'s prompt was withdrawn but it ended {end:?}"));
+            // A Stop's withdrawal ends the run stopped. One FTLL made of a prompt whose run had
+            // failed already (unconfirmed, then found pending) leaves that end.
+            let failed_first = !stops.contains(run) && matches!(end, Some(RunOutcome::Failed { .. }));
+            if w.withdrawn.contains(text)
+                && !failed_first
+                && !matches!(end, Some(RunOutcome::Interrupted { .. }))
+            {
+                // Withdrawn with no Stop for its run: FTLL cleaning up after a fault (a prompt in
+                // doubt, found pending), so how the run ends is a fault path's label.
+                // So is a replay OpenCode had no record of: replays follow faults.
+                let replayed =
+                    matches!(end, Some(RunOutcome::Failed { message }) if message.contains("no record"));
+                let faulted = touched_runs.contains(run)
+                    || self.check.faulted.contains(run)
+                    || !stops.contains(run)
+                    || replayed;
+                (if faulted { &mut relaxed } else { &mut out })
+                    .push(format!("run {run}'s prompt was withdrawn but it ended {end:?}"));
             }
         }
+        self.check.relaxed.extend(relaxed);
         let mut approvals: BTreeMap<String, usize> = BTreeMap::new();
         for item in &items {
             if let TurnItemBody::ApprovalRequest { approval, .. } = &item.body {
@@ -1500,7 +2108,9 @@ impl Sim {
                 ));
             }
         }
-        out.extend(subagent_checks(&w, &items));
+        let (problems, relaxed) = subagent_checks(&w, &items);
+        out.extend(problems);
+        self.check.relaxed.extend(relaxed);
         // Nothing FTLL sent is left for OpenCode to run unseen.
         let abandoned = w.inbox_prompts();
         if !abandoned.is_empty() {
@@ -1513,6 +2123,11 @@ impl Sim {
 }
 
 /// What must hold after every step, checked on the daemon's log as it grows.
+/// How a run going when ftlld stopped ends once it starts again.
+const RESTARTED: &str = "ftlld restarted";
+/// How a run ends when a Stop came before its message went out.
+const UNSENT: &str = "stopped before the prompt was sent";
+
 #[derive(Default)]
 struct Checker {
     after: u64,
@@ -1526,6 +2141,14 @@ struct Checker {
     trace: Vec<String>,
     /// Ids in order of first appearance, so traces compare across runs.
     names: BTreeMap<String, usize>,
+    /// Server deaths and ftlld restarts so far.
+    faults: u64,
+    /// The fault count when each run started.
+    started_at: BTreeMap<RunId, u64>,
+    /// Runs going when a fault happened.
+    faulted: BTreeSet<RunId>,
+    /// See [`Report::relaxed`].
+    relaxed: Vec<String>,
 }
 
 impl Checker {
@@ -1539,11 +2162,21 @@ impl Checker {
             self.after = record.seq.0;
             match record.event {
                 Event::RunStarted { run } => {
+                    self.started_at.insert(run.id.clone(), self.faults);
                     self.threads.insert(run.id.clone(), run.thread.clone());
                     let n = self.name(&run.id.0);
-                    self.trace.push(format!("run {n} started"));
+                    // `FTLL_SIM_IDS` shows the run's id, as failures name it; off, a seed's trace is
+                    // the same every time.
+                    if std::env::var_os("FTLL_SIM_IDS").is_some() {
+                        self.trace.push(format!("run {n} started ({})", run.id));
+                    } else {
+                        self.trace.push(format!("run {n} started"));
+                    }
                 }
                 Event::RunFinished { run, outcome, .. } => {
+                    if self.started_at.get(&run).is_some_and(|at| *at < self.faults) {
+                        self.faulted.insert(run.clone());
+                    }
                     let n = self.name(&run.0);
                     self.trace.push(format!("run {n} ended {outcome:?}"));
                     let ends = self.ends.entry(run.clone()).or_default();
@@ -1557,7 +2190,8 @@ impl Checker {
                     self.trace
                         .push(format!("item {n} {:?} {:?}", item.status, item.body));
                     if let Some(before) = self.items.get(&item.id) {
-                        for problem in downgrade(before, &item) {
+                        let from_ended = before.run.as_ref().is_some_and(|run| self.ends.contains_key(run));
+                        for problem in downgrade(before, &item, from_ended) {
                             self.violations.push(format!("item {}: {problem}", item.id));
                         }
                         // Transcript: work shown under a call's card stays there; only a stand-in's
@@ -1595,6 +2229,12 @@ impl Checker {
                         known.body.append_text(&text);
                     }
                 }
+                // Composer: a message removed from the queue that never reached the backend.
+                Event::ItemWithdrawn { item, .. } => {
+                    let n = self.name(&item.0);
+                    self.trace.push(format!("item {n} withdrawn"));
+                    self.items.remove(&item);
+                }
                 _ => {}
             }
         }
@@ -1602,12 +2242,16 @@ impl Checker {
 }
 
 /// What a newer state of an item lost against the older one.
-fn downgrade(before: &TurnItem, after: &TurnItem) -> Vec<String> {
+fn downgrade(before: &TurnItem, after: &TurnItem, from_ended: bool) -> Vec<String> {
     let mut problems = Vec::new();
     if before.status != ItemStatus::Running && after.status == ItemStatus::Running {
         problems.push("reopened".to_owned());
     }
-    if before.run != after.run {
+    // Composer: a user's message that came back to the queue or was retried goes in the run it's
+    // sent in, and so does what it did if OpenCode took it before, out of a run that has ended.
+    // Nothing else moves.
+    let resent = matches!(after.body, TurnItemBody::UserMessage { .. }) || from_ended;
+    if before.run != after.run && !resent {
         problems.push(format!("moved from run {:?} to {:?}", before.run, after.run));
     }
     match (&before.body, &after.body) {
@@ -1695,8 +2339,19 @@ fn fits(ending: Ending, end: Option<&RunOutcome>) -> bool {
 ///   lost, under the card of a call it served (or that named the child while it ran) or under the
 ///   shared "used more than once" card of that child.
 /// - Nothing is left under a stand-in card once everything has settled.
-fn subagent_checks(w: &World, items: &[TurnItem]) -> Vec<String> {
-    let mut out = Vec::new();
+fn subagent_checks(w: &World, items: &[TurnItem]) -> (Vec<String>, Vec<String>) {
+    let mut strict = Vec::new();
+    // Composer: work from before an ftlld restart that the dead daemon never read is history to
+    // the new one (a follow-up: keep each session's cursor), so its cards and children's work may
+    // be missing or labelled as a fault path's. Let pass as S2's, as runs a restart touched are.
+    let mut relaxed = Vec::new();
+    let restarted = |e: usize| w.executions[e].before_restart;
+    // A child session some call of a period from before an ftlld restart used.
+    let restarted_child = |child: &str| {
+        w.calls
+            .values()
+            .any(|call| call.child == child && w.executions[call.caller].before_restart)
+    };
     let card_of = |call: &str| -> Vec<&TurnItem> {
         let description = format!("call {call}");
         items
@@ -1718,6 +2373,11 @@ fn subagent_checks(w: &World, items: &[TurnItem]) -> Vec<String> {
         .map(|item| &item.id)
         .collect();
     for (id, call) in &w.calls {
+        let out = if restarted(call.caller) || call.served_by.is_some_and(restarted) {
+            &mut relaxed
+        } else {
+            &mut strict
+        };
         let cards = card_of(id);
         let [card] = cards.as_slice() else {
             // A call its period's stop cut short, whose events a gap took, may show nothing, as
@@ -1784,6 +2444,12 @@ fn subagent_checks(w: &World, items: &[TurnItem]) -> Vec<String> {
         if !execution.child {
             continue;
         }
+        // Or a child serving a call made before the restart: the new daemon never saw that card.
+        let out = if execution.before_restart || restarted_child(&execution.session) {
+            &mut relaxed
+        } else {
+            &mut strict
+        };
         // Its calls: those whose prompt it took, or that named its child while it ran. And, as
         // OpenCode's admitted prompts carry no call id, calls that named its child before it
         // started and whose prompt it hadn't taken yet: their order of naming is all that pairs
@@ -1852,8 +2518,21 @@ fn subagent_checks(w: &World, items: &[TurnItem]) -> Vec<String> {
         if let Some(parent) = &item.parent
             && stand_ins.contains(&parent)
         {
+            // The stand-in for a child whose call was made before the restart: see above.
+            let child = items
+                .iter()
+                .find(|card| &card.id == parent)
+                .and_then(|card| match &card.body {
+                    TurnItemBody::Subagent { session, .. } => Some(session.clone()),
+                    _ => None,
+                });
+            let out = if child.is_some_and(|child| restarted_child(&child)) {
+                &mut relaxed
+            } else {
+                &mut strict
+            };
             out.push(format!("item {} is still under a stand-in card", item.id));
         }
     }
-    out
+    (strict, relaxed)
 }

@@ -1,0 +1,353 @@
+//! Files and images waiting to go with the next message: pasted, dropped or picked. Their bytes
+//! are read by `ftll_client::Device`, never here; a long paste becomes a text file.
+
+use std::path::PathBuf;
+
+use bytes::Bytes;
+use ftll_client::{Budget, LocalFile};
+use ftll_protocol::composer::{MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, MAX_MESSAGE_BYTES};
+use ftll_protocol::{Attachment, AttachmentKind};
+use rune::{ClipboardContent, El, FileDialogOptions, Tx, col, row};
+
+use crate::app::State;
+use crate::theme::{Theme, glass, motion, parts, radius, size, space, text};
+
+/// Pasted text this long or longer goes as a file instead of into the prompt.
+pub const LONG_PASTE_BYTES: usize = 32 * 1024;
+
+#[derive(Debug, Clone, PartialEq)]
+enum Source {
+    Bytes {
+        mime: String,
+        /// Shared with the command that sends it; never copied.
+        data: Bytes,
+    },
+    /// A path on the daemon's machine.
+    Path(String),
+}
+
+/// An attachment in the composer, not sent yet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pending {
+    pub id: u64,
+    pub name: String,
+    pub kind: AttachmentKind,
+    pub size: Option<u64>,
+    source: Source,
+}
+
+impl Pending {
+    pub fn bytes(id: u64, name: String, mime: String, data: impl Into<Bytes>) -> Self {
+        let data = data.into();
+        let kind = if mime.starts_with("image/") {
+            AttachmentKind::Image
+        } else {
+            AttachmentKind::File
+        };
+        Self {
+            id,
+            name,
+            kind,
+            size: Some(data.len() as u64),
+            source: Source::Bytes { mime, data },
+        }
+    }
+
+    pub fn path(id: u64, path: String) -> Self {
+        Self {
+            id,
+            name: path.clone(),
+            kind: AttachmentKind::Path,
+            size: None,
+            source: Source::Path(path),
+        }
+    }
+
+    pub fn from_local(id: u64, file: LocalFile) -> Self {
+        match file {
+            LocalFile::File { name, mime, data } => Self::bytes(id, name, mime, data),
+            LocalFile::Folder { path } => Self::path(id, path),
+        }
+    }
+
+    pub fn attachment(&self) -> Attachment {
+        match &self.source {
+            Source::Bytes { mime, data } => Attachment::Inline {
+                name: self.name.clone(),
+                mime: mime.clone(),
+                data: data.clone(),
+            },
+            Source::Path(path) => Attachment::Path { path: path.clone() },
+        }
+    }
+}
+
+fn size_label(size: Option<u64>) -> String {
+    match size {
+        None => String::new(),
+        Some(bytes) if bytes < 1024 => format!(" · {bytes} B"),
+        Some(bytes) if bytes < 1024 * 1024 => format!(" · {} KB", bytes / 1024),
+        Some(bytes) => format!(" · {:.1} MB", bytes as f64 / (1024.0 * 1024.0)),
+    }
+}
+
+fn megabytes(bytes: usize) -> usize {
+    bytes / (1024 * 1024)
+}
+
+impl State {
+    /// Whether the draft can take `more` attachments, one of them `bytes` long, within the
+    /// message's limits. Checked before anything is copied.
+    pub(crate) fn room_for(&self, bytes: usize, more: usize) -> Result<(), String> {
+        if bytes > MAX_ATTACHMENT_BYTES {
+            return Err(format!(
+                "it's {} MB; one attachment can be at most {} MB",
+                megabytes(bytes),
+                megabytes(MAX_ATTACHMENT_BYTES)
+            ));
+        }
+        let count = self.composer.attachments.len() + self.composer.reading.len() + more;
+        if count > MAX_ATTACHMENTS {
+            return Err(format!(
+                "a message can carry at most {MAX_ATTACHMENTS} attachments"
+            ));
+        }
+        let total = self.attached_bytes();
+        if total + bytes > MAX_MESSAGE_BYTES {
+            return Err(format!(
+                "the attachments would come to {} MB; a message can carry at most {} MB",
+                megabytes(total + bytes),
+                megabytes(MAX_MESSAGE_BYTES)
+            ));
+        }
+        // Files still being read share what's left; this takes its part before they do.
+        if let Some(budget) = &self.composer.budget
+            && !self.composer.reading.is_empty()
+            && !budget.claim(bytes)
+        {
+            return Err(format!(
+                "files still being read leave room for only {} MB more",
+                megabytes(budget.left())
+            ));
+        }
+        Ok(())
+    }
+
+    fn attached_bytes(&self) -> usize {
+        self.composer
+            .attachments
+            .iter()
+            .filter_map(|a| a.size)
+            .sum::<u64>() as usize
+    }
+
+    /// The room every read on its way for this draft shares: the one already open, or, with none
+    /// on their way, what the message has left.
+    fn read_budget(&mut self) -> Budget {
+        if !self.composer.reading.is_empty()
+            && let Some(budget) = &self.composer.budget
+        {
+            return budget.clone();
+        }
+        let budget = Budget::new(MAX_MESSAGE_BYTES.saturating_sub(self.attached_bytes()));
+        self.composer.budget = Some(budget.clone());
+        budget
+    }
+
+    /// Reads each path on this machine; each becomes an attachment when its bytes arrive, if the
+    /// draft it was attached to is still the one in the field.
+    pub fn attach_paths(&mut self, paths: &[PathBuf]) {
+        let Some(device) = self.device.clone() else {
+            self.notice = Some("Attaching files needs the desktop app.".into());
+            return;
+        };
+        if let Err(why) = self.room_for(0, paths.len()) {
+            self.notice = Some(format!("Couldn't attach: {why}"));
+            return;
+        }
+        let budget = self.read_budget();
+        for path in paths {
+            let id = self.composer.next_id();
+            let owner = super::ReadFor {
+                thread: self.selected.clone(),
+                generation: self.composer.generation,
+            };
+            self.composer.reading.insert(id, owner);
+            device.read(id, path.clone(), budget.clone());
+        }
+    }
+
+    pub fn remove_attachment(&mut self, id: u64) {
+        let removed: u64 = self
+            .composer
+            .attachments
+            .iter()
+            .filter(|a| a.id == id)
+            .filter_map(|a| a.size)
+            .sum();
+        self.composer.attachments.retain(|a| a.id != id);
+        if let Some(budget) = &self.composer.budget
+            && !self.composer.reading.is_empty()
+        {
+            budget.release(removed as usize);
+        }
+    }
+
+    /// Takes a paste the field shouldn't type in: images, files, and text too long for a prompt.
+    pub fn paste(&mut self, content: &ClipboardContent) -> bool {
+        if let Some(image) = content.image() {
+            if let Err(why) = self.room_for(image.png().len(), 1) {
+                self.notice = Some(format!("Couldn't attach the pasted image: {why}"));
+                return true;
+            }
+            let id = self.composer.next_id();
+            let name = format!("pasted-image-{id}.png");
+            self.composer.attachments.push(Pending::bytes(
+                id,
+                name,
+                "image/png".into(),
+                image.png().to_vec(),
+            ));
+            return true;
+        }
+        if !content.files().is_empty() {
+            let files = content.files().to_vec();
+            self.attach_paths(&files);
+            return true;
+        }
+        let pasted = content.text();
+        if pasted.len() >= LONG_PASTE_BYTES {
+            if let Err(why) = self.room_for(pasted.len(), 1) {
+                self.notice = Some(format!("Couldn't attach the pasted text: {why}"));
+                return true;
+            }
+            let id = self.composer.next_id();
+            let name = format!("pasted-text-{id}.txt");
+            self.composer.attachments.push(Pending::bytes(
+                id,
+                name,
+                "text/plain".into(),
+                pasted.as_bytes().to_vec(),
+            ));
+            return true;
+        }
+        false
+    }
+}
+
+/// The attach button: a native picker for files and folders.
+pub fn attach_button(th: &Theme) -> El {
+    motion::hover(
+        row()
+            .key("attach")
+            .role("button")
+            .label("Attach files")
+            .hit()
+            .focusable(true)
+            .size(size::PILL, size::PILL)
+            .center()
+            .radius(radius::CHIP),
+        th.hover,
+    )
+    .child(parts::glyph(parts::Glyph::Paperclip, th.ink2))
+    .on_press_tx(|_: &mut State, tx: &mut Tx| {
+        let options = FileDialogOptions {
+            title: "Attach files".into(),
+            ..FileDialogOptions::default()
+        }
+        .allow_directories(true);
+        tx.open_files(options, |s: &mut State, picked, _| {
+            if let Ok(Some(paths)) = picked {
+                s.attach_paths(&paths);
+            }
+        });
+    })
+}
+
+/// Pending attachments as removable chips.
+pub fn strip(s: &State, th: &Theme) -> Option<El> {
+    if s.composer.attachments.is_empty() {
+        return None;
+    }
+    // One per line, each inside the card: a long name ends in an ellipsis.
+    let mut strip = col()
+        .key("attachments")
+        .w_full()
+        .px(space::X3)
+        .pt(space::X3)
+        .gap(space::X1)
+        .items_start();
+    for pending in &s.composer.attachments {
+        let icon = match pending.kind {
+            AttachmentKind::Image => "Image",
+            AttachmentKind::File => "File",
+            AttachmentKind::Path => "Folder, by path",
+        };
+        let id = pending.id;
+        strip = strip.child(
+            glass::well(
+                th,
+                row()
+                    .key(format!("attachment-{id}"))
+                    .max_w(480.0)
+                    .min_w(0.0)
+                    .shrink()
+                    .pl(space::X2)
+                    .gap(space::X2)
+                    .center_y(),
+                radius::CHIP,
+            )
+            .child(text::line(th, icon, text::UI).color(th.ink3))
+            .child(
+                text::clipped(
+                    th,
+                    format!("{}{}", pending.name, size_label(pending.size)),
+                    text::UI,
+                )
+                .color(th.ink)
+                .shrink()
+                .min_w(0.0),
+            )
+            .child(
+                super::chip(th, &format!("remove-attachment-{id}"), "×")
+                    .label(format!("Remove {}", pending.name))
+                    .on_press(move |s: &mut State| s.remove_attachment(id)),
+            ),
+        );
+    }
+    Some(strip)
+}
+
+/// Files dropped anywhere on the composer attach.
+pub fn drop_target(card: El) -> El {
+    card.on_drop_files(|s: &mut State, paths, _| s.attach_paths(paths))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_files_become_inline_attachments_and_folders_paths() {
+        let file = Pending::from_local(
+            1,
+            LocalFile::File {
+                name: "a.png".into(),
+                mime: "image/png".into(),
+                data: vec![1, 2].into(),
+            },
+        );
+        assert_eq!(file.kind, AttachmentKind::Image);
+        assert_eq!(
+            file.attachment(),
+            Attachment::Inline {
+                name: "a.png".into(),
+                mime: "image/png".into(),
+                data: vec![1, 2].into()
+            }
+        );
+        let folder = Pending::from_local(2, LocalFile::Folder { path: "/src".into() });
+        assert_eq!(folder.attachment(), Attachment::Path { path: "/src".into() });
+        assert_eq!(size_label(Some(2048)), " · 2 KB");
+    }
+}

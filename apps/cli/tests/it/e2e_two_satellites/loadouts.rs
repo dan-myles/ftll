@@ -354,6 +354,8 @@ async fn run(
         Command::MessageSend {
             thread: thread.clone(),
             text: text.into(),
+            attachments: Default::default(),
+            delivery: Default::default(),
         },
     )
     .await;

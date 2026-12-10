@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 
-use ftll_backend::{BackendError, Result, SessionId};
+use ftll_backend::{BackendError, Prompt, Result, SessionId};
 use ftll_protocol::{Answers, ApprovalDecision, ApprovalId};
 use serde_json::Value;
 
@@ -18,8 +18,23 @@ pub type Call<T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'static>>;
 
 pub trait Api: Send + Sync + 'static {
     fn create_session(&self, directory: String, model: Option<String>) -> Call<SessionId>;
-    /// Sends a prompt under the client-chosen message id `id`; answers once OpenCode admitted it.
-    fn prompt(&self, session: SessionId, id: String, text: String) -> Call<()>;
+    /// Sends a prompt under `id`, the message id FTLL chose for it, which OpenCode keeps as its
+    /// inbox id and user message id; answers once OpenCode admitted it.
+    fn prompt(&self, session: SessionId, id: String, prompt: Prompt) -> Call<()>;
+    /// A new message id in OpenCode's own format, for a prompt FTLL names before sending it.
+    fn message_id(&self) -> String {
+        crate::ids::ascending_id("msg")
+    }
+    /// Runs slash command `name`.
+    fn command(&self, session: SessionId, name: String, arguments: String) -> Call<()> {
+        let _ = (session, name, arguments);
+        Box::pin(async { Err(BackendError::Other("slash commands aren't available here".into())) })
+    }
+    /// Summarizes the session's history.
+    fn compact(&self, session: SessionId) -> Call<()> {
+        let _ = session;
+        Box::pin(async { Err(BackendError::Other("compacting isn't available here".into())) })
+    }
     /// Whether a running execution was stopped.
     fn interrupt(&self, session: SessionId) -> Call<bool>;
     /// Withdraws a prompt OpenCode hasn't taken into its work yet.
@@ -152,12 +167,26 @@ pub trait Api: Send + Sync + 'static {
 impl Api for Client {
     fn create_session(&self, directory: String, model: Option<String>) -> Call<SessionId> {
         let client = self.clone();
-        Box::pin(async move { client.create_session(&directory, model.as_deref()).await })
+        let config = ftll_backend::SessionConfig {
+            model,
+            ..ftll_backend::SessionConfig::default()
+        };
+        Box::pin(async move { client.create_session(&directory, &config).await })
     }
 
-    fn prompt(&self, session: SessionId, id: String, text: String) -> Call<()> {
+    fn prompt(&self, session: SessionId, id: String, prompt: Prompt) -> Call<()> {
         let client = self.clone();
-        Box::pin(async move { client.prompt(&session, &id, &text).await })
+        Box::pin(async move { client.prompt(&session, &id, &prompt).await })
+    }
+
+    fn command(&self, session: SessionId, name: String, arguments: String) -> Call<()> {
+        let client = self.clone();
+        Box::pin(async move { client.command(&session, &name, &arguments).await })
+    }
+
+    fn compact(&self, session: SessionId) -> Call<()> {
+        let client = self.clone();
+        Box::pin(async move { client.compact(&session).await })
     }
 
     fn interrupt(&self, session: SessionId) -> Call<bool> {

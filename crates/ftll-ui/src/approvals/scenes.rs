@@ -41,6 +41,7 @@ fn open(s: &mut State, status: ThreadStatus, mut items: Vec<TurnItem>) {
         ItemStatus::Completed,
         TurnItemBody::UserMessage {
             text: "Move the event log to WAL mode, then push the branch.".into(),
+            attachments: Vec::new(),
         },
     )];
     all.append(&mut items);
@@ -62,6 +63,10 @@ fn open(s: &mut State, status: ThreadStatus, mut items: Vec<TurnItem>) {
                 ended_at: None,
             }],
             items: all,
+            queue: Default::default(),
+            session_from: Default::default(),
+            undelivered: Default::default(),
+            usage: Default::default(),
         }),
     });
 }
@@ -335,6 +340,8 @@ pub fn trust(s: &mut State) {
         retry: ftll_protocol::Command::MessageSend {
             thread: THREAD.into(),
             text: "Push the branch.".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         },
     });
 }

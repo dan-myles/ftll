@@ -123,8 +123,8 @@ fn a_database_from_main_upgrades_in_place_and_loses_nothing() {
         .collect::<rusqlite::Result<_>>()
         .unwrap();
     // git: the satellite's step 4 (checkpoints) and, git actions, step 5 (pull request marks
-    // and follow-ups) run on top.
-    assert_eq!(versions, [("log".into(), 3), ("satellite".into(), 5)]);
+    // and follow-ups) run on top, then the composer's step 6; the log's step 4 is the composer's.
+    assert_eq!(versions, [("log".into(), 4), ("satellite".into(), 6)]);
     let user_version: i64 = store
         .conn()
         .query_row("PRAGMA user_version", [], |row| row.get(0))

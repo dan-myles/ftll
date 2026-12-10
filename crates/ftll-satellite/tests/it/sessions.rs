@@ -1,5 +1,6 @@
 //! Projects, threads and runs through the protocol, on a scripted backend.
 
+use ftll_protocol::composer::Delivery;
 use ftll_protocol::{
     Command, ErrorCode, Event, ItemStatus, Project, Reply, Request, RunOutcome, RunStatus, Seq, StreamItem,
     Thread, ThreadStatus, TurnItemBody,
@@ -91,6 +92,8 @@ async fn a_message_streams_into_the_thread_and_a_retry_does_not_send_twice() {
     let send = Request::Command(Command::MessageSend {
         thread: thread.id.clone(),
         text: "Reply with exactly: pong".into(),
+        attachments: Vec::new(),
+        delivery: Delivery::Queue,
     });
     let first = client.request_as(id.clone(), send.clone()).await.unwrap();
     let retry = client.request_as(id, send).await.unwrap();
@@ -136,7 +139,7 @@ async fn a_message_streams_into_the_thread_and_a_retry_does_not_send_twice() {
 }
 
 #[tokio::test]
-async fn a_running_thread_refuses_a_second_message_until_interrupted() {
+async fn a_message_sent_while_running_waits_and_an_interrupt_leaves_it_queued() {
     let data = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
     let daemon = Daemon::start(data.path()).await;
@@ -146,13 +149,15 @@ async fn a_running_thread_refuses_a_second_message_until_interrupted() {
     let send = |text: &str| Command::MessageSend {
         thread: thread.id.clone(),
         text: text.into(),
+        attachments: Vec::new(),
+        delivery: Delivery::Queue,
     };
 
     let Ok(Reply::MessageSent { run, .. }) = client.command(send("hang")).await else {
         panic!("message.send returns its run")
     };
-    let busy = client.command(send("again")).await.unwrap_err();
-    assert_eq!(busy.code, ErrorCode::Conflict);
+    let busy = client.command(send("again")).await.unwrap();
+    assert!(matches!(busy, Reply::MessageQueued { .. }), "got {busy:?}");
 
     client
         .command(Command::RunInterrupt {
@@ -163,12 +168,17 @@ async fn a_running_thread_refuses_a_second_message_until_interrupted() {
         .unwrap();
     // The interrupt lands through the backend's event stream; the thread frees up after it.
     for _ in 0..50 {
-        if client.command(send("after")).await.is_ok() {
+        if let Ok(Reply::MessageSent { .. }) = client.command(send("after")).await {
+            assert_eq!(
+                daemon.backend.sent.lock().unwrap()[..2],
+                ["hang", "after"],
+                "Stop left the queued message waiting instead of sending it"
+            );
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
-    panic!("the thread never accepted a message after the interrupt");
+    panic!("the thread never started a run after the interrupt");
 }
 
 #[tokio::test]
@@ -234,6 +244,8 @@ async fn a_restart_keeps_the_thread_and_ends_the_run_it_interrupted() {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "hang".into(),
+            attachments: Vec::new(),
+            delivery: Delivery::Queue,
         })
         .await
         .unwrap();
@@ -271,7 +283,10 @@ async fn a_restart_keeps_the_thread_and_ends_the_run_it_interrupted() {
         [
             (
                 ItemStatus::Completed,
-                TurnItemBody::UserMessage { text: "hang".into() }
+                TurnItemBody::UserMessage {
+                    text: "hang".into(),
+                    attachments: Vec::new()
+                }
             ),
             (
                 ItemStatus::Completed,

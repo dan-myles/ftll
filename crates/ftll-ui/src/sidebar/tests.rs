@@ -31,8 +31,18 @@ impl Outbox for Recorder {
 }
 
 impl Recorder {
+    /// What was sent, but for the composer's catalog fetches (models and slash commands) that
+    /// opening a project's thread starts: they aren't the sidebar's.
     fn take(&self) -> Vec<Command> {
-        std::mem::take(&mut self.sent.lock().unwrap())
+        std::mem::take(&mut *self.sent.lock().unwrap())
+            .into_iter()
+            .filter(|command| {
+                !matches!(
+                    command,
+                    Command::ModelList { .. } | Command::SlashCommandList { .. }
+                )
+            })
+            .collect()
     }
 }
 
@@ -284,7 +294,7 @@ fn a_thread_deleted_elsewhere_closes_here() {
         !rt.state.store.threads.contains_key(&open),
         "its transcript is dropped"
     );
-    assert!(rt.state.composer.text.is_empty());
+    assert!(rt.state.composer.draft.text.is_empty());
 }
 
 #[test]
@@ -527,6 +537,8 @@ fn big_shell(threads: usize) -> State {
             title: format!("Thread number {i} with a reasonably long title"),
             backend: "opencode".into(),
             model: None,
+            variant: None,
+            mode: Default::default(),
             status: statuses[i % statuses.len()],
             created_at: 0,
             updated_at: i64::try_from(i).unwrap(),

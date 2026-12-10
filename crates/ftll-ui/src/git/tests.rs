@@ -392,7 +392,7 @@ fn the_branch_picker_lists_switches_and_makes_branches() {
 #[test]
 fn a_new_thread_moves_to_a_new_worktree_keeping_its_draft() {
     let (mut rt, sent) = runtime(scenes::workspace_menu);
-    rt.state.composer = TextEdit::new("half a thought");
+    rt.state.composer.set_draft("half a thought");
     let old = rt.state.selected.clone().unwrap();
     let project = rt.state.selected_project().unwrap();
     frame(&mut rt);
@@ -416,7 +416,7 @@ fn a_new_thread_moves_to_a_new_worktree_keeping_its_draft() {
     }));
     reply(&mut rt, &id, Reply::Thread { thread });
     assert_eq!(rt.state.selected, Some("t-new".into()));
-    assert_eq!(rt.state.composer.text, "half a thought");
+    assert_eq!(rt.state.composer.draft.text, "half a thought");
     let deleted = sent.last(|c| matches!(c, Command::ThreadDelete { .. }));
     assert_eq!(
         deleted.map(|(_, c)| c),

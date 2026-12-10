@@ -55,7 +55,7 @@ pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
     }
     let key = format!("item-{}", item.id);
     match &item.body {
-        TurnItemBody::UserMessage { text: body } => {
+        TurnItemBody::UserMessage { text: body, .. } => {
             let current = s.transcript.find.as_ref().and_then(|f| f.current_item()) == Some(&item.id);
             // Your words on a quiet fill, no edge: the one filled shape in the transcript.
             let mut bubble = col()
@@ -77,7 +77,13 @@ pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
             if marks(s, item).is_some() {
                 bubble = bubble.border(if current { 2.0 } else { 1.0 }, th.ink);
             }
-            row().key(key).w_full().child(el().grow(1.0)).child(bubble)
+            col()
+                .key(key)
+                .w_full()
+                .items_end()
+                .child(row().w_full().child(el().grow(1.0)).child(bubble))
+                // Composer: its attachments, how its delivery went, and "Edit from here".
+                .child(crate::composer::sent_footer(item, s, view, th))
         }
         TurnItemBody::AssistantMessage {
             text: body,

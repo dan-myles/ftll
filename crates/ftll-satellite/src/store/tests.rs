@@ -23,6 +23,8 @@ fn thread() -> Thread {
         title: "New thread".into(),
         backend: "opencode".into(),
         model: None,
+        variant: None,
+        mode: Default::default(),
         status: ThreadStatus::Idle,
         created_at: 1,
         updated_at: 1,
@@ -320,7 +322,9 @@ fn upgrading_a_database_indexes_what_it_already_holds() {
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute_batch(
         "DROP TABLE search; DROP TABLE search_docs; DROP TABLE search_titles; DROP TABLE message_refs; DROP TABLE git_checkpoints; DROP TABLE git_pr_marks; DROP TABLE git_pr_wakes;
-         DROP TABLE schema_versions;
+         DROP TABLE schema_versions; DROP TABLE thread_composer;
+         DROP TRIGGER item_blobs; DROP TABLE queue_attachments; DROP TABLE queue; DROP TABLE usage;
+         DROP TABLE outbox; DROP TABLE session_starts; DROP TABLE attachment_blobs;
          UPDATE threads SET json = json_remove(json, '$.sidebar'); PRAGMA user_version = 3;",
     )
     .unwrap();

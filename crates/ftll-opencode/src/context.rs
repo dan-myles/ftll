@@ -169,7 +169,7 @@ mod tests {
         fn create_session(&self, _: String, _: Option<String>) -> Call<SessionId> {
             unused()
         }
-        fn prompt(&self, _: SessionId, _: String, _: String) -> Call<()> {
+        fn prompt(&self, _: SessionId, _: String, _: ftll_backend::Prompt) -> Call<()> {
             unused()
         }
         fn interrupt(&self, _: SessionId) -> Call<bool> {

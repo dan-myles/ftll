@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ftll_backend::{Backend, BackendError, BackendEvent, BackendEventKind, SessionId};
+use ftll_backend::{Backend, BackendError, BackendEvent, BackendEventKind, Intent, Prompt, SessionId};
 use ftll_opencode::OpenCode;
 use ftll_opencode::http::{Client, Deadlines};
 use ftll_opencode::session::{Options, Shared};
@@ -52,6 +52,8 @@ struct Script {
     /// A prompt doesn't start and take itself into a busy period on the stream, as an idle
     /// OpenCode 2.4.6 does (`session.execution.started`, `session.inbox.delivered`).
     no_delivery: bool,
+    /// Prompts are answered 409 `PromptConflictError`: the id was used already.
+    conflict_prompts: bool,
     /// The stream open now, for what the server says on its own (weak: a test closes the stream
     /// by dropping its sender).
     live: Option<mpsc::WeakUnboundedSender<String>>,
@@ -264,6 +266,15 @@ async fn serve(
         note("prompt");
         if script.lock().unwrap().hang_prompts {
             std::future::pending::<()>().await;
+        }
+        if script.lock().unwrap().conflict_prompts {
+            let body = json!({ "name": "PromptConflictError", "data": {} }).to_string();
+            let reply = format!(
+                "HTTP/1.1 409 Conflict\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = conn.write_all(reply.as_bytes()).await;
+            return;
         }
         // Admitted on receipt, before the answer: an idle session starts on it and takes it.
         let id = serde_json::from_slice::<Value>(&body)
@@ -606,7 +617,8 @@ async fn a_slow_prompt_is_waited_for_past_the_request_deadline() {
         ..Deadlines::default()
     });
     let session = SessionId("ses_1".into());
-    let prompt = client.prompt(&session, "msg_1", "hi");
+    let hi: ftll_backend::Prompt = "hi".into();
+    let prompt = client.prompt(&session, "msg_1", &hi);
     let waited = tokio::time::timeout(Duration::from_secs(1), prompt).await;
     assert!(waited.is_err(), "still waiting: {waited:?}");
 }
@@ -2043,8 +2055,10 @@ async fn a_stop_while_the_session_is_made_ready_means_the_prompt_never_goes_out(
     inbox
         .send(Input::Send {
             run: RunId::from("run_1"),
-            id: message().0,
-            text: "go".into(),
+            work: ftll_opencode::session::Work::Prompt {
+                id: message().0,
+                prompt: "go".into(),
+            },
             done,
         })
         .await
@@ -2101,8 +2115,10 @@ async fn a_stopped_preparations_write_never_lands_after_the_next_prompts() {
     inbox
         .send(Input::Send {
             run: RunId::from("run_1"),
-            id: message().0,
-            text: "first".into(),
+            work: ftll_opencode::session::Work::Prompt {
+                id: message().0,
+                prompt: "first".into(),
+            },
             done,
         })
         .await
@@ -2135,8 +2151,10 @@ async fn a_stopped_preparations_write_never_lands_after_the_next_prompts() {
     inbox
         .send(Input::Send {
             run: RunId::from("run_2"),
-            id: message().0,
-            text: "second".into(),
+            work: ftll_opencode::session::Work::Prompt {
+                id: message().0,
+                prompt: "second".into(),
+            },
             done,
         })
         .await
@@ -2249,4 +2267,107 @@ async fn a_stops_subagent_sweep_finishes_before_the_next_prompt_goes_out() {
     sending.await.unwrap().unwrap();
     let prompts = fake.log().iter().filter(|s| s.as_str() == "prompt").count();
     assert_eq!(prompts, 2, "then B went out");
+}
+
+// Composer: what a send does while OpenCode is busy with work of its own.
+
+/// A message that starts a run is never sent into a period FTLL knows is open: OpenCode would
+/// steer it into that work. One that steers joins only the period of the run it was sent for: not
+/// work OpenCode started after that run ended, which the daemon hasn't heard of yet.
+#[tokio::test]
+async fn a_start_waits_for_an_open_period_and_a_steer_joins_only_its_own_run() {
+    let mut fake = Fake::start(Script::default()).await;
+    let (sink, mut events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    let stream = fake.next_stream().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    stream
+        .send(event(
+            "session.execution.started",
+            json!({ "sessionID": "ses_1" }),
+        ))
+        .unwrap();
+    let started = tokio::time::timeout(Duration::from_secs(5), events.recv())
+        .await
+        .expect("an event arrives")
+        .unwrap();
+    assert!(
+        matches!(started.kind, BackendEventKind::RunStarted),
+        "{started:?}"
+    );
+    let own = started.run.expect("OpenCode's run is named");
+    let session = SessionId("ses_1".into());
+    let steer = |text: &str| Prompt {
+        text: text.into(),
+        files: Vec::new(),
+        intent: Intent::Steer,
+        replay: false,
+    };
+
+    let start = backend
+        .send(&session, &run("run_user"), &message(), "start".into())
+        .await;
+    assert!(
+        matches!(start, Err(BackendError::Busy)),
+        "a start is busy: {start:?}"
+    );
+    let stale = backend
+        .send(&session, &run("run_user"), &message(), steer("stale"))
+        .await;
+    assert!(
+        matches!(stale, Err(BackendError::Busy)),
+        "a steer for another run is busy: {stale:?}"
+    );
+    assert!(
+        !fake.log().contains(&"prompt".into()),
+        "neither went out: {:?}",
+        fake.log()
+    );
+
+    let joined = backend.send(&session, &own, &message(), steer("join")).await;
+    assert!(joined.is_ok(), "a steer for the run going joins it: {joined:?}");
+    assert!(
+        fake.log().contains(&"prompt".into()),
+        "it went out: {:?}",
+        fake.log()
+    );
+}
+
+/// OpenCode answers 409 to a prompt only for an id it has seen (`PromptConflictError`): a replay
+/// of one it took already. The send succeeds: the message is there, once.
+#[tokio::test]
+async fn a_prompt_whose_id_opencode_has_is_already_sent() {
+    let mut fake = Fake::start(Script {
+        conflict_prompts: true,
+        ..Script::default()
+    })
+    .await;
+    let (sink, _events) = mpsc::unbounded_channel();
+    let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
+        .await
+        .unwrap();
+    drop(fake.next_stream().await);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let prompt = Prompt {
+        text: "again".into(),
+        files: Vec::new(),
+        intent: Intent::Start,
+        replay: true,
+    };
+    let sent = backend
+        .send(
+            &SessionId("ses_1".into()),
+            &run("run_again"),
+            &ftll_backend::MessageRef("msg_seen".into()),
+            prompt,
+        )
+        .await;
+    assert!(sent.is_ok(), "already sent, not refused: {sent:?}");
+    assert!(
+        fake.log().contains(&"prompt".into()),
+        "it went out: {:?}",
+        fake.log()
+    );
 }

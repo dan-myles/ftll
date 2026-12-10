@@ -309,6 +309,8 @@ async fn an_agent_on_one_satellite_launches_a_thread_on_another() {
             Command::MessageSend {
                 thread: lead.id.clone(),
                 text: PROMPT.into(),
+                attachments: Vec::new(),
+                delivery: ftll_protocol::composer::Delivery::Queue,
             },
         )
         .await;

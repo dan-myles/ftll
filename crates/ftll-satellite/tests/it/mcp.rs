@@ -38,6 +38,8 @@ async fn thread(daemon: &Daemon, root: &std::path::Path) -> ftll_protocol::Threa
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "subagent".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
     else {

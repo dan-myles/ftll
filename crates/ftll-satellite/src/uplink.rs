@@ -152,8 +152,11 @@ impl<B: Backend> Session for Commander<B> {
 pub fn link_config<B: Backend>(server: &Server<B>) -> LinkConfig {
     let mut config = LinkConfig::new(Role::Satellite, server.machine.as_str());
     config.software = Some(SOFTWARE.into());
-    // The commander's snapshots never come this way, but its requests may be large.
-    config.max_frame = ftll_protocol::link::MAX_FRAME;
+    // The commander's snapshots never come this way, but its requests may be large: a message's
+    // attachments travel inline in its command (composer).
+    config.max_frame = u32::try_from(ftll_protocol::composer::MAX_FRAME_BYTES)
+        .unwrap_or(u32::MAX)
+        .max(ftll_protocol::link::MAX_FRAME);
     config
 }
 

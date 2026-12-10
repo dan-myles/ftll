@@ -3,7 +3,7 @@
 use ftll_backend::{BackendError, BackendEvent, BackendEventKind as K, Result, SessionId};
 use ftll_opencode::{
     api::{Api, Call},
-    session::{Input, Options, Shared},
+    session::{Input, Options, Shared, Work},
 };
 use ftll_protocol::{ApprovalDecision, ApprovalId, RunId, RunOutcome};
 use serde_json::{Value, json};
@@ -48,7 +48,7 @@ impl Api for Server {
     fn create_session(&self, _: String, _: Option<String>) -> Call<SessionId> {
         self.read(|_| SessionId("s".into()))
     }
-    fn prompt(&self, _: SessionId, id: String, _: String) -> Call<()> {
+    fn prompt(&self, _: SessionId, id: String, _: ftll_backend::Prompt) -> Call<()> {
         let state = self.0.clone();
         Box::pin(async move {
             let rx = {
@@ -193,8 +193,10 @@ impl H {
             .session(&SessionId("s".into()))
             .send(Input::Send {
                 run: RunId(run.into()),
-                id: ftll_opencode::ids::ascending_id("msg"),
-                text: run.into(),
+                work: Work::Prompt {
+                    id: ftll_opencode::ids::ascending_id("msg"),
+                    prompt: run.into(),
+                },
                 done,
             })
             .await

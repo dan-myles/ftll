@@ -312,9 +312,32 @@ fn transcript(s: &State, th: &Theme) -> El {
             .child(text::para(th, sentence, text::READ).color(th.ink2))
     };
     let Some(view) = s.thread() else {
-        return scroller.child(col().key("transcript-empty").w_full().max_w(size::MEASURE).child(
-            parts::running(th, dither::id::HOST, s.appearance.pacer.tick(), "Loading"),
-        ));
+        // Composer: a thread that couldn't be loaded says why, and can be asked for again.
+        let unavailable = s.selected.as_ref().and_then(|t| s.store.unavailable.get(t));
+        let Some(reason) = unavailable else {
+            return scroller.child(col().key("transcript-empty").w_full().max_w(size::MEASURE).child(
+                parts::running(th, dither::id::HOST, s.appearance.pacer.tick(), "Loading"),
+            ));
+        };
+        return scroller.child(
+            col()
+                .key("transcript-status")
+                .w_full()
+                .max_w(size::MEASURE)
+                .gap(space::X3)
+                .child(
+                    text::para(
+                        th,
+                        format!("This thread couldn't be loaded: {reason}."),
+                        text::READ,
+                    )
+                    .color(th.ink2),
+                )
+                .child(
+                    theme::button(th, "retry-load", "Try again", Tone::Secondary)
+                        .on_press(|s: &mut State| s.retry_load()),
+                ),
+        );
     };
     if view.items.is_empty() {
         return scroller.child(placeholder(
@@ -398,6 +421,11 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
     // box ends where its content does, so a row whose words are all above the view is above it,
     // and growing there moves nothing the reader sees (S2-BACKLOG, scroll anchoring).
     let lead = if i == 0 { 0.0 } else { gap_after(s, view, i - 1) };
+    // Composer: what a sent message's footer shows (previews, delivery, Edit from here).
+    let footer = match *row_ {
+        Row::Item { index, .. } => crate::composer::footer_revision(&view.items[index], s, view),
+        _ => 0,
+    };
     let version = (
         timeline.row_revision(view, row_),
         lead.to_bits(),
@@ -405,6 +433,7 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
         s.transcript.epoch,
         theme::key(th),
         s.transcript.images.ready(shows),
+        footer,
     );
     memo(key.clone(), version, || {
         s.transcript.row_builds.set(s.transcript.row_builds.get() + 1);

@@ -72,6 +72,8 @@ pub struct RawThread {
     runs: Vec<String>,
     items: Vec<String>,
     appended: Vec<(String, String)>,
+    // Composer
+    composer: Option<String>,
 }
 
 impl RawThread {
@@ -80,6 +82,7 @@ impl RawThread {
         for (item, text) in self.appended {
             appended.entry(item).or_default().push_str(&text);
         }
+        let composer: ftll_protocol::ComposerState = self.composer.map(json).transpose()?.unwrap_or_default();
         let items = self
             .items
             .into_iter()
@@ -97,6 +100,10 @@ impl RawThread {
             runs: self.runs.into_iter().map(json).collect::<Result<_>>()?,
             items,
             log: Some(self.log),
+            queue: composer.queue,
+            usage: composer.usage,
+            session_from: composer.session_from,
+            undelivered: composer.undelivered,
         })
     }
 }
@@ -488,6 +495,10 @@ impl Store {
             .query_map([id.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         drop(statement);
+        let composer: Option<String> = tx
+            .prepare_cached("SELECT json FROM thread_composer WHERE thread = ?1")?
+            .query_row([id.as_str()], |row| row.get(0))
+            .optional()?;
         let seq: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) FROM events", [], |row| row.get(0))?;
         Ok(Some(RawThread {
             log: self.log.clone(),
@@ -496,6 +507,7 @@ impl Store {
             runs,
             items,
             appended,
+            composer,
         }))
     }
 

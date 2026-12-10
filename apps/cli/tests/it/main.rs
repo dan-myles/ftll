@@ -3,6 +3,7 @@
 
 mod commander;
 mod e2e_approvals;
+mod e2e_composer;
 mod e2e_delegate;
 mod e2e_first_session;
 mod e2e_git;

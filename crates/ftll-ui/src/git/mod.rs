@@ -625,7 +625,7 @@ impl State {
                 // Only a thread nothing was sent in yet is replaced.
                 let untouched = self.store.threads.get(&old).is_none_or(|v| v.runs.is_empty());
                 self.select(new);
-                self.composer = TextEdit::new(&draft);
+                self.composer.set_draft(draft);
                 if untouched && let Some(outbox) = &self.outbox {
                     outbox.send(Command::ThreadDelete { thread: old });
                 }
@@ -962,7 +962,7 @@ impl State {
             return;
         }
         let Some(old) = self.selected.clone() else { return };
-        let draft = self.composer.text.clone();
+        let draft = self.composer.draft.text.clone();
         let title = self
             .store
             .shell

@@ -10,6 +10,7 @@
 use std::process::{Child, Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
+use ftll_protocol::composer::Delivery;
 use ftll_protocol::{Command, Event, Reply, Request, RunOutcome, StreamItem, TurnItemBody};
 use ftll_testkit::Client;
 
@@ -213,6 +214,8 @@ async fn first_session_survives_a_restart() {
         Command::MessageSend {
             thread: thread.id.clone(),
             text: PROMPT.into(),
+            attachments: Vec::new(),
+            delivery: Delivery::Queue,
         },
     )
     .await;
@@ -288,7 +291,7 @@ async fn first_session_survives_a_restart() {
         panic!("a fresh thread subscription starts with a snapshot")
     };
     let user = snapshot.items.iter().find_map(|i| match &i.body {
-        TurnItemBody::UserMessage { text } => Some(text.clone()),
+        TurnItemBody::UserMessage { text, .. } => Some(text.clone()),
         _ => None,
     });
     let assistant = snapshot.items.iter().find_map(|i| match &i.body {
@@ -308,6 +311,8 @@ async fn first_session_survives_a_restart() {
         Command::MessageSend {
             thread: thread.id.clone(),
             text: "Reply with exactly: ping".into(),
+            attachments: Vec::new(),
+            delivery: Delivery::Queue,
         },
     )
     .await;

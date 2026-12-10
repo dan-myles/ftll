@@ -6,12 +6,14 @@
 //!   with `AppHandle::update`, so they land on the UI thread.
 //! - [`local`]: starts this machine's FTLL (`ftll up`) when none is running.
 //! - [`terminal`]: terminals on the machine: attach, input, resize, close, across reconnects.
+//! - [`device`]: the app's own machine off the UI thread: files to attach, and preferences.
 //! - [`remote`]: a commander on another machine: pairing with it from a link, dialing it pinned.
 //! - [`userdata`]: the app's own small files: keybindings, and what the window remembers.
 //!
 //! The UI never touches the machine; this crate is how it reaches one.
 
 pub mod connection;
+pub mod device;
 pub mod local;
 // Fleet UI
 pub mod remote;
@@ -21,6 +23,7 @@ pub mod terminal;
 pub mod userdata;
 
 pub use connection::{BlobResult, Client, ClientConfig, Outbox, blob_id, new_request_id};
+pub use device::{Budget, Device, DeviceEvent, LocalDevice, LocalFile};
 pub use local::LocalDaemon;
 pub use store::{Connection, Shell, Store, ThreadView, Topic, Update};
 pub use terminal::{TerminalEvent, TerminalEvents, TerminalHandle, TerminalList, TerminalOp, TerminalSpec};

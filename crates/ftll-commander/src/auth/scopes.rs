@@ -56,7 +56,12 @@ fn command_scope(command: &Command) -> Scope {
         | Command::GitCommits { .. }
         // Git actions
         | Command::GitForge { .. }
-        | Command::GitPrResolve { .. } => Scope::Read,
+        | Command::GitPrResolve { .. }
+        // Composer
+        | Command::ModelList { .. }
+        | Command::SlashCommandList { .. }
+        | Command::FileSearch { .. }
+        | Command::AttachmentRead { .. } => Scope::Read,
         Command::ProjectAdd { .. }
         | Command::ThreadCreate { .. }
         | Command::MessageSend { .. }
@@ -95,7 +100,19 @@ fn command_scope(command: &Command) -> Scope {
         | Command::ThreadRuntimeModeSet { .. }
         | Command::ThreadGrantRevoke { .. }
         | Command::DefaultRuntimeModeSet { .. }
-        | Command::ProjectTrustSet { .. } => Scope::Operate,
+        | Command::ProjectTrustSet { .. }
+        // Composer
+        | Command::ThreadConfigure { .. }
+        | Command::ThreadCompact { .. }
+        | Command::ThreadClear { .. }
+        | Command::ThreadRewind { .. }
+        | Command::SlashCommandRun { .. }
+        | Command::QueueSendNow { .. }
+        | Command::QueueUpdate { .. }
+        | Command::QueueRemove { .. }
+        | Command::QueueMove { .. }
+        | Command::DeliveryRetry { .. }
+        | Command::DeliveryDiscard { .. } => Scope::Operate,
         Command::Machine(command) => match command {
             machine::Command::List | machine::Command::Network => Scope::Read,
             machine::Command::DeviceList

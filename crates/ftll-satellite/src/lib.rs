@@ -10,6 +10,8 @@
 //! - [`orchestrator`]: commands and backend events in, events out.
 //! - [`approvals`]: answering approvals and questions, and runtime modes.
 //! - [`projects`], [`threads`]: the domain rules for each.
+//! - [`queue`], [`attachments`], [`files`]: the composer's queue, attachments and workspace file
+//!   search.
 //! - [`backends`]: starting the agent backends.
 //! - [`manage`]: thread and project management, search, and shelf upkeep.
 //! - [`git`]: git status, branches, per-thread worktrees, checkpoints and diffs.
@@ -24,11 +26,13 @@
 //!   settings in a folder `opencode serve` reads, and secrets in its environment.
 
 pub mod approvals;
+pub mod attachments;
 pub mod backends;
 pub mod config;
 pub mod deferred;
 pub mod doctor;
 pub mod executor;
+pub mod files;
 pub mod git;
 pub mod hub;
 pub mod layout;
@@ -37,6 +41,7 @@ pub mod manage;
 pub mod mcp;
 pub mod orchestrator;
 pub mod projects;
+pub mod queue;
 pub mod server;
 // Settings and providers
 pub mod settings;
@@ -351,6 +356,8 @@ where
         ..git::Config::default()
     });
     tokio::spawn(orchestrator.clone().keep_checkpoints());
+    // Composer: messages admitted before a restart that the backend may not have.
+    tokio::spawn(orchestrator.clone().resume_outbox());
     // Loadouts
     let uplink_slot = mcp::UplinkSlot::default();
     let applier = {

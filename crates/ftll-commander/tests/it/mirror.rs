@@ -256,6 +256,8 @@ async fn a_thread_on_a_satellite_streams_to_a_client_through_the_commander() {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "drip 40".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();
@@ -311,6 +313,8 @@ async fn a_thread_on_a_satellite_streams_to_a_client_through_the_commander() {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "hi".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();
@@ -367,6 +371,8 @@ async fn an_uplink_that_drops_mid_run_resumes_without_a_gap_or_a_repeat() {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "drip 200".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();
@@ -431,6 +437,8 @@ async fn a_thread_stays_readable_while_its_satellite_is_offline_and_after_a_comm
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "say hello there".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();

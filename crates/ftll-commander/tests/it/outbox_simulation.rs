@@ -119,6 +119,8 @@ fn command(request: &RequestId) -> Command {
     Command::MessageSend {
         thread: "t".into(),
         text: request.to_string(),
+        attachments: Default::default(),
+        delivery: Default::default(),
     }
 }
 

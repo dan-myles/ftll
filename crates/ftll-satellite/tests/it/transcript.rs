@@ -41,6 +41,8 @@ async fn run(text: &str) -> Vec<TurnItem> {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: text.into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();
@@ -139,6 +141,8 @@ async fn a_corrected_parent_replaces_the_guessed_one() {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "hang".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();
@@ -215,6 +219,8 @@ async fn a_late_guessed_card_never_moves_a_corrected_child_back() {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "hang".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();
@@ -333,6 +339,8 @@ async fn a_background_card_stays_running_after_its_parents_run_ends() {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "hang".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
         .unwrap();

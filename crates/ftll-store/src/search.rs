@@ -46,7 +46,7 @@ fn message_text(item: &TurnItem) -> Option<&str> {
         return None;
     }
     match &item.body {
-        TurnItemBody::UserMessage { text } | TurnItemBody::AssistantMessage { text, .. } => Some(text)
+        TurnItemBody::UserMessage { text, .. } | TurnItemBody::AssistantMessage { text, .. } => Some(text)
             .filter(|text| !text.trim().is_empty())
             .map(String::as_str),
         _ => None,

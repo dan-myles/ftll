@@ -305,6 +305,8 @@ async fn commands_reach_the_machine_that_owns_the_thread_and_a_project_spans_mac
             Request::Command(Command::MessageSend {
                 thread: placed.id.clone(),
                 text: "say routed".into(),
+                attachments: Default::default(),
+                delivery: Default::default(),
             }),
         )
         .await
@@ -321,6 +323,8 @@ async fn commands_reach_the_machine_that_owns_the_thread_and_a_project_spans_mac
             Request::Command(Command::MessageSend {
                 thread: placed.id.clone(),
                 text: "say routed".into(),
+                attachments: Default::default(),
+                delivery: Default::default(),
             }),
         )
         .await;
@@ -375,6 +379,8 @@ async fn commands_reach_the_machine_that_owns_the_thread_and_a_project_spans_mac
     let missing = Command::MessageSend {
         thread: "thr_nope".into(),
         text: "x".into(),
+        attachments: Default::default(),
+        delivery: Default::default(),
     };
     assert_eq!(app.command(missing).await.unwrap_err().code, ErrorCode::NotFound);
     let Ok(Reply::Machines { machines }) = app.command(Command::Machine(machine::Command::List)).await else {
@@ -410,6 +416,8 @@ async fn an_offline_machine_fails_a_send_now_and_runs_a_queued_one_once_when_bac
     let send = Command::MessageSend {
         thread: thread.id.clone(),
         text: "say queued".into(),
+        attachments: Default::default(),
+        delivery: Default::default(),
     };
     let refused = app.command(send.clone()).await.unwrap_err();
     assert_eq!(refused.code, ErrorCode::Unreachable);
@@ -481,6 +489,8 @@ async fn a_queued_command_whose_time_runs_out_never_runs() {
     let send = Command::MessageSend {
         thread: thread.id.clone(),
         text: "say late".into(),
+        attachments: Default::default(),
+        delivery: Default::default(),
     };
     let id = app.id();
     let delivery = Delivery::WhenOnline { ttl: 50 };

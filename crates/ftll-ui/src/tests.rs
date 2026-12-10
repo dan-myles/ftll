@@ -107,7 +107,10 @@ fn pressing_a_thread_opens_and_watches_it() {
 #[test]
 fn a_running_thread_offers_stop_and_streamed_text_grows_the_reply() {
     let (mut rt, recorder) = runtime(scenes::streaming);
-    assert!(rt.find("send").is_none());
+    assert!(
+        rt.find("send").is_some(),
+        "a running thread offers a follow-up beside Stop"
+    );
     assert!(rt.find("item-i4").is_some(), "the streaming reply is drawn");
     press(&mut rt, "stop");
     assert_eq!(
@@ -141,17 +144,23 @@ fn a_running_thread_offers_stop_and_streamed_text_grows_the_reply() {
 fn send_posts_the_composer_text_and_clears_it() {
     let (mut rt, recorder) = runtime(scenes::projects);
     press(&mut rt, "thread-t-sqlite");
-    rt.state.composer = TextEdit::new("  Explain the event log  ");
+    rt.state.composer.draft = TextEdit::new("  Explain the event log  ");
     rt.frame(2.0 / 60.0);
     press(&mut rt, "send");
+    let sent = recorder.sent.lock().unwrap();
     assert_eq!(
-        *recorder.sent.lock().unwrap(),
-        [Command::MessageSend {
+        sent.iter()
+            .filter(|c| matches!(c, Command::MessageSend { .. }))
+            .collect::<Vec<_>>(),
+        [&Command::MessageSend {
             thread: "t-sqlite".into(),
-            text: "Explain the event log".into()
+            text: "Explain the event log".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         }]
     );
-    assert!(rt.state.composer.text.is_empty());
+    drop(sent);
+    assert!(rt.state.composer.draft.text.is_empty());
 }
 
 #[test]

@@ -73,6 +73,8 @@ async fn converse(addr: std::net::SocketAddr, thread: &ThreadId, text: &str) -> 
         Command::MessageSend {
             thread: thread.clone(),
             text: text.into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         },
     )
     .await;
@@ -311,7 +313,10 @@ async fn a_fork_after_a_failed_send_keeps_only_the_turns_shown() {
         .start_session(StartSession {
             project_config: true,
             directory: directory.clone(),
-            model: Some(MODEL.into()),
+            config: ftll_backend::SessionConfig {
+                model: Some(MODEL.into()),
+                ..ftll_backend::SessionConfig::default()
+            },
         })
         .await
         .unwrap();
@@ -335,6 +340,7 @@ async fn a_fork_after_a_failed_send_keeps_only_the_turns_shown() {
         status: ItemStatus::Completed,
         body: TurnItemBody::UserMessage {
             text: "This message never reached OpenCode.".into(),
+            attachments: Vec::new(),
         },
         parent: None,
         started_at: None,

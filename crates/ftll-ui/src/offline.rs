@@ -119,6 +119,7 @@ pub fn scene(s: &mut State) {
                     0,
                     TurnItemBody::UserMessage {
                         text: "Keep the event log in SQLite, one row per event.".into(),
+                        attachments: Vec::new(),
                     },
                 ),
                 item(
@@ -132,6 +133,10 @@ pub fn scene(s: &mut State) {
             ],
             thread,
             log: Some("log_studio".into()),
+            queue: Vec::new(),
+            usage: None,
+            session_from: None,
+            undelivered: Vec::new(),
         }),
     });
     s.apply(Update::Failed {
@@ -139,6 +144,8 @@ pub fn scene(s: &mut State) {
         command: Some(Command::MessageSend {
             thread: "t-sqlite".into(),
             text: "Ship it".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         }),
         error: RpcError::new(ErrorCode::Unreachable, "studio is offline."),
     });
@@ -252,6 +259,8 @@ mod tests {
             command: Some(Command::MessageSend {
                 thread: "t-stream".into(),
                 text: "x".into(),
+                attachments: Default::default(),
+                delivery: Default::default(),
             }),
             error: RpcError::new(ErrorCode::Conflict, "a run is going"),
         });

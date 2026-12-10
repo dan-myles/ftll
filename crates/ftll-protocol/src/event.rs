@@ -4,7 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Millis;
-use crate::ids::{ProjectId, RunId, Seq, ThreadId, TurnItemId};
+use crate::composer::{InteractionMode, QueuedMessage, Usage};
+use crate::ids::{ProjectId, QueuedId, RunId, Seq, ThreadId, TurnItemId};
 use crate::model::{
     PermissionGrant, Project, ProjectTrust, Run, RunOutcome, RuntimeMode, Thread, ThreadStatus, TurnItem,
 };
@@ -92,6 +93,76 @@ pub enum Event {
     },
     #[serde(rename = "thread.pr_unlinked")]
     ThreadPrUnlinked { thread: ThreadId },
+    // Composer
+    #[serde(rename = "thread.configured")]
+    ThreadConfigured {
+        thread: ThreadId,
+        model: Option<String>,
+        variant: Option<String>,
+        mode: InteractionMode,
+    },
+    #[serde(rename = "thread.usage")]
+    ThreadUsage { thread: ThreadId, usage: Usage },
+    /// Items from `ordinal` on were rewound away.
+    #[serde(rename = "items.removed")]
+    ItemsRemoved { thread: ThreadId, ordinal: u64 },
+    /// Joins the end of the thread's queue.
+    #[serde(rename = "queue.added")]
+    QueueAdded {
+        thread: ThreadId,
+        message: QueuedMessage,
+    },
+    #[serde(rename = "queue.updated")]
+    QueueUpdated {
+        thread: ThreadId,
+        id: QueuedId,
+        text: String,
+    },
+    /// Left the queue: sent or removed.
+    #[serde(rename = "queue.removed")]
+    QueueRemoved { thread: ThreadId, id: QueuedId },
+    #[serde(rename = "queue.moved")]
+    QueueMoved { thread: ThreadId, id: QueuedId, to: u32 },
+    /// A sent message wasn't taken (the agent was busy with work of its own), so it waits again
+    /// at the head of the queue as `message`, which names its item (`message.item`).
+    #[serde(rename = "queue.returned")]
+    QueueReturned {
+        thread: ThreadId,
+        message: QueuedMessage,
+    },
+    /// A message that never reached the backend was removed from the queue it came back to: it
+    /// leaves the transcript too.
+    #[serde(rename = "item.withdrawn")]
+    ItemWithdrawn { thread: ThreadId, item: TurnItemId },
+    /// The queued message couldn't be sent, so the queue waits on it.
+    #[serde(rename = "queue.failed")]
+    QueueFailed {
+        thread: ThreadId,
+        id: QueuedId,
+        message: String,
+    },
+    /// A fresh backend session starts with the item at `ordinal`; messages before it can't be
+    /// rewound to.
+    #[serde(rename = "thread.session_started")]
+    ThreadSessionStarted { thread: ThreadId, ordinal: u64 },
+    /// The message for `item` may not have reached the backend.
+    #[serde(rename = "delivery.failed")]
+    DeliveryFailed {
+        thread: ThreadId,
+        item: TurnItemId,
+        error: String,
+        /// The backend answered no; otherwise it's unknown whether it has the message.
+        refused: bool,
+    },
+    /// The user retried it: it's on its way again, with the id it was first sent with.
+    #[serde(rename = "delivery.retrying")]
+    DeliveryRetrying { thread: ThreadId, item: TurnItemId },
+    /// The user gave up on it. It stays in the transcript and won't be sent again.
+    #[serde(rename = "delivery.discarded")]
+    DeliveryDiscarded { thread: ThreadId, item: TurnItemId },
+    /// The message for `item` was delivered after all.
+    #[serde(rename = "delivery.cleared")]
+    DeliveryCleared { thread: ThreadId, item: TurnItemId },
     // Commander
     // One variant per subject, as in [`crate::Command`]: untagged, last, each wrapping the
     // subject's own enum with dotted names. These live in the commander's log only.
@@ -144,6 +215,21 @@ impl Event {
             Event::ThreadPrLinked { thread, .. }
             | Event::ThreadPrUpdated { thread, .. }
             | Event::ThreadPrUnlinked { thread } => Some(thread),
+            Event::ThreadConfigured { thread, .. }
+            | Event::ThreadUsage { thread, .. }
+            | Event::ItemsRemoved { thread, .. }
+            | Event::QueueAdded { thread, .. }
+            | Event::QueueUpdated { thread, .. }
+            | Event::QueueRemoved { thread, .. }
+            | Event::QueueMoved { thread, .. }
+            | Event::QueueFailed { thread, .. }
+            | Event::ThreadSessionStarted { thread, .. }
+            | Event::QueueReturned { thread, .. }
+            | Event::ItemWithdrawn { thread, .. }
+            | Event::DeliveryFailed { thread, .. }
+            | Event::DeliveryCleared { thread, .. }
+            | Event::DeliveryRetrying { thread, .. }
+            | Event::DeliveryDiscarded { thread, .. } => Some(thread),
             // Commander
             Event::Machine(_)
             | Event::Placement(_)
@@ -176,9 +262,27 @@ impl Event {
 
     /// Whether the shell (sidebar) stream carries this event. Transcript detail stays out of it.
     pub fn in_shell(&self) -> bool {
-        // Commander subjects reach clients on streams of their own (fleet, hub), not the shell.
-        !matches!(self, Event::ItemUpserted { .. } | Event::ItemTextAppended { .. })
-            && !self.is_commander_event()
+        // Commander subjects reach clients on streams of their own (fleet, hub), not the shell. Of
+        // the composer's, only a thread's model, variant and mode show in the sidebar.
+        !matches!(
+            self,
+            Event::ItemUpserted { .. }
+                | Event::ItemTextAppended { .. }
+                | Event::ThreadUsage { .. }
+                | Event::ItemsRemoved { .. }
+                | Event::QueueAdded { .. }
+                | Event::QueueUpdated { .. }
+                | Event::QueueRemoved { .. }
+                | Event::QueueMoved { .. }
+                | Event::QueueFailed { .. }
+                | Event::ThreadSessionStarted { .. }
+                | Event::QueueReturned { .. }
+                | Event::ItemWithdrawn { .. }
+                | Event::DeliveryFailed { .. }
+                | Event::DeliveryCleared { .. }
+                | Event::DeliveryRetrying { .. }
+                | Event::DeliveryDiscarded { .. }
+        ) && !self.is_commander_event()
     }
 }
 

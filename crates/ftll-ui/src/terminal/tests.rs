@@ -298,12 +298,12 @@ fn a_drag_selects_and_cmd_c_copies() {
     let copied = rt.take_copy_request().expect("a copy");
     assert_eq!(copied.content().text(), "hello");
     // The selection goes to the composer as a fenced excerpt.
-    rt.state.composer = rune::TextEdit::new("Why does this say hello?");
+    rt.state.composer.set_draft("Why does this say hello?");
     rt.frame(1.0 / 60.0);
     rt.click("terminal-excerpt");
     frames(&mut rt, 2);
     assert_eq!(
-        rt.state.composer.text,
+        rt.state.composer.draft.text,
         "Why does this say hello?\n\n```\nhello\n```\n"
     );
     assert!(

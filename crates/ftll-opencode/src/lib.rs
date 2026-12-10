@@ -26,6 +26,7 @@
 pub mod api;
 pub mod approvals;
 pub mod coalesce;
+pub mod composer;
 pub mod config;
 pub mod context;
 pub mod held;
@@ -52,11 +53,11 @@ use std::time::Duration;
 
 use api::Api;
 use ftll_backend::{
-    Backend, BackendError, Capabilities, EventSink, ForkPoint, Forked, MessageRef, Result, SessionId,
-    StartSession,
+    Backend, BackendError, Capabilities, EventSink, ForkPoint, Forked, MessageRef, Models, Prompt, Result,
+    SessionConfig, SessionId, StartSession,
 };
-use ftll_protocol::{Answers, ApprovalDecision, ApprovalId, RunId};
-use session::{Input, Options, Shared};
+use ftll_protocol::{Answers, ApprovalDecision, ApprovalId, RunId, SlashCommand};
+use session::{Input, Options, Shared, Work};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
@@ -129,6 +130,20 @@ impl Instance {
         answer
             .await
             .unwrap_or_else(|_| Err(BackendError::Other("the OpenCode supervisor stopped".into())))
+    }
+
+    /// Composer: creates a session on this server with `config`: through OpenCode's own client
+    /// (model, variant and mode at once), or the API when there is no server of its own.
+    async fn create_session(&self, directory: &str, config: &SessionConfig) -> Result<SessionId> {
+        match self.shared.client() {
+            Some(client) => client.create_session(directory, config).await,
+            None => {
+                self.shared
+                    .api()
+                    .create_session(directory.to_owned(), config.model.clone())
+                    .await
+            }
+        }
     }
 
     /// The API client for the server running now, or an error saying none is.
@@ -512,6 +527,11 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     session_context: true,
     // Settings and providers
     providers: true,
+    // Composer
+    steer: true,
+    compact: true,
+    rewind: true,
+    slash_commands: true,
 };
 
 impl Backend for OpenCode {
@@ -553,17 +573,13 @@ impl Backend for OpenCode {
         if request.project_config {
             return self
                 .native
-                .shared
-                .api()
-                .create_session(request.directory, request.model)
+                .create_session(&request.directory, &request.config)
                 .await;
         }
         let instance = self.restricted().await?;
         let directory = request.directory.clone();
         let session = instance
-            .shared
-            .api()
-            .create_session(request.directory, request.model)
+            .create_session(&request.directory, &request.config)
             .await?;
         // Approvals: the project's own instructions, which this server doesn't read. A failure here
         // is tried again before the first prompt, which fails if it still can't be done.
@@ -573,13 +589,24 @@ impl Backend for OpenCode {
         Ok(SessionId(format!("{RESTRICTED}{session}")))
     }
 
-    /// Sends `text` once the event stream is live. A Stop while it waits cancels it: the prompt
-    /// never goes out and the run ends interrupted.
-    async fn send(&self, session: &SessionId, run: &RunId, message: &MessageRef, text: String) -> Result<()> {
+    /// Sends `prompt` once the event stream is live, as run `run`: starting it, or into it when
+    /// the prompt steers. A Stop while it waits cancels it: it never goes out and the run ends
+    /// interrupted.
+    async fn send(
+        &self,
+        session: &SessionId,
+        run: &RunId,
+        message: &MessageRef,
+        prompt: Prompt,
+    ) -> Result<()> {
         let (instance, session) = self.route(session).await?;
-        let (run, id) = (run.clone(), message.0.clone());
+        let work = Work::Prompt {
+            id: message.0.clone(),
+            prompt,
+        };
+        let run = run.clone();
         instance
-            .ask(&session, |done| Input::Send { run, id, text, done })
+            .ask(&session, |done| Input::Send { run, work, done })
             .await
     }
 
@@ -644,6 +671,56 @@ impl Backend for OpenCode {
             instance.shared.instructions.track(&session, &directory);
         }
         Ok(())
+    }
+
+    // Composer
+
+    async fn models(&self, directory: &str) -> Result<Models> {
+        self.native.running()?.models(directory).await
+    }
+
+    async fn configure(&self, session: &SessionId, config: SessionConfig) -> Result<()> {
+        let (instance, session) = self.route(session).await?;
+        instance.running()?.configure(&session, &config).await
+    }
+
+    async fn commands(&self, directory: &str) -> Result<Vec<SlashCommand>> {
+        self.native.running()?.commands(directory).await
+    }
+
+    async fn run_command(&self, session: &SessionId, run: &RunId, name: &str, arguments: &str) -> Result<()> {
+        let (instance, session) = self.route(session).await?;
+        let work = Work::Command {
+            name: name.to_owned(),
+            arguments: arguments.to_owned(),
+        };
+        let run = run.clone();
+        instance
+            .ask(&session, |done| Input::Send { run, work, done })
+            .await
+    }
+
+    async fn compact(&self, session: &SessionId, run: &RunId) -> Result<()> {
+        let (instance, session) = self.route(session).await?;
+        let run = run.clone();
+        instance
+            .ask(&session, |done| Input::Send {
+                run,
+                work: Work::Compact,
+                done,
+            })
+            .await
+    }
+
+    async fn withdraw(&self, session: &SessionId, message: &MessageRef) -> Result<()> {
+        let (instance, session) = self.route(session).await?;
+        let id = message.0.clone();
+        instance.ask(&session, |done| Input::Withdraw { id, done }).await
+    }
+
+    async fn rewind(&self, session: &SessionId, message: &MessageRef) -> Result<()> {
+        let (instance, session) = self.route(session).await?;
+        instance.running()?.rewind(&session, message).await
     }
 
     // Sidebar & thread management

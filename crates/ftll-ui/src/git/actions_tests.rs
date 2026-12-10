@@ -211,6 +211,7 @@ fn the_pull_request_tab_links_watches_and_works_on_one() {
     assert!(
         rt.state
             .composer
+            .draft
             .text
             .starts_with("This thread works on pull request #128")
     );

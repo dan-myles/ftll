@@ -68,7 +68,8 @@ which is how "the commander never runs a model" is enforced by the build.
 | `rpc` | What rides a link: `ClientRequest { id, request }` as a link request answered by one `Reply` or `RpcError`, and `Notification::Stream` items per subscription; `blob.get`/`blob.put` |
 | `ids` | `Seq`, `LogId` and one id type per entity |
 | `model` | `Project`, `Thread`, `Run`, `TurnItem` and its `TurnItemBody` union (after T3 Code's `OrchestrationV2TurnItem`) |
-| `command` | Client → daemon commands (`project.add`, `project.list`, `thread.create`, `message.send`, `run.interrupt`, `approval.respond`, `question.respond`, `thread.runtime_mode.set`, `runtime_mode.default.set`, `thread.grant.revoke`, `project.trust.set`) and their `Reply`s |
+| `command` | Client → daemon commands (`project.add`, `project.list`, `thread.create`, `message.send`, `run.interrupt`, `approval.respond`, `question.respond`, `thread.runtime_mode.set`, `runtime_mode.default.set`, `thread.grant.revoke`, `project.trust.set`, and the composer's) and their `Reply`s |
+| `composer` | Attachments, delivery while a run goes (queue or steer), queued messages, models, slash commands, workspace file matches, context usage |
 | `event` | Domain events as stored in the log, and which stream carries each |
 | `shell` | The sidebar stream's snapshot: every project and thread |
 | `thread` | One thread's snapshot: its runs and items |
@@ -180,7 +181,7 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
 | --- | --- |
 | `config` | Flags, environment and the data folder |
 | `server` | Links on loopback TCP (or one stdio stream), the role check, requests, subscriptions that replay from a cursor then follow live events, and blobs on lanes (`server/blobs.rs`) |
-| `store` | The satellite's database (`~/.ftll/ftlld.sqlite`, or `FTLL_DATA_DIR`): `ftll-store`'s log with the satellite's own tables (backend sessions, item keys, message refs) as its own migration subject |
+| `store` | The satellite's database (`~/.ftll/ftlld.sqlite`, or `FTLL_DATA_DIR`): `ftll-store`'s log with the satellite's own tables (backend sessions, item keys, message refs; the composer's queue with its attachment bytes, outbox, usage, session starts and attachment blobs, step 6) as its own migration subject. Composer events change those tables in `Store::append`, before the log's projections, which delete the items they refer to. A thread's composer state as clients see it (queue, usage, session start, undelivered messages) is one fold, `ftll_protocol::ComposerState`, projected by `ftll-store` (log step 4, `thread_composer`), so the commander's mirror serves it the same as the satellite and the app |
 | `orchestrator` | Commands and backend events in, events out. The only writer; appends and publishes under one lock, on Tokio's blocking pool, so subscribers see log order and async workers never wait on SQLite. Backend events are applied in batches |
 | `projects`, `threads` | Domain rules: folder resolution, ids, how a run's open items close |
 | `approvals` | FTLL's permission policy. Each request an agent raises is decided while its event is recorded, under the thread's mode and grants as they stand then (`policy`, a port of OpenCode's pattern matcher). An allowed one is answered by a pool of at most 16 workers, never by the event consumer; one the backend won't take shows as a card. A card already shown is answered only by the user, or by a grant the user makes that covers it; a mode change decides the next requests. Answers to a card run one at a time per request; a repeat is accepted, and one nobody waits for any more is expired. An "always allow" is "once" to OpenCode and a grant FTLL keeps, made once the answer went through (its echo can come first). Also the thread status while it waits on the user, and whether a project's own config may run (`project_config`) |
@@ -189,6 +190,7 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
 | `git` | Source control: status pushed to thread subscriptions, branches, per-thread worktrees, checkpoints and diffs (below) |
 | `uplink` | Dialing the commander with backoff, registering, serving it the log (`subscribe_log`) and a load heartbeat |
 | `terminal` | Integrated terminals: a PTY per terminal in its thread's workspace, bounded history, attaches on lanes (below) |
+| `queue`, `attachments`, `files` | The composer: messages held until a run completes, attachments checked and resolved on this machine, workspace file search (`ignore` + `nucleo`) |
 
 - **Event log** (`crates/ftll-store`): every change is an event appended with a `Seq`, and the
   projections it changes are written in the same transaction (`Store::begin` → `Append`), with any
@@ -223,6 +225,97 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
   run waits beside it and is the active run again once it ends. A thread is idle once no run of
   it is going. A daemon that starts
   with runs still open ends them as interrupted, so nothing stays "running" after a crash.
+- **Composer**: a message sent while a run goes either waits in the thread's queue (held by the
+  daemon, sent when the run completes; Stop or a failure leaves it waiting) or is steered into the
+  run (OpenCode's `delivery: "steer"`), which the session's task sends straight away without
+  starting a run. Starting a run and steering stay separate intents down to the session's task:
+  a message meant to start a run that finds OpenCode busy with work of its own isn't sent. It
+  goes back to the head of the queue, linked to its transcript item and outbox row, which keep
+  their place, run, message id and bytes (clients show it in the queue while it waits), with
+  whether it may already have reached OpenCode. It then goes like any queued message, as a replay
+  if it may have arrived (and then can't be edited): when the run completes, with Send now, or at
+  startup if its run had completed. Removed from the queue, it stays in the transcript as
+  discarded if it may have arrived, and goes entirely if it never did. A rewind past it turns it
+  into an ordinary queued message that keeps its bytes. After a `/clear` it goes as a new message
+  of the new session, after the clear, and the original stays in the old one (discarded, or
+  withdrawn if never sent). One whose link broke is refused, never sent without its bytes. A
+  refusal of a replay leaves the message unconfirmed: only a message never sent before is "not
+  delivered". Queued attachments live in their own table, not the event log.
+- **Composer on busy periods**: every prompt, command and compaction names the daemon's run, and
+  every prompt goes under the id `Backend::new_message_ref` minted (the one stored in the
+  outbox and used for rewind and `inbox.delivered`); `Backend::send` takes it beside the prompt.
+  A start meeting an open period is `Busy`. A steer joins only the open period of the run it was
+  sent for, never one being stopped or one whose server died; anything else is `Busy`, and the
+  message goes back to the queue. A steer OpenCode hasn't taken when its period ends starts a
+  period of its own, which goes on as the same run. A Stop withdraws steers not yet taken before
+  it interrupts, waiting for the answer to any still on its way. A command or a compaction carries no id OpenCode
+  echoes, so the first period to open after it is admitted is its run. A replayed prompt OpenCode
+  admits again is read back to its id: taken before in a period that has ended, that period's
+  work goes to the replay's run. On `Busy` the daemon's run stays going, marked unsent, standing
+  in for the backend's own period: it ends (`STOOD_IN`, no Stop needed) when that period shows or
+  ends, or after 30 s with no news; how the backend's period ended decides whether the queue goes
+  on. A Stop before a prompt went out is "not sent" (`Cancelled`); a prompt whose server died
+  before answering is "delivery unconfirmed" (`InDoubt`); either way the backend ends the run.
+  A message OpenCode admitted but never took (a Stop withdrew it, or it died with its server) is
+  reported as `NotTaken`, and shows undelivered again with Retry and Discard. Nothing is left in
+  OpenCode's inbox with nothing to run it: a prompt held across a server's death, or a steer a
+  period handed on that ended before taking it, is sent again under its id to wake the session
+  (OpenCode answers with the first admission); a steer whose run has ended, or a prompt the user
+  stopped, is withdrawn (`Backend::withdraw`) and reported `NotTaken`. A message the daemon takes
+  back into its queue or discards while OpenCode may still hold it is withdrawn too: at startup
+  for rows that failed, were discarded or wait in the queue, on Discard, on removing a queued
+  message that may have arrived, and when a message returns to the queue.
+- **Follow-ups for sibling units**: transcript search and thread forks must account for
+  `queue.returned` (an item that waits in the queue, linked by `QueuedMessage.item`) when they
+  integrate, with the Sidebar rebase; a fork copies blobs with `Store::copy_item_blobs` inside its
+  own transaction.
+- **One thread, one composer command at a time**: sends, queue edits, `/clear`, rewind and
+  compaction each hold their thread's gate across backend calls, and whether a message queues,
+  runs or steers is one transaction. The transaction that admits a message also writes it, with
+  its attachments resolved and a message id in the backend's format, to the outbox. Once the
+  backend admits it, the row is marked sent and kept until the run it went in ends (cleared by
+  run): the backend may yet not take it (`NotTaken`), and a restart before then sends it again,
+  unless the user stopped that run (`stopped`), in which case it shows undelivered instead. If delivery fails, the row stays, marked failed and shown under the
+  message, until the user retries it (same id, so it can't arrive twice) or discards it. A failure
+  is "not delivered" only when the backend answered no (OpenCode's 4xx); a send that broke off is
+  "unconfirmed", since the backend may have it. Retrying puts the row back to waiting, starts its
+  run and keeps the receipt in one transaction, so a crash before the send leaves it for recovery.
+  A discarded row stays, marked, so the message shows as given up on and offers no rewind. Every
+  prompt passes one pre-dispatch step (`before_dispatch`) first, where the thread's permissions
+  are applied.
+- **Recovery after a restart**: a thread with outbox rows is recovered the first time its gate
+  is taken, by the startup task or by the user's next command for it, so nothing new reaches the
+  thread before what was admitted earlier. Recovery drops rows whose message was rewound or whose
+  session was replaced, reserves a run (the thread shows working and Stop works), and sends the
+  rest in order as replays, the message moving to the run it is sent in. OpenCode dedupes by id
+  (409 `PromptConflictError` counts as sent), and the backend reads back to the id: a period that
+  took it before the restart goes to the replay's run, ending as it did (failed, if it died with
+  its server), so a reply it finished while ftlld was down still arrives. Recovery goes through
+  threads in the order their rows were written, so a restart replays the same way every time.
+  Sessions known from before are read back once, for what changed while no daemon listened (a
+  title). Work OpenCode did on its own while ftlld was down is not shown: the first read takes
+  what is stored as history. Keeping each session's read cursor across restarts would close that. With no backend (`--no-opencode`), the rows are marked unconfirmed
+  instead, with Retry and Discard, and no run is reserved.
+- **Attachments stay in the project**: a path is mapped into the project by file identity (so a
+  symlinked or differently cased spelling of the project counts), then opened through a `cap-std`
+  directory on the project folder, which refuses anything that leads outside it, symlinks
+  included. Files are read once, no further than the message's remaining byte budget, and go as
+  bytes. Folders are not attached: the prompt names them by their project-relative path, and the
+  agent reads them with its own tools under the thread's permissions. Attachment bytes are stored
+  as raw blobs written in place and belong to their message, going when it does. A fork that
+  copies a message to a new id gives it its own copy with `Store::copy_item_blobs`.
+- **No bytes in transcripts**: snapshots and events name attachments (name, type, size) and never
+  carry their bytes. A preview asks for one attachment with `attachment.read`, which is never kept
+  as a receipt. A message's attachments travel inline in its command (moving them to blobs on
+  lanes is a follow-up), so a satellite takes link frames up to 80 MB
+  (`composer::MAX_FRAME_BYTES`); a command too large for any link fails on its own. A thread whose
+  subscription is refused shows why it can't be loaded, with Try again.
+- **Known gap, snapshot size**: a thread's snapshot is sent whole. A transcript long enough to
+  pass 80 MB can't be opened; paging snapshots is a follow-up (C2).
+- **Known gap, rewind**: rewinding calls the backend, then records the result. A crash between the
+  two leaves the transcript showing messages the agent's session no longer has. Rewind keeps the
+  workspace's files either way (`files: false`); a durable intent, reconciled before the thread's
+  next message, is a follow-up.
 - **Backends**: one `opencode serve` per daemon, started with a password generated per process.
   Each thread keeps its OpenCode session, so a conversation continues across daemon restarts.
 - **One satellite per data folder**: it holds `ftlld.lock` there while it runs. `opencode serve`
@@ -635,6 +728,9 @@ group. It outlives the window: it belongs to the machine, and the next launch re
 `thread` (header and transcript), `composer`, `git` (the right panel's Diff tab, the workspace and
 branch controls), `theme`, `widgets` (menu, toast and confirm overlays any area can use), and
 `scenes` for headless snapshots. Scenes build state by folding the same updates a daemon sends.
+The composer's settings (Return or Cmd/Ctrl+Return, queue or steer by default, the model for new
+threads, stashed prompts) and the bytes of files the user attaches come from `ftll_client::device`,
+a worker thread on the app's own machine, so the UI never reads a file itself.
 
 The right panel (`git/panel`) is a thin column on `ftll-design`'s `side_pane` and `pane_head` with
 Diff, Terminal, Files and (once the agent made one) Plan tabs. The Diff tab draws rune-kit's

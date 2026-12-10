@@ -111,6 +111,8 @@ pub fn card_key(card: &TurnItemId) -> String {
 pub struct Timeline {
     thread: Option<ThreadId>,
     mode: ToolVisibility,
+    /// Composer: items of messages back in the queue, which show there, not here.
+    queued: Vec<ftll_protocol::TurnItemId>,
     dirty: bool,
     pub rows: Vec<Row>,
     pub keys: Vec<String>,
@@ -216,6 +218,14 @@ impl Timeline {
     /// the open folds and cards.
     pub fn sync(&mut self, view: Option<&ThreadView>, expanded: &HashSet<String>) {
         let thread = view.map(|v| v.thread.id.clone());
+        let queued: Vec<ftll_protocol::TurnItemId> = view
+            .into_iter()
+            .flat_map(|v| v.queue.iter().filter_map(|m| m.item.clone()))
+            .collect();
+        if queued != self.queued {
+            self.queued = queued;
+            self.dirty = true;
+        }
         if !self.dirty && thread == self.thread {
             return;
         }
@@ -253,6 +263,10 @@ impl Timeline {
         // Top-level items, split into turns by run.
         let mut turns: Vec<(Option<RunId>, Vec<usize>)> = Vec::new();
         for (index, item) in view.items.iter().enumerate() {
+            // Composer: a message back in the queue shows there while it waits.
+            if self.queued.contains(&item.id) {
+                continue;
+            }
             self.index_of.insert(item.id.clone(), index);
             if let Some(parent) = &item.parent {
                 self.children.entry(parent.clone()).or_default().push(index);
@@ -505,6 +519,8 @@ mod tests {
                 title: String::new(),
                 backend: "opencode".into(),
                 model: None,
+                variant: None,
+                mode: Default::default(),
                 status: ThreadStatus::Idle,
                 created_at: 0,
                 updated_at: 0,
@@ -525,6 +541,10 @@ mod tests {
                 .collect(),
             items,
             log: None,
+            queue: Vec::new(),
+            usage: None,
+            session_from: None,
+            undelivered: Vec::new(),
         })
     }
 
@@ -617,7 +637,10 @@ mod tests {
             "q",
             "r1",
             ItemStatus::Completed,
-            TurnItemBody::UserMessage { text: "go".into() },
+            TurnItemBody::UserMessage {
+                text: "go".into(),
+                attachments: Vec::new(),
+            },
         );
         let v = view(
             vec![

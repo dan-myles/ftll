@@ -46,20 +46,22 @@ fn mark(mode: RuntimeMode) -> Status {
     }
 }
 
-/// The button showing the thread's mode, and the menu while it's open.
-pub fn picker(s: &State, th: &Theme) -> El {
+/// The button showing the thread's mode, with its keys when `keys` (a narrow toolbar leaves them
+/// out); [`picker_menu`] is its menu.
+pub fn picker(s: &State, th: &Theme, keys: bool) -> El {
     let mode = s.runtime_mode();
-    let open = s.approvals.picker_open;
-    let trigger = parts::picker(th, mode_label(mode))
+    parts::picker(th, mode_label(mode))
         .key("runtime-mode")
         .label(format!("Permissions: {}", mode_label(mode)))
         .focusable(true)
-        .child(parts::key_cap(th, Keys::Text(PICKER_KEYS)))
-        .on_press(|s: &mut State| s.toggle_mode_picker());
-    if !open {
-        return trigger;
-    }
-    row().child(trigger).child(menu(s, th, mode))
+        .children(keys.then(|| parts::key_cap(th, Keys::Text(PICKER_KEYS))))
+        .on_press(|s: &mut State| s.toggle_mode_picker())
+}
+
+/// The picker's menu while it is open, anchored to [`picker`]'s trigger: its own element, so a
+/// toolbar that clips its chips doesn't clip the menu.
+pub fn picker_menu(s: &State, th: &Theme) -> Option<El> {
+    s.approvals.picker_open.then(|| menu(s, th, s.runtime_mode()))
 }
 
 fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {

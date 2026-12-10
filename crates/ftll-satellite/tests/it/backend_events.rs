@@ -42,6 +42,8 @@ async fn running(daemon: &Daemon) -> (ThreadId, SessionId, RunId) {
         .command(Command::MessageSend {
             thread: thread.id.clone(),
             text: "hang".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
     else {
@@ -336,6 +338,8 @@ async fn an_end_named_for_an_earlier_run_leaves_the_current_run_open() {
         .command(Command::MessageSend {
             thread: thread.clone(),
             text: "hang".into(),
+            attachments: Vec::new(),
+            delivery: ftll_protocol::composer::Delivery::Queue,
         })
         .await
     else {
