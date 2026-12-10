@@ -1,6 +1,7 @@
 /target
 *.png
 !assets/**/*.png
+!crates/*/assets/**/*.png
 .DS_Store
 .env
 .env.*
