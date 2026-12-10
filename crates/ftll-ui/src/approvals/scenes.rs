@@ -212,6 +212,38 @@ pub fn question(s: &mut State) {
     s.pick(&"frm_sync".into(), &questions[1], "Busy timeout");
 }
 
+/// One question as `ftll_ask_user` asks it: the question alone, a few plain options, and room to
+/// write your own.
+pub fn question_single(s: &mut State) {
+    let body = TurnItemBody::UserInputRequest {
+        request: "ask_1".into(),
+        title: "Question".into(),
+        questions: vec![Question {
+            key: "q0".into(),
+            header: "Which branch should the release notes go on?".into(),
+            question: "Which branch should the release notes go on?".into(),
+            options: ["main", "release/0.4", "A new branch"]
+                .into_iter()
+                .map(|o| QuestionOption {
+                    value: o.into(),
+                    label: o.into(),
+                    description: None,
+                })
+                .collect(),
+            multiple: false,
+            custom: true,
+            required: true,
+        }],
+        answers: None,
+        subagent: None,
+    };
+    open(
+        s,
+        ThreadStatus::NeedsInput,
+        vec![item("q1", 1, ItemStatus::Running, body)],
+    );
+}
+
 pub fn resolved(s: &mut State) {
     let answers = Answers::from([
         ("q0".to_owned(), vec!["NORMAL (Recommended)".to_owned()]),

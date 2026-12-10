@@ -353,6 +353,7 @@ fn transcript(s: &State, th: &Theme) -> El {
                 .key("transcript-items")
                 .w_full()
                 .max_w(size::MEASURE)
+                .pb(space::X4)
                 .growth(GrowthSpec::default())
                 .virtual_rows(
                     timeline.rows.len(),
@@ -382,8 +383,13 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
         Row::Item { index, .. } => crate::approvals::row_revision(s, &view.items[index]),
         _ => (0, 0),
     };
+    // The space between rows sits on top of the lower one, never under the upper one: a row's
+    // box ends where its content does, so a row whose words are all above the view is above it,
+    // and growing there moves nothing the reader sees (S2-BACKLOG, scroll anchoring).
+    let lead = if i == 0 { 0.0 } else { gap_after(s, view, i - 1) };
     let version = (
         timeline.row_revision(view, row_),
+        lead.to_bits(),
         card,
         s.transcript.epoch,
         theme::key(th),
@@ -391,40 +397,59 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
     );
     memo(key.clone(), version, || {
         s.transcript.row_builds.set(s.transcript.row_builds.get() + 1);
-        let (content, depth, tight) = match *row_ {
-            Row::Item { index, depth } => (items::view(s, th, view, index), depth, false),
-            Row::Tool { index, depth, last } => (tools::call(s, th, &view.items[index]), depth, !last),
-            Row::Fold { first, hidden, depth } => {
-                (tools::fold(th, &view.items[first].id, hidden), depth, true)
-            }
-            Row::TurnEnd(run) => (items::turn_end(s, th, view, &view.runs[run]), 0, false),
-            Row::TurnHead { run, open } => (items::turn_head(th, &view.runs[run], open), 0, false),
-            Row::Changes(run) => (diff::changes(s, th, view, &view.runs[run]), 0, false),
-        };
-        let gap = if tight { 0.0 } else { space::X4 };
-        let open_card = match *row_ {
-            Row::Item { index, .. } => {
-                let item = &view.items[index];
-                matches!(item.body, ftll_protocol::TurnItemBody::Subagent { .. })
-                    && s.transcript.is_expanded(&timeline::card_key(&item.id))
-            }
-            _ => false,
+        let (content, depth) = match *row_ {
+            Row::Item { index, depth } => (items::view(s, th, view, index), depth),
+            Row::Tool { index, depth, .. } => (tools::call(s, th, &view.items[index]), depth),
+            Row::Fold { first, hidden, depth } => (tools::fold(th, &view.items[first].id, hidden), depth),
+            Row::TurnEnd(run) => (items::turn_end(s, th, view, &view.runs[run]), 0),
+            Row::TurnHead { run, open } => (items::turn_head(th, &view.runs[run], open), 0),
+            Row::Changes(run) => (diff::changes(s, th, view, &view.runs[run]), 0),
         };
         match depth {
-            // An open card's work hangs right under it.
-            0 if open_card => col().w_full().pb(space::X2).child(content),
-            0 => col().w_full().pb(gap).child(content),
+            0 => col().w_full().pt(lead).child(content),
             // A subagent's work hangs under its card on a hairline, one step in per level.
             depth => col().w_full().pl(space::X4).child(
                 col()
                     .w_full()
                     .pl(space::X4 + f32::from(depth - 1) * NEST_INDENT)
-                    .pb(gap)
+                    .pt(lead)
                     .border_sides(glass::LEFT, th.line)
                     .child(content),
             ),
         }
     })
+}
+
+/// The space under row `i`: none inside a run of tool lines, a little under an open subagent
+/// card (its work hangs right under it), the row gap otherwise.
+fn gap_after(s: &State, view: &ftll_client::ThreadView, i: usize) -> f32 {
+    let rows = &s.transcript.timeline.rows;
+    // Answered requests are one line each, a run of them as close as tool lines.
+    let settled = |at: usize| {
+        matches!(rows.get(at), Some(&Row::Item { index, .. })
+        if view.items[index].status != ftll_protocol::ItemStatus::Running
+            && matches!(
+                view.items[index].body,
+                TurnItemBody::ApprovalRequest { .. } | TurnItemBody::UserInputRequest { .. }
+            ))
+    };
+    if settled(i) && settled(i + 1) {
+        return space::X1;
+    }
+    match rows.get(i) {
+        Some(Row::Tool { last: false, .. } | Row::Fold { .. }) => 0.0,
+        Some(&Row::Item { index, depth: 0 })
+            if matches!(
+                view.items[index].body,
+                ftll_protocol::TurnItemBody::Subagent { .. }
+            ) && s
+                .transcript
+                .is_expanded(&timeline::card_key(&view.items[index].id)) =>
+        {
+            space::X2
+        }
+        _ => space::X4,
+    }
 }
 
 /// Jump to latest, the last confirmation, and the composer.

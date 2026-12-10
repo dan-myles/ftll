@@ -404,9 +404,20 @@ fn apply(s: &mut State, seq: u64, event_: Event) {
     s.apply(event(seq, event_));
 }
 
-/// Review item 11: a row growing above the viewport leaves what the reader sees where it was.
+/// Review item 11: a row growing above the viewport leaves what the reader sees where it was. It
+/// held only at some offsets (S2-BACKLOG): the space under each row was part of its box, so a row
+/// whose words were all above the view still counted as on screen. Every phase of a row's pitch,
+/// at several heights.
 #[test]
 fn a_row_growing_above_the_viewport_keeps_the_reader_in_place() {
+    for height in [700.0, 737.0, 760.0, 851.0] {
+        for phase in (0..38).step_by(6) {
+            reader_stays_put(height, 1500.0 + phase as f32);
+        }
+    }
+}
+
+fn reader_stays_put(height: f32, offset: f32) {
     let mut state = State::default();
     let mut script = scenes::Script::default();
     script.run("r", ftll_protocol::RunStatus::Running);
@@ -425,45 +436,38 @@ fn a_row_growing_above_the_viewport_keeps_the_reader_in_place() {
         system_dark: true,
         scale: 2.0,
     };
-    let mut rt = Runtime::new(state, view, (1180.0, 760.0), env);
+    let mut rt = Runtime::new(state, view, (1180.0, height), env);
     rt.frame(0.0);
-    for _ in 0..5 {
-        rt.wheel(900.0, 300.0, 100.0);
-        step(&mut rt);
-    }
-    for _ in 0..120 {
+    rt.settle_all();
+    rt.update(move |_, tx| tx.scroll_to_y("transcript", offset));
+    for _ in 0..10 {
         step(&mut rt);
     }
     rt.settle_all();
     step(&mut rt);
+    let rows = |rt: &Runtime<State>| {
+        let mut rows: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("item-a")))
+            .map(|e| (e.key.unwrap(), e.rect[1], e.rect[1] + e.rect[3]))
+            .collect();
+        rows.sort_by(|a, b| a.1.total_cmp(&b.1));
+        rows
+    };
     let top = rt
         .elements()
         .into_iter()
         .find(|e| e.key.as_deref() == Some("transcript"))
         .unwrap()
         .rect[1];
-    let mut rows: Vec<_> = rt
-        .elements()
-        .into_iter()
-        .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("item-a")))
-        .collect();
-    rows.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
-    let anchor = rows
-        .iter()
-        .find(|e| e.rect[1] >= top && e.rect[1] < top + 200.0)
-        .unwrap();
-    let (key, y) = (anchor.key.clone().unwrap(), anchor.rect[1]);
-    let above = rows
-        .iter()
-        .rev()
-        .find(|e| e.rect[1] + e.rect[3] < top)
-        .unwrap()
-        .key
-        .as_ref()
-        .unwrap()
-        .strip_prefix("item-")
-        .unwrap()
-        .to_owned();
+    let before = rows(&rt);
+    // The reader's row: the first that starts in the view. The one that grows: the last whose
+    // words end above it.
+    let (key, y, _) = before.iter().find(|r| r.1 >= top).cloned().unwrap();
+    let first_seen = &before.iter().find(|r| r.2 >= top).unwrap().0;
+    let n: usize = first_seen.strip_prefix("item-a").unwrap().parse().unwrap();
+    let above = format!("a{}", n - 1);
     rt.update(move |s, _| {
         apply(
             s,
@@ -480,13 +484,11 @@ fn a_row_growing_above_the_viewport_keeps_the_reader_in_place() {
     }
     rt.settle_all();
     step(&mut rt);
-    let after = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.key.as_ref() == Some(&key))
-        .unwrap()
-        .rect[1];
-    assert!((after - y).abs() < 2.0, "{key} moved from {y:.1} to {after:.1}");
+    let after = rows(&rt).into_iter().find(|r| r.0 == key).unwrap().1;
+    assert!(
+        (after - y).abs() < 2.0,
+        "{height} pt tall at {offset}: {key} moved from {y:.1} to {after:.1}"
+    );
 }
 
 fn mounted_items(rt: &Runtime<State>) -> usize {

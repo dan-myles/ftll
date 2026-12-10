@@ -32,6 +32,12 @@ pub enum Entry<S> {
     },
     Separator,
     Heading(String),
+    /// An item that can't run yet: its label greyed, and why on a quiet line under it.
+    Disabled {
+        key: String,
+        label: String,
+        why: String,
+    },
 }
 
 impl<S> Entry<S> {
@@ -134,6 +140,18 @@ pub fn menu<S: 'static>(
             )
             .children(hint.map(|hint| text::line(th, hint, text::FIGURE).color(th.ink3))),
             Entry::Separator => col().w_full().py(space::X1).child(hairline(th)),
+            Entry::Disabled { key, label, why } => col()
+                .key(key)
+                .role("menuitem")
+                .label(format!("{label}, unavailable: {why}"))
+                .disabled(true)
+                .w_full()
+                .min_h(size::ROW)
+                .px(space::X2)
+                .py(space::X1 + 2.0)
+                .gap(2.0)
+                .child(text::line(th, label, text::UI).color(th.ink2))
+                .child(text::para(th, why, text::FIGURE).color(th.ink3).w_full()),
             // Headings can explain something, so they wrap rather than cut a sentence short.
             Entry::Heading(title) => row()
                 .w_full()

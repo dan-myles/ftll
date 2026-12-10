@@ -667,15 +667,36 @@ but a side-by-side shows the lineage.
 
 ### 11.2 Approval and question cards (for approvals #3)
 
-- The card sits in the dock above the composer, `raised`, `FLOAT` radius, one `line` hairline
-  (not `line_strong`), amber corner ticks only while it has keyboard focus.
-- Head: the pixel waiting mark and "Waiting on you" in `UI`, amber; no capitals.
-- The question in `READ_STRONG` (14/22, 550), never `TITLE`: the card is part of the transcript's
-  scale. The command or path in a `well` with `CODE`.
-- Actions on one 32 pt row at the right: `Allow once` (primary pill, ↵), `Always in this thread`
-  (secondary, ⇧↵), `Deny` (quiet, esc). Key hints in `FIGURE`, `ink3`.
-- Answered: the card collapses into a 26 pt transcript line, as a tool line: the pixel done or
-  failed mark, "Allowed" or "Denied", the command in mono `ink3`.
+Built (design-cards). The card sits in the transcript where the agent asked, not in the dock.
+
+- `raised`, `FLOAT` radius, one `line` hairline (not `line_strong`), rising in on `Tx::animated`.
+  Only the card the keys answer (the oldest waiting) carries the amber corner ticks.
+- Head: the pixel waiting mark and "Waiting on you" in `UI`, amber; no capitals. A subagent's
+  request says "from {name}" at the right in `FIGURE`, `ink3`, after a bot icon.
+- The ask in `READ_STRONG` (14/22, 550), never `TITLE`: "Run this command?", "Edit these 2
+  files?". The command or paths in a `well` with `CODE`; an edit's diff in its own well below.
+- Actions on one 32 pt row at the right: `Deny` (quiet, esc), `Always in this thread` (secondary,
+  ⇧↵), `Allow once` (primary pill, ↵), the primary last. When Always is narrower than everything of
+  its kind, the row's left says what it covers ("Always covers git push *", `FIGURE`, `ink3`); the
+  wildcard rule is the button's help.
+- Questions: the header in `FIGURE`, `ink3`, the question in `READ_STRONG`; options as 32 pt rows
+  with a drawn 14 pt radio or checkbox (`ink3` ring, `ink` when picked), the description in `ink3`;
+  "Or type your own" in a `well`; `Dismiss` (quiet) and `Submit` (primary, ↵) at the right. The
+  one question `ftll_ask_user` asks is the same card (`question-single`).
+- Answered, denied or expired: one 26 pt transcript line, as a tool line: a quiet check or cross
+  in `ink3` (history, not an alarm), the outcome in `UI`, `ink2` ("Allowed once", "Always allowed
+  here", "Denied", "Expired, the agent stopped waiting", "Answered"), then the command or paths in
+  mono `ink3`, or the answers in `UI`. A run of them sits 4 pt apart.
+
+The transcript around them (design-cards):
+
+- Rows: the space between rows sits on top of the lower row, never under the upper one, so a
+  row's box ends where its words do and scroll anchoring holds at any offset.
+- Code blocks are one `well` frame: a strip with the language (`FIGURE`, `ink3`) and a copy icon,
+  a hairline, the code.
+- An open tool call's details hang from its icon on a `line` hairline; the calls a code run made
+  are quiet lines (tool in `UI`, input in mono `ink3`, how it ended at the right). A failed call's
+  path stays `ink3`: its mark says it failed.
 
 ### 11.3 The right panel (built with G1)
 
@@ -698,6 +719,14 @@ Inside the bar, G1's workspace and branch control is two quiet buttons (a 14 pt 
 `GIT_FORK` icon and the workspace; `GIT_BRANCH` and the branch in mono), then ahead, behind and
 changed counts in `FIGURE`. With the panel docked at 1440 pt the control goes compact (branch
 only), so the title, the control, the state and the three icon buttons fit without clipping.
+
+G2's git actions (design-cards): the quick action and its menu are one split pill in the bar
+(26 pt, `line_strong` edge, the action's words, a hairline, a chevron); bare words in a bar read as
+a title. In the menu an action that can't run yet is its own entry (`Entry::Disabled`): the label
+in `ink2`, why under it in `FIGURE`, `ink3`. The Pull request tab leads with the title in
+`READ_STRONG`, then one `FIGURE` line (the PR icon and number in the state's colour, the state,
+head → base); Checks and Review sit in one quiet card, a hairline between, the value at the
+right; Watch for the agent in a card of its own.
 
 ### 11.4 The sidebar row's second line (for G1)
 

@@ -128,6 +128,7 @@ pub const SCENES: &[Scene] = &[
         crate::approvals::scenes::approval_edit_expanded,
     ),
     ("question", crate::approvals::scenes::question),
+    ("question-single", crate::approvals::scenes::question_single),
     ("requests-resolved", crate::approvals::scenes::resolved),
     ("mode-picker", crate::approvals::scenes::mode_picker),
     ("trust", crate::approvals::scenes::trust),

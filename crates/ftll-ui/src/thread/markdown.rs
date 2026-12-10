@@ -18,11 +18,10 @@ use rune_kit::{Case, CodeFrame, Highlight, Kit, Markdown, MarkdownStyle, markdow
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::Intent;
-use super::items::quiet;
 use super::links::{self, LinkTarget};
 use crate::app::State;
 use crate::sidebar::projects::chevron;
-use crate::theme::{self, Theme, motion, radius, space, text};
+use crate::theme::{self, Theme, motion, radius, size, space, text};
 
 /// What find marks in a reply: the query, and whether this reply holds the hit being shown.
 #[derive(Debug, Clone, Copy)]
@@ -425,24 +424,35 @@ fn code_card(th: &Theme, card: El, frame: &CodeFrame<'_>, originals: &Originals)
         _ => frame.source.to_owned(),
     };
     let language = frame.language.unwrap_or("text").to_owned();
-    let copy =
-        quiet(th, "copy".into(), "Copy code", "Copy").on_press_tx(move |s: &mut State, tx: &mut Tx| {
+    let copy = theme::parts::icon_button_at(th, &theme::icon::COPY, "Copy code", size::CHIP)
+        .key("copy")
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
             tx.copy(source.clone());
             s.transcript.toast = Some("Copied code".into());
         });
+    // One frame: the language and Copy on a quiet strip at its top, the code under a hairline.
     col()
         .key(format!("code-{}", frame.index))
         .w_full()
-        .gap(space::X1)
+        .radius(radius::CONTROL)
+        .fill(th.well)
+        .border(1.0, th.line)
+        .clip_corners([radius::CONTROL; 4])
         .child(
             row()
                 .w_full()
-                .pl(space::X1)
+                .h(size::CHIP + space::X1)
+                .pl(space::X3)
+                .pr(space::X1)
                 .center_y()
-                .child(text::line(th, language, text::CODE).color(th.ink3).grow(1.0))
+                .border_sides(theme::glass::BOTTOM, th.line)
+                .child(text::line(th, language, text::FIGURE).color(th.ink3).grow(1.0))
                 .child(copy),
         )
-        .child(card)
+        .child(
+            card.fill(rune::Color::TRANSPARENT)
+                .border(0.0, rune::Color::TRANSPARENT),
+        )
 }
 
 impl State {

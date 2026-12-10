@@ -9,7 +9,7 @@ use rune::{El, TextEdit, col, row, text_input};
 use super::{Draft, keys};
 use crate::app::State;
 use crate::theme::parts::{Keys, Tone};
-use crate::theme::{self, Status, Theme, glass, motion, parts, radius, space, text};
+use crate::theme::{self, Status, Theme, glass, icon, motion, parts, radius, size, space, text};
 
 /// A web request that may change something, as the satellite names it.
 const WEB_SEND: &str = "webfetch_send";
@@ -17,30 +17,78 @@ const WEB_SEND: &str = "webfetch_send";
 /// Lines of a diff shown before the rest is summarised.
 const DIFF_LINES: usize = 16;
 
-/// A card: waiting, the approval surface (rising in as it arrives); otherwise a plain card.
-fn frame(key: String, th: &Theme, status: ItemStatus) -> El {
-    let body = col().key(key).w_full().gap(space::X2).px(space::X4).py(space::X3);
-    match status {
-        ItemStatus::Running => motion::rise(glass::approval(th, body)),
-        _ => glass::card(th, body),
-    }
+/// A waiting card (DESIGN §11.2): `raised` at the float radius, one `line` hairline, rising in
+/// as it arrives. The one the keys answer carries the amber corner ticks.
+fn frame(key: String, th: &Theme, answers_keys: bool) -> El {
+    let body = col()
+        .key(key)
+        .w_full()
+        .gap(space::X3)
+        .px(space::X4 + 2.0)
+        .pt(space::X3 + 2.0)
+        .pb(space::X4);
+    let card = glass::approval(th, body);
+    motion::rise(if answers_keys {
+        parts::ticks(card, th.signal, "approval")
+    } else {
+        card
+    })
 }
 
-fn heading(th: &Theme, status: ItemStatus, title: String, subagent: Option<&str>) -> El {
-    let mark = match status {
-        ItemStatus::Running => Status::Waiting,
-        ItemStatus::Completed => Status::Done,
-        ItemStatus::Failed => Status::Idle,
-    };
+/// The card's head: the waiting mark and "Waiting on you" in amber, and who asked when a
+/// subagent did.
+fn head(th: &Theme, subagent: Option<&str>) -> El {
     row()
         .w_full()
+        .h(size::TOOL_LINE - space::X1)
         .gap(space::X2)
         .center_y()
-        .child(parts::mark(th, mark))
-        .child(text::clipped(th, title, text::UI_STRONG).color(th.ink).shrink())
+        .child(parts::mark(th, Status::Waiting))
+        .child(text::line(th, "Waiting on you", text::UI).color(th.signal))
         .child(row().grow(1.0))
-        .children(
-            subagent.map(|name| text::line(th, format!("from subagent {name}"), text::UI).color(th.ink3)),
+        .children(subagent.map(|name| {
+            row()
+                .gap(space::X1 + 2.0)
+                .center_y()
+                .child(icon::small(&icon::BOT, th.ink3))
+                .child(text::line(th, format!("from {name}"), text::FIGURE).color(th.ink3))
+        }))
+}
+
+/// What it asks, in the transcript's own voice: `READ_STRONG`, never a title.
+fn ask(th: &Theme, words: String) -> El {
+    text::para(th, words, text::READ_STRONG).color(th.ink)
+}
+
+/// An answered or expired card: one transcript line, as a tool's. Its mark, what happened, and
+/// on what in mono.
+fn settled(
+    th: &Theme,
+    key: String,
+    outcome_key: String,
+    ok: bool,
+    outcome: String,
+    detail: (String, bool),
+) -> El {
+    let (detail, mono) = detail;
+    // Settled is history: a quiet check or cross, never the alarm of a failure.
+    let lead = rune::el().size(icon::SMALL, icon::SMALL).center().child(if ok {
+        icon::small(&icon::CHECK, th.ink3)
+    } else {
+        parts::glyph(parts::Glyph::Close, th.ink3)
+    });
+    row()
+        .key(key)
+        .w_full()
+        .h(size::TOOL_LINE)
+        .gap(space::X2)
+        .center_y()
+        .child(lead)
+        .child(text::line(th, outcome, text::UI).key(outcome_key).color(th.ink2))
+        .child(
+            text::clipped(th, detail, if mono { text::CODE } else { text::UI })
+                .color(th.ink3)
+                .shrink(),
         )
 }
 
@@ -149,13 +197,14 @@ fn always_label(action: &str, kind: ApprovalKind, always: &[String]) -> String {
     }
 }
 
-fn outcome(status: ItemStatus, decision: Option<ApprovalDecision>) -> &'static str {
+/// What became of a request, and whether it went ahead.
+fn outcome(status: ItemStatus, decision: Option<ApprovalDecision>) -> (&'static str, bool) {
     match (status, decision) {
-        (_, Some(ApprovalDecision::Once)) => "Approved once",
-        (_, Some(ApprovalDecision::Always)) => "Always allowed in this thread",
-        (_, Some(ApprovalDecision::Reject)) => "Declined",
-        (ItemStatus::Failed, None) => "Expired: the agent stopped waiting",
-        _ => "Closed",
+        (_, Some(ApprovalDecision::Once)) => ("Allowed once", true),
+        (_, Some(ApprovalDecision::Always)) => ("Always allowed here", true),
+        (_, Some(ApprovalDecision::Reject)) => ("Denied", false),
+        (ItemStatus::Failed, None) => ("Expired, the agent stopped waiting", false),
+        _ => ("Closed", false),
     }
 }
 
@@ -179,53 +228,68 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
         ApprovalKind::FileEdit => edited_files(resources, diff.as_deref()),
         _ => Vec::new(),
     };
-    let title = match kind {
-        ApprovalKind::Command => "Run a command".to_owned(),
-        ApprovalKind::FileEdit => match files.as_slice() {
-            [path] => format!("Edit {path}"),
-            _ => format!("Edit {} files", files.len()),
-        },
-        ApprovalKind::Other if action == WEB_SEND => "Send a web request".to_owned(),
-        ApprovalKind::Other => format!("Use {action}"),
-    };
-    let mut card = frame(format!("approval-{approval}"), th, item.status).child(heading(
-        th,
-        item.status,
-        title,
-        subagent.as_deref(),
-    ));
     let target = match kind {
-        ApprovalKind::Command => resources
-            .iter()
-            .map(|c| format!("$ {c}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
+        ApprovalKind::Command => resources.join("\n"),
         ApprovalKind::FileEdit => files.join("\n"),
         ApprovalKind::Other => resources.join("\n"),
     };
-    if !target.is_empty() {
-        card = card.child(
-            text::para(th, target, text::CODE)
-                .key(format!("target-{approval}"))
-                .color(th.ink)
-                .selectable(true),
+    if !pending {
+        let (said, ok) = outcome(item.status, *decision);
+        let detail = match (kind, files.as_slice()) {
+            (ApprovalKind::FileEdit, [one]) => one.clone(),
+            (ApprovalKind::FileEdit, [first, rest @ ..]) => format!("{first} and {} more", rest.len()),
+            _ => resources.first().cloned().unwrap_or_else(|| action.clone()),
+        };
+        return settled(
+            th,
+            format!("approval-{approval}"),
+            format!("outcome-{approval}"),
+            ok,
+            said.to_owned(),
+            (detail, true),
         );
+    }
+    let ask_words = match kind {
+        ApprovalKind::Command if resources.len() > 1 => "Run these commands?".to_owned(),
+        ApprovalKind::Command => "Run this command?".to_owned(),
+        ApprovalKind::FileEdit => match files.as_slice() {
+            [_] => "Make this edit?".to_owned(),
+            _ => format!("Edit these {} files?", files.len()),
+        },
+        ApprovalKind::Other if action == WEB_SEND => "Send this web request?".to_owned(),
+        ApprovalKind::Other => format!("Use {action}?"),
+    };
+    // Shortcuts answer the oldest waiting request, so only its card shows them.
+    let answers_keys = s.pending().next().is_some_and(|oldest| oldest.id == item.id);
+    let mut card = frame(format!("approval-{approval}"), th, answers_keys)
+        .child(head(th, subagent.as_deref()))
+        .child(ask(th, ask_words));
+    if !target.is_empty() {
+        let shown = match kind {
+            ApprovalKind::Command => target
+                .lines()
+                .map(|c| format!("$ {c}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => target,
+        };
+        card = card.child(glass::well(
+            th,
+            col().w_full().px(space::X3).py(space::X2).child(
+                text::para(th, shown, text::CODE)
+                    .key(format!("target-{approval}"))
+                    .color(th.ink)
+                    .selectable(true),
+            ),
+            radius::CONTROL,
+        ));
     }
     card = card.children(
         reason
             .as_ref()
             .map(|why| text::para(th, why.clone(), text::UI).color(th.ink2)),
     );
-    if !pending {
-        return card.child(
-            text::line(th, outcome(item.status, *decision), text::UI)
-                .key(format!("outcome-{approval}"))
-                .color(th.ink3),
-        );
-    }
     let expanded = s.approvals.expanded.contains(approval);
-    // Shortcuts answer the oldest waiting request, so only its card shows them.
-    let target = s.pending().next().is_some_and(|oldest| oldest.id == item.id);
     card = card.children(
         diff.as_deref()
             .map(|diff| diff_view(th, approval, diff, expanded)),
@@ -235,42 +299,78 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
         let id: ApprovalId = id.clone();
         move |s: &mut State| s.respond_approval(id.clone(), decision)
     };
-    let mut actions = row().w_full().gap(space::X2).child(button(
+    // What "Always" lets through, when it is narrower than everything of its kind.
+    let scope = (!always.is_empty() && !always.iter().all(|p| p == "*")).then(|| {
+        text::clipped(th, format!("Always covers {}", always.join(", ")), text::FIGURE)
+            .key(format!("glob-note-{approval}"))
+            .color(th.ink3)
+            .shrink()
+    });
+    let mut actions = row()
+        .w_full()
+        .min_h(32.0)
+        .gap(space::X2)
+        .center_y()
+        .children(scope)
+        .child(row().grow(1.0))
+        .child(button(
+            th,
+            format!("decline-{approval}"),
+            "Deny",
+            answers_keys.then_some(keys::DENY),
+            Tone::Quiet,
+            on(ApprovalDecision::Reject),
+        ));
+    if !always.is_empty() {
+        actions = actions.child(
+            button(
+                th,
+                format!("always-{approval}"),
+                "Always in this thread",
+                answers_keys.then_some(keys::ALWAYS),
+                Tone::Secondary,
+                on(ApprovalDecision::Always),
+            )
+            .help(format!(
+                "{}. * and ? match any text, quotes included.",
+                always_label(action, *kind, always)
+            )),
+        );
+    }
+    card.child(actions.child(button(
         th,
         format!("approve-{approval}"),
-        "Approve once",
-        target.then_some(keys::ONCE),
+        "Allow once",
+        answers_keys.then_some(keys::ONCE),
         Tone::Primary,
         on(ApprovalDecision::Once),
-    ));
-    if !always.is_empty() {
-        actions = actions.child(button(
-            th,
-            format!("always-{approval}"),
-            &always_label(action, *kind, always),
-            target.then_some(keys::ALWAYS),
-            Tone::Secondary,
-            on(ApprovalDecision::Always),
-        ));
+    )))
+}
+
+/// A radio or a checkbox, drawn: a 14 pt ring with a dot, or a rounded square with a check.
+fn choice_mark(th: &Theme, multiple: bool, picked: bool) -> El {
+    let side = icon::SMALL;
+    let edge = if picked { th.ink } else { th.ink3 };
+    if multiple {
+        let mark = rune::el()
+            .size(side, side)
+            .radius(radius::CHIP)
+            .center()
+            .border(1.0, edge);
+        if picked {
+            mark.fill(th.ink)
+                .child(rune::icon(&icon::CHECK, icon::KEY).color(th.base))
+        } else {
+            mark
+        }
+    } else {
+        rune::el()
+            .size(side, side)
+            .radius(radius::pill(side))
+            .center()
+            .border(1.0, edge)
+            .children(picked.then(|| rune::el().size(6.0, 6.0).radius(radius::pill(6.0)).fill(th.ink)))
     }
-    actions = actions.child(button(
-        th,
-        format!("decline-{approval}"),
-        "Decline",
-        target.then_some(keys::DENY),
-        Tone::Secondary,
-        on(ApprovalDecision::Reject),
-    ));
-    let globs = always.iter().any(|pattern| pattern.contains(['*', '?']));
-    card.child(actions).children(globs.then(|| {
-        text::para(
-            th,
-            "In \u{201c}Always allow\u{201d}, * and ? match any text, quotes included.",
-            text::UI,
-        )
-        .key(format!("glob-note-{approval}"))
-        .color(th.ink3)
-    }))
 }
 
 fn option_row(
@@ -282,25 +382,21 @@ fn option_row(
     description: Option<&str>,
     highlighted: bool,
 ) -> El {
-    let mark = match (multiple, picked) {
-        (false, true) => "●",
-        (false, false) => "○",
-        (true, true) => "☑",
-        (true, false) => "☐",
-    };
     let line = row()
         .key(key)
         .role(if multiple { "checkbox" } else { "radio" })
         .label(label)
+        .checked(picked)
         .focusable(true)
+        .hit()
         .w_full()
-        .gap(space::X2)
+        .min_h(32.0)
+        .gap(space::X3)
         .px(space::X2)
-        .py(space::X1)
+        .ml(-space::X2)
         .center_y()
         .radius(radius::CONTROL)
-        .border(1.0, if highlighted { th.line_strong } else { th.raised })
-        .child(text::line(th, mark, text::UI).color(if picked { th.ink } else { th.ink3 }))
+        .child(choice_mark(th, multiple, picked))
         .child(text::line(th, label.to_owned(), text::UI).color(th.ink))
         .children(
             description
@@ -309,8 +405,8 @@ fn option_row(
         )
         .child(row().grow(1.0))
         .children(highlighted.then(|| parts::key_cap(th, Keys::Return)));
-    if picked {
-        glass::lit(th, line)
+    if highlighted {
+        line.fill(th.hover)
     } else {
         motion::hover(line, th.hover)
     }
@@ -324,24 +420,32 @@ fn pending_question(
     draft: Option<&Draft>,
     highlight: Option<usize>,
 ) -> El {
+    let asks = question.question != question.header;
     let mut block = col()
         .key(format!("question-{id}-{index}"))
         .w_full()
         .gap(space::X1)
+        .mt(if index > 0 { space::X2 } else { 0.0 })
+        // The header names the question quietly; the question itself is what reads.
         .child(
             row()
                 .gap(space::X2)
-                .child(text::line(th, question.header.clone(), text::UI_STRONG).color(th.ink))
+                .center_y()
+                .child(
+                    text::line(
+                        th,
+                        question.header.clone(),
+                        if asks { text::FIGURE } else { text::READ_STRONG },
+                    )
+                    .color(if asks { th.ink3 } else { th.ink }),
+                )
                 .children(
                     question
                         .multiple
-                        .then(|| text::line(th, "pick any", text::UI).color(th.ink3)),
+                        .then(|| text::line(th, "pick any", text::FIGURE).color(th.ink3)),
                 ),
         )
-        .children(
-            (question.question != question.header)
-                .then(|| text::para(th, question.question.clone(), text::UI).color(th.ink)),
-        );
+        .children(asks.then(|| ask(th, question.question.clone()).pb(space::X1)));
     for (at, option) in question.options.iter().enumerate() {
         let picked = draft.is_some_and(|d| d.is_picked(question, &option.value));
         let (request, owned) = (id.clone(), question.clone());
@@ -371,14 +475,16 @@ fn pending_question(
                     if question.options.is_empty() {
                         "Type your answer"
                     } else {
-                        "Or type your own answer"
+                        "Or type your own"
                     },
                     th.ink3,
                 )
                 .color(th.ink)
                 .w_full()
-                .min_h(32.0)
-                .padding(space::X2)
+                .mt(space::X1)
+                .min_h(size::CONTROL + 2.0)
+                .px(space::X3)
+                .py(space::X1 + 2.0)
                 .radius(radius::CONTROL)
                 .fill(th.well)
                 .border(1.0, th.line)
@@ -400,44 +506,37 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
     else {
         unreachable!("only questions come here")
     };
-    let mut card = frame(format!("questions-{request}"), th, item.status).child(heading(
-        th,
-        item.status,
-        title.clone(),
-        subagent.as_deref(),
-    ));
     if item.status != ItemStatus::Running {
-        let summary = match (item.status, answers) {
+        let (said, ok, detail) = match (item.status, answers) {
             (_, Some(answers)) => {
-                for question in questions {
-                    let given = answers
-                        .get(&question.key)
-                        .map(|v| v.join(", "))
-                        .unwrap_or_default();
-                    let given = if given.is_empty() {
-                        "No answer".to_owned()
-                    } else {
-                        given
-                    };
-                    card = card.child(
-                        row()
-                            .w_full()
-                            .gap(space::X2)
-                            .child(text::line(th, question.header.clone(), text::UI).color(th.ink3))
-                            .child(text::para(th, given, text::UI).color(th.ink).grow(1.0).shrink()),
-                    );
-                }
-                "Answered"
+                let given: Vec<String> = questions
+                    .iter()
+                    .map(|q| {
+                        let v = answers.get(&q.key).map(|v| v.join(", ")).unwrap_or_default();
+                        format!(
+                            "{}: {}",
+                            q.header,
+                            if v.is_empty() { "no answer".to_owned() } else { v }
+                        )
+                    })
+                    .collect();
+                ("Answered", true, given.join(" · "))
             }
-            (ItemStatus::Failed, None) => "Expired: the agent stopped waiting",
-            _ => "Dismissed",
+            (ItemStatus::Failed, None) => ("Expired, the agent stopped waiting", false, title.clone()),
+            _ => ("Dismissed", false, title.clone()),
         };
-        return card.child(
-            text::line(th, summary, text::UI)
-                .key(format!("outcome-{request}"))
-                .color(th.ink3),
+        return settled(
+            th,
+            format!("questions-{request}"),
+            format!("outcome-{request}"),
+            ok,
+            said.to_owned(),
+            (detail, false),
         );
     }
+    // Shortcuts answer the oldest waiting request, so only its card shows them.
+    let target = s.pending().next().is_some_and(|oldest| oldest.id == item.id);
+    let mut card = frame(format!("questions-{request}"), th, target).child(head(th, subagent.as_deref()));
     let draft = s.approvals.drafts.get(request);
     if questions.is_empty() {
         card = card.child(
@@ -449,8 +548,6 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
             .color(th.ink2),
         );
     }
-    // Shortcuts answer the oldest waiting request, so only its card shows them.
-    let target = s.pending().next().is_some_and(|oldest| oldest.id == item.id);
     let highlight = s.highlighted(request).filter(|_| target);
     for (index, question) in questions.iter().enumerate() {
         card = card.child(pending_question(
@@ -463,7 +560,20 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
         ));
     }
     let (submit, dismiss) = (request.clone(), request.clone());
-    let mut actions = row().w_full().gap(space::X2);
+    let mut actions = row()
+        .w_full()
+        .min_h(32.0)
+        .gap(space::X2)
+        .center_y()
+        .child(row().grow(1.0))
+        .child(button(
+            th,
+            format!("dismiss-{request}"),
+            "Dismiss",
+            None,
+            Tone::Quiet,
+            move |s: &mut State| s.dismiss_questions(dismiss.clone()),
+        ));
     if !questions.is_empty() {
         let key = format!("submit-{request}");
         // ↵ submits when no option is highlighted.
@@ -480,14 +590,6 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
             None => button,
         });
     }
-    actions = actions.child(button(
-        th,
-        format!("dismiss-{request}"),
-        "Dismiss",
-        None,
-        Tone::Secondary,
-        move |s: &mut State| s.dismiss_questions(dismiss.clone()),
-    ));
     card.child(actions)
 }
 

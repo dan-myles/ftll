@@ -20,7 +20,6 @@ pub const SAID_GLASS: &str = "git-said-glass";
 
 /// The sheet is wider than a question: a description needs the measure.
 const SHEET_WIDTH: f32 = 560.0;
-const LABEL_WIDTH: f32 = 72.0;
 
 /// What each of git actions' floats drew with.
 #[derive(Debug, Default, Clone, Copy)]
@@ -89,6 +88,9 @@ pub fn control(th: &Theme, info: &ActionsInfo) -> El {
             }),
         );
     }
+    // The quick action and its menu are one split pill: the action's words, a hairline, the
+    // chevron. Bare words in a bar read as a title, not as a button.
+    let h = size::ICON_BUTTON - 2.0;
     let quick = motion::hover(
         row()
             .key("git-quick")
@@ -96,11 +98,10 @@ pub fn control(th: &Theme, info: &ActionsInfo) -> El {
             .label(info.label)
             .focusable(true)
             .hit()
-            .h(size::ICON_BUTTON)
-            .pl(space::X2)
-            .pr(space::X1)
-            .center_y()
-            .radius(radius::CONTROL),
+            .h_full()
+            .pl(space::X3)
+            .pr(space::X2 + 2.0)
+            .center_y(),
         th.hover,
     )
     .child(text::line(th, info.label, text::UI).color(if info.ready { th.ink } else { th.ink3 }))
@@ -114,10 +115,32 @@ pub fn control(th: &Theme, info: &ActionsInfo) -> El {
                 .on_press(|s: &mut State| s.toggle_actions_menu()),
         );
     }
-    out.child(quick).child(
-        parts::icon_button(th, &icon::CHEVRON_DOWN, "Git actions")
+    let more = motion::hover(
+        row()
             .key("git-actions-more")
-            .on_press(|s: &mut State| s.toggle_actions_menu()),
+            .role("button")
+            .label("Git actions")
+            .focusable(true)
+            .hit()
+            .h_full()
+            .px(space::X1 + 2.0)
+            .center()
+            .border_sides(glass::LEFT, th.line_strong),
+        th.hover,
+    )
+    .child(icon::small(&icon::CHEVRON_DOWN, th.ink2))
+    .on_press(|s: &mut State| s.toggle_actions_menu());
+    out.child(
+        row()
+            .key("git-split")
+            .ml(space::X1)
+            .h(h)
+            .center_y()
+            .radius(radius::pill(h))
+            .border(1.0, th.line_strong)
+            .clip_corners([radius::pill(h); 4])
+            .child(quick)
+            .child(more),
     )
 }
 
@@ -191,9 +214,13 @@ fn entries(s: &State, facts: &Facts) -> Vec<Entry<State>> {
                 s.git_act(action);
             })),
             Some(reason) => {
-                // A disabled item reads as a heading: it says what it is and why it waits.
+                // A disabled item says what it is, and under it why it waits.
                 why.get_or_insert(reason);
-                out.push(Entry::Heading(format!("{}: {}", item.label, reason)));
+                out.push(Entry::Disabled {
+                    key,
+                    label: item.label.into(),
+                    why: reason.into(),
+                });
             }
         }
     }
@@ -640,15 +667,31 @@ fn said_toast(s: &State, th: &Theme, message: &str, failed: bool) -> El {
 }
 
 /// One labelled line of the Pull request tab.
+/// One fact of the pull request: its name at the left, the value at the right.
 fn fact(th: &Theme, key: &str, name: &str, value: El) -> El {
     row()
         .key(key.to_owned())
         .w_full()
-        .min_h(size::ROW)
-        .gap(space::X3)
+        .min_h(size::ROW + space::X1)
+        .px(space::X3)
+        .gap(space::X2)
         .center_y()
-        .child(text::line(th, name, text::UI).color(th.ink3).w(LABEL_WIDTH))
+        .child(text::line(th, name, text::UI).color(th.ink2))
+        .child(el().grow(1.0))
         .child(value)
+}
+
+/// Facts in one quiet card, a hairline between each.
+fn facts(th: &Theme, key: &str, rows: Vec<El>) -> El {
+    let mut card = glass::card(th, col().key(key.to_owned()).w_full());
+    for (at, row_) in rows.into_iter().enumerate() {
+        card = card.child(if at == 0 {
+            row_
+        } else {
+            row_.border_sides(glass::TOP, th.line)
+        });
+    }
+    card
 }
 
 fn checks_of(checks: PrChecks) -> (Status, &'static str) {
@@ -740,95 +783,99 @@ pub fn tab(s: &State, th: &Theme) -> El {
     let (mark, checks) = checks_of(pr.checks);
     let watch = pr.watch;
     let url = pr.url.clone();
-    out = out
-        .child(
-            row()
-                .key("pr-head")
-                .w_full()
-                .gap(space::X2)
-                .center_y()
-                .pb(space::X2)
-                .child(icon::small(&icon::GIT_PULL_REQUEST, number_ink(th, pr.state)))
-                .child(
-                    text::line(th, format!("#{}", pr.number), text::FIGURE).color(number_ink(th, pr.state)),
-                )
-                .child(
-                    text::clipped(th, pr.title.clone(), text::UI_STRONG)
-                        .color(th.ink)
-                        .shrink(),
-                ),
-        )
-        .child(fact(
-            th,
-            "pr-state",
-            "State",
-            text::line(th, actions::state_text(pr.state), text::UI).color(th.ink),
-        ))
-        .child(fact(
-            th,
-            "pr-checks",
-            "Checks",
-            row()
-                .gap(space::X2)
-                .center_y()
-                .child(parts::mark(th, mark))
-                .child(
-                    text::line(th, checks, text::UI).color(if pr.checks == PrChecks::Failing {
-                        th.fail
-                    } else {
-                        th.ink
-                    }),
-                ),
-        ))
-        .child(fact(
-            th,
-            "pr-review",
-            "Review",
-            text::line(th, review_of(pr.review), text::UI).color(th.ink),
-        ));
-    if !pr.head.is_empty() {
-        out = out.child(fact(
-            th,
-            "pr-branch",
-            "Branch",
-            text::clipped(th, format!("{} into {}", pr.head, pr.base), text::CODE)
-                .color(th.ink2)
-                .shrink(),
-        ));
-    }
-    out = out
-        .child(el().h(space::X2))
-        .child(
-            row()
-                .key("pr-watch-row")
-                .w_full()
-                .gap(space::X3)
-                .center_y()
-                .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .gap(2.0)
-                        .child(text::line(th, "Watch for the agent", text::UI).color(th.ink))
-                        .child(
-                            text::para(
-                                th,
-                                "Failing checks and new comments go to this thread's agent as a message.",
-                                text::FIGURE,
-                            )
+    let ink = number_ink(th, pr.state);
+    // The head: what it is in the transcript's voice, then its number, state and branches.
+    out = out.gap(space::X4).child(
+        col()
+            .key("pr-head")
+            .w_full()
+            .gap(space::X1)
+            .child(text::para(th, pr.title.clone(), text::READ_STRONG).color(th.ink))
+            .child(
+                row()
+                    .w_full()
+                    .gap(space::X1)
+                    .center_y()
+                    .child(icon::small(&icon::GIT_PULL_REQUEST, ink).mr(2.0))
+                    .child(text::line(th, format!("#{}", pr.number), text::FIGURE).color(ink))
+                    .child(
+                        text::line(th, format!("· {}", actions::state_text(pr.state)), text::FIGURE)
+                            .key("pr-state")
                             .color(th.ink3),
+                    )
+                    .children((!pr.head.is_empty()).then(|| {
+                        text::clipped(th, format!("· {} → {}", pr.head, pr.base), text::FIGURE)
+                            .key("pr-branch")
+                            .color(th.ink3)
+                            .shrink()
+                    })),
+            ),
+    );
+    out = out
+        .child(facts(
+            th,
+            "pr-facts",
+            vec![
+                fact(
+                    th,
+                    "pr-checks",
+                    "Checks",
+                    row()
+                        .gap(space::X2)
+                        .center_y()
+                        .child(parts::mark(th, mark))
+                        .child(
+                            text::line(th, checks, text::UI).color(if pr.checks == PrChecks::Failing {
+                                th.fail
+                            } else {
+                                th.ink
+                            }),
                         ),
-                )
-                .child(
-                    parts::switch(th, "pr-watch", watch)
-                        .label("Watch for the agent")
-                        .on_press(|s: &mut State| s.toggle_pr_watch()),
                 ),
-        )
+                fact(
+                    th,
+                    "pr-review",
+                    "Review",
+                    text::line(th, review_of(pr.review), text::UI).color(th.ink),
+                ),
+            ],
+        ))
+        .child(facts(
+            th,
+            "pr-watch-card",
+            vec![
+                row()
+                    .key("pr-watch-row")
+                    .w_full()
+                    .px(space::X3)
+                    .py(space::X3)
+                    .gap(space::X3)
+                    .center_y()
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .shrink()
+                            .gap(2.0)
+                            .child(text::line(th, "Watch for the agent", text::UI).color(th.ink))
+                            .child(
+                                text::para(
+                                    th,
+                                    "Failing checks and new comments reach the agent.",
+                                    text::FIGURE,
+                                )
+                                .color(th.ink3),
+                            ),
+                    )
+                    .child(
+                        parts::switch(th, "pr-watch", watch)
+                            .label("Watch for the agent")
+                            .on_press(|s: &mut State| s.toggle_pr_watch()),
+                    ),
+            ],
+        ))
         .child(
             row()
                 .w_full()
-                .pt(space::X3)
                 .gap(space::X2)
                 .center_y()
                 .child(

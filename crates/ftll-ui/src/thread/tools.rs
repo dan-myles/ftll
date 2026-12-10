@@ -215,11 +215,8 @@ pub fn line_row(
         // The target follows its verb as one line: what, then on what, in mono.
         .child(
             text::clipped(th, detail.to_owned(), text::CODE)
-                .color(if item.status == ItemStatus::Failed {
-                    th.fail
-                } else {
-                    th.ink3
-                })
+                // The mark says it failed; the path stays readable.
+                .color(th.ink3)
                 .shrink(),
         )
         .child(rune::el().grow(1.0))
@@ -326,12 +323,20 @@ fn output_block(th: &Theme, output: &str, key: &str) -> El {
 }
 
 fn details(s: &State, th: &Theme, item: &TurnItem) -> El {
+    // What a call did hangs under its line on a hairline from its icon, as a subagent's work
+    // hangs under its card.
     let mut box_ = col()
         .key("details")
         .w_full()
         .gap(space::X2)
         .pt(space::X1)
-        .pb(space::X2);
+        .pb(space::X2)
+        .child(
+            rune::el()
+                .pin(Some(icon::SMALL / 2.0 - 0.5), Some(0.0), None, Some(space::X2))
+                .w(1.0)
+                .fill(th.line),
+        );
     match &item.body {
         TurnItemBody::CommandExecution {
             command,
@@ -372,11 +377,22 @@ fn details(s: &State, th: &Theme, item: &TurnItem) -> El {
                         let tool = nested.get("tool").and_then(Value::as_str).unwrap_or("tool");
                         let state = nested.get("status").and_then(Value::as_str).unwrap_or_default();
                         let args = nested.get("input").map(Value::to_string).unwrap_or_default();
+                        // Each call the code made, as a quiet line: the tool, its input in mono,
+                        // and how it ended at the right.
                         box_ = box_.child(
-                            text::clipped(th, format!("{tool}({args})  {state}"), text::CODE)
+                            row()
                                 .key(format!("nested-{n}"))
-                                .color(th.ink2)
-                                .ml(DETAIL_INDENT),
+                                .w_full()
+                                .pl(DETAIL_INDENT)
+                                .gap(space::X2)
+                                .center_y()
+                                .child(text::line(th, tool.to_owned(), text::UI).color(th.ink2))
+                                .child(text::clipped(th, args, text::CODE).color(th.ink3).shrink())
+                                .child(rune::el().grow(1.0))
+                                .child(
+                                    text::line(th, state.to_owned(), text::FIGURE)
+                                        .color(if state == "error" { th.fail } else { th.ink3 }),
+                                ),
                         );
                     }
                 }
