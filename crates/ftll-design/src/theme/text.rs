@@ -15,6 +15,8 @@ const TNUM: &str = "'tnum' 1";
 pub const UI: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0).features(TNUM);
 /// Names, the selected row, buttons.
 pub const UI_STRONG: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0).features(TNUM);
+/// A sidebar section's name (Swarms, Threads): a step over its rows.
+pub const SECTION: TextStyle = TextStyle::new(13.0, 600.0).lh(20.0).features(TNUM);
 /// Prose, decisions, the composer.
 pub const READ: TextStyle = TextStyle::new(14.0, 400.0).lh(22.0);
 /// Option titles, plan steps that need you, markdown bold and h3.

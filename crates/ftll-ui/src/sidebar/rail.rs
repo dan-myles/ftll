@@ -8,7 +8,7 @@ use crate::app::State;
 use crate::theme::{Theme, glass, icon, motion, radius, size, space, text};
 
 /// The Inbox count's capsule: as tall as a figure's line.
-const BADGE: f32 = 16.0;
+const BADGE: f32 = 14.0;
 
 /// What the Inbox's count counts: the threads that need you and the swarms with steps waiting.
 pub fn waiting(s: &State, layout: &Layout) -> usize {
@@ -43,8 +43,26 @@ fn button(th: &Theme, s: &State, view: View, glyph: &'static rune::Icon, label: 
         .on_press_tx(move |s: &mut State, tx: &mut Tx| s.show_view(view, tx))
 }
 
-/// The rail, `size::RAIL` wide.
-pub fn view(s: &State, th: &Theme, layout: &Layout) -> El {
+/// The rail, `size::RAIL` wide, from the window's top to its foot: its tint rises under the
+/// titlebar band (`bar` tall), its destinations start below it, Settings sits at its foot, and
+/// its hairline runs from the band down, clear of the traffic lights.
+pub fn view(s: &State, th: &Theme, layout: &Layout, bar: f32) -> El {
+    buttons(s, th, layout)
+        .w(size::RAIL)
+        .h_full()
+        .fill(th.rail)
+        .pt(bar + space::X1)
+        .child(el().absolute(size::RAIL - 1.0, bar).w(1.0).h_full().fill(th.line))
+}
+
+/// The rail as the L frame's left leg: on the L's own material, no tint or hairline of its own,
+/// its first button level with the inset's top.
+pub fn chrome(s: &State, th: &Theme, layout: &Layout) -> El {
+    buttons(s, th, layout).w(size::RAIL).h_full().pt(space::X2)
+}
+
+/// The rail's buttons, top to bottom, Settings at the foot.
+fn buttons(s: &State, th: &Theme, layout: &Layout) -> El {
     let waiting = waiting(s, layout);
     let inbox_label = match waiting {
         0 => "Inbox".to_owned(),
@@ -65,12 +83,32 @@ pub fn view(s: &State, th: &Theme, layout: &Layout) -> El {
                     .color(th.on_signal),
             )
     }));
+    let settings_on = s.sidebar.settings;
+    let settings = {
+        let base = el()
+            .key("rail-settings")
+            .role("button")
+            .label("Settings")
+            .expanded(settings_on)
+            .focusable(true)
+            .hit()
+            .size(size::ICON_BUTTON, size::ICON_BUTTON)
+            .center()
+            .radius(radius::CONTROL);
+        let base = if settings_on {
+            glass::lit(th, base)
+        } else {
+            motion::hover(base, th.hover)
+        };
+        base.child(icon::icon(
+            &icon::SETTINGS,
+            if settings_on { th.ink } else { th.ink2 },
+        ))
+        .on_press(|s: &mut State| s.toggle_settings())
+    };
     col()
         .key("rail")
-        .w(size::RAIL)
-        .h_full()
-        .fill(th.rail)
-        .pt(space::X1)
+        .pb(space::X3)
         .gap(space::X1)
         .items_center()
         .child(inbox)
@@ -82,4 +120,6 @@ pub fn view(s: &State, th: &Theme, layout: &Layout) -> El {
             "Threads".into(),
         ))
         .child(button(th, s, View::Search, &icon::SEARCH, "Search".into()))
+        .child(el().grow(1.0))
+        .child(settings)
 }

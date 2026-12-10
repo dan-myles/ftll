@@ -10,7 +10,7 @@ use super::layout::{Fold, Group, Of};
 use super::threads::{self, drop_line};
 use super::{MenuState, Target};
 use crate::app::State;
-use crate::theme::{Theme, icon, motion, radius, size, space, text};
+use crate::theme::{self, Theme, icon, motion, radius, size, space, text};
 use crate::widgets::MenuAt;
 
 /// A 22 pt square button holding one glyph, washed under the pointer.
@@ -47,36 +47,29 @@ pub fn chevron(th: &Theme, open: bool) -> El {
     )
 }
 
-/// A project's header where it only names a section (the Inbox's): the folder, the name in ink
-/// a step stronger than the rows, and how many rows it heads.
-pub fn section_header(th: &Theme, key: &str, name: &str, count: usize) -> El {
-    row()
+/// A project's header where it only names a section (the Inbox's): the name, quiet, as the
+/// Threads view's headers are.
+pub fn section_header(th: &Theme, key: &str, name: &str, _count: usize) -> El {
+    theme::washed(th, row())
+        .radius(radius::CONTROL)
         .key(key.to_owned())
         .role("heading")
-        .label(format!("{name}, {count}"))
+        .label(name.to_owned())
         .w_full()
         .h(HEADER)
-        .pl(space::X2)
+        .pl(threads::INDENT)
         .pr(space::X2)
-        .gap(space::X2)
         .center_y()
         .child(
-            rune::el()
-                .size(icon::SIZE, icon::SIZE)
-                .center()
-                .child(icon::icon(&icon::FOLDER, th.ink)),
-        )
-        .child(
-            text::clipped(th, name.to_owned(), text::READ_STRONG)
-                .color(th.ink)
-                .grow(1.0)
+            text::clipped(th, name.to_owned(), text::FIGURE)
+                .color(th.ink3)
                 .shrink(),
         )
-        .child(text::line(th, count.to_string(), text::FIGURE).color(th.ink3))
+        .child(rune::el().grow(1.0))
 }
 
-/// A project's header (or the scratch folders'): T3 Code's `h-8`.
-pub const HEADER: f32 = 32.0;
+/// A group's header: Synara's, a quiet line of text.
+pub const HEADER: f32 = 28.0;
 
 /// A group's header. By project it is a row of its own, a step stronger than its threads: the
 /// folder in the icon column, the name in ink, how many wait (amber) and how many there are
@@ -110,21 +103,18 @@ fn header(s: &State, th: &Theme, group: &Group) -> El {
         .chain(&group.threads)
         .filter(|t| threads::Glance::of(t).is_some_and(threads::Glance::waits))
         .count();
-    let counts = row()
-        .gap(space::X2)
-        .center_y()
-        .group_opacity(1.0, 0.0)
-        .children(
-            (waiting > 0).then(|| text::line(th, format!("{waiting} waits"), text::FIGURE).color(th.signal)),
-        )
-        .child(text::line(th, group.len().to_string(), text::FIGURE).color(th.ink3));
+    // Folded away, it says how many it holds; open, the rows say it.
+    let counts =
+        row().gap(space::X2).center_y().group_opacity(1.0, 0.0).children(
+            collapsed.then(|| text::line(th, group.len().to_string(), text::FIGURE).color(th.ink3)),
+        );
     let label = match waiting {
         0 => format!("{title}, {} threads", group.len()),
         n => format!("{title}, {} threads, {n} waiting", group.len()),
     };
     let toggle = id.clone();
     let h = motion::hover(
-        row()
+        theme::washed(th, row())
             .key(format!("project-header-{id}"))
             .role("button")
             .label(label)
@@ -134,7 +124,7 @@ fn header(s: &State, th: &Theme, group: &Group) -> El {
             .hover_group()
             .w_full()
             .h(HEADER)
-            .pl(space::X2)
+            .pl(threads::INDENT)
             .pr(space::X2)
             .gap(space::X2)
             .center_y()
@@ -142,18 +132,9 @@ fn header(s: &State, th: &Theme, group: &Group) -> El {
         th.hover,
     )
     .on_press(move |s: &mut State| s.toggle_collapsed(toggle.clone()))
-    .child(
-        rune::el()
-            .size(icon::SIZE, icon::SIZE)
-            .center()
-            .child(icon::icon(&icon::FOLDER, th.ink)),
-    )
-    .child(
-        text::clipped(th, title, text::READ_STRONG)
-            .color(th.ink)
-            .grow(1.0)
-            .shrink(),
-    )
+    // Synara's time headers, saying the project: quiet text, the rows straight beneath.
+    .child(text::clipped(th, title, text::FIGURE).color(th.ink3).shrink())
+    .child(rune::el().grow(1.0))
     .child(counts);
     let actions = row()
         .key(format!("project-actions-{id}"))
@@ -228,9 +209,9 @@ pub fn fold(s: &State, th: &Theme, threads: &[&ftll_protocol::Thread], fold: Fol
     };
     let slug = name.to_lowercase();
     let head = motion::hover(
-        row()
+        theme::washed(th, row())
             .key(format!("fold-{slug}"))
-            .trace_name(ftll_design::audit::render::ROW_TRACE)
+            .trace_name(ftll_design::audit::render::TOP_ROW_TRACE)
             .role("button")
             .label(format!("{name}, {}", threads.len()))
             .expanded(open)
@@ -252,7 +233,8 @@ pub fn fold(s: &State, th: &Theme, threads: &[&ftll_protocol::Thread], fold: Fol
             .center()
             .child(chevron(th, open)),
     )
-    .child(text::line(th, name, text::UI).color(th.ink3).grow(1.0))
+    .child(text::line(th, name, text::UI).color(th.ink3))
+    .child(rune::el().grow(1.0))
     .child(text::line(th, threads.len().to_string(), text::FIGURE).color(th.ink3));
     let none: Rc<[ThreadId]> = Rc::from([]);
     Some(
@@ -274,7 +256,9 @@ pub fn fold(s: &State, th: &Theme, threads: &[&ftll_protocol::Thread], fold: Fol
 }
 
 /// One group: its header, then its pinned and other threads (dragged within each by project).
-pub fn group(s: &State, th: &Theme, group: &Group) -> El {
+/// `first` is the section's first group: it sits `size::SECTION_GAP` under the section's header,
+/// as the first swarm does.
+pub fn group(s: &State, th: &Theme, group: &Group, first: bool) -> El {
     let drags = matches!(group.of, Of::Project(_) | Of::Scratch);
     let mut rows = Vec::new();
     if !group.id().is_some_and(|id| s.sidebar.collapsed.contains(&id)) {
@@ -288,7 +272,7 @@ pub fn group(s: &State, th: &Theme, group: &Group) -> El {
     col()
         .key(key)
         .w_full()
-        .mt(space::X3)
+        .mt(if first { 0.0 } else { space::X4 })
         .child(header(s, th, group))
         .children(rows)
 }

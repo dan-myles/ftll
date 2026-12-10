@@ -363,7 +363,27 @@ fn items() -> Vec<TurnItem> {
 
 pub fn hill(s: &mut State) {
     connected(s);
-    let threads = threads();
+    let mut threads = threads();
+    // Pull requests, as G2 syncs them: one open with checks running, one draft, one whose checks
+    // fail, one merged.
+    {
+        use ftll_protocol::git::{PrChecks, PrState, ThreadPr};
+        for (id, number, state, checks) in [
+            (SELECTED, 193, PrState::Open, PrChecks::Pending),
+            ("t-stage", 188, PrState::Draft, PrChecks::None),
+            ("t-copy", 42, PrState::Open, PrChecks::Failing),
+            ("t-atlas", 31, PrState::Merged, PrChecks::Passing),
+        ] {
+            if let Some(t) = threads.iter_mut().find(|t| t.id.as_str() == id) {
+                t.pr = Some(ThreadPr {
+                    number,
+                    state,
+                    checks,
+                    ..ThreadPr::default()
+                });
+            }
+        }
+    }
     let selected = threads.iter().find(|t| t.id.as_str() == SELECTED).cloned();
     s.apply(Update::Stream {
         topic: Topic::Shell,
@@ -475,6 +495,56 @@ pub fn frost_soft(s: &mut State) {
 
 pub fn frost_pixel(s: &mut State) {
     frosted_by(s, ftll_design::theme::backdrop::Frost::Pixel);
+}
+
+/// The benchmark with the Settings sheet open.
+pub fn settings(s: &mut State) {
+    hill(s);
+    s.sidebar.settings = true;
+}
+
+/// The L frame's variants the v4 round judged (docs/DESIGN.md §17).
+pub fn l_content(s: &mut State) {
+    hill(s);
+    s.appearance.look.title = ftll_design::window::TitlePlace::Content;
+}
+
+pub fn l_frost(s: &mut State) {
+    hill(s);
+    s.appearance.look.chrome = ftll_design::window::ChromeMaterial::Frost;
+}
+
+pub fn l_separate(s: &mut State) {
+    hill(s);
+    s.appearance.look.inset = ftll_design::window::Inset::Separate;
+}
+
+/// The benchmark with rows that have nothing else to say drawn on two lines, the time first.
+pub fn rows_time_left(s: &mut State) {
+    hill(s);
+    s.sidebar.bare = crate::sidebar::threads::Bare::TimeLeft;
+}
+
+/// The benchmark under each section style the v4 round judged.
+fn sections_as(s: &mut State, style: crate::sidebar::SectionStyle) {
+    hill(s);
+    s.sidebar.section_style = style;
+}
+
+pub fn sections_plain(s: &mut State) {
+    sections_as(s, crate::sidebar::SectionStyle::Plain);
+}
+
+pub fn sections_icon(s: &mut State) {
+    sections_as(s, crate::sidebar::SectionStyle::Icon);
+}
+
+pub fn sections_chevron(s: &mut State) {
+    sections_as(s, crate::sidebar::SectionStyle::Chevron);
+}
+
+pub fn sections_rule(s: &mut State) {
+    sections_as(s, crate::sidebar::SectionStyle::Rule);
 }
 
 /// The benchmark with the sidebar closed: the open threads as tabs across the titlebar.

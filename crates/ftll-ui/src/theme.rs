@@ -4,7 +4,7 @@
 //! the crate to it.
 
 pub use ftll_design::theme::{
-    Status, Texture, Theme, dither, glass, icon, motion, radius, size, space, text, tint,
+    Status, Texture, Theme, dither, glass, icon, motion, radius, size, space, text, tint, washed,
 };
 pub use ftll_design::{kit, parts};
 

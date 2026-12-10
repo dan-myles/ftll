@@ -333,4 +333,7 @@ pub const LOOK: WindowLook = WindowLook {
     emulate: None,
     backdrop: None,
     frost: crate::theme::backdrop::FROST,
+    inset: crate::window::Inset::Shared,
+    chrome: crate::window::ChromeMaterial::Solid,
+    title: crate::window::TitlePlace::Bar,
 };

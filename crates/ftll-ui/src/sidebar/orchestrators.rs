@@ -77,5 +77,5 @@ pub fn heading(th: &Theme, name: &str) -> El {
         .mt(space::X3)
         .pl(space::X2)
         .center_y()
-        .child(text::line(th, name, text::UI_STRONG).color(th.ink2))
+        .child(text::line(th, name, text::UI).color(th.ink3))
 }

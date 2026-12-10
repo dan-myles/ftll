@@ -16,9 +16,10 @@ pub const FAMILIES: (&str, &str) = ("Geist", "Geist Mono");
 /// The licence the fonts ship under, for an about screen or a bundle's notices.
 pub const FONT_LICENSE: &str = include_str!("../assets/fonts/OFL.txt");
 
-/// Where macOS draws the first traffic light, in window points: in our titlebar band, centred
-/// on the bar's 48 pt row (macOS 26 draws 14 pt buttons), inside the floating sidebar.
-pub const TRAFFIC_LIGHTS: (f32, f32) = (18.0, 17.0);
+/// Where macOS draws the first traffic light, in window points: centred on the top bar's 48 pt
+/// row (macOS 26 draws 14 pt buttons), and the close button centred on the rail's column below
+/// (`size::RAIL`, 44 pt: centre 22).
+pub const TRAFFIC_LIGHTS: (f32, f32) = (15.0, 17.0);
 
 /// The macOS traffic lights' rects `[x, y, w, h]` for [`TRAFFIC_LIGHTS`]: three 14 pt discs on a
 /// 23 pt pitch (macOS 26, as `rune::Chrome` draws them under `--chrome`), so tests can check
@@ -71,14 +72,54 @@ pub struct WindowLook {
     pub backdrop: Option<crate::theme::backdrop::Backdrop>,
     /// How the material frosts the backdrop.
     pub frost: crate::theme::backdrop::Frost,
+    /// In the L frame: one inset surface for the sidebar and the main column, or two.
+    pub inset: Inset,
+    /// In the L frame: what the L itself (the rail and the top bar) is made of.
+    pub chrome: ChromeMaterial,
+    /// In the L frame: whether the thread's title row sits in the top bar or atop the content.
+    pub title: TitlePlace,
+}
+
+/// The L frame's inset surfaces.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Inset {
+    /// The sidebar panel and the main column share one surface, a hairline between (Synara).
+    #[default]
+    Shared,
+    /// Two surfaces, a gap of chrome between.
+    Separate,
+}
+
+/// The L frame's own material.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ChromeMaterial {
+    /// A quiet solid a step below the ground.
+    #[default]
+    Solid,
+    /// The backdrop's frost, running on into the sidebar panel.
+    Frost,
+}
+
+/// Where the thread's title row sits in the L frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TitlePlace {
+    /// In the top bar, over the main column, as Synara puts its tabs and toolbar.
+    #[default]
+    Bar,
+    /// Atop the main column, inside the inset.
+    Content,
 }
 
 /// How the window's panes sit on it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Frame {
+    /// v4's default: an L of chrome (the icon rail down the left, turning into the top bar across
+    /// the window) holding the sidebar and the main column inset, a rounded corner where the L
+    /// turns (`parts::l_frame`).
+    #[default]
+    L,
     /// One flat plane divided by hairlines: the sidebar edge to edge with the window (v3, and
     /// v3.2's default, over its backdrop).
-    #[default]
     Flush,
     /// Flat, with the sidebar a step lighter (dark) or darker (light) than the main column.
     Tinted,

@@ -1,0 +1,57 @@
+//! The L frame's top bar (docs/DESIGN.md §17): the traffic lights' room, the sidebar toggle,
+//! Back and Forward, then over the main column either the open thread's title row (sidebar open)
+//! or the open threads as tabs (sidebar closed). One drag region, on the L's own material.
+
+use rune::{El, el, row};
+
+use crate::app::State;
+use crate::sidebar::{TOGGLE_X, tabs, toggle};
+use crate::theme::{Theme, icon, parts, size, space};
+
+/// The bar, `window` points big.
+pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    let back = parts::icon_button(th, &icon::CHEVRON_LEFT, "Back")
+        .key("history-back")
+        .disabled(s.sidebar.back.is_empty())
+        .on_press(State::go_back);
+    let forward = parts::icon_button(th, &icon::CHEVRON_RIGHT, "Forward")
+        .key("history-forward")
+        .disabled(s.sidebar.forward.is_empty())
+        .on_press(State::go_forward);
+    // The left cluster: the lights' room, the toggle where the open sidebar has always had it,
+    // Back, Forward.
+    let left = row()
+        .key("bar-left")
+        .h_full()
+        .gap(space::X1)
+        .center_y()
+        .child(el().w(TOGGLE_X - space::X1).h_full())
+        .child(toggle(th, s.sidebar.closed))
+        .child(back)
+        .child(forward);
+    let open_width = parts::l_side_width(s.appearance.look, !s.sidebar.closed);
+    let mut bar = row()
+        .key("top-bar")
+        .window_drag()
+        .w_full()
+        .h(parts::L_BAR)
+        .center_y();
+    if s.sidebar.closed {
+        // Closed: the tabs run from past the cluster, then the main column's own buttons.
+        bar = bar
+            .child(left)
+            .child(tabs::tab_row(s, th).grow(1.0).shrink().w(0.0));
+    } else {
+        // Open: the cluster spans the rail and the sidebar; the title row sits over the main
+        // column, its left edge on the column's.
+        bar = bar
+            .child(left.w(open_width))
+            .children(crate::thread::header_in_bar(s).then(|| {
+                crate::thread::header(s, th, window, true)
+                    .grow(1.0)
+                    .shrink()
+                    .w(0.0)
+            }));
+    }
+    bar.min_w(size::RAIL)
+}

@@ -9,19 +9,22 @@ use rune::{Drag, El, Phase, PointerPress, Tx, col, el, row, text_input};
 use super::projects::{icon_button, more};
 use super::{MenuState, Target};
 use crate::app::State;
-use crate::theme::{Status, Theme, glass, icon, motion, parts, radius, size, space, text, tint};
+use crate::theme::{self, Status, Theme, glass, icon, motion, parts, radius, size, space, text, tint};
 use crate::widgets::MenuAt;
 
-/// A thread's row with a second line: the title over its meta, as T3 Code's multiline rows are.
+/// A thread's row: always two lines, the title over its meta, on Synara's rhythm.
 pub const ROW_HEIGHT: f32 = size::THREAD_TWO;
-/// How far a drag travels per row: rows sit edge to edge, most of them one line.
-pub const ROW_PITCH: f32 = size::THREAD;
+/// How far a drag travels per row: rows sit edge to edge.
+pub const ROW_PITCH: f32 = ROW_HEIGHT;
 /// The title's line in a row: the mark, the title, its shelf icon and the time share it.
 const LINE: f32 = 24.0;
 /// The meta line under it.
 const META: f32 = 16.0;
+/// The narrowest a worktree's name gets on the meta line: its icon and about nine characters.
+const WORKTREE_MIN: f32 = 84.0;
 
-/// A thread row's inset: its mark sits in the icon column, its title under the project's name.
+/// A row's inset: a thread's title, a swarm's name and a group's header all start here, as in
+/// Synara.
 pub const INDENT: f32 = space::X2;
 
 /// A drag of one row within its section.
@@ -56,15 +59,15 @@ impl Glance {
         }
     }
 
-    /// The state in words on a row's second line, for the states worth words: waiting, failed,
-    /// working, stopped. Unread has none: its title is brighter.
+    /// The state in words on a row's second line, for the states that need you: waiting and
+    /// failed. Working and stopped have only their mark; unread, its brighter title.
     pub fn words(self) -> Option<&'static str> {
         match self {
             Glance::NeedsApproval => Some("Waits for approval"),
             Glance::NeedsInput => Some("Waits for an answer"),
             Glance::Failed => Some("Failed"),
-            Glance::Running => Some("Working"),
-            Glance::Interrupted => Some("Stopped"),
+            // The mark says these well enough; the line keeps its room for what isn't drawn.
+            Glance::Running | Glance::Interrupted => None,
             Glance::Unread => None,
         }
     }
@@ -166,10 +169,9 @@ fn away_machine(s: &State, thread: &Thread) -> Option<String> {
     }
 }
 
-/// What a row's second line says, left to right, before the time at its right: the state in
-/// words (what the mark shows, for a thread that needs a look or is working), the machine when it
-/// isn't home, and the worktree. Only what the daemon reports; never the project, which the
-/// section header says.
+/// What a row's second line says, left to right, before the time at its right end: the pull
+/// request when there is one, the worktree, the state in words for what needs you, and the
+/// machine when it isn't home. Never the project, which the group's header says.
 fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
     let item = |glyph: &'static rune::Icon, words: String, label: String| {
         row()
@@ -182,37 +184,78 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
             .child(text::clipped(th, words, text::FIGURE).color(th.ink3).shrink())
     };
     let mut items = Vec::new();
+    if let Some(pr) = pr_of(thread) {
+        items.push(parts::pr_badge(th, &pr));
+    }
+    if let Some(workspace) = thread.workspace.as_ref().filter(|w| w.worktree) {
+        let name = worktree_name(&workspace.path).to_owned();
+        // It gives way last but never to nothing: "design-hi…" still says which.
+        items.push(item(&icon::GIT_BRANCH, name.clone(), format!("Worktree {name}")).min_w(WORKTREE_MIN));
+    }
     if let Some(glance) = Glance::of(thread)
         && let Some(words) = glance.words()
     {
         // Neutral: the mark already carries the state's colour.
-        items.push(text::line(th, words, text::FIGURE).color(th.ink3));
+        items.push(text::clipped(th, words, text::FIGURE).color(th.ink3).shrink());
     }
     if let Some(machine) = away_machine(s, thread) {
         items.push(item(&icon::SERVER, machine.clone(), format!("On {machine}")));
     }
-    if let Some(workspace) = thread.workspace.as_ref().filter(|w| w.worktree) {
-        let name = worktree_name(&workspace.path).to_owned();
-        items.push(item(&icon::GIT_FORK, name.clone(), format!("Worktree {name}")));
-    }
     items
 }
 
-/// Whether `thread`'s row has a second line: whether its meta has anything to say beyond the
-/// time. A line holding only the time would look broken; such a row is one line.
-fn has_meta(s: &State, thread: &Thread) -> bool {
-    Glance::of(thread).is_some_and(|g| g.words().is_some())
-        || away_machine(s, thread).is_some()
-        || thread.workspace.as_ref().is_some_and(|w| w.worktree)
+/// The thread's pull request as the row's badge draws it: its number, state and checks.
+fn pr_of(thread: &Thread) -> Option<parts::ThreadPr> {
+    use ftll_protocol::git::{PrChecks, PrState};
+    let pr = thread.pr.as_ref()?;
+    Some(parts::ThreadPr {
+        number: pr.number,
+        state: match pr.state {
+            PrState::Open => parts::PrState::Open,
+            PrState::Draft => parts::PrState::Draft,
+            PrState::Merged => parts::PrState::Merged,
+            PrState::Closed => parts::PrState::Closed,
+        },
+        checks: match pr.checks {
+            PrChecks::Pending => parts::Checks::Pending,
+            PrChecks::Passing => parts::Checks::Passing,
+            PrChecks::Failing => parts::Checks::Failing,
+            PrChecks::None => parts::Checks::None,
+        },
+    })
 }
 
-/// How tall `thread`'s row is: two lines (52) when its meta says something, else one (36).
+/// How tall a thread's row is: two lines, always.
 pub fn row_height(s: &State, thread: &Thread) -> f32 {
-    if has_meta(s, thread) {
+    if two_lines(s, thread) {
         ROW_HEIGHT
     } else {
         size::THREAD
     }
+}
+
+/// How a row with nothing for its second line is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum Bare {
+    /// One line: the title, and the time in the trailing slot when there is no state mark.
+    Single,
+    /// Two lines, the second only the time, at its left: v4's winner, the list keeps one
+    /// rhythm.
+    #[default]
+    TimeLeft,
+}
+
+/// Whether the row's second line has something to say besides the time.
+fn has_meta(s: &State, thread: &Thread) -> bool {
+    thread.pr.is_some()
+        || thread.workspace.as_ref().is_some_and(|w| w.worktree)
+        || Glance::of(thread).is_some_and(|g| g.words().is_some())
+        || away_machine(s, thread).is_some()
+}
+
+/// Whether `thread`'s row is two lines.
+fn two_lines(s: &State, thread: &Thread) -> bool {
+    has_meta(s, thread) || s.sidebar.bare == Bare::TimeLeft
 }
 
 /// The row for `thread`, at `index` in `section` (the ids a drag reorders among; empty for rows
@@ -260,12 +303,12 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                 })
         }
         // One weight down the list: what needs a look is brighter, not bolder.
+        // Its box is the text's own, so the wash under it covers the words, not the row.
         _ => text::clipped(th, thread.title.clone(), text::UI)
             .color(if strong { th.ink } else { th.ink2 })
-            .grow(1.0)
             .shrink(),
     };
-    let shelf_mark = match thread.sidebar.shelf {
+    let shelf_mark = || match thread.sidebar.shelf {
         Shelf::Pinned => Some(icon::small(&icon::PIN, th.ink3)),
         Shelf::Snoozed { .. } => Some(icon::small(&icon::CLOCK, th.ink3)),
         Shelf::Settled => Some(parts::mark(th, Status::Done)),
@@ -285,19 +328,49 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     let secondary_id = id.clone();
     let section = Rc::clone(section);
     let renaming = s.sidebar.renaming.as_ref() == Some(&thread.id);
-    let two = has_meta(s, thread);
-    // How long ago, quietly at the right of the last line (the second where there is one, so the
-    // title has the width); the menu takes its place under the pointer.
-    let time = (!renaming).then(|| {
-        rune::el()
+    // How long ago ends the second line, as Synara and T3 Code set it.
+    let when = ago(s.sidebar.now(), thread.updated_at);
+    let meta = has_meta(s, thread);
+    let two = two_lines(s, thread);
+    let time = text::line(th, when, text::FIGURE).color(th.ink3);
+    // On one line with no state mark, the time takes the trailing slot.
+    let (time_up, time_down) = if two {
+        (None, Some(time))
+    } else if glance.is_some_and(Glance::shows_mark) {
+        (None, None)
+    } else {
+        (Some(time), None)
+    };
+    // One line with no mark: the time is the slot, its end on the second lines' times.
+    let menu = (!renaming).then(|| menu_button.pin(None, Some(1.0), Some(-3.0), None));
+    let trailing = if let Some(time) = time_up {
+        // One line with no mark: the time is the slot, its end on the second lines' times.
+        row()
+            .key("state")
+            .h(LINE)
+            .center_y()
+            .child(time.group_opacity(1.0, 0.0).mr(space::X1))
+            .children(menu)
+    } else {
+        el().key("state")
+            .size(icon::SIZE, LINE)
+            .center()
             .child(
-                text::line(th, ago(s.sidebar.now(), thread.updated_at), text::FIGURE)
-                    .color(th.ink3)
-                    .group_opacity(1.0, 0.0),
+                el().size(size::MARK, size::MARK)
+                    .center()
+                    .group_opacity(1.0, if renaming { 1.0 } else { 0.0 })
+                    .children(glance.map(|glance| glance.mark(th))),
             )
-            .child(menu_button.pin(None, Some(if two { -3.0 } else { -1.0 }), Some(-space::X1), None))
-    });
-    let (time_up, time_down) = if two { (None, time) } else { (time, None) };
+            // A shelf with no state to show takes the slot on two lines: the pin, the snooze
+            // clock. On one line it sits before the time.
+            .children(
+                (!glance.is_some_and(Glance::shows_mark) && two)
+                    .then(shelf_mark)
+                    .flatten()
+                    .map(|m| m.group_opacity(1.0, 0.0)),
+            )
+            .children(menu)
+    };
     let base = row()
         .key(key)
         // While renaming the row is a field, not a row the alignment audit measures.
@@ -315,16 +388,15 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         .h(row_height(s, thread))
         .pl(INDENT)
         .pr(space::X2)
-        .gap(space::X2)
         .radius(radius::CONTROL)
-        // Two lines hang from the top (6, the title's 24, the meta's 16, 6); one sits in the
-        // middle of 36.
+        // Two lines hang from the top: 4, the title's 24, the meta's 16, 4. One sits in 36.
         .items_start()
         .pt(if two {
             (ROW_HEIGHT - LINE - META) / 2.0
         } else {
             (size::THREAD - LINE) / 2.0
         });
+    let base = theme::washed(th, base);
     let mut line = if dragging {
         glass::lit(th, base)
     } else if selected {
@@ -343,12 +415,6 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
             MenuAt::Point(at.x, at.y),
         ));
     })
-    // The mark sits on the title's line, in the icon column.
-    .child(
-        el().size(icon::SIZE, LINE)
-            .center()
-            .children(glance.map(|glance| glance.mark(th))),
-    )
     .child(
         col()
             .grow(1.0)
@@ -362,8 +428,9 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                     .gap(space::X2)
                     .center_y()
                     .child(title)
-                    .children(shelf_mark)
-                    .children(time_up),
+                    .children((!renaming).then(|| el().grow(1.0)))
+                    .children((!two).then(shelf_mark).flatten())
+                    .child(trailing),
             )
             .children(two.then(|| {
                 row()
@@ -373,9 +440,11 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                     .gap(space::X3)
                     .center_y()
                     .min_w(0.0)
+                    // Whatever doesn't fit is cut at the row's inset, never past it.
+                    .clip_rounded(0.0)
                     .children(meta_items(s, th, thread))
-                    .child(el().grow(1.0))
-                    .children(time_down)
+                    .children(meta.then(|| el().grow(1.0)))
+                    .children(time_down.map(|t| if meta { t.mr(space::X1) } else { t }))
             })),
     );
     if !section.is_empty() {

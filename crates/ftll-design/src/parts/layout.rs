@@ -113,7 +113,7 @@ pub fn window_with(
         ),
         // The backdrop under the sidebar's content, through its dithered material, the main
         // column on base beside it.
-        Frame::Flush if look.backdrop.is_some() => (
+        Frame::Flush | Frame::L if look.backdrop.is_some() => (
             el().key("sidebar")
                 .trace_name(glass::Surface::Pane.name())
                 .w(inner)
@@ -127,7 +127,7 @@ pub fn window_with(
                 .child(content),
             main.fill(th.base),
         ),
-        Frame::Flush => (
+        Frame::Flush | Frame::L => (
             glass::pane(th, el().key("sidebar").w(inner).h_full(), glass::RIGHT).child(content),
             main,
         ),
@@ -160,6 +160,140 @@ pub fn window_with(
     root.child(row().w_full().h_full().child(side).child(main))
         .children(overlays)
         .children(crate::window::stand_ins())
+}
+
+/// The L frame's pieces, from the host: the top bar's content (the full width, the traffic
+/// lights' room at its left), the rail's content, the sidebar panel's content (`None` while the
+/// sidebar is closed), the main column, and the layers over everything.
+pub struct LFrame {
+    pub bar: El,
+    pub rail: El,
+    pub side: Option<El>,
+    pub main: El,
+    pub overlays: Vec<El>,
+}
+
+/// The L frame's top bar: the traffic lights' row, its centre line theirs.
+pub const L_BAR: f32 = size::BAR;
+/// The radius where the L turns: the inset's top-left corner, concentric with the rail's
+/// buttons one step out.
+pub const L_CORNER: f32 = 12.0;
+
+/// How wide the L frame's left side is: the rail, then the sidebar panel when it is open (and,
+/// with separate insets, the gap after it).
+pub fn l_side_width(look: WindowLook, open: bool) -> f32 {
+    use crate::window::Inset;
+    size::RAIL
+        + if open {
+            size::SIDEBAR
+                + match look.inset {
+                    Inset::Shared => 0.0,
+                    Inset::Separate => space::X2,
+                }
+        } else {
+            0.0
+        }
+}
+
+/// The window as an L of chrome (v4): the rail down the left turning into the top bar across
+/// the top, one continuous surface with no seam, and inside it the sidebar panel (over its
+/// backdrop) and the main column, inset under a rounded corner where the L turns.
+pub fn l_frame(th: &Theme, look: WindowLook, window_size: (f32, f32), f: LFrame) -> El {
+    use crate::theme::backdrop;
+    use crate::window::{ChromeMaterial, Inset};
+    let frost = look.chrome == ChromeMaterial::Frost;
+    // The L: solid, a step below the ground, or the backdrop's frost across the whole window.
+    let root = el().key("window").w_full().h_full().fill(th.well).children(
+        look.backdrop
+            .filter(|_| frost)
+            .map(|b| backdrop::view(b, look.frost, th, window_size.0, window_size.1)),
+    );
+    let side = f.side.map(|content| {
+        // The panel on its material: the backdrop when the L is solid, a deeper wash over the
+        // L's frost when it is not, so the inset still reads as one.
+        let panel = el()
+            .key("sidebar")
+            .trace_name(glass::Surface::Pane.name())
+            .w(size::SIDEBAR)
+            .h_full()
+            .clip_rounded(0.0);
+        let panel = match (look.backdrop, frost) {
+            // A photograph fades into the panel, so the panel lies under it.
+            (Some(b), false) => panel.fill(th.panel).child(backdrop::view(
+                b,
+                look.frost,
+                th,
+                size::SIDEBAR,
+                window_size.1 - L_BAR,
+            )),
+            (Some(_), true) => panel.fill(th.rail),
+            (None, _) => panel.fill(th.panel),
+        };
+        panel.child(content.w_full().h_full())
+    });
+    let side_place =
+        |e: El| e.transition(Transition::offset(-size::SIDEBAR, 0.0).combined(Transition::opacity()));
+    let inset = match look.inset {
+        Inset::Shared => row()
+            .key("inset")
+            .grow(1.0)
+            .shrink()
+            .w(0.0)
+            .h_full()
+            .corners([L_CORNER, 0.0, 0.0, 0.0])
+            .clip_corners([L_CORNER, 0.0, 0.0, 0.0])
+            .fill(th.base)
+            .children(side.map(|p| side_place(p.border_sides(glass::RIGHT, th.line))))
+            .child(f.main.grow(1.0).shrink().w(0.0).h_full())
+            // One hairline along the inset's top and left, round the corner, over both
+            // surfaces.
+            .child(
+                el().absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .corners([L_CORNER, 0.0, 0.0, 0.0])
+                    .border(1.0, th.line),
+            ),
+        Inset::Separate => row()
+            .key("inset")
+            .grow(1.0)
+            .shrink()
+            .w(0.0)
+            .h_full()
+            .gap(space::X2)
+            .children(side.map(|p| {
+                side_place(
+                    p.corners([L_CORNER, L_CORNER, L_CORNER, L_CORNER])
+                        .clip_corners([L_CORNER, L_CORNER, L_CORNER, L_CORNER])
+                        .border(1.0, th.line)
+                        .mb(space::X2),
+                )
+            }))
+            .child(
+                el().grow(1.0)
+                    .shrink()
+                    .w(0.0)
+                    .h_full()
+                    .corners([L_CORNER, 0.0, 0.0, 0.0])
+                    .clip_corners([L_CORNER, 0.0, 0.0, 0.0])
+                    .border(1.0, th.line)
+                    .fill(th.base)
+                    .child(f.main.w_full().h_full()),
+            ),
+    };
+    root.child(
+        col().w_full().h_full().child(f.bar.w_full().h(L_BAR)).child(
+            row()
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .min_h(0.0)
+                .child(f.rail.w(size::RAIL).h_full())
+                .child(inset),
+        ),
+    )
+    .children(f.overlays)
+    .children(crate::window::stand_ins())
 }
 
 /// What a window `width` points wide has room for. The main column always keeps

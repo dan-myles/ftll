@@ -14,6 +14,30 @@ use ftll_design::theme::wallpaper;
 /// A tab's width: room for about 22 characters of title.
 pub const TAB_WIDTH: f32 = 200.0;
 
+/// The open threads as tabs, scrolling past what fits: what the L frame's top bar holds while
+/// the sidebar is closed.
+pub fn tab_row(s: &State, th: &Theme) -> El {
+    let tabs: Vec<El> = s
+        .sidebar
+        .tabs
+        .iter()
+        .filter_map(|id| s.store.shell.thread(id))
+        .map(|t| tab(s, th, t))
+        .collect();
+    col().key("tabs").h_full().scroll_x().child(
+        row()
+            .key("tab-row")
+            .role("tablist")
+            .label("Open threads")
+            .h_full()
+            .pl(space::X2)
+            .pr(space::X3)
+            .gap(space::X1)
+            .center_y()
+            .children(tabs),
+    )
+}
+
 /// The titlebar while the sidebar is closed, in a window `window` points big, or nothing while
 /// the sidebar is open. It carries the sidebar's material: the backdrop, or the glass.
 pub fn strip(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {

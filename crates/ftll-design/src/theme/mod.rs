@@ -11,6 +11,7 @@ pub mod icon;
 pub mod logo;
 pub mod mark;
 pub mod motion;
+pub mod photo;
 pub mod syntax;
 pub mod terminal;
 pub mod text;
@@ -52,14 +53,16 @@ pub mod size {
     pub const CONTROL_LG: f32 = 38.0;
     /// The title row of a region: the sidebar's and the main column's bars, a pane's head.
     pub const BAR: f32 = 48.0;
-    pub const SIDEBAR: f32 = 260.0;
+    pub const SIDEBAR: f32 = 280.0;
     /// The icon rail beside the sidebar's list: a 28 pt button and 8 on either side.
     pub const RAIL: f32 = 44.0;
+    /// From a sidebar section's header to its first row, in every section.
+    pub const SECTION_GAP: f32 = 4.0;
     /// A sidebar thread on one line: T3 Code's `h-9`, so a long list breathes.
     pub const THREAD: f32 = 36.0;
-    /// A sidebar thread on two lines (its project under the title, in the Inbox): T3 Code's
-    /// multiline row, a 24 pt title line and a 16 pt meta line in 6 of padding.
-    pub const THREAD_TWO: f32 = 52.0;
+    /// A sidebar thread: two lines, a 24 pt title line and a 16 pt meta line in 4 of padding:
+    /// Synara's rhythm (measured at 44 from its product shots) with room between the rows.
+    pub const THREAD_TWO: f32 = 48.0;
     /// A tab in the titlebar while the sidebar is closed.
     pub const TAB: f32 = 30.0;
     /// Transcript and composer.
@@ -236,12 +239,18 @@ pub struct Theme {
     pub live: Color,
     /// Failed, removed lines.
     pub fail: Color,
+    /// A merged pull request: violet, the colour code hosts give it.
+    pub merged: Color,
     /// Added lines, passing checks. Not "done".
     pub ok: Color,
     /// The one filled button per surface: ink.
     pub action: Color,
     pub on_action: Color,
     pub hover: Color,
+    /// What a sidebar row lays under its text over a backdrop that needs it (the light theme's
+    /// landmark): a paper wash, so the picture can run strong in the gaps and still let every
+    /// row read. Transparent otherwise.
+    pub row_ground: Color,
     pub press: Color,
     pub select: Color,
     pub add_bg: Color,
@@ -322,6 +331,15 @@ impl Theme {
     /// The theme for text on glass ([`wallpaper::Glass`]): whatever shows through the blur can
     /// be bright, so meta (`ink3`) moves most of the way to `ink2`, keeping 4.5:1 over any
     /// wallpaper (`wallpaper::tests`).
+    /// The theme for rows over a backdrop that washes them (`backdrop::row_wash`): the wash as
+    /// each row's ground, and hover and selection laid over it, so no state of a row loses it.
+    pub fn with_row_ground(mut self, wash: Color) -> Theme {
+        self.row_ground = wash;
+        self.hover = over(self.hover, wash);
+        self.select = over(self.select, wash);
+        self
+    }
+
     pub fn on_glass(mut self) -> Theme {
         self.ink3 = mix(self.ink3, self.ink2, 0.85);
         self
@@ -361,10 +379,12 @@ impl Theme {
             signal_wash: signal.alpha(0.07),
             live: oklch(0.80, 0.075, 228.0),
             fail,
+            merged: oklch(0.74, 0.14, 300.0),
             ok,
             action: ink,
             on_action: oklch(0.205, 0.0, 0.0),
             hover: Color::WHITE.alpha(0.045),
+            row_ground: Color::TRANSPARENT,
             press: Color::WHITE.alpha(0.08),
             select: Color::WHITE.alpha(0.065),
             add_bg: ok.alpha(0.12),
@@ -407,10 +427,12 @@ impl Theme {
             signal_wash: signal.alpha(0.07),
             live: oklch(0.52, 0.10, 240.0),
             fail,
+            merged: oklch(0.52, 0.17, 300.0),
             ok,
             action: ink,
             on_action: oklch(0.975, 0.003, 85.0),
             hover: ink.alpha(0.04),
+            row_ground: Color::TRANSPARENT,
             press: ink.alpha(0.075),
             select: ink.alpha(0.06),
             add_bg: ok.alpha(0.11),
@@ -444,6 +466,7 @@ impl Theme {
             ("signal_wash", self.signal_wash),
             ("live", self.live),
             ("fail", self.fail),
+            ("merged", self.merged),
             ("ok", self.ok),
             ("action", self.action),
             ("on_action", self.on_action),
@@ -468,6 +491,13 @@ impl Theme {
             ("glass_clear", wallpaper::Glass::Clear),
         ] {
             roles.push((name, g.tint(self)));
+        }
+        // The row wash over the theme's own backdrop, and the hover and selection laid over it.
+        if let Some(wash) = backdrop::row_wash(backdrop::Backdrop::Default, self) {
+            let washed = self.with_row_ground(wash);
+            roles.push(("row_ground", washed.row_ground));
+            roles.push(("hover_on_wash", washed.hover));
+            roles.push(("select_on_wash", washed.select));
         }
         roles
     }
@@ -559,6 +589,24 @@ pub fn install<S>(th: &Theme, cx: &mut Cx<S>) {
 pub fn focus_ring(th: &Theme, e: El) -> El {
     let (w, offset, a) = FOCUS_RING;
     e.outline(w, offset, th.ink.alpha(a))
+}
+
+/// `e`, a sidebar row, over the theme's row wash when it has one: the row's own ground filled
+/// with the paper wash, feathered 12 pt beyond it, so a backdrop that runs strong in the
+/// sidebar's gaps and margins is knocked back where rows sit. Nothing when the backdrop needs no
+/// wash.
+pub fn washed(th: &Theme, e: El) -> El {
+    if th.row_ground.a <= 0.0 {
+        return e;
+    }
+    e.fill(th.row_ground).box_shadow(rune::Shadow {
+        x: 0.0,
+        y: 0.0,
+        blur: 24.0,
+        spread: -4.0,
+        color: th.row_ground,
+        inset: false,
+    })
 }
 
 /// `top` composited onto `under` as the renderer blends by default: in encoded sRGB. Colours

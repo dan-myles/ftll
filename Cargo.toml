@@ -74,6 +74,8 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "stream", "rustls"] }
 rusqlite = { version = "0.37", features = ["bundled", "hooks"] }
 serde = { version = "1", features = ["derive"] }
+# The sidebar backdrop photographs (ftll-design), the same version Rune decodes with.
+png = "0.18.1"
 serde_json = "1"
 sha2 = "0.10"
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }

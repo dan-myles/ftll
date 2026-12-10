@@ -282,6 +282,23 @@ fn tab(th: &Theme, key: &str, _i: usize, n: &str, selected: bool, hover: bool, f
 /// Pill segments for a setting's choices: a hairline pill with the chosen segment filled
 /// `select`.
 pub fn segmented(th: &Theme, key: &str, names: &[&str], on: usize) -> El {
+    segments(th, key, names, on, |_, seg| seg)
+}
+
+/// [`segmented`] whose segments pick: a press on segment `i` calls `pick(state, i)`.
+pub fn segmented_on<S: 'static>(
+    th: &Theme,
+    key: &str,
+    names: &[&str],
+    on: usize,
+    pick: fn(&mut S, usize),
+) -> El {
+    segments(th, key, names, on, move |i, seg| {
+        seg.on_press(move |s: &mut S| pick(s, i))
+    })
+}
+
+fn segments(th: &Theme, key: &str, names: &[&str], on: usize, decorate: impl Fn(usize, El) -> El) -> El {
     let h = size::CONTROL;
     let inner = h - 4.0;
     row()
@@ -298,6 +315,7 @@ pub fn segmented(th: &Theme, key: &str, names: &[&str], on: usize) -> El {
                 .key(format!("{key}-{n}"))
                 .role("radio")
                 .label(n.to_string())
+                .checked(sel)
                 .focusable(true)
                 .hit()
                 .h_full()
@@ -309,12 +327,15 @@ pub fn segmented(th: &Theme, key: &str, names: &[&str], on: usize) -> El {
             } else {
                 motion::hover(s, th.hover)
             };
-            s.child(
-                line(th, *n, if sel { text::UI_STRONG } else { text::UI }).color(if sel {
-                    th.ink
-                } else {
-                    th.ink2
-                }),
+            decorate(
+                i,
+                s.child(
+                    line(th, *n, if sel { text::UI_STRONG } else { text::UI }).color(if sel {
+                        th.ink
+                    } else {
+                        th.ink2
+                    }),
+                ),
             )
         }))
 }

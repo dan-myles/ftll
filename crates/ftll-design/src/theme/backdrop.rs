@@ -15,11 +15,13 @@ use std::collections::HashMap;
 
 use rune::{El, Pixels, el};
 
-use super::{Theme, mark};
+use super::{Theme, mark, photo};
 
 /// A backdrop picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Backdrop {
+    /// The theme's own: [`DARK_DEFAULT`] in dark, [`LIGHT_DEFAULT`] in light.
+    Default,
     /// Clouds of violet, rose and teal gas over a sparse starfield.
     Nebula,
     /// A planet's night side along the bottom, its atmosphere lit at the rim, under stars.
@@ -27,30 +29,93 @@ pub enum Backdrop {
     /// Stars stretched into streaks from a point ahead: the jump to light speed.
     Streaks,
     /// The horizon risen: the limb high in the panel, its glow filling the lower half, and stars
-    /// faint through the frost above.
+    /// faint through the frost above. Generated: "Space" in Settings.
     Rise,
+    /// A photograph, printed in colour dots (`theme::photo`).
+    Photo(Picture),
+}
+
+/// The photographs the sidebar can show (sources in `assets/ATTRIBUTION.md`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Picture {
+    /// The Pillars of Creation, JWST: the dark theme's.
+    Pillars,
+    /// The Temple of Poseidon at Sounion, at sunset: the light theme's.
+    SounionSunset,
+}
+
+impl Picture {
+    pub const ALL: [Picture; 2] = [Picture::Pillars, Picture::SounionSunset];
+
+    /// Its name in Settings.
+    pub fn title(self) -> &'static str {
+        match self {
+            Picture::Pillars => "Pillars of Creation",
+            Picture::SounionSunset => "Sounion at sunset",
+        }
+    }
+
+    fn png(self) -> &'static [u8] {
+        match self {
+            Picture::Pillars => include_bytes!("../../assets/backdrop/pillars.png"),
+            Picture::SounionSunset => include_bytes!("../../assets/backdrop/sounion-sunset.png"),
+        }
+    }
+
+    /// The picture at block resolution, decoded once.
+    fn photo(self) -> &'static photo::Photo {
+        use std::sync::OnceLock;
+        static DECODED: [OnceLock<photo::Photo>; 2] = [const { OnceLock::new() }; 2];
+        let i = Picture::ALL.iter().position(|p| *p == self).unwrap_or(0);
+        DECODED[i].get_or_init(|| photo::decode(self.png()))
+    }
 }
 
 impl Backdrop {
-    pub const ALL: [Backdrop; 4] = [
+    pub const ALL: [Backdrop; 6] = [
         Backdrop::Nebula,
         Backdrop::Horizon,
         Backdrop::Streaks,
         Backdrop::Rise,
+        Backdrop::Photo(Picture::Pillars),
+        Backdrop::Photo(Picture::SounionSunset),
     ];
+
+    /// What this backdrop draws in a theme: `Default` takes the theme's own.
+    pub fn resolve(self, dark: bool) -> Backdrop {
+        match self {
+            Backdrop::Default if dark => DARK_DEFAULT,
+            Backdrop::Default => LIGHT_DEFAULT,
+            b => b,
+        }
+    }
 
     pub fn key(self) -> &'static str {
         match self {
+            Backdrop::Default => "default",
             Backdrop::Nebula => "nebula",
             Backdrop::Horizon => "horizon",
             Backdrop::Streaks => "streaks",
             Backdrop::Rise => "rise",
+            Backdrop::Photo(Picture::Pillars) => "pillars",
+            Backdrop::Photo(Picture::SounionSunset) => "sounion-sunset",
         }
     }
 }
 
-/// The backdrop FTLL ships: the tournament's winner (docs/DESIGN.md §16).
-pub const WINNER: Backdrop = Backdrop::Rise;
+/// What the dark theme shows by default: the user's pick from the colour contact sheet of six.
+pub const DARK_DEFAULT: Backdrop = Backdrop::Photo(Picture::Pillars);
+/// What the light theme shows by default: the user's pick from the colour contact sheet of six.
+pub const LIGHT_DEFAULT: Backdrop = Backdrop::Photo(Picture::SounionSunset);
+
+/// What the app ships: each theme's own.
+pub const WINNER: Backdrop = Backdrop::Default;
+
+/// Points per picture pixel for `b`: a photograph is printed at 2 px a point (its dither blocks
+/// are a point); the generated skies at 1.
+fn px_of(b: Backdrop) -> f32 {
+    if matches!(b, Backdrop::Photo(_)) { 0.5 } else { PX }
+}
 
 /// How the material frosts the picture: how coarse the dither before the blur, how far the
 /// blur, how strong the crisp dither laid over it on the 2 pt grid, and how much grain.
@@ -155,7 +220,20 @@ thread_local! {
 
 /// The picture under its material for `th`, `width` by `height` points, from the cache.
 pub fn pixels(b: Backdrop, frost: Frost, th: &Theme, width: f32, height: f32) -> Pixels {
-    let (w, h) = grid(width, height);
+    let (w, h) = match b {
+        // A photograph is as tall as it is drawn across the width, its Haze fading it out.
+        Backdrop::Photo(p) => {
+            let ph = p.photo();
+            let w = (width / 0.5).ceil().max(1.0) as u32;
+            let h = if ph.w == 0 {
+                2
+            } else {
+                (ph.h as f32 * (w as f32 / 2.0) / ph.w as f32).ceil() as u32 * 2
+            };
+            (w, h)
+        }
+        _ => grid(width, height, px_of(b)),
+    };
     CACHE.with(|cache| {
         cache
             .borrow_mut()
@@ -166,25 +244,37 @@ pub fn pixels(b: Backdrop, frost: Frost, th: &Theme, width: f32, height: f32) ->
 }
 
 /// The picture's size in picture pixels for a box `width` by `height` points.
-fn grid(width: f32, height: f32) -> (u32, u32) {
+fn grid(width: f32, height: f32, px: f32) -> (u32, u32) {
     let height = (height / HEIGHT_STEP).ceil().max(1.0) * HEIGHT_STEP;
-    ((width / PX).ceil().max(1.0) as u32, (height / PX) as u32)
+    ((width / px).ceil().max(1.0) as u32, (height / px) as u32)
 }
 
 /// The backdrop filling a box `width` by `height` points, out of flow, its foot on the box's
 /// foot: what a sidebar puts under its content.
 pub fn view(b: Backdrop, frost: Frost, th: &Theme, width: f32, height: f32) -> El {
+    let b = b.resolve(th.dark);
+    let px = px_of(b);
     let p = pixels(b, frost, th, width, height);
     let (w, h) = p.size();
+    // A photograph hangs from the top, as Monocode's Haze does; a generated sky stands on the
+    // foot.
+    let top = if matches!(b, Backdrop::Photo(_)) {
+        0.0
+    } else {
+        height - h as f32 * px
+    };
     el().key("backdrop")
         .role("presentation")
-        .absolute(0.0, height - h as f32 * PX)
-        .size(w as f32 * PX, h as f32 * PX)
+        .absolute(0.0, top)
+        .size(w as f32 * px, h as f32 * px)
         .pixels(&p)
 }
 
 /// The picture with its material, as 8-bit sRGB RGBA, `w` by `h` picture pixels.
 pub fn render(b: Backdrop, frost: Frost, th: &Theme, w: u32, h: u32) -> Vec<u8> {
+    if let Backdrop::Photo(p) = b {
+        return photo::print(p.photo(), th.dark, w as usize, h as usize);
+    }
     let (wu, hu) = (w as usize, h as usize);
     let aspect = h as f32 / w as f32;
     // 1. The picture, dithered coarsely in encoded sRGB, kept linear.
@@ -199,6 +289,7 @@ pub fn render(b: Backdrop, frost: Frost, th: &Theme, w: u32, h: u32) -> Vec<u8> 
                 Backdrop::Horizon => horizon(u, v, aspect, x, y, 0.32, 0.08),
                 Backdrop::Streaks => streaks(u, v, aspect, x, y),
                 Backdrop::Rise => horizon(u, v, aspect, x, y, 0.95, 0.16),
+                Backdrop::Default | Backdrop::Photo(_) => [0.0; 3],
             };
             let t = mark::bayer(y as usize, x as usize);
             img[y as usize * wu + x as usize] =
@@ -229,6 +320,8 @@ pub fn render(b: Backdrop, frost: Frost, th: &Theme, w: u32, h: u32) -> Vec<u8> 
     let bound = luminance_bound(th);
     let grain = frost.grain();
     let (crisp, steps) = frost.crisp();
+    // On a light ground the dots carry further: half the share.
+    let crisp = if th.dark { crisp } else { crisp * 0.5 };
     let fit = |mixed: [f32; 3]| {
         let lum = 0.2126 * mixed[0] + 0.7152 * mixed[1] + 0.0722 * mixed[2];
         if th.dark && lum > bound {
@@ -250,7 +343,9 @@ pub fn render(b: Backdrop, frost: Frost, th: &Theme, w: u32, h: u32) -> Vec<u8> 
             [0, 1, 2].map(|k| sky[k] * (1.0 - cover) + tint[k] * cover)
         } else {
             let peak = sky[0].max(sky[1]).max(sky[2]).max(1e-4);
-            let strength = (peak * 2.2).min(1.0) * (1.0 - cover) * 2.0;
+            // Gentler than the dark side: on a light ground colour carries further, and the
+            // glow behind the middle rows read heavy at 2.0.
+            let strength = (peak * 2.2).min(1.0) * (1.0 - cover) * 0.8;
             [0, 1, 2].map(|k| tint[k] * (1.0 - strength * (1.0 - sky[k] / peak)))
         };
         let (x, y) = ((i % wu) as i32, (i / wu) as i32);
@@ -276,6 +371,43 @@ pub fn render(b: Backdrop, frost: Frost, th: &Theme, w: u32, h: u32) -> Vec<u8> 
         out.push(255);
     }
     out
+}
+
+/// The wash a sidebar row lays under itself over `b` in `th`: a photograph's dots run at full
+/// brightness (dark) or deep (light), and the rows read through this. Its opacity is solved so
+/// text in every ink over the wash on the most extreme dot clears 4.6:1. `None` where the
+/// backdrop already keeps text at 4.5:1 everywhere.
+pub fn row_wash(b: Backdrop, th: &Theme) -> Option<rune::Color> {
+    use crate::audit::contrast::ratio;
+    if !matches!(b.resolve(th.dark), Backdrop::Photo(_)) {
+        return None;
+    }
+    let ground = th.panel;
+    let extreme = if th.dark {
+        rune::Color::WHITE
+    } else {
+        rune::Color::BLACK
+    };
+    let glass = th.on_glass();
+    let wash = |a: f32| ground.alpha(a);
+    let reads = |a: f32| {
+        let under = super::over(wash(a), extreme);
+        [glass.ink, glass.ink2, glass.ink3]
+            .iter()
+            .all(|&ink| ratio(ink, under) >= 4.6)
+    };
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..24 {
+        let mid = (lo + hi) / 2.0;
+        if reads(mid) { hi = mid } else { lo = mid }
+    }
+    // Round up to a step of 0.05 (more wash only reads better), and past the float tint's alpha:
+    // a wash is not glass, and the render audit flags the float tint drawn without a blur.
+    let mut a = (hi * 20.0).ceil() / 20.0;
+    if (a - th.float.a).abs() < 0.02 {
+        a = (a + 0.05).min(1.0);
+    }
+    Some(wash(a))
 }
 
 /// One box-blur pass of radius `r` over `img`, across (`horizontal`) or down; edges clamp.
@@ -495,18 +627,21 @@ mod tests {
     use crate::audit::contrast::ratio;
     use rune::Color;
 
-    fn pixel(rgba: &[u8], i: usize) -> Color {
+    /// Pixel `i` as drawn: its colour over the panel by its alpha.
+    fn pixel(rgba: &[u8], i: usize, panel: Color) -> Color {
         let c = |k: usize| decode(f32::from(rgba[i * 4 + k]) / 255.0);
-        Color {
+        let top = Color {
             r: c(0),
             g: c(1),
             b: c(2),
-            a: 1.0,
-        }
+            a: f32::from(rgba[i * 4 + 3]) / 255.0,
+        };
+        crate::theme::over(top, panel)
     }
 
     /// Text in `ink`, `ink2` and `ink3` reads at 4.5:1 or better on every pixel of every backdrop
-    /// under every frost in both themes, as drawn (after the grain).
+    /// under every frost in both themes, as drawn (after the grain, over the panel); over a
+    /// photograph, through the row wash every sidebar row lays under itself.
     #[test]
     fn text_reads_on_every_pixel_of_every_backdrop() {
         let mut failures = Vec::new();
@@ -516,8 +651,14 @@ mod tests {
                 let (w, h) = (304, 512);
                 let rgba = render(b, frost, &Theme::new(dark), w, h);
                 let mut worst = f32::INFINITY;
+                let wash = row_wash(b, &Theme::new(dark));
                 for i in 0..(w * h) as usize {
-                    let ground = pixel(&rgba, i);
+                    // Over a photograph the rows read through their wash; elsewhere, bare.
+                    let drawn = pixel(&rgba, i, Theme::new(dark).panel);
+                    let ground = match wash {
+                        Some(wash) => crate::theme::over(wash, drawn),
+                        None => drawn,
+                    };
                     for ink in [th.ink, th.ink2, th.ink3] {
                         worst = worst.min(ratio(ink, ground));
                     }

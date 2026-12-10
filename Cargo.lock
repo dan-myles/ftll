@@ -1834,6 +1834,7 @@ dependencies = [
 name = "ftll-design"
 version = "0.0.1"
 dependencies = [
+ "png",
  "rune",
  "rune-kit",
 ]

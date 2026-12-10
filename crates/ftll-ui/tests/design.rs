@@ -236,7 +236,15 @@ fn sidebar_rows_line_up() {
     for (scene, _) in SCENES {
         for dark in [true, false] {
             let rt = open(scene, dark);
-            for p in render::rows_aligned(&rt.elements()) {
+            let els = rt.elements();
+            for p in render::rows_aligned(&els) {
+                problems.push(format!("{scene}: {p}"));
+            }
+            let sections = [
+                ("swarms-heading", "orchestrator-"),
+                ("projects-heading", "project-header-"),
+            ];
+            for p in render::section_gaps(&els, &sections) {
                 problems.push(format!("{scene}: {p}"));
             }
         }

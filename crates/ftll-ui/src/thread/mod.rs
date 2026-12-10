@@ -39,9 +39,46 @@ const NEST_INDENT: f32 = space::X5;
 /// Below this main column width the bar shows the workspace control compact.
 const BAR_FULL: f32 = 1040.0;
 
+/// Whether the thread's title row sits in the L frame's top bar rather than atop the thread. With
+/// the sidebar closed the bar holds the tabs, so the row comes back down, without its title.
+pub fn header_in_bar(s: &State) -> bool {
+    use ftll_design::window::{Frame, TitlePlace};
+    let look = s.appearance.look;
+    look.frame == Frame::L && look.title == TitlePlace::Bar && !s.sidebar.closed
+}
+
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
-    let Some(id) = &s.selected else {
+    if s.selected.is_none() {
         return empty(s, th, window);
+    }
+    let header = (!header_in_bar(s)).then(|| header(s, th, window, false));
+    let mut thread = col()
+        .key("thread")
+        .grow(1.0)
+        .shrink()
+        .w_full()
+        .on_key(|s: &mut State, key: &KeyEvent, tx: &mut Tx| on_key(s, key, tx))
+        .children(header);
+    if let Some(find) = &s.transcript.find {
+        thread = thread.child(
+            col()
+                .w_full()
+                .px(space::X6)
+                .pt(space::X3)
+                .items_center()
+                .child(find::bar(find, th)),
+        );
+    }
+    thread = thread.child(transcript(s, th)).child(footer(s, th));
+    thread.children(images::zoomed(s, th))
+}
+
+/// The open thread's title row: the title (unless the open tab already names it), its project,
+/// git, its state, and the bar's icon buttons. `bare` draws it without its own ground and
+/// hairline, for the L frame's top bar.
+pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
+    let Some(id) = &s.selected else {
+        return el();
     };
     let shell_thread = s.store.shell.thread(id);
     let title = s
@@ -57,7 +94,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     let wide = window.0 - s.side_width() - s.git_panel_width(window) >= BAR_FULL;
     let label = s.state_label();
     let bar_of = Bar {
-        title,
+        title: if s.sidebar.closed { String::new() } else { title },
         project,
         label,
         step: s.appearance.decode.step(),
@@ -76,29 +113,10 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
             a.compact = !wide;
             a
         }),
+        bare,
     };
     // The bar changes only with what it shows, so typing and streaming don't rebuild it.
-    let header = memo("thread-header", hash(&bar_of), || bar(th, bar_of));
-
-    let mut thread = col()
-        .key("thread")
-        .grow(1.0)
-        .shrink()
-        .w_full()
-        .on_key(|s: &mut State, key: &KeyEvent, tx: &mut Tx| on_key(s, key, tx))
-        .child(header);
-    if let Some(find) = &s.transcript.find {
-        thread = thread.child(
-            col()
-                .w_full()
-                .px(space::X6)
-                .pt(space::X3)
-                .items_center()
-                .child(find::bar(find, th)),
-        );
-    }
-    thread = thread.child(transcript(s, th)).child(footer(s, th));
-    thread.children(images::zoomed(s, th))
+    memo("thread-header", hash(&bar_of), || bar(th, bar_of))
 }
 
 /// The app's poll: redraws for finished image decodes.
@@ -165,105 +183,107 @@ struct Bar {
     waiting: Option<String>,
     // Git actions
     actions: Option<crate::git::actions_view::ActionsInfo>,
+    /// Drawn in the L frame's top bar: no ground, no hairline.
+    bare: bool,
 }
 
 /// The thread's bar: the title, its project, its state when it has one, and icon buttons for
 /// the tool filter and Find. A drag region, a hairline below.
 fn bar(th: &Theme, b: Bar) -> El {
     let natural = rune::text::measure(&b.title, &[], th.text(text::UI_STRONG), None).0;
+    let has_title = !b.title.is_empty();
     let filtered = b.mode != ToolVisibility::All;
-    glass::bar(
-        th,
-        row()
-            .key("thread-header")
-            .window_drag()
-            .w_full()
-            .h(size::BAR)
-            .pl(space::X5)
-            .pr(space::X3)
-            .gap(space::X2)
-            .center_y(),
-    )
-    .child(
-        text::clipped(th, b.title, text::UI_STRONG)
-            .key("thread-title")
-            .color(th.ink)
-            .shrink()
-            .min_w(natural.min(parts::TITLE_MIN * th.text_scale)),
-    )
-    .children(b.project.map(|name| {
-        row()
-            .key("thread-project")
-            .ml(space::X2)
-            .gap(space::X1 + 2.0)
-            .center_y()
-            .child(icon::small(&icon::FOLDER, th.ink3))
-            .child(text::line(th, name, text::UI).color(th.ink3))
-    }))
-    // git: where the thread works and its branch. The composer hosts these once it has a toolbar.
-    .children(
-        b.git
-            .as_ref()
-            .map(|g| crate::git::workspace::control(th, g).ml(space::X2)),
-    )
-    .children(b.label.map(|(status, label)| {
-        row()
-            .key("state")
-            .ml(space::X3)
-            .gap(space::X2)
-            .center_y()
-            .child(parts::mark(th, status))
-            .child(text::line(th, label, text::UI).color(match status {
-                theme::Status::Waiting => th.signal,
-                _ => th.ink2,
-            }))
-    }))
-    // Approvals: what waits on the user, unless the state already says it waits.
-    .children(
-        b.waiting
-            .filter(|_| !matches!(b.label, Some((theme::Status::Waiting, _))))
-            .map(|label| {
-                row()
-                    .key("needs-attention")
-                    .ml(space::X3)
-                    .gap(space::X2)
-                    .center_y()
-                    .child(parts::mark(th, theme::Status::Waiting))
-                    .child(text::line(th, label, text::UI).color(th.signal))
-            }),
-    )
-    .child(el().grow(1.0))
-    // Git actions: the pull request, the quick action and its menu.
-    .children(
-        b.actions
-            .as_ref()
-            .map(|a| crate::git::actions_view::control(th, a).mr(space::X2)),
-    )
-    .child(
-        parts::icon_button(th, &icon::LIST_FILTER, "Tool calls")
-            .key("tool-visibility")
-            .children(filtered.then(|| {
-                // A filter is on: one ink pixel pair in the corner says so.
-                el().absolute(size::ICON_BUTTON - 7.0, 5.0)
-                    .size(size::PIXEL * 1.5, size::PIXEL * 1.5)
-                    .fill(th.ink)
-            }))
-            .on_press(|s: &mut State| s.open_tools_menu()),
-    )
-    .child(
-        parts::icon_button(th, &icon::SEARCH, "Find in thread, ⌘F")
-            .key("find-open")
-            .on_press(|s: &mut State| s.open_find()),
-    )
-    .child({
-        let button = parts::icon_button(th, &icon::PANEL_RIGHT, "Toggle the panel, ⌘D")
-            .key("panel-toggle")
-            .on_press(|s: &mut State| {
-                let tab = s.git.tab;
-                s.toggle_panel(tab);
-            });
-        if b.panel { glass::lit(th, button) } else { button }
-    })
+    let row_el = row()
+        .key("thread-header")
+        .window_drag()
+        .w_full()
+        .h(size::BAR)
+        .pl(space::X5)
+        .pr(space::X3)
+        .gap(space::X2)
+        .center_y();
+    if b.bare { row_el } else { glass::bar(th, row_el) }
+        // With the sidebar closed the open tab names the thread, so the bar doesn't repeat it.
+        .children(has_title.then(|| {
+            text::clipped(th, b.title, text::UI_STRONG)
+                .key("thread-title")
+                .color(th.ink)
+                .shrink()
+                .min_w(natural.min(parts::TITLE_MIN * th.text_scale))
+        }))
+        .children(b.project.map(|name| {
+            row()
+                .key("thread-project")
+                .ml(if has_title { space::X2 } else { 0.0 })
+                .gap(space::X1 + 2.0)
+                .center_y()
+                .child(icon::small(&icon::FOLDER, th.ink3))
+                .child(text::line(th, name, text::UI).color(th.ink3))
+        }))
+        // git: where the thread works and its branch. The composer hosts these once it has a toolbar.
+        .children(
+            b.git
+                .as_ref()
+                .map(|g| crate::git::workspace::control(th, g).ml(space::X2)),
+        )
+        .children(b.label.map(|(status, label)| {
+            row()
+                .key("state")
+                .ml(space::X3)
+                .gap(space::X2)
+                .center_y()
+                .child(parts::mark(th, status))
+                .child(text::line(th, label, text::UI).color(match status {
+                    theme::Status::Waiting => th.signal,
+                    _ => th.ink2,
+                }))
+        }))
+        // Approvals: what waits on the user, unless the state already says it waits.
+        .children(
+            b.waiting
+                .filter(|_| !matches!(b.label, Some((theme::Status::Waiting, _))))
+                .map(|label| {
+                    row()
+                        .key("needs-attention")
+                        .ml(space::X3)
+                        .gap(space::X2)
+                        .center_y()
+                        .child(parts::mark(th, theme::Status::Waiting))
+                        .child(text::line(th, label, text::UI).color(th.signal))
+                }),
+        )
+        .child(el().grow(1.0))
+        // Git actions: the pull request, the quick action and its menu.
+        .children(
+            b.actions
+                .as_ref()
+                .map(|a| crate::git::actions_view::control(th, a).mr(space::X2)),
+        )
+        .child(
+            parts::icon_button(th, &icon::LIST_FILTER, "Tool calls")
+                .key("tool-visibility")
+                .children(filtered.then(|| {
+                    // A filter is on: one ink pixel pair in the corner says so.
+                    el().absolute(size::ICON_BUTTON - 7.0, 5.0)
+                        .size(size::PIXEL * 1.5, size::PIXEL * 1.5)
+                        .fill(th.ink)
+                }))
+                .on_press(|s: &mut State| s.open_tools_menu()),
+        )
+        .child(
+            parts::icon_button(th, &icon::SEARCH, "Find in thread, ⌘F")
+                .key("find-open")
+                .on_press(|s: &mut State| s.open_find()),
+        )
+        .child({
+            let button = parts::icon_button(th, &icon::PANEL_RIGHT, "Toggle the panel, ⌘D")
+                .key("panel-toggle")
+                .on_press(|s: &mut State| {
+                    let tab = s.git.tab;
+                    s.toggle_panel(tab);
+                });
+            if b.panel { glass::lit(th, button) } else { button }
+        })
 }
 
 fn hash(v: &impl std::hash::Hash) -> u64 {

@@ -531,14 +531,28 @@ pub fn under_panel(elements: &[ElementInfo]) -> Vec<Problem> {
         .collect()
 }
 
-/// The trace name every sidebar row carries (threads, swarms, the folds), for [`rows_aligned`].
+/// The trace name every thread row in the sidebar carries, for [`rows_aligned`].
 pub const ROW_TRACE: &str = "sidebar-row";
 
-/// Rows that don't line up: among the elements traced [`ROW_TRACE`], any whose height is neither
-/// of the sidebar's two rhythms (`size::THREAD`, one line; `size::THREAD_TWO`, a title over its
-/// meta), whose first text (the title) starts at another x, or whose last text (the time or
-/// count) ends at another x, by more than half a point.
+/// The trace name of the sidebar's rows that sit at the list's own inset rather than nested
+/// under a project (swarms, the folds), for [`rows_aligned`].
+pub const TOP_ROW_TRACE: &str = "sidebar-row-top";
+
+/// Rows that don't line up. Each trace ([`ROW_TRACE`], [`TOP_ROW_TRACE`]) is one family: within
+/// it, any row whose height is neither of the sidebar's rhythms (`size::THREAD`, one line;
+/// `size::THREAD_TWO`, a title over its meta), whose first text (the title) starts at another
+/// x, or (among the top rows, which have a trailing column) whose last text ends at another x,
+/// by more than half a point.
 pub fn rows_aligned(elements: &[ElementInfo]) -> Vec<Problem> {
+    [ROW_TRACE, TOP_ROW_TRACE]
+        .into_iter()
+        // Thread rows have no trailing column (the time leads their second line); the top rows'
+        // counts and figures end on one x.
+        .flat_map(|trace| family_aligned(elements, trace, trace == TOP_ROW_TRACE))
+        .collect()
+}
+
+fn family_aligned(elements: &[ElementInfo], trace: &str, trailing: bool) -> Vec<Problem> {
     let shown = |e: &ElementInfo| e.opacity > 0.0 && e.visible[2] > 0.5 && e.visible[3] > 0.5;
     let texts_of = |at: usize| -> Vec<&ElementInfo> {
         elements
@@ -554,7 +568,7 @@ pub fn rows_aligned(elements: &[ElementInfo]) -> Vec<Problem> {
     let rows: Vec<(usize, &ElementInfo)> = elements
         .iter()
         .enumerate()
-        .filter(|(_, e)| e.trace_name == Some(ROW_TRACE) && shown(e))
+        .filter(|(_, e)| e.trace_name == Some(trace) && shown(e))
         .collect();
     let Some((first_at, _)) = rows.first().copied() else {
         return Vec::new();
@@ -585,13 +599,45 @@ pub fn rows_aligned(elements: &[ElementInfo]) -> Vec<Problem> {
         {
             what.push(format!("its title starts at {a}, not {b}"));
         }
-        if (right - right0).abs() > 0.5 {
+        if trailing && (right - right0).abs() > 0.5 {
             what.push(format!("its last figure ends at {right}, not {right0}"));
         }
         if !what.is_empty() {
             out.push(Problem {
                 path: e.path.clone(),
                 what: format!("sidebar row out of line: {}", what.join("; ")),
+            });
+        }
+    }
+    out
+}
+
+/// The sidebar's sections open alike: the gap from each section's header (`*-heading`) to its
+/// first row is one size (`size::SECTION_GAP`), to within half a point. `sections` pairs each
+/// header's key with the key prefix its rows carry.
+pub fn section_gaps(elements: &[ElementInfo], sections: &[(&str, &str)]) -> Vec<Problem> {
+    let mut out = Vec::new();
+    for (heading, rows) in sections {
+        let Some(h) = elements.iter().find(|e| e.key.as_deref() == Some(*heading)) else {
+            continue;
+        };
+        let bottom = h.rect[1] + h.rect[3];
+        let first = elements
+            .iter()
+            .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with(*rows)) && e.rect[1] >= bottom - 0.5)
+            .map(|e| e.rect[1])
+            .fold(f32::INFINITY, f32::min);
+        if !first.is_finite() {
+            continue;
+        }
+        let gap = first - bottom;
+        if (gap - crate::theme::size::SECTION_GAP).abs() > 0.5 {
+            out.push(Problem {
+                path: h.path.clone(),
+                what: format!(
+                    "{heading} sits {gap} pt over its first row, not {}",
+                    crate::theme::size::SECTION_GAP
+                ),
             });
         }
     }

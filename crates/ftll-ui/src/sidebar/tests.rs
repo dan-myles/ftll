@@ -873,8 +873,12 @@ fn mod_b_folds_the_sidebar_into_tabs_and_mod_w_closes_the_open_tab() {
         frame(&mut rt);
     }
     assert!(rt.state.sidebar.closed);
-    assert!(rt.find("rail").is_none(), "the sidebar is gone");
-    assert!(rt.find("tab-strip").is_some());
+    assert!(rt.find("sidebar-brand").is_none(), "the sidebar panel is gone");
+    assert!(
+        rt.find("rail").is_some(),
+        "the rail stays: it is the L's left leg"
+    );
+    assert!(rt.find("tab-row").is_some(), "the tabs are in the top bar");
     assert!(rt.find("tab-t-run").is_some() && rt.find("tab-t-idle").is_some());
 
     press(&mut rt, "tab-t-run");
@@ -893,8 +897,8 @@ fn mod_b_folds_the_sidebar_into_tabs_and_mod_w_closes_the_open_tab() {
     for _ in 0..30 {
         frame(&mut rt);
     }
-    assert!(rt.find("rail").is_some(), "⌘B brings the sidebar back");
-    assert!(rt.find("tab-strip").is_none());
+    assert!(rt.find("sidebar-brand").is_some(), "⌘B brings the sidebar back");
+    assert!(rt.find("tab-row").is_none());
 }
 
 #[test]
@@ -942,4 +946,53 @@ fn the_inbox_gathers_what_waits_on_you_across_projects() {
     assert_eq!(rt.state.selected, Some("t-approve".into()));
     press(&mut rt, "rail-threads");
     assert!(rt.find("projects").is_some());
+}
+
+#[test]
+fn back_and_forward_walk_the_threads_opened() {
+    let (mut rt, _) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "thread-t-run");
+    press(&mut rt, "thread-t-idle");
+    press(&mut rt, "history-back");
+    assert_eq!(rt.state.selected, Some("t-run".into()));
+    press(&mut rt, "history-back");
+    assert_eq!(
+        rt.state.selected,
+        Some("t-unread".into()),
+        "the scene's open thread"
+    );
+    let (fwd, mods) = (
+        Key::Command(']'),
+        Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    );
+    key(&mut rt, fwd, mods);
+    assert_eq!(rt.state.selected, Some("t-run".into()));
+    // Opening another forgets the way forward.
+    press(&mut rt, "thread-t-hero");
+    assert!(rt.state.sidebar.forward.is_empty());
+}
+
+#[test]
+fn the_settings_sheet_sets_texture_grouping_and_the_backdrop() {
+    let (mut rt, _) = runtime(scenes::sidebar_statuses);
+    press(&mut rt, "rail-settings");
+    assert!(rt.find("settings").is_some());
+    press(&mut rt, "settings-texture-Quiet");
+    assert_eq!(rt.state.appearance.texture, crate::theme::Texture::Quiet);
+    press(&mut rt, "settings-grouping-By time");
+    assert_eq!(rt.state.sidebar.grouping, crate::sidebar::layout::Grouping::Time);
+    // The list's last choice is None; its second is the generated space.
+    press(&mut rt, "settings-backdrop-1");
+    assert_eq!(
+        rt.state.appearance.look.backdrop,
+        Some(ftll_design::theme::backdrop::Backdrop::Rise)
+    );
+    key(&mut rt, Key::Escape, Mods::default());
+    for _ in 0..30 {
+        frame(&mut rt);
+    }
+    assert!(!rt.state.sidebar.settings);
 }

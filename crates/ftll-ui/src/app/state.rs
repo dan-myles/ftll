@@ -116,6 +116,47 @@ impl State {
         if self.selected.as_ref() == Some(&thread) {
             return;
         }
+        // A new step in the window's history: Back returns here, and Forward forgets its way.
+        if let Some(previous) = self.selected.clone() {
+            self.sidebar.back.push(previous);
+            self.sidebar.forward.clear();
+        }
+        self.show(thread);
+    }
+
+    /// Back: the thread opened before this one.
+    pub fn go_back(&mut self) {
+        while let Some(to) = self.sidebar.back.pop() {
+            if self.store.shell.thread(&to).is_some() {
+                if let Some(here) = self.selected.clone() {
+                    self.sidebar.forward.push(here);
+                }
+                self.show(to);
+                self.keep_read();
+                return;
+            }
+        }
+    }
+
+    /// Forward: the thread Back left.
+    pub fn go_forward(&mut self) {
+        while let Some(to) = self.sidebar.forward.pop() {
+            if self.store.shell.thread(&to).is_some() {
+                if let Some(here) = self.selected.clone() {
+                    self.sidebar.back.push(here);
+                }
+                self.show(to);
+                self.keep_read();
+                return;
+            }
+        }
+    }
+
+    /// Opens `thread` without touching the history.
+    fn show(&mut self, thread: ThreadId) {
+        if self.selected.as_ref() == Some(&thread) {
+            return;
+        }
         if let Some(outbox) = &self.outbox {
             if let Some(previous) = self.selected.take() {
                 outbox.unwatch(previous.clone());

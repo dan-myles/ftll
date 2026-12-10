@@ -1,4 +1,4 @@
-use rune::{Color, El, el, row};
+use rune::{Color, El, col, el, row};
 
 use super::{Glyph, Keys, Look, glyph_sized, key_cap, label, mark};
 use crate::theme::{
@@ -442,12 +442,12 @@ pub struct OrchestratorRow<'a> {
     pub waiting: u32,
 }
 
-/// An orchestrator in the sidebar, on one line: its pixel mark, its name, how far it is ("5/12",
-/// quiet) and what waits on you in amber ("1 waits"). Its goal and its agents are the row's
-/// label.
+/// An orchestrator in the sidebar, on a thread's anatomy: its name with its pixel mark in the
+/// trailing slot, then "12 agents · 5/12" and what waits on you ("1 waits"). Its goal is the
+/// row's label.
 pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
     let agents = if r.agents == 1 { "agent" } else { "agents" };
-    row()
+    theme::washed(th, row())
         .key(r.key.to_owned())
         .trace_name(crate::audit::render::ROW_TRACE)
         .label(format!(
@@ -455,18 +455,117 @@ pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
             r.name, r.goal, r.agents, r.done, r.steps
         ))
         .w_full()
-        .h(size::THREAD)
-        .px(space::X2)
-        .gap(space::X2)
-        .center_y()
+        .h(size::THREAD_TWO)
+        .radius(radius::CONTROL)
+        .pl(space::X2)
+        .pr(space::X2)
+        .items_start()
+        .pt((size::THREAD_TWO - 40.0) / 2.0)
         .child(
-            el().size(icon::SIZE, icon::SIZE)
-                .center()
-                .child(mark(th, r.status)),
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                // The name, its state mark in the trailing slot, as a thread's row has it.
+                .child(
+                    row()
+                        .w_full()
+                        .h(24.0)
+                        .gap(space::X2)
+                        .center_y()
+                        .child(clipped(th, r.name, text::UI).color(th.ink).shrink())
+                        .child(el().grow(1.0))
+                        .child(el().size(icon::SIZE, 24.0).center().child(mark(th, r.status))),
+                )
+                .child(
+                    row().w_full().h(16.0).center_y().child(
+                        row()
+                            .center_y()
+                            .child(
+                                line(
+                                    th,
+                                    format!("{} {agents} · {}/{}", r.agents, r.done, r.steps),
+                                    text::FIGURE,
+                                )
+                                .color(th.ink3),
+                            )
+                            .children((r.waiting > 0).then(|| {
+                                line(th, format!(" · {} waits", r.waiting), text::FIGURE).color(th.ink2)
+                            })),
+                    ),
+                ),
         )
-        .child(clipped(th, r.name, text::UI).color(th.ink).grow(1.0).shrink())
-        .child(line(th, format!("{}/{}", r.done, r.steps), text::FIGURE).color(th.ink3))
-        .children(
-            (r.waiting > 0).then(|| line(th, format!("{} waits", r.waiting), text::FIGURE).color(th.signal)),
-        )
+}
+
+/// A pull request's state, as a host reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PrState {
+    Open,
+    Draft,
+    Merged,
+    Closed,
+}
+
+/// Its checks, as one state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Checks {
+    /// None ran, or the host reports none.
+    None,
+    Pending,
+    Passing,
+    Failing,
+}
+
+/// A thread's pull request, for its row: the number, its state and its checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ThreadPr {
+    pub number: u64,
+    pub state: PrState,
+    pub checks: Checks,
+}
+
+impl ThreadPr {
+    /// What a screen reader says: "pull request 193, open, checks passing".
+    pub fn label(&self) -> String {
+        let state = match self.state {
+            PrState::Open => "open",
+            PrState::Draft => "draft",
+            PrState::Merged => "merged",
+            PrState::Closed => "closed",
+        };
+        let checks = match self.checks {
+            Checks::None => "",
+            Checks::Pending => ", checks running",
+            Checks::Passing => ", checks passing",
+            Checks::Failing => ", checks failing",
+        };
+        format!("Pull request {}, {state}{checks}", self.number)
+    }
+}
+
+/// A pull request on a row's meta line: the pull-request icon and "#193" in the state's colour
+/// (open green, merged violet, draft quiet, closed red), then the checks as a 6 pt mark: a quiet
+/// ring while they run, a green dot when they pass, a red dot when one fails.
+pub fn pr_badge(th: &Theme, pr: &ThreadPr) -> El {
+    let colour = match pr.state {
+        PrState::Open => th.ok,
+        PrState::Merged => th.merged,
+        PrState::Draft => th.ink3,
+        PrState::Closed => th.fail,
+    };
+    const DOT: f32 = 6.0;
+    let checks = match pr.checks {
+        Checks::None => None,
+        Checks::Pending => Some(el().size(DOT, DOT).radius(DOT / 2.0).border(1.0, th.ink3)),
+        Checks::Passing => Some(el().size(DOT, DOT).radius(DOT / 2.0).fill(th.ok)),
+        Checks::Failing => Some(el().size(DOT, DOT).radius(DOT / 2.0).fill(th.fail)),
+    };
+    row()
+        .key("pr")
+        .label(pr.label())
+        .gap(space::X1)
+        .center_y()
+        .child(icon::small(&icon::GIT_PULL_REQUEST, colour))
+        .child(line(th, format!("#{}", pr.number), text::FIGURE).color(colour))
+        .children(checks)
 }

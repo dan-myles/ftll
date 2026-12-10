@@ -36,6 +36,7 @@ pub use threads::{Dragging, Glance};
 pub use toasts::{PendingUndo, TOAST_SECONDS, Toast};
 
 use crate::app::State;
+use crate::copy;
 use crate::theme::{self, Theme, icon, motion, parts, radius, size, space, text};
 use crate::widgets::MenuAt;
 use parts::BrandPlace;
@@ -130,6 +131,40 @@ pub struct Sidebar {
     /// The threads open in this window, in the order they were opened: the titlebar's tabs while
     /// the sidebar is closed.
     pub tabs: Vec<ThreadId>,
+    /// The Settings sheet is open.
+    pub settings: bool,
+    /// The threads opened before the open one, newest last: what Back returns to.
+    pub back: Vec<ThreadId>,
+    /// The threads Back left, newest last: what Forward returns to.
+    pub forward: Vec<ThreadId>,
+    /// How a row with nothing for its second line is drawn.
+    pub bare: threads::Bare,
+    /// How the sidebar's two sections head themselves.
+    pub section_style: SectionStyle,
+    /// Sections folded away.
+    pub folded: HashSet<Section>,
+}
+
+/// The sidebar's top-level sections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Section {
+    Swarms,
+    Threads,
+}
+
+/// How a section's header sets it apart from the project groups under it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum SectionStyle {
+    /// A quiet label, as the project groups are.
+    Plain,
+    /// Its glyph and its name a step stronger, its count, its actions at the right: v4's, once
+    /// the user had the rule under Swarms taken out.
+    #[default]
+    Icon,
+    /// As `Icon`, with a chevron that folds the section.
+    Chevron,
+    /// As `Icon`, a hairline above each section after the first.
+    Rule,
 }
 
 impl Sidebar {
@@ -144,8 +179,13 @@ impl Sidebar {
 }
 
 impl State {
-    /// How much of the window's width the sidebar takes: its frame, or nothing while closed.
+    /// How much of the window's width the sidebar takes: its frame, or nothing while closed. In
+    /// the L frame, the rail always, and the panel while open.
     pub fn side_width(&self) -> f32 {
+        let look = self.appearance.look;
+        if look.frame == ftll_design::window::Frame::L {
+            return parts::l_side_width(look, !self.sidebar.closed);
+        }
         if self.sidebar.closed {
             0.0
         } else {
@@ -178,10 +218,27 @@ pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
 /// The Threads view: the swarms, then the threads by project (or by time).
 fn tree(s: &State, th: &Theme, layout: &Layout) -> El {
     let mut list = col().key("projects").w_full();
-    list = list.children(orchestrators::section(s, th));
+    if !s.orchestrators.is_empty() {
+        let count = s.orchestrators.len();
+        list = list.child(section_heading(s, th, Section::Swarms, count, true, Vec::new()));
+        if !s.sidebar.folded.contains(&Section::Swarms) {
+            list = list.children(orchestrators::rows(s, th, |_| true));
+        }
+    }
     let none = s.store.shell.seq.is_some() && layout.projects.is_empty();
     if s.store.shell.seq.is_some() {
-        list = list.child(threads_heading(s, th));
+        let count = layout.groups.iter().map(layout::Group::len).sum();
+        list = list.child(section_heading(
+            s,
+            th,
+            Section::Threads,
+            count,
+            s.orchestrators.is_empty(),
+            threads_actions(s, th),
+        ));
+    }
+    if s.sidebar.folded.contains(&Section::Threads) {
+        return list;
     }
     if none {
         list = list.child(
@@ -192,8 +249,8 @@ fn tree(s: &State, th: &Theme, layout: &Layout) -> El {
                 .pt(space::X1),
         );
     }
-    for group in &layout.groups {
-        list = list.child(projects::group(s, th, group));
+    for (i, group) in layout.groups.iter().enumerate() {
+        list = list.child(projects::group(s, th, group, i == 0));
     }
     list
 }
@@ -208,7 +265,13 @@ fn quiet_entries(s: &State, th: &Theme, layout: &Layout) -> El {
         .key("quiet-entries")
         .w_full()
         // A hairline where the list passes under the pinned foot.
-        .children(any.then(|| el().w_full().h(1.0).mb(space::X1).fill(th.line)))
+        .children(any.then(|| {
+            el().h(1.0)
+                .mx(space::X2)
+                .mb(space::X1)
+                .fill(th.line)
+                .self_stretch()
+        }))
         .children(projects::fold(s, th, &layout.snoozed, layout::Fold::Snoozed))
         .children(projects::fold(s, th, &layout.settled, layout::Fold::Settled))
         .children((archived > 0).then(|| {
@@ -235,7 +298,7 @@ fn quiet_row(
     figure: Option<String>,
 ) -> El {
     motion::hover(
-        row()
+        theme::washed(th, row())
             .key(key)
             .role("button")
             .label(label)
@@ -255,14 +318,101 @@ fn quiet_row(
             .center()
             .child(icon::small(glyph, th.ink3)),
     )
-    .child(text::line(th, words, text::UI).color(th.ink3).grow(1.0))
+    .child(text::line(th, words, text::UI).color(th.ink3))
+    .child(el().grow(1.0))
     .children(figure.map(|f| text::line(th, f, text::FIGURE).color(th.ink3)))
 }
 
-/// "Threads", quiet, with its buttons: group the other way, and a + that adds a project folder
-/// through the folder chooser (by project, where the projects head the groups below) or starts a
-/// thread (by time).
-fn threads_heading(s: &State, th: &Theme) -> El {
+/// A section's header (Swarms, Threads), set apart from the project groups under it as
+/// `SectionStyle` says. `first` is the topmost section, which never has a rule above it.
+fn section_heading(
+    s: &State,
+    th: &Theme,
+    section: Section,
+    count: usize,
+    first: bool,
+    actions: Vec<El>,
+) -> El {
+    let (name, glyph, key) = match section {
+        Section::Swarms => (copy::ORCHESTRATORS_TITLE, &icon::BOT, "swarms-heading"),
+        Section::Threads => ("Threads", &icon::MESSAGES_SQUARE, "projects-heading"),
+    };
+    let style = s.sidebar.section_style;
+    let folded = s.sidebar.folded.contains(&section);
+    let base = theme::washed(th, row())
+        .radius(radius::CONTROL)
+        .key(key)
+        .role("heading")
+        .label(format!("{name}, {count}"))
+        .hover_group()
+        .w_full()
+        .pl(space::X2)
+        .pr(space::X1)
+        .gap(space::X2)
+        .center_y();
+    if style == SectionStyle::Plain {
+        return base
+            .h(size::ROW)
+            .mt(space::X3)
+            .child(text::line(th, name, text::UI).color(th.ink3).grow(1.0))
+            .children(actions)
+            .mb(size::SECTION_GAP);
+    }
+    let lead = if style == SectionStyle::Chevron {
+        projects::chevron(th, !folded)
+    } else {
+        icon::small(glyph, th.ink3)
+    };
+    // The name a step under the rows' titles and over the project groups; the glyph and the
+    // count quiet.
+    let head = base
+        .h(HEADING)
+        .child(el().size(icon::SMALL, icon::SMALL).center().child(lead))
+        .child(text::line(th, name, text::SECTION).color(th.ink))
+        .child(text::line(th, count.to_string(), text::FIGURE).color(th.ink3))
+        .child(el().grow(1.0))
+        .children(actions);
+    let head = if style == SectionStyle::Chevron {
+        motion::hover(
+            head.focusable(true)
+                .hit()
+                .expanded(!folded)
+                .radius(radius::CONTROL),
+            th.hover,
+        )
+        .on_press(move |s: &mut State| {
+            if !s.sidebar.folded.remove(&section) {
+                s.sidebar.folded.insert(section);
+            }
+        })
+    } else {
+        head
+    };
+    // 12 above the hairline, 8 below it: the rule closes one section and the next begins.
+    let rule = style == SectionStyle::Rule && !first;
+    col()
+        .w_full()
+        .mt(match (first, rule) {
+            (true, _) => space::X1,
+            (false, true) => space::X3,
+            (false, false) => space::X5,
+        })
+        .children(rule.then(|| {
+            el().h(1.0)
+                .mx(space::X2)
+                .mb(space::X2)
+                .fill(th.line)
+                .self_stretch()
+        }))
+        .child(head.mb(size::SECTION_GAP))
+}
+
+/// A section header's height: a step taller than a project group's.
+const HEADING: f32 = 32.0;
+
+/// The Threads section's actions: group the other way, and a + that adds a project folder
+/// through the folder chooser (by project) or starts a thread (by time).
+fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
     let by_time = s.sidebar.grouping == layout::Grouping::Time;
     let plus = if by_time {
         projects::icon_button(
@@ -281,34 +431,20 @@ fn threads_heading(s: &State, th: &Theme) -> El {
         )
         .on_press_tx(|_: &mut State, tx: &mut Tx| choose_project(tx))
     };
-    row()
-        .key("projects-heading")
-        .w_full()
-        .h(size::ROW)
-        .mt(space::X3)
-        .pl(space::X2)
-        .pr(space::X1)
-        .gap(space::X1)
-        .center_y()
-        .child(
-            text::line(th, "Threads", text::UI_STRONG)
-                .color(th.ink2)
-                .grow(1.0),
+    vec![
+        projects::icon_button(
+            th,
+            "group-toggle".into(),
+            if by_time {
+                "Group by project"
+            } else {
+                "Group by time"
+            },
+            icon::small(if by_time { &icon::FOLDER } else { &icon::CLOCK }, th.ink3),
         )
-        .child(
-            projects::icon_button(
-                th,
-                "group-toggle".into(),
-                if by_time {
-                    "Group by project"
-                } else {
-                    "Group by time"
-                },
-                icon::small(if by_time { &icon::FOLDER } else { &icon::CLOCK }, th.ink3),
-            )
-            .on_press(|s: &mut State| s.toggle_grouping()),
-        )
-        .child(plus)
+        .on_press(|s: &mut State| s.toggle_grouping()),
+        plus,
+    ]
 }
 
 /// Opens the folder chooser; the folder picked becomes a project. The chooser only names a
@@ -361,6 +497,16 @@ fn version(s: &State, th: &Theme) -> u64 {
     for o in &s.orchestrators {
         o.hash(&mut h);
     }
+    let mut folded: Vec<String> = sidebar.folded.iter().map(|f| format!("{f:?}")).collect();
+    folded.sort();
+    (
+        sidebar.settings,
+        s.appearance.texture,
+        sidebar.bare,
+        sidebar.section_style,
+        folded,
+    )
+        .hash(&mut h);
     let search = &sidebar.search;
     (&search.answered, search.cursor, search.pending.is_some()).hash(&mut h);
     for hit in &search.hits {
@@ -399,6 +545,63 @@ pub fn see_through(look: ftll_design::window::WindowLook) -> bool {
     look.glass != ftll_design::theme::wallpaper::Glass::Solid || look.backdrop.is_some()
 }
 
+/// The L frame's sidebar panel, or nothing while the sidebar is closed: the wordmark at its top,
+/// under the bar, then the rail's view.
+pub fn panel(s: &State, th: &Theme) -> Option<El> {
+    if s.sidebar.closed {
+        return None;
+    }
+    let look = s.appearance.look;
+    let glass_th = if see_through(look) { th.on_glass() } else { *th };
+    // Over a landmark every row lays a paper wash under its text, so the picture can run strong.
+    let glass_th = match look
+        .backdrop
+        .and_then(|b| ftll_design::theme::backdrop::row_wash(b, &glass_th))
+    {
+        Some(wash) => glass_th.with_row_ground(wash),
+        None => glass_th,
+    };
+    let th = &glass_th;
+    Some(rune::memo("sidebar-panel", version(s, th), || {
+        let layout = Layout::new(&s.store.shell, &s.sidebar);
+        col()
+            .w_full()
+            .h_full()
+            // The wordmark at the rows' text edge, as Synara sets its name, and a new thread at
+            // the right (the v4 round judged it clearer than centred).
+            .child(
+                row()
+                    .key("sidebar-brand")
+                    .w_full()
+                    .h(BRAND_ROW)
+                    .pl(space::X2 + threads::INDENT)
+                    .pr(space::X3)
+                    .center_y()
+                    .child(parts::brand(th))
+                    .child(el().grow(1.0))
+                    .child(
+                        projects::icon_button(
+                            th,
+                            "brand-new-thread".into(),
+                            "New thread",
+                            icon::icon(&icon::SQUARE_PEN, th.ink2),
+                        )
+                        .on_press(|s: &mut State| s.new_thread_here()),
+                    ),
+            )
+            .child(build(s, th, &layout).w_full().grow(1.0).shrink().min_h(0.0))
+    }))
+}
+
+/// The wordmark's row at the top of the L frame's sidebar panel.
+pub const BRAND_ROW: f32 = 44.0;
+
+/// The rail as the L frame's left leg.
+pub fn rail_chrome(s: &State, th: &Theme) -> El {
+    let layout = Layout::new(&s.store.shell, &s.sidebar);
+    rail::chrome(s, th, &layout)
+}
+
 /// The sidebar, or nothing while it is closed.
 pub fn view(s: &State, th: &Theme) -> Option<El> {
     if s.sidebar.closed {
@@ -417,10 +620,10 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         let bar = parts::titlebar_height(look);
         // The frame's gutter: the panel's left edge in the window.
         let gutter = parts::side_width(look, 0.0) / 2.0;
-        // Our titlebar over the sidebar (the traffic lights at its left, the toggle past them,
-        // the logo centred over the list), then the rail and the list.
-        // The logo centres over the list, not the rail, so it keeps clear of the toggle (a pin
-        // measures from the border box, so the rail's padding doesn't move it).
+        // Our titlebar band across the whole sidebar, over the rail and the list: the traffic
+        // lights at its left, the toggle past them, the logo centred over the list (clear of the
+        // toggle; a pin measures from the border box, so the padding doesn't move it). The rail
+        // rises beneath it to the window's top, so rail and list read as one column.
         let title = parts::titlebar(th, bar)
             .pl(size::RAIL)
             .child(toggle(th, false).pin(
@@ -429,15 +632,24 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 None,
                 None,
             ));
-        col().w_full().h_full().child(title).child(
-            row()
-                .w_full()
-                .grow(1.0)
-                .shrink()
-                .min_h(0.0)
-                .child(rail::view(s, th, &layout))
-                .child(build(s, th, &layout).grow(1.0).shrink().w(0.0).h_full()),
-        )
+        el().w_full()
+            .h_full()
+            .child(
+                row()
+                    .w_full()
+                    .h_full()
+                    .child(rail::view(s, th, &layout, bar))
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .shrink()
+                            .w(0.0)
+                            .h_full()
+                            .child(el().w_full().h(bar))
+                            .child(build(s, th, &layout).w_full().grow(1.0).shrink().min_h(0.0)),
+                    ),
+            )
+            .child(title.absolute(0.0, 0.0))
     }))
 }
 

@@ -1,7 +1,8 @@
-# FTLL design system, version 3.2: dither over a clean ground
+# FTLL design system, version 4: dither over a clean ground
 
-Status: v3.2, 2026-12-09: the sidebar rails (§16) replace v3.1's floating sidebar and glass (§14,
-§15 stay as the record of what they replaced). v3.1, 2026-12-09, from the D2 hill-climb against
+Status: v4, 2026-12-09: the L frame and Synara's row anatomy (§17) build on the sidebar rails
+(§16). v3.2, 2026-12-09: the sidebar rails replace v3.1's floating sidebar and glass (§14, §15 stay
+as the record of what they replaced). v3.1, 2026-12-09, from the D2 hill-climb against
 Synara's product UI (§0). v3 was the
 design for D1b (restyle) and O1 (onboarding), 2026-12-09. Replaces the visual language of
 `DESIGN.md` (v2, glass). Layout model, keyboard model, the screen list, the streaming rules and the
@@ -879,7 +880,7 @@ window server to price it, and none was available here, so the argument is the O
   blur at the glass's tint (`look.emulate`); the render lint skips that one blur
   (`wallpaper::EMULATED`). Every glass image in `/tmp/ftll-wave/d2-hill/` is emulated.
 
-## 16. The sidebar rails (v3.2)
+## 16. The sidebar rails (v3.2; the frame superseded by §17)
 
 The user, after v3.1 merged: "still need that 2 layer sidebar, no more floating but the sidebar
 should be dithered and see through with a nice image behind it", then "dithered then blurred
@@ -938,4 +939,70 @@ display's rate, and the window rests after. The open threads (`Sidebar::tabs`, i
 become tabs across a titlebar strip on the same backdrop: the open one lit with its close button,
 the others' close under the pointer, a horizontal scroll past what fits; ⌘W closes the open tab
 and opens its right neighbour.
+
+## 17. The L frame and the rows (v4)
+
+The user, on v3.2: "swarms and threads section and thread section is by project! like synara!
+larger threads as well with branch etc and if a PR is going", "sidebar rail extending to the top
+going across under ftll", then "the siderail should then turn and go UNDER the logo! like
+beautiful design like synara!", "status indicators on the top right ... how synara does the
+sidebar thread handling with TIME! but instead of time we are going to be having PROJECTS", and
+"swarms and threads need some better styling". Each choice below won a blind round.
+
+**The L** (`Frame::L`, `parts::l_frame`). The icon rail runs down the left and turns into the top
+bar across the window: one solid surface (`well`), no seam. Inside it, under a 12 pt rounded
+corner, the sidebar panel (over the frosted backdrop, §16) and the main column share one inset,
+a hairline along its top and left round the corner, another between the two. Four variants were
+judged: this one won, two separate insets came second, the title row inside the content wasted
+48 pt, and frost on the L itself read as "materials backwards: loud chrome, flat sidebar"
+(`window::{Inset, ChromeMaterial, TitlePlace}` keep the losers for the record).
+
+**The top bar.** The traffic lights at (15, 17): the close button on the rail's column (centre
+22), the row on the bar's centre line. Then the sidebar toggle (⌘B), Back and Forward (⌘[ and ⌘],
+through the threads opened in this window), and, over the main column, the open thread's title
+row. With the sidebar closed the panel slides away, the rail stays, and the bar carries the open
+threads as tabs; the title row comes down atop the thread without its title.
+
+**The rail** holds Inbox (an amber capsule counting what waits on you), Threads, Search, and
+Settings at its foot. Settings opens a sheet (`settings`): Texture, the sidebar backdrop, how
+threads group, and About FTLL. The settings unit grows it into the full screen.
+
+**The sidebar panel.** The wordmark at its top-left, at the rows' text edge, a new-thread button
+at its right (judged clearer than centred). Then two sections, each headed by a quiet glyph, its
+name in `text::SECTION` (13/600, ink), its count and its actions; a hairline closes Swarms before
+Threads (it beat plain labels, a glyph alone and fold chevrons). Under Threads the projects head
+their rows as Synara's time headers do: the name alone, 12 pt, ink3, the rows straight beneath at
+the same left edge.
+
+**Rows** (threads and swarms alike). 48 pt, two lines: the title, and its state mark in the
+trailing slot at the top right (the menu takes it under the pointer); then the second line, the
+pull request (`parts::pr_badge`: the number in its state's colour, open green, merged violet,
+draft quiet, closed red, and a 6 pt checks mark), the worktree, the words for what needs you, the
+machine when it isn't home, and the time at its right end. A row with nothing else keeps its two
+lines with the time alone ("5h"): judged calmer than folding to one line, where the time jumped
+between lines. Swarms read "12 agents · 5/12 · 1 waits". Pull requests come from
+`Sidebar::prs`, which only scenes fill until the protocol carries them (G2).
+
+**The backdrop photographs** (`theme::photo`, `backdrop::{DARK_DEFAULT, LIGHT_DEFAULT}`). The
+user, after a drawn temple and photographs printed in grey were rejected: "need it to be beautiful
+like monocode". The sidebar prints a photograph the way Monocode prints its chat backgrounds (its
+algorithm, MIT, ported natively): 2 by 2 blocks (a point each) through a 4 by 4 Bayer matrix,
+each block the source colour pushed to full brightness or the floor (x0.08 on the dark ground,
+x0.6 on paper), so a vivid picture becomes a glowing pixel print of itself; then Monocode's Haze,
+its overlay about 30% lighter so the picture carries down the sidebar, baked into the alpha over
+the panel. The user picked from a contact sheet of six: the Pillars of Creation (JWST, public
+domain) in dark, Sounion's columns at sunset (rumer279, CC BY 2.0) in light. Settings offers
+Theme default, Space (the generated horizon), each photograph and None. It renders once per theme
+and size and is cached.
+
+Every sidebar row lays a wash of the panel colour under itself (`theme::washed`,
+`Theme::row_ground`, feathered 12 pt), its opacity solved so text in every ink over the wash on
+the brightest (dark) or darkest (light) possible dot clears 4.6:1; `backdrop::tests` checks every
+pixel through the wash. The picture runs full in the gaps, the margins and around the wordmark.
+
+**Sections, revised.** The rule between Swarms and Threads is gone at the user's word; the glyph,
+the 13/600 name and the count stay. The gap from a section's header to its first row is one
+token, `size::SECTION_GAP` (4 pt), Swarms to its first swarm as Threads to its first project, and
+`audit::render::section_gaps` holds it to half a point in every scene.
+
 

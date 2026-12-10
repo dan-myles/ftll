@@ -20,6 +20,9 @@ const SHORTCUTS: &[(&str, Action)] = &[
         s.sidebar.closed = false;
         s.show_view(super::View::Search, tx);
     }),
+    // A browser's: back and forward through the threads opened in this window.
+    ("mod+[", |s, _| s.go_back()),
+    ("mod+]", |s, _| s.go_forward()),
     // T3 Code's, VS Code's and Zed's: the sidebar opens and closes.
     ("mod+b", |s, _| s.toggle_sidebar()),
     ("mod+shift+c", |s, tx| {

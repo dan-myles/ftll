@@ -71,3 +71,34 @@ pub fn confirm<S: 'static>(
     })
     .raise()
 }
+
+/// A modal sheet `key` on the same `Float` glass and scrim as [`confirm`], holding `content`
+/// while open (`None` otherwise, so the glass leaves with its blur). Escape or a press outside
+/// runs `close`; `mounted` admits the glass as it mounts.
+pub fn sheet<S: 'static>(
+    th: &Theme,
+    key: &str,
+    glass_key: &str,
+    content: Option<El>,
+    close: fn(&mut S),
+    mounted: fn(&mut S),
+) -> El {
+    let panel = content.map(|content| {
+        glass::float(
+            th,
+            el().key(glass_key.to_owned())
+                .on_mount(move |s: &mut S, _: &mut Tx| mounted(s)),
+        )
+        .child(
+            col()
+                .key(format!("{key}-panel"))
+                .padding(space::X6)
+                .modal(true, close)
+                .child(content),
+        )
+    });
+    glass::float_layer(th, key, panel, |place| {
+        place.absolute(0.0, 0.0).w_full().h_full().center()
+    })
+    .raise()
+}

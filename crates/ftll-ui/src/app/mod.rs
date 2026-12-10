@@ -34,6 +34,40 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .child(column)
         .children(crate::panel::view(s, &th, window));
+    // Sidebar & thread management
+    let mut overlays = sidebar::overlays(s, &th);
+    overlays.extend(crate::settings::view(s, &th));
+    overlays.extend(crate::git::workspace::overlays(s, &th, window));
+    // Git actions
+    overlays.extend(crate::git::actions_view::overlays(s, &th));
+    // The L frame (v4): the rail and the top bar one L of chrome, the sidebar panel and the main
+    // row inset in it.
+    if s.appearance.look.frame == ftll_design::window::Frame::L {
+        let rail_th = if sidebar::see_through(s.appearance.look) {
+            th.on_glass()
+        } else {
+            th
+        };
+        return parts::l_frame(
+            &th,
+            s.appearance.look,
+            window,
+            parts::LFrame {
+                bar: crate::chrome::bar(s, &th, window),
+                rail: sidebar::rail_chrome(s, &rail_th),
+                side: sidebar::panel(s, &th),
+                main,
+                overlays,
+            },
+        )
+        .on_window_focus(|s: &mut State, focused, _: &mut Tx| {
+            if focused {
+                s.git_focused();
+            }
+        })
+        // Approvals: the waiting card's keys come before the focused control's.
+        .on_key_preview(approvals::on_key);
+    }
     // Sidebar & thread management: with the sidebar closed, the open threads are tabs across a
     // glass titlebar over the main row.
     let main = match sidebar::tabs::strip(s, &th, window) {
@@ -47,11 +81,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(main.w_full().h(0.0).grow(1.0).fill(th.base)),
         None => main,
     };
-    // Sidebar & thread management
-    let mut overlays = sidebar::overlays(s, &th);
-    overlays.extend(crate::git::workspace::overlays(s, &th, window));
-    // Git actions
-    overlays.extend(crate::git::actions_view::overlays(s, &th));
     parts::window_with(
         &th,
         s.appearance.look,
@@ -75,7 +104,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     // git: the diff panel, its find, the branch picker and the bar's menus; first, so an open
     // picker gets its arrows.
-    crate::git::on_key(s, key, tx)
+    crate::settings::on_key(s, key, tx)
+        || crate::git::on_key(s, key, tx)
         // Approvals: the open card's keys (↵ allows once, ⇧↵ always, esc denies), then the mode
         // picker's.
         || crate::approvals::on_key(s, key, tx)

@@ -22,12 +22,14 @@
 pub mod app;
 pub mod appearance;
 pub mod approvals;
+pub mod chrome;
 pub mod composer;
 pub mod copy;
 pub mod git;
 pub mod offline;
 pub mod panel;
 pub mod scenes;
+pub mod settings;
 pub mod sidebar;
 pub mod terminal;
 pub mod theme;
@@ -43,15 +45,18 @@ pub use app::{State, view};
 
 pub const APP_NAME: &str = "FTLL";
 
-/// How the app's window looks: the sidebar flush with the window, the backdrop seen through its
-/// dithered material (docs/DESIGN.md §16).
+/// How the app's window looks: an L of chrome (the rail turning into the top bar) holding the
+/// sidebar panel, over its dithered backdrop, and the main column inset (docs/DESIGN.md §17).
 pub const APP_LOOK: ftll_design::window::WindowLook = ftll_design::window::WindowLook {
     translucent: false,
-    frame: ftll_design::window::Frame::Flush,
+    frame: ftll_design::window::Frame::L,
     glass: ftll_design::theme::wallpaper::Glass::Solid,
     emulate: None,
     backdrop: Some(ftll_design::theme::backdrop::WINNER),
     frost: ftll_design::theme::backdrop::FROST,
+    inset: ftll_design::window::Inset::Shared,
+    chrome: ftll_design::window::ChromeMaterial::Solid,
+    title: ftll_design::window::TitlePlace::Bar,
 };
 
 /// The app's first state: its look, and nothing else yet.

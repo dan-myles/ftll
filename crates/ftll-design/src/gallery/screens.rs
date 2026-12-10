@@ -1015,7 +1015,7 @@ fn setting(th: &Theme, name: &str, desc: &str, control: El, last: bool) -> El {
             col()
                 .grow(1.0)
                 .shrink()
-                .min_w(220.0 * th.text_scale)
+                .min_w(180.0 * th.text_scale)
                 .gap(2.0)
                 .child(line(th, name, text::UI_STRONG).color(th.ink))
                 .child(para(th, desc, text::UI).color(th.ink3)),

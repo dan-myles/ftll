@@ -10,6 +10,7 @@ name = "ftll-gallery"
 path = "src/bin/gallery/main.rs"
 
 [dependencies]
+png.workspace = true
 rune.workspace = true
 rune-kit = { workspace = true, features = ["markdown"] }
 
