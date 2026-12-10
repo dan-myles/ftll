@@ -100,6 +100,7 @@ async fn the_commander_adds_under_2_ms_at_p99_to_a_streamed_delta() {
         addr: commander_addr.to_string(),
         pin: None,
         auth: Some(local.clone()),
+        iroh: None,
     };
     daemon.dial_commander("sat", target, Duration::from_secs(10));
 

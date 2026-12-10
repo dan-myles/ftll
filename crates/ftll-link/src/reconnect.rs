@@ -185,8 +185,11 @@ impl<D: Dialer> Reconnect<D> {
                 let stream = tokio::time::timeout(self.config.handshake_timeout, self.dialer.dial())
                     .await
                     .map_err(|_| LinkError::closed("connecting timed out"))?
-                    .map_err(|error| {
-                        LinkError::closed(format!("could not reach {}: {error}", self.dialer.describe()))
+                    .map_err(|error| match crate::iroh::refused(&error) {
+                        Some(refusal) => LinkError::Refused(refusal),
+                        None => {
+                            LinkError::closed(format!("could not reach {}: {error}", self.dialer.describe()))
+                        }
                     })?;
                 Link::dial(stream, self.config.clone()).await
             };

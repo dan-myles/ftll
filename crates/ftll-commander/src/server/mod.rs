@@ -77,6 +77,8 @@ pub struct Commander {
     name: String,
     // Trust
     trust: Arc<Trust>,
+    /// The iroh endpoint and relay, once `listen_and_serve` starts them.
+    network: std::sync::OnceLock<Arc<crate::network::Network>>,
     // Agent tools
     tools: crate::tools::Tools,
 }
@@ -119,6 +121,7 @@ impl Commander {
             home,
             home_seen: AtomicBool::new(false),
             name: name.into(),
+            network: std::sync::OnceLock::new(),
             tools: crate::tools::Tools::default(),
         });
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
@@ -136,6 +139,37 @@ impl Commander {
     /// Who may link: the certificate, the local token and the devices.
     pub fn trust(&self) -> &Arc<Trust> {
         &self.trust
+    }
+
+    /// The iroh endpoint and relay, while they run.
+    pub fn network(&self) -> Option<Arc<crate::network::Network>> {
+        self.network.get().cloned()
+    }
+
+    pub(crate) fn set_network(&self, network: Arc<crate::network::Network>) {
+        let _ = self.network.set(network);
+    }
+
+    /// Every live link: satellites', and paired apps'.
+    pub fn live_links(&self) -> Vec<Link> {
+        let mut links: Vec<Link> = lock(&self.links)
+            .values()
+            .map(|linked| linked.link.clone())
+            .filter(|link| !link.is_closed())
+            .collect();
+        links.extend(
+            self.trust
+                .live_links()
+                .into_iter()
+                .filter(|link| link.remote().role == Role::Client),
+        );
+        links
+    }
+
+    /// How `machine`'s link travels now, while it is online.
+    pub fn route_of(&self, machine: &MachineId) -> Option<ftll_protocol::machine::Route> {
+        let linked = self.linked(machine)?;
+        (!linked.link.is_closed()).then(|| crate::network::route(&linked.link, self.network().as_deref()))
     }
 
     pub fn home(&self) -> Option<&MachineId> {
@@ -290,6 +324,25 @@ impl Commander {
             .secure(stream)
             .await
             .map_err(|error| LinkError::closed(format!("opening the link: {error}")))?;
+        self.admitted(stream, admission).await
+    }
+
+    /// Serves one link over iroh from `remote`, whose key QUIC proved. The gate already refused
+    /// revoked keys before this.
+    pub async fn connection_iroh(
+        self: Arc<Self>,
+        stream: Stream,
+        remote: ftll_link::iroh::EndpointId,
+    ) -> Result<(), LinkError> {
+        let admission = self.trust.admission_iroh(remote);
+        self.admitted(stream, admission).await
+    }
+
+    async fn admitted(
+        self: Arc<Self>,
+        stream: Stream,
+        admission: crate::auth::Admission,
+    ) -> Result<(), LinkError> {
         let (link, incoming, accepted) = Link::accept(stream, self.link_config(), &admission).await?;
         // Kept with its device until the link ends, so revoking the device closes it.
         let Some(_attached) = self.trust.attach(&accepted.identity, &link).await else {

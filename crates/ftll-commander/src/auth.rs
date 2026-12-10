@@ -10,6 +10,11 @@
 //! One port takes them all: [`Trust::secure`] reads the first byte to tell TLS from a plaintext
 //! link. The certificate's SHA-256 is the commander's identity; pairing links carry it.
 //!
+//! Over iroh (QUIC dialed by key) the commander's identity is its iroh key instead, kept in
+//! `iroh.key`. QUIC proves both sides' keys, so a link from iroh is as secure as TLS, and a device
+//! is bound to its key: its token works over iroh only from that key, and revoking it keeps the
+//! key in `revoked_keys`, which the [`Trust`]'s [`Gate`] refuses right after the QUIC handshake.
+//!
 //! - [`devices`]: the devices and pairing codes, in the commander's database. Only hashes of
 //!   tokens and codes are stored.
 //! - [`scopes`]: which [`Scope`] each request needs; checked on every request a client sends.
@@ -27,7 +32,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use ftll_link::pairing::{self, Endpoint, Fingerprint};
+use ftll_link::iroh::{EndpointId, Gate, SecretKey};
+use ftll_link::pairing::{self, Endpoint, Fingerprint, IrohTarget};
 use ftll_link::tls::{self, Acceptor, ServerIdentity, Sniffed};
 use ftll_link::{Authenticator, Link, Stream};
 use ftll_protocol::link::{Hello, Refusal, RefusalCode, Role};
@@ -41,6 +47,8 @@ pub use scopes::required;
 pub use ftll_link::pairing::LOCAL_TOKEN;
 /// The commander's certificate and key, in this folder under the data folder.
 pub const TLS: &str = "tls";
+/// The commander's iroh secret key, in the data folder (mode 0600).
+pub const IROH_KEY: &str = "iroh.key";
 /// How long a dialer has to start talking and finish TLS.
 const OPENING: Duration = Duration::from_secs(10);
 
@@ -69,6 +77,17 @@ pub const TRUST: Subject = Subject {
         expires INTEGER NOT NULL,
         used_at INTEGER,
         device TEXT
+    );
+    ",
+        // 2: iroh. A device's key once it links over iroh (QUIC proves it), and the keys of revoked
+        // devices, refused right after the QUIC handshake.
+        "
+    ALTER TABLE devices ADD COLUMN endpoint BLOB;
+    CREATE UNIQUE INDEX devices_endpoint ON devices (endpoint) WHERE endpoint IS NOT NULL;
+    CREATE TABLE revoked_keys (
+        endpoint BLOB PRIMARY KEY,
+        device TEXT NOT NULL,
+        revoked INTEGER NOT NULL
     );
     ",
     ],
@@ -170,8 +189,8 @@ impl Identity {
 
 /// Where pairing links point, and whether another machine can reach it.
 #[derive(Debug, Clone)]
-struct Advertised {
-    endpoint: Endpoint,
+struct Advertised<T> {
+    endpoint: T,
     /// Set when the commander listens only on loopback.
     warning: Option<String>,
 }
@@ -181,6 +200,8 @@ pub type Clock = Arc<dyn Fn() -> Millis + Send + Sync>;
 
 struct State {
     devices: devices::Devices,
+    /// Keys of revoked devices, refused before any link starts.
+    revoked: std::collections::HashSet<devices::Key>,
     /// Live links per device, by attachment number.
     links: HashMap<DeviceId, HashMap<u64, Link>>,
     next_link: u64,
@@ -189,11 +210,16 @@ struct State {
 /// The commander's identity, its local token and its devices.
 pub struct Trust {
     identity: ServerIdentity,
+    iroh_secret: SecretKey,
+    /// How pairing links over iroh reach this commander, once its endpoint is up.
+    iroh: Mutex<Option<Advertised<IrohTarget>>>,
+    /// What pairing links name when the request doesn't say: `iroh` (when it runs) or `tcp`.
+    prefer_iroh: std::sync::atomic::AtomicBool,
     acceptor: Acceptor,
     local_token: String,
     local_path: PathBuf,
     state: Mutex<State>,
-    advertised: Mutex<Option<Advertised>>,
+    advertised: Mutex<Option<Advertised<Endpoint>>>,
     clock: Clock,
 }
 
@@ -236,14 +262,25 @@ impl Trust {
         let identity = ServerIdentity::load_or_create(&dir.join(TLS))?;
         let acceptor = identity.acceptor()?;
         let local_token = local_token(dir)?;
-        let devices = devices::Devices::open(database).map_err(io::Error::other)?;
+        let iroh_secret = ftll_link::iroh::load_or_create_secret(&dir.join(IROH_KEY))?;
+        let devices = devices::Devices::open(database, Some(*iroh_secret.public().as_bytes()))
+            .map_err(io::Error::other)?;
+        let revoked = devices
+            .revoked_keys()
+            .map_err(io::Error::other)?
+            .into_iter()
+            .collect();
         Ok(Arc::new(Self {
             identity,
             acceptor,
+            iroh_secret,
+            iroh: Mutex::new(None),
+            prefer_iroh: std::sync::atomic::AtomicBool::new(true),
             local_token,
             local_path: dir.join(LOCAL_TOKEN),
             state: Mutex::new(State {
                 devices,
+                revoked,
                 links: HashMap::new(),
                 next_link: 0,
             }),
@@ -256,6 +293,56 @@ impl Trust {
         self.identity.fingerprint()
     }
 
+    // iroh
+    /// The commander's iroh secret key: its endpoint's, and its relay's TLS key.
+    pub fn iroh_secret(&self) -> &SecretKey {
+        &self.iroh_secret
+    }
+
+    /// The commander's iroh key: its identity over iroh.
+    pub fn iroh_id(&self) -> EndpointId {
+        self.iroh_secret.public()
+    }
+
+    /// Where iroh pairing links point. `warning` says why other machines may not reach it.
+    pub fn advertise_iroh(&self, target: IrohTarget, warning: Option<String>) {
+        *lock(&self.iroh) = Some(Advertised {
+            endpoint: target,
+            warning,
+        });
+    }
+
+    /// Where iroh pairing links point, once the endpoint is up.
+    pub fn iroh_advertised(&self) -> Option<(IrohTarget, Option<String>)> {
+        lock(&self.iroh)
+            .as_ref()
+            .map(|advertised| (advertised.endpoint.clone(), advertised.warning.clone()))
+    }
+
+    /// Whether pairing links name iroh (when it runs) unless asked otherwise.
+    pub fn prefer_iroh(&self, iroh: bool) {
+        self.prefer_iroh.store(iroh, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the commander's relay should carry `key`'s traffic: its own, a device paired or
+    /// waiting here, or a device about to pair whose relay token is an open pairing code's hash.
+    /// Blocking: SQLite.
+    pub fn relay_admits_blocking(&self, key: &EndpointId, token: Option<&str>) -> bool {
+        if *key == self.iroh_id() {
+            return true;
+        }
+        let state = lock(&self.state);
+        if state.revoked.contains(key.as_bytes()) {
+            return false;
+        }
+        if state.devices.knows_key(key.as_bytes()) {
+            return true;
+        }
+        let Some(hash) = token.and_then(relay_token_hash) else {
+            return false;
+        };
+        state.devices.is_open_code(&hash, (self.clock)())
+    }
     /// `Hello.auth` for a link from this machine: the local token.
     pub fn local_credential(&self) -> String {
         Credential::Local(self.local_token.clone()).to_auth()
@@ -297,11 +384,33 @@ impl Trust {
             trust: self.clone(),
             origin,
             secure,
+            key: None,
+        }
+    }
+
+    /// The admission for a link over iroh from `remote`, whose key QUIC proved.
+    pub fn admission_iroh(self: &Arc<Self>, remote: EndpointId) -> Admission {
+        Admission {
+            trust: self.clone(),
+            origin: Origin::Remote,
+            secure: true,
+            key: Some(*remote.as_bytes()),
         }
     }
 
     /// Admits `hello`, arriving from `origin` (over TLS when `secure`). Blocking: SQLite.
     pub fn admit_blocking(&self, origin: Origin, secure: bool, hello: &Hello) -> Result<Identity, Refusal> {
+        self.admit_key_blocking(origin, secure, None, hello)
+    }
+
+    /// As [`Trust::admit_blocking`], for a link over iroh from the device key `key`.
+    pub fn admit_key_blocking(
+        &self,
+        origin: Origin,
+        secure: bool,
+        key: Option<&devices::Key>,
+        hello: &Hello,
+    ) -> Result<Identity, Refusal> {
         if hello.role == Role::Commander {
             return Err(Refusal::new(
                 RefusalCode::Role,
@@ -343,21 +452,23 @@ impl Trust {
             }
             Credential::Token(token) => {
                 let state = lock(&self.state);
-                state.devices.login(&token, hello.role, now, &self.fingerprint())
+                state
+                    .devices
+                    .login(&token, hello.role, now, &self.fingerprint(), key)
             }
             Credential::Code { code, token } => {
                 let name = device_name(&hello.name)?;
                 let mut state = lock(&self.state);
                 state
                     .devices
-                    .redeem(&code, &token, hello.role, &name, now, &self.fingerprint())
+                    .redeem(&code, &token, hello.role, &name, now, &self.fingerprint(), key)
             }
             Credential::Ask(token) => {
                 let name = device_name(&hello.name)?;
                 let mut state = lock(&self.state);
                 state
                     .devices
-                    .ask(&token, hello.role, &name, now, &self.fingerprint())
+                    .ask(&token, hello.role, &name, now, &self.fingerprint(), key)
             }
         }
     }
@@ -393,6 +504,15 @@ impl Trust {
             .unwrap_or(None)
     }
 
+    /// Every paired device's live links.
+    pub fn live_links(&self) -> Vec<Link> {
+        lock(&self.state)
+            .links
+            .values()
+            .flat_map(|links| links.values().cloned())
+            .collect()
+    }
+
     fn live(state: &State, device: &DeviceId) -> u32 {
         state
             .links
@@ -419,6 +539,35 @@ impl Trust {
         ttl_secs: Option<u32>,
         host: Option<String>,
     ) -> Result<Pairing, RpcError> {
+        self.pair_over(issuer, role, scopes, ttl_secs, host, None)
+    }
+
+    /// As [`Trust::pair`], naming `transport` (`iroh` or `tcp`), or the commander's choice.
+    pub fn pair_over(
+        &self,
+        issuer: &Identity,
+        role: Role,
+        scopes: Vec<Scope>,
+        ttl_secs: Option<u32>,
+        host: Option<String>,
+        transport: Option<&str>,
+    ) -> Result<Pairing, RpcError> {
+        let iroh = match transport {
+            None => {
+                self.prefer_iroh.load(std::sync::atomic::Ordering::SeqCst) && self.iroh_advertised().is_some()
+            }
+            Some("iroh") => {
+                if self.iroh_advertised().is_none() {
+                    return Err(RpcError::new(
+                        ErrorCode::Unsupported,
+                        "this commander isn't running iroh; start it with `--transport iroh`",
+                    ));
+                }
+                true
+            }
+            Some("tcp") => false,
+            Some(other) => return Err(bad(format!("a pairing link is over iroh or tcp, not {other:?}"))),
+        };
         let scopes = match role {
             Role::Client => scopes::normalize(if scopes.is_empty() {
                 scopes::DEFAULT.to_vec()
@@ -443,17 +592,49 @@ impl Trust {
         if ttl.is_zero() || ttl > devices::MAX_TTL {
             return Err(bad("a pairing link lasts between 1 second and 1 day"));
         }
-        let advertised = lock(&self.advertised).clone().ok_or_else(|| {
-            RpcError::new(
+        let iroh_target = if iroh { self.iroh_advertised() } else { None };
+        let advertised = lock(&self.advertised).clone();
+        if iroh_target.is_none() && advertised.is_none() {
+            return Err(RpcError::new(
                 ErrorCode::Unsupported,
                 "this commander isn't listening on a port, so nothing could use a pairing link",
-            )
-        })?;
-        let mut endpoint = advertised.endpoint;
-        let mut warning = advertised.warning;
+            ));
+        }
+        let (endpoint, mut warning) = match (&iroh_target, advertised) {
+            (None, Some(advertised)) => (Some(advertised.endpoint), advertised.warning),
+            (Some((_, warning)), _) => (None, warning.clone()),
+            (None, None) => unreachable!("checked above"),
+        };
+        let mut endpoint = endpoint;
+        let mut iroh_target = iroh_target.map(|(target, _)| target);
         if let Some(host) = host {
-            endpoint = Endpoint::parse(&format!("{host}:{}", endpoint.port))
-                .map_err(|error| bad(error.to_string()))?;
+            if let Some(endpoint) = &mut endpoint {
+                *endpoint = Endpoint::parse(&format!("{host}:{}", endpoint.port))
+                    .map_err(|error| bad(error.to_string()))?;
+            }
+            if let Some(target) = &mut iroh_target {
+                // The direct address and the relay's host both become `host`.
+                let ip: std::net::IpAddr = host
+                    .trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .parse()
+                    .map_err(|_| bad(format!("over iroh --host takes an IP address, not {host:?}")))?;
+                for addr in &mut target.addrs {
+                    addr.set_ip(ip);
+                }
+                if let pairing::RelayHint::Commander(url) = &target.relay {
+                    let port = url.port_or_known_default().unwrap_or(443);
+                    let shown = if ip.is_ipv6() {
+                        format!("[{ip}]")
+                    } else {
+                        ip.to_string()
+                    };
+                    let moved = format!("{}://{shown}:{port}", url.scheme())
+                        .parse()
+                        .map_err(|error| bad(format!("{host:?} can't be a relay's host: {error}")))?;
+                    target.relay = pairing::RelayHint::Commander(moved);
+                }
+            }
             warning = None;
         }
         let now = (self.clock)();
@@ -468,17 +649,28 @@ impl Trust {
                     other => internal(other),
                 })?
         };
-        let link = pairing::PairingLink {
-            endpoint,
-            code,
-            fingerprint: self.fingerprint(),
+        let (link, fingerprint) = match (iroh_target, endpoint) {
+            (Some(target), _) => (
+                pairing::IrohLink { target, code }.to_string(),
+                self.iroh_id().to_string(),
+            ),
+            (None, Some(endpoint)) => (
+                pairing::PairingLink {
+                    endpoint,
+                    code,
+                    fingerprint: self.fingerprint(),
+                }
+                .to_string(),
+                self.fingerprint().to_string(),
+            ),
+            (None, None) => unreachable!("one of the two is advertised"),
         };
         Ok(Pairing {
-            link: link.to_string(),
+            link,
             role,
             scopes,
             expires,
-            fingerprint: self.fingerprint().to_string(),
+            fingerprint,
             warning,
         })
     }
@@ -500,7 +692,13 @@ impl Trust {
     pub fn revoke(&self, device: &DeviceId) -> Result<(Device, u32), RpcError> {
         let mut state = lock(&self.state);
         let id = state.devices.resolve(device).map_err(rpc)?;
-        let mut device = state.devices.revoke(&id, &self.fingerprint()).map_err(rpc)?;
+        let (mut device, key) = state
+            .devices
+            .revoke(&id, &self.fingerprint(), (self.clock)())
+            .map_err(rpc)?;
+        if let Some(key) = key {
+            state.revoked.insert(key);
+        }
         let links = state.links.remove(&id).unwrap_or_default();
         device.links = 0;
         for link in links.values() {
@@ -570,21 +768,49 @@ fn rpc(error: devices::Error) -> RpcError {
     }
 }
 
+pub use pairing::relay_token;
+
+fn relay_token_hash(token: &str) -> Option<[u8; 32]> {
+    pairing::base32::decode(token.trim())?.try_into().ok()
+}
+
+impl Gate for Trust {
+    fn check(&self, remote: &EndpointId) -> Result<(), Refusal> {
+        if lock(&self.state).revoked.contains(remote.as_bytes()) {
+            return Err(Refusal::new(
+                RefusalCode::Auth,
+                "this device was revoked on the commander; pair it again with `ftll pair` there and `ftll join` here",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Admits links for one accepted stream: [`Trust::admit_blocking`] on the blocking pool.
 #[derive(Clone)]
 pub struct Admission {
     trust: Arc<Trust>,
     origin: Origin,
     secure: bool,
+    /// The device's iroh key, proven by QUIC, for a link over iroh.
+    key: Option<devices::Key>,
 }
 
 impl Authenticator for Admission {
     type Identity = Identity;
 
     async fn admit(&self, hello: &Hello) -> Result<Identity, Refusal> {
-        let (trust, origin, secure, hello) = (self.trust.clone(), self.origin, self.secure, hello.clone());
-        let admitted =
-            tokio::task::spawn_blocking(move || trust.admit_blocking(origin, secure, &hello)).await;
+        let (trust, origin, secure, key, hello) = (
+            self.trust.clone(),
+            self.origin,
+            self.secure,
+            self.key,
+            hello.clone(),
+        );
+        let admitted = tokio::task::spawn_blocking(move || {
+            trust.admit_key_blocking(origin, secure, key.as_ref(), &hello)
+        })
+        .await;
         match admitted {
             Ok(outcome) => {
                 if let Err(refusal) = &outcome {
@@ -609,16 +835,17 @@ pub async fn command(
 ) -> Option<Result<Reply, RpcError>> {
     let (trust, identity, command) = (trust.clone(), identity.clone(), command.clone());
     let outcome = tokio::task::spawn_blocking(move || match command {
-        machine::Command::List => None,
+        machine::Command::List | machine::Command::Network => None,
         machine::Command::DeviceList => Some(trust.list().map(|devices| Reply::Devices { devices })),
         machine::Command::DevicePair {
             role,
             scopes,
             ttl_secs,
             host,
+            transport,
         } => Some(
             trust
-                .pair(&identity, role, scopes, ttl_secs, host)
+                .pair_over(&identity, role, scopes, ttl_secs, host, transport.as_deref())
                 .map(|pairing| Reply::Pairing { pairing }),
         ),
         machine::Command::DeviceApprove { device, scopes } => Some(

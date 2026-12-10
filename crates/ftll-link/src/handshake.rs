@@ -53,12 +53,21 @@ fn violation(message: impl Into<String>) -> LinkError {
     LinkError::closed(format!("handshake: {}", message.into()))
 }
 
+/// An I/O failure during the handshake. An iroh connection refused by key closes before the
+/// handshake can finish, whichever read or write notices first: that is the other side's answer.
+fn io_violation(doing: &str, error: &std::io::Error) -> LinkError {
+    match crate::iroh::refused(error) {
+        Some(refusal) => LinkError::Refused(refusal),
+        None => violation(format!("{doing}: {error}")),
+    }
+}
+
 async fn read_preamble<R: AsyncRead + Unpin>(reader: &mut R) -> Result<(), LinkError> {
     let mut got = [0u8; PREAMBLE.len()];
     reader
         .read_exact(&mut got)
         .await
-        .map_err(|error| violation(format!("reading the preamble: {error}")))?;
+        .map_err(|error| io_violation("reading the preamble", &error))?;
     if &got == PREAMBLE {
         return Ok(());
     }
@@ -86,6 +95,7 @@ async fn read_handshake<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Handshak
         }
         Ok(Some(other)) => Err(violation(format!("expected a handshake, got {other:?}"))),
         Ok(None) => Err(violation("the other side hung up")),
+        Err(crate::frame::ReadError::Io(error)) => Err(io_violation("reading", &error)),
         Err(error) => Err(violation(error.to_string())),
     }
 }
@@ -104,11 +114,11 @@ async fn write_handshake<W: AsyncWrite + Unpin>(
     writer
         .write_all(&bytes)
         .await
-        .map_err(|error| violation(format!("writing: {error}")))?;
+        .map_err(|error| io_violation("writing", &error))?;
     writer
         .flush()
         .await
-        .map_err(|error| violation(format!("writing: {error}")))
+        .map_err(|error| io_violation("writing", &error))
 }
 
 /// The dialer's half. Returns the acceptor's `Welcome`.

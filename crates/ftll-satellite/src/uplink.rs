@@ -11,10 +11,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ftll_backend::Backend;
-use ftll_link::pairing::Fingerprint;
+use ftll_link::iroh::{Endpoint, IrohDialer, SecretKey};
+use ftll_link::pairing::{Fingerprint, IrohTarget, Join, Joined, RelayHint};
 use ftll_link::tls::{MaybeTls, Pin, TlsDialer};
 use ftll_link::transport::tcp::TcpDialer;
-use ftll_link::{Cursor, Dialer, Incoming, Link, LinkConfig, LinkError, Reconnect, Session, Stopped};
+use ftll_link::{Cursor, Dialer, Incoming, Link, LinkConfig, LinkError, Reconnect, Session, Stopped, Stream};
 use ftll_protocol::link::{Role, Welcome};
 use ftll_protocol::machine::{Load, Registration, Uplink, UplinkNotice};
 use ftll_protocol::{Reply, RunStatus};
@@ -28,6 +29,8 @@ pub const HEARTBEAT: Duration = Duration::from_secs(10);
 struct Commander<B> {
     server: Arc<Server<B>>,
     heartbeat: Duration,
+    /// Over iroh: where to dial, refreshed by each link.
+    iroh: Option<Arc<IrohUplink>>,
 }
 
 impl<B: Backend> Commander<B> {
@@ -79,6 +82,12 @@ impl<B: Backend> Session for Commander<B> {
         // session that is cancelled (shutdown, an aborted task) takes it out of the slot and
         // closes it, so no call keeps a link alive that nothing reads.
         let _uplinked = self.server.uplink.hold(link.clone());
+        // Where the commander is now, for the next dial: asked beside serving, since the
+        // commander answers uplink requests only once it is reading this link's feed.
+        if let Some(iroh) = self.iroh.clone() {
+            let link = link.clone();
+            tokio::spawn(async move { iroh.refresh(&link).await });
+        }
         let heartbeat = async {
             let mut tick = tokio::time::interval(self.heartbeat);
             tick.tick().await;
@@ -113,20 +122,120 @@ pub fn link_config<B: Backend>(server: &Server<B>) -> LinkConfig {
 /// Where the commander is and how this satellite proves itself: see [`crate::trust`].
 #[derive(Clone)]
 pub struct Target {
-    /// `host:port`.
+    /// `host:port`, or the commander's key over iroh.
     pub addr: String,
     /// The commander's certificate fingerprint: dial with TLS and accept only it.
     pub pin: Option<Fingerprint>,
     /// `Hello.auth`: a device token, or the local token on this machine.
     pub auth: Option<String>,
+    /// Dial the commander by its iroh key instead.
+    pub iroh: Option<Iroh>,
 }
 
-/// The credential is a secret: debug output leaves it out.
+/// How this satellite reaches its commander over iroh.
+#[derive(Clone)]
+pub struct Iroh {
+    pub target: IrohTarget,
+    /// This device's key, which the commander bound it to when it paired.
+    pub secret: SecretKey,
+    /// The data folder whose `commander.json` keeps the commander's latest relay and addresses.
+    pub dir: std::path::PathBuf,
+}
+
+/// Dials the commander by key over one iroh endpoint, which follows this machine across network
+/// changes. Each link refreshes where the commander is ([`IrohUplink::refresh`]); a new relay
+/// rebinds the endpoint on the next dial.
+pub struct IrohUplink {
+    secret: SecretKey,
+    target: std::sync::Mutex<IrohTarget>,
+    endpoint: tokio::sync::Mutex<Option<(RelayHint, Endpoint)>>,
+    dir: std::path::PathBuf,
+}
+
+impl IrohUplink {
+    pub fn new(iroh: Iroh) -> Self {
+        Self {
+            secret: iroh.secret,
+            target: std::sync::Mutex::new(iroh.target),
+            endpoint: tokio::sync::Mutex::new(None),
+            dir: iroh.dir,
+        }
+    }
+
+    fn target(&self) -> IrohTarget {
+        self.target.lock().expect("target lock").clone()
+    }
+
+    /// Asks the commander how to reach it now, and keeps the answer for the next dial and in
+    /// `commander.json`.
+    async fn refresh(&self, link: &Link) {
+        let Ok(Reply::Reach { target: Some(text) }) = link.request::<_, Reply>(&Uplink::Reach).await else {
+            return;
+        };
+        let Ok(Join::IrohAsk(fresh)) = text.parse::<Join>() else {
+            return;
+        };
+        let current = self.target();
+        if fresh.id != current.id || (fresh.relay == current.relay && fresh.addrs == current.addrs) {
+            return;
+        }
+        tracing::info!(relay = %fresh.relay, addrs = ?fresh.addrs, "the commander moved; keeping its new address");
+        *self.target.lock().expect("target lock") = fresh.clone();
+        let dir = self.dir.clone();
+        let saved = tokio::task::spawn_blocking(move || {
+            let Some(mut joined) = Joined::load(&dir)? else {
+                return Ok(());
+            };
+            joined.relay = Some(fresh.relay.to_string());
+            joined.addrs = fresh.addrs.iter().map(ToString::to_string).collect();
+            joined.save(&dir)
+        })
+        .await;
+        if let Ok(Err(error)) = saved {
+            tracing::warn!(%error, "could not save the commander's new address");
+        }
+    }
+}
+
+/// [`IrohUplink`] shared between the reconnect loop and the session.
+#[derive(Clone)]
+struct Shared(Arc<IrohUplink>);
+
+impl Dialer for Shared {
+    async fn dial(&self) -> std::io::Result<Stream> {
+        let uplink = &self.0;
+        let target = uplink.target();
+        let endpoint = {
+            let mut slot = uplink.endpoint.lock().await;
+            match slot.as_ref() {
+                Some((relay, endpoint)) if *relay == target.relay && !endpoint.is_closed() => {
+                    endpoint.clone()
+                }
+                _ => {
+                    if let Some((_, old)) = slot.take() {
+                        old.close().await;
+                    }
+                    let endpoint = ftll_link::iroh::bind(target.options(uplink.secret.clone())).await?;
+                    *slot = Some((target.relay.clone(), endpoint.clone()));
+                    endpoint
+                }
+            }
+        };
+        IrohDialer::new(endpoint, target.addr()).dial().await
+    }
+
+    fn describe(&self) -> String {
+        format!("iroh:{}", self.0.target().id.fmt_short())
+    }
+}
+
+/// The credential and key are secrets: debug output leaves them out.
 impl std::fmt::Debug for Target {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Target")
             .field("addr", &self.addr)
             .field("pin", &self.pin)
+            .field("iroh", &self.iroh.as_ref().map(|iroh| iroh.target.clone()))
             .finish_non_exhaustive()
     }
 }
@@ -138,6 +247,7 @@ impl From<String> for Target {
             addr,
             pin: None,
             auth: None,
+            iroh: None,
         }
     }
 }
@@ -177,6 +287,18 @@ pub async fn run_with<B: Backend>(
 ) -> Stopped {
     let target = target.into();
     let auth = target.auth.clone();
+    if let Some(iroh) = target.iroh.clone() {
+        let uplink = Arc::new(IrohUplink::new(iroh));
+        return run_session(
+            server,
+            Shared(uplink.clone()),
+            auth,
+            heartbeat,
+            Some(uplink),
+            shutdown,
+        )
+        .await;
+    }
     run_over(server, target.dialer(), auth, heartbeat, shutdown).await
 }
 
@@ -189,9 +311,24 @@ pub async fn run_over<B: Backend, D: Dialer>(
     heartbeat: Duration,
     shutdown: impl Future<Output = ()>,
 ) -> Stopped {
+    run_session(server, dialer, auth, heartbeat, None, shutdown).await
+}
+
+async fn run_session<B: Backend, D: Dialer>(
+    server: Arc<Server<B>>,
+    dialer: D,
+    auth: Option<String>,
+    heartbeat: Duration,
+    iroh: Option<Arc<IrohUplink>>,
+    shutdown: impl Future<Output = ()>,
+) -> Stopped {
     let mut config = link_config(&server);
     config.auth = auth;
-    let mut session = Commander { server, heartbeat };
+    let mut session = Commander {
+        server,
+        heartbeat,
+        iroh,
+    };
     let commander = dialer.describe();
     let stopped = Reconnect::new(dialer, config)
         .run(&mut session, &Cursor::new(), shutdown)

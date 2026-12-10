@@ -5,14 +5,86 @@
 //!   anything above it.
 //! - [`stdio`]: a satellite speaking the link on its stdin and stdout, started over SSH by the
 //!   commander (`ssh host ftll satellite --stdio`).
+//! - [`crate::iroh`]: QUIC dialed by public key, through a relay or direct. A QUIC connection
+//!   carries many streams, so its [`Stream`] has a [`Mux`] and each lane gets a stream of its own.
 
 use std::any::Any;
 use std::io;
+use std::pin::Pin;
+use std::sync::Arc;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub type BoxRead = Box<dyn AsyncRead + Send + Unpin>;
 pub type BoxWrite = Box<dyn AsyncWrite + Send + Unpin>;
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// How a link's bytes reach the other machine right now, as far as the transport knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Route {
+    /// Straight to the other machine's address on the internet or a VPN.
+    Direct,
+    /// Straight to the other machine on the local network.
+    Lan,
+    /// Through a relay server, which sees only ciphertext.
+    Relayed,
+}
+
+impl Route {
+    pub fn name(self) -> &'static str {
+        match self {
+            Route::Direct => "direct",
+            Route::Lan => "lan",
+            Route::Relayed => "relayed",
+        }
+    }
+}
+
+impl std::fmt::Display for Route {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A route and, when relayed, through which relay and for how long.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouteInfo {
+    pub route: Route,
+    /// The relay's URL, when relayed.
+    pub relay: Option<String>,
+    /// How long the link has been on the relay without a direct path.
+    pub relayed_for: Option<std::time::Duration>,
+}
+
+/// A connection that carries many independent byte streams, such as QUIC. A link over one opens
+/// a stream per lane, so a lane's bytes never queue behind another's or behind control frames.
+pub trait Mux: Send + Sync + 'static {
+    /// Opens a stream to the other side. It reaches the other side's [`Mux::accept`] once this
+    /// side writes to it.
+    fn open(&self) -> BoxFuture<'_, io::Result<(BoxRead, BoxWrite)>>;
+
+    /// The next stream the other side opened; `None` once the connection is gone.
+    fn accept(&self) -> BoxFuture<'_, Option<(BoxRead, BoxWrite)>>;
+
+    /// The route the connection takes now, when the transport can tell.
+    fn route(&self) -> Option<Route> {
+        None
+    }
+
+    /// The connection's round trip now, when the transport knows it.
+    fn rtt(&self) -> Option<std::time::Duration> {
+        None
+    }
+
+    /// [`Mux::route`], with the relay and how long the link has been on it.
+    fn route_info(&self) -> Option<RouteInfo> {
+        self.route().map(|route| RouteInfo {
+            route,
+            relay: None,
+            relayed_for: None,
+        })
+    }
+}
 
 /// A connected byte stream, before the handshake.
 pub struct Stream {
@@ -22,6 +94,8 @@ pub struct Stream {
     pub peer: String,
     /// Kept alive as long as the link is, then dropped: a child process to kill, for one.
     keep: Option<Box<dyn Any + Send>>,
+    /// More streams on the same connection, for lanes.
+    mux: Option<Arc<dyn Mux>>,
 }
 
 impl Stream {
@@ -35,6 +109,7 @@ impl Stream {
             writer: Box::new(writer),
             peer: peer.into(),
             keep: None,
+            mux: None,
         }
     }
 
@@ -49,6 +124,16 @@ impl Stream {
         self
     }
 
+    /// Gives lanes streams of their own on `mux`, the connection this stream belongs to.
+    pub fn with_mux(mut self, mux: Arc<dyn Mux>) -> Self {
+        self.mux = Some(mux);
+        self
+    }
+
+    pub fn mux(&self) -> Option<&Arc<dyn Mux>> {
+        self.mux.as_ref()
+    }
+
     /// Wraps both halves, for TLS or test shaping. Keeps what [`Stream::keep_alive`] holds.
     pub fn map(
         self,
@@ -60,12 +145,27 @@ impl Stream {
             writer: write(self.writer),
             peer: self.peer,
             keep: self.keep,
+            mux: self.mux,
         }
     }
 
-    pub(crate) fn into_parts(self) -> (BoxRead, BoxWrite, String, Option<Box<dyn Any + Send>>) {
-        (self.reader, self.writer, self.peer, self.keep)
+    pub(crate) fn into_parts(self) -> Parts {
+        Parts {
+            reader: self.reader,
+            writer: self.writer,
+            peer: self.peer,
+            keep: self.keep,
+            mux: self.mux,
+        }
     }
+}
+
+pub(crate) struct Parts {
+    pub reader: BoxRead,
+    pub writer: BoxWrite,
+    pub peer: String,
+    pub keep: Option<Box<dyn Any + Send>>,
+    pub mux: Option<Arc<dyn Mux>>,
 }
 
 impl std::fmt::Debug for Stream {

@@ -11,6 +11,8 @@
 //! - [`auth`]: who may link: TLS with a pinned certificate, the local token, paired devices and
 //!   their scopes, pairing codes, approval and revocation.
 //! - [`listen`]: where the commander listens (`--listen lan|tailscale|ADDR`).
+//! - [`network`]: iroh, its relay mode (`--relay auto|commander|n0|URL|off`), and each link's route.
+//! - [`relay`]: the commander's own iroh relay, run in this process.
 //! - [`core`]: the state and every change to it, in SQLite, synchronous.
 //! - [`registry`]: machines, their status and load.
 //! - [`mirror`]: one satellite log's mirror.
@@ -28,9 +30,11 @@ pub mod config;
 pub mod core;
 pub mod listen;
 pub mod mirror;
+pub mod network;
 pub mod outbox;
 pub mod placement;
 pub mod registry;
+pub mod relay;
 pub mod schema;
 pub mod server;
 pub mod tools;
@@ -42,6 +46,7 @@ use ftll_protocol::LogId;
 pub use config::{Config, DEFAULT_PORT};
 pub use core::{Core, Generation, Registered};
 pub use listen::Listen;
+pub use network::Settings as NetworkSettings;
 pub use server::Commander;
 
 #[derive(Debug, thiserror::Error)]
@@ -83,7 +88,7 @@ pub fn lock(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
 pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
     let lock = lock(&config.data_dir)?;
     let commander = Commander::open(&config.data_dir, config.name.clone()).await?;
-    let served = listen_and_serve(commander, &config.listen, config.port, listening).await;
+    let served = listen_and_serve(commander, &config.listen, config.port, &config.network, listening).await;
     drop(lock);
     served
 }
@@ -94,12 +99,32 @@ pub async fn listen_and_serve(
     commander: std::sync::Arc<Commander>,
     listen: &Listen,
     port: u16,
+    network: &network::Settings,
     listening: impl FnOnce(SocketAddr),
 ) -> std::io::Result<()> {
     let bound = listen::bind(listen, port).await?;
     commander
         .trust()
         .advertise(bound.advertise.clone(), bound.warning.clone());
+    if network.transport == network::Transport::Iroh || network.relay != ftll_link::iroh::RelayChoice::Auto {
+        // iroh runs beside TCP: pairing links name it, and devices that paired over TCP keep
+        // working. `--transport tcp` with no `--relay` leaves it off.
+        let bind = bound
+            .listeners
+            .first()
+            .map(|listener| listener.local_addr())
+            .transpose()?
+            .map(|addr| addr.ip())
+            .unwrap_or(bound.local.ip());
+        let advertise = bound.advertise.host.parse().unwrap_or(bound.local.ip());
+        let place = network::Place {
+            bind,
+            advertise,
+            port: bound.local.port(),
+            fixed: port != 0,
+        };
+        network::start(&commander, listen.clone(), place, network).await?;
+    }
     tracing::info!(
         addr = %bound.local,
         pairing = %bound.advertise,

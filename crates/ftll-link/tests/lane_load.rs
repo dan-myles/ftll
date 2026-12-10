@@ -8,14 +8,19 @@
 //! ```sh
 //! cargo test --release -p ftll-link --test lane_load -- --ignored --nocapture
 //! ```
+//!
+//! Over iroh each lane is a QUIC stream of its own, so the same measurement runs there too:
+//! direct on loopback (100 MB, chat p99 under 5 ms, release), and forced through a relay on
+//! loopback, which reports the relayed throughput.
 
 mod support;
 
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use ftll_link::iroh;
 use ftll_link::transport::tcp;
-use ftll_link::{Dialer, Inbound, Link, Trusted};
+use ftll_link::{Dialer, Inbound, Link, Stream, Trusted};
 use ftll_protocol::lane::LaneKind;
 use ftll_protocol::link::Role;
 use serde::{Deserialize, Serialize};
@@ -99,12 +104,65 @@ fn expected_checksum(block: &[u8], blocks: u64) -> u64 {
 }
 
 async fn transfer(total: u64) -> Report {
-    now_ns();
     let listener = tcp::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let theirs = tokio::spawn(async move { listener.accept().await.unwrap() });
+    let ours = tcp::TcpDialer::new(addr.to_string()).dial().await.unwrap();
+    transfer_over(ours, theirs, total).await
+}
+
+/// Two iroh endpoints on loopback; with `relay`, neither has UDP paths of its own, so every byte
+/// goes through the relay.
+async fn iroh_streams(
+    relay: Option<iroh::RelayUrl>,
+) -> (Stream, tokio::task::JoinHandle<Stream>, Vec<iroh::Endpoint>) {
+    let endpoint = |accept: bool| {
+        let relay = relay.clone();
+        async move {
+            let mode = match relay {
+                Some(url) => iroh::Relay::Url(url),
+                None => iroh::Relay::Off,
+            };
+            let mut options = iroh::Options::new(iroh::SecretKey::generate(), mode);
+            options.mdns = false;
+            options.accept = accept;
+            if options.relay == iroh::Relay::Off {
+                options.bind = Some("127.0.0.1:0".parse().unwrap());
+            } else {
+                options.direct = false;
+            }
+            iroh::bind(options).await.unwrap()
+        }
+    };
+    let acceptor = endpoint(true).await;
+    let dialer = endpoint(false).await;
+    let addr = iroh::endpoint_addr(acceptor.id(), relay.clone(), &acceptor.bound_sockets());
+    let accepting = acceptor.clone();
+    let theirs = tokio::spawn(async move {
+        let incoming = accepting.accept().await.unwrap();
+        iroh::accept(incoming).await.unwrap().0
+    });
+    let ours = iroh::IrohDialer::new(dialer.clone(), addr).dial().await.unwrap();
+    (ours, theirs, vec![acceptor, dialer])
+}
+
+/// A relay on loopback, plain HTTP: what the commander's relay does, without its TLS.
+async fn loopback_relay() -> (iroh_relay::server::Server, iroh::RelayUrl) {
+    let mut config = iroh_relay::server::ServerConfig::default();
+    config.relay = Some(iroh_relay::server::RelayConfig::new(std::net::SocketAddr::from(
+        ([127, 0, 0, 1], 0),
+    )));
+    let server = iroh_relay::server::Server::spawn(config).await.unwrap();
+    let url = format!("http://{}", server.http_addr().unwrap()).parse().unwrap();
+    (server, url)
+}
+
+/// The accepting side arrives as a task: over QUIC it has a stream only once the dialer writes.
+async fn transfer_over(ours: Stream, theirs: tokio::task::JoinHandle<Stream>, total: u64) -> Report {
+    now_ns();
     let (latency_tx, mut latency_rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
-        let stream = listener.accept().await.unwrap();
+        let stream = theirs.await.unwrap();
         let (_link, mut incoming, _) = Link::accept(stream, satellite(), &Trusted::roles([Role::Commander]))
             .await
             .unwrap();
@@ -126,8 +184,7 @@ async fn transfer(total: u64) -> Report {
             }
         }
     });
-    let stream = tcp::TcpDialer::new(addr.to_string()).dial().await.unwrap();
-    let (link, _incoming, _) = Link::dial(stream, commander()).await.unwrap();
+    let (link, _incoming, _) = Link::dial(ours, commander()).await.unwrap();
 
     let (done_tx, done) = tokio::sync::watch::channel(false);
     // Chat: one small notification per millisecond for as long as the blob is moving.
@@ -248,4 +305,35 @@ async fn a_500_mb_lane_keeps_control_p99_under_5_ms() {
 async fn a_lane_and_chat_share_a_link() {
     let mut report = transfer(24 << 20).await;
     report.print("24 MB lane (debug)");
+}
+
+/// Over iroh on loopback, direct: 100 MB on a lane, its own QUIC stream, while chat keeps p99
+/// one-way latency under 5 ms. Release only; the debug build runs a smaller one below.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(debug_assertions, ignore = "a wall-clock budget; run in release")]
+async fn a_100_mb_lane_over_iroh_keeps_chat_p99_under_5_ms() {
+    let (ours, theirs, _endpoints) = iroh_streams(None).await;
+    let mut report = transfer_over(ours, theirs, 100 << 20).await;
+    report.print("100 MB lane over iroh, direct");
+    assert!(report.chat.len() > 50, "too few chat messages to measure");
+    let p99 = report.chat_p99();
+    assert!(
+        p99 < Duration::from_millis(5),
+        "chat p99 {p99:?} with a lane running"
+    );
+}
+
+/// Forced through a relay (neither endpoint has a UDP path): the blob arrives intact, chat in
+/// order, and the throughput is reported. 100 MB in release, 8 MB in debug.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lane_forced_through_a_relay_arrives_intact() {
+    let (_relay, url) = loopback_relay().await;
+    let (ours, theirs, _endpoints) = iroh_streams(Some(url)).await;
+    let total = if cfg!(debug_assertions) {
+        8 << 20
+    } else {
+        100 << 20
+    };
+    let mut report = transfer_over(ours, theirs, total).await;
+    report.print("lane over iroh, relayed");
 }

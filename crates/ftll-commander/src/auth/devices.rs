@@ -41,7 +41,12 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 
 pub struct Devices {
     conn: Connection,
+    /// The commander's iroh key: phrases for devices that asked over iroh come from it.
+    commander_key: Option<[u8; 32]>,
 }
+
+/// A device's iroh key, when it links over iroh.
+pub type Key = [u8; 32];
 
 fn role_name(role: Role) -> &'static str {
     match role {
@@ -79,12 +84,13 @@ fn scopes_of(text: &str) -> Vec<Scope> {
     text.split(',').filter_map(Scope::parse).collect()
 }
 
-/// A device row: id, name, role, scopes, status, token hash, created, last seen.
-const COLUMNS: &str = "id, name, role, scopes, status, token_hash, created, last_seen";
+/// A device row: id, name, role, scopes, status, token hash, created, last seen, iroh key.
+const COLUMNS: &str = "id, name, role, scopes, status, token_hash, created, last_seen, endpoint";
 
 struct DeviceRow {
     device: Device,
     token_hash: Vec<u8>,
+    endpoint: Option<Key>,
 }
 
 fn device_row(row: &Row<'_>) -> rusqlite::Result<DeviceRow> {
@@ -106,14 +112,21 @@ fn device_row(row: &Row<'_>) -> rusqlite::Result<DeviceRow> {
             last_seen: row.get(7)?,
             phrase: None,
             links: 0,
+            endpoint: None,
         },
         token_hash: row.get(5)?,
+        endpoint: row
+            .get::<_, Option<Vec<u8>>>(8)?
+            .and_then(|bytes| bytes.try_into().ok()),
+    })
+    .map(|mut row: DeviceRow| {
+        row.device.endpoint = row.endpoint.map(|key| hex(&key));
+        row
     })
 }
 
-fn phrase_of(row: &DeviceRow, fingerprint: &Fingerprint) -> Option<String> {
-    let key: [u8; 32] = row.token_hash.as_slice().try_into().ok()?;
-    Some(pairing::phrase_text(fingerprint, &key))
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn identity(device: &Device) -> Identity {
@@ -162,12 +175,59 @@ fn new_id() -> DeviceId {
 
 impl Devices {
     /// Opens the trust tables in the commander's database at `path`, already migrated.
-    pub fn open(path: &std::path::Path) -> Result<Self> {
+    pub fn open(path: &std::path::Path, commander_key: Option<Key>) -> Result<Self> {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.busy_timeout(Duration::from_secs(5))?;
-        Ok(Self { conn })
+        Ok(Self { conn, commander_key })
+    }
+
+    /// The phrase both screens show for a pending device: from both iroh keys when it asked over
+    /// iroh, else from the certificate and its token.
+    fn phrase_of(&self, row: &DeviceRow, fingerprint: &Fingerprint) -> Option<String> {
+        if let (Some(device), Some(commander)) = (row.endpoint, self.commander_key) {
+            return Some(pairing::phrase_keys(&commander, &device));
+        }
+        let key: [u8; 32] = row.token_hash.as_slice().try_into().ok()?;
+        Some(pairing::phrase_text(fingerprint, &key))
+    }
+
+    /// Every iroh key a revoked device held. Refused right after QUIC's handshake.
+    pub fn revoked_keys(&self) -> Result<Vec<Key>> {
+        let mut statement = self.conn.prepare("SELECT endpoint FROM revoked_keys")?;
+        let keys = statement.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
+        Ok(keys
+            .filter_map(|key| key.ok().and_then(|key| key.try_into().ok()))
+            .collect())
+    }
+
+    /// Whether `key` belongs to a device paired or waiting here.
+    pub fn knows_key(&self, key: &Key) -> bool {
+        self.conn
+            .query_row(
+                "SELECT 1 FROM devices WHERE endpoint = ?1",
+                [key.as_slice()],
+                |_| Ok(()),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    /// Whether `hash` is a pairing code's hash that is open now.
+    pub fn is_open_code(&self, hash: &[u8; 32], now: Millis) -> bool {
+        self.conn
+            .query_row(
+                "SELECT 1 FROM pairing_codes WHERE hash = ?1 AND used_at IS NULL AND expires > ?2",
+                params![hash.as_slice(), now],
+                |_| Ok(()),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
     }
 
     fn by_hash(&self, hash: &[u8; 32]) -> Result<Option<DeviceRow>> {
@@ -192,13 +252,14 @@ impl Devices {
             .optional()?)
     }
 
-    /// A paired device connecting with its token.
+    /// A paired device connecting with its token, over iroh from the key `key`.
     pub fn login(
         &self,
         token: &str,
         role: Role,
         now: Millis,
         fingerprint: &Fingerprint,
+        key: Option<&Key>,
     ) -> Result<Identity, Refusal> {
         if !pairing::is_token(token) {
             return Err(refused(RefusalCode::Auth, "the device token is malformed"));
@@ -220,13 +281,24 @@ impl Devices {
                 ),
             ));
         }
-        if row.device.status == DeviceStatus::Pending {
-            return Err(waiting(&row.device, phrase_of(&row, fingerprint).as_deref()));
+        if let (Some(bound), Some(key)) = (row.endpoint, key)
+            && bound != *key
+        {
+            return Err(refused(
+                RefusalCode::Auth,
+                "this device's token belongs to another device key; pair this machine again with `ftll pair` \
+                 and `ftll join`",
+            ));
         }
+        if row.device.status == DeviceStatus::Pending {
+            return Err(waiting(&row.device, self.phrase_of(&row, fingerprint).as_deref()));
+        }
+        // A device paired over TCP keeps the first iroh key it links from.
+        let bind = key.filter(|_| row.endpoint.is_none());
         self.conn
             .execute(
-                "UPDATE devices SET last_seen = ?1 WHERE id = ?2",
-                params![now, row.device.id.as_str()],
+                "UPDATE devices SET last_seen = ?1, endpoint = COALESCE(endpoint, ?3) WHERE id = ?2",
+                params![now, row.device.id.as_str(), bind.map(|key| key.to_vec())],
             )
             .map_err(unavailable)?;
         Ok(identity(&row.device))
@@ -234,6 +306,7 @@ impl Devices {
 
     /// A device presenting a pairing code with the token it made. Retrying with the same pair
     /// after the answer was lost admits the device the first try made.
+    #[allow(clippy::too_many_arguments)]
     pub fn redeem(
         &mut self,
         code: &str,
@@ -242,6 +315,7 @@ impl Devices {
         name: &str,
         now: Millis,
         fingerprint: &Fingerprint,
+        key: Option<&Key>,
     ) -> Result<Identity, Refusal> {
         if !pairing::is_code(code) || !pairing::is_token(token) {
             return Err(refused(
@@ -251,7 +325,7 @@ impl Devices {
         }
         let token_hash = pairing::hash(token);
         if self.by_hash(&token_hash).map_err(unavailable)?.is_some() {
-            return self.login(token, role, now, fingerprint);
+            return self.login(token, role, now, fingerprint, key);
         }
         let tx = self.conn.transaction().map_err(unavailable)?;
         let code_hash = pairing::hash(code);
@@ -304,8 +378,9 @@ impl Devices {
             last_seen: Some(now),
             phrase: None,
             links: 0,
+            endpoint: None,
         };
-        insert(&tx, &device, &token_hash).map_err(unavailable)?;
+        insert(&tx, &device, &token_hash, key).map_err(unavailable)?;
         tx.execute(
             "UPDATE pairing_codes SET used_at = ?1, device = ?2 WHERE hash = ?3",
             params![now, device.id.as_str(), code_hash.as_slice()],
@@ -324,13 +399,14 @@ impl Devices {
         name: &str,
         now: Millis,
         fingerprint: &Fingerprint,
+        key: Option<&Key>,
     ) -> Result<Identity, Refusal> {
         if !pairing::is_token(token) {
             return Err(refused(RefusalCode::Auth, "the device token is malformed"));
         }
         let token_hash = pairing::hash(token);
         if self.by_hash(&token_hash).map_err(unavailable)?.is_some() {
-            return self.login(token, role, now, fingerprint);
+            return self.login(token, role, now, fingerprint, key);
         }
         if role == Role::Commander {
             return Err(refused(RefusalCode::Role, "a fleet has only one commander"));
@@ -364,11 +440,15 @@ impl Devices {
             last_seen: Some(now),
             phrase: None,
             links: 0,
+            endpoint: None,
         };
-        insert(&tx, &device, &token_hash).map_err(unavailable)?;
+        insert(&tx, &device, &token_hash, key).map_err(unavailable)?;
         tx.commit().map_err(unavailable)?;
         tracing::info!(device = %device.id, name, role = role_name(role), "a device asked to join");
-        let phrase = pairing::phrase_text(fingerprint, &token_hash);
+        let phrase = match (key, self.commander_key) {
+            (Some(key), Some(commander)) => pairing::phrase_keys(&commander, key),
+            _ => pairing::phrase_text(fingerprint, &token_hash),
+        };
         Err(waiting(&device, Some(&phrase)))
     }
 
@@ -387,7 +467,7 @@ impl Devices {
         for row in rows {
             let row = row?;
             let phrase = (row.device.status == DeviceStatus::Pending)
-                .then(|| phrase_of(&row, fingerprint))
+                .then(|| self.phrase_of(&row, fingerprint))
                 .flatten();
             devices.push(Device { phrase, ..row.device });
         }
@@ -476,17 +556,30 @@ impl Devices {
         })
     }
 
-    /// Deletes `id`, its token hash with it, and returns it as it was.
-    pub fn revoke(&mut self, id: &DeviceId, fingerprint: &Fingerprint) -> Result<Device> {
+    /// Deletes `id`, its token hash with it, and returns it as it was. Its iroh key, if any, is
+    /// kept as revoked, so it is refused before any link starts.
+    pub fn revoke(
+        &mut self,
+        id: &DeviceId,
+        fingerprint: &Fingerprint,
+        now: Millis,
+    ) -> Result<(Device, Option<Key>)> {
         let row = self
             .by_id(id)?
             .ok_or_else(|| Error::NotFound(format!("no device {id}")))?;
         let phrase = (row.device.status == DeviceStatus::Pending)
-            .then(|| phrase_of(&row, fingerprint))
+            .then(|| self.phrase_of(&row, fingerprint))
             .flatten();
-        self.conn
-            .execute("DELETE FROM devices WHERE id = ?1", [id.as_str()])?;
-        Ok(Device { phrase, ..row.device })
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM devices WHERE id = ?1", [id.as_str()])?;
+        if let Some(key) = row.endpoint {
+            tx.execute(
+                "INSERT OR REPLACE INTO revoked_keys (endpoint, device, revoked) VALUES (?1, ?2, ?3)",
+                params![key.as_slice(), id.as_str(), now],
+            )?;
+        }
+        tx.commit()?;
+        Ok((Device { phrase, ..row.device }, row.endpoint))
     }
 
     /// For tests: whether any row holds `secret` itself rather than its hash.
@@ -522,10 +615,15 @@ impl Devices {
     }
 }
 
-fn insert(tx: &rusqlite::Transaction<'_>, device: &Device, token_hash: &[u8; 32]) -> rusqlite::Result<()> {
+fn insert(
+    tx: &rusqlite::Transaction<'_>,
+    device: &Device,
+    token_hash: &[u8; 32],
+    key: Option<&Key>,
+) -> rusqlite::Result<()> {
     tx.execute(
-        "INSERT INTO devices (id, name, role, scopes, status, token_hash, created, last_seen)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO devices (id, name, role, scopes, status, token_hash, created, last_seen, endpoint)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             device.id.as_str(),
             device.name,
@@ -538,6 +636,7 @@ fn insert(tx: &rusqlite::Transaction<'_>, device: &Device, token_hash: &[u8; 32]
             token_hash.as_slice(),
             device.created,
             device.last_seen,
+            key.map(|key| key.to_vec()),
         ],
     )?;
     Ok(())

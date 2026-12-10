@@ -5,6 +5,11 @@
 //! [`Incoming`], lane data to its lane. The **writer** owns the stream's write half and always
 //! drains control frames before writing the next lane chunk, so a bulk transfer delays a control
 //! frame by at most one chunk. The **keepalive** pings and closes a link that has gone quiet.
+//!
+//! Over a transport with a [`Mux`] (QUIC), lanes leave that stream: each lane is a stream of its
+//! own with its own reader and writer ([`lane_read_loop`], [`lane_write_loop`]), and a fourth task
+//! takes the lane streams the other side opens ([`mux_accept_loop`]). Control frames then never
+//! wait behind lane bytes, not even one chunk.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -23,11 +28,18 @@ use tokio::time::Instant;
 use crate::error::LinkError;
 use crate::frame::{Frame, ReadError, lane_data_header, read_frame};
 use crate::handshake::{self, Authenticator};
-use crate::lane::{self, Lane, LaneSlot, PendingLane};
-use crate::transport::{BoxWrite, Stream};
+use crate::lane::{self, Lane, LaneOut, LaneSlot, PendingLane};
+use crate::transport::{BoxRead, BoxWrite, Mux, Parts, Route, Stream};
 
 /// The smallest frame limit either side may announce: one full lane chunk and its header.
 pub const MIN_FRAME: u32 = DATA_CHUNK as u32 + 64;
+
+/// A round trip shorter than this is a local network: see [`Shared::lane_window`].
+pub const LOCAL_RTT: Duration = Duration::from_millis(5);
+
+/// The most a lane grants on a local network over a multi-stream transport: 256 KB moves a lane
+/// at full speed there while keeping chat's p99 under 5 ms (`tests/lane_load.rs`).
+pub const LOCAL_LANE_WINDOW: u32 = 256 * 1024;
 
 /// Settings for one side of a link. [`LinkConfig::new`] gives sensible defaults.
 #[derive(Debug, Clone)]
@@ -192,6 +204,8 @@ pub(crate) struct Shared {
     /// Milliseconds after `epoch` of the last byte read.
     activity: Arc<AtomicU64>,
     epoch: Instant,
+    /// The connection's other streams, when the transport has them: one per lane.
+    pub(crate) mux: Option<Arc<dyn Mux>>,
 }
 
 impl Shared {
@@ -228,6 +242,19 @@ impl Shared {
             self.queued.fetch_sub(len, Ordering::Relaxed);
             self.close_reason()
         })
+    }
+
+    /// The window this side grants for a new lane. On a connection whose round trip is under
+    /// [`LOCAL_RTT`] (the LAN, loopback) it is at most [`LOCAL_LANE_WINDOW`]: there a full window
+    /// in flight is only queueing ahead of control frames on the shared connection, and a smaller
+    /// one moves just as fast. Elsewhere it is the configured window, which keeps a long path full.
+    pub(crate) fn lane_window(&self) -> u32 {
+        match &self.mux {
+            Some(mux) if mux.rtt().is_some_and(|rtt| rtt < LOCAL_RTT) => {
+                self.config.lane_window.min(LOCAL_LANE_WINDOW)
+            }
+            _ => self.config.lane_window,
+        }
     }
 
     pub(crate) fn push_frame(&self, frame: &Frame, essential: bool) -> Result<(), LinkError> {
@@ -317,7 +344,13 @@ impl Link {
     /// Runs the dialer's handshake on `stream` and starts the link.
     pub async fn dial(stream: Stream, config: LinkConfig) -> Result<(Link, Incoming, Welcome), LinkError> {
         let config = config.normalized();
-        let (mut reader, mut writer, peer, keep) = stream.into_parts();
+        let Parts {
+            mut reader,
+            mut writer,
+            peer,
+            keep,
+            mux,
+        } = stream.into_parts();
         let welcome = tokio::time::timeout(
             config.handshake_timeout,
             handshake::dial(&mut reader, &mut writer, &config),
@@ -330,7 +363,7 @@ impl Link {
             protocol: welcome.protocol,
             peer,
         };
-        let (link, incoming) = start(reader, writer, keep, config, remote, welcome.max_frame, 1);
+        let (link, incoming) = start(reader, writer, keep, mux, config, remote, welcome.max_frame, 1);
         Ok((link, incoming, welcome))
     }
 
@@ -341,7 +374,13 @@ impl Link {
         auth: &A,
     ) -> Result<(Link, Incoming, Accepted<A::Identity>), LinkError> {
         let config = config.normalized();
-        let (mut reader, mut writer, peer, keep) = stream.into_parts();
+        let Parts {
+            mut reader,
+            mut writer,
+            peer,
+            keep,
+            mux,
+        } = stream.into_parts();
         let (hello, identity) = tokio::time::timeout(
             config.handshake_timeout,
             handshake::accept(&mut reader, &mut writer, &config, auth),
@@ -354,12 +393,28 @@ impl Link {
             protocol: hello.protocol,
             peer,
         };
-        let (link, incoming) = start(reader, writer, keep, config, remote, hello.max_frame, 0);
+        let (link, incoming) = start(reader, writer, keep, mux, config, remote, hello.max_frame, 0);
         Ok((link, incoming, Accepted { hello, identity }))
     }
 
     pub fn remote(&self) -> &Remote {
         &self.shared.remote
+    }
+
+    /// How this link's bytes travel now (direct, on the LAN, or relayed), when its transport
+    /// can tell. Changes as the connection finds better paths.
+    pub fn route(&self) -> Option<Route> {
+        self.shared.mux.as_ref().and_then(|mux| mux.route())
+    }
+
+    /// [`Link::route`] with the relay and how long the link has been on it.
+    pub fn route_info(&self) -> Option<crate::transport::RouteInfo> {
+        self.shared.mux.as_ref().and_then(|mux| mux.route_info())
+    }
+
+    /// Whether lanes on this link get streams of their own.
+    pub fn has_lane_streams(&self) -> bool {
+        self.shared.mux.is_some()
     }
 
     pub fn config(&self) -> &LinkConfig {
@@ -714,10 +769,12 @@ impl Drop for IncomingRequest {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start(
-    reader: crate::transport::BoxRead,
+    reader: BoxRead,
     writer: BoxWrite,
     keep: Option<Box<dyn std::any::Any + Send>>,
+    mux: Option<Arc<dyn Mux>>,
     config: LinkConfig,
     remote: Remote,
     peer_max_frame: u32,
@@ -746,6 +803,7 @@ fn start(
         next_lane: AtomicU64::new(if lane_parity == 1 { 1 } else { 2 }),
         activity: activity.clone(),
         epoch: Instant::now(),
+        mux: mux.clone(),
         remote,
         config,
     });
@@ -767,6 +825,9 @@ fn start(
         incoming_tx,
     ));
     tokio::spawn(keepalive(Arc::downgrade(&shared)));
+    if let Some(mux) = mux {
+        tokio::spawn(mux_accept_loop(shared.clone(), mux));
+    }
     let incoming = Incoming {
         rx: incoming_rx,
         link: link.clone(),
@@ -776,7 +837,7 @@ fn start(
 
 /// Records when bytes last arrived, for the idle check.
 struct Activity {
-    inner: crate::transport::BoxRead,
+    inner: BoxRead,
     stamp: Arc<AtomicU64>,
     epoch: Instant,
 }
@@ -1010,7 +1071,16 @@ fn dispatch(
                 None,
             );
         }
-        Frame::LaneAccept { lane, window } => lane::on_accept(shared, lane, window)?,
+        Frame::LaneAccept { .. }
+        | Frame::LaneData { .. }
+        | Frame::LaneCredit { .. }
+        | Frame::LaneEnd { .. }
+        | Frame::LaneReset { .. }
+            if shared.mux.is_some() =>
+        {
+            return Err("a lane frame on the control stream; lanes have streams of their own here".into());
+        }
+        Frame::LaneAccept { lane, window } => lane::on_accept(shared, lane, window, None)?,
         Frame::LaneData { lane, data } => lane::on_data(shared, lane, data)?,
         Frame::LaneCredit { lane, bytes } => lane::on_credit(shared, lane, bytes)?,
         Frame::LaneEnd { lane } => lane::on_end(shared, lane)?,
@@ -1069,5 +1139,161 @@ async fn keepalive(shared: std::sync::Weak<Shared>) {
         }
         nonce += 1;
         let _ = shared.push_frame(&Frame::Ping(nonce), true);
+    }
+}
+
+/// Takes the lane streams the other side opens. Each starts with `LANE_ACCEPT` for a ticket this
+/// side opened; anything else on a new stream breaks the protocol.
+async fn mux_accept_loop(shared: Arc<Shared>, mux: Arc<dyn Mux>) {
+    let mut closed = shared.closed.subscribe();
+    loop {
+        let stream = tokio::select! {
+            stream = mux.accept() => stream,
+            _ = closed.wait_for(Option::is_some) => return,
+        };
+        let Some((reader, writer)) = stream else {
+            shared.close(LinkError::closed("the connection ended"), None);
+            return;
+        };
+        tokio::spawn(lane_stream_accepted(shared.clone(), reader, writer));
+    }
+}
+
+async fn lane_stream_accepted(shared: Arc<Shared>, reader: BoxRead, writer: BoxWrite) {
+    let mut reader = BufReader::with_capacity(
+        64 * 1024,
+        Activity {
+            inner: reader,
+            stamp: shared.activity.clone(),
+            epoch: shared.epoch,
+        },
+    );
+    let first = tokio::time::timeout(
+        shared.config.handshake_timeout,
+        read_frame(&mut reader, shared.config.max_frame),
+    )
+    .await;
+    let (lane, window) = match first {
+        Ok(Ok(Some(Frame::LaneAccept { lane, window }))) => (lane, window),
+        Ok(Ok(Some(other))) => {
+            shared.violation(format!(
+                "a lane stream opened with {other:?} instead of an accept"
+            ));
+            return;
+        }
+        Ok(Err(ReadError::Frame(error))) => {
+            shared.violation(error.to_string());
+            return;
+        }
+        // Gone or silent before it said which lane: nothing to clean up.
+        _ => return,
+    };
+    let (out, queue) = mpsc::unbounded_channel();
+    tokio::spawn(lane_write_loop(shared.clone(), lane, writer, queue));
+    if let Err(message) = lane::on_accept(&shared, lane, window, Some(out)) {
+        shared.violation(message);
+        return;
+    }
+    read_lane_frames(&shared, lane, reader).await;
+}
+
+/// Reads one lane's own stream until it ends.
+pub(crate) async fn lane_read_loop(shared: Arc<Shared>, lane: u64, reader: BoxRead) {
+    let reader = BufReader::with_capacity(
+        64 * 1024,
+        Activity {
+            inner: reader,
+            stamp: shared.activity.clone(),
+            epoch: shared.epoch,
+        },
+    );
+    read_lane_frames(&shared, lane, reader).await;
+}
+
+async fn read_lane_frames<R: tokio::io::AsyncRead + Unpin>(shared: &Arc<Shared>, lane: u64, mut reader: R) {
+    let mut closed = shared.closed.subscribe();
+    let limit = shared.config.max_frame;
+    loop {
+        let frame = tokio::select! {
+            frame = read_frame(&mut reader, limit) => frame,
+            _ = closed.wait_for(Option::is_some) => return,
+        };
+        let outcome = match frame {
+            // The other side finished the stream: the lane is over on its side.
+            Ok(None) => return,
+            Ok(Some(Frame::LaneData { lane: id, data })) if id == lane => lane::on_data(shared, lane, data),
+            Ok(Some(Frame::LaneCredit { lane: id, bytes })) if id == lane => {
+                lane::on_credit(shared, lane, bytes)
+            }
+            Ok(Some(Frame::LaneEnd { lane: id })) if id == lane => lane::on_end(shared, lane),
+            Ok(Some(Frame::LaneReset { lane: id, reason })) if id == lane => {
+                lane::on_reset(shared, lane, reason);
+                return;
+            }
+            Ok(Some(other)) => Err(format!("{other:?} on lane {lane}'s stream")),
+            Err(ReadError::Frame(error)) => Err(error.to_string()),
+            Err(ReadError::Io(error)) => {
+                // The stream broke under the lane (the other side reset it, or the connection
+                // went): fail just this lane; the link notices a dead connection by itself.
+                lane::fail(shared, lane, format!("its stream failed: {error}"));
+                return;
+            }
+        };
+        if let Err(message) = outcome {
+            shared.violation(message);
+            return;
+        }
+    }
+}
+
+/// Writes one lane's own stream: what [`LaneOut`] queues, in order. Finishes the stream once the
+/// lane is over (every sender dropped).
+pub(crate) async fn lane_write_loop(
+    shared: Arc<Shared>,
+    lane: u64,
+    writer: BoxWrite,
+    mut queue: mpsc::UnboundedReceiver<LaneOut>,
+) {
+    let limit = shared.config.write_timeout;
+    let mut closed = shared.closed.subscribe();
+    let mut writer = BufWriter::with_capacity(64 * 1024, writer);
+    let result: std::io::Result<()> = async {
+        loop {
+            let next = tokio::select! {
+                next = queue.recv() => next,
+                _ = closed.wait_for(Option::is_some) => return Ok(()),
+            };
+            let Some(mut item) = next else {
+                writer.flush().await?;
+                let _ = tokio::time::timeout(Duration::from_secs(1), writer.shutdown()).await;
+                return Ok(());
+            };
+            loop {
+                match item {
+                    LaneOut::Frame(bytes) => put(&mut writer, &bytes, limit).await?,
+                    LaneOut::Data(data) => {
+                        put(&mut writer, &lane_data_header(lane, data.len()), limit).await?;
+                        put(&mut writer, &data, limit).await?;
+                    }
+                }
+                match queue.try_recv() {
+                    Ok(more) => item = more,
+                    Err(_) => break,
+                }
+            }
+            match tokio::time::timeout(limit, writer.flush()).await {
+                Ok(result) => result?,
+                Err(_) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "a flush stalled",
+                    ));
+                }
+            }
+        }
+    }
+    .await;
+    if let Err(error) = result {
+        lane::fail(&shared, lane, format!("writing its stream failed: {error}"));
     }
 }

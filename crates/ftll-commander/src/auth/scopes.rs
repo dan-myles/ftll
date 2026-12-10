@@ -83,7 +83,7 @@ fn command_scope(command: &Command) -> Scope {
         | Command::DefaultRuntimeModeSet { .. }
         | Command::ProjectTrustSet { .. } => Scope::Operate,
         Command::Machine(command) => match command {
-            machine::Command::List => Scope::Read,
+            machine::Command::List | machine::Command::Network => Scope::Read,
             machine::Command::DeviceList
             | machine::Command::DevicePair { .. }
             | machine::Command::DeviceApprove { .. }

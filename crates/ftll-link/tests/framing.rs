@@ -184,6 +184,13 @@ async fn framing_holds_over_stdio() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn framing_holds_over_iroh() {
+    for seed in 400..448 {
+        one_seed(Transport::Iroh, seed).await;
+    }
+}
+
 /// Without the random chopping, the same plans also hold at full speed on every transport.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn framing_holds_unshaped() {

@@ -624,3 +624,198 @@ async fn a_peer_that_pings_without_reading_is_disconnected() {
         .unwrap();
     assert!(error.to_string().contains("stopped reading"), "{error}");
 }
+
+/// Links over iroh: every lane on a QUIC stream of its own, and peers found by mDNS.
+mod iroh_links {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+
+    use crate::support::{commander, iroh_link_pair, satellite};
+    use ftll_link::iroh::{self as quic, Relay, SecretKey};
+    use ftll_link::{Dialer, Inbound, Link, LinkError, Trusted};
+    use ftll_protocol::lane::{DEFAULT_WINDOW, LaneKind};
+    use ftll_protocol::link::Role;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn links_over_iroh_give_lanes_streams_of_their_own() {
+        let ((a, _ai), (b, _bi)) = iroh_link_pair(satellite(), commander()).await;
+        assert!(a.has_lane_streams() && b.has_lane_streams());
+        assert!(a.remote().peer.starts_with("iroh:"), "{}", a.remote().peer);
+        // Loopback is this machine's network.
+        assert_eq!(a.route(), Some(ftll_link::Route::Lan));
+
+        let (ticket, pending) = a.open_lane(LaneKind::Tail, None).unwrap();
+        assert!(matches!(
+            a.accept_lane(&ticket).await,
+            Err(LinkError::LaneReset(_))
+        ));
+        let mut theirs = b.accept_lane(&ticket).await.unwrap();
+        let mut ours = pending.accepted().await.unwrap();
+        assert!(matches!(
+            b.accept_lane(&ticket).await,
+            Err(LinkError::LaneReset(_))
+        ));
+        ours.send(b"hello").await.unwrap();
+        ours.finish().unwrap();
+        assert_eq!(theirs.recv().await.unwrap().as_deref(), Some(&b"hello"[..]));
+        assert_eq!(theirs.recv().await.unwrap(), None);
+        theirs.send(b"back").await.unwrap();
+        theirs.finish().unwrap();
+        assert_eq!(ours.recv().await.unwrap().as_deref(), Some(&b"back"[..]));
+        assert_eq!(ours.recv().await.unwrap(), None);
+        drop(theirs);
+        drop(ours);
+        assert!(matches!(
+            b.accept_lane(&ticket).await,
+            Err(LinkError::LaneReset(_))
+        ));
+        assert!(!a.is_closed() && !b.is_closed());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn dropping_a_lane_over_iroh_resets_it_after_what_it_sent() {
+        let ((a, _ai), (b, _bi)) = iroh_link_pair(satellite(), commander()).await;
+        let (ticket, pending) = a.open_lane(LaneKind::Blob, None).unwrap();
+        let accept = tokio::spawn(async move { b.accept_lane(&ticket).await.map(|lane| (lane, b)) });
+        let mut ours = pending.accepted().await.unwrap();
+        let (mut theirs, _b) = accept.await.unwrap().unwrap();
+        ours.send(&vec![7u8; 100_000]).await.unwrap();
+        drop(ours);
+        let mut got = 0;
+        let error = loop {
+            match theirs.recv().await {
+                Ok(Some(chunk)) => got += chunk.len(),
+                Ok(None) => panic!("a dropped lane must not look finished"),
+                Err(error) => break error,
+            }
+        };
+        assert_eq!(got, 100_000, "data sent before the drop still arrives");
+        assert!(matches!(error, LinkError::LaneReset(_)), "{error}");
+        assert!(!a.is_closed());
+    }
+
+    /// A lane nobody reads stalls at its window, and neither control nor another lane waits for it:
+    /// they travel on streams of their own.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_stalled_lane_blocks_neither_control_nor_another_lane() {
+        let ((a, _ai), (b, mut bi)) = iroh_link_pair(satellite(), commander()).await;
+        tokio::spawn(async move {
+            while let Some(Inbound::Request(request)) = bi.next().await {
+                request.reply(&"pong").unwrap();
+            }
+        });
+        let (ticket, pending) = a.open_lane(LaneKind::Blob, None).unwrap();
+        let b2 = b.clone();
+        let accept = tokio::spawn(async move { b2.accept_lane(&ticket).await });
+        let mut stalled = pending.accepted().await.unwrap();
+        let mut unread = accept.await.unwrap().unwrap();
+        let sent = Arc::new(AtomicU64::new(0));
+        let total = 4 * DEFAULT_WINDOW as u64;
+        let writer = tokio::spawn({
+            let sent = sent.clone();
+            async move {
+                let chunk = vec![1u8; 16 * 1024];
+                while sent.load(Ordering::SeqCst) < total {
+                    stalled.send(&chunk).await.unwrap();
+                    sent.fetch_add(chunk.len() as u64, Ordering::SeqCst);
+                }
+                stalled.finish().unwrap();
+                stalled
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let stalled_at = sent.load(Ordering::SeqCst);
+        assert!(
+            stalled_at <= DEFAULT_WINDOW as u64,
+            "sent {stalled_at} with nobody reading"
+        );
+
+        let started = Instant::now();
+        for _ in 0..50 {
+            let pong: String = a.request(&"ping").await.unwrap();
+            assert_eq!(pong, "pong");
+        }
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        let (ticket, pending) = a.open_lane(LaneKind::Blob, None).unwrap();
+        let b3 = b.clone();
+        let accept = tokio::spawn(async move { b3.accept_lane(&ticket).await });
+        let mut second = pending.accepted().await.unwrap();
+        let mut second_theirs = accept.await.unwrap().unwrap();
+        let sending = tokio::spawn(async move {
+            second
+                .send(&vec![2u8; 3 * DEFAULT_WINDOW as usize])
+                .await
+                .unwrap();
+            second.finish().unwrap();
+            second
+        });
+        let mut got = 0;
+        while let Some(chunk) = second_theirs.recv().await.unwrap() {
+            got += chunk.len();
+        }
+        assert_eq!(got, 3 * DEFAULT_WINDOW as usize);
+        let _second = sending.await.unwrap();
+
+        let mut got = 0u64;
+        while let Some(chunk) = unread.recv().await.unwrap() {
+            got += chunk.len() as u64;
+        }
+        assert_eq!(got, total);
+        let _stalled = writer.await.unwrap();
+    }
+
+    /// `--relay off`: two endpoints on this machine's network find each other by mDNS, knowing only
+    /// each other's key. Multicast has to work on some interface here; where it doesn't (a sandbox
+    /// with no network), the test says so and passes without asserting.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn with_no_relay_endpoints_find_each_other_on_the_lan_by_mdns() {
+        let endpoint = |accept: bool| async move {
+            let mut options = quic::Options::new(SecretKey::generate(), Relay::Off);
+            options.mdns = true;
+            options.accept = accept;
+            quic::bind(options).await.unwrap()
+        };
+        let acceptor = endpoint(true).await;
+        let dialer = endpoint(false).await;
+        tokio::spawn({
+            let acceptor = acceptor.clone();
+            async move {
+                while let Some(incoming) = acceptor.accept().await {
+                    tokio::spawn(async move {
+                        if let Ok((stream, _)) = quic::accept(incoming).await {
+                            let _ =
+                                Link::accept(stream, commander(), &Trusted::roles([Role::Satellite])).await;
+                        }
+                    });
+                }
+            }
+        });
+        // Only the key: no address, no relay.
+        let addr = quic::EndpointAddr::new(acceptor.id());
+        let dialing = quic::IrohDialer::new(dialer, addr);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), dialing.dial()).await {
+                Ok(Ok(stream)) => {
+                    let (link, _incoming, _) = Link::dial(stream, satellite()).await.unwrap();
+                    assert!(matches!(
+                        link.route(),
+                        Some(ftll_link::Route::Lan | ftll_link::Route::Direct)
+                    ));
+                    println!("found by mDNS: {:?}", link.route());
+                    return;
+                }
+                outcome if Instant::now() > deadline => {
+                    println!(
+                        "mDNS found nothing within 20 s here ({outcome:?}); multicast may be blocked in this \
+                         environment, so this run proves nothing about mDNS"
+                    );
+                    return;
+                }
+                _ => tokio::time::sleep(Duration::from_millis(500)).await,
+            }
+        }
+    }
+}

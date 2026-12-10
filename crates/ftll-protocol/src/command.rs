@@ -272,6 +272,16 @@ pub enum Reply {
     Machines {
         machines: Vec<crate::machine::Machine>,
     },
+    /// The answer to [`crate::machine::Uplink::Reach`]: `ftll://<key>?relay=…&addr=…`, a pairing
+    /// link with no code, or `None` when the commander doesn't run iroh.
+    Reach {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+    },
+    /// The answer to [`crate::machine::Command::Network`].
+    Network {
+        network: crate::machine::Network,
+    },
     // Trust
     /// The answer to `device.list`.
     Devices {

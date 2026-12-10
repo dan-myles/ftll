@@ -10,8 +10,13 @@
 //! credit back as the application reads, so at most one window per lane direction is ever in
 //! flight or buffered. Data, `LANE_END` and a sender's `LANE_RESET` go through the writer's bulk
 //! queue, in order per lane, behind any control frame.
+//!
+//! On a transport with a [`Mux`](crate::transport::Mux) (QUIC), a lane is a stream of its own
+//! instead: the acceptor opens it and writes `LANE_ACCEPT` first, and every later frame of that
+//! lane, both ways, goes on it ([`LaneOut`]). The frames and the credit rules are the same; only
+//! where they travel changes, so a lane never waits behind another lane or a control frame.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use ftll_protocol::lane::{DATA_CHUNK, LaneId, LaneKind, LaneRoute, LaneTicket, TICKET_TTL_MS};
 use tokio::sync::{Semaphore, mpsc, oneshot};
@@ -20,9 +25,18 @@ use tokio::time::Instant;
 use crate::error::LinkError;
 use crate::frame::Frame;
 use crate::link::{Bulk, Link, Shared};
+use crate::transport::{BoxRead, BoxWrite};
 
 /// The most credit a lane direction may hold; more is a protocol violation.
 const MAX_CREDIT: usize = 1 << 40;
+
+/// What a lane's own stream carries out, on a transport with a mux.
+pub(crate) enum LaneOut {
+    /// A whole encoded frame: accept, credit, end or reset.
+    Frame(Vec<u8>),
+    /// A data chunk; its header is written with it.
+    Data(Vec<u8>),
+}
 
 pub(crate) enum LaneEvent {
     Data(Vec<u8>),
@@ -46,6 +60,8 @@ enum Stage {
 /// The reader's view of one lane, kept in the link state.
 pub(crate) struct LaneSlot {
     events: mpsc::UnboundedSender<LaneEvent>,
+    /// The window this side grants the other for this lane ([`Shared::lane_window`]).
+    window: u32,
     /// Bytes the other side may still send before this side grants more.
     allowance: u64,
     peer_ended: bool,
@@ -76,6 +92,8 @@ pub(crate) struct SendSide {
     /// The other side's window, which sizes chunks so credit always comes back.
     window: Mutex<u32>,
     error: Mutex<Option<LinkError>>,
+    /// The lane's own stream, once there is one (mux transports only).
+    out: OnceLock<mpsc::UnboundedSender<LaneOut>>,
 }
 
 impl SendSide {
@@ -84,6 +102,31 @@ impl SendSide {
             credit: Semaphore::new(0),
             window: Mutex::new(DATA_CHUNK as u32 * 2),
             error: Mutex::new(None),
+            out: OnceLock::new(),
+        }
+    }
+
+    /// Sends a lane frame this side emits: on the lane's own stream with a mux, else as a
+    /// control frame (`essential`) or behind earlier lane data (`bulk`).
+    fn emit(&self, shared: &Shared, frame: Frame, bulk: bool) -> Result<(), LinkError> {
+        if shared.mux.is_some() {
+            // No stream yet: the other side never accepted, so there is nobody to tell.
+            return match self.out.get() {
+                Some(out) => out
+                    .send(LaneOut::Frame(frame.to_bytes()))
+                    .map_err(|_| shared.close_reason()),
+                None => Ok(()),
+            };
+        }
+        if bulk {
+            let item = match frame {
+                Frame::LaneEnd { lane } => Bulk::End { lane },
+                Frame::LaneReset { lane, reason } => Bulk::Reset { lane, reason },
+                other => unreachable!("only ends and resets queue as bulk, not {other:?}"),
+            };
+            shared.bulk.send(item).map_err(|_| shared.close_reason())
+        } else {
+            shared.push_frame(&frame, true)
         }
     }
 
@@ -205,10 +248,14 @@ impl Drop for Core {
         {
             slot.send.fail(LinkError::lane_reset("dropped by this side"));
             // Behind this lane's own queued data, so whatever was sent before still arrives.
-            let _ = shared.bulk.send(Bulk::Reset {
-                lane: self.id,
-                reason: "dropped".into(),
-            });
+            let _ = slot.send.emit(
+                shared,
+                Frame::LaneReset {
+                    lane: self.id,
+                    reason: "dropped".into(),
+                },
+                true,
+            );
         }
     }
 }
@@ -243,13 +290,18 @@ impl LaneSender {
                 .map_err(|_| self.core.send.error())?;
             permit.forget();
             let (chunk, rest) = data.split_at(want);
-            shared
-                .bulk
-                .send(Bulk::Data {
-                    lane: self.core.id,
-                    data: chunk.to_vec(),
-                })
-                .map_err(|_| shared.close_reason())?;
+            match self.core.send.out.get() {
+                Some(out) => out
+                    .send(LaneOut::Data(chunk.to_vec()))
+                    .map_err(|_| shared.close_reason())?,
+                None => shared
+                    .bulk
+                    .send(Bulk::Data {
+                        lane: self.core.id,
+                        data: chunk.to_vec(),
+                    })
+                    .map_err(|_| shared.close_reason())?,
+            }
             data = rest;
         }
         Ok(())
@@ -268,10 +320,9 @@ impl LaneSender {
         if self.core.send.credit.is_closed() {
             return Err(self.core.send.error());
         }
-        shared
-            .bulk
-            .send(Bulk::End { lane: self.core.id })
-            .map_err(|_| shared.close_reason())
+        self.core
+            .send
+            .emit(shared, Frame::LaneEnd { lane: self.core.id }, true)
     }
 }
 
@@ -324,17 +375,24 @@ impl LaneReceiver {
         // Raise the allowance before the credit can reach the other side.
         slot.allowance += bytes;
         drop(state);
-        let _ = shared.push_frame(
-            &Frame::LaneCredit {
+        let _ = self.core.send.emit(
+            shared,
+            Frame::LaneCredit {
                 lane: self.core.id,
                 bytes: bytes as u32,
             },
-            true,
+            false,
         );
     }
 }
 
-fn halves(link: &Link, id: u64, send: Arc<SendSide>, events: mpsc::UnboundedReceiver<LaneEvent>) -> Lane {
+fn halves(
+    link: &Link,
+    id: u64,
+    send: Arc<SendSide>,
+    events: mpsc::UnboundedReceiver<LaneEvent>,
+    window: u32,
+) -> Lane {
     let core = Arc::new(Core {
         id,
         link: link.clone(),
@@ -347,7 +405,7 @@ fn halves(link: &Link, id: u64, send: Arc<SendSide>, events: mpsc::UnboundedRece
             core,
             events,
             ungranted: 0,
-            window: link.shared.config.lane_window.into(),
+            window: window.into(),
             ended: false,
         },
     }
@@ -366,6 +424,7 @@ pub(crate) fn open(
     let (accepted_tx, accepted) = oneshot::channel();
     let send = Arc::new(SendSide::new());
     let deadline = Instant::now() + std::time::Duration::from_millis(TICKET_TTL_MS);
+    let window = shared.lane_window();
     {
         let mut state = shared.state();
         if !state.open {
@@ -375,6 +434,7 @@ pub(crate) fn open(
             id,
             LaneSlot {
                 events: events_tx,
+                window,
                 allowance: 0,
                 peer_ended: false,
                 send: send.clone(),
@@ -392,7 +452,7 @@ pub(crate) fn open(
         route: LaneRoute::Link,
     };
     let pending = PendingLane {
-        lane: Some(halves(link, id, send, events)),
+        lane: Some(halves(link, id, send, events, window)),
         accepted: Some(accepted),
         deadline,
     };
@@ -407,7 +467,7 @@ pub(crate) async fn accept(link: &Link, ticket: &LaneTicket) -> Result<Lane, Lin
             "this ticket was opened on this side, not the other",
         ));
     }
-    let window = shared.config.lane_window;
+    let window = shared.lane_window();
     let (events_tx, events) = mpsc::unbounded_channel();
     let (confirmed_tx, confirmed) = oneshot::channel();
     let send = Arc::new(SendSide::new());
@@ -423,6 +483,7 @@ pub(crate) async fn accept(link: &Link, ticket: &LaneTicket) -> Result<Lane, Lin
             id,
             LaneSlot {
                 events: events_tx,
+                window,
                 allowance: window.into(),
                 peer_ended: false,
                 send: send.clone(),
@@ -433,8 +494,21 @@ pub(crate) async fn accept(link: &Link, ticket: &LaneTicket) -> Result<Lane, Lin
         );
     }
     // The lane exists from here: dropping it on any failure below cleans up the slot.
-    let lane = halves(link, id, send, events);
-    shared.push_frame(&Frame::LaneAccept { lane: id, window }, true)?;
+    let lane = halves(link, id, send.clone(), events, window);
+    match shared.mux.clone() {
+        Some(mux) => {
+            // The lane's own stream, announced by the accept written first on it.
+            let (reader, writer) = tokio::time::timeout(shared.config.request_timeout, mux.open())
+                .await
+                .map_err(|_| LinkError::lane_reset("opening the lane's stream timed out"))?
+                .map_err(|error| LinkError::lane_reset(format!("opening the lane's stream: {error}")))?;
+            let out = spawn_stream(shared, id, reader, writer);
+            let _ = send.out.set(out.clone());
+            out.send(LaneOut::Frame(Frame::LaneAccept { lane: id, window }.to_bytes()))
+                .map_err(|_| shared.close_reason())?;
+        }
+        None => shared.push_frame(&Frame::LaneAccept { lane: id, window }, true)?,
+    }
     match tokio::time::timeout(shared.config.request_timeout, confirmed).await {
         Ok(Ok(Ok(()))) => Ok(lane),
         Ok(Ok(Err(error))) => Err(error),
@@ -443,28 +517,42 @@ pub(crate) async fn accept(link: &Link, ticket: &LaneTicket) -> Result<Lane, Lin
     }
 }
 
-/// Our ticket was accepted by the other side.
-pub(crate) fn on_accept(shared: &Shared, id: u64, window: u32) -> Result<(), String> {
+/// Our ticket was accepted by the other side; with a mux, on the lane's own stream, whose
+/// writer is `out`.
+pub(crate) fn on_accept(
+    shared: &Shared,
+    id: u64,
+    window: u32,
+    out: Option<mpsc::UnboundedSender<LaneOut>>,
+) -> Result<(), String> {
+    let refuse = |reason: &str| {
+        let frame = Frame::LaneReset {
+            lane: id,
+            reason: reason.into(),
+        };
+        match &out {
+            Some(out) => {
+                let _ = out.send(LaneOut::Frame(frame.to_bytes()));
+            }
+            None => {
+                let _ = shared.push_frame(&frame, true);
+            }
+        }
+    };
     if id % 2 != shared.lane_parity {
         return Err(format!("accepted lane {id}, which this side never opened"));
     }
     if window < 2 * DATA_CHUNK as u32 {
         return Err(format!("lane window {window} is below the minimum"));
     }
-    let our_window = shared.config.lane_window;
     let mut state = shared.state();
     let Some(slot) = state.lanes.get_mut(&id) else {
         drop(state);
         // Unknown, expired and dropped, or already finished: refuse just this lane.
-        let _ = shared.push_frame(
-            &Frame::LaneReset {
-                lane: id,
-                reason: "unknown or expired lane ticket".into(),
-            },
-            true,
-        );
+        refuse("unknown or expired lane ticket");
         return Ok(());
     };
+    let our_window = slot.window;
     match std::mem::replace(&mut slot.stage, Stage::Open) {
         Stage::Offered { deadline, accepted } => {
             if Instant::now() > deadline {
@@ -472,31 +560,44 @@ pub(crate) fn on_accept(shared: &Shared, id: u64, window: u32) -> Result<(), Str
                 drop(state);
                 let error = LinkError::lane_reset("the ticket expired before the other side accepted it");
                 slot.fail(error);
-                let _ = shared.push_frame(
-                    &Frame::LaneReset {
-                        lane: id,
-                        reason: "lane ticket expired".into(),
-                    },
-                    true,
-                );
+                refuse("lane ticket expired");
                 return Ok(());
+            }
+            if let Some(out) = out {
+                let _ = slot.send.out.set(out);
             }
             *slot.send.window.lock().expect("lane window lock") = window;
             slot.send.grant(window)?;
             slot.allowance += u64::from(our_window);
+            let send = slot.send.clone();
             drop(state);
-            let _ = shared.push_frame(
-                &Frame::LaneCredit {
+            let _ = send.emit(
+                shared,
+                Frame::LaneCredit {
                     lane: id,
                     bytes: our_window,
                 },
-                true,
+                false,
             );
             let _ = accepted.send(Ok(()));
             Ok(())
         }
         _ => Err(format!("lane {id} accepted twice")),
     }
+}
+
+/// Starts the writer of a lane's own stream and returns its queue. The writer finishes the
+/// stream once every sender is gone (the lane is over) and stops when the link closes.
+pub(crate) fn spawn_stream(
+    shared: &Arc<Shared>,
+    lane: u64,
+    reader: BoxRead,
+    writer: BoxWrite,
+) -> mpsc::UnboundedSender<LaneOut> {
+    let (out, queue) = mpsc::unbounded_channel();
+    tokio::spawn(crate::link::lane_write_loop(shared.clone(), lane, writer, queue));
+    tokio::spawn(crate::link::lane_read_loop(shared.clone(), lane, reader));
+    out
 }
 
 pub(crate) fn on_credit(shared: &Shared, id: u64, bytes: u32) -> Result<(), String> {
@@ -564,5 +665,13 @@ pub(crate) fn on_reset(shared: &Shared, id: u64, reason: String) {
     let removed = shared.state().lanes.remove(&id);
     if let Some(slot) = removed {
         slot.fail(LinkError::lane_reset(format!("by the other side: {reason}")));
+    }
+}
+
+/// The lane's own stream broke on this side: the lane ends here with `reason`.
+pub(crate) fn fail(shared: &Shared, id: u64, reason: String) {
+    let removed = shared.state().lanes.remove(&id);
+    if let Some(slot) = removed {
+        slot.fail(LinkError::lane_reset(reason));
     }
 }

@@ -22,6 +22,8 @@ pub struct Up {
     pub parent: PathBuf,
     /// Where the commander listens besides loopback.
     pub listen: ftll_commander::Listen,
+    /// iroh and its relay.
+    pub network: ftll_commander::NetworkSettings,
 }
 
 /// Reads `ftll up`'s flags: a satellite's without `--stdio` and `--commander`, and the
@@ -29,10 +31,13 @@ pub struct Up {
 pub fn config(args: Vec<String>) -> std::io::Result<Up> {
     let invalid = |message: &str| std::io::Error::new(std::io::ErrorKind::InvalidInput, message.to_owned());
     let mut listen = ftll_commander::Listen::Loopback;
+    let mut network = ftll_commander::NetworkSettings::default();
     let mut rest = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
-        if arg == "--listen" {
+        if let Some(taken) = network.take(&arg, &mut args) {
+            taken.map_err(|error| invalid(&error))?;
+        } else if arg == "--listen" {
             let value = args
                 .next()
                 .ok_or_else(|| invalid("--listen needs lan, tailscale or an address"))?;
@@ -64,6 +69,7 @@ pub fn config(args: Vec<String>) -> std::io::Result<Up> {
         port,
         parent,
         listen,
+        network,
     })
 }
 
@@ -88,7 +94,7 @@ pub async fn run(up: Up, listening: impl FnOnce(SocketAddr)) -> std::io::Result<
         }
     });
     let result = tokio::select! {
-        served = ftll_commander::listen_and_serve(commander.clone(), &up.listen, up.port, listening) => served,
+        served = ftll_commander::listen_and_serve(commander.clone(), &up.listen, up.port, &up.network, listening) => served,
         ran = ftll_satellite::run_via(up.satellite, |_| {}, Some(address)) => ran,
     };
     links.abort();

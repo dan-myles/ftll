@@ -8,6 +8,9 @@ publish.workspace = true
 [dependencies]
 ftll-protocol.workspace = true
 getrandom.workspace = true
+iroh.workspace = true
+iroh-mdns-address-lookup.workspace = true
+iroh-relay.workspace = true
 rcgen.workspace = true
 rustls.workspace = true
 sha2.workspace = true
@@ -19,6 +22,8 @@ tokio = { workspace = true, features = ["io-std"] }
 tracing.workspace = true
 
 [dev-dependencies]
+# A relay on loopback, for tests that force traffic through one.
+iroh-relay = { workspace = true, features = ["server"] }
 tokio = { workspace = true, features = ["io-std", "test-util"] }
 
 # The far end of the stdio transport in tests: an echo peer speaking the link on stdin and stdout,

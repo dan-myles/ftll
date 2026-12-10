@@ -223,6 +223,51 @@ As built (unit C3):
 - **Bounds.** Pairing links last 1 s to 1 day; at most 64 unused codes and 16 pending devices at
   once; pending devices are forgotten after a day; device names are 1 to 64 printable characters.
 
+As built (unit N1, iroh):
+
+- **iroh beside TCP.** `ftll commander` and `ftll up` run an iroh endpoint (iroh 1.6, QUIC on UDP
+  at the link port) keyed by `iroh.key` (0600) in the commander's data folder, next to the TCP
+  listener. `--transport iroh` (the default) makes pairing links iroh's; `--transport tcp` names
+  TCP and TLS, and devices that paired over TCP keep working either way.
+- **One QUIC connection per link**, ALPN `ftll/1`. The dialer's first stream carries the framing;
+  each lane is a stream of its own, opened by the side that accepts the ticket, which writes
+  `LANE_ACCEPT` first. Lane frames (credit, data, end, reset) travel only on their lane's stream,
+  so a lane never waits behind another or behind control frames. The control stream has the
+  higher QUIC priority. On a connection whose round trip is under 5 ms a lane grants 256 KB
+  rather than 1 MB: there, in-flight lane bytes are only queueing ahead of chat.
+- **Identity.** The commander's identity over iroh is its key (`EndpointId`). Pairing links are
+  `ftll://<key>?relay=<url>&addr=<ip:port>#<code>` (`relay=n0`, `relay=pub:<url>` for a relay the
+  user runs, none for `off`); the key alone (`ftll://<key>`) asks to be approved. QUIC's handshake
+  proves both keys, so there is no fingerprint. Credentials (`code:`, `token:`, `ask:`) are
+  unchanged and travel inside QUIC.
+- **Devices are bound to their key.** `ftll join` makes a fresh key per pairing and keeps it in the
+  keychain beside the token (`<commander key>.<role>.<name>.iroh`). The commander records it
+  (`trust` step 2); the token works over iroh only from that key. The comparison phrase for a
+  device that asked over iroh is SHA-256(`ftll-compare-v2`, commander key, device key).
+- **Revocation at QUIC.** Revoking a device keeps its key in `revoked_keys`. An iroh hook refuses
+  that key right after the QUIC handshake, before any stream is read, closing with code
+  `0x46540001` and the refusal as the reason, which the dialer reports as a refusal and does not
+  retry.
+- **The commander's relay** (`iroh-relay` in process) serves HTTPS on the link port plus one
+  (`--relay-port`) and QUIC address discovery on the same UDP port. Its certificate is
+  self-signed around the commander's own Ed25519 key; devices accept it only when its handshake is
+  signed by the key they dialed, so the key pins the relay too, and no domain, ACME or CA is
+  needed. It admits only the commander itself, its devices' keys, and devices presenting an open
+  pairing code's hash (`ftll join` before it has paired).
+- **Relay modes** (`--relay`): `auto` (the default) uses the commander's relay when other machines
+  can reach it (a public address, a VPS, a tailnet address) and n0's relays and DNS when they
+  can't (a private LAN address), re-checked every 30 s with a logged switch; `commander` never
+  touches n0; `n0`; a relay's URL; `off` (LAN and direct only). mDNS announces the commander on
+  the LAN unless it listens on loopback. In `commander` mode there is no n0 relay and no n0 DNS:
+  links carry the addresses.
+- **Keeping up.** A satellite dials its commander by key over one endpoint that follows network
+  changes, and after each link asks `machine.reach` where the commander is now, keeping the answer
+  in `commander.json`.
+- **Seeing it.** `machine.network` (scope `read`) reports the key, relay mode and whether the relay
+  is reachable, and every live link's route: direct, LAN, relayed through the commander, or
+  relayed through n0, with how long. `ftll machines` and `ftll doctor` print it; doctor says so in
+  a sentence when a link has sat on n0's relay for a minute.
+
 ### 2.3 Reconnect, resume, offline satellites
 
 - **Satellite → commander**: the satellite owns reconnecting (jittered backoff, as `ftll-client`

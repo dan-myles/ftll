@@ -5,6 +5,9 @@
 //!   overrides only the address, for a commander whose address changed.
 //! - **Not joined, commander on this machine** (`--commander 127.0.0.1:PORT`): the commander's
 //!   local token, read from its data folder beside or inside this one.
+//! - **Joined over iroh** (`commander.json` names the commander's key): QUIC dialed by that key,
+//!   with this device's iroh key and token from the keychain. The relay and addresses come from
+//!   the pairing link and are refreshed by each link ([`crate::uplink`]).
 //! - **Not joined, commander elsewhere**: refused before dialing, with how to pair.
 
 use std::io;
@@ -49,6 +52,36 @@ pub fn target_in(config: &Config, keychain: &ftll_keychain::Keychain) -> io::Res
                     joined.name, joined.name
                 )));
             }
+            if let Some(iroh) = joined.iroh() {
+                let target = iroh.map_err(|error| {
+                    io::Error::other(format!(
+                        "{} is damaged ({error}); join again",
+                        config.data_dir.join(pairing::JOINED).display()
+                    ))
+                })?;
+                let missing = |what: &str| {
+                    io::Error::other(format!(
+                        "this satellite joined the commander {}, but its {what} is missing from {}; join again",
+                        joined.commander,
+                        keychain.store().describe()
+                    ))
+                };
+                let token = keychain.get(&joined.account())?.ok_or_else(|| missing("token"))?;
+                let secret = keychain
+                    .get(&joined.key_account())?
+                    .and_then(|text| ftll_link::iroh::parse_secret(&text))
+                    .ok_or_else(|| missing("iroh key"))?;
+                return Ok(Some(Target {
+                    addr: joined.commander.clone(),
+                    pin: None,
+                    auth: Some(Credential::Token(token).to_auth()),
+                    iroh: Some(crate::uplink::Iroh {
+                        target,
+                        secret,
+                        dir: config.data_dir.clone(),
+                    }),
+                }));
+            }
             let pin = joined.pin().ok_or_else(|| {
                 io::Error::other(format!(
                     "the commander fingerprint in {} is damaged; join again",
@@ -66,6 +99,7 @@ pub fn target_in(config: &Config, keychain: &ftll_keychain::Keychain) -> io::Res
                 addr: addr.unwrap_or(joined.commander),
                 pin: Some(pin),
                 auth: Some(Credential::Token(token).to_auth()),
+                iroh: None,
             }))
         }
         (Some(addr), None) if is_loopback(&addr) => {
@@ -76,6 +110,7 @@ pub fn target_in(config: &Config, keychain: &ftll_keychain::Keychain) -> io::Res
                         addr,
                         pin: None,
                         auth: Some(Credential::Local(token).to_auth()),
+                        iroh: None,
                     }));
                 }
             }
@@ -148,6 +183,9 @@ mod tests {
             name: "studio".into(),
             role: Role::Satellite,
             joined: 1,
+            endpoint: None,
+            relay: None,
+            addrs: Vec::new(),
         };
         joined.save(dir.path()).unwrap();
         let missing = target(&config(dir.path(), None)).unwrap_err();
@@ -174,5 +212,38 @@ mod tests {
                 .to_string()
                 .contains("--name studio")
         );
+    }
+
+    #[test]
+    fn a_satellite_joined_over_iroh_dials_the_commanders_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let commander = ftll_link::iroh::SecretKey::generate().public();
+        let joined = Joined {
+            commander: commander.to_string(),
+            fingerprint: String::new(),
+            name: "studio".into(),
+            role: Role::Satellite,
+            joined: 1,
+            endpoint: Some(commander.to_string()),
+            relay: Some("https://192.168.1.4:7421".into()),
+            addrs: vec!["192.168.1.4:7420".into()],
+        };
+        joined.save(dir.path()).unwrap();
+        let keychain = ftll_keychain::Keychain::file(dir.path());
+        let token = pairing::new_token();
+        keychain.set(&joined.account(), &token).unwrap();
+        let missing = target(&config(dir.path(), None)).unwrap_err();
+        assert!(missing.to_string().contains("iroh key is missing"), "{missing}");
+        let secret = ftll_link::iroh::SecretKey::generate();
+        keychain
+            .set(&joined.key_account(), &ftll_link::iroh::secret_text(&secret))
+            .unwrap();
+        let found = target(&config(dir.path(), None)).unwrap().unwrap();
+        let iroh = found.iroh.expect("an iroh target");
+        assert_eq!(iroh.target.id, commander);
+        assert_eq!(iroh.secret.public(), secret.public());
+        assert_eq!(iroh.target.addrs, vec!["192.168.1.4:7420".parse().unwrap()]);
+        assert!(matches!(iroh.target.relay, pairing::RelayHint::Commander(_)));
+        assert_eq!(found.auth, Some(format!("token:{token}")));
     }
 }

@@ -89,8 +89,15 @@ pub async fn command(
     delivery: Delivery,
 ) -> Result<Reply, RpcError> {
     match command {
-        Command::Machine(machine::Command::List) => Ok(Reply::Machines {
-            machines: commander.read(|core| core.machines()).await,
+        Command::Machine(machine::Command::List) => {
+            let mut machines = commander.read(|core| core.machines()).await;
+            for machine in &mut machines {
+                machine.route = commander.route_of(&machine.id);
+            }
+            Ok(Reply::Machines { machines })
+        }
+        Command::Machine(machine::Command::Network) => Ok(Reply::Network {
+            network: crate::network::status(commander),
         }),
         Command::ProjectList => Ok(Reply::Projects {
             projects: commander.read(|core| core.projects()).await.map_err(internal)?,

@@ -16,7 +16,7 @@ crates/ftll-ui                           State, views, scenes. Reaches machines 
         │
 crates/ftll-client                       One link to a machine: resume, resend, blobs, and the state fold.
         │
-crates/ftll-link                         Machine links: transports (memory, TCP, stdio), symmetric
+crates/ftll-link                         Machine links: transports (memory, TCP, stdio, iroh), symmetric
         │                                framing, reconnect with backoff, lanes. Used by apps and roles.
 crates/ftll-protocol                     The contract. Versioned JSON payloads, transport-agnostic.
 
@@ -103,6 +103,13 @@ only from this machine), `token:` (a paired device), `code:` (a one-time pairing
 token the device made) or `ask:` (wait for a person to approve). The commander stores only hashes.
 Clients carry `read`, `operate` or `admin` scopes, checked on every request; satellites may
 register only as the machine they paired as. In-memory links need nothing.
+
+Over iroh (the default for other machines, unit N1) a link is one QUIC connection dialed by the
+commander's Ed25519 key, ALPN `ftll/1`: the first stream carries the frames, and each lane is a QUIC
+stream of its own. QUIC proves both keys, so the key replaces the certificate fingerprint; a device
+is bound to its key, and a revoked key is refused right after the QUIC handshake. The relay is the
+commander's own (`--relay auto`, its default, picks it when other machines can reach the commander
+and n0's public relays when they can't); see [COMMANDER.md](COMMANDER.md) §2.2.
 Each `ClientRequest` is a link request: the link's own request id correlates the reply on that link,
 while the `RequestId` inside stays the idempotency key across links. Each request has a deadline;
 `ftll-client` sends a command again under the same `RequestId` when its deadline passes, which the
@@ -141,6 +148,8 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
 | `config` | Flags, environment and the data folder (`~/.ftll/commander`) |
 | `auth` | Who may link and what they may do: TLS on the shared port, the local token, devices and pairing codes (hashes only, a `trust` subject in `commander.sqlite`), scopes per request, approval and revocation that closes live links |
 | `listen` | `--listen loopback|lan|tailscale|ADDR`: the addresses bound, and the one pairing links name |
+| `network` | iroh beside TCP: the endpoint, `--transport`, `--relay auto|commander|n0|URL|off` and its re-checks, each link's route (direct, LAN, relayed and by whom) |
+| `relay` | The commander's own iroh relay, in process: HTTPS with the commander's key, QUIC address discovery, only its own devices admitted |
 | `core` | All state and every change to it, synchronous SQLite behind one lock on the blocking pool: the commander's log (`commander.sqlite`), the mirrors, the thread directory, and which link generation may feed each mirror |
 | `registry` | Machines from the `machine.*` events: id, name, OS, build, log, online or offline with last seen; load from heartbeats, in memory |
 | `mirror` | One satellite log's mirror (`mirrors/<log>.sqlite`): the same events at the same seqs, folded into the same projections (`ftll_store::Append::mirror`) |
@@ -664,12 +673,14 @@ choice. Automatic rotation across accounts to dodge limits is off by default and
 ## Connecting machines
 
 The plan is in [COMMANDER.md](COMMANDER.md) section 2: the app talks only to the commander;
-satellites dial out to it over a memory link (`ftll up`), TCP with TLS (LAN or Tailscale) or SSH
-stdio (`ssh host ftll satellite --stdio`). Today the app and `ftll up` run on one machine over
-loopback.
+satellites dial out to it over a memory link (`ftll up`), iroh (QUIC by key, the default), TCP with
+TLS (LAN or Tailscale) or SSH stdio (`ssh host ftll satellite --stdio`). Today the app and `ftll up`
+run on one machine over loopback.
 
-No extra infrastructure: FTLL runs no hosted services, cloud or relays of its own. Everything runs on
-the user's machines.
+No hosted services and no cloud: everything runs on the user's machines. The one exception is a
+choice: iroh needs a relay to start connections and to fall back on, and the commander runs its
+own. Only when no machine outside its network can reach it does `--relay auto` use n0's free public
+relays and DNS (user, 2026-12-09: "yeah go with auto as default"); `--relay commander` never does.
 
 ## Rune
 

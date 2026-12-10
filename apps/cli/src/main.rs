@@ -8,6 +8,7 @@
 //! ftll pair [--role satellite|client] [--scopes …] [--ttl 15m] [--host H] [--port N] [--data-dir D]
 //! ftll join <ftll://link | host:port> [--role satellite|client] [--name N] [--data-dir D]
 //! ftll devices [list | approve ID | revoke ID] [--port N] [--data-dir D]
+//! ftll machines [--port N] [--data-dir D]
 //! ftll service install [--role up|commander|satellite] [--label L] [--data-dir D] [-- FLAGS…] | uninstall | status | logs
 //! ftll doctor [--port N] [--data-dir D] [--opencode-bin P] [--label L] [--app P]
 //! ftll --version
@@ -42,16 +43,18 @@ commands:
   pair        print a one-time link (and QR code) that pairs another machine or app with this commander
   join        pair this machine with a commander, from the link `ftll pair` printed there
   devices     list, approve or revoke the machines and apps paired with this commander
+  machines    list this commander's machines and how each link travels: direct, LAN or relayed
   service     run up, a commander or a satellite as a launchd or systemd user service
   doctor      check that this machine can run FTLL
   --version   print the version
 
 ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--commander ADDR]
-ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME]
-ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--port N] [--data-dir PATH]
+ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]
+ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--transport iroh|tcp] [--port N] [--data-dir PATH]
 ftll join <ftll://link | host:port> [--role satellite|client] [--name NAME] [--data-dir PATH]
 ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--port N] [--data-dir PATH]
-ftll up [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH]
+ftll machines [--port N] [--data-dir PATH]
+ftll up [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]
 ftll service install [--role up|commander|satellite] [--label LABEL] [--data-dir PATH] [-- ROLE FLAGS…] | uninstall | status | logs [-f]
 ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [--app PATH]";
 
@@ -78,6 +81,7 @@ fn main() -> ExitCode {
         "pair" => trust::pair(rest),
         "join" => trust::join(rest),
         "devices" => trust::devices(rest),
+        "machines" => trust::machines(rest),
         "doctor" => doctor::run(rest),
         "service" => service::run(rest),
         other => {

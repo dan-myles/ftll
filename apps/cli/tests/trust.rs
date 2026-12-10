@@ -2,7 +2,7 @@
 //! `ftll pair`, `ftll join`, `ftll devices` and `ftll satellite`, each on its own data folder, with
 //! TLS on loopback standing in for the LAN. The keychain is the file store (`FTLL_KEYCHAIN=file`),
 //! so a test never touches a real one, and the token can be read back to check what crossed the
-//! wire.
+//! wire. Links are TCP and TLS here (`ftll pair --transport tcp`); `tests/iroh.rs` pairs over iroh.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::SocketAddr;
@@ -69,9 +69,12 @@ impl Trial {
         ftll(&all)
     }
 
-    /// A pairing link from `ftll pair args…`.
+    /// A TCP pairing link from `ftll pair --transport tcp args…`: these tests hold the TCP and
+    /// TLS path to its word; `tests/iroh.rs` covers iroh, the default.
     fn pair(&self, args: &[&str]) -> PairingLink {
-        let output = self.local("pair", args);
+        let mut all = vec!["--transport", "tcp"];
+        all.extend_from_slice(args);
+        let output = self.local("pair", &all);
         assert!(
             output.status.success(),
             "ftll pair failed: {}",
@@ -267,6 +270,7 @@ async fn a_read_client_follows_but_is_refused_message_send() {
             scopes: vec![],
             ttl_secs: None,
             host: None,
+            transport: None,
         }))
         .await
         .unwrap_err();

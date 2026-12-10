@@ -10,6 +10,10 @@
 //!   the same six-word [`phrase`], derived from the commander's fingerprint and the device's key
 //!   (the hash of the token it will use). A machine in between would present another fingerprint,
 //!   so the phrases would differ.
+//! - Over iroh the commander's identity is its [`EndpointId`](crate::iroh::EndpointId) instead, and
+//!   an [`IrohLink`] (`ftll://<endpoint-id>?relay=…&addr=…#<code>`) carries it, how to reach it,
+//!   and the code. QUIC proves the key, so there is no fingerprint; the comparison phrase comes
+//!   from both sides' keys ([`phrase_keys`]).
 
 use std::fmt;
 use std::io;
@@ -185,6 +189,240 @@ pub fn phrase_text(commander: &Fingerprint, device_key: &[u8; 32]) -> String {
     phrase(commander, device_key).join(" ")
 }
 
+/// What a device about to pair presents to the commander's relay, which carries only the
+/// commander's own devices: the hash of its pairing code, so the relay can tell it from a
+/// stranger without the code crossing to it.
+pub fn relay_token(code: &str) -> String {
+    base32::encode(&hash(code))
+}
+
+/// The six words for a device that asked to join over iroh: from the commander's key and the
+/// device's, each proven to the other by QUIC's handshake.
+pub fn phrase_keys(commander: &[u8; 32], device: &[u8; 32]) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"ftll-compare-v2\0");
+    digest.update(commander);
+    digest.update(device);
+    let digest = digest.finalize();
+    let words: [&str; PHRASE_WORDS] = std::array::from_fn(|index| WORDS[usize::from(digest[index])]);
+    words.join(" ")
+}
+
+/// How a device reaches a commander over iroh, as a pairing link says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IrohTarget {
+    pub id: crate::iroh::EndpointId,
+    /// The relay, in the link's words: `None` for none, or a [`RelayHint`].
+    pub relay: RelayHint,
+    /// Direct addresses to try first.
+    pub addrs: Vec<std::net::SocketAddr>,
+}
+
+/// Which relay a link says to use, and how to trust it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RelayHint {
+    /// No relay: direct addresses and the LAN only (`relay=off`, or no `relay`).
+    Off,
+    /// The commander's own relay at this URL, whose TLS key is the commander's (`relay=<url>`).
+    Commander(crate::iroh::RelayUrl),
+    /// n0's public relays and DNS (`relay=n0`).
+    N0,
+    /// A relay the user runs, with a public certificate (`relay=pub:<url>`).
+    Public(crate::iroh::RelayUrl),
+}
+
+impl RelayHint {
+    /// The [`crate::iroh::Relay`] a device uses to reach the commander `owner`.
+    pub fn relay(&self, owner: crate::iroh::EndpointId) -> crate::iroh::Relay {
+        match self {
+            RelayHint::Off => crate::iroh::Relay::Off,
+            RelayHint::Commander(url) => crate::iroh::Relay::Commander {
+                url: url.clone(),
+                owner,
+            },
+            RelayHint::N0 => crate::iroh::Relay::N0,
+            RelayHint::Public(url) => crate::iroh::Relay::Url(url.clone()),
+        }
+    }
+
+    /// The commander's own relay URL, if that is the hint.
+    pub fn url(&self) -> Option<crate::iroh::RelayUrl> {
+        match self {
+            RelayHint::Commander(url) | RelayHint::Public(url) => Some(url.clone()),
+            _ => None,
+        }
+    }
+
+    pub fn parse(text: &str) -> Result<Self, BadLink> {
+        let bad = |what: &str| {
+            BadLink(format!(
+                "the relay in the link ({what:?}) is damaged; copy the whole link again"
+            ))
+        };
+        match text {
+            "" | "off" => Ok(RelayHint::Off),
+            "n0" => Ok(RelayHint::N0),
+            other => {
+                let (public, url) = match other.strip_prefix("pub:") {
+                    Some(url) => (true, url),
+                    None => (false, other),
+                };
+                if !url.starts_with("https://") && !url.starts_with("http://") {
+                    return Err(bad(other));
+                }
+                let url: crate::iroh::RelayUrl = url.parse().map_err(|_| bad(other))?;
+                Ok(if public {
+                    RelayHint::Public(url)
+                } else {
+                    RelayHint::Commander(url)
+                })
+            }
+        }
+    }
+}
+
+impl fmt::Display for RelayHint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RelayHint::Off => f.write_str("off"),
+            RelayHint::N0 => f.write_str("n0"),
+            RelayHint::Commander(url) => f.write_str(url.as_str().trim_end_matches('/')),
+            RelayHint::Public(url) => write!(f, "pub:{}", url.as_str().trim_end_matches('/')),
+        }
+    }
+}
+
+/// A pairing link over iroh: `ftll://<endpoint-id>?relay=<url>&addr=<ip:port>#<code>`. The code
+/// sits in the fragment, as in [`PairingLink`].
+#[derive(Clone, PartialEq, Eq)]
+pub struct IrohLink {
+    pub target: IrohTarget,
+    pub code: String,
+}
+
+/// The code is a secret: debug output never shows it.
+impl fmt::Debug for IrohLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IrohLink")
+            .field("target", &self.target)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Percent-encodes what would end a query value.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'%' | b'&' | b'#' | b'=' | b'?' | b' ' | b'+' => out.push_str(&format!("%{byte:02X}")),
+            _ => out.push(byte as char),
+        }
+    }
+    out
+}
+
+fn unescape(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = text.get(index + 1..index + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+impl IrohTarget {
+    /// The link's text before the fragment.
+    fn base(&self) -> String {
+        let mut text = format!("{SCHEME}{}", self.id);
+        let mut params = Vec::new();
+        if self.relay != RelayHint::Off {
+            params.push(format!("relay={}", escape(&self.relay.to_string())));
+        }
+        for addr in &self.addrs {
+            params.push(format!("addr={}", escape(&addr.to_string())));
+        }
+        if !params.is_empty() {
+            text.push('?');
+            text.push_str(&params.join("&"));
+        }
+        text
+    }
+
+    /// How a device with `secret` sets up its endpoint to reach this commander: its relay, pinned
+    /// to the commander's key when it is the commander's own, and mDNS for the LAN.
+    pub fn options(&self, secret: crate::iroh::SecretKey) -> crate::iroh::Options {
+        let mut options = crate::iroh::Options::new(secret, self.relay.relay(self.id));
+        options.commander = Some(self.id);
+        options
+    }
+
+    /// Where to dial: the id, the relay URL, and the direct addresses.
+    pub fn addr(&self) -> crate::iroh::EndpointAddr {
+        crate::iroh::endpoint_addr(self.id, self.relay.url(), &self.addrs)
+    }
+
+    fn parse(authority: &str, query: Option<&str>) -> Result<Self, BadLink> {
+        let id = crate::iroh::parse_id(authority.trim_end_matches('/')).ok_or_else(|| {
+            BadLink("the commander's key in the link is damaged; copy the whole link again".into())
+        })?;
+        let mut relay = RelayHint::Off;
+        let mut addrs = Vec::new();
+        for pair in query.unwrap_or("").split('&').filter(|pair| !pair.is_empty()) {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            let value = unescape(value).ok_or_else(|| BadLink(format!("{pair:?} in the link is damaged")))?;
+            match key {
+                "relay" => relay = RelayHint::parse(&value)?,
+                "addr" if addrs.len() < MAX_ADDRS => addrs.push(
+                    value
+                        .parse()
+                        .map_err(|_| BadLink(format!("{value:?} in the link is not an address and port")))?,
+                ),
+                "addr" => {}
+                // Hints a later FTLL adds are skipped.
+                _ => {}
+            }
+        }
+        Ok(Self { id, relay, addrs })
+    }
+}
+
+/// `ftll://<key>?relay=…&addr=…`: how to reach the commander, with no code.
+impl fmt::Display for IrohTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.base())
+    }
+}
+
+/// The most direct addresses a link carries.
+pub const MAX_ADDRS: usize = 8;
+
+impl fmt::Display for IrohLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}#{}", self.target.base(), self.code)
+    }
+}
+
+impl FromStr for IrohLink {
+    type Err = BadLink;
+
+    fn from_str(text: &str) -> Result<Self, BadLink> {
+        match Join::from_str(text)? {
+            Join::Iroh(link) => Ok(link),
+            _ => Err(BadLink(
+                "that is not an iroh pairing link (ftll://<key>…#<code>)".into(),
+            )),
+        }
+    }
+}
+
 /// Why a pairing link didn't read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -280,10 +518,11 @@ impl FromStr for PairingLink {
     fn from_str(text: &str) -> Result<Self, BadLink> {
         match Join::from_str(text)? {
             Join::Link(link) => Ok(link),
-            Join::Ask(_) => Err(BadLink(
+            Join::Ask(_) | Join::IrohAsk(_) => Err(BadLink(
                 "the link has no code and fingerprint after #; copy the whole link `ftll pair` printed"
                     .into(),
             )),
+            Join::Iroh(_) => Err(BadLink("that is an iroh pairing link, not a TCP one".into())),
         }
     }
 }
@@ -294,6 +533,10 @@ impl FromStr for PairingLink {
 pub enum Join {
     Link(PairingLink),
     Ask(Endpoint),
+    /// An iroh pairing link: the commander's key, how to reach it, and a code.
+    Iroh(IrohLink),
+    /// Only the commander's key and how to reach it: ask a person there to approve this device.
+    IrohAsk(IrohTarget),
 }
 
 impl FromStr for Join {
@@ -301,7 +544,7 @@ impl FromStr for Join {
 
     fn from_str(text: &str) -> Result<Self, BadLink> {
         let text = text.trim();
-        if text.len() > 512 {
+        if text.len() > 1024 {
             return Err(BadLink("that is far too long to be a pairing link".into()));
         }
         let rest = text.strip_prefix(SCHEME).unwrap_or(text);
@@ -309,6 +552,25 @@ impl FromStr for Join {
             Some((authority, fragment)) => (authority, Some(fragment)),
             None => (rest, None),
         };
+        // `<64 hex>` before any `?` is a commander's iroh key.
+        let (key, query) = match authority.split_once('?') {
+            Some((key, query)) => (key, Some(query)),
+            None => (authority, None),
+        };
+        let key = key.trim_end_matches('/');
+        if key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            let target = IrohTarget::parse(key, query)?;
+            return match fragment.filter(|fragment| !fragment.is_empty()) {
+                None => Ok(Join::IrohAsk(target)),
+                Some(code) if is_code(code) => Ok(Join::Iroh(IrohLink {
+                    target,
+                    code: code.to_owned(),
+                })),
+                Some(_) => Err(BadLink(
+                    "the pairing code in the link is damaged; copy the whole link again".into(),
+                )),
+            };
+        }
         let endpoint = Endpoint::parse(authority.trim_end_matches('/'))?;
         let Some(fragment) = fragment.filter(|fragment| !fragment.is_empty()) else {
             return Ok(Join::Ask(endpoint));
@@ -371,6 +633,17 @@ pub struct Joined {
     pub role: Role,
     /// When it joined, in Unix milliseconds.
     pub joined: i64,
+    // iroh
+    /// The commander's iroh key, when this device joined over iroh. `fingerprint` is then empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    /// The relay, as the pairing link named it ([`RelayHint`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
+    /// The commander's direct addresses, as last known: from the link, then refreshed by each
+    /// connection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub addrs: Vec<String>,
 }
 
 /// The joined record's file name.
@@ -402,7 +675,25 @@ impl Joined {
 
     /// The keychain account holding this device's token for this commander.
     pub fn account(&self) -> String {
-        account(&self.fingerprint, self.role, &self.name)
+        let commander = self.endpoint.as_deref().unwrap_or(&self.fingerprint);
+        account(commander, self.role, &self.name)
+    }
+
+    /// The keychain account holding this device's iroh secret key for this commander.
+    pub fn key_account(&self) -> String {
+        format!("{}.iroh", self.account())
+    }
+
+    /// How to reach the commander over iroh, when this device joined that way.
+    pub fn iroh(&self) -> Option<Result<IrohTarget, BadLink>> {
+        let endpoint = self.endpoint.as_deref()?;
+        Some((|| {
+            let id = crate::iroh::parse_id(endpoint)
+                .ok_or_else(|| BadLink(format!("the commander key {endpoint:?} is damaged")))?;
+            let relay = RelayHint::parse(self.relay.as_deref().unwrap_or("off"))?;
+            let addrs = self.addrs.iter().filter_map(|addr| addr.parse().ok()).collect();
+            Ok(IrohTarget { id, relay, addrs })
+        })())
     }
 
     pub fn pin(&self) -> Option<Fingerprint> {
@@ -588,7 +879,7 @@ mod tests {
                 format!("ftll://h:1/#{}.zz", link.code),
                 "fingerprint in the link is damaged",
             ),
-            ("x".repeat(600), "too long"),
+            ("x".repeat(1100), "too long"),
         ] {
             let error = bad.parse::<Join>().unwrap_err();
             assert!(error.0.contains(says), "{bad:?}: {error}");
@@ -600,5 +891,69 @@ mod tests {
                 .0
                 .contains("no code")
         );
+    }
+
+    #[test]
+    fn iroh_links_round_trip_with_their_hints() {
+        let id = crate::iroh::SecretKey::generate().public();
+        let link = IrohLink {
+            target: IrohTarget {
+                id,
+                relay: RelayHint::Commander("https://192.168.1.4:7421".parse().unwrap()),
+                addrs: vec![
+                    "192.168.1.4:7420".parse().unwrap(),
+                    "[fd7a::1]:7420".parse().unwrap(),
+                ],
+            },
+            code: new_code(),
+        };
+        let text = link.to_string();
+        assert!(
+            text.starts_with(&format!("ftll://{id}?relay=https://192.168.1.4:7421")),
+            "{text}"
+        );
+        assert!(text.ends_with(&format!("#{}", link.code)));
+        assert_eq!(text.parse::<IrohLink>(), Ok(link.clone()));
+        assert!(!format!("{link:?}").contains(&link.code));
+
+        for relay in [
+            RelayHint::Off,
+            RelayHint::N0,
+            RelayHint::Public("https://relay.example.com".parse().unwrap()),
+        ] {
+            let link = IrohLink {
+                target: IrohTarget {
+                    relay,
+                    ..link.target.clone()
+                },
+                ..link.clone()
+            };
+            assert_eq!(link.to_string().parse::<IrohLink>(), Ok(link));
+        }
+
+        // The key alone asks to be approved.
+        assert_eq!(
+            format!("ftll://{id}").parse::<Join>(),
+            Ok(Join::IrohAsk(IrohTarget {
+                id,
+                relay: RelayHint::Off,
+                addrs: Vec::new()
+            }))
+        );
+        let damaged = format!("ftll://{id}#nope").parse::<Join>().unwrap_err();
+        assert!(damaged.0.contains("code"), "{damaged}");
+        let bad_relay = format!("ftll://{id}?relay=gopher://x#{}", link.code)
+            .parse::<Join>()
+            .unwrap_err();
+        assert!(bad_relay.0.contains("relay"), "{bad_relay}");
+    }
+
+    #[test]
+    fn key_phrases_depend_on_both_keys() {
+        let (a, b, c) = ([1u8; 32], [2u8; 32], [3u8; 32]);
+        assert_eq!(phrase_keys(&a, &b), phrase_keys(&a, &b));
+        assert_ne!(phrase_keys(&a, &b), phrase_keys(&a, &c));
+        assert_ne!(phrase_keys(&a, &b), phrase_keys(&c, &b));
+        assert_eq!(phrase_keys(&a, &b).split(' ').count(), PHRASE_WORDS);
     }
 }

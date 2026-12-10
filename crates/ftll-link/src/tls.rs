@@ -154,7 +154,13 @@ impl Acceptor {
     /// Runs the server's TLS handshake on `stream`. The result carries the link's frames
     /// encrypted; its peer is still the address.
     pub async fn accept(&self, stream: Stream) -> io::Result<Stream> {
-        let (reader, writer, peer, keep) = stream.into_parts();
+        let crate::transport::Parts {
+            reader,
+            writer,
+            peer,
+            keep,
+            ..
+        } = stream.into_parts();
         let tls = self.inner.accept(Joined { reader, writer }).await?;
         let (reader, writer) = tokio::io::split(tls);
         let stream = Stream::new(reader, writer, peer);
@@ -298,7 +304,13 @@ impl<D: Dialer> Dialer for TlsDialer<D> {
             .with_no_client_auth();
         let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
         let name = ServerName::try_from(SERVER_NAME).map_err(io::Error::other)?;
-        let (reader, writer, peer, keep) = stream.into_parts();
+        let crate::transport::Parts {
+            reader,
+            writer,
+            peer,
+            keep,
+            ..
+        } = stream.into_parts();
         let tls = match connector.connect(name, Joined { reader, writer }).await {
             Ok(tls) => tls,
             Err(error) => {
@@ -358,7 +370,13 @@ pub enum Sniffed {
 /// Reads the first byte of `stream` to tell TLS from a plaintext link, and hands back the stream
 /// with that byte still to be read. Fails if nothing arrives within `timeout`.
 pub async fn sniff(stream: Stream, timeout: Duration) -> io::Result<(Sniffed, Stream)> {
-    let (mut reader, writer, peer, keep) = stream.into_parts();
+    let crate::transport::Parts {
+        mut reader,
+        writer,
+        peer,
+        keep,
+        ..
+    } = stream.into_parts();
     let mut first = [0u8; 1];
     let read = tokio::time::timeout(timeout, reader.read(&mut first))
         .await

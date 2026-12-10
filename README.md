@@ -13,11 +13,12 @@ FTLL is written in Rust on [Rune](https://github.com/anomalyco/rune), Anomaly's 
 
 ```text
  FTLL app (ftll-desktop; web and mobile later)
-    │  ftll-client ── ftll-link: loopback TCP, or TLS from another machine
+    │  ftll-client ── ftll-link: loopback TCP, or iroh or TLS from another machine
     ▼
  commander (one per fleet; `ftll commander`)   machines, a mirror of every thread; later projects,
     │                                          captains, hub and config
-    │  ftll-link: memory (ftll up), TCP+TLS on LAN or Tailscale, SSH stdio
+    │  ftll-link: memory (ftll up), iroh (QUIC by key; the commander runs its own relay),
+    │  TCP+TLS on LAN or Tailscale, SSH stdio
     ▼
  satellite (one per machine; `ftll satellite`)
     ├─ SQLite event log, threads, checkouts and worktrees
@@ -37,7 +38,7 @@ a commander alone, for satellites started with `--commander ADDR` or paired with
 
 ```text
 apps/desktop          ftll-desktop: the macOS, Windows and Linux app (a thin Rune host)
-apps/cli              ftll: the headless binary (up, satellite, commander, pair, join, devices, service, doctor)
+apps/cli              ftll: the headless binary (up, satellite, commander, pair, join, devices, machines, service, doctor)
 apps/web              the app on WebGPU, connecting to a commander (planned)
 apps/mobile           iOS and Android hosts (planned)
 apps/www              the website (planned)
@@ -45,7 +46,7 @@ crates/ftll-ui        views, state and scenes shared by every host
 crates/ftll-client    an app's connection to a machine and the state it folds
 crates/ftll-design    the design system: tokens, dither, motion, fonts, the rune-kit bridge, the gallery
 crates/ftll-protocol  messages between apps and machines
-crates/ftll-link      machine links: transports, symmetric framing, reconnect, lanes
+crates/ftll-link      machine links: transports (memory, TCP, stdio, iroh), symmetric framing, reconnect, lanes
 crates/ftll-satellite the satellite role: a machine's projects, threads and agent backends
 crates/ftll-commander the commander role: the machine registry and a mirror of every satellite's log
 crates/ftll-store     the event log, its projections and receipts, per-subject migrations
@@ -70,10 +71,12 @@ cargo ftll up                                   # this machine's FTLL: commander
 cargo ftll up --no-opencode                     # ...without an agent backend
 cargo ftll commander --port 7421                # a commander alone (data in ~/.ftll/commander)
 cargo ftll satellite --commander 127.0.0.1:7421 # a satellite on this machine that dials it (local token)
-cargo ftll commander --listen lan               # take other machines' links over TLS (or --listen tailscale)
-cargo ftll pair                                 # on the commander: a one-time link and QR for a satellite
+cargo ftll commander --listen lan               # take other machines' links over iroh and TLS (or --listen tailscale)
+cargo ftll commander --relay commander          # never use n0's relays (default auto: n0 only when unreachable)
+cargo ftll pair                                 # on the commander: a one-time link and QR (iroh; --transport tcp for TLS)
 cargo ftll join 'ftll://…'                      # on the other machine: pair it, then `ftll satellite`
 cargo ftll devices                              # list, approve or revoke paired machines and apps
+cargo ftll machines                             # the machines, and whether each link is direct, LAN or relayed
 cargo ftll doctor                               # check OpenCode, the service, the port, the data folder and FTLL.app
 ftll service install                            # run `ftll up` from login as a launchd agent or systemd user unit
 ftll service status | logs -f | uninstall       # ...and look after it (`--role commander|satellite`, `--label`)
@@ -97,6 +100,7 @@ cargo test --release -p ftll-testkit --test link_latency -- --nocapture      # c
 cargo test --release -p ftll-commander --test latency -- --nocapture         # the commander adds under 2 ms at p99
 cargo test --release -p ftll-ui --lib terminal::tests::frame_budget -- --nocapture  # a 50k-line cat and top-like redraws under 2 ms a frame
 cargo test --release -p ftll-ui --lib a_sidebar_of_500_threads -- --nocapture # a 500-thread sidebar builds in under 2 ms
+cargo test --release -p ftll-link --test lane_load -- --nocapture            # over iroh: chat p99 under 5 ms beside a 100 MB lane, and relayed throughput
 ```
 
 The deterministic simulations run 2,000 seeds in `cargo test`; run the long ones once in release
@@ -109,5 +113,5 @@ FTLL_SIM_SEEDS=50000 FTLL_SIM_THREADS=6 cargo test --release -p ftll-commander -
 
 `ftll up` keeps its data in `~/.ftll/commander` and `~/.ftll/satellite` (`FTLL_DATA_DIR` moves the
 parent; an `~/.ftll` from before the commander moves into `satellite/` on first start) and listens
-on port 7420 (`FTLL_PORT`). It needs `opencode` 2.4.6 on `PATH`. The first build compiles Rune and takes a few
+on port 7420 (`FTLL_PORT`): TCP for apps on this machine, UDP for iroh, and 7421 for its relay. It needs `opencode` 2.4.6 on `PATH`. The first build compiles Rune and takes a few
 minutes.

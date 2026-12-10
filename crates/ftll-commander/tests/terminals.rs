@@ -109,6 +109,7 @@ async fn fleet() -> Fleet {
             addr: addr.to_string(),
             pin: None,
             auth: Some(commander.trust().local_credential()),
+            iroh: None,
         };
         daemon.dial_commander(name, target, Duration::from_millis(50));
         online(&commander, name).await;

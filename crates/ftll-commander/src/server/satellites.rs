@@ -54,7 +54,7 @@ pub async fn serve(
     };
     let registration = match request.decode::<Uplink>() {
         Ok(Uplink::Register(registration)) => registration,
-        Ok(Uplink::ToolCall(_)) => {
+        Ok(Uplink::ToolCall(_) | Uplink::Reach) => {
             let _ = request.fail(RpcError::new(ErrorCode::BadRequest, "register first"));
             link.close("register first");
             return Err(LinkError::closed("the satellite did not register"));
@@ -257,6 +257,13 @@ fn uplink(commander: &Arc<Commander>, machine: &MachineId, request: ftll_link::I
                 let result = crate::tools::Tools::call(&commander, &machine, call).await;
                 let _ = request.reply(&Reply::ToolResult { result });
             });
+        }
+        Ok(Uplink::Reach) => {
+            let target = commander
+                .trust()
+                .iroh_advertised()
+                .map(|(target, _)| target.to_string());
+            let _ = request.reply(&Reply::Reach { target });
         }
         Ok(Uplink::Register(_)) => {
             let _ = request.fail(RpcError::new(

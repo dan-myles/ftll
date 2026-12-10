@@ -2,6 +2,7 @@
 
 pub mod echo;
 
+use ftll_link::iroh::{self as quic, Relay, SecretKey};
 use ftll_link::testing::Chunky;
 use ftll_link::transport::{BoxRead, BoxWrite, memory, stdio, tcp};
 use ftll_link::{Dialer, Incoming, Link, LinkConfig, Stream, Trusted};
@@ -15,9 +16,32 @@ pub enum Transport {
     Memory,
     Tcp,
     Stdio,
+    /// QUIC on loopback, no relay: lanes get streams of their own.
+    Iroh,
 }
 
-pub const ALL: [Transport; 3] = [Transport::Memory, Transport::Tcp, Transport::Stdio];
+pub const ALL: [Transport; 4] = [
+    Transport::Memory,
+    Transport::Tcp,
+    Transport::Stdio,
+    Transport::Iroh,
+];
+
+/// Two iroh endpoints on loopback with no relay and no mDNS: one that takes `ftll/1` links, and
+/// one to dial it from, with the address to dial.
+pub async fn iroh_pair() -> (quic::Endpoint, quic::Endpoint, quic::EndpointAddr) {
+    let endpoint = |accept: bool| async move {
+        let mut options = quic::Options::new(SecretKey::generate(), Relay::Off);
+        options.bind = Some("127.0.0.1:0".parse().unwrap());
+        options.mdns = false;
+        options.accept = accept;
+        quic::bind(options).await.expect("bind iroh")
+    };
+    let acceptor = endpoint(true).await;
+    let dialer = endpoint(false).await;
+    let addr = quic::endpoint_addr(acceptor.id(), None, &acceptor.bound_sockets());
+    (dialer, acceptor, addr)
+}
 
 pub fn commander() -> LinkConfig {
     LinkConfig::new(Role::Commander, "commander")
@@ -79,6 +103,24 @@ pub async fn echo_link(
             .dial()
             .await
             .expect("spawn echo"),
+        Transport::Iroh => {
+            let (dialer, acceptor, addr) = iroh_pair().await;
+            tokio::spawn(async move {
+                let incoming = acceptor.accept().await.expect("incoming");
+                let (theirs, _) = quic::accept(incoming).await.expect("accept iroh");
+                let theirs = shape(theirs, 1);
+                let (_link, incoming, _) =
+                    Link::accept(theirs, satellite(), &Trusted::roles([Role::Commander]))
+                        .await
+                        .expect("accept");
+                echo::serve(incoming, None).await;
+                drop(acceptor);
+            });
+            quic::IrohDialer::new(dialer, addr)
+                .dial()
+                .await
+                .expect("dial iroh")
+        }
     };
     let ours = shape(ours, 2);
     let (link, incoming, welcome) = Link::dial(ours, commander()).await.expect("dial");
@@ -102,5 +144,37 @@ pub async fn memory_pair(dialer: LinkConfig, acceptor: LinkConfig) -> ((Link, In
         (link, incoming)
     });
     let (link, incoming, _) = Link::dial(a, dialer).await.expect("dial");
+    ((link, incoming), accept.await.expect("accept task"))
+}
+
+/// Both ends of a link over iroh on loopback, without echo peers.
+pub async fn iroh_link_pair(
+    dialer: LinkConfig,
+    acceptor: LinkConfig,
+) -> ((Link, Incoming), (Link, Incoming)) {
+    let (ours, theirs, addr) = iroh_pair().await;
+    let accept = tokio::spawn(async move {
+        let incoming = theirs.accept().await.expect("incoming");
+        let (stream, _) = quic::accept(incoming).await.expect("accept iroh");
+        let (link, incoming, _) = Link::accept(
+            stream,
+            acceptor,
+            &Trusted::roles([Role::Commander, Role::Satellite, Role::Client]),
+        )
+        .await
+        .expect("accept");
+        // The accepting endpoint lives as long as its link.
+        let keep = theirs;
+        tokio::spawn({
+            let link = link.clone();
+            async move {
+                link.closed().await;
+                drop(keep);
+            }
+        });
+        (link, incoming)
+    });
+    let stream = quic::IrohDialer::new(ours, addr).dial().await.expect("dial iroh");
+    let (link, incoming, _) = Link::dial(stream, dialer).await.expect("dial");
     ((link, incoming), accept.await.expect("accept task"))
 }

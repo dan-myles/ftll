@@ -31,7 +31,8 @@ const CONNECT: Duration = Duration::from_secs(10);
 /// How often a device waiting for approval asks again.
 const POLL: Duration = Duration::from_secs(1);
 
-pub const PAIR_USAGE: &str = "ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--port N] [--data-dir PATH]";
+pub const PAIR_USAGE: &str = "ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--transport iroh|tcp] [--port N] [--data-dir PATH]";
+pub const MACHINES_USAGE: &str = "ftll machines [--port N] [--data-dir PATH]";
 pub const JOIN_USAGE: &str =
     "ftll join <ftll://link | host:port> [--role satellite|client] [--name NAME] [--data-dir PATH]";
 pub const DEVICES_USAGE: &str =
@@ -282,6 +283,7 @@ pub fn pair(args: Vec<String>) -> ExitCode {
 fn run_pair(args: Vec<String>) -> Result<(), Failure> {
     let mut local = Local::defaults()?;
     let (mut role, mut scopes, mut ttl, mut host) = (Role::Satellite, Vec::new(), None, None);
+    let mut transport = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if local.take(&arg, &mut args)? {
@@ -296,6 +298,11 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
             "--scopes" => scopes = scopes_of(&value("--scopes")?)?,
             "--ttl" => ttl = Some(ttl_of(&value("--ttl")?)?),
             "--host" => host = Some(value("--host")?),
+            "--transport" => {
+                let value = value("--transport")?;
+                ftll_commander::network::Transport::parse(&value).map_err(Failure::Usage)?;
+                transport = Some(if value == "tls" { "tcp".to_owned() } else { value });
+            }
             other => return Err(Failure::Usage(format!("unknown argument {other}"))),
         }
     }
@@ -313,6 +320,7 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
                 scopes,
                 ttl_secs: ttl,
                 host,
+                transport,
             },
         )
         .await?
@@ -342,7 +350,11 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
         "On the new machine, run:\n\n  ftll join{flag} '{}'\n",
         pairing.link
     );
-    println!("Commander fingerprint: {}", pairing.fingerprint);
+    if matches!(pairing.link.parse::<Join>(), Ok(Join::Iroh(_))) {
+        println!("Commander key: {}", pairing.fingerprint);
+    } else {
+        println!("Commander fingerprint: {}", pairing.fingerprint);
+    }
     if let Some(warning) = pairing.warning {
         println!("\nNote: {warning}.");
     }
@@ -530,6 +542,10 @@ fn run_join(args: Vec<String>) -> Result<(), Failure> {
         match join {
             Join::Link(link) => join_with_code(&link, role, &name, &data_dir, &keychain).await,
             Join::Ask(endpoint) => join_by_asking(&endpoint, role, &name, &data_dir, &keychain).await,
+            Join::Iroh(link) => {
+                join_iroh(&link.target, Some(&link.code), role, &name, &data_dir, &keychain).await
+            }
+            Join::IrohAsk(target) => join_iroh(&target, None, role, &name, &data_dir, &keychain).await,
         }
     })
 }
@@ -586,6 +602,9 @@ fn joined(
         name: name.to_owned(),
         role,
         joined: now(),
+        endpoint: None,
+        relay: None,
+        addrs: Vec::new(),
     };
     let replaced = Joined::load(data_dir)
         .ok()
@@ -735,6 +754,260 @@ async fn join_by_asking(
             }
         }
     }
+}
+
+// ftll join over iroh
+
+/// Joins the commander `target` names over iroh: with `code` from a pairing link, or by asking a
+/// person there to approve this device. This device's iroh key and token go in the keychain
+/// first, so a join whose answer was lost can be run again with the same link.
+async fn join_iroh(
+    target: &pairing::IrohTarget,
+    code: Option<&str>,
+    role: Role,
+    name: &str,
+    data_dir: &Path,
+    keychain: &Keychain,
+) -> Result<(), Failure> {
+    let record = Joined {
+        commander: target.id.to_string(),
+        fingerprint: String::new(),
+        name: name.to_owned(),
+        role,
+        joined: now(),
+        endpoint: Some(target.id.to_string()),
+        relay: Some(target.relay.to_string()),
+        addrs: target.addrs.iter().map(ToString::to_string).collect(),
+    };
+    let (account, key_account) = (record.account(), record.key_account());
+    let token = match keychain.get(&account) {
+        Ok(Some(token)) if pairing::is_token(&token) && code.is_some() => token,
+        _ => pairing::new_token(),
+    };
+    // A fresh key for every pairing: a revoked device's key stays refused.
+    let secret = match keychain.get(&key_account) {
+        Ok(Some(text)) if code.is_some() => {
+            ftll_link::iroh::parse_secret(&text).unwrap_or_else(ftll_link::iroh::SecretKey::generate)
+        }
+        _ => ftll_link::iroh::SecretKey::generate(),
+    };
+    let store = store_token(keychain, &account, &token)?;
+    keychain
+        .set(&key_account, &ftll_link::iroh::secret_text(&secret))
+        .map_err(|error| failed(format!("could not keep this device's iroh key: {error}")))?;
+    let device_key = *secret.public().as_bytes();
+    let mut options = target.options(secret);
+    options.relay_token = code.map(pairing::relay_token);
+    let endpoint = ftll_link::iroh::bind(options)
+        .await
+        .map_err(|error| failed(error.to_string()))?;
+    let dialer = ftll_link::iroh::IrohDialer::new(endpoint.clone(), target.addr());
+    let commander = target.id.fmt_short().to_string();
+    let mut credential = match code {
+        Some(code) => Credential::Code {
+            code: code.to_owned(),
+            token: token.clone(),
+        },
+        None => Credential::Ask(token.clone()),
+    };
+    let mut announced = false;
+    let outcome = loop {
+        let attempt = async {
+            let stream = tokio::time::timeout(3 * CONNECT, dialer.dial())
+                .await
+                .map_err(|_| {
+                    LinkError::closed(format!(
+                        "the commander {commander} didn't answer within {}s",
+                        3 * CONNECT.as_secs()
+                    ))
+                })?
+                .map_err(|error| match ftll_link::iroh::refused(&error) {
+                    Some(refusal) => LinkError::Refused(refusal),
+                    None => LinkError::closed(error.to_string()),
+                })?;
+            let mut config = LinkConfig::new(role, name);
+            config.auth = Some(credential.to_auth());
+            config.software = Some(SOFTWARE.into());
+            config.handshake_timeout = CONNECT;
+            let (link, incoming, welcome) = Link::dial(stream, config).await?;
+            drop(incoming);
+            Ok::<_, LinkError>((link, welcome))
+        };
+        match attempt.await {
+            Ok((linked, welcome)) => {
+                linked.close("joined");
+                break Ok(welcome);
+            }
+            Err(LinkError::Refused(refusal)) if refusal.code == RefusalCode::Pending && code.is_none() => {
+                if !announced {
+                    let phrase = pairing::phrase_keys(target.id.as_bytes(), &device_key);
+                    println!(
+                        "Asked the commander {} to let this device join as {}.",
+                        target.id,
+                        a(role)
+                    );
+                    println!("On the commander, run `ftll devices` and check that it shows this phrase:\n");
+                    println!("Phrase: {phrase}\n");
+                    println!(
+                        "Approve it only if the phrases match. Waiting for approval (Ctrl-C to stop)..."
+                    );
+                    announced = true;
+                    credential = Credential::Token(token.clone());
+                }
+                tokio::time::sleep(POLL).await;
+            }
+            Err(error) => break Err(error),
+        }
+    };
+    endpoint.close().await;
+    match outcome {
+        Ok(welcome) => {
+            if announced {
+                println!("Approved.");
+            }
+            let replaced = Joined::load(data_dir)
+                .ok()
+                .flatten()
+                .filter(|old| old.account() != record.account());
+            record.save(data_dir).map_err(|error| {
+                failed(format!(
+                    "joined, but could not save {}: {error}",
+                    data_dir.display()
+                ))
+            })?;
+            println!(
+                "Joined the commander {} (key {}) over iroh as {} named {name}.",
+                welcome.name,
+                target.id,
+                a(role)
+            );
+            match &target.relay {
+                pairing::RelayHint::Commander(url) => println!("Its relay: {url}, pinned to its key."),
+                pairing::RelayHint::N0 => {
+                    println!("Relay: n0's public relays ({}).", ftll_link::iroh::N0_LIMITS)
+                }
+                pairing::RelayHint::Public(url) => println!("Relay: {url}."),
+                pairing::RelayHint::Off => println!("No relay: direct addresses and the LAN only."),
+            }
+            println!("This device's key and token are in {}.", store.describe());
+            if let Some(old) = replaced {
+                println!("This replaces the pairing with the commander {}.", old.commander);
+            }
+            match role {
+                Role::Satellite => println!(
+                    "Start this machine's satellite with `ftll satellite{}` and it links to the commander.",
+                    if data_dir == default_dir(Role::Satellite)?.as_path() {
+                        String::new()
+                    } else {
+                        format!(" --data-dir {}", data_dir.display())
+                    }
+                ),
+                _ => println!("Saved in {}.", data_dir.join(pairing::JOINED).display()),
+            }
+            Ok(())
+        }
+        Err(error) => {
+            if matches!(error, LinkError::Refused(_)) && Joined::load(data_dir).ok().flatten().is_none() {
+                let _ = keychain.delete(&account);
+                let _ = keychain.delete(&key_account);
+            }
+            Err(failed(format!(
+                "could not join the commander {}: {}",
+                target.id,
+                reason(&error)
+            )))
+        }
+    }
+}
+
+// ftll machines
+
+pub fn machines(args: Vec<String>) -> ExitCode {
+    finish(run_machines(args), MACHINES_USAGE)
+}
+
+fn run_machines(args: Vec<String>) -> Result<(), Failure> {
+    let mut local = Local::defaults()?;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if !local.take(&arg, &mut args)? {
+            return Err(Failure::Usage(format!("unknown argument {arg}")));
+        }
+    }
+    let (machines, network) = run(async {
+        let link = local.link("ftll machines").await?;
+        let machines = match request(&link, machine::Command::List).await? {
+            Reply::Machines { machines } => machines,
+            other => return Err(failed(format!("the commander answered {other:?}"))),
+        };
+        let network = match request(&link, machine::Command::Network).await {
+            Ok(Reply::Network { network }) => Some(network),
+            _ => None,
+        };
+        link.close("done");
+        Ok((machines, network))
+    })?;
+    if machines.is_empty() {
+        println!("No machines yet. Pair one with `ftll pair` and `ftll join`.");
+    }
+    for machine in &machines {
+        let status = match machine.status {
+            machine::MachineStatus::Online => match machine.route {
+                Some(route) => format!("online, {}", route.name()),
+                None => "online".to_owned(),
+            },
+            machine::MachineStatus::Offline => {
+                format!("offline, last seen {}", span(machine.last_seen - now()))
+            }
+        };
+        println!("  {}  {} {}  {status}", machine.id, machine.os, machine.arch);
+    }
+    if let Some(network) = network {
+        let clients: Vec<_> = network
+            .links
+            .iter()
+            .filter(|link| link.role == Role::Client)
+            .collect();
+        if !clients.is_empty() {
+            println!("\nApps linked now:");
+            for link in clients {
+                let route = link.route.map(|route| route.name()).unwrap_or("unknown");
+                println!("  {}  over {}, {route}", link.name, link.transport);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Sends `command` on `link` and keeps the link open.
+async fn request(link: &Link, command: machine::Command) -> Result<Reply, Failure> {
+    let id = RequestId(format!(
+        "cli_{}",
+        pairing::base32::encode(&pairing::random::<10>())
+    ));
+    let request = ClientRequest::new(id, Request::Command(Command::Machine(command)));
+    link.request::<_, Reply>(&request)
+        .await
+        .map_err(|error| match error {
+            LinkError::Remote(error) => failed(error.message),
+            other => failed(format!("the commander didn't answer: {other}")),
+        })
+}
+
+/// The commander's network, for `ftll doctor`: `None` when nothing answers.
+pub async fn network(port: u16, data_dir: &Path) -> Option<Result<machine::Network, String>> {
+    let local = Local {
+        port,
+        data_dir: data_dir.to_owned(),
+    };
+    let link = local.link("ftll doctor").await.ok()?;
+    let reply = request(&link, machine::Command::Network).await;
+    link.close("done");
+    Some(match reply {
+        Ok(Reply::Network { network }) => Ok(network),
+        Ok(other) => Err(format!("the commander answered {other:?}")),
+        Err(Failure::Failed(message) | Failure::Usage(message)) => Err(message),
+    })
 }
 
 #[cfg(test)]

@@ -13,8 +13,8 @@ pub const FOLDER: &str = "commander";
 /// Held while a commander runs, so two never share a data folder.
 pub const LOCK: &str = "commander.lock";
 
-pub const USAGE: &str =
-    "ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME]";
+pub const USAGE: &str = "ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] \
+     [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]";
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -25,6 +25,8 @@ pub struct Config {
     pub port: u16,
     pub data_dir: PathBuf,
     pub name: String,
+    /// iroh and its relay.
+    pub network: crate::network::Settings,
 }
 
 fn usage(message: &str) -> std::io::Error {
@@ -54,6 +56,7 @@ impl Config {
             name: std::env::var("FTLL_MACHINE")
                 .or_else(|_| std::env::var("HOSTNAME"))
                 .unwrap_or_else(|_| "commander".into()),
+            network: crate::network::Settings::default(),
         };
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -77,7 +80,10 @@ impl Config {
                         .into()
                 }
                 "--name" => config.name = args.next().ok_or_else(|| usage("--name needs a name"))?,
-                other => return Err(usage(&format!("unknown argument {other}"))),
+                other => match config.network.take(other, &mut args) {
+                    Some(taken) => taken.map_err(|error| usage(&error))?,
+                    None => return Err(usage(&format!("unknown argument {other}"))),
+                },
             }
         }
         Ok(config)

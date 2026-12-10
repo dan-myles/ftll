@@ -124,14 +124,14 @@ pub async fn bind(listen: &Listen, port: u16) -> io::Result<Bound> {
     })
 }
 
-fn is_tailnet(ip: Ipv4Addr) -> bool {
+pub(crate) fn is_tailnet(ip: Ipv4Addr) -> bool {
     let [a, b, ..] = ip.octets();
     a == 100 && (64..128).contains(&b)
 }
 
 /// This machine's LAN address: a private IPv4 address that isn't the tailnet's, or else any
 /// non-loopback IPv4 address.
-fn lan_address() -> Option<IpAddr> {
+pub(crate) fn lan_address() -> Option<IpAddr> {
     let addresses: Vec<Ipv4Addr> = if_addrs::get_if_addrs()
         .ok()?
         .into_iter()

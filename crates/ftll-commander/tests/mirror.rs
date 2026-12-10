@@ -37,6 +37,7 @@ fn local(commander: &Commander, addr: SocketAddr) -> Target {
         addr: addr.to_string(),
         pin: None,
         auth: Some(commander.trust().local_credential()),
+        iroh: None,
     }
 }
 

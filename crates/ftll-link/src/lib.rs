@@ -18,6 +18,7 @@
 mod error;
 pub mod frame;
 mod handshake;
+pub mod iroh;
 pub mod lane;
 mod link;
 pub mod pairing;
@@ -31,7 +32,8 @@ pub use error::LinkError;
 pub use handshake::{Authenticator, Trusted};
 pub use lane::{Lane, LaneReceiver, LaneSender, PendingLane};
 pub use link::{
-    Accepted, Inbound, Incoming, IncomingRequest, Link, LinkConfig, MIN_FRAME, Payload, PendingReply, Remote,
+    Accepted, Inbound, Incoming, IncomingRequest, LOCAL_LANE_WINDOW, LOCAL_RTT, Link, LinkConfig, MIN_FRAME,
+    Payload, PendingReply, Remote,
 };
 pub use reconnect::{Backoff, Cursor, Reconnect, Session, Status, Stopped};
-pub use transport::{Dialer, Stream};
+pub use transport::{Dialer, Mux, Route, RouteInfo, Stream};

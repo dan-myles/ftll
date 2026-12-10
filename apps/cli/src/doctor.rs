@@ -5,7 +5,9 @@
 //! It checks OpenCode's version (on `PATH`, and on the `PATH` an installed service runs with), the
 //! data folder and who can read it, the commander's local token (mode 0600), the launchd or
 //! systemd service (`dev.ftll.<role>`, or `--label`), what holds the port and whether it is the
-//! service, and on macOS that `FTLL.app`'s embedded `ftll` is the version the bundle says.
+//! service, and on macOS that `FTLL.app`'s embedded `ftll` is the version the bundle says. With a
+//! commander running, it reports how other machines reach it: its iroh key, the relay mode and
+//! whether its relay is reachable, and whether each link goes direct, on the LAN or relayed.
 
 use std::io::Write;
 use std::net::{SocketAddr, TcpListener};
@@ -128,6 +130,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
     findings.push(data_dir(&options.data_dir));
     findings.extend(privacy(&options.data_dir));
     findings.push(port_held(options.port, &options.data_dir, &services.running));
+    findings.extend(network(options.port, &options.data_dir));
     findings.extend(bundles(options.app.as_deref()));
     let mut failed = false;
     for finding in &findings {
@@ -389,6 +392,126 @@ fn handshake(addr: SocketAddr, token: Option<String>) -> Option<Answer> {
             Err(_) => None,
         }
     })
+}
+
+/// The running commander's network, if one on this machine answers on `port`.
+fn network(port: u16, data_dir: &Path) -> Vec<Finding> {
+    let Some(commander) = ftll_link::pairing::local_token_near(data_dir)
+        .into_iter()
+        .find(|path| path.exists())
+        .and_then(|path| path.parent().map(Path::to_owned))
+    else {
+        return Vec::new();
+    };
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+        return Vec::new();
+    };
+    let answer = runtime.block_on(async {
+        tokio::time::timeout(PATIENCE, crate::trust::network(port, &commander))
+            .await
+            .ok()
+            .flatten()
+    });
+    match answer {
+        None => Vec::new(),
+        Some(Err(error)) => vec![note(format!(
+            "The commander didn't say how other machines reach it: {error}."
+        ))],
+        Some(Ok(network)) => network_findings(&network),
+    }
+}
+
+/// What `machine.network` says, in sentences.
+fn network_findings(network: &ftll_protocol::machine::Network) -> Vec<Finding> {
+    use ftll_protocol::machine::Route;
+    let mut findings = Vec::new();
+    match &network.endpoint {
+        None => findings.push(note(
+            "Other machines link to this commander over TCP and TLS (`--transport tcp`); iroh is off.".into(),
+        )),
+        Some(key) => {
+            let over = if network.transport == "iroh" {
+                "pairing links name it"
+            } else {
+                "pairing links still name TCP (`--transport tcp`)"
+            };
+            findings.push(ok(format!("The commander's iroh key is {key}; {over}.")));
+            let relay = network.relay.as_deref().unwrap_or("off");
+            let url = network.relay_url.as_deref().unwrap_or("");
+            let mode = relay.trim_start_matches("auto (").trim_end_matches(')');
+            let auto = relay.starts_with("auto");
+            let prefix = if auto { "Relay mode auto" } else { "Relay mode" };
+            match (mode, network.relay_connected) {
+                ("off", _) => findings.push(note(format!(
+                    "{prefix} off: other machines reach this commander only by its address or on the LAN."
+                ))),
+                ("n0", connected) => {
+                    let why = if auto {
+                        " because other machines can't reach this commander's own relay"
+                    } else {
+                        ""
+                    };
+                    let state = match connected {
+                        Some(false) => " It isn't connected to n0 right now.",
+                        _ => "",
+                    };
+                    findings.push(note(format!(
+                        "{prefix}: n0's public relays and DNS{why}. {}.{state}",
+                        capitalize(ftll_link::iroh::N0_LIMITS)
+                    )));
+                }
+                (_, Some(true)) => findings.push(ok(format!(
+                    "{prefix}: {}, at {url}; the commander is connected to it.",
+                    if mode == "commander" {
+                        "its own relay"
+                    } else {
+                        "a relay you run"
+                    }
+                ))),
+                (_, Some(false)) => findings.push(fail(format!(
+                    "{prefix}: the commander can't reach its relay at {url}{}.",
+                    network
+                        .relay_error
+                        .as_deref()
+                        .map(|error| format!(" ({error})"))
+                        .unwrap_or_default()
+                ))),
+                (_, None) => findings.push(note(format!("{prefix}: {mode}, at {url}; not connected yet."))),
+            }
+        }
+    }
+    if let Some(warning) = &network.warning {
+        findings.push(note(format!("{}.", capitalize(warning.trim_end_matches('.')))));
+    }
+    for link in &network.links {
+        let who = match link.role {
+            ftll_protocol::link::Role::Satellite => format!("The satellite {}", link.name),
+            _ => format!("The app {}", link.name),
+        };
+        let route = link.route.map(Route::name).unwrap_or("on an unknown path");
+        match (link.route, link.relayed_secs) {
+            (Some(Route::RelayedN0), Some(secs)) if secs >= 60 => findings.push(note(format!(
+                "{who}: this link is going through n0's free relay because a direct path couldn't be made; \
+                 terminals and large transfers may be slow. To fix it, open a port on the commander (UDP {}) or \
+                 point `--relay <url>` at your own relay.",
+                network
+                    .addrs
+                    .first()
+                    .and_then(|addr| addr.rsplit(':').next())
+                    .unwrap_or("7420")
+            ))),
+            _ => findings.push(ok(format!("{who} links over {}, {route}.", link.transport))),
+        }
+    }
+    findings
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 /// The installed services' findings, and those that are running.
@@ -708,6 +831,74 @@ fn versions(shown: &str, version: Option<String>, embedded: Option<String>) -> F
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_network_reads_as_sentences() {
+        use ftll_protocol::machine::{LinkRoute, Network, Route};
+        let mut network = Network {
+            transport: "iroh".into(),
+            endpoint: Some("ab".repeat(32)),
+            relay: Some("auto (commander)".into()),
+            relay_url: Some("https://203.0.113.9:7421/".into()),
+            relay_connected: Some(true),
+            addrs: vec!["203.0.113.9:7420".into()],
+            links: vec![
+                LinkRoute {
+                    name: "studio".into(),
+                    role: ftll_protocol::link::Role::Satellite,
+                    transport: "iroh".into(),
+                    route: Some(Route::Direct),
+                    relay: None,
+                    relayed_secs: None,
+                },
+                LinkRoute {
+                    name: "laptop".into(),
+                    role: ftll_protocol::link::Role::Client,
+                    transport: "iroh".into(),
+                    route: Some(Route::RelayedN0),
+                    relay: Some("https://use1-1.relay.n0.iroh.link./".into()),
+                    relayed_secs: Some(90),
+                },
+            ],
+            ..Default::default()
+        };
+        let lines: Vec<String> = network_findings(&network)
+            .into_iter()
+            .map(|f| f.sentence)
+            .collect();
+        assert!(lines[0].contains("iroh key is abab"), "{lines:?}");
+        assert!(
+            lines[1].contains("Relay mode auto: its own relay") && lines[1].contains("connected"),
+            "{lines:?}"
+        );
+        assert!(lines[2].contains("studio links over iroh, direct"), "{lines:?}");
+        assert!(
+            lines[3].contains("going through n0's free relay") && lines[3].contains("UDP 7420"),
+            "{lines:?}"
+        );
+
+        network.relay = Some("auto (n0)".into());
+        network.relay_connected = Some(true);
+        let lines: Vec<String> = network_findings(&network)
+            .into_iter()
+            .map(|f| f.sentence)
+            .collect();
+        assert!(
+            lines[1].contains("can't reach this commander's own relay") && lines[1].contains("rate-limited"),
+            "{lines:?}"
+        );
+
+        network.relay = Some("commander".into());
+        network.relay_connected = Some(false);
+        network.relay_error = Some("connection refused".into());
+        let findings = network_findings(&network);
+        assert_eq!(findings[1].verdict, Verdict::Fail);
+        assert!(
+            findings[1].sentence.contains("can't reach its relay"),
+            "{}",
+            findings[1].sentence
+        );
+    }
 
     #[test]
     fn versions_are_read_from_what_opencode_prints() {

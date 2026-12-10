@@ -352,3 +352,27 @@ Accepted the worker's choices:
 - **Must fix.** Any failure in a history with no fault, plus the liveness case: prompts OpenCode holds with nothing to run them.
 - **May defer to S2.** The run-outcome label (failed, interrupted or completed) for runs touched by a server death or daemon restart. For those runs only, the oracle is relaxed to "some terminal outcome, and the transcript stays consistent". Each case gets a pinned seed in S2-BACKLOG.
 - **Time-box.** About 2 hours, then report the remainder for a ruling.
+
+## N1 iroh transport (2026-12-09)
+- **Relay TLS.** The commander's relay uses HTTPS with a self-signed certificate around the commander's own Ed25519 key. Devices check the handshake signature against the key they dialed, through iroh's `custom_server_cert_verifier`; any other relay (n0's, the user's own) is checked against public roots. Reasons: one key pins both the endpoint and its relay, no domain, ACME or CA is needed, and QUIC address discovery, which needs TLS, works. ACME for a user's domain and plain HTTP on a LAN were not needed.
+- **The relay carries only the commander's devices.** It admits the commander, paired or pending device keys, and devices presenting an open pairing code's hash. An open relay on a VPS could otherwise be borrowed.
+- **iroh runs beside TCP.** The TCP listener stays for this machine's apps (local token) and for devices that paired over TCP and TLS. `--transport tcp` makes pairing links TCP again.
+- **A fresh device key per pairing.** A revoked key stays refused, and pairing again means a new key.
+- **Lane window on a local network.** Over QUIC, a lane on a path with a round trip under 5 ms grants 256 KB instead of 1 MB. Measured on this Mac: same throughput (about 150 MB/s on loopback) with chat p99 at about 2.5 ms instead of about 8 ms. Elsewhere it stays 1 MB, so long paths keep their throughput.
+- **Known limit.** Under heavy machine load (load average about 24), the 100 MB direct-iroh p99 varies from 2.4 ms to 20 ms between runs. TCP's p99 on loopback stays near 0.1 ms. QUIC in user space has more scheduling hops.
+- **No protocol bump.** Every protocol change is additive and optional: `machine.network`, `machine.reach`, `Machine.route`, `Device.endpoint` and `device.pair`'s `transport`. Older peers answer the new requests with an error, which callers tolerate.
+
+## Relay mode auto (user, 2026-12-09)
+The user said: "yeah go with auto as default". This replaces the brief's default of `commander`.
+- **`--relay auto` (the default).**
+  - The commander's own relay only, with no n0 relay and no n0 DNS, when other machines can reach the commander: a public address, a VPS, or a tailnet address. Loopback counts too.
+  - n0's public relays and DNS/pkarr when they can't, which means a private LAN address behind NAT. iroh then hole-punches to direct paths.
+  - Same-LAN peers always go direct through mDNS.
+  - Re-checked every 30 s. A change rebinds the endpoint on the same key and port and is logged; links reconnect and resume.
+  - A port-forwarded LAN commander can't be told apart from inside, so it should pass `--relay commander`.
+- **The other modes stay flags.** `--relay commander` never touches n0; `--relay n0`; `--relay <url>`; `--relay off` for the LAN only.
+- **Visibility.** `ftll doctor` and `ftll machines` show each link as direct, LAN, relayed through the commander, or relayed through n0. When a link has sat on n0's relay for a minute, doctor says: "this link is going through n0's free relay because a direct path couldn't be made; terminals and large transfers may be slow". It also suggests opening a port on the commander or pointing `--relay <url>` at your own relay.
+- **Evidence.**
+  - Tests use a local `iroh-relay` standing in for n0 (`FTLL_N0_RELAY`), so they never touch the internet. With the commander unreachable, setup goes through the stand-in and ends up direct.
+  - With the commander reachable, the endpoint has only its own relay and no address lookup, and no DNS query is sent.
+  - A lane forced through a relay arrives intact.

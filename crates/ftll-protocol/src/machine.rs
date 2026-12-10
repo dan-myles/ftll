@@ -38,6 +38,89 @@ pub struct Machine {
     /// Its latest heartbeat while online; `None` before the first and once offline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<Load>,
+    /// How its link reaches the commander now, while online. Never in the log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<Route>,
+}
+
+/// How a link's bytes reach the commander.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Route {
+    /// In the commander's own process, or over this machine's loopback.
+    Local,
+    /// Straight across the local network.
+    Lan,
+    /// Straight across the internet or a VPN.
+    Direct,
+    /// Through a relay, which sees only ciphertext: one the user runs.
+    Relayed,
+    /// Through the commander's own relay.
+    RelayedCommander,
+    /// Through n0's free public relays.
+    RelayedN0,
+}
+
+impl Route {
+    pub fn name(self) -> &'static str {
+        match self {
+            Route::Local => "local",
+            Route::Lan => "lan",
+            Route::Direct => "direct",
+            Route::Relayed => "relayed",
+            Route::RelayedCommander => "relayed via the commander",
+            Route::RelayedN0 => "relayed via n0",
+        }
+    }
+}
+
+/// How the commander takes links from other machines, for `ftll doctor` and `ftll machines`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Network {
+    /// What pairing links name: `iroh` or `tcp`.
+    pub transport: String,
+    /// The commander's iroh key, when it runs iroh.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    /// `commander`, `n0`, a relay's URL, or `off`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
+    /// The relay URL the commander's endpoint uses, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_url: Option<String>,
+    /// Whether the commander's endpoint is connected to its relay now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_connected: Option<bool>,
+    /// Why the relay connection last failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_error: Option<String>,
+    /// The direct addresses pairing links carry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub addrs: Vec<String>,
+    /// Every live link from another machine or app, and its route.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<LinkRoute>,
+    /// What stops other machines from reaching this commander, in a sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+/// One live link and how it travels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkRoute {
+    /// The machine or device name from its handshake.
+    pub name: String,
+    pub role: Role,
+    /// `iroh`, `tcp`, `tls` or `memory`.
+    pub transport: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<Route>,
+    /// The relay's URL, while relayed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<String>,
+    /// How long it has been relayed with no direct path, in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relayed_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +160,10 @@ pub enum Uplink {
     /// An agent on this machine called one of FTLL's tools. Answered [`crate::Reply::ToolResult`].
     #[serde(rename = "hub.tool_call")]
     ToolCall(crate::tool::ToolCall),
+    /// How to reach the commander over iroh now: its key, relay and addresses. Answered
+    /// [`crate::Reply::Reach`]. A satellite keeps it for its next dial.
+    #[serde(rename = "machine.reach")]
+    Reach,
 }
 
 /// A notification a satellite sends its commander.
@@ -94,6 +181,10 @@ pub enum Command {
     /// Every machine the commander knows. Replies [`crate::Reply::Machines`].
     #[serde(rename = "machine.list")]
     List,
+    /// How the commander takes links: its iroh key, relay and each live link's route. Replies
+    /// [`crate::Reply::Network`].
+    #[serde(rename = "machine.network")]
+    Network,
     // Trust
     /// Every paired or pending device. Replies [`crate::Reply::Devices`]. Needs `admin`.
     #[serde(rename = "device.list")]
@@ -111,6 +202,10 @@ pub enum Command {
         ttl_secs: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         host: Option<String>,
+        /// `iroh` or `tcp`: which kind of link to hand out. The commander's own choice when
+        /// `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transport: Option<String>,
     },
     /// Admit a pending device, a client with `scopes` (`read` and `operate` when `None`).
     /// Replies [`crate::Reply::Device`]. Needs `admin`.
@@ -229,6 +324,9 @@ pub struct Device {
     /// Its links open now.
     #[serde(default)]
     pub links: u32,
+    /// Its iroh key, once it has linked over iroh.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
 }
 
 /// The answer to [`Command::DevicePair`].
@@ -386,6 +484,7 @@ mod tests {
             scopes: vec![Scope::Read],
             ttl_secs: None,
             host: None,
+            transport: None,
         });
         let json = serde_json::to_string(&pair).unwrap();
         assert_eq!(

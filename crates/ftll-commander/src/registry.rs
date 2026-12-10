@@ -77,6 +77,7 @@ impl Registry {
                 status: MachineStatus::Online,
                 last_seen: now,
                 load: Some(load),
+                route: None,
             },
         }
     }
