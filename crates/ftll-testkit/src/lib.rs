@@ -398,6 +398,11 @@ impl Backend for Scripted {
         "scripted"
     }
 
+    // Fleet UI
+    async fn version(&self) -> ftll_backend::Result<String> {
+        Ok("scripted 1".into())
+    }
+
     fn capabilities(&self) -> Capabilities {
         let able = self.abilities.load(Ordering::SeqCst);
         Capabilities {

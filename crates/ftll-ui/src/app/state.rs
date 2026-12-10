@@ -36,6 +36,8 @@ pub struct State {
     pub terminal: crate::terminal::Terminals,
     // Approvals
     pub approvals: crate::approvals::Ui,
+    // Fleet UI
+    pub machines: crate::machines::Machines,
 }
 
 impl State {
@@ -46,6 +48,8 @@ impl State {
         self.sidebar_update(&update);
         // Commander: a message its machine couldn't take now.
         self.offline_update(&update);
+        // Fleet UI: answers to pairing, approval, revocation and renames.
+        self.machines_update(&update);
         if let Update::Replied {
             request,
             reply: Reply::Thread { thread },
@@ -102,14 +106,35 @@ impl State {
     }
 
     pub fn new_thread(&mut self, project: ProjectId) {
+        // Fleet UI: a project on several machines asks where the thread runs.
+        if self.pick_machine(&project) {
+            return;
+        }
+        self.create_thread(project, ftll_protocol::placement::Place::Auto);
+    }
+
+    /// Starts a thread in `project` on `on`, and opens it once the machine made it.
+    pub(crate) fn create_thread(&mut self, project: ProjectId, on: ftll_protocol::placement::Place) {
+        use ftll_protocol::placement::{self, Place};
         // git: where the user last chose to start this project's threads.
         let workspace = self.new_thread_workspace(&project);
-        self.open_on_reply = self.send(Command::ThreadCreate {
-            project,
-            title: None,
-            model: None,
-            workspace,
-        });
+        let command = match on {
+            Place::Auto => Command::ThreadCreate {
+                project,
+                title: None,
+                model: None,
+                workspace,
+            },
+            // Fleet UI: a chosen machine.
+            on => Command::Placement(placement::Command::ThreadCreate {
+                project,
+                title: None,
+                model: None,
+                workspace,
+                on,
+            }),
+        };
+        self.open_on_reply = self.send(command);
     }
 
     pub fn select(&mut self, thread: ThreadId) {
@@ -164,6 +189,8 @@ impl State {
             }
             outbox.watch(thread.clone());
         }
+        // Fleet UI: opening a thread leaves the Machines screen.
+        self.machines.open = false;
         // An open thread is a tab, at the end, until it is closed.
         if !self.sidebar.tabs.contains(&thread) {
             self.sidebar.tabs.push(thread.clone());
@@ -207,6 +234,11 @@ impl State {
         };
         let text = self.composer.text.trim().to_owned();
         if text.is_empty() || self.running() {
+            return;
+        }
+        // Fleet UI: a machine known to be offline gets the message when it's back.
+        if crate::machines::thread::selected_offline(self) {
+            self.send_when_back_now();
             return;
         }
         if self.send(Command::MessageSend { thread, text }).is_some() {

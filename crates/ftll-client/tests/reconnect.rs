@@ -59,6 +59,7 @@ async fn a_dropped_connection_resumes_from_the_cursor_and_resends_unanswered_com
             name: "test".into(),
             handshake_timeout: Duration::from_secs(10),
             auth: None,
+            remote: None,
         },
         move |update| {
             let _ = updates.send(update);
@@ -153,6 +154,7 @@ async fn a_daemon_that_never_answers_the_handshake_times_out_and_a_dropped_clien
             name: "test".into(),
             handshake_timeout: Duration::from_millis(300),
             auth: None,
+            remote: None,
         },
         move |update| {
             let _ = updates.send(update);
@@ -178,6 +180,7 @@ async fn a_daemon_that_never_answers_the_handshake_times_out_and_a_dropped_clien
             name: "test".into(),
             handshake_timeout: Duration::from_secs(600),
             auth: None,
+            remote: None,
         },
         move |update| {
             let _ = updates.send(update);

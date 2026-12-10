@@ -436,6 +436,14 @@ impl Backend for OpenCode {
         ID
     }
 
+    // Fleet UI
+    async fn version(&self) -> Result<String> {
+        let client = self
+            .client()
+            .ok_or_else(|| BackendError::Other("no opencode serve to ask".into()))?;
+        client.version().await
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             interrupt: true,

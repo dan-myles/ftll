@@ -24,7 +24,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(banner(s, &th))
         // Approvals: a project's config waits for the user's trust choice.
         .children(approvals::trust_card(s, &th))
-        .child(thread::view(s, &th, window));
+        // Fleet UI: the Machines screen takes the main column while it shows.
+        .child(if s.machines.open {
+            crate::machines::view::view(s, &th)
+        } else {
+            thread::view(s, &th, window)
+        });
     // git and design: the right panel beside the main column.
     let main = row()
         .key("main-row")
@@ -37,6 +42,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Sidebar & thread management
     let mut overlays = sidebar::overlays(s, &th);
     overlays.extend(crate::settings::view(s, &th));
+    // Fleet UI
+    overlays.extend(crate::machines::dialogs::view(s, &th));
     overlays.extend(crate::git::workspace::overlays(s, &th, window));
     // Git actions
     overlays.extend(crate::git::actions_view::overlays(s, &th));
@@ -105,6 +112,8 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     // git: the diff panel, its find, the branch picker and the bar's menus; first, so an open
     // picker gets its arrows.
     crate::settings::on_key(s, key, tx)
+        // Fleet UI: the open dialog's keys.
+        || crate::machines::dialogs::on_key(s, key, tx)
         || crate::git::on_key(s, key, tx)
         // Approvals: the open card's keys (↵ allows once, ⇧↵ always, esc denies), then the mode
         // picker's.

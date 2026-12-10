@@ -9,12 +9,15 @@
 mod controls;
 mod layout;
 mod machine;
+// Fleet UI
+mod pairing;
 mod rows;
 mod surfaces;
 
 pub use controls::*;
 pub use layout::*;
 pub use machine::*;
+pub use pairing::*;
 pub use rows::*;
 pub use surfaces::*;
 

@@ -27,7 +27,9 @@ pub fn required(request: &Request) -> Scope {
         | Request::Unsubscribe { .. }
         | Request::BlobGet { .. }
         // Commander
-        | Request::SubscribeLive { .. } => Scope::Read,
+        | Request::SubscribeLive { .. }
+        // Fleet UI: devices are left out for anyone but an admin.
+        | Request::SubscribeFleet => Scope::Read,
         Request::BlobPut { .. } => Scope::Operate,
         // Only a commander asks a satellite for its log; no client may ask the commander.
         Request::SubscribeLog { .. } => Scope::Admin,
@@ -97,7 +99,9 @@ fn command_scope(command: &Command) -> Scope {
             machine::Command::DeviceList
             | machine::Command::DevicePair { .. }
             | machine::Command::DeviceApprove { .. }
-            | machine::Command::DeviceRevoke { .. } => Scope::Admin,
+            | machine::Command::DeviceRevoke { .. }
+            // Fleet UI
+            | machine::Command::Rename { .. } => Scope::Admin,
         },
         // Loadouts: reading needs `read`; changing loadouts, assignments or secrets needs `admin`.
         Command::Config(command) if command.changes() => Scope::Admin,
@@ -140,6 +144,7 @@ pub fn describe(request: &Request) -> String {
         Request::BlobPut { .. } => "store blobs".into(),
         Request::SubscribeLog { .. } => "follow a machine's log".into(),
         Request::SubscribeLive { .. } => "follow a thread's live status".into(),
+        Request::SubscribeFleet => "follow the fleet".into(),
         // terminal
         Request::TerminalList { .. } => "list terminals".into(),
         Request::TerminalAttach { .. } | Request::TerminalResize { .. } | Request::TerminalClose { .. } => {
@@ -175,6 +180,14 @@ mod tests {
         );
         assert_eq!(required(&command(r#"{"command":"project.list"}"#)), Scope::Read);
         assert_eq!(required(&command(r#"{"command":"machine.list"}"#)), Scope::Read);
+        // Fleet UI: anyone follows the fleet; only an admin renames a machine.
+        assert_eq!(required(&Request::SubscribeFleet), Scope::Read);
+        assert_eq!(
+            required(&command(
+                r#"{"command":"machine.rename","machine":"m","name":"n"}"#
+            )),
+            Scope::Admin
+        );
         assert_eq!(
             required(&command(r#"{"command":"message.send","thread":"t","text":"hi"}"#)),
             Scope::Operate

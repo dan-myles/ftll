@@ -86,7 +86,9 @@ use serde::{Deserialize, Serialize};
 /// `Thread::pr` with the `thread.pr_*` events, and `WorkspaceChoice::PullRequest`.
 /// 20: Executor and the MCP catalog: `executor.*` and `catalog.*` commands, replies and events,
 /// the `executor.mcp` uplink and its reply, and the `executor` MCP transport.
-pub const PROTOCOL_VERSION: u32 = 20;
+/// 22: the Fleet UI: `subscribe_fleet` and `StreamItem::Fleet`, `machine.rename` with
+/// `machine.renamed`, and backend health on the uplink (21 is the composer's).
+pub const PROTOCOL_VERSION: u32 = 22;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

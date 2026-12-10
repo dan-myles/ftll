@@ -62,7 +62,9 @@ pub fn view(s: &State, th: &Theme) -> El {
                 .shrink()
         }))
         // Approvals: the thread's runtime mode, the access chip.
-        .child(crate::approvals::picker(s, th));
+        .child(crate::approvals::picker(s, th))
+        // Fleet UI: the machine it runs on, when that isn't home.
+        .children(crate::machines::thread::chip(s, th));
     glass::card_at(
         th,
         col().key("composer").w_full().max_w(size::MEASURE),

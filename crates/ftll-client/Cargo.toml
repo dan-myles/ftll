@@ -6,6 +6,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+ftll-keychain.workspace = true
 ftll-link.workspace = true
 ftll-protocol.workspace = true
 sha2.workspace = true
@@ -15,6 +16,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 ftll-link.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 
 [lints]

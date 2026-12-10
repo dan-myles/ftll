@@ -81,6 +81,7 @@ impl Bench {
                 name: "latency".into(),
                 handshake_timeout: Duration::from_secs(10),
                 auth: None,
+                remote: None,
             },
             move |update| {
                 let Update::Stream { item, .. } = update else {
@@ -99,7 +100,7 @@ impl Bench {
                             }
                         }
                     }
-                    StreamItem::Shell(_) | StreamItem::Git(_) => {}
+                    StreamItem::Shell(_) | StreamItem::Git(_) | StreamItem::Fleet(_) => {}
                 }
             },
         )

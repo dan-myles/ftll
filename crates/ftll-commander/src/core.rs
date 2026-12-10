@@ -315,6 +315,24 @@ impl Core {
         self.write_machine(vec![event], now, |_| Ok(()))
     }
 
+    // Fleet UI
+    /// A person calls `machine` `label` from now on (`None`: its own name again). Nothing when
+    /// it already is so.
+    pub fn rename(&mut self, machine: &MachineId, label: Option<String>, now: Millis) -> Result<bool> {
+        let Some(known) = self.registry.get(machine) else {
+            return Err(Error::NoMachine(machine.clone()));
+        };
+        if known.label == label {
+            return Ok(false);
+        }
+        let event = machine::Event::Renamed {
+            machine: machine.clone(),
+            label,
+        };
+        self.write_machine(vec![event], now, |_| Ok(()))?;
+        Ok(true)
+    }
+
     pub fn set_load(&mut self, machine: &MachineId, load: Load) {
         self.registry.set_load(machine, load);
     }

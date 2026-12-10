@@ -39,6 +39,7 @@ fn watch(addr: SocketAddr, auth: Option<String>, thread: ThreadId, name: &str) -
             name: name.into(),
             handshake_timeout: Duration::from_secs(10),
             auth,
+            remote: None,
         },
         move |update| {
             let Update::Stream { item, .. } = update else {
@@ -57,7 +58,7 @@ fn watch(addr: SocketAddr, auth: Option<String>, thread: ThreadId, name: &str) -
                         }
                     }
                 }
-                StreamItem::Shell(_) | StreamItem::Git(_) => {}
+                StreamItem::Shell(_) | StreamItem::Git(_) | StreamItem::Fleet(_) => {}
             }
         },
     )

@@ -1,5 +1,6 @@
 //! The rail: the sidebar's destinations as a column of icons at its left edge, inside the same
-//! glass. The Inbox (with an amber count of what waits on you), the Threads and Search.
+//! glass. The Inbox (with an amber count of what waits on you), the Threads, Search and
+//! Machines.
 
 use rune::{Current, El, Tx, col, el};
 
@@ -16,7 +17,8 @@ pub fn waiting(s: &State, layout: &Layout) -> usize {
 }
 
 fn button(th: &Theme, s: &State, view: View, glyph: &'static rune::Icon, label: String) -> El {
-    let on = s.sidebar.view == view;
+    // Fleet UI: the Machines screen is the place showing while it is open.
+    let on = s.sidebar.view == view && !s.machines.open;
     let key = match view {
         View::Inbox => "rail-inbox",
         View::Threads => "rail-threads",
@@ -120,6 +122,8 @@ fn buttons(s: &State, th: &Theme, layout: &Layout) -> El {
             "Threads".into(),
         ))
         .child(button(th, s, View::Search, &icon::SEARCH, "Search".into()))
+        // Fleet UI: the Machines screen.
+        .child(crate::machines::view::rail_button(s, th))
         .child(el().grow(1.0))
         .child(settings)
 }

@@ -14,6 +14,7 @@ fn registration(log: &LogId) -> Registration {
         arch: "aarch64".into(),
         software: "ftll test".into(),
         load: Load::default(),
+        backend: None,
     }
 }
 

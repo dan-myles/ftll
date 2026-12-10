@@ -1,0 +1,239 @@
+//! The Machines screen's scenes: a fleet of three (home, one busy on n0's relay with its loadout
+//! pending, one offline) and a machine asking to join, then each dialog, the new-thread picker,
+//! and a thread whose machine is offline.
+
+use ftll_client::{Topic, Update};
+use ftll_protocol::config::{Kind, MachineState, Rev};
+use ftll_protocol::link::Role;
+use ftll_protocol::machine::{
+    BackendHealth, Device, DeviceStatus, Fleet, FleetMachine, Load, Machine, MachineStatus, Pairing, Route,
+    Scope,
+};
+use ftll_protocol::placement::Checkout;
+use ftll_protocol::{Reply, StreamItem};
+
+use crate::app::State;
+use crate::scenes::SCENE_EPOCH;
+
+const NOW: i64 = SCENE_EPOCH + 4 * 3_600_000;
+
+fn machine(id: &str, os: &str, arch: &str, online: bool, route: Option<Route>, runs: u32) -> Machine {
+    Machine {
+        id: id.into(),
+        name: id.into(),
+        os: os.into(),
+        arch: arch.into(),
+        software: "ftll 0.1.0".into(),
+        log: format!("log_{id}").as_str().into(),
+        status: if online {
+            MachineStatus::Online
+        } else {
+            MachineStatus::Offline
+        },
+        last_seen: if online {
+            NOW
+        } else {
+            NOW - 2 * 3_600_000 - 20 * 60_000
+        },
+        load: online.then_some(Load { running_runs: runs }),
+        route,
+        label: None,
+    }
+}
+
+fn config(id: &str, online: bool, applied: u64) -> MachineState {
+    MachineState {
+        machine: id.into(),
+        online,
+        wanted: Rev(7),
+        wanted_hash: "h7".into(),
+        applied: Some(Rev(applied)),
+        applied_hash: Some(format!("h{applied}")),
+        applied_at: Some(NOW - 600_000),
+        took: None,
+        deadbolt: None,
+        in_sync: applied == 7,
+        error: None,
+        error_at: None,
+        items: [(Kind::Mcp, 3), (Kind::Skill, 2)].into_iter().collect(),
+    }
+}
+
+fn opencode() -> Option<BackendHealth> {
+    Some(BackendHealth {
+        id: "opencode".into(),
+        version: Some("2.4.6".into()),
+        healthy: true,
+        error: None,
+    })
+}
+
+fn device(id: &str, name: &str, role: Role, status: DeviceStatus) -> Device {
+    Device {
+        id: id.into(),
+        name: name.into(),
+        role,
+        scopes: match role {
+            Role::Client => vec![Scope::Read, Scope::Operate],
+            _ => Vec::new(),
+        },
+        status,
+        created: NOW - 86_400_000,
+        last_seen: Some(NOW - 5 * 60_000),
+        phrase: (status == DeviceStatus::Pending).then(|| "cedar banjo atlas cliff amber cloud".into()),
+        links: u32::from(status == DeviceStatus::Active && role == Role::Client),
+        endpoint: None,
+    }
+}
+
+/// The fleet every Machines scene starts from.
+pub fn fleet() -> Fleet {
+    Fleet {
+        commander: "this-mac".into(),
+        home: Some("this-mac".into()),
+        machines: vec![
+            FleetMachine {
+                machine: machine("this-mac", "macos", "aarch64", true, Some(Route::Local), 1),
+                history: vec![
+                    0, 1, 1, 2, 1, 0, 0, 1, 2, 3, 2, 1, 1, 0, 0, 0, 1, 1, 2, 2, 1, 1, 0, 1,
+                ],
+                backend: opencode(),
+                config: Some(config("this-mac", true, 7)),
+            },
+            FleetMachine {
+                machine: machine("studio", "linux", "x86_64", true, Some(Route::RelayedN0), 3),
+                history: vec![
+                    1, 2, 3, 4, 4, 3, 4, 4, 2, 3, 4, 4, 3, 3, 4, 4, 4, 3, 2, 3, 4, 4, 3, 3,
+                ],
+                backend: opencode(),
+                config: Some(config("studio", true, 6)),
+            },
+            FleetMachine {
+                machine: machine("pi", "linux", "aarch64", false, None, 0),
+                history: Vec::new(),
+                backend: None,
+                config: Some(config("pi", false, 6)),
+            },
+        ],
+        devices: vec![
+            device("dev_build", "build-box", Role::Satellite, DeviceStatus::Pending),
+            device("dev_studio", "studio", Role::Satellite, DeviceStatus::Active),
+            device("dev_pi", "pi", Role::Satellite, DeviceStatus::Active),
+            device("dev_laptop", "laptop", Role::Client, DeviceStatus::Active),
+        ],
+        admin: true,
+    }
+}
+
+pub(crate) fn with_fleet(s: &mut State, fleet: Fleet) {
+    s.apply(Update::Stream {
+        topic: Topic::Fleet,
+        item: StreamItem::Fleet(Box::new(fleet)),
+    });
+}
+
+/// The projects scene, its website project held on all three machines and one thread on `pi`.
+fn fleet_projects(s: &mut State) {
+    crate::scenes::projects(s);
+    with_fleet(s, fleet());
+    for project in &mut s.store.shell.projects {
+        if project.id.as_str() == "p-site" {
+            project.checkouts = ["this-mac", "studio", "pi"]
+                .into_iter()
+                .map(|m| Checkout {
+                    machine: m.into(),
+                    path: "/Users/you/src/website".into(),
+                })
+                .collect();
+        }
+    }
+    for thread in &mut s.store.shell.threads {
+        thread.machine = Some(
+            if thread.id.as_str() == "t-copy" {
+                "pi"
+            } else {
+                "this-mac"
+            }
+            .into(),
+        );
+    }
+}
+
+pub fn screen(s: &mut State) {
+    fleet_projects(s);
+    s.open_machines();
+}
+
+pub fn pair(s: &mut State) {
+    screen(s);
+    s.machines.pair = Some(super::Pair {
+        role: Role::Satellite,
+        request: Some("r-pair".into()),
+        pairing: None,
+        error: None,
+    });
+    s.machines.asked.insert("r-pair".into(), super::Asked::Pair);
+    s.apply(Update::Replied {
+        request: "r-pair".into(),
+        reply: Reply::Pairing {
+            pairing: Pairing {
+                link: "ftll://5f0c2a9e4b1d7c3e8a6f2b0d9c4e1a7b3f8d2c6e0a9b4f1d7e3c8a2b6f0d9e4c?relay=n0&addr=192.168.1.20%3A7420#k3v9q2mxw7trp4hn"
+                    .into(),
+                role: Role::Satellite,
+                scopes: Vec::new(),
+                expires: NOW + 15 * 60_000,
+                fingerprint: String::new(),
+                warning: None,
+            },
+        },
+    });
+}
+
+pub fn approve(s: &mut State) {
+    screen(s);
+    s.review("dev_build".into());
+}
+
+pub fn connect(s: &mut State) {
+    screen(s);
+    s.open_connect();
+    if let Some(connect) = &mut s.machines.connect {
+        connect.link = rune::TextEdit::new("ftll://10.0.0.2:7420");
+    }
+    s.connect();
+}
+
+pub fn rename(s: &mut State) {
+    screen(s);
+    s.start_machine_rename("studio".into());
+}
+
+pub fn picker(s: &mut State) {
+    fleet_projects(s);
+    s.machines.places.insert(
+        "p-site".into(),
+        ftll_protocol::placement::Place::Machine {
+            machine: "studio".into(),
+        },
+    );
+    s.pick_machine(&"p-site".into());
+}
+
+/// A thread on `pi`, which is offline, with a message typed.
+pub fn offline_thread(s: &mut State) {
+    crate::offline::scene(s);
+    with_fleet(s, fleet());
+    for thread in &mut s.store.shell.threads {
+        thread.machine = Some(
+            if thread.id.as_str() == "t-sqlite" {
+                "pi"
+            } else {
+                "this-mac"
+            }
+            .into(),
+        );
+    }
+    s.offline.unsent = None;
+    s.store.last_error = None;
+    s.composer = rune::TextEdit::new("Ship it once you're back");
+}

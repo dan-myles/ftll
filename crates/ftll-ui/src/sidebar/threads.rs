@@ -163,6 +163,10 @@ fn worktree_name(path: &str) -> &str {
 /// the machine this window talks to (the home machine). On one machine it is never shown.
 fn away_machine(s: &State, thread: &Thread) -> Option<String> {
     let machine = thread.machine.as_ref()?;
+    // Fleet UI: the fleet names home and what a person called the machine.
+    if let Some(home) = crate::machines::home(s) {
+        return (home != machine).then(|| crate::machines::name_of(s, machine));
+    }
     match &s.store.connection {
         ftll_client::Connection::Connected { machine: home } if home == machine => None,
         _ => Some(machine.to_string()),

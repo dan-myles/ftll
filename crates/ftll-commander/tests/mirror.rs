@@ -147,7 +147,7 @@ fn last_seq(items: &[StreamItem]) -> Option<Seq> {
         StreamItem::Event(record) => Some(record.seq),
         StreamItem::Thread(snapshot) => Some(snapshot.seq),
         StreamItem::Shell(snapshot) => Some(snapshot.seq),
-        StreamItem::Git(_) => None,
+        StreamItem::Git(_) | StreamItem::Fleet(_) => None,
     })
 }
 
@@ -170,7 +170,7 @@ fn folded_text(items: &[StreamItem]) -> String {
                 view = Some(ftll_client::ThreadView::from_snapshot(snapshot.clone()))
             }
             StreamItem::Event(record) => view.as_mut().expect("a snapshot first").apply(record),
-            StreamItem::Shell(_) | StreamItem::Git(_) => {}
+            StreamItem::Shell(_) | StreamItem::Git(_) | StreamItem::Fleet(_) => {}
         }
     }
     let view = view.expect("a snapshot");

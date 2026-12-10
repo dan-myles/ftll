@@ -1790,9 +1790,11 @@ dependencies = [
 name = "ftll-client"
 version = "0.0.1"
 dependencies = [
+ "ftll-keychain",
  "ftll-link",
  "ftll-protocol",
  "sha2 0.10.9",
+ "tempfile",
  "tokio",
  "tracing",
  "uuid",
@@ -1835,6 +1837,7 @@ name = "ftll-design"
 version = "0.0.1"
 dependencies = [
  "png",
+ "qrcode",
  "rune",
  "rune-kit",
 ]

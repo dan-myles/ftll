@@ -6,11 +6,14 @@
 //!   with `AppHandle::update`, so they land on the UI thread.
 //! - [`local`]: starts this machine's FTLL (`ftll up`) when none is running.
 //! - [`terminal`]: terminals on the machine: attach, input, resize, close, across reconnects.
+//! - [`remote`]: a commander on another machine: pairing with it from a link, dialing it pinned.
 //!
 //! The UI never touches the machine; this crate is how it reaches one.
 
 pub mod connection;
 pub mod local;
+// Fleet UI
+pub mod remote;
 pub mod store;
 pub mod terminal;
 
@@ -35,5 +38,23 @@ pub fn local_config(name: &str) -> ClientConfig {
         handshake_timeout: connection::HANDSHAKE_TIMEOUT,
         // Read on the connection's thread before each round of dialing: see `ClientConfig::auth`.
         auth: None,
+        remote: None,
     }
+}
+
+// Fleet UI
+/// What the app connects to: the commander it paired with on another machine
+/// ([`remote::join`]), or else this machine's ([`local_config`]). Blocking: it may ask the OS
+/// keychain, so a host calls it before its window opens.
+pub fn app_config(name: &str) -> ClientConfig {
+    let mut config = local_config(name);
+    let Some(dir) = remote::data_dir() else {
+        return config;
+    };
+    match remote::load(&dir) {
+        Ok(Some(paired)) => config.remote(paired),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "could not read the paired commander; using this machine's"),
+    }
+    config
 }

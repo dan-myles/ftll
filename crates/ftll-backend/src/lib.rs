@@ -158,6 +158,13 @@ pub trait Backend: Send + Sync + 'static {
 
     fn capabilities(&self) -> Capabilities;
 
+    // Fleet UI
+    /// The harness's version, asked of it now: whether it answers is the machine's backend
+    /// health on the Machines screen. Fails when it doesn't answer.
+    fn version(&self) -> impl Future<Output = Result<String>> + Send {
+        async { Err(BackendError::Other("this backend reports no version".into())) }
+    }
+
     fn start_session(&self, request: StartSession) -> impl Future<Output = Result<SessionId>> + Send;
 
     /// Start the agent on `text`, as the daemon's run `run`. Returns once the backend accepted it;

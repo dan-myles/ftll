@@ -108,6 +108,14 @@ pub const SCENES: &[Scene] = &[
     ("git-work-on-pr", crate::git::actions_scenes::work_on_pr),
     // Commander
     ("offline", crate::offline::scene),
+    // Fleet UI
+    ("machines", crate::machines::scenes::screen),
+    ("machines-pair", crate::machines::scenes::pair),
+    ("machines-approve", crate::machines::scenes::approve),
+    ("machines-connect", crate::machines::scenes::connect),
+    ("machines-rename", crate::machines::scenes::rename),
+    ("machines-picker", crate::machines::scenes::picker),
+    ("machines-offline-thread", crate::machines::scenes::offline_thread),
     // terminal
     ("terminal-prompt", crate::terminal::scenes::prompt),
     ("terminal-colours", crate::terminal::scenes::colours),

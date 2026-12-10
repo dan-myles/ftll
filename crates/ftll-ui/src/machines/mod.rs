@@ -1,0 +1,376 @@
+//! Machines: the fleet the commander runs, as a screen the rail opens, and the places a machine
+//! shows up elsewhere in the app.
+//!
+//! - [`view`]: the Machines screen. Each machine with its status, route, load, backend and
+//!   loadout; devices waiting for approval; paired apps.
+//! - [`dialogs`]: pairing a new machine (QR and link), approving one with its phrase, revoking,
+//!   and connecting this app to another commander.
+//! - [`picker`]: which machine a new thread runs on.
+//! - [`thread`]: the open thread's machine, and what the app offers while that machine is offline.
+//!
+//! Everything comes from the commander's fleet stream ([`ftll_client::Topic::Fleet`]); every
+//! action is a command to the commander. Results are bound to the request that asked for them,
+//! so a reply that arrives after its dialog closed changes nothing.
+
+pub mod dialogs;
+pub mod picker;
+pub mod scenes;
+pub mod thread;
+pub mod view;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use ftll_client::Update;
+use ftll_protocol::link::Role;
+use ftll_protocol::machine::{self, DeviceId, Fleet, FleetMachine, MachineStatus, Pairing};
+use ftll_protocol::placement::Place;
+use ftll_protocol::{Command, MachineId, ProjectId, Reply, RequestId};
+use rune::TextEdit;
+
+use crate::app::State;
+
+/// How the app reaches a commander other than this machine's: pairs with the one a link names,
+/// or goes back to this machine's. The host runs it off the UI thread and reports back with
+/// [`State::joined`].
+pub trait Connector {
+    /// Pairs this app with the commander `link` names and switches to it. `attempt` comes back
+    /// with the outcome, so a later attempt's answer is the one that counts.
+    fn join(&self, link: String, attempt: u64);
+    /// Forgets the other commander and connects to this machine's again.
+    fn go_local(&self);
+    /// The commander this app is paired with, when it isn't this machine's.
+    fn remote(&self) -> Option<String>;
+}
+
+/// What the Machines screen and its dialogs hold.
+#[derive(Default)]
+pub struct Machines {
+    /// The screen is showing in the main column.
+    pub open: bool,
+    pub pair: Option<Pair>,
+    /// A pending device whose phrase is being compared.
+    pub approve: Option<DeviceId>,
+    /// A device about to be revoked.
+    pub revoke: Option<DeviceId>,
+    /// A machine being renamed, and the field.
+    pub rename: Option<(MachineId, TextEdit)>,
+    pub connect: Option<Connect>,
+    pub picker: Option<picker::Picker>,
+    /// Where each project's last new thread was asked to run.
+    pub places: HashMap<ProjectId, Place>,
+    /// Requests in flight, and what each was for.
+    asked: HashMap<RequestId, Asked>,
+    /// The last thing that went wrong, said on the screen.
+    pub error: Option<String>,
+    pub connector: Option<Arc<dyn Connector + Send + Sync>>,
+}
+
+/// The pairing dialog: which kind of device, and the link once the commander made one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pair {
+    pub role: Role,
+    /// The request whose answer this dialog shows; any other is stale.
+    pub request: Option<RequestId>,
+    pub pairing: Option<Pairing>,
+    pub error: Option<String>,
+}
+
+/// The "Connect to a commander" dialog.
+#[derive(Debug, Default)]
+pub struct Connect {
+    pub link: TextEdit,
+    /// The attempt running, when one is.
+    pub busy: Option<u64>,
+    pub error: Option<String>,
+    attempts: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Asked {
+    Pair,
+    Approve(DeviceId),
+    Revoke(DeviceId),
+    Rename(MachineId),
+}
+
+/// The pending devices, the machines and the apps, as the screen lists them.
+pub fn fleet(s: &State) -> Option<&Fleet> {
+    s.store.fleet.as_ref()
+}
+
+/// The machine `id` as the fleet last said, if it knows it.
+pub fn machine<'a>(s: &'a State, id: &MachineId) -> Option<&'a FleetMachine> {
+    fleet(s)?.machine(id)
+}
+
+/// The name the app calls machine `id`.
+pub fn name_of(s: &State, id: &MachineId) -> String {
+    machine(s, id).map_or_else(|| id.to_string(), |m| m.machine.display_name().to_owned())
+}
+
+/// Whether machine `id` is known to be offline. Unknown machines are not: nothing says so.
+pub fn is_offline(s: &State, id: &MachineId) -> bool {
+    machine(s, id).is_some_and(|m| m.machine.status == MachineStatus::Offline)
+}
+
+/// The fleet's home machine: `ftll up`'s own satellite.
+pub fn home(s: &State) -> Option<&MachineId> {
+    fleet(s)?.home.as_ref()
+}
+
+/// How long ago `then` was, at `now`, in a few characters: "4 min", "2 h", "3 d".
+pub fn ago(now: i64, then: i64) -> String {
+    let minutes = (now - then).max(0) / 60_000;
+    match minutes {
+        0 => "under a minute".into(),
+        1..60 => format!("{minutes} min"),
+        60..1_440 => format!("{} h", minutes / 60),
+        _ => format!("{} d", minutes / 1_440),
+    }
+}
+
+impl State {
+    // The screen
+
+    pub fn open_machines(&mut self) {
+        self.machines.open = true;
+        self.machines.error = None;
+    }
+
+    pub fn close_machines(&mut self) {
+        self.machines.open = false;
+        self.machines.rename = None;
+    }
+
+    pub fn toggle_machines(&mut self) {
+        if self.machines.open {
+            self.close_machines();
+        } else {
+            self.open_machines();
+        }
+    }
+
+    fn ask(&mut self, command: Command, asked: Asked) -> Option<RequestId> {
+        let id = self.send(command)?;
+        self.machines.asked.insert(id.clone(), asked);
+        Some(id)
+    }
+
+    // Pairing
+
+    /// Opens the pairing dialog and asks the commander for a link for a new machine.
+    pub fn pair_machine(&mut self) {
+        self.pair(Role::Satellite);
+    }
+
+    /// Asks for a link for a device in `role`, replacing any the dialog showed.
+    pub fn pair(&mut self, role: Role) {
+        self.machines.pair = Some(Pair {
+            role,
+            request: None,
+            pairing: None,
+            error: None,
+        });
+        let request = self.ask(
+            Command::Machine(machine::Command::DevicePair {
+                role,
+                scopes: Vec::new(),
+                ttl_secs: None,
+                host: None,
+                transport: None,
+            }),
+            Asked::Pair,
+        );
+        if let Some(pair) = &mut self.machines.pair {
+            pair.request = request;
+            if pair.request.is_none() {
+                pair.error = self.notice.take();
+            }
+        }
+    }
+
+    pub fn close_pair(&mut self) {
+        self.machines.pair = None;
+    }
+
+    // Approval
+
+    /// Opens the comparison for pending device `device`.
+    pub fn review(&mut self, device: DeviceId) {
+        self.machines.approve = Some(device);
+    }
+
+    pub fn cancel_review(&mut self) {
+        self.machines.approve = None;
+    }
+
+    /// Admits the device under review: its phrase matched.
+    pub fn approve(&mut self) {
+        let Some(device) = self.machines.approve.take() else {
+            return;
+        };
+        self.ask(
+            Command::Machine(machine::Command::DeviceApprove {
+                device: device.clone(),
+                scopes: None,
+            }),
+            Asked::Approve(device),
+        );
+    }
+
+    // Revocation
+
+    pub fn ask_revoke(&mut self, device: DeviceId) {
+        self.machines.revoke = Some(device);
+    }
+
+    pub fn cancel_revoke(&mut self) {
+        self.machines.revoke = None;
+    }
+
+    pub fn revoke(&mut self) {
+        let Some(device) = self.machines.revoke.take() else {
+            return;
+        };
+        self.ask(
+            Command::Machine(machine::Command::DeviceRevoke {
+                device: device.clone(),
+            }),
+            Asked::Revoke(device),
+        );
+    }
+
+    // Renaming
+
+    pub fn start_machine_rename(&mut self, id: MachineId) {
+        let current = name_of(self, &id);
+        self.machines.rename = Some((id, TextEdit::new(current)));
+    }
+
+    pub fn cancel_machine_rename(&mut self) {
+        self.machines.rename = None;
+    }
+
+    /// Saves the name being typed. Nothing goes when it is unchanged; a bad one says why.
+    pub fn save_machine_rename(&mut self) {
+        let Some((id, edit)) = self.machines.rename.take() else {
+            return;
+        };
+        let name = edit.text.trim().to_owned();
+        if name == name_of(self, &id) {
+            return;
+        }
+        if let Err(error) = machine::label_of(&name) {
+            self.machines.error = Some(error);
+            self.machines.rename = Some((id, edit));
+            return;
+        }
+        self.ask(
+            Command::Machine(machine::Command::Rename {
+                machine: id.clone(),
+                name,
+            }),
+            Asked::Rename(id),
+        );
+    }
+
+    // Answers
+
+    pub(crate) fn machines_update(&mut self, update: &Update) {
+        let (request, outcome) = match update {
+            Update::Replied { request, reply } => (request, Ok(reply)),
+            Update::Failed { request, error, .. } => (request, Err(error)),
+            _ => return,
+        };
+        let Some(asked) = self.machines.asked.remove(request) else {
+            return;
+        };
+        let m = &mut self.machines;
+        match (asked, outcome) {
+            (Asked::Pair, outcome) => {
+                // Only the dialog's own request: a closed or re-asked dialog drops the old answer.
+                let Some(pair) = m.pair.as_mut().filter(|p| p.request.as_ref() == Some(request)) else {
+                    return;
+                };
+                match outcome {
+                    Ok(Reply::Pairing { pairing }) => pair.pairing = Some(pairing.clone()),
+                    Ok(other) => pair.error = Some(format!("The commander answered {other:?}.")),
+                    Err(error) => pair.error = Some(error.message.clone()),
+                }
+            }
+            (Asked::Approve(_) | Asked::Revoke(_), Ok(_)) => m.error = None,
+            (Asked::Approve(device), Err(error)) => {
+                m.error = Some(format!("Could not approve {device}: {}", error.message));
+            }
+            (Asked::Revoke(device), Err(error)) => {
+                m.error = Some(format!("Could not revoke {device}: {}", error.message));
+            }
+            (Asked::Rename(_), Ok(_)) => m.error = None,
+            (Asked::Rename(id), Err(error)) => {
+                m.error = Some(format!("Could not rename {id}: {}", error.message));
+            }
+        }
+    }
+
+    // Connecting to a commander
+
+    pub fn open_connect(&mut self) {
+        self.machines.connect = Some(Connect::default());
+    }
+
+    pub fn close_connect(&mut self) {
+        self.machines.connect = None;
+    }
+
+    /// Pairs with the commander the pasted link names. The link is checked here first, so a
+    /// typo says so at once.
+    pub fn connect(&mut self) {
+        let connector = self.machines.connector.clone();
+        let Some(connect) = &mut self.machines.connect else {
+            return;
+        };
+        if connect.busy.is_some() {
+            return;
+        }
+        let link = connect.link.text.trim().to_owned();
+        if let Err(error) = ftll_client::remote::check(&link) {
+            connect.error = Some(error);
+            return;
+        }
+        let Some(connector) = connector else {
+            connect.error = Some("This app can't reach another commander from here.".into());
+            return;
+        };
+        connect.attempts += 1;
+        connect.busy = Some(connect.attempts);
+        connect.error = None;
+        connector.join(link, connect.attempts);
+    }
+
+    /// What became of join `attempt`: `Ok` with the commander's name once linked.
+    pub fn joined(&mut self, attempt: u64, outcome: Result<String, String>) {
+        let Some(connect) = self.machines.connect.as_mut().filter(|c| c.busy == Some(attempt)) else {
+            return;
+        };
+        connect.busy = None;
+        match outcome {
+            Ok(commander) => {
+                self.machines.connect = None;
+                self.notice = Some(format!("Connected to the commander {commander}."));
+            }
+            Err(error) => connect.error = Some(error),
+        }
+    }
+
+    /// Back to this machine's commander.
+    pub fn go_local(&mut self) {
+        if let Some(connector) = self.machines.connector.clone() {
+            connector.go_local();
+        }
+        self.machines.connect = None;
+    }
+}

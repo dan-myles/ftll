@@ -142,6 +142,12 @@ async fn register(
     if let Err(error) = mirror::path(std::path::Path::new(""), &registration.log) {
         return Err(RpcError::new(ErrorCode::BadRequest, error.to_string()));
     }
+    // Fleet UI: its first sample and its backend as the link comes up.
+    let (machine, runs) = (registration.machine.clone(), registration.load.running_runs);
+    if let Some(health) = registration.backend.clone() {
+        commander.fleet().backend(&machine, health);
+    }
+    commander.fleet().load(&machine, runs, ftll_store::now());
     commander
         .with(move |inner: &mut Inner| inner.core.register(registration, name, ftll_store::now()))
         .await
@@ -205,14 +211,14 @@ async fn feed(
             continue;
         }
         let fresh = !batch.is_empty();
-        let (log, machine) = (log.clone(), machine.clone());
+        let (log, linked) = (log.clone(), machine.clone());
         let ingested = commander
             .with(move |inner| {
-                if !inner.core.is_current(&machine, generation) {
+                if !inner.core.is_current(&linked, generation) {
                     return Err(crate::Error::Superseded);
                 }
                 if let Some(load) = load {
-                    inner.core.set_load(&machine, load);
+                    inner.core.set_load(&linked, load);
                 }
                 if !batch.is_empty() {
                     inner.core.ingest(&log, generation, batch)?;
@@ -220,6 +226,12 @@ async fn feed(
                 Ok(())
             })
             .await;
+        // Fleet UI: the meter's sample, once the registry took it.
+        if let (Ok(()), Some(load)) = (&ingested, load) {
+            commander
+                .fleet()
+                .load(machine, load.running_runs, ftll_store::now());
+        }
         match ingested {
             Ok(()) if fresh => commander.mirrored(),
             Ok(()) => {}
@@ -254,7 +266,15 @@ impl Feeding<'_> {
                 let (commander, machine) = (self.commander.clone(), self.machine.clone());
                 tokio::spawn(async move {
                     crate::loadout::push::record_applied(&commander, &machine, rev, &hash, took, None).await;
+                    // Fleet UI: drift may be gone.
+                    commander.fleet().touch();
                 });
+            }
+            // Fleet UI: the backend's health is the fleet's, not the log's.
+            Inbound::Notify(payload)
+                if let Ok(UplinkNotice::Backend(health)) = payload.decode::<UplinkNotice>() =>
+            {
+                self.commander.fleet().backend(self.machine, health);
             }
             Inbound::Notify(payload) => {
                 notice(payload, self.subscription, self.relays, self.batch, self.load)
@@ -354,7 +374,7 @@ fn notice(
     }
     match payload.decode::<UplinkNotice>() {
         Ok(UplinkNotice::Load(reported)) => *load = Some(reported),
-        Ok(UplinkNotice::ConfigApplied { .. }) => {}
+        Ok(UplinkNotice::ConfigApplied { .. } | UplinkNotice::Backend(_)) => {}
         Err(error) => tracing::debug!(%error, "ignored a notification from a satellite"),
     }
 }

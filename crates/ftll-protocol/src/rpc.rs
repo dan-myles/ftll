@@ -116,6 +116,11 @@ pub enum Request {
     TerminalList {
         thread: ThreadId,
     },
+    // Fleet UI
+    /// The fleet: every machine with its status, route, load, backend and loadout, and (for an
+    /// `admin` client) every device. [`StreamItem::Fleet`] now, then again whenever it changes.
+    /// A commander's only.
+    SubscribeFleet,
 }
 
 /// The payload of every link notification a machine sends a client.
@@ -139,6 +144,10 @@ pub enum StreamItem {
     /// A thread subscription's workspace status, first when it starts and again whenever it
     /// changes. Not in the log: a resumed subscription gets the current one.
     Git(crate::git::GitStatus),
+    // Fleet UI
+    /// The whole fleet, first when the subscription starts and again on each change. Not in the
+    /// log: it moves no cursor.
+    Fleet(Box<crate::machine::Fleet>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

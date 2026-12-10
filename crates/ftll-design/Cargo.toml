@@ -11,6 +11,7 @@ path = "src/bin/gallery/main.rs"
 
 [dependencies]
 png.workspace = true
+qrcode.workspace = true
 rune.workspace = true
 rune-kit = { workspace = true, features = ["markdown"] }
 

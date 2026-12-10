@@ -835,7 +835,7 @@ pub async fn command(
 ) -> Option<Result<Reply, RpcError>> {
     let (trust, identity, command) = (trust.clone(), identity.clone(), command.clone());
     let outcome = tokio::task::spawn_blocking(move || match command {
-        machine::Command::List | machine::Command::Network => None,
+        machine::Command::List | machine::Command::Network | machine::Command::Rename { .. } => None,
         machine::Command::DeviceList => Some(trust.list().map(|devices| Reply::Devices { devices })),
         machine::Command::DevicePair {
             role,

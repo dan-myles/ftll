@@ -46,7 +46,13 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
         // column, its left edge on the column's.
         bar = bar
             .child(left.w(open_width))
-            .children(crate::thread::header_in_bar(s).then(|| {
+            // Fleet UI: the Machines screen's own title row.
+            .children(
+                s.machines
+                    .open
+                    .then(|| crate::machines::view::bar_title(s, th).grow(1.0).shrink().w(0.0)),
+            )
+            .children((!s.machines.open && crate::thread::header_in_bar(s)).then(|| {
                 crate::thread::header(s, th, window, true)
                     .grow(1.0)
                     .shrink()

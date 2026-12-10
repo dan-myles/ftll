@@ -471,7 +471,10 @@ fn footer(s: &State, th: &Theme) -> El {
     if any {
         footer = footer.child(notes);
     }
-    footer.child(composer::view(s, th))
+    // Fleet UI: the thread's machine is offline.
+    footer
+        .children(crate::machines::thread::strip(s, th))
+        .child(composer::view(s, th))
 }
 
 /// No thread open: a bar to hold the window by, and a card whose top band is a dither landscape,

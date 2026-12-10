@@ -83,6 +83,10 @@ async fn handle(
             if let Command::Machine(machine) = &command
                 && let Some(outcome) = auth::command(commander.trust(), identity, machine).await
             {
+                // Fleet UI: a device paired, approved or revoked shows at once.
+                if outcome.is_ok() {
+                    commander.fleet().touch();
+                }
                 let _ = answer(incoming, outcome);
                 return;
             }
@@ -155,6 +159,8 @@ async fn handle(
         Request::SubscribeThread { thread, after } => {
             subscriptions::thread(commander, incoming, link, &id, thread, after).await
         }
+        // Fleet UI
+        Request::SubscribeFleet => super::fleet::subscribe(commander, identity, incoming, link, &id).await,
     };
     if let Some(task) = started {
         subscriptions.insert(id, task);

@@ -68,7 +68,7 @@ impl FakeCommander {
         }
     }
 
-    /// The next event on the log feed, skipping heartbeats.
+    /// The next event on the log feed, skipping heartbeats and backend health.
     async fn next_event(&mut self) -> EventRecord {
         loop {
             let inbound = tokio::time::timeout(WAIT, self.incoming.next())
@@ -85,7 +85,11 @@ impl FakeCommander {
                 return record;
             }
             let notice: UplinkNotice = payload.decode().unwrap();
-            assert!(matches!(notice, UplinkNotice::Load(_)), "{notice:?}");
+            // Fleet UI: the backend's health rides each heartbeat beside the load.
+            assert!(
+                matches!(notice, UplinkNotice::Load(_) | UplinkNotice::Backend(_)),
+                "{notice:?}"
+            );
         }
     }
 }

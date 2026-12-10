@@ -15,6 +15,8 @@
 //! - [`relay`]: the commander's own iroh relay, run in this process.
 //! - [`core`]: the state and every change to it, in SQLite, synchronous.
 //! - [`registry`]: machines, their status and load.
+//! - [`fleet`]: what the Machines screen shows: load over the last hour, backend health, and the
+//!   whole fleet for `subscribe_fleet`.
 //! - [`mirror`]: one satellite log's mirror.
 //! - [`placement`]: logical projects, where threads run, and what clients see of both.
 //! - [`outbox`]: commands queued for a machine that is offline (`delivery: when_online`).
@@ -35,6 +37,7 @@ pub mod catalog;
 pub mod config;
 pub mod core;
 pub mod executor;
+pub mod fleet;
 pub mod listen;
 pub mod loadout;
 pub mod mirror;
@@ -67,6 +70,9 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("{0}")]
     Io(#[from] std::io::Error),
+    // Fleet UI
+    #[error("no machine {0} in this fleet")]
+    NoMachine(ftll_protocol::MachineId),
     #[error("{0} is not a log id this commander can keep a mirror for")]
     BadLog(LogId),
     #[error("no mirror of {0}")]

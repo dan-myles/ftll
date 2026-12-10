@@ -99,6 +99,22 @@ pub async fn command(
         Command::Machine(machine::Command::Network) => Ok(Reply::Network {
             network: crate::network::status(commander),
         }),
+        // Fleet UI
+        Command::Machine(machine::Command::Rename { machine, name }) => {
+            let label =
+                machine::label_of(&name).map_err(|error| RpcError::new(ErrorCode::BadRequest, error))?;
+            let renamed = commander
+                .with(move |inner| inner.core.rename(&machine, label, ftll_store::now()))
+                .await
+                .map_err(|error| match error {
+                    crate::Error::NoMachine(_) => RpcError::new(ErrorCode::NotFound, error.to_string()),
+                    error => internal(error),
+                })?;
+            if renamed {
+                commander.fleet().touch();
+            }
+            Ok(Reply::Accepted)
+        }
         Command::ProjectList => Ok(Reply::Projects {
             projects: commander.read(|core| core.projects()).await.map_err(internal)?,
         }),

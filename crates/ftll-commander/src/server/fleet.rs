@@ -1,0 +1,114 @@
+//! `subscribe_fleet`: the whole [`Fleet`] now, then again whenever it changes, for the Machines
+//! screen. It wakes on a link coming or going, a heartbeat, a device or name changing, and every
+//! [`crate::fleet::RECHECK`] for what moves without telling (routes, loadout drift), and sends
+//! only when the fleet differs from what this client last got.
+
+use std::sync::Arc;
+
+use ftll_link::{IncomingRequest, Link, Payload};
+use ftll_protocol::machine::{Fleet, Scope};
+use ftll_protocol::{ErrorCode, Notification, Reply, RequestId, RpcError, StreamItem};
+use tokio::task::AbortHandle;
+
+use super::Commander;
+use crate::auth::Identity;
+
+fn internal(error: impl std::fmt::Display) -> RpcError {
+    RpcError::new(ErrorCode::Internal, error.to_string())
+}
+
+/// The fleet as `admin` (or not) sees it now.
+pub async fn snapshot(commander: &Arc<Commander>, admin: bool) -> Result<Fleet, RpcError> {
+    let (mut machines, config) = commander
+        .read(|core| (core.machines(), crate::loadout::machine_states(core)))
+        .await;
+    let config = config?;
+    for machine in &mut machines {
+        machine.route = commander.route_of(&machine.id);
+    }
+    let devices = if admin {
+        let trust = commander.trust().clone();
+        tokio::task::spawn_blocking(move || trust.list())
+            .await
+            .map_err(internal)??
+    } else {
+        Vec::new()
+    };
+    Ok(commander.fleet().fleet(
+        commander.name().to_owned(),
+        commander.home().cloned(),
+        machines,
+        config,
+        devices,
+        admin,
+        ftll_store::now(),
+    ))
+}
+
+fn payload(id: &RequestId, fleet: Fleet) -> Result<Payload, RpcError> {
+    Payload::json(&Notification::Stream {
+        subscription: id.clone(),
+        item: StreamItem::Fleet(Box::new(fleet)),
+    })
+    .map_err(internal)
+}
+
+pub async fn subscribe(
+    commander: &Arc<Commander>,
+    identity: &Identity,
+    incoming: IncomingRequest,
+    link: &Link,
+    id: &RequestId,
+) -> Option<AbortHandle> {
+    let admin = identity.has(Scope::Admin);
+    // Subscribed to the signals before the first read, so a change between them is not missed.
+    let mut links = commander.link_changes();
+    let mut changes = commander.fleet().changes();
+    let first = match snapshot(commander, admin).await {
+        Ok(fleet) => fleet,
+        Err(error) => {
+            let _ = incoming.fail(error);
+            return None;
+        }
+    };
+    let initial = match payload(id, first.clone()) {
+        Ok(initial) => initial,
+        Err(error) => {
+            let _ = incoming.fail(error);
+            return None;
+        }
+    };
+    incoming.reply(&Reply::Subscribed).ok()?;
+    let (commander, link, id) = (commander.clone(), link.clone(), id.clone());
+    let task = tokio::spawn(async move {
+        if !super::subscriptions::send(&link, initial).await {
+            return;
+        }
+        let mut last = first;
+        loop {
+            tokio::select! {
+                changed = links.changed() => if changed.is_err() { return },
+                changed = changes.changed() => if changed.is_err() { return },
+                () = tokio::time::sleep(crate::fleet::RECHECK) => {}
+            }
+            let fleet = match snapshot(&commander, admin).await {
+                Ok(fleet) => fleet,
+                Err(error) => {
+                    tracing::warn!(%error, "could not read the fleet for a subscriber");
+                    continue;
+                }
+            };
+            if fleet == last {
+                continue;
+            }
+            let Ok(next) = payload(&id, fleet.clone()) else {
+                continue;
+            };
+            if !super::subscriptions::send(&link, next).await {
+                return;
+            }
+            last = fleet;
+        }
+    });
+    Some(task.abort_handle())
+}

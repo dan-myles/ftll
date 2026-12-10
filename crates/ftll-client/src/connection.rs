@@ -98,6 +98,19 @@ pub struct ClientConfig {
     /// round of dialing, so a commander started after the app is still reached; this is the
     /// fallback when there is none.
     pub auth: Option<String>,
+    // Fleet UI
+    /// A commander on another machine, dialed pinned to its key or certificate instead of `addr`.
+    pub remote: Option<crate::remote::Remote>,
+}
+
+impl ClientConfig {
+    // Fleet UI
+    /// Connects to `remote` instead: no local launch, its token as the credential.
+    pub fn remote(&mut self, remote: crate::remote::Remote) {
+        self.launch = None;
+        self.auth = Some(remote.auth());
+        self.remote = Some(remote);
+    }
 }
 
 /// The outcome of a blob request: the bytes or the blob's id, or why not.
@@ -238,7 +251,10 @@ async fn run(
         tcp: TcpDialer::new(config.addr.to_string()),
         launch: config.launch.clone(),
         launched: launched.clone(),
+        // Fleet UI
+        remote: config.remote.as_ref().map(crate::remote::Remote::dialer),
     };
+    let target = dialer.describe();
     let mut link = LinkConfig::new(Role::Client, config.name.clone());
     link.handshake_timeout = config.handshake_timeout;
     link.max_frame = MAX_FRAME;
@@ -276,7 +292,7 @@ async fn run(
                 emit(
                     &sink,
                     Update::Disconnected {
-                        reason: format!("FTLL at {} refused this app: {}", config.addr, refusal.reason),
+                        reason: format!("{target} refused this app: {}", refusal.reason),
                     },
                 );
                 tokio::select! {
@@ -314,10 +330,17 @@ struct MachineDialer {
     /// Set once `ftll up` was started; cleared when a link comes up, so losing a machine that
     /// worked may start a fresh one.
     launched: Arc<AtomicBool>,
+    // Fleet UI
+    /// Dials a paired commander on another machine instead.
+    remote: Option<crate::remote::RemoteDialer>,
 }
 
 impl Dialer for MachineDialer {
     async fn dial(&self) -> std::io::Result<Stream> {
+        // Fleet UI
+        if let Some(remote) = &self.remote {
+            return remote.dial().await;
+        }
         match self.tcp.dial().await {
             Ok(stream) => Ok(stream),
             Err(error) => match &self.launch {
@@ -331,7 +354,10 @@ impl Dialer for MachineDialer {
     }
 
     fn describe(&self) -> String {
-        format!("FTLL at {}", self.tcp.describe())
+        match &self.remote {
+            Some(remote) => remote.describe(),
+            None => format!("FTLL at {}", self.tcp.describe()),
+        }
     }
 }
 
@@ -447,6 +473,10 @@ impl Session for Connection {
         self.links.send_replace(Some(link.clone()));
 
         self.subscribe(Topic::Shell, self.state.shell)?;
+        // Fleet UI: only a commander has a fleet; each link starts it over with a whole snapshot.
+        if welcome.role == Role::Commander {
+            self.subscribe(Topic::Fleet, None)?;
+        }
         let watched: Vec<_> = self
             .state
             .watched
@@ -511,6 +541,8 @@ impl Connection {
         let id = new_request_id();
         let body = match &topic {
             Topic::Shell => Request::SubscribeShell { after },
+            // Fleet UI
+            Topic::Fleet => Request::SubscribeFleet,
             Topic::Thread(thread) => {
                 self.live.by_thread.insert(thread.clone(), id.clone());
                 Request::SubscribeThread {
@@ -809,13 +841,15 @@ impl Connection {
             StreamItem::Thread(snapshot) => snapshot.seq,
             StreamItem::Event(record) => record.seq,
             // git: a status is not in the log and moves no cursor.
-            StreamItem::Git(_) => {
+            // Fleet UI: neither is the fleet.
+            StreamItem::Git(_) | StreamItem::Fleet(_) => {
                 emit(&self.sink, Update::Stream { topic, item });
                 return;
             }
         };
         match &topic {
             Topic::Shell => self.state.shell = Some(seq),
+            Topic::Fleet => {}
             Topic::Thread(thread) => {
                 if let Some(cursor) = self.state.watched.get_mut(thread) {
                     *cursor = Some(seq);

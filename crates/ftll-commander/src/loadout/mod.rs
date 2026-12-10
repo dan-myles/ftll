@@ -762,6 +762,15 @@ impl Plan {
     }
 }
 
+// Fleet UI
+/// Every machine's loadout state, as `config.status` answers it: for the Machines screen's drift.
+pub(crate) fn machine_states(core: &Core) -> Result<Vec<MachineState>, RpcError> {
+    match status(core)? {
+        Reply::Status { machines, .. } => Ok(machines),
+        _ => Ok(Vec::new()),
+    }
+}
+
 fn status(core: &Core) -> Result<Reply, RpcError> {
     let applied = store::applied(core.conn()).map_err(internal)?;
     let mut machines = Vec::new();

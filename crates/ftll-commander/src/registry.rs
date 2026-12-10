@@ -55,6 +55,8 @@ impl Registry {
             arch,
             software,
             load,
+            // Fleet UI: health is the fleet's to keep, never the log's.
+            backend: _,
         } = registration;
         let same = self.machines.get(&machine).is_some_and(|known| {
             known.name == name
@@ -66,6 +68,8 @@ impl Registry {
         if same {
             return Event::Online { machine, load };
         }
+        // Fleet UI: a person's name for it outlives its registering again.
+        let label = self.machines.get(&machine).and_then(|known| known.label.clone());
         Event::Registered {
             machine: Machine {
                 id: machine,
@@ -78,6 +82,7 @@ impl Registry {
                 last_seen: now,
                 load: Some(load),
                 route: None,
+                label,
             },
         }
     }
@@ -114,6 +119,13 @@ impl Registry {
                 }
                 machine
             }
+            // Fleet UI
+            Event::Renamed { machine, label } => {
+                if let Some(known) = self.machines.get_mut(machine) {
+                    known.label.clone_from(label);
+                }
+                machine
+            }
         };
         if let Some(machine) = self.machines.get(id) {
             tx.execute(
@@ -137,6 +149,7 @@ mod tests {
             arch: "aarch64".into(),
             software: "ftll 0.1.0".into(),
             load: Load { running_runs: 1 },
+            backend: None,
         }
     }
 

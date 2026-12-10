@@ -1,0 +1,525 @@
+//! The Machines screen: what the fleet is doing, in the main column. A line of fleet state with
+//! the two ways in (pair a machine, connect to another commander), devices waiting for approval,
+//! then a tile per machine and a row per paired app.
+//!
+//! A tile reads top to bottom: its mark and name, what it is, its load over the last hour as the
+//! dithered meter (the one pixel element here, and it measures something), then its facts in
+//! words: how it reaches the commander, its agent backend, its loadout.
+
+use ftll_protocol::link::Role;
+use ftll_protocol::machine::{Device, DeviceStatus, FleetMachine, MachineStatus, Route};
+use rune::{El, ScrollSpec, col, el, row, text_input};
+
+use super::{ago, fleet};
+use crate::app::State;
+use crate::theme::parts::{Look, Tone};
+use crate::theme::{self, Status, Theme, dither, glass, icon, parts, size, space, text};
+
+/// A tile's width: three across a wide main column, two in a narrow one.
+const TILE: f32 = 300.0;
+/// How many runs fill a meter's column: a busy machine reads full without one spike flattening
+/// the rest.
+const FULL_LOAD: u32 = 4;
+/// The most machines that draw a meter: the dither ids [`dither::id::METER`] reserves.
+const METERS: usize = 64;
+
+/// The screen's title row in the L frame's top bar: its name and which machine is commander.
+pub fn bar_title(s: &State, th: &Theme) -> El {
+    let commander = fleet(s).map(|f| f.commander.clone());
+    row()
+        .key("machines-title")
+        .h_full()
+        .px(space::X5)
+        .gap(space::X3)
+        .center_y()
+        .child(text::line(th, "Machines", text::UI_STRONG).color(th.ink))
+        .children(commander.map(|name| {
+            text::clipped(th, format!("{name} is the commander"), text::UI)
+                .key("machines-commander")
+                .color(th.ink3)
+                .shrink()
+        }))
+}
+
+/// The screen, filling the main column.
+pub fn view(s: &State, th: &Theme) -> El {
+    let body = col()
+        .key("machines-body")
+        .w_full()
+        .max_w(3.0 * TILE + 2.0 * space::X4)
+        .gap(space::X8)
+        .child(head(s, th))
+        .children(s.machines.error.as_ref().map(|error| {
+            row()
+                .key("machines-error")
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .child(parts::mark(th, Status::Failed))
+                .child(
+                    text::para(th, error.clone(), text::UI)
+                        .color(th.ink)
+                        .grow(1.0)
+                        .shrink(),
+                )
+        }))
+        .children(waiting(s, th))
+        .children(machines(s, th))
+        .children(apps(s, th));
+    col()
+        .key("machines")
+        .role("main")
+        .label("Machines")
+        .grow(1.0)
+        .shrink()
+        .w_full()
+        .h(0.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(
+            col()
+                .w_full()
+                .px(space::X8)
+                .pt(space::X8)
+                .pb(space::X12)
+                .items_center()
+                .child(body),
+        )
+}
+
+fn head(s: &State, th: &Theme) -> El {
+    let (fact, line) = match fleet(s) {
+        None => (
+            "Machines".to_owned(),
+            "Waiting for the commander to list its machines.".to_owned(),
+        ),
+        Some(f) => {
+            let online = f
+                .machines
+                .iter()
+                .filter(|m| m.machine.status == MachineStatus::Online)
+                .count();
+            let fact = match f.machines.len() {
+                0 => "No machines yet".to_owned(),
+                1 if online == 1 => "1 machine, online".to_owned(),
+                n if online == n => format!("{n} machines, all online"),
+                n => format!("{online} of {n} machines online"),
+            };
+            let waiting = f
+                .devices
+                .iter()
+                .filter(|d| d.status == DeviceStatus::Pending)
+                .count();
+            let line = match waiting {
+                0 => "Pair a machine to run threads on it. Its agents, files and git stay on it.".to_owned(),
+                1 => "One device is asking to join. Compare its phrase before you let it in.".to_owned(),
+                n => format!("{n} devices are asking to join. Compare each phrase before you let it in."),
+            };
+            (fact, line)
+        }
+    };
+    let admin = fleet(s).is_some_and(|f| f.admin);
+    let mut actions = row().key("machines-actions").gap(space::X2).center_y().child(
+        theme::button(th, "connect-commander", "Connect to a commander…", Tone::Quiet)
+            .on_press(State::open_connect),
+    );
+    if admin {
+        actions = actions.child(
+            theme::button(th, "pair-machine", "Pair a machine", Tone::Primary).on_press(State::pair_machine),
+        );
+    }
+    row()
+        .key("machines-head")
+        .w_full()
+        .gap(space::X6)
+        .flex_wrap()
+        .items_end()
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(TILE)
+                .gap(space::X2)
+                .child(text::display(th, fact).key("machines-fact").color(th.ink))
+                .child(text::para(th, line, text::READ).color(th.ink2)),
+        )
+        .child(actions)
+}
+
+fn section(th: &Theme, key: &str, name: &str, body: El) -> El {
+    col()
+        .key(key.to_owned())
+        .w_full()
+        .gap(space::X3)
+        .child(text::line(th, name, text::SECTION).color(th.ink))
+        .child(body)
+}
+
+/// Devices that asked to join without a code, each with the phrase to compare.
+fn waiting(s: &State, th: &Theme) -> Option<El> {
+    let pending: Vec<&Device> = fleet(s)?
+        .devices
+        .iter()
+        .filter(|d| d.status == DeviceStatus::Pending)
+        .collect();
+    if pending.is_empty() {
+        return None;
+    }
+    let cards = col()
+        .w_full()
+        .gap(space::X3)
+        .children(pending.into_iter().map(|device| {
+            let id = device.id.clone();
+            let kind = match device.role {
+                Role::Client => "an app",
+                _ => "a machine",
+            };
+            let card = col()
+                .key(format!("pending-{}", device.id))
+                .w_full()
+                .padding(space::X5)
+                .gap(space::X3)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(space::X2)
+                        .center_y()
+                        .child(parts::mark(th, Status::Waiting))
+                        .child(text::line(th, device.name.clone(), text::UI_STRONG).color(th.ink))
+                        .child(text::line(th, format!("wants to join as {kind}"), text::UI).color(th.ink2))
+                        .child(el().grow(1.0))
+                        .child(
+                            theme::button(th, &format!("deny-{}", device.id), "Deny", Tone::Quiet).on_press(
+                                {
+                                    let id = id.clone();
+                                    move |s: &mut State| s.ask_revoke(id.clone())
+                                },
+                            ),
+                        )
+                        .child(
+                            theme::button(
+                                th,
+                                &format!("review-{}", device.id),
+                                "Compare phrase",
+                                Tone::Primary,
+                            )
+                            .on_press(move |s: &mut State| s.review(id.clone())),
+                        ),
+                )
+                .children(device.phrase.as_ref().map(|phrase| parts::phrase(th, phrase)));
+            glass::waiting_edge(th, glass::card(th, card))
+        }));
+    Some(section(th, "machines-waiting", "Waiting for you", cards))
+}
+
+fn machines(s: &State, th: &Theme) -> Option<El> {
+    let f = fleet(s)?;
+    if f.machines.is_empty() {
+        return Some(parts::empty_line(
+            th,
+            "No machine has linked yet",
+            "This machine joins its own commander when FTLL starts. Pair another machine to run threads there too.",
+            el(),
+        ));
+    }
+    let tiles = row()
+        .key("machine-tiles")
+        .w_full()
+        .flex_wrap()
+        .gap(space::X4)
+        .children(f.machines.iter().enumerate().map(|(i, m)| tile(s, th, i, m)));
+    Some(section(th, "machines-list", "Machines", tiles))
+}
+
+/// What a route is called on a tile.
+pub fn route_words(route: Route) -> &'static str {
+    match route {
+        Route::Local => "On this machine",
+        Route::Lan => "Direct, on the LAN",
+        Route::Direct => "Direct",
+        Route::Relayed => "Relayed",
+        Route::RelayedCommander => "Relayed through the commander",
+        Route::RelayedN0 => "Relayed through n0",
+    }
+}
+
+/// The meter's columns, 0..1, from the most runs in each step.
+fn load(history: &[u32]) -> Vec<f32> {
+    let peak = history.iter().copied().max().unwrap_or(0).max(FULL_LOAD);
+    history.iter().map(|&runs| runs as f32 / peak as f32).collect()
+}
+
+/// One fact on a tile: a mark when it needs one, then its words.
+fn fact(th: &Theme, key: String, status: Option<Status>, words: String, ink: rune::Color) -> El {
+    row()
+        .w_full()
+        .gap(space::X2)
+        .center_y()
+        .children(status.map(|st| parts::mark(th, st)))
+        .child(text::clipped(th, words, text::UI).key(key).color(ink).shrink())
+}
+
+fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
+    let machine = &m.machine;
+    let id = machine.id.clone();
+    let online = machine.status == MachineStatus::Online;
+    let home = super::home(s) == Some(&machine.id);
+    let renaming = s.machines.rename.as_ref().filter(|(r, _)| *r == machine.id);
+    let name: El = match renaming {
+        Some((_, edit)) => text_input(edit, th.text(text::UI_STRONG))
+            .key(format!("rename-field-{id}"))
+            .label("Machine name")
+            .color(th.ink)
+            .grow(1.0)
+            .shrink()
+            .px(space::X2)
+            .py(space::X1)
+            .radius(theme::radius::CONTROL)
+            .fill(th.well)
+            .border(1.0, th.line_strong)
+            .on_edit(|s: &mut State| &mut s.machines.rename.as_mut().expect("renaming").1)
+            .on_submit(|s: &mut State, _| s.save_machine_rename()),
+        None => text::clipped(th, machine.display_name(), text::UI_STRONG)
+            .key(format!("machine-name-{id}"))
+            .color(if online { th.ink } else { th.ink2 })
+            .shrink(),
+    };
+    let kind = format!("{} {}", os_name(&machine.os), machine.arch);
+    let head = row()
+        .w_full()
+        .h(size::CONTROL)
+        .gap(space::X2)
+        .center_y()
+        .child(parts::mark(
+            th,
+            if online { Status::Online } else { Status::Offline },
+        ))
+        .child(name)
+        .children(home.then(|| parts::chip(th, "home", false, Look::Rest)))
+        .child(el().grow(1.0))
+        .child(text::line(th, kind, text::FIGURE).color(th.ink3));
+    // The meter: the last hour, or its empty baseline while the machine is away.
+    let meter = if online && index < METERS {
+        parts::load_meter(th, dither::id::METER + index as u32, &load(&m.history))
+    } else {
+        parts::load_meter(th, dither::id::METER + index.min(METERS - 1) as u32, &[])
+    };
+    let runs = machine.load.map_or(0, |l| l.running_runs);
+    let figures = row()
+        .w_full()
+        .gap(space::X3)
+        .child(
+            text::line(
+                th,
+                match (online, runs) {
+                    (false, _) => format!("Offline for {}", ago(s.sidebar.now(), machine.last_seen)),
+                    (true, 0) => "Idle".to_owned(),
+                    (true, 1) => "1 run going".to_owned(),
+                    (true, n) => format!("{n} runs going"),
+                },
+                text::FIGURE,
+            )
+            .key(format!("machine-load-{id}"))
+            .color(th.ink2),
+        )
+        .child(el().grow(1.0))
+        .children(online.then(|| text::line(th, "last hour", text::FIGURE).color(th.ink3)));
+    let mut facts = col().w_full().gap(space::X1);
+    if online {
+        let route = machine.route.map_or("Linked", route_words);
+        facts = facts.child(fact(
+            th,
+            format!("machine-route-{id}"),
+            None,
+            route.to_owned(),
+            th.ink2,
+        ));
+        facts = facts.child(match &m.backend {
+            Some(b) if b.healthy => fact(
+                th,
+                format!("machine-backend-{id}"),
+                None,
+                format!("{} {}", backend_name(&b.id), b.version.as_deref().unwrap_or(""))
+                    .trim()
+                    .to_owned(),
+                th.ink2,
+            ),
+            Some(b) => fact(
+                th,
+                format!("machine-backend-{id}"),
+                Some(Status::Failed),
+                format!(
+                    "{} isn't answering{}",
+                    backend_name(&b.id),
+                    b.error.as_deref().map(|e| format!(": {e}")).unwrap_or_default()
+                ),
+                th.ink,
+            ),
+            None => fact(
+                th,
+                format!("machine-backend-{id}"),
+                None,
+                "No agent backend".to_owned(),
+                th.ink3,
+            ),
+        });
+    }
+    if let Some(config) = &m.config {
+        let (status, words, ink) = match (&config.error, config.in_sync) {
+            (Some(error), _) => (Some(Status::Failed), format!("Loadout failed: {error}"), th.ink),
+            (None, true) => (
+                None,
+                format!("Loadout in sync, revision {}", config.wanted.0),
+                th.ink2,
+            ),
+            (None, false) if online => (
+                None,
+                format!("Loadout revision {} pending", config.wanted.0),
+                th.ink,
+            ),
+            (None, false) => (
+                None,
+                format!("Gets loadout revision {} when it's back", config.wanted.0),
+                th.ink3,
+            ),
+        };
+        facts = facts.child(fact(th, format!("machine-config-{id}"), status, words, ink));
+    }
+    // Revoking is for paired machines: the commander's own satellite has no device to revoke.
+    let device = fleet(s).and_then(|f| {
+        f.devices
+            .iter()
+            .find(|d| d.role == Role::Satellite && d.name == machine.name && d.status == DeviceStatus::Active)
+    });
+    let admin = fleet(s).is_some_and(|f| f.admin);
+    let mut foot = row().w_full().gap(space::X1).center_y();
+    if admin && renaming.is_none() {
+        foot = foot.child(
+            theme::button(th, &format!("rename-{id}"), "Rename", Tone::Quiet).on_press({
+                let id = id.clone();
+                move |s: &mut State| s.start_machine_rename(id.clone())
+            }),
+        );
+    }
+    if renaming.is_some() {
+        foot = foot
+            .child(
+                theme::button(th, &format!("rename-cancel-{id}"), "Cancel", Tone::Quiet)
+                    .on_press(State::cancel_machine_rename),
+            )
+            .child(
+                theme::button(th, &format!("rename-save-{id}"), "Save", Tone::Secondary)
+                    .on_press(State::save_machine_rename),
+            );
+    }
+    if let Some(device) = device.filter(|_| admin) {
+        let device = device.id.clone();
+        foot = foot.child(el().grow(1.0)).child(
+            theme::button(th, &format!("revoke-{id}"), "Revoke", Tone::Quiet)
+                .on_press(move |s: &mut State| s.ask_revoke(device.clone())),
+        );
+    }
+    let card = col()
+        .key(format!("machine-{id}"))
+        .role("group")
+        .label(machine.display_name().to_owned())
+        .w(TILE)
+        .padding(space::X4)
+        .gap(space::X3)
+        .child(head)
+        .child(meter)
+        .child(figures)
+        .child(facts)
+        .child(foot);
+    glass::card(th, card)
+}
+
+/// Paired apps, one hairline row each.
+fn apps(s: &State, th: &Theme) -> Option<El> {
+    let f = fleet(s)?;
+    let apps: Vec<&Device> = f
+        .devices
+        .iter()
+        .filter(|d| d.role == Role::Client && d.status == DeviceStatus::Active)
+        .collect();
+    if apps.is_empty() {
+        return None;
+    }
+    let now = s.sidebar.now();
+    let count = apps.len();
+    let rows = glass::card(
+        th,
+        col()
+            .w_full()
+            .children(apps.into_iter().enumerate().map(|(i, device)| {
+                let id = device.id.clone();
+                let scopes: Vec<&str> = device.scopes.iter().map(|s| s.name()).collect();
+                let seen = match (device.links, device.last_seen) {
+                    (0, Some(at)) => format!("Seen {} ago", ago(now, at)),
+                    (0, None) => "Never linked".to_owned(),
+                    _ => "Linked now".to_owned(),
+                };
+                parts::list_row(
+                    th,
+                    &format!("app-{}", device.id),
+                    vec![
+                        parts::mark(
+                            th,
+                            if device.links > 0 {
+                                Status::Online
+                            } else {
+                                Status::Offline
+                            },
+                        ),
+                        text::clipped(th, device.name.clone(), text::UI_STRONG)
+                            .color(th.ink)
+                            .grow(1.0)
+                            .shrink(),
+                        text::line(th, scopes.join(", "), text::FIGURE).color(th.ink3),
+                        text::line(th, seen, text::FIGURE).color(th.ink2),
+                        theme::button(th, &format!("revoke-app-{}", device.id), "Revoke", Tone::Quiet)
+                            .on_press(move |s: &mut State| s.ask_revoke(id.clone())),
+                    ],
+                    i + 1 == count,
+                )
+            })),
+    );
+    Some(section(th, "machines-apps", "Apps", rows))
+}
+
+fn os_name(os: &str) -> &str {
+    match os {
+        "macos" => "macOS",
+        "linux" => "Linux",
+        "windows" => "Windows",
+        other => other,
+    }
+}
+
+fn backend_name(id: &str) -> &str {
+    match id {
+        "opencode" => "OpenCode",
+        other => other,
+    }
+}
+
+/// The rail's Machines button: lit while the screen shows.
+pub fn rail_button(s: &State, th: &Theme) -> El {
+    let on = s.machines.open;
+    let base = el()
+        .key("rail-machines")
+        .role("button")
+        .label("Machines")
+        .expanded(on)
+        .focusable(true)
+        .hit()
+        .size(size::ICON_BUTTON, size::ICON_BUTTON)
+        .center()
+        .radius(theme::radius::CONTROL);
+    let base = if on {
+        glass::lit(th, base)
+    } else {
+        theme::motion::hover(base, th.hover)
+    };
+    base.child(icon::icon(&icon::SERVER, if on { th.ink } else { th.ink2 }))
+        .on_press(State::toggle_machines)
+}

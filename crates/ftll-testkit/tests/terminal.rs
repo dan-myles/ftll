@@ -114,6 +114,7 @@ async fn a_terminal_survives_a_dropped_link_and_resumes_where_it_left_off() {
             name: "terminal".into(),
             handshake_timeout: Duration::from_secs(10),
             auth: None,
+            remote: None,
         },
         |_| {},
     )

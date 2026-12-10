@@ -27,6 +27,8 @@ pub struct Appearance {
     pub confirm: Admission,
     pub toast: Admission,
     pub settings: Admission,
+    // Fleet UI
+    pub machines: Admission,
     // Design hill-climb: how the panes sit on the window, and how the open thread is marked.
     pub look: ftll_design::window::WindowLook,
     pub selection: Selection,

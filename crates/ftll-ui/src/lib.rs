@@ -12,6 +12,8 @@
 //! - [`composer`]: the message field with Send and Stop.
 //! - [`git`]: the right panel's Diff tab, the workspace and branch controls.
 //! - [`offline`]: a message for a machine that is offline, and sending it when it's back.
+//! - [`machines`]: the Machines screen, pairing, the new-thread machine picker, and a thread's
+//!   machine and its offline state.
 //! - [`terminal`]: the right panel's Terminal tab: a thread's terminals, tabs and splits.
 //! - [`theme`]: the design system from `ftll-design`, re-exported. [`appearance`]: what it keeps
 //!   between frames.
@@ -26,6 +28,8 @@ pub mod chrome;
 pub mod composer;
 pub mod copy;
 pub mod git;
+// Fleet UI
+pub mod machines;
 pub mod offline;
 pub mod panel;
 pub mod scenes;
@@ -36,10 +40,11 @@ pub mod theme;
 pub mod thread;
 pub mod widgets;
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ftll_client::{Client, ClientConfig};
-use rune::{App, AppSpec};
+use rune::{App, AppHandle, AppSpec};
 
 pub use app::{State, view};
 
@@ -90,8 +95,49 @@ pub fn run(config: ClientConfig) {
     let mut config = Some(config);
     app.on_ready(move |_| {
         let Some(config) = config.take() else { return };
-        let updates = handle.clone();
+        // Fleet UI: the connection can move to another commander, so it is the host's to restart.
+        let host = Host(Arc::new(Inner {
+            handle: handle.clone(),
+            name: config.name.clone(),
+            generation: Arc::new(AtomicU64::new(0)),
+            remote: Mutex::new(config.remote.as_ref().map(|r| r.commander.clone())),
+        }));
+        host.0.start(config);
+        let connector: Arc<dyn machines::Connector + Send + Sync> = Arc::new(host);
+        handle.update(move |s: &mut State, _| s.machines.connector = Some(connector));
+    })
+    .run();
+}
+
+// Fleet UI
+/// The window's connection: started once it is up, and started again against another commander
+/// when the app pairs with one. Updates from a replaced connection are dropped by generation.
+struct Host(Arc<Inner>);
+
+struct Inner {
+    handle: AppHandle<State>,
+    name: String,
+    generation: Arc<AtomicU64>,
+    /// The paired commander, when the app talks to one on another machine.
+    remote: Mutex<Option<String>>,
+}
+
+impl Inner {
+    fn set_remote(&self, remote: Option<String>) {
+        *self
+            .remote
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = remote;
+    }
+
+    fn start(&self, config: ClientConfig) {
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let current = self.generation.clone();
+        let updates = self.handle.clone();
         let started = Client::start(config, move |update| {
+            if current.load(Ordering::SeqCst) != generation {
+                return;
+            }
             updates.update(move |s: &mut State, tx| {
                 s.apply(update);
                 // Approvals: a card that came in waiting rises in.
@@ -100,12 +146,69 @@ pub fn run(config: ClientConfig) {
                 }
             });
         });
-        handle.update(move |s: &mut State, _| match started {
-            Ok(client) => s.outbox = Some(Arc::new(client)),
-            Err(error) => s.notice = Some(format!("Could not connect to this machine: {error}")),
+        let fresh = generation > 1;
+        self.handle.update(move |s: &mut State, _| {
+            if fresh {
+                // Another commander: nothing the old one said holds.
+                s.deselect();
+                s.store = ftll_client::Store::default();
+                s.sidebar.tabs.clear();
+            }
+            match started {
+                Ok(client) => s.outbox = Some(Arc::new(client)),
+                Err(error) => s.notice = Some(format!("Could not connect: {error}")),
+            }
         });
-    })
-    .run();
+    }
+}
+
+impl machines::Connector for Host {
+    fn join(&self, link: String, attempt: u64) {
+        let inner = self.0.clone();
+        std::thread::spawn(move || {
+            let outcome = match ftll_client::remote::data_dir() {
+                Some(dir) => ftll_client::remote::join_blocking(&link, &inner.name, &dir),
+                None => Err("This app has no data folder to keep the pairing in.".into()),
+            };
+            match outcome {
+                Ok((remote, commander)) => {
+                    inner.set_remote(Some(remote.commander.clone()));
+                    let mut config = ftll_client::local_config(&inner.name);
+                    config.remote(remote);
+                    inner.start(config);
+                    inner
+                        .handle
+                        .update(move |s: &mut State, _| s.joined(attempt, Ok(commander)));
+                }
+                Err(error) => inner
+                    .handle
+                    .update(move |s: &mut State, _| s.joined(attempt, Err(error))),
+            }
+        });
+    }
+
+    fn go_local(&self) {
+        let inner = self.0.clone();
+        std::thread::spawn(move || {
+            if let Some(dir) = ftll_client::remote::data_dir()
+                && let Err(error) = ftll_client::remote::forget(&dir)
+            {
+                inner.handle.update(move |s: &mut State, _| {
+                    s.notice = Some(format!("Could not forget the other commander: {error}"));
+                });
+            }
+            inner.set_remote(None);
+            inner.start(ftll_client::local_config(&inner.name));
+        });
+    }
+
+    fn remote(&self) -> Option<String> {
+        self.0
+            .remote
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
 }
 
 #[cfg(test)]

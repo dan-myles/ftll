@@ -210,6 +210,14 @@ impl<B: Backend> Server<B> {
             }
             Request::SubscribeShell { after } => (Topic::Shell, after),
             Request::SubscribeThread { thread, after } => (Topic::Thread(thread), after),
+            // Fleet UI
+            Request::SubscribeFleet => {
+                let _ = incoming.fail(RpcError::new(
+                    ErrorCode::Unsupported,
+                    "a satellite has no fleet; its commander does",
+                ));
+                return;
+            }
             // Commander
             Request::SubscribeLog { after } => {
                 self.subscribe_log(incoming, link, subscriptions, id, after).await;

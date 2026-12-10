@@ -1,0 +1,448 @@
+//! Another machine's commander: pairing this app with one from a link, and dialing it pinned.
+//!
+//! A pairing link names the commander by its iroh key (`ftll://<key>?relay=…#<code>`) or by
+//! address and certificate fingerprint (`ftll://host:port/#<code>.<fingerprint>`). Joining dials
+//! it with that identity pinned, presents the code with a token this app made, and on success
+//! keeps the token (and, over iroh, this app's own key) in the keychain and the commander's
+//! identity in `commander.json` in the app's data folder (`~/.ftll/client`). From then on
+//! [`crate::app_config`] dials that commander instead of this machine's, pinned the same way.
+//!
+//! Only links with a code are taken: asking to be approved without one is `ftll join`'s.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use ftll_keychain::Keychain;
+use ftll_link::iroh::{Endpoint, IrohDialer, SecretKey};
+use ftll_link::pairing::{self, Fingerprint, IrohTarget, Join, Joined};
+use ftll_link::tls::{Pin, TlsDialer};
+use ftll_link::transport::tcp::TcpDialer;
+use ftll_link::{Dialer, Link, LinkConfig, LinkError, Stream};
+use ftll_protocol::link::Role;
+use ftll_protocol::machine::Credential;
+
+/// How long pairing may take to reach the commander and hear back.
+const CONNECT: Duration = Duration::from_secs(10);
+/// This build, as the handshake names it.
+const SOFTWARE: &str = concat!("ftll-client ", env!("CARGO_PKG_VERSION"));
+
+/// A commander on another machine this app paired with.
+#[derive(Clone)]
+pub struct Remote {
+    /// How it is shown: its short key, or `host:port`.
+    pub commander: String,
+    via: Via,
+    token: String,
+}
+
+#[derive(Clone)]
+enum Via {
+    Tls {
+        addr: String,
+        pin: Fingerprint,
+    },
+    Iroh {
+        target: Box<IrohTarget>,
+        secret: SecretKey,
+    },
+}
+
+/// The token and key are secrets: debug output leaves them out.
+impl std::fmt::Debug for Remote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Remote")
+            .field("commander", &self.commander)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Remote {
+    /// `Hello.auth` for every link to it.
+    pub fn auth(&self) -> String {
+        Credential::Token(self.token.clone()).to_auth()
+    }
+
+    /// A dialer that reaches it with its identity pinned.
+    pub(crate) fn dialer(&self) -> RemoteDialer {
+        match &self.via {
+            Via::Tls { addr, pin } => {
+                RemoteDialer::Tls(TlsDialer::new(TcpDialer::new(addr.clone()), Pin::Exact(*pin)))
+            }
+            Via::Iroh { target, secret } => RemoteDialer::Iroh(Arc::new(IrohDial {
+                target: (**target).clone(),
+                secret: secret.clone(),
+                endpoint: tokio::sync::Mutex::new(None),
+            })),
+        }
+    }
+}
+
+/// Dials a paired commander: TLS pinned to its certificate, or iroh by its key over one endpoint
+/// that lives as long as the connection.
+#[derive(Clone)]
+pub(crate) enum RemoteDialer {
+    Tls(TlsDialer<TcpDialer>),
+    Iroh(Arc<IrohDial>),
+}
+
+pub(crate) struct IrohDial {
+    target: IrohTarget,
+    secret: SecretKey,
+    endpoint: tokio::sync::Mutex<Option<Endpoint>>,
+}
+
+impl Dialer for RemoteDialer {
+    async fn dial(&self) -> io::Result<Stream> {
+        match self {
+            RemoteDialer::Tls(tls) => tls.dial().await,
+            RemoteDialer::Iroh(iroh) => {
+                let endpoint = {
+                    let mut slot = iroh.endpoint.lock().await;
+                    match slot.as_ref().filter(|e| !e.is_closed()) {
+                        Some(endpoint) => endpoint.clone(),
+                        None => {
+                            let endpoint =
+                                ftll_link::iroh::bind(iroh.target.options(iroh.secret.clone())).await?;
+                            *slot = Some(endpoint.clone());
+                            endpoint
+                        }
+                    }
+                };
+                IrohDialer::new(endpoint, iroh.target.addr()).dial().await
+            }
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            RemoteDialer::Tls(tls) => tls.describe(),
+            RemoteDialer::Iroh(iroh) => format!("the commander {}", iroh.target.id.fmt_short()),
+        }
+    }
+}
+
+/// The app's data folder: `$FTLL_DATA_DIR/client`, else `~/.ftll/client`.
+pub fn data_dir() -> Option<PathBuf> {
+    let root = match std::env::var_os("FTLL_DATA_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => {
+            PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?).join(".ftll")
+        }
+    };
+    Some(root.join("client"))
+}
+
+fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut out: String = match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    };
+    if !out.ends_with('.') {
+        out.push('.');
+    }
+    out
+}
+
+/// Whether `link` is a pairing link this app can join with, and why not.
+pub fn check(link: &str) -> Result<(), String> {
+    match link.trim().parse::<Join>() {
+        Ok(Join::Link(_) | Join::Iroh(_)) => Ok(()),
+        Ok(Join::Ask(_) | Join::IrohAsk(_)) => Err(
+            "That link has no pairing code. On the commander, open Machines, choose Pair a machine, then App, and copy that link."
+                .into(),
+        ),
+        Err(error) => Err(sentence(&error.0)),
+    }
+}
+
+/// The commander this app paired with, from `dir`, with its token from the keychain. `None`
+/// when it paired with none. Blocking: it may ask the OS keychain.
+pub fn load(dir: &Path) -> io::Result<Option<Remote>> {
+    load_in(dir, &Keychain::open(dir))
+}
+
+/// As [`load`], reading `keychain`.
+pub fn load_in(dir: &Path, keychain: &Keychain) -> io::Result<Option<Remote>> {
+    let Some(joined) = Joined::load(dir)? else {
+        return Ok(None);
+    };
+    if joined.role != Role::Client {
+        return Ok(None);
+    }
+    let missing = |what: &str| {
+        io::Error::other(format!(
+            "the {what} for {} is missing; connect again",
+            joined.commander
+        ))
+    };
+    let token = keychain.get(&joined.account())?.ok_or_else(|| missing("token"))?;
+    if let Some(target) = joined.iroh() {
+        let target = target.map_err(|error| io::Error::other(error.0))?;
+        let secret = keychain
+            .get(&joined.key_account())?
+            .and_then(|text| ftll_link::iroh::parse_secret(&text))
+            .ok_or_else(|| missing("key"))?;
+        return Ok(Some(Remote {
+            commander: target.id.fmt_short().to_string(),
+            via: Via::Iroh {
+                target: Box::new(target),
+                secret,
+            },
+            token,
+        }));
+    }
+    let pin = joined
+        .pin()
+        .ok_or_else(|| io::Error::other("the commander's fingerprint is damaged; connect again"))?;
+    Ok(Some(Remote {
+        commander: joined.commander.clone(),
+        via: Via::Tls {
+            addr: joined.commander,
+            pin,
+        },
+        token,
+    }))
+}
+
+/// Forgets the paired commander: its record and its secrets. Blocking.
+pub fn forget(dir: &Path) -> io::Result<()> {
+    let keychain = Keychain::open(dir);
+    if let Some(joined) = Joined::load(dir)? {
+        let _ = keychain.delete(&joined.account());
+        let _ = keychain.delete(&joined.key_account());
+    }
+    match std::fs::remove_file(dir.join(pairing::JOINED)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn reason(error: &LinkError) -> String {
+    match error {
+        LinkError::Refused(refusal) => sentence(&refusal.reason),
+        LinkError::Closed(reason) => sentence(reason.strip_prefix("handshake: ").unwrap_or(reason)),
+        other => sentence(&other.to_string()),
+    }
+}
+
+async fn handshake(stream: Stream, name: &str, credential: &Credential) -> Result<String, LinkError> {
+    let mut config = LinkConfig::new(Role::Client, name);
+    config.auth = Some(credential.to_auth());
+    config.software = Some(SOFTWARE.into());
+    config.handshake_timeout = CONNECT;
+    let (link, incoming, welcome) = Link::dial(stream, config).await?;
+    drop(incoming);
+    link.close("paired");
+    Ok(welcome.name)
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or_default()
+}
+
+/// Pairs this app, as `name`, with the commander `link` names, and keeps what it needs to connect
+/// again in `dir` and the keychain. Returns the commander and its name. The token (and key) are
+/// kept before they are sent, so pairing again with the same link after a lost answer is
+/// admitted as the same app.
+pub async fn join(link: &str, name: &str, dir: &Path) -> Result<(Remote, String), String> {
+    join_in(link, name, dir, &Keychain::open(dir)).await
+}
+
+/// As [`join`], keeping the secrets in `keychain`.
+pub async fn join_in(
+    link: &str,
+    name: &str,
+    dir: &Path,
+    keychain: &Keychain,
+) -> Result<(Remote, String), String> {
+    std::fs::create_dir_all(dir).map_err(|error| format!("Could not make {}: {error}.", dir.display()))?;
+    let keep = |account: &str, secret: &str| {
+        keychain
+            .set(account, secret)
+            .map(|_| ())
+            .map_err(|error| format!("Could not keep the app's token: {error}."))
+    };
+    match link.trim().parse::<Join>().map_err(|error| sentence(&error.0))? {
+        Join::Link(link) => {
+            let account = pairing::account(&link.fingerprint.to_string(), Role::Client, name);
+            let token = match keychain.get(&account) {
+                Ok(Some(token)) if pairing::is_token(&token) => token,
+                _ => pairing::new_token(),
+            };
+            keep(&account, &token)?;
+            let credential = Credential::Code {
+                code: link.code.clone(),
+                token: token.clone(),
+            };
+            let dialer = TlsDialer::new(TcpDialer::new(link.endpoint.addr()), Pin::Exact(link.fingerprint));
+            let stream = tokio::time::timeout(CONNECT, dialer.dial())
+                .await
+                .map_err(|_| format!("{} didn't answer within {}s.", link.endpoint, CONNECT.as_secs()))?
+                .map_err(|error| sentence(&error.to_string()))?;
+            let commander = handshake(stream, name, &credential)
+                .await
+                .map_err(|error| reason(&error))?;
+            let record = Joined {
+                commander: link.endpoint.addr(),
+                fingerprint: link.fingerprint.to_string(),
+                name: name.to_owned(),
+                role: Role::Client,
+                joined: now(),
+                endpoint: None,
+                relay: None,
+                addrs: Vec::new(),
+            };
+            record
+                .save(dir)
+                .map_err(|error| format!("Paired, but could not save it: {error}."))?;
+            Ok((
+                Remote {
+                    commander: link.endpoint.addr(),
+                    via: Via::Tls {
+                        addr: link.endpoint.addr(),
+                        pin: link.fingerprint,
+                    },
+                    token,
+                },
+                commander,
+            ))
+        }
+        Join::Iroh(link) => {
+            let target = link.target.clone();
+            let record = Joined {
+                commander: target.id.to_string(),
+                fingerprint: String::new(),
+                name: name.to_owned(),
+                role: Role::Client,
+                joined: now(),
+                endpoint: Some(target.id.to_string()),
+                relay: Some(target.relay.to_string()),
+                addrs: target.addrs.iter().map(ToString::to_string).collect(),
+            };
+            let (account, key_account) = (record.account(), record.key_account());
+            let token = match keychain.get(&account) {
+                Ok(Some(token)) if pairing::is_token(&token) => token,
+                _ => pairing::new_token(),
+            };
+            let secret = match keychain.get(&key_account) {
+                Ok(Some(text)) => ftll_link::iroh::parse_secret(&text).unwrap_or_else(SecretKey::generate),
+                _ => SecretKey::generate(),
+            };
+            keep(&account, &token)?;
+            keep(&key_account, &ftll_link::iroh::secret_text(&secret))?;
+            let mut options = target.options(secret.clone());
+            options.relay_token = Some(pairing::relay_token(&link.code));
+            let endpoint = ftll_link::iroh::bind(options)
+                .await
+                .map_err(|error| sentence(&error.to_string()))?;
+            let credential = Credential::Code {
+                code: link.code.clone(),
+                token: token.clone(),
+            };
+            let attempt = async {
+                let dial = IrohDialer::new(endpoint.clone(), target.addr());
+                let stream = tokio::time::timeout(3 * CONNECT, dial.dial())
+                    .await
+                    .map_err(|_| {
+                        format!(
+                            "The commander {} didn't answer within {}s.",
+                            target.id.fmt_short(),
+                            3 * CONNECT.as_secs()
+                        )
+                    })?
+                    .map_err(|error| match ftll_link::iroh::refused(&error) {
+                        Some(refusal) => sentence(&refusal.reason),
+                        None => sentence(&error.to_string()),
+                    })?;
+                handshake(stream, name, &credential)
+                    .await
+                    .map_err(|error| reason(&error))
+            };
+            let outcome = attempt.await;
+            endpoint.close().await;
+            let commander = outcome?;
+            record
+                .save(dir)
+                .map_err(|error| format!("Paired, but could not save it: {error}."))?;
+            Ok((
+                Remote {
+                    commander: target.id.fmt_short().to_string(),
+                    via: Via::Iroh {
+                        target: Box::new(target),
+                        secret,
+                    },
+                    token,
+                },
+                commander,
+            ))
+        }
+        Join::Ask(_) | Join::IrohAsk(_) => Err(check(link).err().unwrap_or_default()),
+    }
+}
+
+/// [`join`] on a runtime of its own, for a host's background thread.
+pub fn join_blocking(link: &str, name: &str, dir: &Path) -> Result<(Remote, String), String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| format!("Could not start: {error}."))?;
+    runtime.block_on(join(link, name, dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_links_with_a_code_are_taken_and_the_reason_reads_as_a_sentence() {
+        let link = format!(
+            "ftll://10.0.0.2:7420/#{}.{}",
+            pairing::new_code(),
+            Fingerprint([7; 32])
+        );
+        assert!(check(&link).is_ok(), "{:?}", check(&link));
+        let ask = check("ftll://10.0.0.2:7420").unwrap_err();
+        assert!(ask.starts_with("That link has no pairing code"), "{ask}");
+        let bad = check("ftll://nonsense").unwrap_err();
+        assert!(
+            !bad.starts_with(char::is_lowercase) && bad.ends_with('.'),
+            "{bad}"
+        );
+    }
+
+    #[test]
+    fn a_paired_commander_loads_with_its_token_and_forgetting_it_leaves_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let keychain = Keychain::file(dir.path());
+        let fingerprint = Fingerprint([7; 32]);
+        let record = Joined {
+            commander: "10.0.0.2:7420".into(),
+            fingerprint: fingerprint.to_string(),
+            name: "laptop".into(),
+            role: Role::Client,
+            joined: 1,
+            endpoint: None,
+            relay: None,
+            addrs: Vec::new(),
+        };
+        record.save(dir.path()).unwrap();
+        assert!(load_in(dir.path(), &keychain).is_err(), "no token: connect again");
+        let token = pairing::new_token();
+        keychain.set(&record.account(), &token).unwrap();
+        let remote = load_in(dir.path(), &keychain).unwrap().expect("paired");
+        assert_eq!(remote.auth(), format!("token:{token}"));
+        assert!(
+            !format!("{remote:?}").contains(&token),
+            "the token stays out of logs"
+        );
+        assert!(matches!(remote.via, Via::Tls { pin, .. } if pin == fingerprint));
+        std::fs::remove_file(dir.path().join(pairing::JOINED)).unwrap();
+        assert!(load_in(dir.path(), &keychain).unwrap().is_none());
+    }
+}

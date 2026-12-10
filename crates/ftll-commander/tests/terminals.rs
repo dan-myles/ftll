@@ -255,6 +255,7 @@ async fn the_app_reattaches_through_the_commander_and_keeps_its_place() {
             name: "terminal".into(),
             handshake_timeout: Duration::from_secs(10),
             auth: Some(fleet.commander.trust().local_credential()),
+            remote: None,
         },
         |_| {},
     )

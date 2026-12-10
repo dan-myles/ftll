@@ -536,3 +536,63 @@ async fn plaintext_links_from_this_machine_need_the_local_token() {
         trial.fleet.stop().unwrap();
     }
 }
+
+// Fleet UI
+/// The app's "Connect to a commander": a pasted link pairs it (`ftll_client::remote`), its token
+/// is kept, and the app's connection then dials the commander pinned to its fingerprint and
+/// follows its fleet, as a device with only the link's scopes. The same link again is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_app_pairs_from_a_pasted_link_and_connects_pinned() {
+    let trial = Trial::new();
+    let link = trial.pair(&["--role", "client"]).to_string();
+    let dir = trial.dir("laptop");
+    let keychain = Keychain::file(&dir);
+    let (_, commander) = ftll_client::remote::join_in(&link, "laptop", &dir, &keychain)
+        .await
+        .expect("paired");
+    assert!(!commander.is_empty());
+    let again = ftll_client::remote::join_in(
+        &link,
+        "other",
+        &trial.dir("other"),
+        &Keychain::file(&trial.dir("other")),
+    )
+    .await
+    .unwrap_err();
+    assert!(!again.is_empty() && again.ends_with('.'), "{again}");
+
+    let remote = ftll_client::remote::load_in(&dir, &keychain)
+        .unwrap()
+        .expect("kept");
+    let mut config = ftll_client::local_config("laptop");
+    config.handshake_timeout = WAIT;
+    config.remote(remote);
+    assert!(
+        config.launch.is_none(),
+        "a remote commander is never started here"
+    );
+    let (tx, rx) = mpsc::channel();
+    let _app = ftll_client::Client::start(config, move |update| {
+        let _ = tx.send(update);
+    })
+    .unwrap();
+    let deadline = Instant::now() + WAIT;
+    let (mut linked, mut fleet) = (false, None);
+    while fleet.is_none() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(left).expect("the app links and gets the fleet") {
+            ftll_client::Update::Connected { .. } => linked = true,
+            ftll_client::Update::Stream {
+                item: ftll_protocol::StreamItem::Fleet(f),
+                ..
+            } => fleet = Some(*f),
+            _ => {}
+        }
+    }
+    let fleet = fleet.unwrap();
+    assert!(linked);
+    assert!(
+        !fleet.admin && fleet.devices.is_empty(),
+        "read and operate, not admin"
+    );
+}

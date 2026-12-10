@@ -1,0 +1,187 @@
+//! The fleet as the Machines screen sees it: what the commander knows about each machine beside
+//! its log (its load over the last hour, its backend's health), and the whole [`Fleet`] sent to a
+//! `subscribe_fleet` client.
+//!
+//! Heartbeats move load every few seconds and never touch the log, so they live here in memory:
+//! a commander that restarts starts its meters over. A fleet is a handful of machines, so each
+//! change sends the client the whole snapshot again, and only when it differs from the last one
+//! that client got.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use ftll_protocol::machine::{BackendHealth, Fleet, FleetMachine, HISTORY_LEN, HISTORY_STEP_SECS};
+use ftll_protocol::{MachineId, Millis};
+use tokio::sync::watch;
+
+/// How often a fleet subscription looks again even when nothing said it changed: routes and
+/// loadout drift move without telling anyone.
+pub const RECHECK: Duration = Duration::from_secs(3);
+
+/// What the commander remembers about machines between heartbeats.
+#[derive(Debug)]
+pub struct Live {
+    seen: Mutex<HashMap<MachineId, Seen>>,
+    changed: watch::Sender<u64>,
+}
+
+impl Default for Live {
+    fn default() -> Self {
+        Self {
+            seen: Mutex::default(),
+            changed: watch::channel(0).0,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Seen {
+    /// `(step, most runs)`, oldest first, at most [`HISTORY_LEN`] steps.
+    history: VecDeque<(u64, u32)>,
+    backend: Option<BackendHealth>,
+}
+
+fn step_of(now: Millis) -> u64 {
+    u64::try_from(now).unwrap_or_default() / 1000 / HISTORY_STEP_SECS
+}
+
+impl Live {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<MachineId, Seen>> {
+        self.seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Something a fleet subscriber shows changed.
+    pub fn touch(&self) {
+        self.changed.send_modify(|n| *n = n.wrapping_add(1));
+    }
+
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+
+    /// A heartbeat or registration said `machine` has `runs` going at `now`.
+    pub fn load(&self, machine: &MachineId, runs: u32, now: Millis) {
+        {
+            let mut seen = self.lock();
+            let history = &mut seen.entry(machine.clone()).or_default().history;
+            let step = step_of(now);
+            match history.back_mut() {
+                Some((last, most)) if *last == step => *most = (*most).max(runs),
+                _ => history.push_back((step, runs)),
+            }
+            while history.len() > HISTORY_LEN {
+                history.pop_front();
+            }
+        }
+        self.touch();
+    }
+
+    pub fn backend(&self, machine: &MachineId, health: BackendHealth) {
+        let changed = {
+            let mut seen = self.lock();
+            let slot = &mut seen.entry(machine.clone()).or_default().backend;
+            let changed = slot.as_ref() != Some(&health);
+            *slot = Some(health);
+            changed
+        };
+        if changed {
+            self.touch();
+        }
+    }
+
+    /// The last hour of `machine`'s load at `now`, one figure per step, oldest first: steps it
+    /// sent nothing in read 0, and steps before it was first heard of are left out.
+    pub fn history(&self, machine: &MachineId, now: Millis) -> Vec<u32> {
+        let seen = self.lock();
+        let Some(history) = seen.get(machine).map(|seen| &seen.history) else {
+            return Vec::new();
+        };
+        let Some(&(first, _)) = history.front() else {
+            return Vec::new();
+        };
+        let now = step_of(now);
+        let from = first.max((now + 1).saturating_sub(HISTORY_LEN as u64));
+        (from..=now)
+            .map(|step| {
+                history
+                    .iter()
+                    .find(|(at, _)| *at == step)
+                    .map_or(0, |(_, most)| *most)
+            })
+            .collect()
+    }
+
+    fn health(&self, machine: &MachineId) -> Option<BackendHealth> {
+        self.lock().get(machine).and_then(|seen| seen.backend.clone())
+    }
+
+    /// Assembles the fleet from the registry's `machines` (routes filled), their loadout states
+    /// and, for an admin, the devices.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fleet(
+        &self,
+        commander: String,
+        home: Option<MachineId>,
+        machines: Vec<ftll_protocol::machine::Machine>,
+        mut config: Vec<ftll_protocol::config::MachineState>,
+        devices: Vec<ftll_protocol::machine::Device>,
+        admin: bool,
+        now: Millis,
+    ) -> Fleet {
+        let machines = machines
+            .into_iter()
+            .map(|machine| {
+                let online = machine.status == ftll_protocol::machine::MachineStatus::Online;
+                let config = config
+                    .iter()
+                    .position(|state| state.machine == machine.id)
+                    .map(|at| config.swap_remove(at));
+                FleetMachine {
+                    history: self.history(&machine.id, now),
+                    // A backend's health is only as good as the machine's last word: none offline.
+                    backend: online.then(|| self.health(&machine.id)).flatten(),
+                    config,
+                    machine,
+                }
+            })
+            .collect();
+        Fleet {
+            commander,
+            home,
+            machines,
+            devices: if admin { devices } else { Vec::new() },
+            admin,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STEP: Millis = HISTORY_STEP_SECS as Millis * 1000;
+
+    #[test]
+    fn load_history_keeps_each_steps_peak_and_reads_silent_steps_as_idle() {
+        let live = Live::default();
+        let studio: MachineId = "studio".into();
+        let start = 1_000 * STEP;
+        live.load(&studio, 1, start);
+        live.load(&studio, 3, start + 10);
+        live.load(&studio, 2, start + 20);
+        // Nothing in the next step, then one run.
+        live.load(&studio, 1, start + 2 * STEP);
+        assert_eq!(live.history(&studio, start + 2 * STEP), vec![3, 0, 1]);
+        // An hour later only the last hour is left.
+        for step in 3..40 {
+            live.load(&studio, 4, start + step * STEP);
+        }
+        let history = live.history(&studio, start + 39 * STEP);
+        assert_eq!(history.len(), HISTORY_LEN);
+        assert!(history.iter().all(|runs| *runs == 4), "{history:?}");
+        assert!(live.history(&"other".into(), start).is_empty());
+    }
+}

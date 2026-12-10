@@ -15,6 +15,8 @@
 //! old link is noticed dead) never interleave.
 
 mod clients;
+// Fleet UI
+mod fleet;
 pub mod router;
 mod satellites;
 mod subscriptions;
@@ -86,6 +88,8 @@ pub struct Commander {
     // Executor
     executor: Arc<crate::executor::Executor>,
     catalog: crate::catalog::Catalog,
+    // Fleet UI
+    fleet: crate::fleet::Live,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -133,6 +137,7 @@ impl Commander {
             loadouts: crate::loadout::Loadouts::new(&data, core_log),
             executor: Arc::new(crate::executor::Executor::new(&data)),
             catalog: crate::catalog::Catalog::default(),
+            fleet: crate::fleet::Live::default(),
         });
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
         // Executor: its gateway first, so entries registered with it answer once it runs.
@@ -240,6 +245,12 @@ impl Commander {
     pub fn is_online(&self, machine: &MachineId) -> bool {
         self.linked(machine)
             .is_some_and(|linked| !linked.link.is_closed())
+    }
+
+    // Fleet UI
+    /// Load history and backend health, and the signal fleet subscribers wait on.
+    pub fn fleet(&self) -> &crate::fleet::Live {
+        &self.fleet
     }
 
     /// Told whenever a machine's link comes or goes.

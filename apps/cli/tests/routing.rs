@@ -115,6 +115,7 @@ impl Watcher {
                 name: "routing test".into(),
                 auth: Some(fleet.commander().credential()),
                 handshake_timeout: Duration::from_secs(5),
+                remote: None,
             },
             move |update| {
                 let _ = tx.send(update);
@@ -436,4 +437,187 @@ async fn a_queued_send_survives_a_commander_restart_and_runs_once_when_its_satel
     saw_exactly(&app, &thread.id, &mirror);
     drop((app, reader));
     fleet.stop().unwrap();
+}
+
+// Fleet UI
+/// The real app, headless on the wall clock (`ftll-desktop --realtime --script`), against this
+/// fleet: it opens Machines, pairs a third satellite (the test runs `ftll join` with the link the
+/// app shows, then starts it), starts a thread on that satellite from the new-thread picker,
+/// sends a message, and the reply streams back. `scripts/e2e/machines-ui.sh` builds the app and
+/// runs it.
+#[test]
+#[ignore = "needs ftll-desktop built beside ftll; run scripts/e2e/machines-ui.sh"]
+fn the_app_pairs_a_third_satellite_and_runs_a_thread_on_it() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let desktop = Path::new(FTLL).with_file_name("ftll-desktop");
+    assert!(
+        desktop.is_file(),
+        "build ftll-desktop first: {}",
+        desktop.display()
+    );
+    let fleet = fleet(root, 1);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let project = runtime.block_on(async {
+        until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+        let mut client = fleet.commander().client().await;
+        let folder = root.join("site");
+        std::fs::create_dir_all(&folder).unwrap();
+        let add = Command::Placement(placement::Command::ProjectAdd {
+            path: folder.canonicalize().unwrap().to_str().unwrap().into(),
+            machine: Some("sat-0".into()),
+            project: None,
+        });
+        let Ok(Reply::Project { project }) = client.command(add).await else {
+            panic!("a project")
+        };
+        project
+    });
+
+    // The app's part. Waits ride `wait_s` on the key they need; the pause before New thread is
+    // the test's time to start the satellite and add its checkout.
+    let script = serde_json::json!([
+        {"t": 0.5, "key": "rail-machines", "wait_s": 30},
+        {"t": 1.0, "key": "pair-machine", "wait_s": 10},
+        {"t": 1.5, "type": "move", "key": "pairing-link", "wait_s": 15},
+        {"t": 1.6, "type": "mark", "name": "link"},
+        {"t": 2.5, "key": "pair-done"},
+        {"t": 3.0, "type": "move", "key": "machine-sat-3", "wait_s": 60},
+        {"t": 3.1, "type": "mark", "name": "paired"},
+        {"t": 10.0, "key": format!("new-thread-{}", project.id)},
+        {"t": 10.5, "key": "place-sat-3", "wait_s": 10},
+        {"t": 11.5, "focus_key": "composer-input", "wait_s": 15},
+        {"t": 12.0, "type": "type", "text": "say hello from sat-3"},
+        {"t": 13.5, "type": "key", "name": "Enter"},
+        {"t": 20.0, "type": "mark", "name": "end"}
+    ]);
+    let out = root.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("script.json"), script.to_string()).unwrap();
+    let mut app = std::process::Command::new(&desktop)
+        .args(["--realtime", "--script"])
+        .arg(out.join("script.json"))
+        .arg("--tree")
+        .arg(out.join("tree.json"))
+        .args(["--tree-at", "mark:link+0.3"])
+        .arg("--snap")
+        .arg(out.join("final.png"))
+        .args(["--size", "1440x900", "--at", "mark:end"])
+        .env("FTLL_PORT", fleet.commander().addr.port().to_string())
+        .env("FTLL_DATA_DIR", root)
+        .env(ftll_testkit::fleet::KEYCHAIN.0, ftll_testkit::fleet::KEYCHAIN.1)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let marks = BufReader::new(app.stdout.take().unwrap());
+    let mut lines = marks.lines();
+    let mut until_mark = |name: &str| loop {
+        let line = lines.next().expect("the app exited early").unwrap();
+        if line.starts_with(&format!("rune-mark {name} ")) {
+            return;
+        }
+    };
+
+    until_mark("link");
+    // The link the app shows, from its accessibility tree.
+    let tree = out.join("tree.0.json");
+    let deadline = Instant::now() + WAIT;
+    let text = loop {
+        if let Ok(text) = std::fs::read_to_string(&tree)
+            && text.contains("pairing-link")
+        {
+            break text;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the app never wrote {}",
+            tree.display()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let start = text.find("ftll://").expect("a link in the tree");
+    let link: String = text[start..].chars().take_while(|c| *c != '"').collect();
+    println!("the app's pairing link: {}…", &link[..link.len().min(40)]);
+    let sat3 = root.join("sat-3");
+    let joined = std::process::Command::new(FTLL)
+        .args(["join", &link, "--name", "sat-3", "--data-dir"])
+        .arg(&sat3)
+        .env(ftll_testkit::fleet::KEYCHAIN.0, ftll_testkit::fleet::KEYCHAIN.1)
+        .output()
+        .unwrap();
+    assert!(
+        joined.status.success(),
+        "ftll join: {}",
+        String::from_utf8_lossy(&joined.stderr)
+    );
+    let third = ftll_testkit::fleet::Satellite::launch(
+        &Launcher::this_test_binary("scripted_satellite"),
+        &sat3,
+        "sat-3",
+        0,
+        None,
+    )
+    .unwrap();
+    runtime.block_on(async {
+        until_status(&fleet, &["sat-3"], MachineStatus::Online).await;
+        let mut client = fleet.commander().client().await;
+        let folder = root.join("site-3");
+        std::fs::create_dir_all(&folder).unwrap();
+        let attach = Command::Placement(placement::Command::ProjectAdd {
+            path: folder.canonicalize().unwrap().to_str().unwrap().into(),
+            machine: Some("sat-3".into()),
+            project: Some(project.id.clone()),
+        });
+        assert!(matches!(client.command(attach).await, Ok(Reply::Project { .. })));
+    });
+    until_mark("paired");
+    until_mark("end");
+    let status = app.wait().unwrap();
+    assert!(status.success(), "ftll-desktop exited with {status}");
+
+    // The thread runs on sat-3, and the app showed its reply.
+    let threads = runtime.block_on(async {
+        let mut client = fleet.commander().client().await;
+        let Ok(Reply::Projects { projects }) = client.command(Command::ProjectList).await else {
+            panic!("projects")
+        };
+        assert!(
+            projects
+                .iter()
+                .any(|p| p.id == project.id && p.checkouts.len() == 2)
+        );
+        third_threads(&third).await
+    });
+    assert_eq!(threads.len(), 1, "one thread made on sat-3: {threads:?}");
+    let final_tree = std::fs::read_to_string(out.join("tree.json")).unwrap();
+    assert!(final_tree.contains("hello from sat-3"), "the reply is on screen");
+    println!("final snapshot: {}", out.join("final.png").display());
+    if let Ok(keep) = std::env::var("FTLL_KEEP_UI_RUN") {
+        let keep = PathBuf::from(keep);
+        std::fs::create_dir_all(&keep).unwrap();
+        for file in ["final.png", "tree.json", "tree.0.json", "script.json"] {
+            let _ = std::fs::copy(out.join(file), keep.join(file));
+        }
+    }
+    drop(third);
+    fleet.stop().unwrap();
+}
+
+/// The threads satellite `sat` holds, asked of it directly.
+async fn third_threads(sat: &ftll_testkit::fleet::Satellite) -> Vec<Thread> {
+    let mut client = sat.client().await;
+    let id = client.id();
+    let Ok(Reply::Subscribed) = client
+        .request_as(id.clone(), ftll_protocol::Request::SubscribeShell { after: None })
+        .await
+    else {
+        panic!("sat-3's shell")
+    };
+    match client.next_item().await {
+        StreamItem::Shell(shell) => shell.threads,
+        other => panic!("a shell snapshot, got {other:?}"),
+    }
 }

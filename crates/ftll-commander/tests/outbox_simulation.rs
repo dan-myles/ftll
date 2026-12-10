@@ -249,6 +249,7 @@ impl Sim {
             arch: "sim".into(),
             software: "ftll sim".into(),
             load: Load::default(),
+            backend: None,
         }
     }
 

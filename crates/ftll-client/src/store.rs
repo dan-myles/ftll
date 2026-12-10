@@ -15,6 +15,9 @@ use ftll_protocol::{
 pub enum Topic {
     Shell,
     Thread(ThreadId),
+    // Fleet UI
+    /// The commander's machines and devices ([`ftll_protocol::machine::Fleet`]).
+    Fleet,
 }
 
 /// Everything a connection reports.
@@ -335,6 +338,9 @@ pub struct Store {
     // git
     /// The workspace status of each watched thread, as its subscription last sent it.
     pub git: HashMap<ThreadId, ftll_protocol::GitStatus>,
+    // Fleet UI
+    /// The commander's fleet as it last sent it; `None` until then, and from a satellite.
+    pub fleet: Option<ftll_protocol::machine::Fleet>,
 }
 
 impl Store {
@@ -380,6 +386,8 @@ impl Store {
             (Topic::Thread(id), StreamItem::Git(status)) => {
                 self.git.insert(id, status);
             }
+            // Fleet UI
+            (Topic::Fleet, StreamItem::Fleet(fleet)) => self.fleet = Some(*fleet),
             (topic, item) => tracing::warn!(?topic, ?item, "a stream item for the wrong topic"),
         }
     }

@@ -1133,6 +1133,29 @@ Evidence: Runtime tests for each action; snaps for online, offline, pending-appr
 `--realtime --script` against a child-process Fleet: pair a third satellite from the UI by pasting
 its link, start a thread on it, see the reply.
 
+As built (C5):
+
+- **The fleet stream.** `subscribe_fleet` (scope `read`) sends the whole `Fleet` when it starts
+  and again whenever it differs: a fleet is a handful of machines, so there is no cursor and a
+  resubscribe starts with the current one. It wakes on a link coming or going, a heartbeat, a
+  device or name changing, and every 3 s for what moves silently (routes, drift). Devices ride it
+  only for an `admin` client.
+- **Load history and backend health** live in the commander's memory (`fleet.rs`): the most runs
+  going in each 150 s step of the last hour, and the backend's version and whether it answered,
+  which the satellite sends with each heartbeat (`machine.backend`, `Backend::version`). A
+  commander that restarts starts its meters over.
+- **Rename** is `machine.rename` (scope `admin`), a `machine.renamed` event in the commander's
+  log; the machine keeps its id and the name it links under.
+- **The new-thread picker** asks only when a project has checkouts on more than one machine.
+- **Offline threads**: while the fleet shows a thread's machine offline, the app sends with
+  `when_online` from the start instead of failing first; Move is drawn disabled until H9.
+- **Connect to a commander** pairs as a `client` from a link with a code (TLS pinned to the
+  fingerprint, or iroh by key with a fresh key of the app's own), keeps the token in the keychain
+  and the record in `~/.ftll/client/commander.json`. A link with no code is refused with how to get
+  one: asking to be approved stays `ftll join`'s.
+- **Evidence**: `scripts/e2e/machines-ui.sh` runs `ftll-desktop --realtime --script` against a
+  child-process fleet on the scripted backend.
+
 **C6 — Config push.** Depends: C4b. Parallel with C5, C7, H1.
 Scope: MCP servers, skills, agent profiles and secrets on the commander; bundles with `rev`;
 `config.apply`/`config.applied`; the satellite applies to OpenCode (runtime MCP, config patch,

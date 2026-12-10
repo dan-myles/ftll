@@ -17,7 +17,7 @@ use ftll_link::tls::{MaybeTls, Pin, TlsDialer};
 use ftll_link::transport::tcp::TcpDialer;
 use ftll_link::{Cursor, Dialer, Incoming, Link, LinkConfig, LinkError, Reconnect, Session, Stopped, Stream};
 use ftll_protocol::link::{Role, Welcome};
-use ftll_protocol::machine::{Load, Registration, Uplink, UplinkNotice};
+use ftll_protocol::machine::{BackendHealth, Load, Registration, Uplink, UplinkNotice};
 use ftll_protocol::{Reply, RunStatus};
 
 use crate::server::{SOFTWARE, Server};
@@ -46,7 +46,38 @@ impl<B: Backend> Commander<B> {
             running_runs: u32::try_from(running).unwrap_or(u32::MAX),
         }
     }
+
+    // Fleet UI
+    /// The agent backend's version and whether it answers now; `None` with no backend.
+    async fn backend(&self) -> Option<BackendHealth> {
+        let backend = self.server.orchestrator.backend().ok()?.clone();
+        let health = match tokio::time::timeout(BACKEND_PROBE, backend.version()).await {
+            Ok(Ok(version)) => BackendHealth {
+                id: backend.id().into(),
+                version: Some(version),
+                healthy: true,
+                error: None,
+            },
+            Ok(Err(error)) => BackendHealth {
+                id: backend.id().into(),
+                version: None,
+                healthy: false,
+                error: Some(error.to_string()),
+            },
+            Err(_) => BackendHealth {
+                id: backend.id().into(),
+                version: None,
+                healthy: false,
+                error: Some(format!("it didn't answer within {}s", BACKEND_PROBE.as_secs())),
+            },
+        };
+        Some(health)
+    }
 }
+
+// Fleet UI
+/// How long the heartbeat waits for the backend to say its version.
+const BACKEND_PROBE: Duration = Duration::from_secs(3);
 
 impl<B: Backend> Session for Commander<B> {
     type Cursor = ();
@@ -65,6 +96,8 @@ impl<B: Backend> Session for Commander<B> {
             arch: std::env::consts::ARCH.into(),
             software: SOFTWARE.into(),
             load: self.load().await,
+            // Fleet UI
+            backend: self.backend().await,
         };
         match link.request::<_, Reply>(&Uplink::Register(registration)).await? {
             Reply::Accepted => {
@@ -94,6 +127,12 @@ impl<B: Backend> Session for Commander<B> {
             loop {
                 tick.tick().await;
                 if link.notify(&UplinkNotice::Load(self.load().await)).is_err() {
+                    return;
+                }
+                // Fleet UI
+                if let Some(health) = self.backend().await
+                    && link.notify(&UplinkNotice::Backend(health)).is_err()
+                {
                     return;
                 }
             }

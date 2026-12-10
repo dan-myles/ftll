@@ -20,7 +20,8 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--version" | "-V") => println!("ftll-desktop {}", env!("CARGO_PKG_VERSION")),
         Some("--check") => std::process::exit(check()),
-        _ => ftll_ui::run(ftll_client::local_config("ftll-desktop")),
+        // Fleet UI: the commander this app paired with, else this machine's.
+        _ => ftll_ui::run(ftll_client::app_config("ftll-desktop")),
     }
 }
 

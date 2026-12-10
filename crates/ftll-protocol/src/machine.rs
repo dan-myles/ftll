@@ -41,6 +41,17 @@ pub struct Machine {
     /// How its link reaches the commander now, while online. Never in the log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<Route>,
+    // Fleet UI
+    /// What a person renamed it to on the commander ([`Command::Rename`]); `name` otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+impl Machine {
+    /// What the app calls it: the name a person gave it, or its own.
+    pub fn display_name(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.name)
+    }
 }
 
 /// How a link's bytes reach the commander.
@@ -146,6 +157,10 @@ pub struct Registration {
     pub arch: String,
     pub software: String,
     pub load: Load,
+    // Fleet UI
+    /// Its agent backend as it stands when the link comes up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<BackendHealth>,
 }
 
 /// A request a satellite sends its commander, as the payload of a link request.
@@ -190,6 +205,10 @@ pub enum UplinkNotice {
         hash: String,
         took: crate::config::Took,
     },
+    // Fleet UI
+    /// The agent backend's version and health, with each heartbeat.
+    #[serde(rename = "machine.backend")]
+    Backend(BackendHealth),
 }
 
 /// Machine commands a client sends its commander.
@@ -237,6 +256,12 @@ pub enum Command {
     /// Needs `admin`.
     #[serde(rename = "device.revoke")]
     DeviceRevoke { device: DeviceId },
+    // Fleet UI
+    /// Call `machine` `name` in the app from now on; an empty `name` goes back to the name the
+    /// machine gives itself. Its id, and the name it links under, stay. Replies
+    /// [`crate::Reply::Accepted`]. Needs `admin`.
+    #[serde(rename = "machine.rename")]
+    Rename { machine: MachineId, name: String },
 }
 
 /// What happened to the registry, in the commander's log.
@@ -251,6 +276,14 @@ pub enum Event {
     Online { machine: MachineId, load: Load },
     #[serde(rename = "machine.offline")]
     Offline { machine: MachineId, last_seen: Millis },
+    // Fleet UI
+    /// A person renamed it; `None` went back to its own name.
+    #[serde(rename = "machine.renamed")]
+    Renamed {
+        machine: MachineId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
 }
 
 // Trust
@@ -438,6 +471,89 @@ impl std::fmt::Debug for Credential {
     }
 }
 
+// Fleet UI
+
+/// The longest name a person may give a machine, in characters.
+pub const MAX_LABEL: usize = 64;
+
+/// Reads a name a person gave a machine: trimmed, 1 to [`MAX_LABEL`] printable characters, or
+/// `None` for an empty one (back to the machine's own name).
+pub fn label_of(name: &str) -> Result<Option<String>, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(None);
+    }
+    if name.chars().count() > MAX_LABEL {
+        return Err(format!("a machine's name is at most {MAX_LABEL} characters"));
+    }
+    if name.chars().any(char::is_control) {
+        return Err("a machine's name can't hold control characters".into());
+    }
+    Ok(Some(name.to_owned()))
+}
+
+/// How a machine's agent backend is doing, as its satellite last saw it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackendHealth {
+    /// The backend's id, such as `opencode`.
+    pub id: String,
+    /// Its version, once it answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Whether it answered its last probe.
+    pub healthy: bool,
+    /// Why not, when it didn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// How many load samples a fleet snapshot carries for each machine: one per
+/// [`HISTORY_STEP_SECS`], the last hour.
+pub const HISTORY_LEN: usize = 24;
+/// How long one load sample covers.
+pub const HISTORY_STEP_SECS: u64 = 150;
+
+/// One machine as the Machines screen shows it: the registry's record with what the commander
+/// knows about it beside the log.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FleetMachine {
+    pub machine: Machine,
+    /// The most runs going at once in each of the last [`HISTORY_LEN`] steps, oldest first.
+    /// Shorter when the commander has heard from it for less than an hour.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<BackendHealth>,
+    /// Its loadout: the revision it runs against the one it should.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<crate::config::MachineState>,
+}
+
+/// Everything the Machines screen shows, as [`crate::StreamItem::Fleet`]. Small (a fleet is a
+/// handful of machines and devices), so each change sends it whole: there is no cursor to
+/// resume, and a resubscribe starts with the current one.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Fleet {
+    /// The commander's name.
+    pub commander: String,
+    /// `ftll up`'s own satellite: new things go here by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<MachineId>,
+    pub machines: Vec<FleetMachine>,
+    /// Paired and pending devices; only for an `admin` client, empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<Device>,
+    /// Whether this client may pair, approve, revoke and rename.
+    #[serde(default)]
+    pub admin: bool,
+}
+
+impl Fleet {
+    pub fn machine(&self, id: &MachineId) -> Option<&FleetMachine> {
+        self.machines.iter().find(|m| &m.machine.id == id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,6 +567,7 @@ mod tests {
             arch: "aarch64".into(),
             software: "ftll 0.1.0".into(),
             load: Load { running_runs: 2 },
+            backend: None,
         });
         let json = serde_json::to_string(&register).unwrap();
         assert_eq!(

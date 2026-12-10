@@ -1117,3 +1117,97 @@ mod iroh_links {
         }
     }
 }
+
+// Fleet UI
+/// Reads fleet snapshots on `subscription` until one passes `check`.
+async fn fleet_until(
+    client: &mut Client,
+    subscription: &RequestId,
+    what: &str,
+    check: impl Fn(&machine::Fleet) -> bool,
+) -> machine::Fleet {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        assert!(Instant::now() < deadline, "the fleet never showed {what}");
+        let (id, item) = client.next_stream_within(WAIT).await;
+        if let (true, StreamItem::Fleet(fleet)) = (id == *subscription, item)
+            && check(&fleet)
+        {
+            return *fleet;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_fleet_streams_status_load_backend_and_names() {
+    let root = tempfile::tempdir().unwrap();
+    let (commander, addr, _serve) = commander(&prepared(root.path(), "commander"), None).await;
+    let mut sat = Daemon::start(&prepared(root.path(), "sat")).await;
+    let uplink = sat.dial_commander("sat", local(&commander, addr), HEARTBEAT);
+    online(&commander, "sat").await;
+
+    let mut app = linked(&commander, addr).await;
+    let fleet = app.id();
+    assert_eq!(
+        app.request_as(fleet.clone(), Request::SubscribeFleet).await,
+        Ok(Reply::Subscribed)
+    );
+    let seen = fleet_until(&mut app, &fleet, "sat online and healthy", |fleet| {
+        fleet.machine(&"sat".into()).is_some_and(|m| {
+            m.machine.status == MachineStatus::Online
+                && m.machine.route.is_some()
+                && !m.history.is_empty()
+                && m.backend
+                    .as_ref()
+                    .is_some_and(|b| b.healthy && b.version.as_deref() == Some("scripted 1"))
+                && m.config.is_some()
+        })
+    })
+    .await;
+    assert_eq!(seen.commander, "hq");
+    assert!(seen.admin, "the local token is the owner's");
+
+    // A rename shows at once, under the machine's own id; a blank one goes back.
+    let rename = |name: &str| {
+        Command::Machine(machine::Command::Rename {
+            machine: "sat".into(),
+            name: name.into(),
+        })
+    };
+    assert_eq!(app.command(rename("  Studio  ")).await, Ok(Reply::Accepted));
+    fleet_until(&mut app, &fleet, "the new name", |fleet| {
+        fleet
+            .machine(&"sat".into())
+            .is_some_and(|m| m.machine.display_name() == "Studio")
+    })
+    .await;
+    let unknown = Command::Machine(machine::Command::Rename {
+        machine: "nowhere".into(),
+        name: "x".into(),
+    });
+    assert_eq!(app.command(unknown).await.unwrap_err().code, ErrorCode::NotFound);
+    let long = "x".repeat(machine::MAX_LABEL + 1);
+    assert_eq!(
+        app.command(rename(&long)).await.unwrap_err().code,
+        ErrorCode::BadRequest
+    );
+
+    // Offline: the machine stays, its backend's word goes.
+    uplink.abort();
+    offline(&commander, "sat").await;
+    let mut watcher = linked(&commander, addr).await;
+    let watch = watcher.id();
+    assert_eq!(
+        watcher.request_as(watch.clone(), Request::SubscribeFleet).await,
+        Ok(Reply::Subscribed)
+    );
+    fleet_until(&mut watcher, &watch, "sat offline", |fleet| {
+        fleet.machine(&"sat".into()).is_some_and(|m| {
+            m.machine.status == MachineStatus::Offline
+                && m.backend.is_none()
+                && m.machine.label.as_deref() == Some("Studio")
+        })
+    })
+    .await;
+    sat.stop();
+}
