@@ -240,6 +240,26 @@ pub fn waiting(s: &mut State) {
     chat(s);
 }
 
+/// A swarm set up but never started: no goal, no agents, no wakes, nothing in its chat yet.
+pub fn empty(s: &mut State) {
+    let mut hub = hub();
+    hub.enabled = false;
+    hub.state = HubState::Idle;
+    hub.settings.goal = None;
+    hub.pending.clear();
+    hub.wakes.clear();
+    hub.workers.clear();
+    hub.turns = 0;
+    hub.model = None;
+    // Never started, it has no orchestrator yet.
+    hub.pm = None;
+    hub.sessions.clear();
+    crate::scenes::projects(s);
+    s.sidebar.clock = Some(SCENE_EPOCH);
+    with_hubs(s, vec![hub]);
+    s.open_hub(PROJECT.into());
+}
+
 /// The sidebar's Swarms section with the live swarm, an ordinary thread open.
 pub fn sidebar(s: &mut State) {
     crate::scenes::streaming(s);

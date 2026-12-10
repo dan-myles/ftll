@@ -1056,3 +1056,29 @@ token, `size::SECTION_GAP` (4 pt), Swarms to its first swarm as Threads to its f
 `audit::render::section_gaps` holds it to half a point in every scene.
 
 
+
+## 18. The swarm page (hub-polish)
+
+H1's page for a project's swarm: the Overview column, then the orchestrator's chat. The top bar
+already names the swarm and its state, so the Overview doesn't repeat them.
+
+- **Overview width.** About a fifth of the window (`hub::overview_width`): the sidebar's 280 at
+  1180, 331 at 1440, at most 340, so the chat keeps the transcript's measure.
+- **Head.** "Goal" in `FIGURE` `ink3`, the goal in `READ` `ink` (a prompt in `ink3` when there
+  is none), then one `FIGURE` `ink2` line of where it stands: "3 agents · 1 waiting on you".
+- **An alert** (paused or stopped) is a `glass::waiting` card under the head: why, in `UI`, and
+  Resume or Dismiss.
+- **Sections** head themselves as the sidebar's Swarms and Threads do: a quiet glyph, the name
+  in `text::SECTION`, the count. Agents (`BOT`), Wakes (`CLOCK`), Session (`SERVER`).
+- **Rows** are `parts::two_line_row`, the sidebar's 48 pt anatomy: the title with its state
+  mark at the right, then a quiet meta line with a figure at its right end. An agent: "working ·
+  this-mac". A wake: what became of it ("handled", "with the orchestrator", "didn't reach it"),
+  or for several events the first of them ("… and 1 more", opening to each on a hairline); the
+  queued wake says "wakes it next … queued". Session: "Turn 12 of 40", then "on this-mac ·
+  model". They are their own alignment family (`audit::render::PANE_ROW_TRACE`).
+- **Never started** (`hub-empty`): the chat's side says "Start a swarm" in `TITLE`, what an
+  orchestrator does in `READ` `ink2` at 440 pt, and one primary Start swarm. The Overview has no
+  Wake or Stop until it runs.
+
+A blind judge, against Synara, picked this over H1's first page at 1440 live, 1440 paused, the
+empty state, and (after the wake meta was made to clip before its time) at 1180.

@@ -149,6 +149,7 @@ pub const SCENES: &[Scene] = &[
     // Hub core
     ("hub", crate::hub::scenes::page),
     ("hub-waiting", crate::hub::scenes::waiting),
+    ("hub-empty", crate::hub::scenes::empty),
     ("swarms", crate::hub::scenes::sidebar),
     // terminal
     ("terminal-prompt", crate::terminal::scenes::prompt),

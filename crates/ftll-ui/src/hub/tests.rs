@@ -224,3 +224,21 @@ fn swarm_actions_apply_when_they_should_and_a_swarm_that_comes_to_wait_notifies_
         })
     );
 }
+
+/// A swarm set up but never started says what it does and starts from its page: one Start, no
+/// chat to wait on and no Wake or Stop.
+#[test]
+fn a_swarm_never_started_starts_from_its_page() {
+    let (mut rt, recorder) = runtime(crate::hub::scenes::empty);
+    assert!(rt.find("hub-start-state").is_some(), "the page says how to begin");
+    assert!(rt.find("hub-wake").is_none() && rt.find("hub-stop").is_none());
+    press(&mut rt, "hub-start");
+    assert_eq!(
+        last(&recorder),
+        Command::Hub(hub::Command::Enable {
+            project: "p-ftll".into(),
+            goal: None,
+            machine: None,
+        })
+    );
+}

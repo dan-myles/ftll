@@ -538,13 +538,18 @@ pub const ROW_TRACE: &str = "sidebar-row";
 /// under a project (swarms, the folds), for [`rows_aligned`].
 pub const TOP_ROW_TRACE: &str = "sidebar-row-top";
 
-/// Rows that don't line up. Each trace ([`ROW_TRACE`], [`TOP_ROW_TRACE`]) is one family: within
+/// The trace name of rows on the sidebar's rhythm in a pane beside it ([`crate::parts::two_line_row`]:
+/// a swarm's agents and wakes), for [`rows_aligned`]: their own family, at their own edge.
+pub const PANE_ROW_TRACE: &str = "pane-row";
+
+/// Rows that don't line up. Each trace ([`ROW_TRACE`], [`TOP_ROW_TRACE`], [`PANE_ROW_TRACE`]) is
+/// one family: within
 /// it, any row whose height is neither of the sidebar's rhythms (`size::THREAD`, one line;
 /// `size::THREAD_TWO`, a title over its meta), whose first text (the title) starts at another
 /// x, or (among the top rows, which have a trailing column) whose last text ends at another x,
 /// by more than half a point.
 pub fn rows_aligned(elements: &[ElementInfo]) -> Vec<Problem> {
-    [ROW_TRACE, TOP_ROW_TRACE]
+    [ROW_TRACE, TOP_ROW_TRACE, PANE_ROW_TRACE]
         .into_iter()
         // Thread rows have no trailing column (the time leads their second line); the top rows'
         // counts and figures end on one x.

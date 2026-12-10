@@ -459,6 +459,56 @@ pub fn list_row(th: &Theme, key: &str, cells: Vec<El>, last: bool) -> El {
     motion::hover(r, th.hover).children(cells)
 }
 
+/// A two-line row on the sidebar's rhythm (48 pt): the title with its state mark in the trailing
+/// slot, then a quiet line of meta with a figure (a time, a machine) at its right end. For lists
+/// beside the sidebar that should read as its rows do: a swarm's agents and wakes.
+pub fn two_line_row(
+    th: &Theme,
+    key: &str,
+    title: &str,
+    mark_of: Option<Status>,
+    meta: El,
+    tail: Option<String>,
+) -> El {
+    row()
+        .key(key.to_owned())
+        .trace_name(crate::audit::render::PANE_ROW_TRACE)
+        .label(title.to_owned())
+        .w_full()
+        .h(size::THREAD_TWO)
+        .radius(radius::CONTROL)
+        .pl(space::X2)
+        .pr(space::X2)
+        .items_start()
+        .pt((size::THREAD_TWO - 40.0) / 2.0)
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .child(
+                    row()
+                        .w_full()
+                        .h(24.0)
+                        .gap(space::X2)
+                        .center_y()
+                        .child(clipped(th, title, text::UI).color(th.ink).shrink())
+                        .child(el().grow(1.0))
+                        .children(mark_of.map(|s| el().size(icon::SIZE, 24.0).center().child(mark(th, s)))),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .h(16.0)
+                        .gap(space::X2)
+                        .center_y()
+                        .child(meta.shrink().min_w(0.0))
+                        .child(el().grow(1.0))
+                        .children(tail.map(|t| line(th, t, text::FIGURE).color(th.ink3))),
+                ),
+        )
+}
+
 /// What an orchestrator's sidebar row shows.
 #[derive(Clone, Copy, Debug)]
 pub struct OrchestratorRow<'a> {

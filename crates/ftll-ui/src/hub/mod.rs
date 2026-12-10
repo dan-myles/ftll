@@ -24,10 +24,13 @@ use rune::{El, row};
 
 use crate::app::State;
 use crate::sidebar::orchestrators::Orchestrator;
-use crate::theme::{Status, Theme, glass, parts, space, text};
+use crate::theme::{Status, Theme, glass, parts, size, space, text};
 
-/// The overview's width beside the chat.
-pub const OVERVIEW: f32 = 320.0;
+/// The overview's width beside the chat: about a fifth of the window, from the sidebar's own width
+/// at 1180 to 340 at 1440 and wider, so the chat keeps the transcript's measure.
+pub fn overview_width(window: f32) -> f32 {
+    (window * 0.23).round().clamp(size::SIDEBAR, 340.0)
+}
 
 /// What the swarm page holds between frames.
 #[derive(Debug, Default)]
@@ -210,7 +213,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .h(0.0)
         .child(
             overview::view(s, th, project)
-                .w(OVERVIEW)
+                .w(overview_width(window.0))
                 .h_full()
                 .border_sides(glass::RIGHT, th.line),
         )
@@ -221,7 +224,9 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .shrink()
                 .w(0.0)
                 .h_full()
-                .child(if s.selected.is_some() {
+                .child(if s.hub_of(project).is_some_and(|h| !h.enabled) {
+                    start(th, project)
+                } else if s.selected.is_some() {
                     crate::thread::view(s, th, window)
                 } else {
                     rune::col()
@@ -238,5 +243,38 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                             .color(th.ink3),
                         )
                 }),
+        )
+}
+
+/// A swarm set up but never started: what it does, and the one way to begin.
+fn start(th: &Theme, project: &ProjectId) -> El {
+    let project = project.clone();
+    rune::col()
+        .key("hub-start-state")
+        .grow(1.0)
+        .w_full()
+        .center()
+        .child(
+            rune::col()
+                .w_full()
+                .max_w(440.0)
+                .px(space::X6)
+                .gap(space::X3)
+                .child(text::line(th, "Start a swarm", text::TITLE).color(th.ink))
+                .child(
+                    text::para(
+                        th,
+                        "An orchestrator plans the work toward this project's goal, launches agents on \
+                         your machines and wakes when they finish or need you. Its chat opens here.",
+                        text::READ,
+                    )
+                    .color(th.ink2),
+                )
+                .child(
+                    rune::row().pt(space::X2).child(
+                        crate::theme::button(th, "hub-start", "Start swarm", parts::Tone::Primary)
+                            .on_press(move |s: &mut State| s.start_swarm(project.clone())),
+                    ),
+                ),
         )
 }
