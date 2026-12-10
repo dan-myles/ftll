@@ -898,3 +898,6 @@ mod executor;
 // Hub core
 #[path = "tools/hub.rs"]
 mod hub;
+// Automations
+#[path = "tools/automation.rs"]
+mod automation;

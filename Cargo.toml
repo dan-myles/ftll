@@ -65,6 +65,8 @@ nix = { version = "0.28", default-features = false, features = ["signal"] }
 portable-pty = "0.9"
 vte = { version = "0.15", default-features = false, features = ["std"] }
 if-addrs = "0.13"
+# Automations: schedules in a time zone, on the tz database (also the decision queue's quiet hours).
+jiff = "0.2"
 # iroh: links dialed by public key over QUIC. The relay server is embedded in the commander.
 iroh = "1.6.0"
 iroh-relay = { version = "1.6.0", default-features = false }

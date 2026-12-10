@@ -1321,6 +1321,37 @@ across a DST change; a timer missed during a commander restart fires once; a web
 secret is refused; a "thread finished" trigger starts a templated thread on the chosen satellite.
 `scripts/e2e/automation.sh`: an interval automation starts a big-pickle thread that replies `pong`.
 
+**As built (H6).** Code: `ftll-protocol/src/automation.rs`, `ftll-commander/src/scheduler/`
+(`schedule.rs` the tz arithmetic on jiff, `fire.rs` the plan and records, `hook.rs` webhooks,
+`tool.rs` agents' timers), `ftll-mcp/src/tools/timers.rs` and `project_hub`,
+`ftll-ui/src/hub/automation/`. Tables in their own subject, `scheduler`.
+
+- **One clock.** The scheduler plans on `Core::now`, the commander's clock (a simulation's when it
+  sets one). Fixed times are civil times in their zone: a time a clock change skips fires after the
+  gap, one it repeats fires once (jiff's `compatible`). The editor's words and next three fires
+  come from the commander (`automation.preview`), so the app never needs a tz database.
+- **Fires are durable jobs.** A due slot, a matching event, a webhook delivery or a run by hand is
+  claimed in one transaction under an idempotency key (`<id>/at/<slot>`, `<id>/on/<log>:<seq>`,
+  `<id>/hook/<delivery>`, `<id>/run/<request>`), with the action as it stood. Its steps go under
+  request ids made from the key (`auto/<key>/create`, `auto/<key>/brief/<try>`), the machine is
+  written down before the create, and a step that may have landed marks the fire, which is then
+  never given up on (an unsent one gives up after a day). A restart sends the same ids again and
+  the satellites' receipts make each thread start once.
+- **Missed slots collapse.** The fire takes the slot that was due and the next time is the first
+  after now: a commander down for three days fires a daily schedule once, saying it was missed.
+  Resume is in place: what passed while paused doesn't fire.
+- **Event triggers** are a fold over the mirrors with a cursor per mirror (`automation_feeds`),
+  like the hub's inbox; a mirror re-mirrored starts at its end. A thread an automation started
+  never fires it again, a swarm's orchestrator ending its turn is never a trigger, and an
+  automation that fires 30 times on events in an hour is paused.
+- **Webhooks** share the commander's port: a link opens with `FTLL-LINK/1`, so a first byte that
+  is any other capital is HTTP. Loopback, private, link-local and tailnet (100.64/10, ULA) peers
+  only; iroh links never reach it. The secret is 32 random bytes, sealed under the loadouts' key
+  as `automation:<id>`, shown once (again on a resent create), compared in constant time, never
+  logged; an unknown automation and a wrong secret get the same 401. Bodies are capped at 64 KB.
+- **Not yet:** Board task triggers (H3) and launching a swarm (H10) are typed and refused as
+  unsupported. `project_hub` holds only the timers until H4's `notify_user` joins it.
+
 > **Milestone B — project managers.** After H1–H6: a per-project manager with memory, a Board, a
 > decision queue, artifacts and schedules, across machines.
 

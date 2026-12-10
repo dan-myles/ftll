@@ -19,6 +19,9 @@ pub enum InboxKind {
     ThreadFailed,
     /// A person asked the PM to look now (`hub.wake`).
     ManualWake,
+    // Automations
+    /// An automation that wakes the swarm fired: a schedule, a webhook, an agent's follow-up.
+    AutomationFired,
 }
 
 impl InboxKind {
@@ -32,6 +35,8 @@ impl InboxKind {
             InboxKind::ThreadCompleted => "thread_completed",
             InboxKind::ThreadFailed => "thread_failed",
             InboxKind::ManualWake => "manual_wake",
+            // Automations
+            InboxKind::AutomationFired => "automation_fired",
         }
     }
 }

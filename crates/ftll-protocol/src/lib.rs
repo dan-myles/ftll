@@ -119,7 +119,9 @@ use serde::{Deserialize, Serialize};
 /// and usage.
 /// 29: workspace files: `files.*` commands and replies, `subscribe_grep` and `StreamItem::Grep`
 ///.
-pub const PROTOCOL_VERSION: u32 = 29;
+/// 34: automations: `automation.*` commands, replies and events, `subscribe_automations` and
+/// `StreamItem::Automations`, and the `automation_fired` inbox kind (30 to 33 are other units').
+pub const PROTOCOL_VERSION: u32 = 34;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

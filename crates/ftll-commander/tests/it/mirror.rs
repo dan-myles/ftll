@@ -156,7 +156,11 @@ fn last_seq(items: &[StreamItem]) -> Option<Seq> {
         StreamItem::Event(record) => Some(record.seq),
         StreamItem::Thread(snapshot) => Some(snapshot.seq),
         StreamItem::Shell(snapshot) => Some(snapshot.seq),
-        StreamItem::Git(_) | StreamItem::Fleet(_) | StreamItem::Hub(_) | StreamItem::Grep(_) => None,
+        StreamItem::Git(_)
+        | StreamItem::Fleet(_)
+        | StreamItem::Hub(_)
+        | StreamItem::Grep(_)
+        | StreamItem::Automations(_) => None,
     })
 }
 
@@ -183,7 +187,8 @@ fn folded_text(items: &[StreamItem]) -> String {
             | StreamItem::Git(_)
             | StreamItem::Fleet(_)
             | StreamItem::Hub(_)
-            | StreamItem::Grep(_) => {}
+            | StreamItem::Grep(_)
+            | StreamItem::Automations(_) => {}
         }
     }
     let view = view.expect("a snapshot");

@@ -88,6 +88,9 @@ pub struct Core {
     hub: crate::hub::Signal,
     /// The time ingests stamp what they feed the hubs, when a simulation sets it.
     clock: Option<Millis>,
+    // Automations
+    /// Bumped when an automation or a fire may look different.
+    scheduler: crate::hub::Signal,
 }
 
 /// One satellite link's turn, from its registration to its end.
@@ -129,6 +132,8 @@ impl Core {
                 &crate::setup::SETUP,
                 // Settings and providers
                 &crate::settings::SETTINGS,
+                // Automations
+                &crate::scheduler::SCHEDULER,
             ],
         )?;
         let registry = Registry::load(store.conn())?;
@@ -166,6 +171,8 @@ impl Core {
             home: None,
             hub: crate::hub::Signal::default(),
             clock: None,
+            // Automations
+            scheduler: crate::hub::Signal::default(),
         };
         core.recover()?;
         Ok(core)
@@ -213,6 +220,12 @@ impl Core {
     /// Bumped whenever a hub may look different.
     pub fn hub_signal(&self) -> &crate::hub::Signal {
         &self.hub
+    }
+
+    // Automations
+    /// Bumped whenever an automation or a fire may look different.
+    pub fn scheduler_signal(&self) -> &crate::hub::Signal {
+        &self.scheduler
     }
 
     /// Now, as ingests stamp it: the system's clock, or a simulation's.
@@ -417,6 +430,11 @@ impl Core {
         append
             .tx()
             .execute("UPDATE hub_feeds SET fed = 0 WHERE log = ?1", [log.as_str()])?;
+        // Automations: start at the new mirror's end. Reading it again from its start would fire
+        // event triggers for what happened long ago.
+        append
+            .tx()
+            .execute("DELETE FROM automation_feeds WHERE log = ?1", [log.as_str()])?;
         let records = append.commit()?;
         self.registry = registry;
         self.publish(&records);
@@ -547,6 +565,11 @@ impl Core {
             Err(error) => {
                 tracing::error!(%log, %error, "could not feed the hubs; the next batch tries again")
             }
+        }
+        // Automations: event triggers and cancel-on-event keys. One that fails is read again by
+        // the scheduler's next plan.
+        if let Err(error) = crate::scheduler::fire::feed(self, log, now) {
+            tracing::error!(%log, %error, "could not feed the automations; the next plan tries again");
         }
         Ok(Ingested { mirrored, relayed })
     }

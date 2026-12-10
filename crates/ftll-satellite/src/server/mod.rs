@@ -253,6 +253,14 @@ impl<B: Backend> Server<B> {
                 ));
                 return;
             }
+            // Automations
+            Request::SubscribeAutomations => {
+                let _ = incoming.fail(RpcError::new(
+                    ErrorCode::Unsupported,
+                    "a satellite has no automations; its commander does",
+                ));
+                return;
+            }
             // Commander
             Request::SubscribeLog { after, at } => {
                 self.subscribe_log(incoming, link, subscriptions, id, after, at)

@@ -538,6 +538,8 @@ pub const AREAS: &[&[Action]] = &[
     MACHINES,
     // Hub core
     crate::hub::keys::SWARMS,
+    // Automations
+    crate::hub::automation::ACTIONS,
     // Settings and providers
     SETTINGS,
     // Composer

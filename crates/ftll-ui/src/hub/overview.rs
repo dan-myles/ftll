@@ -39,7 +39,7 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 /// A quiet line of a section: words in `ink3`, at the rows' text edge.
-fn quiet(th: &Theme, words: impl Into<String>) -> El {
+pub(crate) fn quiet(th: &Theme, words: impl Into<String>) -> El {
     row()
         .w_full()
         .min_h(size::ROW)
@@ -50,7 +50,13 @@ fn quiet(th: &Theme, words: impl Into<String>) -> El {
 
 /// A section's heading, as the sidebar heads Swarms and Threads: a quiet glyph, the name a step
 /// stronger, the count quiet; padding above and the sidebar's gap below.
-fn heading(th: &Theme, key: &str, glyph: &'static rune::Icon, name: &str, count: Option<usize>) -> El {
+pub(crate) fn heading(
+    th: &Theme,
+    key: &str,
+    glyph: &'static rune::Icon,
+    name: &str,
+    count: Option<usize>,
+) -> El {
     row()
         .key(key.to_owned())
         .role("heading")
@@ -304,6 +310,8 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
     if hub.pending.is_empty() && hub.wakes.is_empty() {
         sections.push(quiet(th, "Nothing yet. A finished agent wakes the orchestrator."));
     }
+    // Automations: what wakes it on a schedule or a webhook, and the ways in.
+    sections.extend(super::automation::view::section(s, th, project));
     // Session: where its orchestrator runs, and how far into its session.
     sections.push(heading(th, "hub-session", &icon::SERVER, "Session", None));
     let turn = if hub.enabled {

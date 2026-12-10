@@ -509,6 +509,8 @@ impl Session for Connection {
             self.subscribe(Topic::Fleet, None)?;
             // Hub core: likewise every project hub.
             self.subscribe(Topic::Hub, None)?;
+            // Automations: and every automation.
+            self.subscribe(Topic::Automations, None)?;
         }
         let watched: Vec<_> = self
             .state
@@ -637,6 +639,8 @@ impl Connection {
             Topic::Fleet => Request::SubscribeFleet,
             // Hub core
             Topic::Hub => Request::SubscribeHub,
+            // Automations
+            Topic::Automations => Request::SubscribeAutomations,
             Topic::Thread(thread) => {
                 self.live.by_thread.insert(thread.clone(), id.clone());
                 Request::SubscribeThread {
@@ -963,7 +967,8 @@ impl Connection {
             // git: a status is not in the log and moves no cursor.
             // Fleet UI: neither is the fleet.
             // Hub core: nor are the hubs.
-            StreamItem::Git(_) | StreamItem::Fleet(_) | StreamItem::Hub(_) => {
+            // Automations: nor are the automations.
+            StreamItem::Git(_) | StreamItem::Fleet(_) | StreamItem::Hub(_) | StreamItem::Automations(_) => {
                 emit(&self.sink, Update::Stream { topic, item });
                 return;
             }
@@ -978,7 +983,7 @@ impl Connection {
         };
         match &topic {
             Topic::Shell => self.state.shell = Some(seq),
-            Topic::Fleet | Topic::Hub | Topic::Grep(_) => {}
+            Topic::Fleet | Topic::Hub | Topic::Grep(_) | Topic::Automations => {}
             Topic::Thread(thread) => {
                 if let Some(cursor) = self.state.watched.get_mut(thread) {
                     *cursor = Some(seq);

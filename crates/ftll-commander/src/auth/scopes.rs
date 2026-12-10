@@ -33,7 +33,9 @@ pub fn required(request: &Request) -> Scope {
         // Hub core
         | Request::SubscribeHub
         // Files panel: searching is reading.
-        | Request::SubscribeGrep { .. } => Scope::Read,
+        | Request::SubscribeGrep { .. }
+        // Automations
+        | Request::SubscribeAutomations => Scope::Read,
         Request::BlobPut { .. } => Scope::Operate,
         // Only a commander asks a satellite for its log; no client may ask the commander.
         Request::SubscribeLog { .. } => Scope::Admin,
@@ -184,6 +186,8 @@ pub fn describe(request: &Request) -> String {
         Request::SubscribeHub => "follow the swarms".into(),
         // Files panel
         Request::SubscribeGrep { .. } => "search files".into(),
+        // Automations
+        Request::SubscribeAutomations => "follow the automations".into(),
         // terminal
         Request::TerminalList { .. } => "list terminals".into(),
         Request::TerminalAttach { .. } | Request::TerminalResize { .. } | Request::TerminalClose { .. } => {

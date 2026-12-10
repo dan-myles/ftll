@@ -53,8 +53,17 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
             )
             // Hub core: a swarm's page has its own title row, its state matching the page's.
             .children(
-                (!s.machines.open && !s.sidebar.settings && s.hub.open.is_some())
+                (!s.machines.open && !s.sidebar.settings && !s.hub.automations.open && s.hub.open.is_some())
                     .then(|| crate::hub::bar_title(s, th).grow(1.0).shrink().w(0.0)),
+            )
+            // Automations: so does their screen.
+            .children(
+                (!s.machines.open && !s.sidebar.settings && s.hub.automations.open).then(|| {
+                    crate::hub::automation::view::bar_title(s, th)
+                        .grow(1.0)
+                        .shrink()
+                        .w(0.0)
+                }),
             )
             // Settings and providers
             .children(
@@ -66,6 +75,7 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 (!s.machines.open
                     && !s.sidebar.settings
                     && s.hub.open.is_none()
+                    && !s.hub.automations.open
                     && crate::thread::header_in_bar(s))
                 .then(|| {
                     crate::thread::header(s, th, window, true)

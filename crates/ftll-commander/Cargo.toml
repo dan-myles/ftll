@@ -21,6 +21,7 @@ hyper.workspace = true
 hyper-util.workspace = true
 if-addrs.workspace = true
 iroh-relay = { workspace = true, features = ["server"] }
+jiff.workspace = true
 reqwest = { workspace = true, features = ["rustls"] }
 rusqlite.workspace = true
 serde.workspace = true

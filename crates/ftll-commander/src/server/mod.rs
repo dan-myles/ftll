@@ -153,6 +153,8 @@ impl Commander {
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
         // Hub core: the wake loop.
         tokio::spawn(crate::hub::run(Arc::downgrade(&commander)));
+        // Automations: the scheduler.
+        tokio::spawn(crate::scheduler::run(Arc::downgrade(&commander)));
         // Executor: its gateway first, so entries registered with it answer once it runs.
         crate::catalog::start(&commander).await;
         let starting = commander.clone();
@@ -394,6 +396,19 @@ impl Commander {
             .secure(stream)
             .await
             .map_err(|error| LinkError::closed(format!("opening the link: {error}")))?;
+        // Automations: a webhook's POST comes to the same port; a link's first byte never looks
+        // like one. In process there are no webhooks.
+        if crate::auth::Origin::of(&stream.peer) != crate::auth::Origin::Memory {
+            let (http, stream) = crate::scheduler::hook::sniff(stream)
+                .await
+                .map_err(|error| LinkError::closed(format!("opening the link: {error}")))?;
+            if http {
+                return crate::scheduler::hook::serve(self, stream)
+                    .await
+                    .map_err(|error| LinkError::closed(format!("a webhook: {error}")));
+            }
+            return self.admitted(stream, admission).await;
+        }
         self.admitted(stream, admission).await
     }
 

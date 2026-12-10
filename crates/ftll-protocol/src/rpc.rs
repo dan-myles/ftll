@@ -136,6 +136,10 @@ pub enum Request {
         scope: crate::files::Scope,
         query: crate::files::GrepQuery,
     },
+    // Automations
+    /// Every automation: [`StreamItem::Automations`] now, then again whenever one changes. A
+    /// commander's only.
+    SubscribeAutomations,
 }
 
 /// The payload of every link notification a machine sends a client.
@@ -170,6 +174,10 @@ pub enum StreamItem {
     // Files panel
     /// A content search's matches so far ([`Request::SubscribeGrep`]). Not in the log.
     Grep(Box<crate::files::GrepBatch>),
+    // Automations
+    /// Every automation, first when the subscription starts and again on each change. Not in the
+    /// log: it moves no cursor.
+    Automations(Box<crate::automation::Automations>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -30,6 +30,8 @@
 //! - [`blobs`]: content-addressed files (skill files, for now), moved on lanes.
 //! - [`executor`]: Executor, the one MCP server, run here and tunnelled to every satellite.
 //! - [`catalog`]: every MCP server definition, and the gateway that lets Executor reach them.
+//! - [`scheduler`]: automations: schedules, triggers and the actions they take, durable fires,
+//!   webhooks, and agents' follow-up timers.
 //! - [`setup`]: onboarding: its progress, the agent check (forwarded), importing agent setups.
 //!
 //! The commander never depends on an agent backend: it runs no model (`tests/it/dependencies.rs`).
@@ -50,6 +52,8 @@ pub mod outbox;
 pub mod placement;
 pub mod registry;
 pub mod relay;
+// Automations
+pub mod scheduler;
 pub mod schema;
 pub mod server;
 pub mod setup;

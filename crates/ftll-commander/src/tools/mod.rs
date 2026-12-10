@@ -177,7 +177,9 @@ impl Registry {
         registry
             .add(Arc::new(thread::ThreadTool))
             .add(Arc::new(machines::MachinesTool))
-            .add(Arc::new(ask::AskTool));
+            .add(Arc::new(ask::AskTool))
+            // Automations: `project_hub`'s follow-up timers.
+            .add(Arc::new(crate::scheduler::tool::HubTool));
         registry
     }
 

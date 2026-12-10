@@ -10,5 +10,6 @@ mod mirror_simulation;
 mod outbox_simulation;
 mod recovery;
 mod routing;
+mod scheduler_simulation;
 mod terminals;
 mod tools;

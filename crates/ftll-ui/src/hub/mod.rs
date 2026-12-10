@@ -9,6 +9,8 @@
 //!
 //! Every change is a `hub.*` command; what changed comes back on the stream.
 
+// Automations
+pub mod automation;
 pub mod keys;
 pub mod notify;
 pub mod overview;
@@ -43,6 +45,9 @@ pub struct HubUi {
     pub target: Option<ProjectId>,
     /// Whether each swarm waited on you when the notifier last looked ([`notify`]).
     pub seen: std::collections::HashMap<ProjectId, bool>,
+    // Automations
+    /// The Automations screen and its editor ([`automation`]).
+    pub automations: automation::AutomationsUi,
 }
 
 impl State {
@@ -82,6 +87,8 @@ impl State {
     /// Opens `project`'s swarm page, its orchestrator's chat beside the overview.
     pub fn open_hub(&mut self, project: ProjectId) {
         self.machines.open = false;
+        // Automations: the swarm's page takes the column from their screen.
+        self.hub.automations.open = false;
         // Settings and providers: one screen in the main column at a time.
         self.sidebar.settings = false;
         if let Some(pm) = self.hub_of(&project).and_then(|hub| hub.pm.clone()) {

@@ -24,6 +24,9 @@ pub enum Topic {
     // Files panel
     /// One content search, by the id [`crate::Outbox::grep`] returned. Not kept in the store.
     Grep(RequestId),
+    // Automations
+    /// Every automation ([`ftll_protocol::automation::Automations`]).
+    Automations,
 }
 
 /// Everything a connection reports.
@@ -373,6 +376,9 @@ pub struct Store {
     // Hub core
     /// Every project hub as the commander last sent them; empty from a satellite.
     pub hubs: ftll_protocol::hub::Hubs,
+    // Automations
+    /// Every automation as the commander last sent them; empty from a satellite.
+    pub automations: ftll_protocol::automation::Automations,
 }
 
 impl Store {
@@ -387,6 +393,8 @@ impl Store {
                     self.git.clear();
                     // Hub core
                     self.hubs = Default::default();
+                    // Automations
+                    self.automations = Default::default();
                 }
                 self.log = Some(log);
                 self.connection = Connection::Connected { machine };
@@ -407,9 +415,10 @@ impl Store {
                 reason,
             } => self.last_error = Some(reason),
             // Fleet UI and hub core: only a commander has these, and the app subscribes only there.
+            // Automations: only a commander has these too.
             // Files panel: a refused search reaches the panel as its request's failure.
             Update::Unavailable {
-                topic: Topic::Fleet | Topic::Hub | Topic::Grep(_),
+                topic: Topic::Fleet | Topic::Hub | Topic::Grep(_) | Topic::Automations,
                 ..
             } => {}
         }
@@ -444,6 +453,8 @@ impl Store {
             (Topic::Hub, StreamItem::Hub(hubs)) => self.hubs = *hubs,
             // Files panel: searches are the panel's, not the store's.
             (Topic::Grep(_), _) => {}
+            // Automations
+            (Topic::Automations, StreamItem::Automations(all)) => self.automations = *all,
             (topic, item) => tracing::warn!(?topic, ?item, "a stream item for the wrong topic"),
         }
     }

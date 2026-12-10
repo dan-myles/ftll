@@ -81,6 +81,8 @@ impl State {
             Update::Failed { request, .. } => self.composer_reply(request, None),
             _ => {}
         }
+        // Automations: saves, previews and secrets.
+        self.automations_update(&update);
         if let Update::Replied {
             request,
             reply: Reply::Thread { thread },
@@ -274,6 +276,8 @@ impl State {
         self.notify_opened(&thread);
         // Hub core: and the swarm page, which opens its chat after this.
         self.hub.open = None;
+        // Automations: and their screen.
+        self.hub.automations.open = false;
         // Settings and providers: and Settings.
         self.sidebar.settings = false;
         // An open thread is a tab, at the end, until it is closed.

@@ -149,7 +149,11 @@ impl Timeline {
         // git: a workspace status changes nothing in the transcript.
         if matches!(
             item,
-            StreamItem::Git(_) | StreamItem::Fleet(_) | StreamItem::Hub(_) | StreamItem::Grep(_)
+            StreamItem::Git(_)
+                | StreamItem::Fleet(_)
+                | StreamItem::Hub(_)
+                | StreamItem::Grep(_)
+                | StreamItem::Automations(_)
         ) {
             return;
         }
@@ -159,7 +163,11 @@ impl Timeline {
                 self.dirty = true;
                 self.generation += 1;
             }
-            StreamItem::Git(_) | StreamItem::Fleet(_) | StreamItem::Hub(_) | StreamItem::Grep(_) => {}
+            StreamItem::Git(_)
+            | StreamItem::Fleet(_)
+            | StreamItem::Hub(_)
+            | StreamItem::Grep(_)
+            | StreamItem::Automations(_) => {}
             StreamItem::Event(record) => match &record.event {
                 Event::ItemTextAppended { item, .. } => self.bump(item),
                 Event::ItemUpserted { item } => {

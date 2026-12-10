@@ -539,4 +539,7 @@ pub enum Reply {
     // with `Files` above).
     #[serde(untagged)]
     Workspace(crate::files::Reply),
+    // Automations
+    #[serde(untagged)]
+    Automation(crate::automation::Reply),
 }

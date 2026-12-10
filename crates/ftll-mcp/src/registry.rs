@@ -68,7 +68,7 @@ mod tests {
     fn a_unit_adds_its_tool_beside_the_defaults() {
         let mut registry = Registry::with_defaults();
         let names: Vec<_> = registry.tools().iter().map(|t| t.name).collect();
-        assert_eq!(names, ["thread", "machines", "ask_user"]);
+        assert_eq!(names, ["thread", "machines", "ask_user", "project_hub"]);
         registry.add(ToolSpec {
             name: "project_board",
             description: "The project's Board.",

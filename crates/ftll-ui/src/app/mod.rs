@@ -34,6 +34,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             crate::settings::view(s, &th)
         } else if s.machines.open {
             crate::machines::view::view(s, &th)
+        } else if s.hub.automations.open {
+            // Automations: their screen, from a swarm's page or ⌘K.
+            crate::hub::automation::view::view(s, &th)
         } else if s.hub.open.is_some() {
             // Hub core: a swarm's page, its overview beside its orchestrator's chat.
             crate::hub::view(s, &th, window)
@@ -168,7 +171,19 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let settings = crate::settings::poll(s, tx);
     // Files panel: the tab's loads, Go to file's query, finished highlights.
     let files = crate::files::poll(s) | crate::panel::poll(s);
-    sidebar || thread || motion || git || terminal || palette || keys || onboarding || settings || files
+    // Automations: the editor's schedule, in the commander's words.
+    let automations = crate::hub::automation::poll(s);
+    sidebar
+        || thread
+        || motion
+        || git
+        || terminal
+        || palette
+        || keys
+        || onboarding
+        || settings
+        || files
+        || automations
 }
 
 /// One line about the connection or the last failure, when there is something to say.

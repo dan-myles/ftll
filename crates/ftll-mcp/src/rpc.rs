@@ -187,7 +187,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap().to_owned())
             .collect();
-        assert_eq!(names, ["thread", "machines", "ask_user"]);
+        assert_eq!(names, ["thread", "machines", "ask_user", "project_hub"]);
 
         let called = ask(
             &echo,

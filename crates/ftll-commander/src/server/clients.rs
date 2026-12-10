@@ -167,6 +167,8 @@ async fn handle(
         Request::SubscribeGrep { scope, query } => {
             super::files::grep(commander, incoming, link, &id, scope, query).await
         }
+        // Automations
+        Request::SubscribeAutomations => crate::scheduler::subscribe(commander, incoming, link, &id).await,
     };
     if let Some(task) = started {
         subscriptions.insert(id, task);

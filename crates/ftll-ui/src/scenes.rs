@@ -163,6 +163,10 @@ pub const SCENES: &[Scene] = &[
     ("hub-waiting", crate::hub::scenes::waiting),
     ("hub-empty", crate::hub::scenes::empty),
     ("swarms", crate::hub::scenes::sidebar),
+    // Automations
+    ("automations", crate::hub::automation::scenes::list),
+    ("automation-editor", crate::hub::automation::scenes::editor),
+    ("automation-paused", crate::hub::automation::scenes::paused),
     // Settings and providers
     ("settings-general", crate::settings::scenes::general),
     ("settings-chat", crate::settings::scenes::chat),
