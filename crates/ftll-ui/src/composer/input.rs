@@ -26,27 +26,43 @@ pub fn too_long(s: &State) -> bool {
     length(s) > MAX_PROMPT_CHARS
 }
 
+/// The field's placeholder (DESIGN §11.1): what to do here, never key help (that is the send
+/// button's tooltip).
 fn placeholder(s: &State) -> String {
+    if s.composer.editing.is_some() {
+        return "Edit the queued message".into();
+    }
+    if s.running() {
+        return match s.composer.prefs.follow_up {
+            super::prefs::FollowUp::Queue => "Queue a follow-up".into(),
+            super::prefs::FollowUp::Steer => "Steer the agent".into(),
+        };
+    }
+    if s.thread().is_some_and(|v| !v.items.is_empty()) {
+        "Ask for follow-up changes".into()
+    } else {
+        "Ask anything".into()
+    }
+}
+
+/// What Return does, and the other way, for the send button's tooltip.
+pub fn send_help(s: &State) -> String {
     let send = match s.composer.prefs.send_key {
         SendKey::Enter => "Return".to_owned(),
         SendKey::ModEnter => format!("{}Return", mod_key()),
     };
-    if s.composer.editing.is_some() {
-        return format!("Edit the queued message. {send} saves, Esc cancels.");
-    }
     if s.running() {
-        let default = s.composer.prefs.follow_up;
-        let (now, other) = match default {
-            super::prefs::FollowUp::Queue => ("queues", "steers"),
-            super::prefs::FollowUp::Steer => ("steers", "queues"),
+        let (now, other) = match s.composer.prefs.follow_up {
+            super::prefs::FollowUp::Queue => ("Queue", "steer"),
+            super::prefs::FollowUp::Steer => ("Steer", "queue"),
         };
         let opposite = match s.composer.prefs.send_key {
             SendKey::Enter => format!("{}Return", mod_key()),
             SendKey::ModEnter => format!("{}Shift+Return", mod_key()),
         };
-        return format!("The agent is working. {send} {now} a follow-up; {opposite} {other} it.");
+        return format!("{now} a follow-up, {send}; {opposite} to {other}");
     }
-    format!("Ask the agent… @ mentions a file, / runs a command. {send} sends.")
+    format!("Send, {send}. @ mentions a file, / runs a command")
 }
 
 pub fn field(s: &State, th: &Theme) -> El {

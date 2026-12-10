@@ -688,6 +688,26 @@ but a side-by-side shows the lineage.
 - Queued message, attachments: in the slot above the field (`parts::Composer::above`), each a 28
   pt chip, never a second card.
 
+Built (composer-restyle), on composer #5's toolbar:
+
+- Placeholder: "Ask anything" in an empty thread, "Ask for follow-up changes" after, "Queue a
+  follow-up" or "Steer the agent" while a run goes, "Edit the queued message" while editing. What
+  Return and ⌘Return do is the send disc's tooltip (`input::send_help`); the access chip's keys
+  are its tooltip, not a key cap.
+- Chips are `UI` at 28 pt: the model (`ink2`, chevron), its effort as people say it ("High",
+  `ink3`, chevron; `pickers::effort_label`, keyed by the backend's id), the mode (Build or Plan,
+  `ink3`, no chevron: it toggles), access. The model and effort pickers open above the whole
+  card, never over the field.
+- Right: the context meter (`FIGURE`), then the send disc (`parts::send_disc`). While a run goes
+  the disc says which Return does: `LIST_PLUS` labelled "Queue" (after the run), or `ARROW_UP`
+  labelled "Steer" (into it now); ⌘Return does the other. A quiet disc with the square stops it.
+- As the card narrows the meter goes first (640, 40 more while running), then the effort (600);
+  the model's name gives way last and never below its own width or 140. Below 470 (a swarm's
+  chat beside a docked panel) the chips take a row of their own, access and the discs the next.
+- The context strip above the field (attachments, and U3's @ files and U5's review comment when
+  they land) is a wrapping row of 28 pt `well` chips: the kind in `FIGURE` `ink3`, the name, a
+  remove ✕. A queued message's controls are quiet `ink3` chips under the message's own `ink`.
+
 ### 11.2 Approval and question cards (for approvals #3)
 
 Built (design-cards). The card sits in the transcript where the agent asked, not in the dock.

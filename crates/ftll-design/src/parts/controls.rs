@@ -584,19 +584,28 @@ pub fn picker(th: &Theme, label_text: &str) -> El {
 /// The composer's round send button: an ink disc with an arrow when there is something to send,
 /// a quiet disc while there isn't, and a quiet disc with a square to stop a run.
 pub fn send_button(th: &Theme, running: bool, disabled: bool) -> El {
-    let quiet = running || disabled;
+    if running {
+        send_disc(th, &icon::STOP, "Stop", false, true)
+    } else {
+        send_disc(th, &icon::ARROW_UP, "Send", disabled, false)
+    }
+}
+
+/// A 28 pt send disc holding `glyph`: ink with the glyph in `on_action` when it acts, quiet
+/// (`select`, `ink3`) while `disabled`; `quiet` keeps the select fill with the glyph in `ink` (stop).
+pub fn send_disc(th: &Theme, glyph: &'static rune::Icon, label: &str, disabled: bool, quiet: bool) -> El {
     let b = row()
         .key("send")
         .role("button")
-        .label(if running { "Stop" } else { "Send" })
+        .label(label.to_owned())
         .hit()
         .size(size::SEND, size::SEND)
         .center()
         .radius(radius::pill(size::SEND))
-        .fill(if quiet { th.select } else { th.action })
+        .fill(if quiet || disabled { th.select } else { th.action })
         .child(icon::icon(
-            if running { &icon::STOP } else { &icon::ARROW_UP },
-            if running {
+            glyph,
+            if quiet {
                 th.ink
             } else if disabled {
                 th.ink3
@@ -606,7 +615,7 @@ pub fn send_button(th: &Theme, running: bool, disabled: bool) -> El {
         ));
     if disabled {
         b.disabled(true)
-    } else if running {
+    } else if quiet {
         motion::press_to(motion::hover(b, th.press), motion::SEND_PRESS_SCALE)
     } else {
         motion::press_to(motion::brighten(th, b), motion::SEND_PRESS_SCALE)

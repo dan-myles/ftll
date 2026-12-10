@@ -10,7 +10,7 @@ use super::input::{self, mod_key};
 use super::prefs::FollowUp;
 use crate::app::State;
 use crate::theme::parts::{self, Tone};
-use crate::theme::{self, Theme, glass, motion, radius, size, space, text};
+use crate::theme::{self, Theme, glass, icon, motion, radius, size, space, text};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Picker {
@@ -231,43 +231,81 @@ fn picker_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub fn toolbar(s: &State, th: &Theme) -> El {
-    let thread = s.current_thread();
-    let model = s.current_model();
-    let model_label = match (model, thread.and_then(|t| t.model.as_ref())) {
-        (Some(model), _) => model.name.clone(),
-        (None, Some(id)) => id.clone(),
-        (None, None) => "Default model".into(),
-    };
-    // The chips (attach, model, effort, mode, access) shrink first: a long model name ends in an
-    // ellipsis rather than pushing the actions out of the card.
-    let model_chip = motion::hover(
+/// A chip that opens a picker: its words, then a chevron; the words end in an ellipsis before the
+/// chip pushes anything out.
+fn picker_chip(th: &Theme, key: &str, words: String, ink: rune::Color) -> El {
+    motion::hover(
         row()
-            .key("model-chip")
+            .key(key.to_owned())
             .role("button")
-            .label(format!("Model: {model_label} ({}Shift+M)", mod_key()))
             .hit()
             .focusable(true)
             .min_h(size::PILL)
             .shrink()
-            // In a narrow column (a swarm's chat) the name ends in an ellipsis, never in nothing.
-            .min_w(space::X12 * 2.0)
+            .min_w(0.0)
             .px(space::X2)
             .gap(space::X1)
             .center_y()
             .radius(radius::CHIP),
         th.hover,
     )
-    .child(
-        text::clipped(th, model_label.clone(), text::UI)
-            .color(th.ink2)
-            .shrink(),
-    )
+    .child(text::clipped(th, words, text::UI).color(ink).shrink())
     .child(parts::glyph_sized(parts::Glyph::Down, th.ink3, size::MARK))
-    .on_press_tx(|s: &mut State, tx: &mut Tx| {
-        s.open_model_picker();
-        tx.focus("model-search", false);
-    });
+}
+
+/// Below this width the toolbar takes two rows: the chips, then access and the discs.
+const TWO_ROWS: f32 = 470.0;
+
+/// A model id read as a name, until the catalog says the real one.
+fn name_of(id: &str) -> String {
+    let base = id.rsplit('/').next().unwrap_or(id);
+    effort_label(base)
+}
+
+/// An effort as people say it: "high" reads "High".
+pub fn effort_label(variant: &str) -> String {
+    let mut chars = variant.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first
+            .to_uppercase()
+            .chain(chars)
+            .collect::<String>()
+            .replace(['-', '_'], " ")
+    })
+}
+
+/// The toolbar (DESIGN §11.1): attach, the model and its effort, the mode, the access chip; then
+/// the context meter and the send disc. As the card narrows the meter goes first, then the effort;
+/// the model's name stays readable. Below `MEASURE_MIN` (a swarm's chat) it takes two rows.
+pub fn toolbar(s: &State, th: &Theme) -> El {
+    let thread = s.current_thread();
+    let model = s.current_model();
+    let model_label = match (model, thread.and_then(|t| t.model.as_ref())) {
+        (Some(model), _) => model.name.clone(),
+        // Before the catalog loads: the id, read as a name ("opencode/big-pickle", "Big pickle").
+        (None, Some(id)) => name_of(id),
+        (None, None) => "Default model".into(),
+    };
+    let width = s.composer.width;
+    // Two rows only when one can't hold the chips and the discs: narrower than a swarm's chat.
+    let compact = width > 0.0 && width < TWO_ROWS;
+    // A run adds the stop disc; the meter steps aside sooner.
+    let roomy = |at: f32| width <= 0.0 || width >= at + if s.running() { 40.0 } else { 0.0 };
+    let model_chip = picker_chip(th, "model-chip", model_label.clone(), th.ink2)
+        .label(format!("Model: {model_label} ({}Shift+M)", mod_key()))
+        .help(format!("Model, {}Shift+M", mod_key()))
+        // The model's name gives way last: never to less than a short name, nor wider than its own.
+        .min_w(
+            (rune::text::measure(&model_label, &[], th.text(text::UI), None).0
+                + 2.0 * space::X2
+                + space::X1
+                + size::MARK)
+                .min(140.0),
+        )
+        .on_press_tx(|s: &mut State, tx: &mut Tx| {
+            s.open_model_picker();
+            tx.focus("model-search", false);
+        });
     let mut chips = row()
         .key("composer-chips")
         .grow(1.0)
@@ -277,20 +315,21 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         .center_y()
         .child(super::attachments::attach_button(th))
         .child(model_chip);
-    if model.is_some_and(|m| !m.variants.is_empty()) {
+    if model.is_some_and(|m| !m.variants.is_empty()) && (compact || roomy(600.0)) {
         let effort = thread
-            .and_then(|t| t.variant.clone())
-            .unwrap_or_else(|| "Default effort".into());
+            .and_then(|t| t.variant.as_deref())
+            .map_or_else(|| "Default".to_owned(), effort_label);
         chips = chips.child(
-            super::chip(th, "effort-chip", &effort)
+            picker_chip(th, "effort-chip", effort.clone(), th.ink3)
                 .label(format!("Effort: {effort} ({}Shift+E)", mod_key()))
+                .help(format!("Effort, {}Shift+E", mod_key()))
                 .on_press(|s: &mut State| s.open_effort_picker()),
         );
     }
     let plan = thread.is_some_and(|t| t.mode == InteractionMode::Plan);
     chips = chips
         .child(
-            super::chip(th, "mode-chip", if plan { "Plan" } else { "Build" })
+            super::quiet_chip(th, "mode-chip", if plan { "Plan" } else { "Build" }, th.ink3)
                 .label(if plan {
                     "Plan mode: reads and plans only"
                 } else {
@@ -300,11 +339,8 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         )
         // Fleet UI: the machine it runs on, when that isn't home.
         .children(crate::machines::thread::chip(s, th));
-    // Narrow (a swarm's chat beside a docked panel): the chips on a row of their own, and the
-    // access chip, without its keys, beside the actions.
-    let compact = s.composer.width > 0.0 && s.composer.width < size::MEASURE_MIN;
-    // Approvals: the thread's runtime mode, the access chip, and its menu.
-    let access = crate::approvals::picker(s, th, !compact);
+    // Approvals: the thread's runtime mode, the access chip (its keys in its tooltip), its menu.
+    let access = crate::approvals::picker(s, th, false);
     let mut bar = row().w_full().gap(space::X1).center_y();
     let mut above = None;
     if compact {
@@ -324,7 +360,9 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
                 .px(space::X2),
         );
     }
-    if let Some(usage) = s.thread().and_then(|v| v.usage).filter(|u| u.context_tokens > 0) {
+    if let Some(usage) = s.thread().and_then(|v| v.usage).filter(|u| u.context_tokens > 0)
+        && (compact || roomy(640.0))
+    {
         let window = usage.context_window.or(model.and_then(|m| m.context));
         let full = window.is_some_and(|w| usage.context_tokens * 10 > w * 8);
         bar = bar.child(
@@ -339,12 +377,15 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
     let toolbar = col()
         .key("composer-toolbar")
         .w_full()
-        .px(space::X3)
-        .pb(space::X3)
+        .px(space::X2)
+        .pb(space::X2)
         .gap(space::X1);
     toolbar.children(above).child(bar)
 }
 
+/// The send disc (§11.1): ink with an arrow when there is something to send, quiet while there
+/// isn't. While a run goes, the same disc queues or steers (as Return does) and a quiet disc with a
+/// square stops it. What Return does is the disc's tooltip.
 fn send_buttons(s: &State, th: &Theme) -> El {
     let empty = s.composer.draft.text.trim().is_empty() && s.composer.attachments.is_empty();
     let blocked = empty || input::too_long(s) || s.composer.reading();
@@ -353,29 +394,27 @@ fn send_buttons(s: &State, th: &Theme) -> El {
             .disabled(empty)
             .on_press(|s: &mut State| s.send_message());
     }
-    if !s.running() {
-        return theme::button(th, "send", "Send", Tone::Primary)
-            .disabled(blocked)
-            .on_press(|s: &mut State| s.send_message());
-    }
-    // What Return does; the other is ⌘Return, as the field says, or ⌘K. One button, so the
-    // toolbar fits a swarm's narrow chat.
-    let default = match s.composer.prefs.follow_up {
-        FollowUp::Queue => "Queue",
-        FollowUp::Steer => "Steer",
+    let help = input::send_help(s);
+    // While a run goes the disc says which Return does: a list with a plus queues it for after the
+    // run, the arrow steers the run now.
+    let (glyph, label) = match (s.running(), s.composer.prefs.follow_up) {
+        (false, _) => (&icon::ARROW_UP, "Send"),
+        (true, FollowUp::Queue) => (&icon::LIST_PLUS, "Queue"),
+        (true, FollowUp::Steer) => (&icon::ARROW_UP, "Steer"),
     };
-    row()
-        .gap(space::X2)
-        .child(
-            theme::button(th, "send", default, Tone::Primary)
-                .disabled(blocked)
-                .on_press(|s: &mut State| s.send_message()),
-        )
-        .child(
-            parts::send_button(th, true, false)
-                .key("stop")
-                .on_press(|s: &mut State| s.stop()),
-        )
+    let send = parts::send_disc(th, glyph, label, blocked, false)
+        .key("send")
+        .help(help)
+        .on_press(|s: &mut State| s.send_message());
+    if !s.running() {
+        return send;
+    }
+    row().gap(space::X1 + 2.0).center_y().child(send).child(
+        parts::send_button(th, true, false)
+            .key("stop")
+            .help("Stop the run")
+            .on_press(|s: &mut State| s.stop()),
+    )
 }
 
 fn option_row(
@@ -408,7 +447,7 @@ fn option_row(
     }
 }
 
-/// The open picker, above its chip.
+/// The open picker, above the whole card: it never covers the field it chooses for.
 pub fn view(s: &State, th: &Theme) -> Option<El> {
     let picker = s.composer.picker.as_ref()?;
     let thread = s.current_thread()?;
@@ -464,24 +503,25 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     }
                 })
                 .on_input_key(picker_key);
-            ("model-chip", Some(glass::well(th, field, radius::CONTROL)))
+            ("composer", Some(glass::well(th, field, radius::CONTROL)))
         }
         Picker::Effort { selected } => {
             let model = s.current_model()?;
             let options = std::iter::once(("Default".to_owned(), None))
-                .chain(model.variants.iter().map(|v| (v.clone(), Some(v.clone()))));
+                .chain(model.variants.iter().map(|v| (effort_label(v), Some(v.clone()))));
             for (at, (label, value)) in options.enumerate() {
                 let detail = (value == thread.variant).then(|| "current".to_owned());
                 list = list.child(option_row(
                     th,
-                    format!("effort-{label}"),
+                    // Keyed by the backend's id, labelled as people say it.
+                    format!("effort-{}", value.as_deref().unwrap_or("Default")),
                     at == *selected,
                     label,
                     detail,
                     at,
                 ));
             }
-            ("effort-chip", None)
+            ("composer", None)
         }
     };
     Some(

@@ -47,7 +47,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
     let mut list = col()
         .key("queue")
         .w_full()
-        .px(space::X3)
+        .px(space::X4)
         .pt(space::X2)
         .gap(space::X1)
         .child(
@@ -63,7 +63,8 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         if !message.attachments.is_empty() {
             summary.push_str(&format!("  +{} attached", message.attachments.len()));
         }
-        let button = |key: &str, label: &str| super::chip(th, &format!("{key}-{id}"), label);
+        // The message leads; its controls stay quiet.
+        let button = |key: &str, label: &str| super::quiet_chip(th, &format!("{key}-{id}"), label, th.ink3);
         let (now, edit, remove, up, down) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
         let mut controls = row().gap(2.0).child(
             button("queued-send", "Send now").on_press(move |s: &mut State| s.send_queued_now(now.clone())),

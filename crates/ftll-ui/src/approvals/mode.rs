@@ -55,6 +55,7 @@ pub fn picker(s: &State, th: &Theme, keys: bool) -> El {
         .label(format!("Permissions: {}", mode_label(mode)))
         .focusable(true)
         .children(keys.then(|| parts::key_cap(th, Keys::Text(PICKER_KEYS))))
+        .help(format!("Permissions, {PICKER_KEYS}"))
         .on_press(|s: &mut State| s.toggle_mode_picker())
 }
 

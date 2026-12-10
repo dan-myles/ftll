@@ -425,6 +425,25 @@ pub(crate) fn chip(th: &Theme, key: &str, label: &str) -> El {
     theme::button(th, key, label, Tone::Quiet)
 }
 
+/// A chip that acts at once (the mode toggles, a queued message's controls): its word in the
+/// toolbar's voice, `UI` in `ink`, no chevron.
+pub(crate) fn quiet_chip(th: &Theme, key: &str, words: &str, ink: rune::Color) -> El {
+    motion::hover(
+        row()
+            .key(key.to_owned())
+            .role("button")
+            .label(words.to_owned())
+            .hit()
+            .focusable(true)
+            .min_h(size::PILL)
+            .px(space::X2)
+            .center_y()
+            .radius(radius::CHIP),
+        th.hover,
+    )
+    .child(text::line(th, words, text::UI).color(ink))
+}
+
 /// Under a sent message: what was attached, images opening a preview; if it may not have reached
 /// the agent, why, with Retry (same message id, so it can't arrive twice) and Discard; if it was
 /// given up on, that; otherwise "Edit from here", which rewinds the conversation to before it and
