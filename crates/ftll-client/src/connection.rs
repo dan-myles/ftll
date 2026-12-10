@@ -20,6 +20,8 @@ use ftll_protocol::{
     ClientRequest, Command, Delivery, ErrorCode, LogId, Notification, Reply, Request, RequestId, RpcError,
     Seq, StreamItem, ThreadId,
 };
+// Files panel
+use ftll_protocol::files::{GrepQuery, Scope};
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -81,6 +83,19 @@ pub trait Outbox: Send + Sync {
         let _ = thread;
         None
     }
+    // Files panel
+    /// Starts a content search; its batches arrive as [`Update::Stream`]s on
+    /// [`Topic::Grep`] with the returned id, the last with `done`. A search the link drops is
+    /// not started again: it fails with [`ErrorCode::Unreachable`]. `None` where this outbox
+    /// can't.
+    fn grep(&self, scope: Scope, query: GrepQuery) -> Option<RequestId> {
+        let _ = (scope, query);
+        None
+    }
+    /// Stops a content search; nothing more arrives for it.
+    fn stop_grep(&self, id: RequestId) {
+        let _ = id;
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -132,6 +147,9 @@ enum Op {
         ThreadId,
         oneshot::Sender<Result<Vec<ftll_protocol::terminal::TerminalInfo>, RpcError>>,
     ),
+    // Files panel
+    Grep(RequestId, Scope, GrepQuery),
+    StopGrep(RequestId),
 }
 
 /// A handle to a running connection. Dropping every handle closes it.
@@ -203,6 +221,17 @@ impl Client {
 }
 
 impl Outbox for Client {
+    // Files panel
+    fn grep(&self, scope: Scope, query: GrepQuery) -> Option<RequestId> {
+        let id = new_request_id();
+        let _ = self.ops.send(Op::Grep(id.clone(), scope, query));
+        Some(id)
+    }
+
+    fn stop_grep(&self, id: RequestId) {
+        let _ = self.ops.send(Op::StopGrep(id));
+    }
+
     fn send(&self, command: Command) -> RequestId {
         let id = new_request_id();
         let _ = self.ops.send(Op::Command(id.clone(), command, Delivery::Now));
@@ -464,6 +493,8 @@ impl Session for Connection {
         }
         self.launched.store(false, Ordering::SeqCst);
         self.generation += 1;
+        // Files panel: a search the last link carried is gone with it.
+        self.drop_greps();
         self.live = Live {
             link: Some(link.clone()),
             ..Live::default()
@@ -531,6 +562,65 @@ impl Connection {
 }
 
 impl Connection {
+    // Files panel
+    /// Starts content search `id` on the live link, or fails it at once with none.
+    fn start_grep(&mut self, id: RequestId, scope: Scope, query: GrepQuery) -> Result<(), LinkError> {
+        let Some(link) = self.link().cloned() else {
+            emit(
+                &self.sink,
+                Update::Failed {
+                    request: id,
+                    command: None,
+                    error: RpcError::new(
+                        ErrorCode::Unreachable,
+                        "Not connected; search again once FTLL is back.",
+                    ),
+                },
+            );
+            return Ok(());
+        };
+        self.live
+            .subscriptions
+            .insert(id.clone(), Topic::Grep(id.clone()));
+        let body = Request::SubscribeGrep { scope, query };
+        let reply = link.start_request(request(id.clone(), body), REQUEST_WAIT)?;
+        let (done, generation) = (self.done_tx.clone(), self.generation);
+        tokio::spawn(async move {
+            let outcome = reply.reply().await;
+            let _ = done.send(Done::Subscribe {
+                generation,
+                id,
+                outcome,
+            });
+        });
+        Ok(())
+    }
+
+    /// Fails every search the live link carried: they don't start again on the next.
+    fn drop_greps(&mut self) {
+        let greps: Vec<RequestId> = self
+            .live
+            .subscriptions
+            .iter()
+            .filter(|(_, topic)| matches!(topic, Topic::Grep(_)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in greps {
+            self.live.subscriptions.remove(&id);
+            emit(
+                &self.sink,
+                Update::Failed {
+                    request: id,
+                    command: None,
+                    error: RpcError::new(
+                        ErrorCode::Unreachable,
+                        "The link dropped during this search; search again.",
+                    ),
+                },
+            );
+        }
+    }
+
     fn link(&self) -> Option<&Link> {
         self.live.link.as_ref().filter(|link| !link.is_closed())
     }
@@ -554,6 +644,8 @@ impl Connection {
                     after,
                 }
             }
+            // Files panel: searches start with `start_grep`, never here.
+            Topic::Grep(_) => return Ok(()),
         };
         self.live.subscriptions.insert(id.clone(), topic);
         let reply = link.start_request(request(id.clone(), body), REQUEST_WAIT)?;
@@ -667,6 +759,21 @@ impl Connection {
             Op::TerminalList(thread, done) => {
                 tokio::spawn(crate::terminal::list(self.links.subscribe(), thread, done));
                 Ok(())
+            }
+            // Files panel
+            Op::Grep(id, scope, query) => self.start_grep(id, scope, query),
+            Op::StopGrep(id) => {
+                if self.live.subscriptions.remove(&id).is_some()
+                    && let Some(link) = self.link()
+                {
+                    let body = Request::Unsubscribe { subscription: id };
+                    link.start_request(request(new_request_id(), body), REQUEST_WAIT)
+                        .map(|reply| {
+                            tokio::spawn(reply.reply());
+                        })
+                } else {
+                    Ok(())
+                }
             }
             Op::BlobPut(bytes, done) => {
                 if bytes.len() as u64 > MAX_BLOB {
@@ -827,6 +934,7 @@ impl Connection {
                 },
             );
         }
+        // Files panel: a refused search is over (the line above dropped it too).
         emit(
             &self.sink,
             Update::Failed {
@@ -859,10 +967,18 @@ impl Connection {
                 emit(&self.sink, Update::Stream { topic, item });
                 return;
             }
+            // Files panel: a search's last batch ends it.
+            StreamItem::Grep(batch) => {
+                if batch.done.is_some() {
+                    self.live.subscriptions.remove(&subscription);
+                }
+                emit(&self.sink, Update::Stream { topic, item });
+                return;
+            }
         };
         match &topic {
             Topic::Shell => self.state.shell = Some(seq),
-            Topic::Fleet | Topic::Hub => {}
+            Topic::Fleet | Topic::Hub | Topic::Grep(_) => {}
             Topic::Thread(thread) => {
                 if let Some(cursor) = self.state.watched.get_mut(thread) {
                     *cursor = Some(seq);

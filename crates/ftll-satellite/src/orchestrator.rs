@@ -160,6 +160,9 @@ pub struct Orchestrator<B> {
     // Settings and providers
     /// The commander's settings as this machine last applied them, and its harness's server.
     pub settings: crate::settings::Live,
+    // Files panel
+    /// File indexes, save locks and content searches.
+    pub files: crate::files::Files,
 }
 
 type Waiters = Mutex<HashMap<RequestId, Vec<oneshot::Sender<Outcome>>>>;
@@ -339,6 +342,8 @@ impl<B: Backend> Orchestrator<B> {
             // Settings and providers
             settings: crate::settings::Live::default(),
             composer,
+            // Files panel
+            files: crate::files::Files::default(),
         }))
     }
 
@@ -434,9 +439,10 @@ impl<B: Backend> Orchestrator<B> {
 
     async fn handle_owned(&self, request: RequestId, command: Command) -> Outcome {
         // Reads that change nothing need no receipt (git's: a diff can be large); an attachment's
-        // bytes are never kept as one.
+        // bytes are never kept as one. Files panel: nor are file reads and searches.
         if matches!(command, Command::ProjectList | Command::AttachmentRead { .. })
             || crate::git::is_read(&command)
+            || crate::files::is_read(&command)
         {
             return self.execute(request, command).await;
         }
@@ -736,6 +742,8 @@ impl<B: Backend> Orchestrator<B> {
             }
             // Settings and providers
             Command::Provider(command) => self.provider(command).await,
+            // Files panel
+            Command::Files(command) => self.files_command(command).await,
             // Commander: its subjects' commands (machines, hubs, captains…) run there, not here.
             _ => Err(RpcError::new(
                 ErrorCode::Unsupported,

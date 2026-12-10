@@ -90,6 +90,14 @@ pub const SCENES: &[Scene] = &[
     ("sidebar-rename", sidebar::rename),
     // S3: an open fold of many threads scrolls past six rows.
     ("sidebar-settled", sidebar::settled_open),
+    // Files panel
+    ("files-tree", crate::files::scenes::tree),
+    ("files-code", crate::files::scenes::code),
+    ("files-markdown", crate::files::scenes::markdown),
+    ("files-image", crate::files::scenes::image),
+    ("files-search", crate::files::scenes::search),
+    ("files-open-in", crate::files::scenes::open_in),
+    ("files-goto", crate::files::scenes::goto),
     // Palette, keys and notifications
     ("palette", crate::palette::scenes::empty),
     ("palette-query", crate::palette::scenes::query),

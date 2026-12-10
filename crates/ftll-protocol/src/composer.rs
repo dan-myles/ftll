@@ -164,16 +164,8 @@ pub struct SlashCommand {
     pub description: Option<String>,
 }
 
-/// A workspace path matching a file search.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileMatch {
-    /// Relative to the project folder, `/`-separated.
-    pub path: String,
-    pub directory: bool,
-    /// Character positions in `path` that matched, for highlighting.
-    #[serde(default)]
-    pub positions: Vec<u32>,
-}
+/// A workspace path matching a file search: the one type `file.search` and `files.find` share.
+pub use crate::files::FileMatch;
 
 /// A message the backend may not have: its delivery failed, or was cut short. Retrying sends it
 /// with the same id, which the backend takes only once.

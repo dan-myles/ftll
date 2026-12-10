@@ -163,6 +163,10 @@ async fn handle(
         Request::SubscribeFleet => super::fleet::subscribe(commander, identity, incoming, link, &id).await,
         // Hub core
         Request::SubscribeHub => crate::hub::subscribe(commander, incoming, link, &id).await,
+        // Files panel: relayed from the machine that has the files.
+        Request::SubscribeGrep { scope, query } => {
+            super::files::grep(commander, incoming, link, &id, scope, query).await
+        }
     };
     if let Some(task) = started {
         subscriptions.insert(id, task);

@@ -16,6 +16,8 @@
 //! - [`manage`]: thread and project management, search, and shelf upkeep.
 //! - [`git`]: git status, branches, per-thread worktrees, checkpoints and diffs.
 //! - [`terminal`]: integrated terminals: PTYs in a thread's workspace, served on lanes.
+//! - [`files`]: a workspace's files: the tree, reads, small saves, file and content search, and
+//!   opening one in an editor.
 //! - [`uplink`]: dialing the commander, registering, and serving it this machine's log.
 //! - [`trust`]: how this satellite reaches its commander and proves who it is.
 //! - [`layout`]: where `ftll up` keeps this satellite's data, and moving the old layout there.
@@ -32,6 +34,7 @@ pub mod config;
 pub mod deferred;
 pub mod doctor;
 pub mod executor;
+// Composer and Files panel: the one workspace file index, the tree, reads and search.
 pub mod files;
 pub mod git;
 pub mod hub;

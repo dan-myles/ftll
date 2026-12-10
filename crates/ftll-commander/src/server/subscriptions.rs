@@ -341,10 +341,10 @@ async fn follow(
 
 /// One relay's place in a satellite link's table, and its subscription there: both go when the
 /// relay does.
-struct Relay {
-    relays: Relays,
-    subscription: RequestId,
-    link: Link,
+pub(crate) struct Relay {
+    pub relays: Relays,
+    pub subscription: RequestId,
+    pub link: Link,
 }
 
 impl Drop for Relay {

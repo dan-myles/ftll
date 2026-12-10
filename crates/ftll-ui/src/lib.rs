@@ -16,6 +16,7 @@
 //! - [`machines`]: the Machines screen, pairing, the new-thread machine picker, and a thread's
 //!   machine and its offline state.
 //! - [`terminal`]: the right panel's Terminal tab: a thread's terminals, tabs and splits.
+//! - [`files`]: the right panel's Files tab (tree, viewer, search in files) and Go to file.
 //! - [`theme`]: the design system from `ftll-design`, re-exported. [`appearance`]: what it keeps
 //!   between frames.
 //! - [`widgets`]: overlays any area can use: menu, toast, confirm.
@@ -32,6 +33,8 @@ pub mod approvals;
 pub mod chrome;
 pub mod composer;
 pub mod copy;
+// Files panel
+pub mod files;
 pub mod git;
 // Hub core: swarms.
 pub mod hub;
@@ -134,6 +137,8 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
             s.transcript.set_image_cache(rune::ImageCache::new(waker.clone()));
             // terminal: wakes the app when a terminal has something new to draw.
             s.terminal.set_waker(waker.clone());
+            // Files panel: wakes the app when a highlight or an image decode finishes.
+            s.files.set_waker(waker.clone());
             // git: wakes the app when a large diff arrives.
             s.git.set_waker(waker);
         }),

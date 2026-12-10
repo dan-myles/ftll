@@ -129,6 +129,13 @@ pub enum Request {
     /// Every project hub: [`StreamItem::Hub`] now, then again whenever one changes. A commander's
     /// only.
     SubscribeHub,
+    // Files panel
+    /// Search the contents of the scope's files. [`StreamItem::Grep`] batches follow as files are
+    /// searched, the last one with `done`; unsubscribing stops the search. Needs `read`.
+    SubscribeGrep {
+        scope: crate::files::Scope,
+        query: crate::files::GrepQuery,
+    },
 }
 
 /// The payload of every link notification a machine sends a client.
@@ -160,6 +167,9 @@ pub enum StreamItem {
     /// Every project hub, first when the subscription starts and again on each change. Not in
     /// the log: it moves no cursor.
     Hub(Box<crate::hub::Hubs>),
+    // Files panel
+    /// A content search's matches so far ([`Request::SubscribeGrep`]). Not in the log.
+    Grep(Box<crate::files::GrepBatch>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

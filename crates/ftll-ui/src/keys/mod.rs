@@ -88,6 +88,10 @@ pub struct Remembered {
     /// The palette's recent picks, newest first ([`crate::palette::Pick::key`]).
     pub recents: Vec<String>,
     pub scheme: Scheme,
+    // Files panel
+    /// The right panel's last tab and dragged width.
+    pub panel_tab: Option<String>,
+    pub panel_width: Option<u32>,
 }
 
 /// At most this many recent picks are kept.
@@ -123,10 +127,22 @@ impl Remembered {
             })
             .unwrap_or_default();
         let scheme = Scheme::named(v.get("scheme").and_then(Value::as_str).unwrap_or(""));
+        // Files panel
+        let panel = v.get("panel");
+        let panel_tab = panel
+            .and_then(|p| p.get("tab"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let panel_width = panel
+            .and_then(|p| p.get("width"))
+            .and_then(Value::as_u64)
+            .and_then(|w| u32::try_from(w).ok());
         Self {
             placement,
             recents,
             scheme,
+            panel_tab,
+            panel_width,
         }
     }
 
@@ -144,6 +160,13 @@ impl Remembered {
         }
         m.insert("recents".into(), json!(self.recents));
         m.insert("scheme".into(), json!(self.scheme.name()));
+        // Files panel
+        if self.panel_tab.is_some() || self.panel_width.is_some() {
+            m.insert(
+                "panel".into(),
+                json!({ "tab": self.panel_tab, "width": self.panel_width }),
+            );
+        }
         serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default() + "\n"
     }
 }
@@ -233,6 +256,11 @@ impl State {
     /// Takes what the window remembered from the last launch.
     pub fn remember(&mut self, remembered: Remembered) {
         self.palette.recents.clone_from(&remembered.recents);
+        // Files panel: the panel reopens on its last tab, at its dragged width.
+        if let Some(tab) = remembered.panel_tab.as_deref().and_then(crate::panel::tab_named) {
+            self.git.tab = tab;
+        }
+        self.panel.width = remembered.panel_width.map(|w| w as f32);
         self.keys.remembered = remembered;
     }
 

@@ -56,12 +56,17 @@ pub struct State {
     pub settings: crate::settings::Settings,
     /// Decodes attachment previews. `None` in headless scenes.
     pub images: Option<Arc<rune::ImageCache>>,
+    // Files panel
+    pub files: crate::files::FilesUi,
+    pub panel: crate::panel::Panel,
 }
 
 impl State {
     pub fn apply(&mut self, update: Update) {
         // git: replies to its requests, and what a status or a turn's end means for the diff.
         self.git_update(&update);
+        // Files panel: replies to its requests and its search's batches.
+        self.files_update(&update);
         // Sidebar & thread management
         self.sidebar_update(&update);
         // Commander: a message its machine couldn't take now.

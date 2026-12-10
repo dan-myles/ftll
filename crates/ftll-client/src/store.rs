@@ -21,6 +21,9 @@ pub enum Topic {
     // Hub core
     /// Every project hub ([`ftll_protocol::hub::Hubs`]).
     Hub,
+    // Files panel
+    /// One content search, by the id [`crate::Outbox::grep`] returned. Not kept in the store.
+    Grep(RequestId),
 }
 
 /// Everything a connection reports.
@@ -404,8 +407,9 @@ impl Store {
                 reason,
             } => self.last_error = Some(reason),
             // Fleet UI and hub core: only a commander has these, and the app subscribes only there.
+            // Files panel: a refused search reaches the panel as its request's failure.
             Update::Unavailable {
-                topic: Topic::Fleet | Topic::Hub,
+                topic: Topic::Fleet | Topic::Hub | Topic::Grep(_),
                 ..
             } => {}
         }
@@ -438,6 +442,8 @@ impl Store {
             (Topic::Fleet, StreamItem::Fleet(fleet)) => self.fleet = Some(*fleet),
             // Hub core
             (Topic::Hub, StreamItem::Hub(hubs)) => self.hubs = *hubs,
+            // Files panel: searches are the panel's, not the store's.
+            (Topic::Grep(_), _) => {}
             (topic, item) => tracing::warn!(?topic, ?item, "a stream item for the wrong topic"),
         }
     }

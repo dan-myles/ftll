@@ -27,12 +27,13 @@ pub const OVERLAY_GLASS: &str = "side-overlay";
 pub const MAIN_ROOM: f32 = size::MEASURE_MIN + 2.0 * space::X6;
 
 /// How wide the panel docks in a window `width` points wide beside a sidebar `side` points wide
-/// (0 while closed), or `None` when it must float.
-pub fn docked_width(width: f32, side: f32) -> Option<f32> {
+/// (0 while closed), at most `wanted` (the width the user dragged it to), or `None` when it
+/// must float.
+pub fn docked_width(width: f32, side: f32, wanted: f32) -> Option<f32> {
     let room = parts::room_with(width, side);
     let side = if room.sidebar { room.side } else { 0.0 };
     let spare = width - side - MAIN_ROOM;
-    (spare >= size::PANEL_MIN).then(|| spare.min(size::PANEL))
+    (spare >= size::PANEL_MIN).then(|| spare.min(wanted.max(size::PANEL_MIN)))
 }
 
 /// The panel docked beside the main column, when open and there is room.
@@ -40,14 +41,14 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     if !s.git.open || s.selected.is_none() {
         return None;
     }
-    let width = docked_width(window.0, s.side_width())?;
+    let width = docked_width(window.0, s.side_width(), s.panel_wanted())?;
     Some(parts::side_pane(th, width, inner(s, th, width)))
 }
 
 /// The panel floating over the main column, when open and there is no room to dock. Mounted
 /// while its glass leaves too.
 pub fn overlay(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
-    if docked_width(window.0, s.side_width()).is_some() {
+    if docked_width(window.0, s.side_width(), s.panel_wanted()).is_some() {
         return None;
     }
     let open = s.git.open && s.selected.is_some();

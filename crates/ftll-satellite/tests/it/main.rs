@@ -7,6 +7,7 @@ mod composer;
 mod composer_races;
 mod composer_recovery;
 mod e2e_sidebar;
+mod files;
 mod git;
 mod handshake;
 mod live_policy;

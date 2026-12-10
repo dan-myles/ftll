@@ -31,7 +31,9 @@ pub fn required(request: &Request) -> Scope {
         // Fleet UI: devices are left out for anyone but an admin.
         | Request::SubscribeFleet
         // Hub core
-        | Request::SubscribeHub => Scope::Read,
+        | Request::SubscribeHub
+        // Files panel: searching is reading.
+        | Request::SubscribeGrep { .. } => Scope::Read,
         Request::BlobPut { .. } => Scope::Operate,
         // Only a commander asks a satellite for its log; no client may ask the commander.
         Request::SubscribeLog { .. } => Scope::Admin,
@@ -148,6 +150,10 @@ fn command_scope(command: &Command) -> Scope {
         Command::Settings(command) if command.changes() => Scope::Admin,
         Command::Provider(command) if command.changes() => Scope::Admin,
         Command::Settings(_) | Command::Provider(_) => Scope::Read,
+        // Files panel: reading and searching need `read`; saving a file and opening an editor on
+        // its machine need `operate`.
+        Command::Files(command) if command.changes() => Scope::Operate,
+        Command::Files(_) => Scope::Read,
     }
 }
 
@@ -176,6 +182,8 @@ pub fn describe(request: &Request) -> String {
         Request::SubscribeFleet => "follow the fleet".into(),
         // Hub core
         Request::SubscribeHub => "follow the swarms".into(),
+        // Files panel
+        Request::SubscribeGrep { .. } => "search files".into(),
         // terminal
         Request::TerminalList { .. } => "list terminals".into(),
         Request::TerminalAttach { .. } | Request::TerminalResize { .. } | Request::TerminalClose { .. } => {

@@ -325,6 +325,9 @@ pub enum Command {
     Settings(crate::settings::Command),
     #[serde(untagged)]
     Provider(crate::provider::Command),
+    // Files panel
+    #[serde(untagged)]
+    Files(crate::files::Command),
 }
 
 impl Command {
@@ -532,4 +535,8 @@ pub enum Reply {
     Settings(crate::settings::Reply),
     #[serde(untagged)]
     Provider(crate::provider::Reply),
+    // Files panel: the workspace's files (`files.*` replies; the composer's `file.search` answers
+    // with `Files` above).
+    #[serde(untagged)]
+    Workspace(crate::files::Reply),
 }

@@ -112,6 +112,8 @@ cargo test --release -p ftll-commander --test it latency:: -- --nocapture       
 cargo test --release -p ftll-ui --lib terminal::tests::frame_budget -- --nocapture  # a 50k-line cat and top-like redraws under 2 ms a frame
 cargo test --release -p ftll-ui --lib a_sidebar_of_500_threads -- --nocapture # a 500-thread sidebar builds in under 2 ms
 cargo test --release -p ftll-link --test it lane_load:: -- --nocapture            # over iroh: chat p99 under 5 ms beside a 100 MB lane, and relayed throughput
+cargo test --release -p ftll-satellite --test it files::file_search_budget -- --nocapture  # ⌘P over 100,000 files under 5 ms a keystroke
+cargo test --release -p ftll-ui --lib files::tests::open_budget -- --nocapture  # a 50,000-line file's first frame under 16 ms
 ```
 
 The deterministic simulations run 2,000 seeds in `cargo test`; run the long ones once in release

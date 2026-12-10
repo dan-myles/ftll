@@ -177,3 +177,128 @@ async fn ftll_up_moves_a_satellite_from_before_the_commander_and_keeps_its_threa
 mod loadout;
 // Onboarding
 mod onboarding;
+
+// Files panel
+/// The real check: FTLL's own repository searched through a real `ftll up`, as the app would:
+/// Go to file, a read, and a content search streamed to its end. Run it explicitly:
+/// `cargo test -p ftll-cli --test it up::ftll_up_searches_this_repository -- --ignored --nocapture`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "real check against this repository: cargo test -p ftll-cli --test it up::ftll_up_searches_this_repository -- --ignored --nocapture"]
+async fn ftll_up_searches_this_repository() {
+    use ftll_protocol::files::{self, GrepQuery, Scope};
+    use ftll_protocol::placement;
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let up = Up::start(data.path()).unwrap();
+    let mut client = Client::connect_as(up.addr, Some(local_auth(&data.path().join("commander")))).await;
+    home_online(&mut client).await;
+    let Ok(Reply::Project { project }) = client
+        .command(Command::Placement(placement::Command::ProjectAdd {
+            path: repo.to_str().unwrap().into(),
+            machine: None,
+            project: None,
+        }))
+        .await
+    else {
+        panic!("the repository as a project")
+    };
+    let scope = Scope::Project(project.id.clone());
+    let started = Instant::now();
+    let Ok(Reply::Workspace(files::Reply::Found {
+        matches,
+        indexed,
+        complete,
+    })) = client
+        .command(Command::Files(files::Command::Find {
+            scope: scope.clone(),
+            query: "satellite files index".into(),
+            limit: 5,
+        }))
+        .await
+    else {
+        panic!("found")
+    };
+    println!(
+        "first find (with the walk): {:?}, {indexed} paths, complete {complete}",
+        started.elapsed()
+    );
+    for found in &matches {
+        println!("  {}", found.path);
+    }
+    assert_eq!(matches[0].path, "crates/ftll-satellite/src/files/index.rs");
+    let mut times = Vec::new();
+    for query in ["o", "or", "orc", "orch", "orche", "orchestrator"] {
+        let start = Instant::now();
+        client
+            .command(Command::Files(files::Command::Find {
+                scope: scope.clone(),
+                query: query.into(),
+                limit: 50,
+            }))
+            .await
+            .unwrap();
+        times.push(start.elapsed());
+    }
+    println!("keystrokes through ftll up: {times:?}");
+    let Ok(Reply::Workspace(files::Reply::Content { file })) = client
+        .command(Command::Files(files::Command::Read {
+            scope: scope.clone(),
+            path: "Cargo.toml".into(),
+        }))
+        .await
+    else {
+        panic!("read")
+    };
+    println!("read Cargo.toml: {} bytes, hash {}", file.size, &file.hash[..12]);
+    let id: ftll_protocol::RequestId = "grep-repo".into();
+    let start = Instant::now();
+    let reply = client
+        .request_as(
+            id.clone(),
+            Request::SubscribeGrep {
+                scope,
+                query: GrepQuery {
+                    pattern: "fn rank".into(),
+                    regex: false,
+                    case_sensitive: true,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply, Reply::Subscribed);
+    let mut batches = 0;
+    let mut hits = Vec::new();
+    let done = loop {
+        let (from, item) = client.next_stream_within(Duration::from_secs(60)).await;
+        let StreamItem::Grep(batch) = item else { continue };
+        assert_eq!(from, id);
+        batches += 1;
+        for file in &batch.files {
+            for line in &file.matches {
+                hits.push(format!("{}:{}: {}", file.path, line.line, line.text.trim()));
+            }
+        }
+        if let Some(done) = batch.done {
+            break done;
+        }
+    };
+    println!(
+        "content search `fn rank`: {} hits in {batches} batches, {:?}, searched {} files, skipped {}",
+        hits.len(),
+        start.elapsed(),
+        done.searched,
+        done.skipped
+    );
+    for hit in &hits {
+        println!("  {hit}");
+    }
+    assert!(
+        hits.iter()
+            .any(|h| h.starts_with("crates/ftll-satellite/src/files/index.rs"))
+    );
+    up.stop();
+}

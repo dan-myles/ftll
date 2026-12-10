@@ -8,6 +8,9 @@ publish.workspace = true
 [dependencies]
 bytes.workspace = true
 cap-std.workspace = true
+base64.workspace = true
+# Files panel: content search
+regex.workspace = true
 ftll-backend.workspace = true
 ftll-keychain.workspace = true
 ftll-link.workspace = true

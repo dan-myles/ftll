@@ -59,6 +59,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.extend(crate::git::actions_view::overlays(s, &th));
     // Palette, keys and notifications: quit-hold's hint, and the palette over everything.
     overlays.extend(crate::keys::quit::hint(s, &th));
+    // Files panel: the Open in menu and Go to file.
+    overlays.extend(crate::files::view::overlays(s, &th, window));
     overlays.push(crate::palette::view::view(s, &th, window));
     // The L frame (v4): the rail and the top bar one L of chrome, the sidebar panel and the main
     // row inset in it.
@@ -134,6 +136,8 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         // Fleet UI: the open dialog's keys.
         || crate::machines::dialogs::on_key(s, key, tx)
         || crate::git::on_key(s, key, tx)
+        // Files panel: Go to file's list, and saving or leaving an edit.
+        || crate::files::on_key(s, key, tx)
         // Approvals: the open card's keys (↵ allows once, ⇧↵ always, esc denies), then the mode
         // picker's.
         || crate::approvals::on_key(s, key, tx)
@@ -162,7 +166,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let onboarding = s.onboarding_poll(now, tx);
     // Settings and providers: a theme chosen in Settings.
     let settings = crate::settings::poll(s, tx);
-    sidebar || thread || motion || git || terminal || palette || keys || onboarding || settings
+    // Files panel: the tab's loads, Go to file's query, finished highlights.
+    let files = crate::files::poll(s) | crate::panel::poll(s);
+    sidebar || thread || motion || git || terminal || palette || keys || onboarding || settings || files
 }
 
 /// One line about the connection or the last failure, when there is something to say.

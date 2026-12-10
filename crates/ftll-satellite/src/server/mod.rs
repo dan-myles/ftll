@@ -264,6 +264,12 @@ impl<B: Backend> Server<B> {
                     .await;
                 return;
             }
+            // Files panel
+            Request::SubscribeGrep { scope, query } => {
+                self.subscribe_grep(incoming, link, subscriptions, id, scope, query)
+                    .await;
+                return;
+            }
             // terminal: answered above.
             Request::TerminalAttach { .. }
             | Request::TerminalResize { .. }
@@ -424,6 +430,50 @@ impl<B: Backend> Server<B> {
             thread,
             id.clone(),
             link.clone(),
+        ));
+        subscriptions.insert(id, task.abort_handle());
+    }
+}
+
+impl<B: Backend> Server<B> {
+    // Files panel
+    /// A content search, streamed until it ends or the client unsubscribes, which stops it.
+    async fn subscribe_grep(
+        &self,
+        incoming: IncomingRequest,
+        link: &Link,
+        subscriptions: &mut HashMap<RequestId, AbortHandle>,
+        id: RequestId,
+        scope: ftll_protocol::files::Scope,
+        query: ftll_protocol::files::GrepQuery,
+    ) {
+        if subscriptions.contains_key(&id) {
+            let error = RpcError::new(
+                ErrorCode::Conflict,
+                "that request id already names a subscription",
+            );
+            let _ = incoming.fail(error);
+            return;
+        }
+        let (root, snapshot, regex) = match self.orchestrator.grep_start(&scope, &query).await {
+            Ok(started) => started,
+            Err(error) => {
+                let _ = incoming.fail(error);
+                return;
+            }
+        };
+        let running = crate::files::grep::Running::start(&self.orchestrator.files.greps);
+        if incoming.reply(&Reply::Subscribed).is_err() {
+            return;
+        }
+        let task = tokio::spawn(crate::files::grep::follow(
+            root,
+            snapshot,
+            regex,
+            self.orchestrator.files.limits().grep_budget,
+            id.clone(),
+            link.clone(),
+            running,
         ));
         subscriptions.insert(id, task.abort_handle());
     }

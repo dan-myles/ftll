@@ -78,6 +78,7 @@ which is how "the commander never runs a model" is enforced by the build.
 | `settings` | Every setting as data (`DEFS`: type, default, device or commander scope, where it may be overridden, what reads it), values with the override chain (project, then machine, then everywhere, then the default), search, `settings.*` commands, and `MachineSettings` in each config bundle (protocol 27) |
 | `provider` | One machine's providers, accounts and models as its harness reports them, and its own sign-in flow: `provider.*`, forwarded by the commander to the machine named (protocol 27) |
 | `terminal` | Terminal ids and sizes, `TerminalInfo`, the frames on a terminal's lane (output, reset with a mode preamble, resize, exit, close) and their bounds; `terminal_*` requests (protocol 15) |
+| `files` | A workspace's files by `Scope` (a thread's checkout or a project's folder): `files.list`, `files.read` (text, image, or a refusal for binary and large files), `files.write` (only over the hash it was read with), `files.find` (fuzzy, from the machine's index), `files.editors` and `files.open` ("Open in" on the machine that has the file); content search as `subscribe_grep` with `StreamItem::Grep` batches |
 
 A request id is chosen by the client and unique across reconnects. The daemon runs each command's
 request id once and stores its outcome, error or reply, so a command resent after a reconnect, even
@@ -190,7 +191,8 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
 | `git` | Source control: status pushed to thread subscriptions, branches, per-thread worktrees, checkpoints and diffs (below) |
 | `uplink` | Dialing the commander with backoff, registering, serving it the log (`subscribe_log`) and a load heartbeat |
 | `terminal` | Integrated terminals: a PTY per terminal in its thread's workspace, bounded history, attaches on lanes (below) |
-| `queue`, `attachments`, `files` | The composer: messages held until a run completes, attachments checked and resolved on this machine, workspace file search (`ignore` + `nucleo`) |
+| `queue`, `attachments` | The composer: messages held until a run completes, attachments checked and resolved on this machine; its `@` file search is `files` below |
+| `files` | Workspace files (below): the tree, reads, small saves, the one file index (Go to file and the composer's `@` both search it), content search and "Open in" |
 
 - **Event log** (`crates/ftll-store`): every change is an event appended with a `Seq`, and the
   projections it changes are written in the same transaction (`Store::begin` → `Append`), with any
@@ -424,6 +426,36 @@ OS threads of its own (read, write from a bounded queue, wait), never a Tokio wo
   living across reconnects; on every link it attaches again from the offset it has read up to.
   Output goes to the app through a bounded channel, so an app that reads slowly slows only its
   lane. Up to 64 KB typed while no link is up waits for the next one.
+
+### Files
+
+`crates/ftll-satellite/src/files` serves the Files panel, Go to file and Search in files. A
+request names a scope, never a path to the folder: the satellite resolves the thread's worktree
+(or its project's folder) through symlinks and refuses one that no longer resolves to itself.
+
+- **Confinement** (`fsops`). Every path is opened from the folder as a `cap-std` capability,
+  component by component: `..` past the folder, absolute paths, and symlinks leading outside it
+  (or to an absolute target) are refused, and what is read is checked on the open handle, so a
+  file swapped in between a check and the open is never read. `.git` is git's. All of it runs on
+  the blocking pool.
+- **Saves** are optimistic: `files.write` carries the hash the file was read with, and under a
+  per-file lock the satellite reads the file again and refuses (`Conflict`) if it changed. The
+  new bytes go to a temporary file beside it, renamed over it (in place through a symlink). A save
+  is idempotent by request id like every command.
+- **The index** (`index`): one per folder (at most 8, idle ones dropped), walked once with git's
+  ignore rules (`ignore`, hidden files kept, `.git` and symlinks out), bounded by 200,000 paths and
+  20 s. A watcher (FSEvents, inotify) keeps it current: a burst settles for 100 ms, then each
+  touched folder is listed one level deep and new folders walked; more than 512 folders, or a
+  watcher that lost track, walks everything again in the background. Searches never walk.
+  `files.find` scores the snapshot with nucleo's matcher behind a per-path character mask, on up
+  to 8 threads: 0.45 ms p50 and 1.3 ms p95 per keystroke over 100,000 paths, round trip.
+- **Content search** (`grep`): the index's files, each at most 1 MB and not binary, searched with
+  `regex` (literal unless asked, smart case) on 4 threads; matches stream in batches every 50 ms;
+  the search ends after 2,000 matches or 10 s and stops as soon as its subscription goes. Through
+  a commander (`server/files.rs`) the subscription is relayed from the machine, and unsubscribing
+  there unsubscribes on the machine.
+- **Open in** (`editors`): the installed editors (app bundles on macOS, commands on `PATH`
+  elsewhere), and opening a file at a line with each editor's own convention.
 
 ## Backends
 
@@ -768,6 +800,15 @@ the 256-colour cube, truecolor), and its elements carry the `terminal` trace the
 reads as program output. Keys follow T3 Code's (`terminal/mod.rs` lists them). A 50,000-line
 `cat` and full-screen redraws stay under 2 ms per whole-app frame at p99 in release
 (`terminal::tests::frame_budget`).
+
+The Files tab (`files/`) shows the thread's checkout as a tree whose folders load when opened, a
+search field whose results stream in (a new query stops the old search on the machine), and a
+viewer. Code draws as chunks of 128 lines in one virtual list inside a viewport that scrolls both
+ways; the colours come from Rune's own lexers (`rune-highlights`, as the diff and Markdown use)
+run over the whole file on a thread of its own, bound to the file's generation. Markdown renders,
+images decode off the UI thread, binary and large files say so. Go to file (⌘P) asks the
+machine's index on every keystroke and shows only the answer to the query as typed now. The
+panel's last tab and dragged width are kept in the window's file.
 
 ## Where a feature goes
 

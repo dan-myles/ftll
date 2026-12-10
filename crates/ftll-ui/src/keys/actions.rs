@@ -297,7 +297,8 @@ const NAVIGATION: &[Action] = &[
         "Search threads",
         Group::Navigation,
         &["mod+shift+f"],
-        None,
+        // Files panel: with a thread open, ⌘⇧F searches its files.
+        Some("!threadOpen"),
         |s, tx| {
             s.sidebar.closed = false;
             s.show_view(View::Search, tx)
@@ -541,4 +542,6 @@ pub const AREAS: &[&[Action]] = &[
     SETTINGS,
     // Composer
     crate::composer::keys::COMPOSER,
+    // Files panel
+    crate::files::keys::ACTIONS,
 ];

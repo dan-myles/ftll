@@ -277,6 +277,26 @@ pub static DEFS: &[Def] = &[
         reach: Reach::Agent,
         words: "llm provider start",
     },
+    // Files panel
+    Def {
+        key: "editor.default",
+        page: Page::General,
+        section: "Open in",
+        title: "Open files in",
+        about: "The editor a file's Open in button uses, where its machine has it. Otherwise the last one you picked.",
+        control: Control::Choice(&[
+            choice("last", "Last used"),
+            choice("cursor", "Cursor"),
+            choice("vscode", "VS Code"),
+            choice("zed", "Zed"),
+            choice("idea", "IntelliJ"),
+        ]),
+        default: Default::Str("last"),
+        scope: Scope::Device,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "editor ide cursor vscode zed jetbrains finder favourite",
+    },
     // Threads
     Def {
         key: "threads.group",

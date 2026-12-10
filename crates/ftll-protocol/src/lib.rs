@@ -16,6 +16,8 @@
 //! - [`sidebar`]: where threads and projects sit in the sidebar, and thread search.
 //! - [`git`]: where a thread works, its git status, branches, worktrees and diffs.
 //! - [`terminal`]: integrated terminals: their ids, sizes and the frames on their lanes.
+//! - [`files`]: a workspace's files: the tree, reading and saving, file and content search, and
+//!   opening one in an editor on its machine.
 //! - The commander's subjects, one module each: [`machine`] (the registry and the satellite
 //!   uplink), [`placement`], [`config`] (loadouts), [`executor`], [`catalog`] (MCP servers into Executor), [`hub`],
 //!   [`automation`], [`captain`], [`settings`] (the schema and the commander's values),
@@ -36,6 +38,8 @@ pub mod composer;
 pub mod config;
 pub mod event;
 pub mod executor;
+// Files panel
+pub mod files;
 pub mod git;
 pub mod hub;
 pub mod ids;
@@ -113,7 +117,9 @@ use serde::{Deserialize, Serialize};
 /// `Bundle::settings`.
 /// 28: the composer's attachments, delivery, queue, models, slash commands, file search, rewind
 /// and usage.
-pub const PROTOCOL_VERSION: u32 = 28;
+/// 29: workspace files: `files.*` commands and replies, `subscribe_grep` and `StreamItem::Grep`
+///.
+pub const PROTOCOL_VERSION: u32 = 29;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

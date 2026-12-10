@@ -205,6 +205,11 @@ impl MachineCommand {
             | C::DeliveryDiscard { thread, .. }
             | C::AttachmentRead { thread, .. } => Target::Thread(thread),
             C::GitPrResolve { project, .. } => Target::Project(project),
+            // Files panel
+            C::Files(command) => match command.scope() {
+                crate::files::Scope::Thread(thread) => Target::Thread(thread),
+                crate::files::Scope::Project(project) => Target::Project(project),
+            },
             C::ThreadReorder { threads } => Target::Threads(threads),
             C::ThreadSearch { .. } => Target::Fleet,
             // Commander

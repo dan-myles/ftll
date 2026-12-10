@@ -50,14 +50,12 @@ use ftll_protocol::{
 use tokio::sync::OwnedMutexGuard;
 
 use super::{Inner, Live, Orchestrator, backend_error, internal, not_found};
-use crate::files::FileIndex;
 use crate::store::{Batch, Outbound, OutboundPrompt, Outcome, Queued, now};
 use crate::{attachments, queue, threads};
 
 /// The composer's own state in the orchestrator.
 #[derive(Default)]
 pub(super) struct Parts {
-    pub files: FileIndex,
     gates: Gates,
     /// Threads with outbox rows from before the restart, not recovered yet, oldest first: in a
     /// fixed order, so a restart replays the same way every time.
@@ -497,8 +495,12 @@ impl<B: Backend> Orchestrator<B> {
                 query,
                 limit,
             } => {
-                let path = self.project_path(project).await?;
-                let files = self.composer.files.search(&path, &query, limit).await;
+                // Files panel: the one index per checkout, which Go to file searches too.
+                let root = self
+                    .files_root(&ftll_protocol::files::Scope::Project(project))
+                    .await?;
+                let limit = limit.clamp(1, ftll_protocol::files::MAX_FOUND) as usize;
+                let files = self.files_find_in(&root, query, limit).await?;
                 Ok(Reply::Files { files })
             }
             Command::ThreadConfigure {

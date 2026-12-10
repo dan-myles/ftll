@@ -6,12 +6,110 @@
 //!
 //! To add a tab: a [`Tab`] variant, its [`PanelTab`] in [`spec`], and its body in
 //! [`crate::git::panel::body`] (or a module of its own, matched there).
+//!
+//! The panel keeps two things across launches ([`Panel`]): the tab it last showed, which
+//! "Show or hide the right panel" reopens, and the width the user dragged its left edge to.
+//! Next and previous tab move through the tabs the thread has.
 
-use rune::El;
+use rune::{Drag, El, Phase, Tx};
 
 use crate::app::State;
 use crate::theme::parts::{self, PanelTab};
-use crate::theme::{Theme, icon};
+use crate::theme::{Theme, icon, size};
+
+// Files panel
+/// The panel's width as the user dragged it, and what was last saved.
+#[derive(Debug, Clone, Default)]
+pub struct Panel {
+    /// `None` until dragged: the design's width.
+    pub width: Option<f32>,
+    pub dragging: bool,
+    /// The tab and width the window's file holds now.
+    saved: Option<(Tab, Option<u32>)>,
+}
+
+/// A tab's stable name, for the window's file.
+pub fn tab_name(tab: Tab) -> &'static str {
+    spec(tab).key
+}
+
+/// The tab a saved name names.
+pub fn tab_named(name: &str) -> Option<Tab> {
+    [Tab::Diff, Tab::Terminal, Tab::Files, Tab::Plan, Tab::Pr]
+        .into_iter()
+        .find(|t| tab_name(*t) == name)
+}
+
+/// The drag strip on the docked panel's left edge.
+const GRIP: f32 = 6.0;
+/// The widest a dragged panel docks; the main column's own room caps it first.
+const MAX_WIDTH: f32 = 960.0;
+
+impl State {
+    /// The width the panel docks at, given room: the dragged one, or the design's.
+    pub fn panel_wanted(&self) -> f32 {
+        self.panel.width.unwrap_or(size::PANEL)
+    }
+
+    /// Opens the panel on the tab it last showed, or closes it.
+    pub fn panel_toggle(&mut self) {
+        let tab = self.git.tab;
+        if self.git.open {
+            self.git.open = false;
+        } else {
+            self.toggle_panel(tab);
+        }
+    }
+
+    /// The next (or previous) of the thread's tabs, opening the panel when closed.
+    pub fn panel_step(&mut self, by: isize) {
+        let tabs = crate::git::panel::tabs(self);
+        if tabs.is_empty() || self.selected.is_none() {
+            return;
+        }
+        let at = tabs.iter().position(|t| *t == self.git.tab).unwrap_or(0) as isize;
+        let next = tabs[(at + by).rem_euclid(tabs.len() as isize) as usize];
+        if self.git.open {
+            self.toggle_panel(next);
+        } else {
+            self.toggle_panel(self.git.tab);
+        }
+    }
+}
+
+/// Saves the tab and width when they changed (a drag saves once it ends). Every frame.
+pub fn poll(s: &mut State) -> bool {
+    if s.panel.dragging {
+        return false;
+    }
+    let now = (s.git.tab, s.panel.width.map(|w| w.round() as u32));
+    if s.panel.saved == Some(now) {
+        return false;
+    }
+    let first = s.panel.saved.is_none();
+    s.panel.saved = Some(now);
+    s.keys.remembered.panel_tab = Some(tab_name(now.0).to_owned());
+    s.keys.remembered.panel_width = now.1;
+    // The first look is what was read at launch: nothing to write.
+    if !first {
+        s.save_remembered();
+    }
+    false
+}
+
+/// The grip's drag: from the width it had (`shown`), the pointer's travel left widens it.
+fn grip_drag(s: &mut State, d: &mut Drag, shown: f32) {
+    match d.phase {
+        Phase::Down => {
+            s.panel.dragging = true;
+            d.data = shown;
+        }
+        Phase::Move => {
+            s.panel.width = Some((d.data - d.dx).clamp(size::PANEL_MIN, MAX_WIDTH));
+        }
+        Phase::Up => s.panel.dragging = false,
+    }
+}
 
 /// A tab of the right panel.
 pub use crate::git::Tab;
@@ -51,7 +149,20 @@ pub fn spec(tab: Tab) -> PanelTab {
 /// The docked panel, when it is open, a thread is open and the window has room for it; with no
 /// room it floats over the main column instead (`crate::git::panel::overlay`).
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
-    crate::git::panel::view(s, th, window)
+    let pane = crate::git::panel::view(s, th, window)?;
+    // Files panel: its left edge drags its width.
+    let width = crate::git::panel::docked_width(window.0, s.side_width(), s.panel_wanted())?;
+    let grip = rune::el()
+        .key("panel-grip")
+        .role("separator")
+        .label("Drag to resize the panel")
+        .absolute(0.0, 0.0)
+        .w(GRIP)
+        .h_full()
+        .hit()
+        .cursor(rune::Cursor::ResizeColumn)
+        .on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| grip_drag(s, d, width));
+    Some(pane.child(grip))
 }
 
 /// The panel's inside at `width`: the head with the tabs this thread has, the diff's stat and
@@ -83,6 +194,8 @@ pub fn shell(s: &State, th: &Theme, width: f32) -> El {
         .collect();
     let body = match s.git.tab {
         Tab::Terminal => crate::terminal::view::view(s, th, width),
+        // Files panel
+        Tab::Files => crate::files::view::tab(s, th, width),
         _ => crate::git::panel::body(s, th),
     };
     parts::panel(th, strip, actions, body)

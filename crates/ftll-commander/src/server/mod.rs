@@ -15,6 +15,8 @@
 //! old link is noticed dead) never interleave.
 
 mod clients;
+// Files panel
+mod files;
 // Fleet UI
 mod fleet;
 pub mod router;

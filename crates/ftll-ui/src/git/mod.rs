@@ -415,7 +415,7 @@ impl State {
         if !self.git.open || self.selected.is_none() {
             return 0.0;
         }
-        panel::docked_width(window.0, self.side_width()).unwrap_or(0.0)
+        panel::docked_width(window.0, self.side_width(), self.panel_wanted()).unwrap_or(0.0)
     }
 
     pub fn set_split(&mut self, split: bool) {
