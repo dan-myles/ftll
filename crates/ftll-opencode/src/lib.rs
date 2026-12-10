@@ -34,6 +34,8 @@ pub mod ids;
 pub mod instructions;
 pub mod mapper;
 pub mod mcp;
+// Settings and providers
+pub mod providers;
 mod pump;
 pub mod requests;
 pub mod routes;
@@ -300,6 +302,13 @@ impl OpenCode {
 
     /// The API client for the native server running now, for checks against OpenCode's own state;
     /// none for a backend made [`OpenCode::with_api`].
+    // Settings and providers
+    /// The server whose logins agents use: the native one (the other shares its store).
+    fn provider_client(&self) -> Result<http::Client> {
+        self.client()
+            .ok_or_else(|| BackendError::Other("no opencode serve to ask".into()))
+    }
+
     pub fn client(&self) -> Option<http::Client> {
         self.native.shared.client()
     }
@@ -501,6 +510,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     fork: true,
     generate_text: true,
     session_context: true,
+    // Settings and providers
+    providers: true,
 };
 
 impl Backend for OpenCode {
@@ -518,6 +529,24 @@ impl Backend for OpenCode {
 
     fn capabilities(&self) -> Capabilities {
         CAPABILITIES
+    }
+
+    // Settings and providers
+    async fn providers(&self) -> Result<ftll_backend::Providers> {
+        providers::list(&self.provider_client()?).await
+    }
+
+    async fn sign_in(&self, step: ftll_backend::SignInStep) -> Result<ftll_backend::SignInOutcome> {
+        providers::sign_in(&self.provider_client()?, step).await
+    }
+
+    async fn account(
+        &self,
+        provider: &str,
+        account: &str,
+        action: ftll_protocol::provider::AccountAction,
+    ) -> Result<()> {
+        providers::account(&self.provider_client()?, provider, account, action).await
     }
 
     async fn start_session(&self, request: StartSession) -> Result<SessionId> {

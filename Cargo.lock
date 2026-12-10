@@ -1980,6 +1980,7 @@ version = "0.0.1"
 dependencies = [
  "ftll-backend",
  "ftll-client",
+ "ftll-keychain",
  "ftll-link",
  "ftll-mcp",
  "ftll-protocol",

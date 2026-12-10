@@ -402,6 +402,14 @@ footer with `↵ Open`, `⌘↵ Open beside`, the result count in mono.
 
 ### 6.7 Settings (`settings`)
 
+As built (U2): a screen in the main column, not a sheet (`settings-*` scenes). The section list
+carries search at its top; commander pages start with where they show values (everywhere, one
+machine, one project, in the order values fall back) and each commander row says where its value
+comes from, with Reset to the level below. Sign-in and the MCP server form are the only sheets.
+Mono labels in capitals is not offered: sentence case throughout.
+
+The gallery's spec, for reference:
+
 A section list (220pt) beside the content. Appearance: `DISPLAY` title; `THEME AND MOTION` card
 with Theme (System, Dark, Light pill segments), Motion (Full, Reduced), Window translucency (off),
 Mono labels in capitals (on); `TEXTURE` as three preview cards, Full, Quiet (45% coverage) and Off,

@@ -919,7 +919,8 @@ impl<B: Backend> Orchestrator<B> {
 
     /// Applies [`tidy`] now.
     pub async fn tidy_shelves(&self) {
-        let settle_after = self.options.settle_after;
+        // Settings and providers: the commander's setting, when it set one, over the flag.
+        let settle_after = self.settings.settle_after().unwrap_or(self.options.settle_after);
         let result = self
             .with(move |inner, live| {
                 let threads = inner.store.threads().map_err(internal)?;

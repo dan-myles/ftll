@@ -60,6 +60,19 @@ impl Deferred {
         deferred
     }
 
+    // Settings and providers
+    /// An OpenCode something else runs, already attached: nothing to start later.
+    pub fn attached(opencode: OpenCode) -> Arc<Self> {
+        let deferred = Self {
+            running: OnceLock::new(),
+            pending: Mutex::new(None),
+            why: Mutex::new(String::new()),
+            starting: tokio::sync::Mutex::new(()),
+        };
+        let _ = deferred.running.set(Arc::new(opencode));
+        Arc::new(deferred)
+    }
+
     /// The running OpenCode, once it started.
     pub fn get(&self) -> Option<&Arc<OpenCode>> {
         self.running.get()
@@ -236,5 +249,23 @@ impl Backend for Deferred {
         context: Option<&ftll_protocol::hub::Context>,
     ) -> Result<()> {
         self.running()?.set_context(session, context).await
+    }
+
+    // Settings and providers: providers and accounts are the running OpenCode's.
+    async fn providers(&self) -> Result<ftll_backend::Providers> {
+        self.running()?.providers().await
+    }
+
+    async fn sign_in(&self, step: ftll_backend::SignInStep) -> Result<ftll_backend::SignInOutcome> {
+        self.running()?.sign_in(step).await
+    }
+
+    async fn account(
+        &self,
+        provider: &str,
+        account: &str,
+        action: ftll_protocol::provider::AccountAction,
+    ) -> Result<()> {
+        self.running()?.account(provider, account, action).await
     }
 }

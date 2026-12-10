@@ -191,7 +191,11 @@ impl Client {
     }
 
     /// Like [`Self::json`], but `None` when OpenCode answers 404: what was asked about is gone.
-    async fn json_or_gone(&self, operation: &str, request: RequestBuilder) -> Result<Option<Value>> {
+    pub(crate) async fn json_or_gone(
+        &self,
+        operation: &str,
+        request: RequestBuilder,
+    ) -> Result<Option<Value>> {
         Ok(self
             .sized_json_or_gone(operation, request)
             .await?
@@ -220,6 +224,16 @@ impl Client {
         let response = self.check(operation, response).await?;
         let body = bounded_body(operation, response, RESPONSE_BYTES).await?;
         serde_json::from_slice(&body).map_err(|e| BackendError::Other(format!("opencode {operation}: {e}")))
+    }
+
+    // Settings and providers
+    /// Sends a request whose answer has no body: `false` when OpenCode answers 404.
+    pub(crate) async fn no_content(&self, operation: &str, request: RequestBuilder) -> Result<bool> {
+        let response = request.send().await.map_err(|e| http_error(operation, e))?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(false);
+        }
+        self.check(operation, response).await.map(|_| true)
     }
 
     /// The server's version. Fails unless it is an OpenCode 2 server that accepts our password.

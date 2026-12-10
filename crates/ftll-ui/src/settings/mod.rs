@@ -1,0 +1,453 @@
+//! Settings: a screen in the main column the rail's gear (or ⌘,) opens. A section list beside
+//! the page, and every row rendered from the one schema in `ftll_protocol::settings`, so search
+//! and where a value comes from work the same for every setting.
+//!
+//! - **Device** settings change here at once, and are kept beside the app's data through
+//!   `ftll_client::userdata` (the UI never writes a file). Light or dark is the window's colour
+//!   scheme, which the keys module keeps; Settings changes it the same way the palette does.
+//! - **Commander** settings are the commander's: a change is sent as `settings.set` and shows
+//!   only once the commander answers with its values (a row says "Saving" meanwhile). A change
+//!   made against values someone else changed first is refused; the screen reads them again.
+//!   Each commander page shows them for one place ([`Settings::context`]): everywhere, one
+//!   machine or one project, with where each value comes from and a way back to the level below.
+//! - [`providers`]: providers, accounts and sign-in on one machine. [`tools`]: MCP servers.
+//! - [`view`]: the screen. [`scenes`]: its named states.
+
+pub mod providers;
+pub mod scenes;
+pub mod tools;
+pub mod view;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+
+use ftll_client::Update;
+use ftll_design::theme::backdrop::{Backdrop, Picture};
+use ftll_protocol::settings::{self, Def, Level, Page, Resolved, Scope, Values};
+use ftll_protocol::{Command, ErrorCode, Reply, RequestId};
+use rune::{KeyEvent, TextEdit, Tx};
+use serde_json::Value;
+
+use crate::app::State;
+use crate::sidebar::layout::Grouping;
+use crate::theme::Texture;
+
+pub use view::view;
+
+/// What the Settings screen holds.
+#[derive(Default)]
+pub struct Settings {
+    pub page: Page,
+    /// The search field. With text in it, the page shows every setting it finds.
+    pub query: TextEdit,
+    /// The commander's values, as it last confirmed them; `None` until it answered.
+    pub commander: Option<Values>,
+    /// This device's values.
+    pub device: Values,
+    /// Light, dark or the system's, chosen here, for the next frame to put into effect.
+    scheme: Option<crate::keys::Scheme>,
+    /// Where commander pages show and change values.
+    pub context: Level,
+    /// Text being typed into a setting, by key, until it is saved.
+    pub fields: HashMap<String, TextEdit>,
+    /// Requests in flight, and what each was for.
+    asked: HashMap<RequestId, Asked>,
+    /// The last thing that went wrong, said at the top of the page.
+    pub error: Option<String>,
+    pub providers: providers::Providers,
+    pub tools: tools::Tools,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Asked {
+    Get,
+    Set { key: String, level: Level },
+}
+
+/// A device setting's value, or its default. Settings other parts of the app also change
+/// (the palette sets the theme and texture, the diff panel its layout) read from where they
+/// live.
+pub fn device(s: &State, key: &str) -> Value {
+    let live = match key {
+        "appearance.theme" => Some(match s.keys.remembered.scheme {
+            crate::keys::Scheme::System => "system",
+            crate::keys::Scheme::Dark => "dark",
+            crate::keys::Scheme::Light => "light",
+        }),
+        "appearance.texture" => Some(match s.appearance.texture {
+            Texture::Full => "full",
+            Texture::Quiet => "quiet",
+            Texture::Off => "off",
+        }),
+        "appearance.backdrop" => Some(backdrop_name(s.appearance.look.backdrop)),
+        "threads.group" => Some(match s.sidebar.grouping {
+            Grouping::Project => "project",
+            Grouping::Time => "time",
+        }),
+        "diffs.layout" => Some(if s.git.split() { "split" } else { "unified" }),
+        _ => None,
+    };
+    match live {
+        Some(value) => Value::from(value),
+        None => s.settings.device.resolve(key, None, None).value,
+    }
+}
+
+/// A device setting's value as a string.
+pub fn device_str(s: &State, key: &str) -> String {
+    device(s, key).as_str().unwrap_or_default().to_owned()
+}
+
+/// A commander setting where the screen shows it now, if the commander answered.
+pub fn resolved(s: &State, key: &str) -> Option<Resolved> {
+    let values = s.settings.commander.as_ref()?;
+    Some(match &s.settings.context {
+        Level::Global => values.resolve(key, None, None),
+        Level::Machine { machine } => values.resolve(key, Some(machine), None),
+        Level::Project { project } => values.resolve(key, None, Some(project)),
+    })
+}
+
+/// The level a change on the screen lands at for `def`: the screen's place when the setting
+/// may be overridden there, else everywhere.
+pub fn level_for(s: &State, def: &Def) -> Level {
+    if def.levels.allows(&s.settings.context) {
+        s.settings.context.clone()
+    } else {
+        Level::Global
+    }
+}
+
+/// Whether a change to `key` at `level` waits on the commander.
+pub fn saving(s: &State, key: &str, level: &Level) -> bool {
+    s.settings
+        .asked
+        .values()
+        .any(|asked| matches!(asked, Asked::Set { key: k, level: l } if k == key && l == level))
+}
+
+/// The backdrop a device value names.
+pub fn backdrop_of(name: &str) -> Option<Backdrop> {
+    Some(match name {
+        "none" => return None,
+        "nebula" => Backdrop::Nebula,
+        "horizon" => Backdrop::Horizon,
+        "streaks" => Backdrop::Streaks,
+        "rise" => Backdrop::Rise,
+        "pillars" => Backdrop::Photo(Picture::Pillars),
+        "sounion" => Backdrop::Photo(Picture::SounionSunset),
+        _ => Backdrop::Default,
+    })
+}
+
+/// The name a device value gives `backdrop`.
+pub fn backdrop_name(backdrop: Option<Backdrop>) -> &'static str {
+    match backdrop {
+        None => "none",
+        Some(Backdrop::Nebula) => "nebula",
+        Some(Backdrop::Horizon) => "horizon",
+        Some(Backdrop::Streaks) => "streaks",
+        Some(Backdrop::Rise) => "rise",
+        Some(Backdrop::Photo(Picture::Pillars)) => "pillars",
+        Some(Backdrop::Photo(Picture::SounionSunset)) => "sounion",
+        Some(_) => "default",
+    }
+}
+
+impl State {
+    // The screen
+
+    /// Opens the Settings screen, or closes it.
+    pub fn toggle_settings(&mut self) {
+        if self.sidebar.settings {
+            self.close_settings();
+        } else {
+            self.open_settings(false);
+        }
+    }
+
+    /// Opens Settings, on its keybindings page or the one it showed last.
+    pub fn open_settings(&mut self, keybindings: bool) {
+        self.sidebar.settings = true;
+        self.sidebar.menu = None;
+        // Fleet UI: one screen in the main column at a time.
+        self.machines.open = false;
+        self.settings.error = None;
+        let page = if keybindings {
+            Page::Keybindings
+        } else {
+            self.settings.page
+        };
+        self.settings_page(page);
+        self.read_settings();
+    }
+
+    /// Opens Settings on `page`: what the palette's "Open settings" actions run.
+    pub fn open_settings_page(&mut self, page: Page) {
+        self.open_settings(page == Page::Keybindings);
+        self.settings_page(page);
+    }
+
+    pub fn close_settings(&mut self) {
+        self.sidebar.settings = false;
+        self.settings.fields.clear();
+        // Palette, keys and notifications: a row recording keys stops.
+        self.keys.page = false;
+        self.keys.recording = None;
+    }
+
+    /// Shows `page`, leaving any search.
+    pub fn settings_page(&mut self, page: Page) {
+        self.settings.page = page;
+        self.settings.query = TextEdit::default();
+        self.settings.error = None;
+        self.keys.page = page == Page::Keybindings;
+        self.keys.recording = None;
+        match page {
+            Page::Providers => self.list_providers(),
+            Page::Tools => self.list_tools(),
+            _ => {}
+        }
+    }
+
+    /// Commander pages show and change values for `context` from now on.
+    pub fn settings_context(&mut self, context: Level) {
+        self.settings.context = context;
+        if self.settings.page == Page::Providers {
+            self.list_providers();
+        }
+    }
+
+    /// Asks the commander for its values again.
+    pub fn read_settings(&mut self) {
+        if self.outbox.is_none() {
+            return;
+        }
+        if let Some(id) = self.send(Command::Settings(settings::Command::Get)) {
+            self.settings.asked.insert(id, Asked::Get);
+        }
+    }
+
+    // Changing
+
+    /// Sets `key` to `value` (`None` takes the value away at that level). A device setting
+    /// changes now; a commander one when the commander says it did.
+    pub fn set_setting(&mut self, key: &str, value: Option<Value>) {
+        let Some(def) = settings::def(key) else {
+            return;
+        };
+        if let Some(value) = &value
+            && let Err(error) = def.check(value)
+        {
+            self.settings.error = Some(error);
+            return;
+        }
+        self.settings.error = None;
+        match def.scope {
+            Scope::Device if key == "appearance.theme" => {
+                self.settings.scheme = Some(match value.as_ref().and_then(Value::as_str) {
+                    Some("dark") => crate::keys::Scheme::Dark,
+                    Some("light") => crate::keys::Scheme::Light,
+                    _ => crate::keys::Scheme::System,
+                });
+            }
+            Scope::Device => {
+                let default = def.default_value();
+                let value = value.filter(|value| value != &default);
+                self.settings.device.put(key, Level::Global, value);
+                self.settings.device.rev += 1;
+                if let Some(files) = &self.keys.files
+                    && let Ok(json) = serde_json::to_string_pretty(&self.settings.device)
+                {
+                    files.save(ftll_client::userdata::SETTINGS, json);
+                }
+                self.apply_device();
+            }
+            Scope::Commander => {
+                let level = level_for(self, def);
+                let expect = self.settings.commander.as_ref().map(|values| values.rev);
+                let command = Command::Settings(settings::Command::Set {
+                    key: key.to_owned(),
+                    level: level.clone(),
+                    value,
+                    expect,
+                });
+                if let Some(id) = self.send(command) {
+                    self.settings.asked.insert(
+                        id,
+                        Asked::Set {
+                            key: key.to_owned(),
+                            level,
+                        },
+                    );
+                } else {
+                    self.settings.error = self.notice.take();
+                }
+            }
+        }
+    }
+
+    /// Takes the value away where the screen shows it, so the next level shows through.
+    pub fn reset_setting(&mut self, key: &str) {
+        self.set_setting(key, None);
+    }
+
+    /// Saves what was typed into `key`'s field. Empty takes the value away.
+    pub fn save_field(&mut self, key: &str) {
+        let Some(edit) = self.settings.fields.get(key) else {
+            return;
+        };
+        let text = edit.text.trim().to_owned();
+        let Some(def) = settings::def(key) else {
+            return;
+        };
+        let value = match def.control {
+            settings::Control::Number { .. } => match text.parse::<i64>() {
+                Ok(n) => Some(Value::from(n)),
+                Err(_) => {
+                    self.settings.error = Some(format!("{} is a whole number", def.title));
+                    return;
+                }
+            },
+            _ if text.is_empty() => None,
+            _ => Some(Value::String(text)),
+        };
+        self.set_setting(key, value);
+        self.settings.fields.remove(key);
+    }
+
+    /// The field for `key`, starting from its value.
+    pub(crate) fn settings_field(&mut self, key: &str) -> &mut TextEdit {
+        if !self.settings.fields.contains_key(key) {
+            let shown = match settings::def(key).map(|def| def.scope) {
+                Some(Scope::Device) => device(self, key),
+                _ => resolved(self, key).map(|r| r.value).unwrap_or(Value::Null),
+            };
+            let text = match shown {
+                Value::String(s) => s,
+                Value::Number(n) => n.to_string(),
+                _ => String::new(),
+            };
+            self.settings.fields.insert(key.to_owned(), TextEdit::new(text));
+        }
+        self.settings.fields.get_mut(key).expect("just made")
+    }
+
+    /// Puts this device's settings into effect: what the app draws and does now.
+    pub fn apply_device(&mut self) {
+        let text = |s: &Self, key: &str| {
+            let value = s.settings.device.resolve(key, None, None).value;
+            value.as_str().unwrap_or_default().to_owned()
+        };
+        self.appearance.texture = match text(self, "appearance.texture").as_str() {
+            "quiet" => Texture::Quiet,
+            "off" => Texture::Off,
+            _ => Texture::Full,
+        };
+        self.appearance.look.backdrop = backdrop_of(&text(self, "appearance.backdrop"));
+        self.sidebar.grouping = match text(self, "threads.group").as_str() {
+            "time" => Grouping::Time,
+            _ => Grouping::Project,
+        };
+        let split = text(self, "diffs.layout") == "split";
+        self.set_split(split);
+    }
+
+    /// Takes this device's settings as kept, at start.
+    pub fn load_device_settings(&mut self, values: Values) {
+        self.settings.device = values;
+        self.apply_device();
+    }
+
+    // Answers
+
+    pub(crate) fn settings_update(&mut self, update: &Update) {
+        self.providers_update(update);
+        self.tools_update(update);
+        let (request, outcome) = match update {
+            Update::Replied { request, reply } => (request, Ok(reply)),
+            Update::Failed { request, error, .. } => (request, Err(error)),
+            _ => return,
+        };
+        let Some(asked) = self.settings.asked.remove(request) else {
+            return;
+        };
+        match outcome {
+            Ok(Reply::Settings(settings::Reply::Values { values })) => {
+                // A newer answer never gives way to an older one.
+                let newer = self
+                    .settings
+                    .commander
+                    .as_ref()
+                    .is_none_or(|known| values.rev >= known.rev);
+                if newer {
+                    self.settings.commander = Some(values.clone());
+                    // Fields show what the commander has now.
+                    if let Asked::Set { key, .. } = &asked {
+                        self.settings.fields.remove(key);
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(error) if error.code == ErrorCode::Conflict => {
+                self.settings.error =
+                    Some("Settings changed somewhere else first. They show as they are now; make your change again.".into());
+                self.read_settings();
+            }
+            Err(error) => {
+                self.settings.error = Some(match asked {
+                    Asked::Get => format!("Could not read the commander's settings: {}", error.message),
+                    Asked::Set { key, .. } => format!(
+                        "Could not change {}: {}",
+                        settings::def(&key).map_or(key.as_str(), |def| def.title),
+                        error.message
+                    ),
+                });
+            }
+        }
+    }
+}
+
+/// Puts a light, dark or system choice made in Settings into effect, as the palette does.
+pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    match s.settings.scheme.take() {
+        Some(scheme) => {
+            s.set_scheme(scheme, tx);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Escape leaves a sheet, then a search, then the screen. (⌘, is the keys module's.)
+pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    // ↵ does what the open sheet's key cap says: opens the sign-in page, or saves the server.
+    if s.sidebar.settings && key.key == rune::Key::Enter && !key.mods.cmd {
+        if let Some(flow) = &s.settings.providers.sign_in
+            && matches!(&flow.step, providers::Step::Waiting(sign_in) if !sign_in.paste && !sign_in.url.is_empty())
+            && providers::is_local(s, flow)
+        {
+            s.open_sign_in_page(tx);
+            return true;
+        }
+        if s.settings.tools.form.is_some() {
+            s.save_tool();
+            return true;
+        }
+    }
+    if !s.sidebar.settings || key.key != rune::Key::Escape {
+        return false;
+    }
+    if s.settings.providers.sign_in.is_some() {
+        s.close_sign_in();
+    } else if s.settings.tools.form.is_some() {
+        s.settings.tools.form = None;
+    } else if !s.settings.query.text.is_empty() {
+        s.settings.query = TextEdit::default();
+    } else {
+        s.close_settings();
+    }
+    true
+}

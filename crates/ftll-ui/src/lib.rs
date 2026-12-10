@@ -76,7 +76,7 @@ pub const APP_LOOK: ftll_design::window::WindowLook = ftll_design::window::Windo
     title: ftll_design::window::TitlePlace::Bar,
 };
 
-/// The app's first state: its look, and nothing else yet.
+/// The app's first state: its look, and this device's settings.
 fn initial() -> State {
     let mut s = State::default();
     s.appearance.look = APP_LOOK;
@@ -116,6 +116,9 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
     // (it places the window). Small files, and no frame waits on them.
     let read = |name| ftll_client::userdata::read(name).ok().flatten();
     let keybindings = read(ftll_client::userdata::KEYBINDINGS);
+    // Settings and providers: this device's own settings.
+    let device =
+        ftll_protocol::settings::Values::device(&read(ftll_client::userdata::SETTINGS).unwrap_or_default());
     let remembered = read(ftll_client::userdata::WINDOW)
         .map(|text| keys::Remembered::parse(&text))
         .unwrap_or_default();
@@ -152,16 +155,18 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
     }
     let handle = app.handle();
     let mut config = Some(config);
-    let mut remembered = Some((keybindings, remembered));
+    let mut remembered = Some((keybindings, remembered, device));
     app.on_ready(move |window| {
         // Palette, keys and notifications
-        if let Some((keybindings, remembered)) = remembered.take() {
+        if let Some((keybindings, remembered, device)) = remembered.take() {
             let notifier = notifier.take().map(|make| make(window, handle.clone()));
             let app = handle.clone();
             handle.update(move |s: &mut State, _| {
                 s.load_keybindings(keybindings.as_deref());
                 s.remember(remembered);
                 s.keys.files = Some(Arc::new(UserFiles(ftll_client::userdata::Writer::start())));
+                // Settings and providers
+                s.load_device_settings(device);
                 s.keys.app = Some(app);
                 s.notify.sink = notifier;
                 keys::menu::sync(s);

@@ -85,7 +85,7 @@ impl Loadouts {
         self.changes.subscribe()
     }
 
-    fn changed(&self) {
+    pub(crate) fn changed(&self) {
         self.changes.send_modify(|n| *n = n.wrapping_add(1));
     }
 
@@ -702,12 +702,16 @@ pub struct Plan {
     pub hash: String,
     pub effective: Effective,
     pub secrets: BTreeSet<String>,
+    // Settings and providers
+    pub settings: ftll_protocol::settings::MachineSettings,
 }
 
 pub fn plan(core: &Core, machine: &MachineId) -> Result<Plan, RpcError> {
     let effective = resolve_for(core, Some(machine), None)?;
     let versions = store::secrets(core.conn()).map_err(internal)?;
-    let secrets: BTreeSet<String> = effective
+    // Settings and providers
+    let settings = crate::settings::for_machine(core, machine)?;
+    let mut secrets: BTreeSet<String> = effective
         .items
         .iter()
         .flat_map(|resolved| resolved.item.secrets())
@@ -716,18 +720,25 @@ pub fn plan(core: &Core, machine: &MachineId) -> Result<Plan, RpcError> {
             SecretRef::Deadbolt(_) => None,
         })
         .collect();
+    secrets.extend(crate::settings::secrets(&settings));
     let items: Vec<&Item> = effective.items.iter().map(|resolved| &resolved.item).collect();
     let used: BTreeMap<&String, Option<u64>> = secrets
         .iter()
         .map(|name| (name, versions.get(name).map(|row| row.version)))
         .collect();
-    let canonical =
-        serde_json::to_vec(&serde_json::json!({ "items": items, "secrets": used })).map_err(internal)?;
+    // Settings and providers: hashed only when set, so a machine with none keeps its hash.
+    let canonical = if settings.is_empty() {
+        serde_json::to_vec(&serde_json::json!({ "items": items, "secrets": used }))
+    } else {
+        serde_json::to_vec(&serde_json::json!({ "items": items, "secrets": used, "settings": settings }))
+    }
+    .map_err(internal)?;
     Ok(Plan {
         rev: store::rev(core.conn()).map_err(internal)?,
         hash: crate::blobs::hex(&Sha256::digest(&canonical)),
         effective,
         secrets,
+        settings,
     })
 }
 
@@ -759,6 +770,8 @@ impl Plan {
                 .collect(),
             secrets,
             force,
+            // Settings and providers
+            settings: self.settings.clone(),
         })
     }
 }

@@ -74,6 +74,8 @@ which is how "the commander never runs a model" is enforced by the build.
 | `thread` | One thread's snapshot: its runs and items |
 | `sidebar` | Where threads and projects sit (shelf, rank, unread; pinned, archived, scratch), the rules both sides apply to them, and search hits |
 | `git` | Where a thread works (`Workspace`, `WorkspaceChoice` on `thread.create`), its `GitStatus` (on the thread stream as `StreamItem::Git`), branches, worktrees, diff kinds and commits; `git.*` commands (protocol 8). Git actions and pull requests: `git.message`, `git.action`, `git.forge`, `git.pr_*`, `ThreadPr` on `Thread::pr` with the `thread.pr_*` events (protocol 16) |
+| `settings` | Every setting as data (`DEFS`: type, default, device or commander scope, where it may be overridden, what reads it), values with the override chain (project, then machine, then everywhere, then the default), search, `settings.*` commands, and `MachineSettings` in each config bundle (protocol 27) |
+| `provider` | One machine's providers, accounts and models as its harness reports them, and its own sign-in flow: `provider.*`, forwarded by the commander to the machine named (protocol 27) |
 | `terminal` | Terminal ids and sizes, `TerminalInfo`, the frames on a terminal's lane (output, reset with a mode preamble, resize, exit, close) and their bounds; `terminal_*` requests (protocol 15) |
 
 A request id is chosen by the client and unique across reconnects. The daemon runs each command's

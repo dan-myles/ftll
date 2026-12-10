@@ -249,14 +249,6 @@ impl State {
         self.keys.remembered.scheme = scheme;
         self.save_remembered();
     }
-
-    /// Opens Settings, on its keybindings page or its first.
-    pub fn open_settings(&mut self, keybindings: bool) {
-        self.sidebar.settings = true;
-        self.sidebar.menu = None;
-        self.keys.page = keybindings;
-        self.keys.recording = None;
-    }
 }
 
 /// The app moved or resized its window: saved once it settles.

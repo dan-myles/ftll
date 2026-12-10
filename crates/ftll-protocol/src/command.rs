@@ -242,6 +242,11 @@ pub enum Command {
     // Onboarding
     #[serde(untagged)]
     Setup(crate::setup::Command),
+    // Settings and providers
+    #[serde(untagged)]
+    Settings(crate::settings::Command),
+    #[serde(untagged)]
+    Provider(crate::provider::Command),
 }
 
 impl Command {
@@ -261,6 +266,10 @@ impl Command {
                 | Command::Catalog(_)
                 // Onboarding: the commander answers, forwarding `setup.doctor` and `setup.fix`.
                 | Command::Setup(_)
+                // Settings and providers: the commander answers, forwarding `provider.*` to the
+                // machine it names.
+                | Command::Settings(_)
+                | Command::Provider(_)
         )
     }
 }
@@ -419,4 +428,9 @@ pub enum Reply {
     // Onboarding
     #[serde(untagged)]
     Setup(crate::setup::Reply),
+    // Settings and providers
+    #[serde(untagged)]
+    Settings(crate::settings::Reply),
+    #[serde(untagged)]
+    Provider(crate::provider::Reply),
 }

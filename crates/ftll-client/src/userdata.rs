@@ -16,9 +16,12 @@ pub const MAX_BYTES: usize = 256 * 1024;
 /// The files the app keeps, by name. Nothing else is read or written here.
 pub const KEYBINDINGS: &str = "keybindings.json";
 pub const WINDOW: &str = "window.json";
+// Settings and providers
+/// This device's settings (`ftll_protocol::settings::Scope::Device`).
+pub const SETTINGS: &str = "settings.json";
 
 fn known(name: &str) -> bool {
-    matches!(name, KEYBINDINGS | WINDOW)
+    matches!(name, KEYBINDINGS | WINDOW | SETTINGS)
 }
 
 fn path(dir: &Path, name: &str) -> io::Result<PathBuf> {

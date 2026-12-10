@@ -151,6 +151,9 @@ pub async fn command(
         Command::Catalog(command) => crate::catalog::command(commander, id, command).await,
         // Onboarding
         Command::Setup(command) => crate::setup::command(commander, id, command, delivery).await,
+        // Settings and providers
+        Command::Settings(command) => crate::settings::command(commander, id, command).await,
+        Command::Provider(command) => crate::settings::provider(commander, id, command).await,
         command if !command.is_machine_command() => Err(RpcError::new(
             ErrorCode::Unsupported,
             "this commander does not do that yet",
@@ -217,6 +220,8 @@ async fn thread_create(
     };
     let (project, on) = (project.clone(), on.clone());
     let machine = commander.read(move |core| core.place(&project, &on)).await?;
+    // Settings and providers: the project's default model, and its providers turned off.
+    let command = crate::settings::thread_create(commander, command, &machine).await?;
     let reply = forward(commander, &machine, id, command, delivery).await?;
     settle(commander, &machine, reply).await
 }

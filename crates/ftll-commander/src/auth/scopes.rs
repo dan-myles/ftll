@@ -127,6 +127,10 @@ fn command_scope(command: &Command) -> Scope {
         // agent setups, runs fixes or changes loadouts, so it needs `admin`.
         Command::Setup(ftll_protocol::setup::Command::State) => Scope::Read,
         Command::Setup(_) => Scope::Admin,
+        // Settings and providers
+        Command::Settings(command) if command.changes() => Scope::Admin,
+        Command::Provider(command) if command.changes() => Scope::Admin,
+        Command::Settings(_) | Command::Provider(_) => Scope::Read,
     }
 }
 

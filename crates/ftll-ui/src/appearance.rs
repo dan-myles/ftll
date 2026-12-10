@@ -55,7 +55,26 @@ impl State {
     /// The theme this frame draws with: the system's appearance and preferences, and the app's
     /// texture setting.
     pub fn theme(&self, cx: &Cx<State>) -> Theme {
-        Theme::from_cx(cx).texture(self.appearance.texture)
+        // Settings and providers: this device's motion and text size.
+        let device = |key: &str| crate::settings::device_str(self, key);
+        // Light or dark is the window's colour scheme (Settings and the palette set it), which
+        // the system reports back.
+        let dark = cx.system_dark();
+        let reduced = match device("appearance.motion").as_str() {
+            "full" => false,
+            "reduced" => true,
+            _ => cx.system_reduced_motion(),
+        };
+        let scale = match device("appearance.text_size").as_str() {
+            "small" => 0.92,
+            "large" => 1.12,
+            _ => 1.0,
+        };
+        Theme::new(dark)
+            .reduced_motion(reduced)
+            .solid(cx.system_reduced_transparency())
+            .text_scale(cx.system_text_scale() * scale)
+            .texture(self.appearance.texture)
     }
 
     /// What the bar's state label says about the selected thread, if anything.
@@ -80,7 +99,9 @@ impl State {
     /// Whether live dither is on screen: the thinking strip under a streaming reply.
     pub fn live(&self) -> bool {
         // Onboarding: its running work and a wait for a machine step the same pacer.
-        self.running() || self.onboarding.open && self.onboarding.live()
+        // Settings and providers: a screen in the main column hides the transcript.
+        (self.running() && !self.sidebar.settings && !self.machines.open)
+            || self.onboarding.open && self.onboarding.live()
     }
 
     /// The design's share of the app's poll. True when something it draws changed.

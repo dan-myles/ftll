@@ -464,7 +464,19 @@ stay `config.*`.
   anything is written (`deadbolt run --env …=REF -- true`, which prints nothing), with a deadline;
   a locked vault is an apply error that says how to unlock. `ftll doctor` and `ftll loadout status`
   say whether deadbolt resolves; `ftll loadout add NAME deadbolt-mcp` adds deadbolt's own MCP server.
-- **Not yet:** a settings UI (it will call the same commands); per-location (per worktree) config
+- **Settings** (unit U2, `ftll_protocol::settings`, `ftll-commander/src/settings/`): the
+  commander keeps its settings (`settings.get|set`, table `settings_values` in its own subject,
+  a revision every change, receipts by request id, `expect` refused with `Conflict`). Each
+  machine's bundle carries them as `MachineSettings`, so a change wakes the same push: the
+  satellite writes the harness's share into `opencode.json` (`model`; the `title` and `summary`
+  agents' model; `providers.<id>.models`; `policies` with a `provider.use` deny), which OpenCode
+  reloads live, and takes its own (branch prefixes, when threads settle, which OpenCode server).
+  Project overrides act where FTLL starts work: `thread.create` gets the project's default model
+  and is refused a provider the project turned off. MCP servers are assigned from Settings
+  through loadouts named `settings`, `settings-machine-<id>` and `settings-project-<id>`
+  (`settings.mcp_assign`). `provider.*` is forwarded to the machine it names and answered from
+  its OpenCode; credentials never leave it. `ftll settings`, `ftll providers`.
+- **Not yet:** per-location (per worktree) config
   rather than per machine; swarm and captain scopes; blob garbage collection for skills no loadout
   names; deadbolt's broker in front of OpenCode itself, which would keep remote servers' keys out of
   OpenCode too (deadbolt's broker re-frames bodies, so streamed MCP responses need checking first).

@@ -1056,20 +1056,23 @@ fn back_and_forward_walk_the_threads_opened() {
 }
 
 #[test]
-fn the_settings_sheet_sets_texture_grouping_and_the_backdrop() {
+fn the_rails_gear_opens_settings_where_texture_grouping_and_the_backdrop_are_set() {
     let (mut rt, _) = runtime(scenes::sidebar_statuses);
     press(&mut rt, "rail-settings");
     assert!(rt.find("settings").is_some());
-    press(&mut rt, "settings-texture-Quiet");
+    // Settings and providers: the screen's pages hold what the sheet did.
+    press(&mut rt, "settings-nav-appearance");
+    press(&mut rt, "choice-appearance.texture-Quiet");
     assert_eq!(rt.state.appearance.texture, crate::theme::Texture::Quiet);
-    press(&mut rt, "settings-grouping-By time");
-    assert_eq!(rt.state.sidebar.grouping, crate::sidebar::layout::Grouping::Time);
     // The list's last choice is None; its second is the generated space.
     press(&mut rt, "settings-backdrop-1");
     assert_eq!(
         rt.state.appearance.look.backdrop,
         Some(ftll_design::theme::backdrop::Backdrop::Rise)
     );
+    press(&mut rt, "settings-nav-threads");
+    press(&mut rt, "choice-threads.group-By time");
+    assert_eq!(rt.state.sidebar.grouping, crate::sidebar::layout::Grouping::Time);
     key(&mut rt, Key::Escape, Mods::default());
     for _ in 0..30 {
         frame(&mut rt);

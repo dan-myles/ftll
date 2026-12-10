@@ -82,6 +82,8 @@ impl State {
     /// Opens `project`'s swarm page, its orchestrator's chat beside the overview.
     pub fn open_hub(&mut self, project: ProjectId) {
         self.machines.open = false;
+        // Settings and providers: one screen in the main column at a time.
+        self.sidebar.settings = false;
         if let Some(pm) = self.hub_of(&project).and_then(|hub| hub.pm.clone()) {
             self.select(pm);
         } else {

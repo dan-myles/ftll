@@ -134,7 +134,7 @@ pub(crate) fn with_fleet(s: &mut State, fleet: Fleet) {
 }
 
 /// The projects scene, its website project held on all three machines and one thread on `pi`.
-fn fleet_projects(s: &mut State) {
+pub(crate) fn fleet_projects(s: &mut State) {
     crate::scenes::projects(s);
     with_fleet(s, fleet());
     for project in &mut s.store.shell.projects {

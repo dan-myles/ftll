@@ -286,6 +286,64 @@ pub fn render(
     Value::Object(root)
 }
 
+// Settings and providers
+/// FTLL's settings in OpenCode 2.4.6's config, measured live through `OPENCODE_CONFIG`: the
+/// default model is `model`; the text model is the hidden `title` and `summary` agents' model;
+/// custom models go under `providers.<id>.models`; a provider turned off is a `provider.use`
+/// deny in `policies`, which OpenCode applies to its model list at once.
+pub fn apply_settings(config: &mut Value, settings: &ftll_protocol::settings::MachineSettings) {
+    use ftll_protocol::settings::CustomModel;
+    let Value::Object(root) = config else {
+        return;
+    };
+    if let Some(model) = settings.values.get("models.default").and_then(Value::as_str) {
+        root.insert("model".into(), model.into());
+    }
+    if let Some(model) = settings.values.get("models.text").and_then(Value::as_str) {
+        let agents: Map<String, Value> = ["title", "summary"]
+            .into_iter()
+            .map(|agent| (agent.to_owned(), json!({ "model": model })))
+            .collect();
+        for (agent, entry) in agents {
+            let slot = root
+                .entry("agents")
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .map(|agents| agents.entry(agent).or_insert_with(|| json!({})));
+            if let Some(Value::Object(slot)) = slot {
+                slot.extend(entry.as_object().cloned().unwrap_or_default());
+            }
+        }
+    }
+    let custom: Vec<CustomModel> = settings
+        .values
+        .get("models.custom")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
+    for model in custom {
+        let name = if model.name.is_empty() {
+            model.id.clone()
+        } else {
+            model.name
+        };
+        extend_map(
+            root,
+            &["providers", model.provider.as_str(), "models"],
+            [(model.id, json!({ "name": name }))].into_iter().collect(),
+        );
+    }
+    let disabled: Vec<Value> = settings
+        .values
+        .get("providers.disabled")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|provider| json!({ "action": "provider.use", "resource": provider, "effect": "deny" }))
+        .collect();
+    extend_list(root, "policies", disabled);
+}
+
 fn extend_list(root: &mut Map<String, Value>, key: &str, values: Vec<Value>) {
     if values.is_empty() {
         return;
@@ -372,6 +430,39 @@ mod tests {
                 value: "opencode/big-pickle".into(),
             }),
         ]
+    }
+
+    // Settings and providers
+    #[test]
+    fn settings_become_opencode_config_beside_loadouts() {
+        let mut settings = ftll_protocol::settings::MachineSettings::default();
+        settings
+            .values
+            .insert("models.default".into(), "opencode/flint".into());
+        settings
+            .values
+            .insert("models.text".into(), "opencode/big-pickle".into());
+        settings.values.insert(
+            "models.custom".into(),
+            json!([{"provider": "opencode", "id": "mine", "name": "Mine"}]),
+        );
+        settings
+            .values
+            .insert("providers.disabled".into(), json!(["anthropic"]));
+        let mut config = json!({ "agents": { "title": { "system": "x" } }, "model": "a/b" });
+        apply_settings(&mut config, &settings);
+        assert_eq!(
+            config,
+            json!({
+                "model": "opencode/flint",
+                "agents": {
+                    "title": { "system": "x", "model": "opencode/big-pickle" },
+                    "summary": { "model": "opencode/big-pickle" },
+                },
+                "providers": { "opencode": { "models": { "mine": { "name": "Mine" } } } },
+                "policies": [{ "action": "provider.use", "resource": "anthropic", "effect": "deny" }],
+            })
+        );
     }
 
     #[test]

@@ -29,7 +29,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         // Approvals: a project's config waits for the user's trust choice.
         .children(approvals::trust_card(s, &th))
         // Fleet UI: the Machines screen takes the main column while it shows.
-        .child(if s.machines.open {
+        .child(if s.sidebar.settings {
+            // Settings and providers: so does Settings.
+            crate::settings::view(s, &th)
+        } else if s.machines.open {
             crate::machines::view::view(s, &th)
         } else if s.hub.open.is_some() {
             // Hub core: a swarm's page, its overview beside its orchestrator's chat.
@@ -48,7 +51,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::panel::view(s, &th, window));
     // Sidebar & thread management
     let mut overlays = sidebar::overlays(s, &th);
-    overlays.extend(crate::settings::view(s, &th));
+    overlays.extend(crate::settings::view::overlay(s, &th));
     // Fleet UI
     overlays.extend(crate::machines::dialogs::view(s, &th));
     overlays.extend(crate::git::workspace::overlays(s, &th, window));
@@ -157,7 +160,9 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let keys = crate::keys::poll(s, now, tx);
     // Onboarding: its live dither, and a machine joining.
     let onboarding = s.onboarding_poll(now, tx);
-    sidebar || thread || motion || git || terminal || palette || keys || onboarding
+    // Settings and providers: a theme chosen in Settings.
+    let settings = crate::settings::poll(s, tx);
+    sidebar || thread || motion || git || terminal || palette || keys || onboarding || settings
 }
 
 /// One line about the connection or the last failure, when there is something to say.

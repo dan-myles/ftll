@@ -46,6 +46,8 @@ pub struct State {
     pub hub: crate::hub::HubUi,
     // Onboarding
     pub onboarding: crate::onboarding::Onboarding,
+    // Settings and providers
+    pub settings: crate::settings::Settings,
 }
 
 impl State {
@@ -58,6 +60,8 @@ impl State {
         self.offline_update(&update);
         // Fleet UI: answers to pairing, approval, revocation and renames.
         self.machines_update(&update);
+        // Settings and providers: the commander's values, providers and tools.
+        self.settings_update(&update);
         if let Update::Replied {
             request,
             reply: Reply::Thread { thread },
@@ -232,6 +236,8 @@ impl State {
         self.notify_opened(&thread);
         // Hub core: and the swarm page, which opens its chat after this.
         self.hub.open = None;
+        // Settings and providers: and Settings.
+        self.sidebar.settings = false;
         // An open thread is a tab, at the end, until it is closed.
         if !self.sidebar.tabs.contains(&thread) {
             self.sidebar.tabs.push(thread.clone());

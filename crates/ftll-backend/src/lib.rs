@@ -120,6 +120,59 @@ pub struct Capabilities {
     // Hub core
     /// [`Backend::set_context`] works.
     pub session_context: bool,
+    // Settings and providers
+    /// [`Backend::providers`], [`Backend::sign_in`] and [`Backend::account`] work.
+    pub providers: bool,
+}
+
+// Settings and providers
+
+/// The providers a harness knows, as it says now.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Providers {
+    /// `OpenCode 2.4.6`.
+    pub harness: String,
+    /// `provider/model` sessions use when they name none.
+    pub default_model: Option<String>,
+    pub providers: Vec<ftll_protocol::provider::Provider>,
+}
+
+/// One step of signing in to a provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignInStep {
+    Start {
+        provider: String,
+        method: String,
+    },
+    /// Wait up to `wait` for the attempt to move.
+    Wait {
+        provider: String,
+        attempt: String,
+        wait: std::time::Duration,
+    },
+    Code {
+        provider: String,
+        attempt: String,
+        code: String,
+    },
+    Cancel {
+        provider: String,
+        attempt: String,
+    },
+}
+
+/// What a sign-in step came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignInOutcome {
+    /// A started flow: where to go, and what to do there.
+    Started {
+        attempt: String,
+        url: String,
+        instructions: String,
+        paste: bool,
+        expires_at: ftll_protocol::Millis,
+    },
+    State(ftll_protocol::provider::SignInState),
 }
 
 /// A backend's own id for a message it was sent, which a fork cuts at.
@@ -279,6 +332,31 @@ pub trait Backend: Send + Sync + 'static {
     ) -> impl Future<Output = Result<()>> + Send {
         let _ = (session, context);
         async { Err(unsupported(self.id(), "session context")) }
+    }
+
+    // Settings and providers. Every harness has model providers and logins, so these are
+    // methods; one that can't list or change them says so.
+
+    /// The providers the harness knows, whether each is signed in, and its models.
+    fn providers(&self) -> impl Future<Output = Result<Providers>> + Send {
+        async { Err(unsupported(self.id(), "listing providers")) }
+    }
+
+    /// One step of the harness's own sign-in flow. Credentials stay in the harness's store.
+    fn sign_in(&self, step: SignInStep) -> impl Future<Output = Result<SignInOutcome>> + Send {
+        let _ = step;
+        async { Err(unsupported(self.id(), "signing in to providers")) }
+    }
+
+    /// Use or remove one of a provider's accounts. Only ever on the user's word.
+    fn account(
+        &self,
+        provider: &str,
+        account: &str,
+        action: ftll_protocol::provider::AccountAction,
+    ) -> impl Future<Output = Result<()>> + Send {
+        let _ = (provider, account, action);
+        async { Err(unsupported(self.id(), "provider accounts")) }
     }
 }
 

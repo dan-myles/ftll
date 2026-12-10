@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 ftll-backend.workspace = true
+ftll-keychain.workspace = true
 ftll-link.workspace = true
 ftll-mcp.workspace = true
 ftll-protocol.workspace = true

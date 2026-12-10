@@ -127,6 +127,8 @@ impl Core {
                 &crate::hub::HUB,
                 // Onboarding
                 &crate::setup::SETUP,
+                // Settings and providers
+                &crate::settings::SETTINGS,
             ],
         )?;
         let registry = Registry::load(store.conn())?;

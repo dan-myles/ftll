@@ -16,7 +16,8 @@
 //! - [`terminal`]: integrated terminals: their ids, sizes and the frames on their lanes.
 //! - The commander's subjects, one module each: [`machine`] (the registry and the satellite
 //!   uplink), [`placement`], [`config`] (loadouts), [`executor`], [`catalog`] (MCP servers into Executor), [`hub`],
-//!   [`automation`], [`captain`]. Each has its own
+//!   [`automation`], [`captain`], [`settings`] (the schema and the commander's values),
+//!   [`provider`] (providers and accounts on one machine). Each has its own
 //!   `Command` and `Event`, wrapped by [`Command`] and [`Event`].
 //! - [`setup`]: onboarding: its progress, the agent check, and importing agent setups.
 //! - [`tool`]: FTLL's agent tools: a call on its way from a satellite to the commander, and the
@@ -40,7 +41,10 @@ pub mod link;
 pub mod machine;
 pub mod model;
 pub mod placement;
+// Settings and providers
+pub mod provider;
 pub mod rpc;
+pub mod settings;
 pub mod setup;
 pub mod shell;
 pub mod sidebar;
@@ -95,7 +99,9 @@ use serde::{Deserialize, Serialize};
 /// 25: the project hub: `hub.*` commands and events, `subscribe_hub` and `StreamItem::Hub`, and
 /// the `hub.context` uplink with its reply (24 is onboarding's).
 /// 26: onboarding: `setup.*` commands and replies (24 was held for it; it landed after 25).
-pub const PROTOCOL_VERSION: u32 = 26;
+/// 27: settings and providers: `settings.*` and `provider.*` commands and replies, and
+/// `Bundle::settings`.
+pub const PROTOCOL_VERSION: u32 = 27;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

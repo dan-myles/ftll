@@ -14,6 +14,8 @@
 //! ftll loadout list | show | new | edit | add | rm | assign | unassign | resolve | status | sync | import | export | apply-dir
 //! ftll secret set NAME | list | rm NAME
 //! ftll mcp list | show | add | rm | test | to-executor | import | executor
+//! ftll providers [list] | sign-in PROVIDER | cancel PROVIDER ATTEMPT
+//! ftll settings [get] | set KEY VALUE | reset KEY
 //! ftll --version
 //! ```
 //!
@@ -26,8 +28,10 @@
 mod doctor;
 mod loadout;
 mod mcp;
+mod providers;
 mod secret;
 mod service;
+mod settings;
 mod shell_path;
 mod trust;
 mod up;
@@ -68,7 +72,9 @@ ftll service install [--role up|commander|satellite] [--label LABEL] [--data-dir
 ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [--app PATH]
 ftll loadout list | show NAME | new NAME | edit NAME | add NAME KIND SPEC | rm NAME ITEM | assign NAME | status | import (see `ftll loadout help`)
 ftll secret set NAME | list | rm NAME
-ftll mcp list | show NAME | add NAME ... | test NAME | to-executor NAME | import | executor (see `ftll mcp help`)";
+ftll mcp list | show NAME | add NAME ... | test NAME | to-executor NAME | import | executor (see `ftll mcp help`)
+ftll providers [list] | sign-in PROVIDER | cancel PROVIDER ATTEMPT (see `ftll providers help`)
+ftll settings [get] | set KEY VALUE [--machine M | --project P] | reset KEY (see `ftll settings help`)";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -109,6 +115,21 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
             _ => mcp::run(rest),
+        },
+        // Settings and providers
+        "providers" | "provider" => match rest.first().map(String::as_str) {
+            Some("help" | "--help" | "-h") => {
+                println!("{}", providers::USAGE);
+                ExitCode::SUCCESS
+            }
+            _ => providers::run(rest),
+        },
+        "settings" => match rest.first().map(String::as_str) {
+            Some("help" | "--help" | "-h") => {
+                println!("{}", settings::USAGE);
+                ExitCode::SUCCESS
+            }
+            _ => settings::run(rest),
         },
         "service" => service::run(rest),
         other => {

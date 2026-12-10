@@ -742,6 +742,7 @@ async fn changes_run_once_per_request_and_edits_cannot_overwrite_each_other() {
                 items: vec![],
                 secrets: Default::default(),
                 force: false,
+                settings: Default::default(),
             },
         })
         .await;
@@ -1049,4 +1050,245 @@ async fn a_catalog_entry_reaches_every_loadout_that_references_it() {
         panic!()
     };
     assert!(matches!(&effective.items[0].item, Item::Mcp(server) if server.name == "github"));
+}
+
+// Settings and providers
+
+async fn setting(
+    world: &mut World,
+    id: &str,
+    key: &str,
+    level: ftll_protocol::settings::Level,
+    value: Option<serde_json::Value>,
+    expect: Option<u64>,
+) -> Result<ftll_protocol::settings::Values, RpcError> {
+    use ftll_protocol::settings;
+    let command = Command::Settings(settings::Command::Set {
+        key: key.into(),
+        level,
+        value,
+        expect,
+    });
+    match world
+        .app
+        .command_with(RequestId(id.into()), command, Default::default())
+        .await?
+    {
+        Reply::Settings(settings::Reply::Values { values }) => Ok(values),
+        other => panic!("expected settings, got {other:?}"),
+    }
+}
+
+/// A setting changed on the commander reaches each machine's OpenCode config file (the one
+/// `OPENCODE_CONFIG` names, which OpenCode reloads live) without restarting anything; a machine's
+/// override reaches only that machine, and the satellite takes its own share (branch prefixes,
+/// a project's included). Changes are idempotent, refused against an old revision, and MCP
+/// servers are assigned and taken away through the settings' own loadouts. Providers are asked
+/// of the machine the command names, through the commander.
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_reach_each_machines_opencode_config_live_and_overrides_stay_where_they_are_set() {
+    use ftll_protocol::provider;
+    use ftll_protocol::settings::{self, Level};
+    let mut world = World::new().await;
+    let restarts = |world: &World| {
+        world
+            .satellites
+            .iter()
+            .map(|(daemon, ..)| daemon.restarts.count.load(Ordering::SeqCst))
+            .sum::<usize>()
+    };
+    let values = setting(
+        &mut world,
+        "set-1",
+        "models.default",
+        Level::Global,
+        Some("opencode/big-pickle".into()),
+        Some(0),
+    )
+    .await
+    .unwrap();
+    assert_eq!(values.rev, 1);
+    // A resend answers from the receipt; an edit against the old revision is refused.
+    let again = setting(
+        &mut world,
+        "set-1",
+        "models.default",
+        Level::Global,
+        Some("opencode/big-pickle".into()),
+        Some(0),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again, values);
+    let stale = setting(
+        &mut world,
+        "set-2",
+        "models.text",
+        Level::Global,
+        Some("opencode/x".into()),
+        Some(0),
+    )
+    .await;
+    assert_eq!(stale.unwrap_err().code, ErrorCode::Conflict);
+    // Two edits made against the same revision at once: exactly one lands.
+    let race = |id: &'static str, value: &'static str| {
+        let commander = world.commander.clone();
+        async move {
+            ftll_commander::settings::command(
+                &commander,
+                RequestId(id.into()),
+                settings::Command::Set {
+                    key: "threads.settle_days".into(),
+                    level: Level::Global,
+                    value: Some(value.parse::<serde_json::Value>().unwrap()),
+                    expect: Some(1),
+                },
+            )
+            .await
+        }
+    };
+    let (a, b) = tokio::join!(race("race-a", "3"), race("race-b", "9"));
+    assert_eq!(
+        [a.is_ok(), b.is_ok()].iter().filter(|ok| **ok).count(),
+        1,
+        "one wins, the other is told to read again: {a:?} {b:?}"
+    );
+    let lost = if a.is_ok() { b } else { a };
+    assert_eq!(lost.unwrap_err().code, ErrorCode::Conflict);
+    let refused = setting(
+        &mut world,
+        "set-3",
+        "appearance.theme",
+        Level::Global,
+        Some("dark".into()),
+        None,
+    )
+    .await;
+    assert_eq!(
+        refused.unwrap_err().code,
+        ErrorCode::BadRequest,
+        "a device's own setting"
+    );
+    let s1 = Level::Machine { machine: "s1".into() };
+    setting(
+        &mut world,
+        "set-4",
+        "providers.disabled",
+        s1.clone(),
+        Some(serde_json::json!(["acme"])),
+        None,
+    )
+    .await
+    .unwrap();
+    setting(
+        &mut world,
+        "set-5",
+        "git.branch_prefix",
+        s1.clone(),
+        Some("studio/".into()),
+        None,
+    )
+    .await
+    .unwrap();
+    world.settled(&["s1", "s2"]).await;
+    for index in 0..2 {
+        assert_eq!(world.opencode_json(index)["model"], "opencode/big-pickle");
+    }
+    let deny = serde_json::json!([{"action": "provider.use", "resource": "acme", "effect": "deny"}]);
+    assert_eq!(world.opencode_json(0)["policies"], deny);
+    assert!(
+        world.opencode_json(1).get("policies").is_none(),
+        "s2 has no override"
+    );
+    assert_eq!(restarts(&world), 0, "settings never restart OpenCode");
+    assert!(
+        world
+            .status()
+            .await
+            .iter()
+            .all(|state| state.took == Some(Took::Live)),
+        "OpenCode took them live"
+    );
+    let git = world.satellites[0].0.orchestrator.git.config();
+    assert_eq!(git.prefix, "studio/");
+    assert_eq!(world.satellites[1].0.orchestrator.git.config().prefix, "ftll/");
+
+    // Taking the override away falls back, on that machine only.
+    setting(&mut world, "set-6", "providers.disabled", s1.clone(), None, None)
+        .await
+        .unwrap();
+    world.settled(&["s1", "s2"]).await;
+    assert!(
+        world
+            .opencode_json(0)
+            .get("policies")
+            .is_none_or(|p| p == &serde_json::json!([]))
+    );
+
+    // Providers, asked of the machine named, with the commander's settings marked.
+    setting(
+        &mut world,
+        "set-7",
+        "providers.disabled",
+        s1.clone(),
+        Some(serde_json::json!(["acme"])),
+        None,
+    )
+    .await
+    .unwrap();
+    world.settled(&["s1"]).await;
+    let listed = world
+        .app
+        .command(Command::Provider(provider::Command::List {
+            machine: Some("s1".into()),
+        }))
+        .await
+        .unwrap();
+    let Reply::Provider(provider::Reply::Catalog { catalog }) = listed else {
+        panic!("expected a catalog, got {listed:?}");
+    };
+    assert_eq!(catalog.machine.as_str(), "s1");
+    assert!(catalog.providers.iter().any(|p| p.id == "acme" && p.disabled));
+    assert!(
+        catalog
+            .providers
+            .iter()
+            .any(|p| p.id == "opencode" && p.ready && !p.disabled)
+    );
+
+    // MCP servers: assigned everywhere through the settings' loadout, then taken away.
+    let server = match mcp("github", &[("LOG", "a")]) {
+        Item::Mcp(server) => server,
+        _ => unreachable!(),
+    };
+    world
+        .config(config::Command::McpPut {
+            server,
+            expect: Expect::New,
+        })
+        .await
+        .unwrap();
+    let assign = |on: bool| {
+        Command::Settings(settings::Command::McpAssign {
+            server: "github".into(),
+            level: Level::Global,
+            on,
+        })
+    };
+    let assigned = world.app.command(assign(true)).await.unwrap();
+    let Reply::Settings(settings::Reply::Assignments { assignments }) = assigned else {
+        panic!("expected assignments, got {assigned:?}");
+    };
+    assert_eq!(assignments["github"], [Level::Global]);
+    world.settled(&["s1", "s2"]).await;
+    assert!(world.opencode_json(1)["mcp"]["servers"]["github"].is_object());
+    world.app.command(assign(false)).await.unwrap();
+    world.settled(&["s1", "s2"]).await;
+    assert!(world.opencode_json(1)["mcp"]["servers"].get("github").is_none());
+    let removed = world
+        .config(config::Command::McpDelete {
+            name: "github".into(),
+        })
+        .await;
+    assert!(removed.is_ok(), "nothing references it now: {removed:?}");
 }

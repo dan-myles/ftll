@@ -58,6 +58,9 @@ pub struct Scripted {
     pub release_title: tokio::sync::Notify,
     /// What `capabilities` reports for titles and forks.
     pub abilities: std::sync::atomic::AtomicBool,
+    // Settings and providers
+    /// Whether the stub provider "acme" has an account.
+    pub signed_in: std::sync::atomic::AtomicBool,
     /// Title writes that fail (after being recorded), and how long each write takes, in ms.
     pub title_failures: AtomicUsize,
     pub title_delay: std::sync::atomic::AtomicU64,
@@ -160,6 +163,7 @@ impl Scripted {
             generating: tokio::sync::Notify::new(),
             release_title: tokio::sync::Notify::new(),
             abilities: std::sync::atomic::AtomicBool::new(true),
+            signed_in: std::sync::atomic::AtomicBool::new(false),
             title_failures: AtomicUsize::new(0),
             title_delay: std::sync::atomic::AtomicU64::new(0),
             tools: Mutex::default(),
@@ -414,8 +418,88 @@ impl Backend for Scripted {
             fork: able,
             generate_text: able,
             session_context: true,
+            // Settings and providers
+            providers: true,
             ..Capabilities::default()
         }
+    }
+
+    // Settings and providers: stub providers, never a real one. OpenCode's free provider is
+    // ready; "acme" signs in with a device flow whose code is ABCD-1234 and completes at once.
+    async fn providers(&self) -> Result<ftll_backend::Providers> {
+        use ftll_protocol::provider::{Account, Method, MethodKind, Model, Provider};
+        let signed_in = self.signed_in.load(Ordering::SeqCst);
+        Ok(ftll_backend::Providers {
+            harness: "scripted 1".into(),
+            default_model: Some("opencode/big-pickle".into()),
+            providers: vec![
+                Provider {
+                    id: "opencode".into(),
+                    name: "OpenCode".into(),
+                    ready: true,
+                    disabled: false,
+                    accounts: Vec::new(),
+                    methods: Vec::new(),
+                    models: vec![Model {
+                        id: "big-pickle".into(),
+                        name: "Big Pickle".into(),
+                        context: Some(200_000),
+                        status: None,
+                        free: true,
+                    }],
+                },
+                Provider {
+                    id: "acme".into(),
+                    name: "Acme".into(),
+                    ready: signed_in,
+                    disabled: false,
+                    accounts: signed_in
+                        .then(|| Account {
+                            id: "cred_acme".into(),
+                            label: "Acme account".into(),
+                            kind: MethodKind::Oauth,
+                            active: true,
+                            problem: None,
+                        })
+                        .into_iter()
+                        .collect(),
+                    methods: vec![Method {
+                        id: Some("device".into()),
+                        kind: MethodKind::Oauth,
+                        label: "Acme account".into(),
+                        startable: true,
+                        env: Vec::new(),
+                    }],
+                    models: Vec::new(),
+                },
+            ],
+        })
+    }
+
+    async fn sign_in(&self, step: ftll_backend::SignInStep) -> Result<ftll_backend::SignInOutcome> {
+        use ftll_backend::{SignInOutcome, SignInStep};
+        use ftll_protocol::provider::SignInState;
+        Ok(match step {
+            SignInStep::Start { .. } => SignInOutcome::Started {
+                attempt: "att-1".into(),
+                url: "https://acme.test/device".into(),
+                instructions: "Enter code: ABCD-1234".into(),
+                paste: false,
+                expires_at: 0,
+            },
+            SignInStep::Wait { .. } | SignInStep::Code { .. } => {
+                self.signed_in.store(true, Ordering::SeqCst);
+                SignInOutcome::State(SignInState::Complete)
+            }
+            SignInStep::Cancel { .. } => SignInOutcome::State(SignInState::Expired),
+        })
+    }
+
+    async fn account(&self, _: &str, _: &str, action: ftll_protocol::provider::AccountAction) -> Result<()> {
+        if action == ftll_protocol::provider::AccountAction::SignOut {
+            self.signed_in.store(false, Ordering::SeqCst);
+        }
+        Ok(())
     }
 
     async fn start_session(&self, request: StartSession) -> Result<SessionId> {
@@ -852,6 +936,12 @@ impl Daemon {
             uplink.clone(),
         )
         .unwrap();
+        // Settings and providers: as a satellite takes them, with a keychain in a file.
+        loadout.on_settings(ftll_satellite::settings::hook(
+            Arc::downgrade(&orchestrator),
+            "ftll/".into(),
+            ftll_keychain::Keychain::file(data),
+        ));
         Self {
             addr,
             backend,

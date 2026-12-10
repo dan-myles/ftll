@@ -28,6 +28,13 @@ pub struct Stored {
     pub items: Vec<Item>,
     /// Every file FTLL owns here, relative to the folder, by the SHA-256 of its content.
     pub files: BTreeMap<String, String>,
+    // Settings and providers
+    /// The commander settings that came with the items, kept so a restart starts with them.
+    #[serde(
+        default,
+        skip_serializing_if = "ftll_protocol::settings::MachineSettings::is_empty"
+    )]
+    pub settings: ftll_protocol::settings::MachineSettings,
 }
 
 pub const STATE: &str = "loadout.json";

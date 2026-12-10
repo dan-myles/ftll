@@ -957,6 +957,10 @@ pub struct Bundle {
     /// Apply even if this hash is already applied, rewriting every file (`ftll loadout sync`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub force: bool,
+    // Settings and providers
+    /// The commander settings this machine runs with; `hash` covers them.
+    #[serde(default, skip_serializing_if = "crate::settings::MachineSettings::is_empty")]
+    pub settings: crate::settings::MachineSettings,
 }
 
 /// How a satellite's agent backend took a bundle.
@@ -1419,6 +1423,7 @@ mod tests {
             items: vec![],
             secrets: Secrets([("TOKEN".to_owned(), SecretValue("hunter2".into()))].into()),
             force: false,
+            settings: Default::default(),
         };
         assert!(!format!("{bundle:?}").contains("hunter2"));
         let reply = crate::Reply::Config(Reply::Changed {

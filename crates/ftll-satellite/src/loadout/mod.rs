@@ -125,7 +125,13 @@ pub struct Applier {
     restarted: watch::Sender<(u64, Result<(), String>)>,
     // Deadbolt
     deadbolt: std::sync::RwLock<deadbolt::Deadbolt>,
+    // Settings and providers
+    on_settings: std::sync::OnceLock<SettingsHook>,
 }
+
+/// What the satellite does with each bundle's settings and secrets.
+pub type SettingsHook =
+    Box<dyn Fn(&ftll_protocol::settings::MachineSettings, &ftll_protocol::config::Secrets) + Send + Sync>;
 
 /// Writes the folder's `opencode.json` before OpenCode starts: the last applied items with no
 /// secret available yet (OpenCode starts without them), or an empty set. Blocking.
@@ -136,11 +142,13 @@ pub fn prepare(dir: &Path, user_file: Option<&Path>) -> std::io::Result<()> {
         .as_ref()
         .map(|stored| stored.items.clone())
         .unwrap_or_default();
+    let settings = stored.map(|stored| stored.settings).unwrap_or_default();
     let deadbolt = deadbolt::Deadbolt::from_env().program();
     let json = render_file(
         dir,
         user_file,
         &items,
+        &settings,
         &BTreeMap::new(),
         &BTreeMap::new(),
         &deadbolt,
@@ -171,6 +179,7 @@ fn render_file(
     dir: &Path,
     user_file: Option<&Path>,
     items: &[Item],
+    settings: &ftll_protocol::settings::MachineSettings,
     wanted: &BTreeMap<String, String>,
     running: &BTreeMap<String, String>,
     deadbolt: &str,
@@ -181,7 +190,9 @@ fn render_file(
             .get(&variable)
             .is_some_and(|value| running.get(&variable) == Some(value))
     };
-    let config = render(items, dir, base(user_file), available, deadbolt);
+    let mut config = render(items, dir, base(user_file), available, deadbolt);
+    // Settings and providers: the commander's settings, over the loadouts'.
+    ftll_opencode::config::apply_settings(&mut config, settings);
     serde_json::to_string_pretty(&config).unwrap_or_else(|_| "{}".into())
 }
 
@@ -216,7 +227,24 @@ impl Applier {
             }),
             restarted: watch::channel((0, Ok(()))).0,
             deadbolt: std::sync::RwLock::new(deadbolt::Deadbolt::from_env()),
+            on_settings: std::sync::OnceLock::new(),
         }))
+    }
+
+    // Settings and providers
+    /// Calls `hook` with the settings (and the secrets) of every bundle applied from now on.
+    pub fn on_settings(&self, hook: SettingsHook) {
+        let _ = self.on_settings.set(hook);
+    }
+
+    /// The settings last applied, if any bundle ever was.
+    pub async fn settings(&self) -> ftll_protocol::settings::MachineSettings {
+        let state = self.state.lock().await;
+        state
+            .stored
+            .as_ref()
+            .map(|stored| stored.settings.clone())
+            .unwrap_or_default()
     }
 
     pub fn dir(&self) -> &Path {
@@ -320,10 +348,19 @@ impl Applier {
         // Deadbolt: resolved on this machine, before anything is written.
         let (from_deadbolt, note) = self.deadbolt_values(&bundle.items).await?;
         let mut state = self.state.lock().await;
+        // Settings and providers: a secret only the settings name (the external server's
+        // password) is this satellite's to keep, not OpenCode's environment.
+        let named: std::collections::BTreeSet<SecretRef> =
+            bundle.items.iter().flat_map(Item::secrets).collect();
+        let password = crate::settings::password_name(&bundle.settings);
         let mut wanted: BTreeMap<String, String> = bundle
             .secrets
             .0
             .iter()
+            .filter(|(name, _)| {
+                password.as_deref() != Some(name.as_str())
+                    || named.contains(&SecretRef::Ftll((*name).clone()))
+            })
             .map(|(name, value)| {
                 (
                     secret_variable(&SecretRef::Ftll(name.clone())),
@@ -346,8 +383,9 @@ impl Applier {
                 hash: bundle.hash.clone(),
                 items: bundle.items.clone(),
                 files: BTreeMap::new(),
+                settings: bundle.settings.clone(),
             };
-            let wanted_files = self.files(&bundle.items, &wanted, &state.running);
+            let wanted_files = self.files(&bundle.items, &bundle.settings, &wanted, &state.running);
             let (dir, old, force) = (self.dir.clone(), state.stored.clone(), bundle.force);
             let stored = tokio::task::spawn_blocking(move || {
                 files::write(&dir, old.as_ref(), wanted_files, next, force)
@@ -359,6 +397,11 @@ impl Applier {
             state.stored = Some(stored);
         }
         state.wanted = wanted;
+        // Settings and providers: the satellite's own settings, and the external server's
+        // password kept for the next start.
+        if let Some(hook) = self.on_settings.get() {
+            hook(&bundle.settings, &bundle.secrets);
+        }
         if self.restarter.get().is_none() {
             return Ok((Took::NoBackend, note));
         }
@@ -400,6 +443,7 @@ impl Applier {
     fn files(
         &self,
         items: &[Item],
+        settings: &ftll_protocol::settings::MachineSettings,
         wanted: &BTreeMap<String, String>,
         running: &BTreeMap<String, String>,
     ) -> BTreeMap<String, Content> {
@@ -433,6 +477,7 @@ impl Applier {
                 &self.dir,
                 self.user_file.as_deref(),
                 items,
+                settings,
                 wanted,
                 running,
                 &self.deadbolt().program(),
@@ -533,6 +578,7 @@ impl Applier {
                     &self.dir,
                     self.user_file.as_deref(),
                     &stored.items,
+                    &stored.settings,
                     &state.wanted,
                     &state.running,
                     &self.deadbolt().program(),

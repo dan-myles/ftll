@@ -1,0 +1,1039 @@
+//! Settings: one schema, as data. Every setting FTLL has is a [`Def`] in [`DEFS`] with its type,
+//! default, scope and where it may be overridden, so the app's pages render from it, search runs
+//! over it, and every level of the override chain is displayed the same way.
+//!
+//! - **Device** settings (theme, motion, text size, how the sidebar groups) belong to the device
+//!   the app runs on and are kept there.
+//! - **Commander** settings are kept by the commander. Each is set everywhere ([`Level::Global`]),
+//!   and where its [`Def::levels`] allow, overridden for one machine or one project. A value is
+//!   resolved project, then machine, then everywhere, then the default ([`Values::resolve`]).
+//!
+//! Commander settings that a machine needs reach it in its config bundle as
+//! [`MachineSettings`] (`crate::config::Bundle::settings`): the agent harness's config file
+//! takes the [`Reach::Agent`] ones live, and the satellite reads the [`Reach::Machine`] ones.
+//!
+//! Wire names are dotted under `settings.`.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::ids::{MachineId, ProjectId};
+
+/// The longest setting key.
+pub const MAX_KEY: usize = 64;
+/// The most bytes one value may take as JSON.
+pub const MAX_VALUE: usize = 16 * 1024;
+/// The most values a commander keeps, across every level.
+pub const MAX_ENTRIES: usize = 4096;
+/// The most entries a list value (disabled providers, custom models) holds.
+pub const MAX_LIST: usize = 256;
+/// The longest search query.
+pub const MAX_QUERY: usize = 200;
+/// The longest text value.
+pub const MAX_TEXT: usize = 512;
+
+/// A page of the Settings screen, in the order the section list shows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Page {
+    #[default]
+    General,
+    Chat,
+    Threads,
+    Providers,
+    Tools,
+    SourceControl,
+    Diffs,
+    Worktrees,
+    Machines,
+    Keybindings,
+    Appearance,
+}
+
+impl Page {
+    pub const ALL: [Page; 11] = [
+        Page::General,
+        Page::Chat,
+        Page::Threads,
+        Page::Providers,
+        Page::Tools,
+        Page::SourceControl,
+        Page::Diffs,
+        Page::Worktrees,
+        Page::Machines,
+        Page::Keybindings,
+        Page::Appearance,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Page::General => "General",
+            Page::Chat => "Chat",
+            Page::Threads => "Threads",
+            Page::Providers => "Providers and models",
+            Page::Tools => "Tools",
+            Page::SourceControl => "Source control",
+            Page::Diffs => "Diffs",
+            Page::Worktrees => "Worktrees",
+            Page::Machines => "Machines",
+            Page::Keybindings => "Keybindings",
+            Page::Appearance => "Appearance",
+        }
+    }
+
+    /// A stable name, for keys and scenes.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Page::General => "general",
+            Page::Chat => "chat",
+            Page::Threads => "threads",
+            Page::Providers => "providers",
+            Page::Tools => "tools",
+            Page::SourceControl => "source-control",
+            Page::Diffs => "diffs",
+            Page::Worktrees => "worktrees",
+            Page::Machines => "machines",
+            Page::Keybindings => "keybindings",
+            Page::Appearance => "appearance",
+        }
+    }
+
+    pub fn from_slug(slug: &str) -> Option<Page> {
+        Page::ALL.into_iter().find(|page| page.slug() == slug)
+    }
+
+    /// The line under the page's title.
+    pub fn about(self) -> &'static str {
+        match self {
+            Page::General => "This app, the commander it talks to, and where each setting is kept.",
+            Page::Chat => "How new conversations start.",
+            Page::Threads => "How threads sit in the sidebar and when they settle.",
+            Page::Providers => {
+                "The model providers each machine's OpenCode can use, the accounts signed in to them, and their models."
+            }
+            Page::Tools => {
+                "MCP servers for agents: one catalog on the commander, synced to the machines that use them."
+            }
+            Page::SourceControl => "Branches FTLL makes for threads.",
+            Page::Diffs => "How the diff panel lays changes out.",
+            Page::Worktrees => "Where new threads work.",
+            Page::Machines => "Every machine in the fleet has its own screen.",
+            Page::Keybindings => "Keyboard shortcuts.",
+            Page::Appearance => "How FTLL looks on this device.",
+        }
+    }
+}
+
+/// Who keeps a setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    /// This device: the app keeps it beside its own data.
+    Device,
+    /// The commander, for the whole fleet, with overrides where [`Def::levels`] allow.
+    Commander,
+}
+
+/// Where a commander setting may be overridden, beyond being set everywhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Levels {
+    pub machine: bool,
+    pub project: bool,
+}
+
+impl Levels {
+    const NONE: Levels = Levels {
+        machine: false,
+        project: false,
+    };
+    const MACHINE: Levels = Levels {
+        machine: true,
+        project: false,
+    };
+    const BOTH: Levels = Levels {
+        machine: true,
+        project: true,
+    };
+
+    pub fn allows(self, level: &Level) -> bool {
+        match level {
+            Level::Global => true,
+            Level::Machine { .. } => self.machine,
+            Level::Project { .. } => self.project,
+        }
+    }
+}
+
+/// What reads a setting, which says how a change reaches it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Reach {
+    /// The app.
+    App,
+    /// The satellite on each machine, from its config bundle.
+    Machine,
+    /// The agent harness on each machine (OpenCode's config file, reloaded live), from the
+    /// satellite's config bundle. Project overrides of these act where FTLL starts the work
+    /// (new threads), since one harness serves every project on a machine.
+    Agent,
+}
+
+/// One option of a [`Control::Choice`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Choice {
+    pub value: &'static str,
+    pub label: &'static str,
+}
+
+const fn choice(value: &'static str, label: &'static str) -> Choice {
+    Choice { value, label }
+}
+
+/// How a setting is edited, which is also its type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    /// One of a few strings, as segments.
+    Choice(&'static [Choice]),
+    Toggle,
+    /// A line of text.
+    Text {
+        placeholder: &'static str,
+    },
+    /// A whole number in a range.
+    Number {
+        min: i64,
+        max: i64,
+        unit: &'static str,
+    },
+    /// A `provider/model`.
+    Model,
+    /// A set of provider ids, as a list of strings.
+    Providers,
+    /// Models added by hand: a list of [`CustomModel`].
+    Models,
+    /// The name of a secret the commander keeps (`ftll secret set NAME`).
+    Secret,
+    /// The sidebar's backdrop, by name.
+    Backdrop,
+}
+
+/// A default value, written so the schema can be a `static`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Default {
+    Str(&'static str),
+    Bool(bool),
+    Int(i64),
+    /// Nothing: the machine's own default applies (OpenCode's default model, say).
+    Unset,
+    EmptyList,
+}
+
+impl Default {
+    pub fn value(self) -> Value {
+        match self {
+            Default::Str(s) => Value::String(s.to_owned()),
+            Default::Bool(b) => Value::Bool(b),
+            Default::Int(n) => Value::from(n),
+            Default::Unset => Value::Null,
+            Default::EmptyList => Value::Array(Vec::new()),
+        }
+    }
+}
+
+/// One setting.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Def {
+    /// `page.name`, stable on the wire and on disk.
+    pub key: &'static str,
+    pub page: Page,
+    /// The card on its page it sits in.
+    pub section: &'static str,
+    pub title: &'static str,
+    /// What it does, in a sentence.
+    pub about: &'static str,
+    pub control: Control,
+    pub default: Default,
+    pub scope: Scope,
+    pub levels: Levels,
+    pub reach: Reach,
+    /// More words search should find it by.
+    pub words: &'static str,
+}
+
+/// Every setting, in the order pages show them.
+pub static DEFS: &[Def] = &[
+    // Chat
+    Def {
+        key: "models.default",
+        page: Page::Chat,
+        section: "New threads",
+        title: "Default model",
+        about: "The model a new thread starts with. Unset, each machine's OpenCode picks its own.",
+        control: Control::Model,
+        default: Default::Unset,
+        scope: Scope::Commander,
+        levels: Levels::BOTH,
+        reach: Reach::Agent,
+        words: "llm provider start",
+    },
+    // Threads
+    Def {
+        key: "threads.group",
+        page: Page::Threads,
+        section: "Sidebar",
+        title: "Group threads",
+        about: "Under their projects, or by when they last moved.",
+        control: Control::Choice(&[choice("project", "By project"), choice("time", "By time")]),
+        default: Default::Str("project"),
+        scope: Scope::Device,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "sort order sidebar",
+    },
+    Def {
+        key: "threads.settle_days",
+        page: Page::Threads,
+        section: "Tidying",
+        title: "Settle idle threads after",
+        about: "Open threads nobody touched for this many days move to Settled. 0 never settles them.",
+        control: Control::Number {
+            min: 0,
+            max: 365,
+            unit: "days",
+        },
+        default: Default::Int(7),
+        scope: Scope::Commander,
+        levels: Levels::MACHINE,
+        reach: Reach::Machine,
+        words: "archive auto tidy shelf",
+    },
+    // Providers
+    Def {
+        key: "providers.disabled",
+        page: Page::Providers,
+        section: "Providers",
+        title: "Turned off",
+        about: "Providers agents may not use. Off for a machine, its OpenCode refuses them; off for a project, its new threads can't pick them.",
+        control: Control::Providers,
+        default: Default::EmptyList,
+        scope: Scope::Commander,
+        levels: Levels::BOTH,
+        reach: Reach::Agent,
+        words: "enable disable provider instance",
+    },
+    Def {
+        key: "models.text",
+        page: Page::Providers,
+        section: "Models",
+        title: "Text model",
+        about: "Writes thread titles and conversation summaries (OpenCode's title and summary agents). Unset, they use OpenCode's choice.",
+        control: Control::Model,
+        default: Default::Unset,
+        scope: Scope::Commander,
+        levels: Levels::MACHINE,
+        reach: Reach::Agent,
+        words: "title summary small generation",
+    },
+    Def {
+        key: "models.custom",
+        page: Page::Providers,
+        section: "Models",
+        title: "Custom models",
+        about: "Models a provider serves that OpenCode's catalog doesn't list, added by id.",
+        control: Control::Models,
+        default: Default::EmptyList,
+        scope: Scope::Commander,
+        levels: Levels::MACHINE,
+        reach: Reach::Agent,
+        words: "add model catalog",
+    },
+    Def {
+        key: "opencode.server",
+        page: Page::Providers,
+        section: "OpenCode",
+        title: "OpenCode server",
+        about: "FTLL runs its own opencode serve, or uses one you run. Takes effect when FTLL next starts on that machine.",
+        control: Control::Choice(&[
+            choice("managed", "Run by FTLL"),
+            choice("external", "One you run"),
+        ]),
+        default: Default::Str("managed"),
+        scope: Scope::Commander,
+        levels: Levels::MACHINE,
+        reach: Reach::Machine,
+        words: "harness serve external url managed",
+    },
+    Def {
+        key: "opencode.url",
+        page: Page::Providers,
+        section: "OpenCode",
+        title: "Server address",
+        about: "The address of the OpenCode server you run, such as http://127.0.0.1:4096.",
+        control: Control::Text {
+            placeholder: "http://127.0.0.1:4096",
+        },
+        default: Default::Str(""),
+        scope: Scope::Commander,
+        levels: Levels::MACHINE,
+        reach: Reach::Machine,
+        words: "harness external url",
+    },
+    Def {
+        key: "opencode.password",
+        page: Page::Providers,
+        section: "OpenCode",
+        title: "Server password",
+        about: "The commander secret holding its password (ftll secret set NAME). The value never shows here.",
+        control: Control::Secret,
+        default: Default::Str(""),
+        scope: Scope::Commander,
+        levels: Levels::MACHINE,
+        reach: Reach::Machine,
+        words: "harness external secret",
+    },
+    // Source control
+    Def {
+        key: "git.branch_prefix",
+        page: Page::SourceControl,
+        section: "Branches",
+        title: "Branch prefix",
+        about: "The start of every branch FTLL makes for a thread's worktree.",
+        control: Control::Text { placeholder: "ftll/" },
+        default: Default::Str("ftll/"),
+        scope: Scope::Commander,
+        levels: Levels::BOTH,
+        reach: Reach::Machine,
+        words: "worktree name git",
+    },
+    // Diffs
+    Def {
+        key: "diffs.layout",
+        page: Page::Diffs,
+        section: "Layout",
+        title: "Diff layout",
+        about: "One column, or old and new side by side.",
+        control: Control::Choice(&[choice("unified", "Unified"), choice("split", "Split")]),
+        default: Default::Str("unified"),
+        scope: Scope::Device,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "side by side unified split",
+    },
+    // Worktrees
+    Def {
+        key: "worktrees.new_threads",
+        page: Page::Worktrees,
+        section: "New threads",
+        title: "Start new threads",
+        about: "In the project's folder, or in a worktree of their own. A project where you chose otherwise keeps its choice.",
+        control: Control::Choice(&[
+            choice("local", "In the folder"),
+            choice("worktree", "In a worktree"),
+        ]),
+        default: Default::Str("local"),
+        scope: Scope::Device,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "workspace branch",
+    },
+    // Appearance
+    Def {
+        key: "appearance.theme",
+        page: Page::Appearance,
+        section: "Theme and motion",
+        title: "Theme",
+        about: "Paper or dark ground. System follows macOS.",
+        control: Control::Choice(&[
+            choice("system", "System"),
+            choice("dark", "Dark"),
+            choice("light", "Light"),
+        ]),
+        default: Default::Str("system"),
+        scope: Scope::Device,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "dark light mode colour color",
+    },
+    Def {
+        key: "appearance.motion",
+        page: Page::Appearance,
+        section: "Theme and motion",
+        title: "Motion",
+        about: "Springs and the dither reveals. System follows the reduce motion setting.",
+        control: Control::Choice(&[
+            choice("system", "System"),
+            choice("full", "Full"),
+            choice("reduced", "Reduced"),
+        ]),
+        default: Default::Str("system"),
+        scope: Scope::Device,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "animation reduce accessibility",
+    },
+    Def {
+        key: "appearance.texture",
+        page: Page::Appearance,
+        section: "Texture",
+        title: "Texture",
+        about: "How much dither FTLL draws. Meters and progress stay, because they measure something.",
+        control: Control::Choice(&[
+            choice("full", "Full"),
+            choice("quiet", "Quiet"),
+            choice("off", "Off"),
+        ]),
+        default: Default::Str("full"),
+        scope: Scope::Device,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "dither pattern",
+    },
+    Def {
+        key: "appearance.backdrop",
+        page: Page::Appearance,
+        section: "Sidebar",
+        title: "Sidebar backdrop",
+        about: "A picture behind the sidebar, printed in colour dots and fading out.",
+        control: Control::Backdrop,
+        default: Default::Str("default"),
+        scope: Scope::Device,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "background wallpaper picture photo pillars sounion",
+    },
+    Def {
+        key: "appearance.text_size",
+        page: Page::Appearance,
+        section: "Text",
+        title: "Text size",
+        about: "Every font in the app, Geist and Geist Mono, on top of the system's text size.",
+        control: Control::Choice(&[
+            choice("small", "Small"),
+            choice("default", "Default"),
+            choice("large", "Large"),
+        ]),
+        default: Default::Str("default"),
+        scope: Scope::Device,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "font size scale zoom typography",
+    },
+];
+
+/// The setting `key`.
+pub fn def(key: &str) -> Option<&'static Def> {
+    DEFS.iter().find(|def| def.key == key)
+}
+
+/// The settings on `page`, in order.
+pub fn on_page(page: Page) -> impl Iterator<Item = &'static Def> {
+    DEFS.iter().filter(move |def| def.page == page)
+}
+
+/// The settings every word of `query` finds, in its title, what it does, its card, its page or
+/// its other words; the ones whose title holds the query first. An empty query finds nothing.
+pub fn search(query: &str) -> Vec<&'static Def> {
+    let query = query.trim().to_lowercase();
+    let query: String = query.chars().take(MAX_QUERY).collect();
+    let words: Vec<&str> = query.split_whitespace().collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let mut found: Vec<(bool, usize, &'static Def)> = DEFS
+        .iter()
+        .enumerate()
+        .filter_map(|(at, def)| {
+            let haystack = format!(
+                "{} {} {} {} {} {}",
+                def.title,
+                def.about,
+                def.section,
+                def.page.title(),
+                def.words,
+                def.key
+            )
+            .to_lowercase();
+            words
+                .iter()
+                .all(|word| haystack.contains(word))
+                .then(|| (!def.title.to_lowercase().contains(&query), at, def))
+        })
+        .collect();
+    found.sort_by_key(|(later, at, _)| (*later, *at));
+    found.into_iter().map(|(_, _, def)| def).collect()
+}
+
+/// A model added by hand to a provider.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomModel {
+    pub provider: String,
+    /// The id the provider knows it by.
+    pub id: String,
+    /// What lists show; the id when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+}
+
+fn is_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-:@".contains(&b))
+}
+
+/// Whether `model` is a `provider/model`.
+pub fn is_model(model: &str) -> bool {
+    model
+        .split_once('/')
+        .is_some_and(|(provider, rest)| is_name(provider) && !rest.is_empty())
+        && model.len() <= 256
+        && !model.contains(char::is_whitespace)
+}
+
+fn is_secret_name(name: &str) -> bool {
+    crate::config::is_secret_name(name)
+}
+
+impl Def {
+    pub fn default_value(&self) -> Value {
+        self.default.value()
+    }
+
+    /// Whether `value` is one this setting can hold.
+    pub fn check(&self, value: &Value) -> Result<(), String> {
+        let size = serde_json::to_vec(value).map(|v| v.len()).unwrap_or(usize::MAX);
+        if size > MAX_VALUE {
+            return Err(format!("{} takes at most {MAX_VALUE} bytes", self.title));
+        }
+        let wrong = |what: &str| Err(format!("{} is {what}", self.title));
+        match (self.control, value) {
+            (Control::Choice(choices), Value::String(s)) if choices.iter().any(|c| c.value == s) => Ok(()),
+            (Control::Choice(choices), _) => wrong(&format!(
+                "one of {}",
+                choices.iter().map(|c| c.value).collect::<Vec<_>>().join(", ")
+            )),
+            (Control::Toggle, Value::Bool(_)) => Ok(()),
+            (Control::Toggle, _) => wrong("on or off"),
+            (Control::Number { min, max, .. }, Value::Number(n))
+                if n.as_i64().is_some_and(|n| (min..=max).contains(&n)) =>
+            {
+                Ok(())
+            }
+            (Control::Number { min, max, .. }, _) => wrong(&format!("a whole number from {min} to {max}")),
+            (Control::Text { .. }, Value::String(s)) => self.check_text(s),
+            (Control::Text { .. }, _) => wrong("text"),
+            (Control::Model, Value::String(s)) if is_model(s) => Ok(()),
+            (Control::Model, _) => wrong("a provider/model, such as opencode/big-pickle"),
+            (Control::Providers, Value::Array(list))
+                if list.len() <= MAX_LIST && list.iter().all(|v| v.as_str().is_some_and(is_name)) =>
+            {
+                Ok(())
+            }
+            (Control::Providers, _) => wrong("a list of provider ids"),
+            (Control::Models, Value::Array(list)) if list.len() <= MAX_LIST => {
+                for entry in list {
+                    let model: CustomModel = serde_json::from_value(entry.clone())
+                        .map_err(|_| format!("{} lists provider, id and name", self.title))?;
+                    if !is_name(&model.provider)
+                        || model.id.is_empty()
+                        || model.id.len() > 256
+                        || model.id.contains(char::is_whitespace)
+                        || model.name.len() > 256
+                    {
+                        return Err(format!(
+                            "{}: {}/{} is not a provider id and a model id",
+                            self.title, model.provider, model.id
+                        ));
+                    }
+                }
+                Ok(())
+            }
+            (Control::Models, _) => wrong("a list of models"),
+            (Control::Secret, Value::String(s)) if s.is_empty() || is_secret_name(s) => Ok(()),
+            (Control::Secret, _) => wrong("a secret's name: letters, digits and _"),
+            (Control::Backdrop, Value::String(s)) if is_name(s) => Ok(()),
+            (Control::Backdrop, _) => wrong("a backdrop's name"),
+        }
+    }
+
+    fn check_text(&self, text: &str) -> Result<(), String> {
+        if text.len() > MAX_TEXT || text.contains(['\n', '\r']) {
+            return Err(format!("{} is one line of at most {MAX_TEXT} bytes", self.title));
+        }
+        match self.key {
+            "git.branch_prefix" => {
+                let fine = text
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+                    && !text.starts_with(['/', '-', '.'])
+                    && !text.contains("..")
+                    && !text.contains("//");
+                if fine {
+                    Ok(())
+                } else {
+                    Err("A branch prefix uses letters, digits, '/', '.', '_' and '-', such as ftll/".into())
+                }
+            }
+            "opencode.url" => {
+                if text.is_empty() || text.starts_with("http://") || text.starts_with("https://") {
+                    Ok(())
+                } else {
+                    Err("The server address starts with http:// or https://".into())
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Where a commander value is set.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[serde(tag = "on", rename_all = "snake_case")]
+pub enum Level {
+    /// Everywhere, unless a machine or project overrides it.
+    #[default]
+    Global,
+    Machine {
+        machine: MachineId,
+    },
+    Project {
+        project: ProjectId,
+    },
+}
+
+/// One value set at one level.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Entry {
+    pub key: String,
+    pub level: Level,
+    pub value: Value,
+}
+
+/// Every value set, at every level: the commander's, or a device's (all [`Level::Global`]).
+/// `rev` grows with every change, so a change made against an old revision is refused.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Values {
+    pub rev: u64,
+    #[serde(default)]
+    pub entries: Vec<Entry>,
+}
+
+/// A setting's value where it applies, and the level it came from; `None` is the default.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Resolved {
+    pub value: Value,
+    pub from: Option<Level>,
+}
+
+impl Values {
+    /// The value set for `key` at exactly `level`.
+    pub fn get(&self, key: &str, level: &Level) -> Option<&Value> {
+        self.entries
+            .iter()
+            .find(|entry| entry.key == key && &entry.level == level)
+            .map(|entry| &entry.value)
+    }
+
+    /// Sets `key` at `level`, or removes it there with `None`. Doesn't touch `rev`.
+    pub fn put(&mut self, key: &str, level: Level, value: Option<Value>) {
+        self.entries
+            .retain(|entry| !(entry.key == key && entry.level == level));
+        if let Some(value) = value {
+            self.entries.push(Entry {
+                key: key.to_owned(),
+                level,
+                value,
+            });
+        }
+    }
+
+    /// `key` for work in `project` on `machine`: the project's value, else the machine's, else
+    /// the one set everywhere, else the default. Levels the setting doesn't allow are skipped.
+    pub fn resolve(&self, key: &str, machine: Option<&MachineId>, project: Option<&ProjectId>) -> Resolved {
+        let def = def(key);
+        let levels = def.map_or(Levels::BOTH, |def| def.levels);
+        let mut chain = Vec::with_capacity(3);
+        if let Some(project) = project.filter(|_| levels.project) {
+            chain.push(Level::Project {
+                project: project.clone(),
+            });
+        }
+        if let Some(machine) = machine.filter(|_| levels.machine) {
+            chain.push(Level::Machine {
+                machine: machine.clone(),
+            });
+        }
+        chain.push(Level::Global);
+        for level in chain {
+            if let Some(value) = self.get(key, &level) {
+                return Resolved {
+                    value: value.clone(),
+                    from: Some(level),
+                };
+            }
+        }
+        Resolved {
+            value: def.map_or(Value::Null, Def::default_value),
+            from: None,
+        }
+    }
+
+    /// A device's settings from the JSON it kept: only values the schema knows as a device's
+    /// own, and accepts. Anything unreadable is none.
+    pub fn device(json: &str) -> Values {
+        let Ok(mut values) = serde_json::from_str::<Values>(json) else {
+            return Values::default();
+        };
+        values.entries.retain(|entry| {
+            entry.level == Level::Global
+                && def(&entry.key)
+                    .is_some_and(|def| def.scope == Scope::Device && def.check(&entry.value).is_ok())
+        });
+        values.entries.truncate(MAX_ENTRIES);
+        values
+    }
+
+    /// How many values are set, across every level.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// What `machine` needs to know: every [`Reach::Agent`] and [`Reach::Machine`] setting as
+    /// it resolves there, and the project overrides of those that allow them, for `projects`.
+    pub fn for_machine(&self, machine: &MachineId, projects: &[ProjectId]) -> MachineSettings {
+        let mut out = MachineSettings::default();
+        for def in DEFS
+            .iter()
+            .filter(|def| def.scope == Scope::Commander && def.reach != Reach::App)
+        {
+            let resolved = self.resolve(def.key, Some(machine), None);
+            if resolved.from.is_some() {
+                out.values.insert(def.key.to_owned(), resolved.value);
+            }
+            if def.levels.project {
+                for project in projects {
+                    let level = Level::Project {
+                        project: project.clone(),
+                    };
+                    if let Some(value) = self.get(def.key, &level) {
+                        out.projects
+                            .entry(project.clone())
+                            .or_default()
+                            .insert(def.key.to_owned(), value.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The commander settings one machine runs with: its values (only those set somewhere; the rest
+/// are their defaults) and per-project overrides. Part of its config bundle.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct MachineSettings {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub projects: BTreeMap<ProjectId, BTreeMap<String, Value>>,
+}
+
+impl MachineSettings {
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty() && self.projects.is_empty()
+    }
+
+    /// `key` for `project` on this machine, else its default.
+    pub fn get(&self, key: &str, project: Option<&ProjectId>) -> Value {
+        project
+            .and_then(|project| self.projects.get(project))
+            .and_then(|values| values.get(key))
+            .or_else(|| self.values.get(key))
+            .cloned()
+            .unwrap_or_else(|| def(key).map_or(Value::Null, Def::default_value))
+    }
+
+    /// `key` as a string, empty when unset or not one.
+    pub fn text(&self, key: &str, project: Option<&ProjectId>) -> String {
+        self.get(key, project).as_str().unwrap_or_default().to_owned()
+    }
+}
+
+/// Where FTLL's settings assign an MCP server, by server: the levels whose own loadout names it.
+pub type Assignments = BTreeMap<String, Vec<Level>>;
+
+/// The loadout FTLL's settings keep for MCP servers assigned at `level`.
+pub fn loadout_for(level: &Level) -> String {
+    match level {
+        Level::Global => "settings".into(),
+        Level::Machine { machine } => format!("settings-machine-{}", slug(machine.as_str())),
+        Level::Project { project } => format!("settings-project-{}", slug(project.as_str())),
+    }
+}
+
+fn slug(id: &str) -> String {
+    id.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .take(48)
+        .collect()
+}
+
+/// Settings commands a client sends its commander. Reading needs `read`; changing needs
+/// `admin`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "command")]
+pub enum Command {
+    /// Every value the commander keeps. Replies [`Reply::Values`].
+    #[serde(rename = "settings.get")]
+    Get,
+    /// Set `key` at `level`, or remove it there with `None` so the next level shows through.
+    /// With `expect`, refused with `Conflict` unless the values are still at that revision.
+    /// Replies [`Reply::Values`] as they are after the change.
+    #[serde(rename = "settings.set")]
+    Set {
+        key: String,
+        level: Level,
+        #[serde(default)]
+        value: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expect: Option<u64>,
+    },
+    /// Where FTLL's settings assign each MCP server. Replies [`Reply::Assignments`].
+    #[serde(rename = "settings.mcp_assignments")]
+    McpAssignments,
+    /// Assign the catalog's MCP server `server` at `level` (`on`), or take it away. Kept as a
+    /// reference in the loadout [`loadout_for`] names, assigned at that level. Replies
+    /// [`Reply::Assignments`].
+    #[serde(rename = "settings.mcp_assign")]
+    McpAssign { server: String, level: Level, on: bool },
+}
+
+impl Command {
+    pub fn changes(&self) -> bool {
+        matches!(self, Command::Set { .. } | Command::McpAssign { .. })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "reply")]
+pub enum Reply {
+    #[serde(rename = "settings.values")]
+    Values { values: Values },
+    #[serde(rename = "settings.assignments")]
+    Assignments { assignments: Assignments },
+}
+
+/// Checks a `settings.set` before anything is stored.
+pub fn check_set(key: &str, level: &Level, value: Option<&Value>) -> Result<&'static Def, String> {
+    if key.len() > MAX_KEY {
+        return Err("that setting's key is too long".into());
+    }
+    let def = def(key).ok_or_else(|| format!("FTLL has no setting {key:?}"))?;
+    if def.scope != Scope::Commander {
+        return Err(format!("{} belongs to each device, not the commander", def.title));
+    }
+    if !def.levels.allows(level) {
+        return Err(match level {
+            Level::Machine { .. } => format!("{} can't be set for one machine", def.title),
+            Level::Project { .. } => format!("{} can't be set for one project", def.title),
+            Level::Global => unreachable!("every setting can be set everywhere"),
+        });
+    }
+    if let Some(value) = value {
+        def.check(value)?;
+    }
+    Ok(def)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_schema_is_whole_and_searchable() {
+        let mut keys: Vec<&str> = DEFS.iter().map(|def| def.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), DEFS.len(), "keys are unique");
+        for def in DEFS {
+            assert!(def.key.len() <= MAX_KEY);
+            if def.default != Default::Unset {
+                def.check(&def.default_value())
+                    .unwrap_or_else(|error| panic!("{}'s default: {error}", def.key));
+            }
+            assert!(
+                def.scope == Scope::Commander || def.levels == Levels::NONE,
+                "{}: only commander settings have overrides",
+                def.key
+            );
+        }
+        // Search reaches into a page's cards and other words, not only titles.
+        let found: Vec<&str> = search("branch").iter().map(|def| def.key).collect();
+        assert_eq!(found.first(), Some(&"git.branch_prefix"));
+        assert_eq!(search("dark mode")[0].key, "appearance.theme");
+        assert!(search("   ").is_empty());
+    }
+
+    #[test]
+    fn values_resolve_project_then_machine_then_everywhere_then_default() {
+        let (m, p): (MachineId, ProjectId) = ("studio".into(), "p1".into());
+        let mut values = Values::default();
+        let key = "git.branch_prefix";
+        assert_eq!(values.resolve(key, Some(&m), Some(&p)).from, None);
+        assert_eq!(values.resolve(key, Some(&m), Some(&p)).value, "ftll/");
+        values.put(key, Level::Global, Some("team/".into()));
+        values.put(key, Level::Machine { machine: m.clone() }, Some("studio/".into()));
+        values.put(key, Level::Project { project: p.clone() }, Some("p1/".into()));
+        assert_eq!(values.resolve(key, Some(&m), Some(&p)).value, "p1/");
+        assert_eq!(values.resolve(key, Some(&m), None).value, "studio/");
+        assert_eq!(values.resolve(key, None, None).value, "team/");
+        values.put(key, Level::Project { project: p.clone() }, None);
+        let back = values.resolve(key, Some(&m), Some(&p));
+        assert_eq!(
+            (back.value, back.from),
+            ("studio/".into(), Some(Level::Machine { machine: m.clone() }))
+        );
+        // A level the setting doesn't allow is skipped, and refused when set.
+        values.put(
+            "models.text",
+            Level::Project { project: p.clone() },
+            Some("a/b".into()),
+        );
+        assert_eq!(values.resolve("models.text", Some(&m), Some(&p)).from, None);
+        assert!(check_set("models.text", &Level::Project { project: p.clone() }, None).is_err());
+        assert!(
+            check_set("appearance.theme", &Level::Global, None).is_err(),
+            "device settings aren't the commander's"
+        );
+        assert!(check_set("git.branch_prefix", &Level::Global, Some(&"../x".into())).is_err());
+        let machine = values.for_machine(&m, std::slice::from_ref(&p));
+        assert_eq!(machine.text("git.branch_prefix", None), "studio/");
+        assert_eq!(
+            machine.text("git.branch_prefix", Some(&p)),
+            "studio/",
+            "the project's override was removed"
+        );
+    }
+
+    #[test]
+    fn commands_sit_flat_under_their_names() {
+        let set = crate::Command::Settings(Command::Set {
+            key: "models.default".into(),
+            level: Level::Project { project: "p1".into() },
+            value: Some("opencode/big-pickle".into()),
+            expect: Some(3),
+        });
+        let json = serde_json::to_string(&set).unwrap();
+        assert_eq!(
+            json,
+            r#"{"command":"settings.set","key":"models.default","level":{"on":"project","project":"p1"},"value":"opencode/big-pickle","expect":3}"#
+        );
+        assert_eq!(serde_json::from_str::<crate::Command>(&json).unwrap(), set);
+    }
+}

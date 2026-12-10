@@ -206,6 +206,8 @@ impl MachineCommand {
                 Some(_) => Target::Home,
                 None => Target::Commander,
             },
+            // Settings and providers: the commander forwards `provider.*` itself.
+            C::Settings(_) | C::Provider(_) => Target::Commander,
         }
     }
 }

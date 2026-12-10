@@ -220,7 +220,15 @@ pub async fn prepare(
             };
             let name = Some(slug(&project.name)).filter(|s| !s.is_empty());
             let folder = worktrees.join(name.unwrap_or_else(|| "project".into()));
-            let path = make(&root, &folder, &config.prefix, &stem, &base, request).await?;
+            let path = make(
+                &root,
+                &folder,
+                config.prefix_for(&project.id),
+                &stem,
+                &base,
+                request,
+            )
+            .await?;
             Some(Workspace {
                 path: path.to_string_lossy().into_owned(),
                 worktree: true,
@@ -234,8 +242,16 @@ pub async fn prepare(
                     "This machine has no folder for worktrees",
                 ));
             };
-            let (path, linked) =
-                pull_request(request, project, &root, worktrees, &config.prefix, *number, lock).await?;
+            let (path, linked) = pull_request(
+                request,
+                project,
+                &root,
+                worktrees,
+                config.prefix_for(&project.id),
+                *number,
+                lock,
+            )
+            .await?;
             pr = Some(linked);
             Some(Workspace {
                 path: path.to_string_lossy().into_owned(),

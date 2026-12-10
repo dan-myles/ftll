@@ -53,6 +53,8 @@ pub mod relay;
 pub mod schema;
 pub mod server;
 pub mod setup;
+// Settings and providers
+pub mod settings;
 pub mod tools;
 
 use std::net::SocketAddr;

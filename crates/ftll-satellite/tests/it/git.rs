@@ -70,6 +70,7 @@ async fn daemon_without_checkpoints(data: &Path) -> Daemon {
         worktrees: Some(data.join("worktrees")),
         prefix: "ftll/".into(),
         blobs: Some(data.join(ftll_satellite::config::BLOBS)),
+        ..Config::default()
     });
     daemon
 }
@@ -1013,6 +1014,7 @@ mod actions {
             worktrees: Some(data.join("worktrees")),
             prefix: "ftll/".into(),
             blobs: Some(data.join(ftll_satellite::config::BLOBS)),
+            ..Config::default()
         });
         daemon
             .orchestrator

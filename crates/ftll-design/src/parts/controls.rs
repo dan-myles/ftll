@@ -310,6 +310,21 @@ pub fn segmented_on<S: 'static>(
     })
 }
 
+/// [`segmented_on`] with a closure: what a schema-driven settings row needs, where the key of
+/// the setting rides along.
+pub fn segmented_with<S: 'static>(
+    th: &Theme,
+    key: &str,
+    names: &[&str],
+    on: usize,
+    pick: impl Fn(&mut S, usize) + Clone + 'static,
+) -> El {
+    segments(th, key, names, on, move |i, seg| {
+        let pick = pick.clone();
+        seg.on_press(move |s: &mut S| pick(s, i))
+    })
+}
+
 fn segments(th: &Theme, key: &str, names: &[&str], on: usize, decorate: impl Fn(usize, El) -> El) -> El {
     let h = size::CONTROL;
     let inner = h - 4.0;

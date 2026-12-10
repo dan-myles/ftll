@@ -385,7 +385,7 @@ const APPEARANCE: &[Action] = &[
         Group::Appearance,
         &[],
         None,
-        |s, _| s.appearance.texture = crate::theme::Texture::Full,
+        |s, _| s.set_setting("appearance.texture", Some("full".into())),
     ),
     action(
         "texture.quiet",
@@ -393,7 +393,7 @@ const APPEARANCE: &[Action] = &[
         Group::Appearance,
         &[],
         None,
-        |s, _| s.appearance.texture = crate::theme::Texture::Quiet,
+        |s, _| s.set_setting("appearance.texture", Some("quiet".into())),
     ),
     action(
         "texture.off",
@@ -401,7 +401,84 @@ const APPEARANCE: &[Action] = &[
         Group::Appearance,
         &[],
         None,
-        |s, _| s.appearance.texture = crate::theme::Texture::Off,
+        |s, _| s.set_setting("appearance.texture", Some("off".into())),
+    ),
+];
+
+// Settings and providers
+/// Each Settings page by name. Machines and Keybindings have actions of their own.
+const SETTINGS: &[Action] = &[
+    action(
+        "settings.general",
+        "Open settings: General",
+        Group::App,
+        &[],
+        None,
+        |s, _| s.open_settings_page(ftll_protocol::settings::Page::General),
+    ),
+    action(
+        "settings.chat",
+        "Open settings: Chat",
+        Group::App,
+        &[],
+        None,
+        |s, _| s.open_settings_page(ftll_protocol::settings::Page::Chat),
+    ),
+    action(
+        "settings.threads",
+        "Open settings: Threads",
+        Group::App,
+        &[],
+        None,
+        |s, _| s.open_settings_page(ftll_protocol::settings::Page::Threads),
+    ),
+    action(
+        "settings.providers",
+        "Open settings: Providers and models",
+        Group::App,
+        &[],
+        None,
+        |s, _| s.open_settings_page(ftll_protocol::settings::Page::Providers),
+    ),
+    action(
+        "settings.tools",
+        "Open settings: Tools",
+        Group::App,
+        &[],
+        None,
+        |s, _| s.open_settings_page(ftll_protocol::settings::Page::Tools),
+    ),
+    action(
+        "settings.source_control",
+        "Open settings: Source control",
+        Group::App,
+        &[],
+        None,
+        |s, _| s.open_settings_page(ftll_protocol::settings::Page::SourceControl),
+    ),
+    action(
+        "settings.diffs",
+        "Open settings: Diffs",
+        Group::App,
+        &[],
+        None,
+        |s, _| s.open_settings_page(ftll_protocol::settings::Page::Diffs),
+    ),
+    action(
+        "settings.worktrees",
+        "Open settings: Worktrees",
+        Group::App,
+        &[],
+        None,
+        |s, _| s.open_settings_page(ftll_protocol::settings::Page::Worktrees),
+    ),
+    action(
+        "settings.appearance",
+        "Open settings: Appearance",
+        Group::App,
+        &[],
+        None,
+        |s, _| s.open_settings_page(ftll_protocol::settings::Page::Appearance),
     ),
 ];
 
@@ -457,4 +534,6 @@ pub const AREAS: &[&[Action]] = &[
     MACHINES,
     // Hub core
     crate::hub::keys::SWARMS,
+    // Settings and providers
+    SETTINGS,
 ];

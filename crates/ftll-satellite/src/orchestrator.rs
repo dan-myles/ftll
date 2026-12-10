@@ -137,6 +137,9 @@ pub struct Orchestrator<B> {
     // Hub core
     /// Where each thread's hub context comes from.
     pub hub: crate::hub::Hub,
+    // Settings and providers
+    /// The commander's settings as this machine last applied them, and its harness's server.
+    pub settings: crate::settings::Live,
 }
 
 type Waiters = Mutex<HashMap<RequestId, Vec<oneshot::Sender<Outcome>>>>;
@@ -316,6 +319,8 @@ impl<B: Backend> Orchestrator<B> {
             me: me.clone(),
             gate: Arc::default(),
             hub: crate::hub::Hub::default(),
+            // Settings and providers
+            settings: crate::settings::Live::default(),
         }))
     }
 
@@ -393,6 +398,12 @@ impl<B: Backend> Orchestrator<B> {
         // git: reads keep no receipt; a diff can be large.
         if matches!(command, Command::ProjectList) || crate::git::is_read(&command) {
             return self.execute(request, command).await;
+        }
+        // Settings and providers: asking the harness keeps no receipt; a catalog is large.
+        if let Command::Provider(command) = &command
+            && !command.changes()
+        {
+            return self.execute(request, Command::Provider(command.clone())).await;
         }
         let waiting = match lock(&self.inflight).entry(request.clone()) {
             Entry::Occupied(mut first) => {
@@ -654,6 +665,8 @@ impl<B: Backend> Orchestrator<B> {
                 })
                 .await
             }
+            // Settings and providers
+            Command::Provider(command) => self.provider(command).await,
             // Commander: its subjects' commands (machines, hubs, captains…) run there, not here.
             _ => Err(RpcError::new(
                 ErrorCode::Unsupported,

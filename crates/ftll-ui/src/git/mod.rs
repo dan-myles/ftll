@@ -987,6 +987,10 @@ impl State {
             // A worktree is never shared by default: New thread makes its own.
             Some(WorkspaceChoice::Worktree { .. }) => WorkspaceChoice::NewWorktree { base: None },
             Some(choice) => choice.clone(),
+            // Settings and providers: where this device starts new threads.
+            None if crate::settings::device_str(self, "worktrees.new_threads") == "worktree" => {
+                WorkspaceChoice::NewWorktree { base: None }
+            }
             None => WorkspaceChoice::Local,
         }
     }

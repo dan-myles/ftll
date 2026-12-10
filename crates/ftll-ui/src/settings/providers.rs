@@ -1,0 +1,383 @@
+//! Providers and models on one machine: what its OpenCode knows, which providers are signed in
+//! and with which accounts, signing in and out, turning providers off, and models added by hand.
+//!
+//! Everything is asked of the machine through the commander (`provider.*`). A sign-in runs
+//! OpenCode's own flow on that machine: the app shows the page and the code, opens the browser
+//! itself only when that machine is the one the app runs on, and waits for OpenCode to say the
+//! sign-in finished. Answers are bound to the request that asked, so a closed or restarted
+//! flow ignores late ones.
+
+use std::collections::HashMap;
+
+use ftll_client::Update;
+use ftll_protocol::provider::{self, AccountAction, Catalog, SignIn, SignInState};
+use ftll_protocol::settings::{CustomModel, Level};
+use ftll_protocol::{Command, MachineId, Reply, RequestId};
+use rune::{TextEdit, Tx};
+use serde_json::Value;
+
+use crate::app::State;
+
+/// What the Providers page holds.
+#[derive(Default)]
+pub struct Providers {
+    /// The machine's catalog, as it last answered.
+    pub catalog: Option<Catalog>,
+    /// The list request out now, if one is.
+    pub loading: Option<RequestId>,
+    pub error: Option<String>,
+    /// Filters the providers that aren't set up yet.
+    pub filter: TextEdit,
+    /// The provider whose models show.
+    pub open: Option<String>,
+    pub sign_in: Option<Flow>,
+    /// The custom model being added: `provider/model`, and a name.
+    pub custom: TextEdit,
+    pub custom_name: TextEdit,
+    asked: HashMap<RequestId, Asked>,
+}
+
+/// A sign-in on screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Flow {
+    pub provider: String,
+    pub name: String,
+    pub machine: Option<MachineId>,
+    pub step: Step,
+    /// The request whose answer moves the flow; any other is stale.
+    pub request: Option<RequestId>,
+    /// The code pasted back, for a flow that wants one.
+    pub code: TextEdit,
+    /// The browser couldn't be opened; the page's address shows to copy.
+    pub open_failed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    Starting,
+    Waiting(SignIn),
+    Done,
+    Failed(String),
+    Expired,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Asked {
+    List,
+    Flow,
+    Cancel,
+    Account,
+}
+
+/// The machine the page shows: the screen's machine, else the home machine (`None` lets the
+/// commander pick it).
+pub fn machine(s: &State) -> Option<MachineId> {
+    match &s.settings.context {
+        Level::Machine { machine } => Some(machine.clone()),
+        _ => crate::machines::home(s).cloned(),
+    }
+}
+
+/// Whether the page's machine is the one this app runs on: the home machine of a commander on
+/// this machine. Only then does the app open a browser for a sign-in.
+pub fn is_local(s: &State, flow: &Flow) -> bool {
+    let remote = s.machines.connector.as_ref().and_then(|c| c.remote());
+    let home = crate::machines::home(s);
+    remote.is_none() && (flow.machine.is_none() || flow.machine.as_ref() == home)
+}
+
+/// Providers turned off where the screen shows settings.
+pub fn disabled(s: &State) -> Vec<String> {
+    super::resolved(s, "providers.disabled")
+        .and_then(|r| serde_json::from_value(r.value).ok())
+        .unwrap_or_default()
+}
+
+/// Models added by hand, where the screen shows settings.
+pub fn custom(s: &State) -> Vec<CustomModel> {
+    super::resolved(s, "models.custom")
+        .and_then(|r| serde_json::from_value(r.value).ok())
+        .unwrap_or_default()
+}
+
+impl State {
+    fn ask_provider(&mut self, command: provider::Command, asked: Asked) -> Option<RequestId> {
+        let id = self.send(Command::Provider(command))?;
+        self.settings.providers.asked.insert(id.clone(), asked);
+        Some(id)
+    }
+
+    /// Asks the page's machine for its providers again.
+    pub fn list_providers(&mut self) {
+        if self.outbox.is_none() {
+            return;
+        }
+        let machine = machine(self);
+        self.settings.providers.loading = self.ask_provider(provider::Command::List { machine }, Asked::List);
+    }
+
+    // Turning providers off
+
+    /// Turns provider `id` on or off where the screen shows settings.
+    pub fn set_provider_on(&mut self, id: &str, on: bool) {
+        let mut off = disabled(self);
+        off.retain(|p| p != id);
+        if !on {
+            off.push(id.to_owned());
+            off.sort();
+        }
+        self.set_setting("providers.disabled", Some(Value::from(off)));
+    }
+
+    pub fn toggle_provider_models(&mut self, id: &str) {
+        let p = &mut self.settings.providers;
+        p.open = if p.open.as_deref() == Some(id) {
+            None
+        } else {
+            Some(id.to_owned())
+        };
+    }
+
+    // Custom models
+
+    /// Adds the model typed as `provider/model`, with its name.
+    pub fn add_custom_model(&mut self) {
+        let typed = self.settings.providers.custom.text.trim().to_owned();
+        let Some((provider, id)) = typed
+            .split_once('/')
+            .filter(|(p, m)| !p.is_empty() && !m.is_empty())
+        else {
+            self.settings.error = Some("Type the model as provider/model, such as opencode/my-model".into());
+            return;
+        };
+        let mut models = custom(self);
+        models.retain(|m| !(m.provider == provider && m.id == id));
+        models.push(CustomModel {
+            provider: provider.to_owned(),
+            id: id.to_owned(),
+            name: self.settings.providers.custom_name.text.trim().to_owned(),
+        });
+        let value = serde_json::to_value(models).unwrap_or_default();
+        self.set_setting("models.custom", Some(value));
+        self.settings.providers.custom = TextEdit::default();
+        self.settings.providers.custom_name = TextEdit::default();
+    }
+
+    pub fn remove_custom_model(&mut self, provider: &str, id: &str) {
+        let mut models = custom(self);
+        models.retain(|m| !(m.provider == provider && m.id == id));
+        let value = (!models.is_empty()).then(|| serde_json::to_value(models).unwrap_or_default());
+        self.set_setting("models.custom", value);
+    }
+
+    // Accounts
+
+    /// Makes `account` the one agents use, or signs it out: only ever on the user's word.
+    pub fn provider_account(&mut self, provider: &str, account: &str, action: AccountAction) {
+        let machine = machine(self);
+        self.ask_provider(
+            provider::Command::Account {
+                machine,
+                provider: provider.to_owned(),
+                account: account.to_owned(),
+                action,
+            },
+            Asked::Account,
+        );
+    }
+
+    // Signing in
+
+    /// Starts signing in to `provider` with its method `method`, on the page's machine.
+    pub fn start_sign_in(&mut self, provider: &str, name: &str, method: &str) {
+        let machine = machine(self);
+        let request = self.ask_provider(
+            provider::Command::SignIn {
+                machine: machine.clone(),
+                provider: provider.to_owned(),
+                method: method.to_owned(),
+            },
+            Asked::Flow,
+        );
+        let step = match request {
+            Some(_) => Step::Starting,
+            None => Step::Failed(self.notice.take().unwrap_or_else(|| "Not connected yet.".into())),
+        };
+        self.settings.providers.sign_in = Some(Flow {
+            provider: provider.to_owned(),
+            name: name.to_owned(),
+            machine,
+            step,
+            request,
+            code: TextEdit::default(),
+            open_failed: false,
+        });
+    }
+
+    /// Closes the sign-in. One still waiting is cancelled on the machine.
+    pub fn close_sign_in(&mut self) {
+        let Some(flow) = self.settings.providers.sign_in.take() else {
+            return;
+        };
+        if let Step::Waiting(sign_in) = flow.step {
+            self.ask_provider(
+                provider::Command::SignInCancel {
+                    machine: flow.machine,
+                    provider: flow.provider,
+                    attempt: sign_in.attempt,
+                },
+                Asked::Cancel,
+            );
+        }
+    }
+
+    /// Opens the sign-in page in this machine's browser. Only offered when the machine signing
+    /// in is this one.
+    pub fn open_sign_in_page(&mut self, tx: &mut Tx) {
+        let Some(flow) = &self.settings.providers.sign_in else {
+            return;
+        };
+        let Step::Waiting(sign_in) = &flow.step else {
+            return;
+        };
+        if !is_local(self, flow) || sign_in.url.is_empty() {
+            return;
+        }
+        let url = sign_in.url.clone();
+        let opened = tx.open_url_then(&url, |s: &mut State, result, _| {
+            if result.is_err()
+                && let Some(flow) = &mut s.settings.providers.sign_in
+            {
+                flow.open_failed = true;
+            }
+        });
+        if opened.is_err()
+            && let Some(flow) = &mut self.settings.providers.sign_in
+        {
+            flow.open_failed = true;
+        }
+    }
+
+    /// Sends the code the provider's page showed, for a flow that asks for it back.
+    pub fn submit_sign_in_code(&mut self) {
+        let Some(flow) = &self.settings.providers.sign_in else {
+            return;
+        };
+        let Step::Waiting(sign_in) = &flow.step else {
+            return;
+        };
+        let code = flow.code.text.trim().to_owned();
+        if code.is_empty() {
+            return;
+        }
+        let command = provider::Command::SignInCode {
+            machine: flow.machine.clone(),
+            provider: flow.provider.clone(),
+            attempt: sign_in.attempt.clone(),
+            code,
+        };
+        let request = self.ask_provider(command, Asked::Flow);
+        if let Some(flow) = &mut self.settings.providers.sign_in {
+            flow.request = request;
+        }
+    }
+
+    /// Asks the machine to wait for the flow to move.
+    fn wait_sign_in(&mut self) {
+        let Some(flow) = &self.settings.providers.sign_in else {
+            return;
+        };
+        let Step::Waiting(sign_in) = &flow.step else {
+            return;
+        };
+        let command = provider::Command::SignInWait {
+            machine: flow.machine.clone(),
+            provider: flow.provider.clone(),
+            attempt: sign_in.attempt.clone(),
+        };
+        let request = self.ask_provider(command, Asked::Flow);
+        if let Some(flow) = &mut self.settings.providers.sign_in {
+            flow.request = request;
+        }
+    }
+
+    // Answers
+
+    pub(crate) fn providers_update(&mut self, update: &Update) {
+        let (request, outcome) = match update {
+            Update::Replied { request, reply } => (request, Ok(reply)),
+            Update::Failed { request, error, .. } => (request, Err(error)),
+            _ => return,
+        };
+        let Some(asked) = self.settings.providers.asked.remove(request) else {
+            return;
+        };
+        match asked {
+            Asked::List => {
+                if self.settings.providers.loading.as_ref() != Some(request) {
+                    return;
+                }
+                self.settings.providers.loading = None;
+                match outcome {
+                    Ok(Reply::Provider(provider::Reply::Catalog { catalog })) => {
+                        self.settings.providers.catalog = Some(catalog.clone());
+                        self.settings.providers.error = None;
+                    }
+                    Ok(_) => {}
+                    Err(error) => self.settings.providers.error = Some(error.message.clone()),
+                }
+            }
+            Asked::Account => match outcome {
+                Ok(_) => self.list_providers(),
+                Err(error) => self.settings.providers.error = Some(error.message.clone()),
+            },
+            Asked::Cancel => {}
+            Asked::Flow => {
+                let Some(flow) = self
+                    .settings
+                    .providers
+                    .sign_in
+                    .as_mut()
+                    .filter(|f| f.request.as_ref() == Some(request))
+                else {
+                    return;
+                };
+                flow.request = None;
+                let wait = match outcome {
+                    Ok(Reply::Provider(provider::Reply::SignIn { sign_in })) => {
+                        flow.step = Step::Waiting(sign_in.clone());
+                        // A flow that wants its code pasted back waits for the user, not here.
+                        !sign_in.paste
+                    }
+                    Ok(Reply::Provider(provider::Reply::SignInState { state })) => match state {
+                        SignInState::Pending => true,
+                        SignInState::Complete => {
+                            flow.step = Step::Done;
+                            self.list_providers();
+                            false
+                        }
+                        SignInState::Failed { message } => {
+                            flow.step = Step::Failed(message.clone());
+                            false
+                        }
+                        SignInState::Expired => {
+                            flow.step = Step::Expired;
+                            false
+                        }
+                    },
+                    Ok(other) => {
+                        flow.step = Step::Failed(format!("The machine answered {other:?}."));
+                        false
+                    }
+                    Err(error) => {
+                        flow.step = Step::Failed(error.message.clone());
+                        false
+                    }
+                };
+                if wait {
+                    self.wait_sign_in();
+                }
+            }
+        }
+    }
+}

@@ -65,6 +65,17 @@ pub struct Config {
     /// The satellite's blob folder, for diffs too large for a reply. `None` sends them inline,
     /// leaving out files that don't fit.
     pub blobs: Option<PathBuf>,
+    // Settings and providers
+    /// Projects whose settings name a prefix of their own.
+    pub prefixes: std::collections::BTreeMap<ftll_protocol::ProjectId, String>,
+}
+
+impl Config {
+    // Settings and providers
+    /// The branch prefix for new worktrees of `project`.
+    pub fn prefix_for(&self, project: &ftll_protocol::ProjectId) -> &str {
+        self.prefixes.get(project).unwrap_or(&self.prefix)
+    }
 }
 
 impl Default for Config {
@@ -73,6 +84,7 @@ impl Default for Config {
             worktrees: None,
             prefix: BRANCH_PREFIX.to_owned(),
             blobs: None,
+            prefixes: std::collections::BTreeMap::new(),
         }
     }
 }

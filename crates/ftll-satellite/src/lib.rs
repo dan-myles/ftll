@@ -38,6 +38,8 @@ pub mod mcp;
 pub mod orchestrator;
 pub mod projects;
 pub mod server;
+// Settings and providers
+pub mod settings;
 pub mod store;
 pub mod terminal;
 pub mod threads;
@@ -154,11 +156,27 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
     let restarter = loadout::RestarterSlot::default();
     // Onboarding: the doctor asks the backend how it is, once it is up.
     let harness = doctor::HarnessSlot::default();
+    // Settings and providers: an OpenCode server the user runs, when the settings name one and
+    // this machine has its password.
+    let external = {
+        let (dir, keychain) = (
+            config.data_dir.join(loadout::FOLDER),
+            ftll_keychain::Keychain::open(&config.data_dir),
+        );
+        tokio::task::spawn_blocking(move || settings::external(&dir, &keychain))
+            .await
+            .map_err(std::io::Error::other)?
+    };
+    let server = match &external {
+        Some((url, _)) => ftll_protocol::provider::Server::External { url: url.clone() },
+        None => ftll_protocol::provider::Server::Managed,
+    };
     let setup = Setup {
         user_file,
         restarter: restarter.clone(),
         harness: harness.clone(),
         executor: Some((executor, executor_endpoint)),
+        server: Some(server),
     };
     run_inner(
         config,
@@ -167,6 +185,19 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
         Some((tools, endpoint)),
         setup,
         |sessions, sink| async move {
+            // Settings and providers: an OpenCode server the user runs, which FTLL drives and
+            // never starts, stops or restarts.
+            if let Some((url, password)) = external {
+                tracing::info!(%url, "using the OpenCode server the settings name");
+                let client = ftll_opencode::http::Client::new(url, &password);
+                let opencode = ftll_opencode::OpenCode::attach(client, sink)
+                    .await
+                    .map_err(std::io::Error::other)?;
+                opencode.know(sessions);
+                let backend = deferred::Deferred::attached(opencode);
+                let _ = harness.set(backend.clone() as Arc<dyn doctor::Harness>);
+                return Ok(Some(backend));
+            }
             // Onboarding: an OpenCode that can't start (missing, or the wrong version) leaves the
             // satellite running without it, so the agent check can say why and fix it; the fix
             // starts it in place ([`deferred`]).
@@ -195,6 +226,9 @@ struct Setup {
     // Executor
     /// The tunnel's listener and endpoint, bound before the backend was configured.
     executor: Option<(TcpListener, ftll_mcp::Endpoint)>,
+    // Settings and providers
+    /// Where the backend's server runs.
+    server: Option<ftll_protocol::provider::Server>,
 }
 
 /// As [`run`], with the agent backend `start` makes from the sessions this satellite's threads
@@ -304,10 +338,13 @@ where
     tokio::spawn(orchestrator.clone().keep_shelves(SHELF_TICK));
     tokio::spawn(orchestrator.clone().keep_titles());
     // git
+    let default_prefix =
+        std::env::var("FTLL_BRANCH_PREFIX").unwrap_or_else(|_| git::BRANCH_PREFIX.to_owned());
     orchestrator.git.configure(git::Config {
         worktrees: Some(config.data_dir.join(config::WORKTREES)),
-        prefix: std::env::var("FTLL_BRANCH_PREFIX").unwrap_or_else(|_| git::BRANCH_PREFIX.to_owned()),
+        prefix: default_prefix.clone(),
         blobs: Some(config.data_dir.join(config::BLOBS)),
+        ..git::Config::default()
     });
     tokio::spawn(orchestrator.clone().keep_checkpoints());
     // Loadouts
@@ -330,6 +367,19 @@ where
         .await
         .map_err(std::io::Error::other)??
     };
+    // Settings and providers: the settings last applied, until the commander pushes again.
+    orchestrator
+        .settings
+        .set_machine(MachineId(config.machine.clone()));
+    if let Some(server) = setup.server {
+        orchestrator.settings.set_server(server);
+    }
+    settings::take(&orchestrator, &applier.settings().await, &default_prefix);
+    applier.on_settings(settings::hook(
+        Arc::downgrade(&orchestrator),
+        default_prefix,
+        ftll_keychain::Keychain::open(&config.data_dir),
+    ));
     // Git actions: pull requests through `gh` (`FTLL_GH` names another), synced while this runs.
     let gh = std::env::var_os("FTLL_GH").unwrap_or_else(|| "gh".into());
     orchestrator
