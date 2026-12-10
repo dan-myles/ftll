@@ -277,6 +277,13 @@ fn plan_change(
     match change {
         Change::Put { loadout, expect } => {
             loadout.validate().map_err(bad)?;
+            // Executor: the built-in loadout is FTLL's.
+            if loadout.name == crate::executor::BUILTIN {
+                return Err(bad(format!(
+                    "{} is built in; make your own loadout that extends it instead",
+                    loadout.name
+                )));
+            }
             let existing = rows.get(&loadout.name);
             match (expect, existing) {
                 (Expect::New, Some(_)) => {
@@ -344,6 +351,9 @@ fn plan_change(
             }))
         }
         Change::Delete { name } => {
+            if name == crate::executor::BUILTIN && !rows.contains_key(&name) {
+                return Err(bad(format!("{name} is built in; unassign it instead")));
+            }
             if !rows.contains_key(&name) {
                 return Err(RpcError::new(
                     ErrorCode::NotFound,
@@ -380,7 +390,7 @@ fn plan_change(
             }))
         }
         Change::Assign(assignment) => {
-            if !rows.contains_key(&assignment.loadout) {
+            if !rows.contains_key(&assignment.loadout) && assignment.loadout != crate::executor::BUILTIN {
                 return Err(RpcError::new(
                     ErrorCode::NotFound,
                     format!("there is no loadout {}", assignment.loadout),
@@ -571,7 +581,7 @@ fn assigned_to(assignments: &[Assignment], name: &str) -> Vec<Scope> {
 }
 
 fn list(core: &Core) -> Result<Reply, RpcError> {
-    let rows = store::loadouts(core.conn()).map_err(internal)?;
+    let rows = store::with_builtins(store::loadouts(core.conn()).map_err(internal)?);
     let assignments = store::assignments(core.conn()).map_err(internal)?;
     let loadouts = rows
         .values()
@@ -596,7 +606,7 @@ fn count<'a>(items: impl Iterator<Item = &'a Item>) -> BTreeMap<Kind, u32> {
 }
 
 fn get(core: &Core, name: &str) -> Result<Reply, RpcError> {
-    let rows = store::loadouts(core.conn()).map_err(internal)?;
+    let rows = store::with_builtins(store::loadouts(core.conn()).map_err(internal)?);
     let row = rows
         .get(name)
         .ok_or_else(|| RpcError::new(ErrorCode::NotFound, format!("there is no loadout {name}")))?;

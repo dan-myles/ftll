@@ -171,6 +171,15 @@ fn failure(error: LinkError) -> Failure {
     }
 }
 
+/// Sends any command and returns its reply, waiting up to `wait` (`ftll mcp`, whose tests and
+/// registrations start servers).
+pub async fn command(link: &Link, command: Command, wait: std::time::Duration) -> Result<Reply, Failure> {
+    let request = ClientRequest::new(request_id(), Request::Command(command));
+    link.request_within::<_, Reply>(&request, wait)
+        .await
+        .map_err(failure)
+}
+
 /// Sends one config command and returns its reply.
 pub async fn call(link: &Link, command: config::Command) -> Result<config::Reply, Failure> {
     let request = ClientRequest::new(request_id(), Request::Command(Command::Config(command)));

@@ -110,6 +110,11 @@ pub enum Event {
     // Agent tools
     #[serde(untagged)]
     Tool(crate::tool::Event),
+    // Executor
+    #[serde(untagged)]
+    Executor(crate::executor::Event),
+    #[serde(untagged)]
+    Catalog(crate::catalog::Event),
 }
 
 impl Event {
@@ -146,7 +151,9 @@ impl Event {
             | Event::Hub(_)
             | Event::Automation(_)
             | Event::Captain(_)
-            | Event::Tool(_) => None,
+            | Event::Tool(_)
+            | Event::Executor(_)
+            | Event::Catalog(_) => None,
         }
     }
 
@@ -162,6 +169,8 @@ impl Event {
                 | Event::Automation(_)
                 | Event::Captain(_)
                 | Event::Tool(_)
+                | Event::Executor(_)
+                | Event::Catalog(_)
         )
     }
 

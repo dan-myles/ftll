@@ -234,6 +234,11 @@ pub enum Command {
     // Agent tools
     #[serde(untagged)]
     Tool(crate::tool::Command),
+    // Executor
+    #[serde(untagged)]
+    Executor(crate::executor::Command),
+    #[serde(untagged)]
+    Catalog(crate::catalog::Command),
 }
 
 impl Command {
@@ -249,6 +254,8 @@ impl Command {
                 | Command::Automation(_)
                 | Command::Captain(_)
                 | Command::Tool(_)
+                | Command::Executor(_)
+                | Command::Catalog(_)
         )
     }
 }
@@ -382,9 +389,19 @@ pub enum Reply {
     Terminals {
         terminals: Vec<crate::terminal::TerminalInfo>,
     },
+    // Executor
+    /// The answer to an `executor.mcp` uplink: Executor's response to the tunnelled request.
+    ExecutorMcp {
+        response: crate::executor::McpResponse,
+    },
     // Loadouts
     /// The answer to a `config.*` command: untagged and last, its variants carry their own dotted
     /// names (`config.status`).
     #[serde(untagged)]
     Config(crate::config::Reply),
+    // Executor
+    #[serde(untagged)]
+    Executor(crate::executor::Reply),
+    #[serde(untagged)]
+    Catalog(crate::catalog::Reply),
 }

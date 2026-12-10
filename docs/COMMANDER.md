@@ -461,6 +461,97 @@ stay `config.*`.
   names; deadbolt's broker in front of OpenCode itself, which would keep remote servers' keys out of
   OpenCode too (deadbolt's broker re-frames bodies, so streamed MCP responses need checking first).
 
+### 2.7 Executor and the MCP catalog
+
+The user's direction (2026-12-09): "lets have executor as a first class integration as well where we
+recommend in settings/onboarding to use that and its one mcp that we sync across machines but we
+can also have sort of this way to catalog and store all mcps on the commander machine".
+
+[Executor](https://executor.sh) is an MCP gateway: one endpoint with six fixed tools (`skills`,
+`search`, `describe`, `call`, `execute`, `resume`) in front of apps that wrap MCP servers and APIs,
+holding their credentials. FTLL's recommended setup: keep MCP servers in the **catalog** on the
+commander, register each with Executor, and sync only `executor` to the machines. Servers that must
+run on each machine (local file tools) still go in a loadout directly.
+
+**As built (unit E1).** Code: `ftll-protocol/src/{executor,catalog}.rs`,
+`ftll-commander/src/executor/` (supervisor, tunnel proxy, app registration, settings) and
+`catalog/` (store, secrets, MCP client, gateway), `ftll-satellite/src/executor.rs`, the
+`executor` transport in `ftll-opencode/src/config.rs`, `apps/cli/src/mcp.rs`.
+
+- **Where Executor runs.** `executor.configure` chooses: `managed` (the default), the pinned
+  release (`executor@2.0.0-beta.83`) run by the commander from `<commander>/executor/` with its own
+  `HOME`, data folder and key file (`keys.json`, 0600), on a port chosen once, in its own process
+  group; `attach`, an Executor already running (the user's Local at `127.0.0.1:4312`, or a
+  self-hosted one), opened with a commander secret; `cloud`, Executor Cloud, only when the user picks
+  it (`ftll mcp executor use cloud --key-secret NAME`); `off`. Nothing is installed silently:
+  `ftll mcp executor install` (asked for, or `--yes`) runs `npm install` into that folder and lets
+  the launcher fetch its runtime there (478 MB on darwin-arm64). The supervisor waits for
+  `/mcp/whoami` to accept the key, restarts Executor if it exits (backing off), adopts one a
+  crashed commander left in the same folder, and stops it with `SIGTERM` (which it answers by
+  stopping its own children) when the mode changes or the commander exits.
+- **One synced server.** The built-in loadout `executor` (always listed, never stored, refused by
+  `loadout_put` and `loadout_delete`) holds one item, `mcp:executor` with transport `executor`.
+  Assigning it (`ftll loadout assign executor --global`) puts in each satellite's `opencode.json`
+  `{"type":"remote","url":"{env:FTLL_EXECUTOR_URL}","headers":{"Authorization":"Bearer
+  {env:FTLL_EXECUTOR_TOKEN}"},"codemode":false}`. The satellite binds its loopback tunnel before
+  `opencode serve` starts and sets those two variables on it, so the loadout decides whether agents
+  see the server and the satellite decides where it is; the token opens only the tunnel. Measured
+  on 2.4.6: OpenCode substitutes `{env:…}` in the URL too, and lists `executor` as connected.
+- **The tunnel.** The satellite's endpoint takes MCP's streamable HTTP (`POST`, `GET`, `DELETE`)
+  and sends each request up its link as `executor.mcp` with only MCP's headers (`content-type`,
+  `accept`, `mcp-session-id`, `mcp-protocol-version`, `last-event-id`) and a body of at most 1 MB.
+  The commander forwards it to Executor with its credential and answers inline (up to 256 KB) or,
+  for event streams and longer bodies, on a `tail` lane relayed as it arrives; a client that goes
+  away resets the lane and the commander stops reading. Executor's 401/403 never reach OpenCode
+  (which would look for OAuth): they become a 502 naming `ftll mcp executor status`. Requests are
+  not resent after a link drop (Executor keeps no receipt of ours): the answer says the call may or
+  may not have run. With no link for 2 s the endpoint says the commander is unreachable, and with
+  Executor off or not installed, what to run.
+- **Caller identity.** A `tools/call` carries `_meta["ai.opencode/sessionID"]`; the satellite
+  resolves it to the thread as for FTLL's own tools (§3.7) and refuses sessions that are no
+  thread's; the commander checks the thread is in that satellite's mirror and logs thread, machine
+  and tool (`call` with its Executor path). Approval pauses (`approval-required` with an `apr_` id)
+  and `resume` pass through unchanged; Executor's mode for the local API key is `model`, so the
+  agent shows the request and resumes it, and that `resume` is an MCP tool call FTLL's permission
+  policy (approvals #3) decides like any other. A card of its own showing Executor's prompt is a
+  follow-up.
+- **The catalog.** The entries are loadouts' (C6: `config.mcp_list|get|put|delete`, table
+  `config_mcp`, `mcp_ref` items in loadouts, expanded into every bundle; see §2.6). E1 adds the
+  Executor side as its own subject (`catalog`): `catalog.test` starts the server (or connects to it)
+  on the commander with its secrets and lists its tools, `catalog.to_executor` registers it with
+  Executor, and `catalog.exposed` says which entries are registered and as what (reading needs
+  `read`, the others `admin`). `ftll mcp add|rm|list|show` go through `config.mcp_*`, so an entry
+  added there is the same one `ftll loadout add L mcp NAME` references; `ftll mcp import` reuses
+  C6's importers and keeps the MCP servers only, without touching any loadout.
+- **Into Executor.** Executor's apps can't start processes, and `mcpRouter` (from `apps/mcp`) takes
+  no headers, and Local Executor has no `apps.importCustom`. So `to_executor` serves the entry on
+  the commander's **catalog gateway** (`http://127.0.0.1:<port>/catalog/<name>/<token>/mcp`, the
+  port chosen once, the token random per entry, kept before Executor is asked because it calls the
+  gateway while it registers) and deploys a generated app through Executor's own tools
+  (`tools.executor.framework.release`, `tools.executor.apps.deploy`, owner `local`): a few lines over
+  `mcpRouter({ url })` that ask approval for tools the server marks destructive. The gateway applies
+  the entry's secrets on each request: a remote entry's request is forwarded with its headers, a
+  local entry runs as one process shared by every request (ids rewritten, restarted if it exits or
+  changes, stopped after 15 minutes idle). The token is a loopback capability, not the service's
+  credential, which stays in the commander's sealed store. `deadbolt://` references and brokered
+  routes resolve only on satellites, so the commander refuses them for `test` and `to_executor`.
+  Executor Cloud, or an Executor on another machine, can't reach the gateway, so registering asks for
+  a managed or local one.
+- **CLI.** `ftll mcp list|show|add|rm|test|to-executor|import` and `ftll mcp executor
+  [status]|install|off|use managed|use URL [--key-secret NAME]|use cloud --key-secret NAME`, with
+  `--json`; `ftll doctor` says whether Executor runs, what to run next, and whether an Executor of
+  the user's own listens on 4312.
+- **Evidence.** `crates/ftll-commander/tests/tools/executor.rs` (in the `tools` binary: the tunnel
+  against a stand-in Executor checking the bearer, streams on a lane, approvals, the built-in
+  loadout's file, no key on the satellite; a stdio catalog entry with a `secret:` env tested and
+  reached by the stand-in through the gateway). `apps/cli/tests/e2e_two_satellites/loadouts.rs` `executor_on_a_real_fleet` (ignored): a
+  real commander with the real install of `executor@2.0.0-beta.83`, two satellites with real
+  `opencode serve`.
+- **Not yet:** a card of its own for Executor's approval prompts (approvals #3 is in; see above); settings and onboarding screens
+  (DESIGN §11.6 specifies them); removing an entry's Executor app when the entry is removed (the
+  app stays and its calls fail, since the gateway finds no entry); an `--executor` flag on `ftll
+  up` (the mode is set once with `ftll mcp executor use`, and kept).
+
 ## 3. Orchestration as a first-class feature
 
 ### 3.1 The one mechanism

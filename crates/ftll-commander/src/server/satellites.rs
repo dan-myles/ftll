@@ -54,7 +54,7 @@ pub async fn serve(
     };
     let registration = match request.decode::<Uplink>() {
         Ok(Uplink::Register(registration)) => registration,
-        Ok(Uplink::ToolCall(_) | Uplink::Reach | Uplink::ConfigBlob { .. }) => {
+        Ok(Uplink::ToolCall(_) | Uplink::Reach | Uplink::ConfigBlob { .. } | Uplink::ExecutorMcp(_)) => {
             let _ = request.fail(RpcError::new(ErrorCode::BadRequest, "register first"));
             link.close("register first");
             return Err(LinkError::closed("the satellite did not register"));
@@ -311,6 +311,15 @@ fn uplink(commander: &Arc<Commander>, machine: &MachineId, request: ftll_link::I
                         let _ = request.fail(RpcError::new(ErrorCode::Internal, error.to_string()));
                     }
                 }
+            });
+        }
+        // Executor: an agent harness's request to the `executor` server, through the tunnel.
+        Ok(Uplink::ExecutorMcp(mcp)) => {
+            let (commander, machine) = (commander.clone(), machine.clone());
+            tokio::spawn(async move {
+                let link = request.link().clone();
+                let response = crate::executor::proxy::forward(&commander, &machine, &link, mcp).await;
+                let _ = request.reply(&Reply::ExecutorMcp { response });
             });
         }
         Err(error) => {

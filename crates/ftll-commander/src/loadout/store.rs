@@ -108,10 +108,26 @@ pub fn loadouts(conn: &Connection) -> Result<BTreeMap<String, Row>> {
 }
 
 /// Loadouts by name, without their revisions.
+/// `rows` with the built-in loadouts (Executor's) that no stored loadout of the same name hides.
+pub fn with_builtins(mut rows: BTreeMap<String, Row>) -> BTreeMap<String, Row> {
+    let builtin = crate::executor::builtin();
+    rows.entry(builtin.name.clone()).or_insert(Row {
+        loadout: builtin,
+        revision: Rev(0),
+        updated_at: 0,
+    });
+    rows
+}
+
+/// Every loadout by name, the built-in ones included.
 pub fn catalog(rows: &BTreeMap<String, Row>) -> BTreeMap<String, Loadout> {
-    rows.iter()
+    let mut catalog: BTreeMap<String, Loadout> = rows
+        .iter()
         .map(|(name, row)| (name.clone(), row.loadout.clone()))
-        .collect()
+        .collect();
+    let builtin = crate::executor::builtin();
+    catalog.entry(builtin.name.clone()).or_insert(builtin);
+    catalog
 }
 
 fn scope_columns(scope: &Scope) -> (&'static str, &str) {

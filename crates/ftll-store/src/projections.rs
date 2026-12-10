@@ -209,7 +209,9 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         | Event::Hub(_)
         | Event::Automation(_)
         | Event::Captain(_)
-        | Event::Tool(_) => {}
+        | Event::Tool(_)
+        | Event::Executor(_)
+        | Event::Catalog(_) => {}
     }
     Ok(())
 }

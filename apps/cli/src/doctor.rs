@@ -137,6 +137,11 @@ pub fn run(args: Vec<String>) -> ExitCode {
     findings.extend(bundles(options.app.as_deref()));
     // Loadouts
     findings.push(deadbolt());
+    // Executor
+    findings.extend(crate::mcp::doctor().into_iter().map(|finding| match finding {
+        Ok(sentence) => ok(sentence),
+        Err(sentence) => note(sentence),
+    }));
     let mut failed = false;
     for finding in &findings {
         let mark = match finding.verdict {

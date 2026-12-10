@@ -715,6 +715,63 @@ left edge, `base`, a hairline on its right, 28 pt icon buttons at 16 pt (`SERVER
 `INBOX` for Needs you with the amber count beside it, `BOT` for Captains, `SETTINGS` at the foot),
 the open one lit. The sidebar's machine foot moves into the Fleet view then.
 
+### 11.6 Executor in onboarding and settings (for O1 and the settings unit)
+
+Built by E1 for the CLI (`ftll mcp`, COMMANDER §2.7); these screens call the same commands
+(`executor.status`, `executor.install`, `executor.configure`, `catalog.*`, `config.assign`). The
+recommendation is one MCP server, Executor, run on the commander: credentials stay on the
+commander, every machine syncs only `executor`, and agents load tools on demand.
+
+**Onboarding: a "Tools" card after Providers.** A seventh ledger line, `TOOLS`, between `MODELS`
+and `PROJECT`. Settled, it reads "Executor holds your tools" (or "Tools stay per machine" when the
+user chose that). The card:
+
+- Mono label `TOOLS`. Title (`HERO`): "One server for every tool". Lead (`READ`, two lines at
+  most): "Executor keeps your MCP servers and their keys on stapler, and every machine gets one
+  `executor` server that finds tools when an agent needs them."
+- Two options, the first pre-selected, each a row with a one-line explanation under its name:
+  1. "Use Executor (recommended)" / "One MCP server everywhere. Keys stay on stapler; agents load
+     tools on demand."
+  2. "Keep MCP servers per machine" / "Each machine runs its own servers from your loadouts."
+- With option 1 and Executor not installed, a well under the options shows the command FTLL runs
+  and its size, in `MONO`: `npm i executor@2.0.0-beta.83` into `~/.ftll/commander/executor`, "about
+  480 MB on disk, nothing outside FTLL's folder" (measured: the 2.0.0-beta.83 runtime for
+  darwin-arm64 is 478 MB). The button reads "Install and continue". Installing
+  shows the `Progress` dither track with "Installing Executor 2.0.0-beta.83" and, once
+  `executor.status` says `running`, the pixel check and "Executor is running on stapler".
+- With option 1 and Executor already installed (or running at `127.0.0.1:4312`, which `ftll doctor`
+  detects): the button reads "Continue"; a found local Executor adds a third option, "Use the
+  Executor already on this Mac", which asks for its API key (stored as a commander secret, never
+  shown again).
+- On continue: `config.assign { loadout: executor, scope: global }`. Then, if `ftll mcp import`
+  finds servers in this Mac's Claude Code, OpenCode, Codex or Cursor setups, one more line:
+  "Found 6 MCP servers on stapler. Add them to Executor?" with "Add all" (`config.mcp_put`, then
+  `catalog.to_executor` each, failures listed by name, never blocking) and "Not now".
+- `Skip for now ⌘.` leaves the line as "Tools: not set up" with a quiet `ink3` state; Settings can
+  finish it.
+- Never offered here: Executor Cloud. It is a hosted service; it lives only in Settings, behind its
+  own explicit choice.
+
+**Settings: a "Tools" section** (in the section list after "Models").
+
+- Card `EXECUTOR`: the status line `executor.status` gives, in the same words as `ftll mcp
+  executor` ("Executor (run by FTLL): running, 2.0.0-beta.83"), the pixel mark for its state
+  (`ok` running, `ink3` off, amber not reachable), and its next step as the card's one button
+  ("Install Executor", "Start it again", or none while running). A "Where it runs" segmented
+  control: "On stapler" (managed, default), "One you run" (a URL and an API key field), "Executor
+  Cloud" (a token field, with the one-line note "A hosted service: your tools' keys live with
+  Executor, not on stapler").
+- Card `SERVERS`: the catalog as rows (name, "local" or the host, and "In Executor" or "Not in
+  Executor" in `ink3`), each with "Test" and "Add to Executor" actions and a row menu (edit,
+  remove). "Add a server" opens a sheet with command or URL and environment or headers, where a
+  value that looks like a key becomes a secret on save ("Stored as secret:GITHUB_TOKEN"). "Import
+  from this Mac" runs the importer and lists what it found before anything is written.
+- Card `ON EVERY MACHINE`: what loadouts sync, with `executor` first. A row per machine shows
+  whether it has `executor` and whether its config is in sync (`config.status`). A server that must
+  run on each machine (local files) is added to a loadout here, with the note "Runs on each
+  machine, outside Executor".
+- Copy rules: sentence case, no em dashes, the machine's own name, figures in mono.
+
 ## 12. The v3.1 hill climb
 
 Benchmark: the `hill` scene (`crates/ftll-ui/src/scenes/hill.rs`), 1440×904 @2x, against

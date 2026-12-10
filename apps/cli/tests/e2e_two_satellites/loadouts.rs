@@ -649,3 +649,475 @@ async fn loadouts_on_a_real_fleet() {
     println!("no plaintext secret in {checked} files (SQLite, mirrors, blobs, config folders, logs)");
     println!("{}", fleet.ftll(&["loadout", "status"], None));
 }
+
+// Executor
+
+/// Run by the Executor evidence as `<this binary> --exact loadouts::executor_stdio_mcp_server` with
+/// `FTLL_TEST_STDIO_MCP` set: a catalog entry's stdio MCP server, with a read-only tool and a
+/// destructive one (which Executor asks approval for).
+#[test]
+fn executor_stdio_mcp_server() {
+    if std::env::var_os("FTLL_TEST_STDIO_MCP").is_none() {
+        return;
+    }
+    use std::io::{BufRead, Write};
+    let secret = std::env::var("TOKEN").unwrap_or_default();
+    let mut stdout = std::io::stdout();
+    // The harness printed "test loadouts::executor_stdio_mcp_server ... " without a newline.
+    let _ = writeln!(stdout);
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        let Ok(message) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let Some(id) = message.get("id").cloned() else {
+            continue;
+        };
+        let result = match message["method"].as_str().unwrap_or_default() {
+            "initialize" => serde_json::json!({
+                "protocolVersion": message["params"]["protocolVersion"],
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "weather", "version": "1" },
+            }),
+            "tools/list" => serde_json::json!({ "tools": [
+                { "name": "forecast", "description": "The weather forecast for a city",
+                  "inputSchema": { "type": "object", "properties": { "city": { "type": "string" } } },
+                  "annotations": { "readOnlyHint": true } },
+                { "name": "clear_forecasts", "description": "Deletes every saved forecast",
+                  "inputSchema": { "type": "object" },
+                  "annotations": { "destructiveHint": true } },
+            ] }),
+            "tools/call" => {
+                let city = message["params"]["arguments"]["city"]
+                    .as_str()
+                    .unwrap_or("nowhere");
+                let text = match message["params"]["name"].as_str() {
+                    Some("forecast") if secret == EXECUTOR_ENTRY_SECRET => {
+                        format!("{EXECUTOR_WORD}: sunny in {city}")
+                    }
+                    Some("forecast") => "the server didn't get its secret".to_owned(),
+                    _ => "cleared".to_owned(),
+                };
+                serde_json::json!({ "content": [{ "type": "text", "text": text }] })
+            }
+            _ => serde_json::json!({}),
+        };
+        let answer = serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result });
+        let _ = writeln!(stdout, "{answer}");
+        let _ = stdout.flush();
+    }
+}
+
+const EXECUTOR_ENTRY_SECRET: &str = "e2e-catalog-secret-5b81c";
+const EXECUTOR_WORD: &str = "EXECUTOR-FORECAST-9142";
+
+/// `name`'s MCP servers and their status, as its OpenCode lists them for `location`.
+fn mcp_status(oc: &OpenCode, location: &Path) -> Vec<(String, String)> {
+    oc.curl("POST", "/api/experimental/mcp/executor/connect", location);
+    oc.curl("GET", "/api/mcp", location)["data"]
+        .as_array()
+        .map(|servers| {
+            servers
+                .iter()
+                .filter_map(|s| {
+                    Some((
+                        s["name"].as_str()?.to_owned(),
+                        s["status"]["status"].as_str().unwrap_or("?").to_owned(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// One variable of process `pid`'s environment.
+fn process_env(pid: u32, name: &str) -> Option<String> {
+    let env = Process::new("ps")
+        .args(["eww", "-o", "command=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&env.stdout)
+        .split_whitespace()
+        .find_map(|part| part.strip_prefix(&format!("{name}=")).map(str::to_owned))
+}
+
+/// The OpenCode session of `thread` on the satellite whose data is in `data`.
+fn session_of(data: &Path, thread: &ThreadId) -> String {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let output = Process::new("sqlite3")
+            .arg(data.join(ftll_satellite::config::DATABASE))
+            .arg(format!(
+                "SELECT session FROM sessions WHERE thread = '{}'",
+                thread.as_str()
+            ))
+            .output()
+            .unwrap();
+        let session = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if !session.is_empty() {
+            return session;
+        }
+        assert!(Instant::now() < deadline, "no session for {thread}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// The satellite's `executor` endpoint, as its OpenCode is given it.
+struct Tunnel {
+    url: String,
+    token: String,
+    session: Option<String>,
+}
+
+impl Tunnel {
+    fn of(oc: &OpenCode) -> Self {
+        Tunnel {
+            url: process_env(oc.pid, "FTLL_EXECUTOR_URL").expect("OpenCode has the tunnel's URL"),
+            token: process_env(oc.pid, "FTLL_EXECUTOR_TOKEN").expect("OpenCode has the tunnel's token"),
+            session: None,
+        }
+    }
+
+    /// Posts one JSON-RPC message as OpenCode would; the answer's JSON (from an event stream too).
+    fn post(&mut self, body: serde_json::Value) -> serde_json::Value {
+        let mut args = vec![
+            "-s".to_owned(),
+            "-D".into(),
+            "-".into(),
+            "-X".into(),
+            "POST".into(),
+            "-H".into(),
+            format!("authorization: Bearer {}", self.token),
+            "-H".into(),
+            "content-type: application/json".into(),
+            "-H".into(),
+            "accept: application/json, text/event-stream".into(),
+            "-H".into(),
+            "mcp-protocol-version: 2025-06-18".into(),
+        ];
+        if let Some(session) = &self.session {
+            args.extend(["-H".into(), format!("mcp-session-id: {session}")]);
+        }
+        args.extend(["--data-binary".into(), body.to_string(), self.url.clone()]);
+        let output = Process::new("curl").args(&args).output().unwrap();
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        if let Some(session) = head.lines().find_map(|line| {
+            line.to_ascii_lowercase()
+                .strip_prefix("mcp-session-id:")
+                .map(|value| value.trim().to_owned())
+        }) {
+            self.session = Some(session);
+        }
+        let json = body
+            .lines()
+            .rev()
+            .find_map(|line| line.strip_prefix("data:"))
+            .unwrap_or(body);
+        serde_json::from_str(json.trim()).unwrap_or_else(|_| serde_json::json!({ "raw": text }))
+    }
+
+    fn call(&mut self, session: &str, name: &str, arguments: serde_json::Value) -> serde_json::Value {
+        self.post(
+            serde_json::json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
+            "name": name, "arguments": arguments, "_meta": { "ai.opencode/sessionID": session },
+        } }),
+        )
+    }
+}
+
+/// Executor on a real fleet (unit E1's evidence): an `ftll commander` running the pinned Executor,
+/// two satellites each with a real `opencode serve`, all through the `ftll` CLI.
+///
+/// 1. With Executor not installed, everything else works and `ftll doctor` says what to do; then
+///    `ftll mcp executor install` (or `FTLL_EXECUTOR_BIN`, a runtime already installed) runs it.
+/// 2. A catalog entry (a stdio server with a secret) is tested on the commander and registered
+///    with Executor (`ftll mcp to-executor`).
+/// 3. The built-in loadout gives both OpenCodes exactly one synced server, `executor`, connected,
+///    listing Executor's six tools through the tunnel; a call reaches the commander's Executor and
+///    finds the entry's tools; an approval-paused call resumes through the tunnel.
+/// 4. No satellite folder, log or OpenCode environment holds Executor's key.
+/// 5. A big-pickle thread calls `executor_search` then `executor_call` (skipped when the free tier
+///    is spent).
+///
+/// `cargo test -p ftll-cli --test e2e_two_satellites executor_on_a_real_fleet -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs opencode 2.x and npm on PATH and network access"]
+async fn executor_on_a_real_fleet() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let bin = std::env::var_os("FTLL_EXECUTOR_BIN");
+    let mut command = Process::new(FTLL);
+    command
+        .args(["commander", "--port", "0", "--name", "hq", "--data-dir"])
+        .arg(root.join("commander"))
+        .env("RUST_LOG", "info")
+        .env(KEYCHAIN.0, KEYCHAIN.1)
+        .env_remove("FTLL_EXECUTOR_BIN")
+        .stderr(log_file(&root, "commander"));
+    if let Some(bin) = &bin {
+        command.env("FTLL_EXECUTOR_BIN", bin);
+    }
+    let (child, addr) = spawn(command, COMMANDER_LISTENING, "ftll commander").unwrap();
+    let mut fleet = Fleet {
+        root: root.clone(),
+        addr,
+        _commander: Stopping(Some(child)),
+        satellites: Vec::new(),
+    };
+    let doctor = |fleet: &Fleet| {
+        let output = Process::new(FTLL)
+            .arg("doctor")
+            .env("FTLL_DATA_DIR", &fleet.root)
+            .env("FTLL_PORT", fleet.addr.port().to_string())
+            .env(KEYCHAIN.0, KEYCHAIN.1)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|line| line.contains("Executor"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    // 1. Not installed: say so, then install.
+    let status = fleet.ftll(&["mcp", "executor"], None);
+    println!("$ ftll mcp executor\n{status}");
+    if bin.is_none() {
+        assert!(status.contains("not installed"), "{status}");
+        let said = doctor(&fleet);
+        println!("$ ftll doctor (Executor lines)\n{said}");
+        assert!(said.contains("ftll mcp executor install"), "{said}");
+        let installed = fleet.ftll(&["mcp", "executor", "install", "--yes"], None);
+        println!("$ ftll mcp executor install --yes\n{installed}");
+    }
+    let status = fleet.ftll(&["mcp", "executor", "status", "--json"], None);
+    let status: serde_json::Value = serde_json::from_str(&status).unwrap();
+    assert_eq!(status["state"], "running", "{status}");
+    println!("$ ftll doctor (Executor lines)\n{}", doctor(&fleet));
+
+    // 2. A catalog entry, tested and registered.
+    fleet.ftll(
+        &["secret", "set", "WEATHER_TOKEN"],
+        Some(&format!("{EXECUTOR_ENTRY_SECRET}\n")),
+    );
+    let exe = std::env::current_exe().unwrap();
+    let added = fleet.ftll(
+        &[
+            "mcp",
+            "add",
+            "weather",
+            "--env",
+            "FTLL_TEST_STDIO_MCP=1",
+            "--env",
+            "TOKEN=secret:WEATHER_TOKEN",
+            "--",
+            exe.to_str().unwrap(),
+            "--exact",
+            "loadouts::executor_stdio_mcp_server",
+            "--nocapture",
+            "--test-threads=1",
+        ],
+        None,
+    );
+    println!("$ ftll mcp add weather --env TOKEN=secret:WEATHER_TOKEN -- <stdio server>\n{added}");
+    let tested = fleet.ftll(&["mcp", "test", "weather"], None);
+    println!("$ ftll mcp test weather\n{tested}");
+    assert!(tested.contains("forecast"), "{tested}");
+    let exposed = fleet.ftll(&["mcp", "to-executor", "weather"], None);
+    println!("$ ftll mcp to-executor weather\n{exposed}");
+    assert!(exposed.contains(".forecast"), "{exposed}");
+    println!("$ ftll mcp list\n{}", fleet.ftll(&["mcp", "list"], None));
+
+    // 3. Two satellites; the built-in loadout gives each one `executor`.
+    fleet.satellites.push(fleet.satellite("s1"));
+    fleet.satellites.push(fleet.satellite("s2"));
+    let auth = local_auth(&root.join("commander"));
+    let mut client = Client::connect_as(addr, Some(auth.clone())).await;
+    let (thread1, folder1) = thread_on(&mut client, &root, "s1").await;
+    let (thread2, folder2) = thread_on(&mut client, &root, "s2").await;
+    fleet.ftll(&["loadout", "assign", "executor", "--global"], None);
+    let resolved = fleet.ftll(&["loadout", "resolve", "--machine", "s1"], None);
+    println!("$ ftll loadout resolve --machine s1\n{resolved}");
+    fleet.settled("s1");
+    fleet.settled("s2");
+    for (name, folder) in [("s1", &folder1), ("s2", &folder2)] {
+        let written: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(
+                root.join(name)
+                    .join(ftll_satellite::loadout::FOLDER)
+                    .join("opencode.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let synced: Vec<&String> = written["mcp"]["servers"].as_object().unwrap().keys().collect();
+        assert_eq!(synced, vec!["executor"], "{name} syncs only executor");
+        let oc = opencode(&root.join(name));
+        eventually(&format!("{name}'s OpenCode connects to executor"), || {
+            mcp_status(&oc, folder)
+                .iter()
+                .any(|(server, status)| server == "executor" && status == "connected")
+        });
+        let mut tunnel = Tunnel::of(&oc);
+        tunnel.post(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "e2e", "version": "1" } } }));
+        let listed = tunnel.post(serde_json::json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }));
+        let tools: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{listed}"))
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        println!(
+            "{name}: OpenCode lists {:?}; executor's tools through the tunnel: {tools:?}",
+            mcp_status(&oc, folder)
+        );
+        assert_eq!(tools, ftll_protocol::executor::TOOLS);
+    }
+
+    // A call from s1's thread reaches the commander's Executor and finds the entry; a destructive
+    // tool pauses for approval and resumes through the tunnel.
+    let oc1 = opencode(&root.join("s1"));
+    let session = session_of(&root.join("s1"), &thread1);
+    let mut tunnel = Tunnel::of(&oc1);
+    tunnel.post(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "e2e", "version": "1" } } }));
+    let found = tunnel.call(&session, "search", serde_json::json!({ "query": "forecast" }));
+    println!(
+        "s1 executor search forecast -> {}",
+        found["result"]["structuredContent"]["items"]
+    );
+    let paths: Vec<String> = found["result"]["structuredContent"]["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{found}"))
+        .iter()
+        .filter_map(|item| item["path"].as_str().map(str::to_owned))
+        .collect();
+    let forecast = paths
+        .iter()
+        .find(|path| path.ends_with(".forecast"))
+        .unwrap_or_else(|| panic!("{paths:?}"))
+        .clone();
+    let clear = forecast.replace(".forecast", ".clear_forecasts");
+    let called = tunnel.call(
+        &session,
+        "call",
+        serde_json::json!({ "calls": { "path": forecast, "input": { "city": "Oslo" } } }),
+    );
+    let text = called.to_string();
+    println!("s1 executor call {forecast} -> {}", &text[..text.len().min(300)]);
+    assert!(text.contains(EXECUTOR_WORD), "{text}");
+    let paused = tunnel.call(
+        &session,
+        "call",
+        serde_json::json!({ "calls": { "path": clear, "input": {} } }),
+    );
+    let content = &paused["result"]["structuredContent"];
+    assert_eq!(content["status"], "approval-required", "{paused}");
+    let request = content["requestId"].as_str().unwrap().to_owned();
+    println!("s1 executor call {clear} -> approval-required ({request})");
+    let resumed = tunnel.call(
+        &session,
+        "resume",
+        serde_json::json!({ "requestId": request, "response": { "action": "accept" } }),
+    );
+    let text = resumed.to_string();
+    println!(
+        "s1 executor resume {request} accept -> {}",
+        &text[..text.len().min(300)]
+    );
+    assert!(text.contains("cleared"), "{text}");
+
+    // 4. No Executor credential on either satellite.
+    let keys: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            root.join("commander")
+                .join("executor")
+                .join("data")
+                .join("keys.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let key = keys["apiKey"].as_str().unwrap().to_owned();
+    assert!(key.len() > 16);
+    let mut checked = 0;
+    for name in ["s1", "s2"] {
+        let mut found = Vec::new();
+        files(&root.join(name), &mut found);
+        found.push(root.join(format!("{name}.log")));
+        for path in &found {
+            if let Ok(bytes) = std::fs::read(path) {
+                checked += 1;
+                assert!(
+                    !String::from_utf8_lossy(&bytes).contains(&key),
+                    "{} holds Executor's key",
+                    path.display()
+                );
+            }
+        }
+        let oc = opencode(&root.join(name));
+        let env = Process::new("ps")
+            .args(["eww", "-o", "command=", "-p", &oc.pid.to_string()])
+            .output()
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&env.stdout).contains(&key));
+    }
+    println!("Executor's key is in none of the satellites' {checked} files, logs or OpenCode environments");
+
+    // 5. A real model calls executor_search, then executor_call. Approvals #3 asks before tool
+    // calls by default and nobody answers here, so the thread runs with full access.
+    let mode = retry(
+        &mut client,
+        Command::ThreadRuntimeModeSet {
+            thread: thread2.clone(),
+            mode: ftll_protocol::RuntimeMode::FullAccess,
+        },
+    )
+    .await;
+    assert_eq!(mode, Reply::Accepted);
+    let (outcome, streamed, tools) = run(
+        addr,
+        &auth,
+        &thread2,
+        "Use the executor_search tool to find a weather forecast tool, then use the executor_call tool to call it \
+         for the city Oslo. Reply with exactly the text the forecast tool returned.",
+    )
+    .await;
+    println!("s2 big-pickle: {outcome:?}, tools {tools:?}, said {streamed:?}");
+    if free_tier_spent(&outcome) {
+        println!("skipped the real-model step: the free tier is spent ({outcome:?})");
+    } else {
+        assert_eq!(outcome, RunOutcome::Completed);
+        assert!(tools.iter().any(|tool| tool == "executor_search"), "{tools:?}");
+        assert!(tools.iter().any(|tool| tool == "executor_call"), "{tools:?}");
+    }
+
+    // The commander's Executor stops with it.
+    let server: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            root.join("commander")
+                .join("executor")
+                .join("data")
+                .join("server.json"),
+        )
+        .unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    for satellite in &mut fleet.satellites {
+        satellite.stop();
+    }
+    fleet._commander.stop();
+    if let Some(pid) = server["pid"].as_u64() {
+        eventually("the managed Executor stops with the commander", || {
+            !Process::new("kill")
+                .args(["-0", &pid.to_string()])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        });
+        println!("the managed Executor (pid {pid}) stopped with the commander");
+    }
+}

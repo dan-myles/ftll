@@ -169,6 +169,11 @@ pub enum Uplink {
     /// Answered [`crate::Reply::Blob`]; the bytes come on the ticket's lane.
     #[serde(rename = "config.blob")]
     ConfigBlob { blob: crate::lane::BlobId },
+    // Executor
+    /// An agent harness on this machine sent its `executor` MCP endpoint a request. Answered
+    /// [`crate::Reply::ExecutorMcp`] with the commander's Executor's response.
+    #[serde(rename = "executor.mcp")]
+    ExecutorMcp(crate::executor::McpRequest),
 }
 
 /// A notification a satellite sends its commander.

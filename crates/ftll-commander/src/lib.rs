@@ -24,13 +24,17 @@
 //!   forward their agents' calls to.
 //! - [`loadout`]: loadouts, assignments and secrets, and pushing each satellite its config.
 //! - [`blobs`]: content-addressed files (skill files, for now), moved on lanes.
+//! - [`executor`]: Executor, the one MCP server, run here and tunnelled to every satellite.
+//! - [`catalog`]: every MCP server definition, and the gateway that lets Executor reach them.
 //!
 //! The commander never depends on an agent backend: it runs no model (`tests/dependencies.rs`).
 
 pub mod auth;
 pub mod blobs;
+pub mod catalog;
 pub mod config;
 pub mod core;
+pub mod executor;
 pub mod listen;
 pub mod loadout;
 pub mod mirror;

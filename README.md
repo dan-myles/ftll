@@ -24,6 +24,7 @@ FTLL is written in Rust on [Rune](https://github.com/anomalyco/rune), Anomaly's 
  satellite (one per machine; `ftll satellite`)
     ├─ SQLite event log, threads, checkouts and worktrees
     ├─ the `ftll` MCP server: FTLL's own agent tools, run on the commander
+    ├─ the `executor` MCP server: a tunnel to the commander's Executor and its catalog
     └─ backends ── opencode serve   (more later: Claude Code, Codex)
 ```
 
@@ -83,6 +84,10 @@ cargo ftll loadout import --dry-run             # what agent setups this machine
 cargo ftll loadout new base && cargo ftll loadout add base skill ~/.claude/skills/pdf
 cargo ftll loadout assign base --global         # every machine gets it; `ftll loadout status` shows drift
 cargo ftll secret set GITHUB_TOKEN              # stored encrypted on the commander; reference it as secret:GITHUB_TOKEN
+cargo ftll mcp executor install                 # run Executor (pinned) on the commander, in its own folder; `ftll doctor` suggests it
+cargo ftll mcp add github --url https://api.githubcopilot.com/mcp --header 'Authorization=Bearer {secret:GITHUB_TOKEN}'
+cargo ftll mcp to-executor github               # agents reach it through the one `executor` server
+cargo ftll loadout assign executor --global     # every machine's OpenCode gets exactly that one server
 ftll service install                            # run `ftll up` from login as a launchd agent or systemd user unit
 ftll service status | logs -f | uninstall       # ...and look after it (`--role commander|satellite`, `--label`)
 scripts/bundle-macos.sh --check                 # build target/bundle/FTLL.app and check it starts its own `ftll up`

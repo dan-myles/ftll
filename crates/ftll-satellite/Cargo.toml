@@ -13,6 +13,10 @@ ftll-mcp.workspace = true
 ftll-opencode.workspace = true
 ftll-protocol.workspace = true
 ftll-store.workspace = true
+futures-util.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 notify.workspace = true
 # terminal
 portable-pty.workspace = true

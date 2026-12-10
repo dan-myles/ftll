@@ -109,6 +109,8 @@ impl Core {
                 &crate::auth::TRUST,
                 &crate::tools::TOOLS,
                 &crate::loadout::CONFIG,
+                &crate::executor::EXECUTOR,
+                &crate::catalog::CATALOG,
             ],
         )?;
         let registry = Registry::load(store.conn())?;

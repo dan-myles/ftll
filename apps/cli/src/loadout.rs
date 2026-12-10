@@ -255,7 +255,7 @@ fn command(args: Vec<String>) -> Result<(), Failure> {
     }
 }
 
-fn print_json(value: &impl serde::Serialize) -> Result<(), Failure> {
+pub fn print_json(value: &impl serde::Serialize) -> Result<(), Failure> {
     let text = serde_json::to_string_pretty(value).map_err(|error| Failure::failed(error.to_string()))?;
     println!("{text}");
     Ok(())
@@ -311,7 +311,7 @@ fn scopes(scopes: &[Scope]) -> String {
 }
 
 /// Prints `rows` as columns under `header`.
-fn table(header: &[&str], rows: &[Vec<String>]) {
+pub fn table(header: &[&str], rows: &[Vec<String>]) {
     let mut widths: Vec<usize> = header.iter().map(|h| h.len()).collect();
     for row in rows {
         for (i, cell) in row.iter().enumerate() {
@@ -515,7 +515,7 @@ pub fn confirm(question: &str, default: bool) -> Result<bool, Failure> {
     })
 }
 
-fn pair(text: &str, flag: &str) -> Result<(String, String), Failure> {
+pub fn pair(text: &str, flag: &str) -> Result<(String, String), Failure> {
     text.split_once('=')
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .ok_or_else(|| Failure::Usage(format!("{flag} takes KEY=VALUE, not {text:?}")))
@@ -523,7 +523,7 @@ fn pair(text: &str, flag: &str) -> Result<(String, String), Failure> {
 
 /// Moves values that look like secrets into the commander's secret store, returning the value
 /// to keep in the item.
-fn secretize(server: &str, key: &str, value: String, moved: &mut Vec<(String, String)>) -> String {
+pub fn secretize(server: &str, key: &str, value: String, moved: &mut Vec<(String, String)>) -> String {
     if import::looks_secret(key, &value) {
         let name = import::item_name(&format!("{server}_{key}"))
             .to_ascii_uppercase()
@@ -967,6 +967,7 @@ fn describe(item: &Item) -> String {
         Item::Mcp(server) => match &server.transport {
             Transport::Local { command, .. } => format!("local: {}", command.join(" ")),
             Transport::Remote { url, .. } => format!("remote: {url}"),
+            Transport::Executor => "the commander's Executor, through FTLL".into(),
         },
         Item::Skill(skill) => {
             let bytes: u64 = skill.files.iter().map(|file| file.size).sum();

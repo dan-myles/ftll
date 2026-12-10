@@ -198,7 +198,9 @@ impl MachineCommand {
             | C::Hub(_)
             | C::Automation(_)
             | C::Captain(_)
-            | C::Tool(_) => Target::Commander,
+            | C::Tool(_)
+            | C::Executor(_)
+            | C::Catalog(_) => Target::Commander,
         }
     }
 }

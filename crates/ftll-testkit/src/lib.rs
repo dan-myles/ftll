@@ -742,6 +742,9 @@ pub struct Daemon {
     pub tools: ftll_mcp::Endpoint,
     /// Where its uplink, once dialed, puts its link for tool calls.
     pub uplink: ftll_satellite::mcp::UplinkSlot,
+    // Executor
+    /// The `executor` tunnel this satellite serves its agents.
+    pub executor: ftll_mcp::Endpoint,
     // Loadouts
     /// Applies the config its commander pushes, into `<data>/opencode`.
     pub loadout: Arc<ftll_satellite::loadout::Applier>,
@@ -799,8 +802,15 @@ impl Daemon {
             uplink.clone(),
         ));
         let token = tools.token.clone();
+        let tunnel_host = host.clone();
         let serve_tools = tokio::spawn(async move {
             let _ = ftll_satellite::mcp::serve(bound, token, host).await;
+        });
+        // Executor
+        let (bound, executor) = ftll_mcp::http::bind().await.unwrap();
+        let (token, slot) = (executor.token.clone(), uplink.clone());
+        let serve_executor = tokio::spawn(async move {
+            let _ = ftll_satellite::executor::serve(bound, token, tunnel_host, slot).await;
         });
         *backend.tools.lock().unwrap() = Some(tools.clone());
         // Loadouts
@@ -823,9 +833,10 @@ impl Daemon {
             orchestrator,
             tools,
             uplink,
+            executor,
             loadout,
             restarts,
-            tasks: vec![follow, serve, titles, serve_tools],
+            tasks: vec![follow, serve, titles, serve_tools, serve_executor],
         }
     }
 

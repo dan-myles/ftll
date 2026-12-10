@@ -15,8 +15,9 @@
 //! - [`git`]: where a thread works, its git status, branches, worktrees and diffs.
 //! - [`terminal`]: integrated terminals: their ids, sizes and the frames on their lanes.
 //! - The commander's subjects, one module each: [`machine`] (the registry and the satellite
-//!   uplink), [`placement`], [`config`] (loadouts), [`hub`], [`automation`], [`captain`]. Each has
-//!   its own `Command` and `Event`, wrapped by [`Command`] and [`Event`].
+//!   uplink), [`placement`], [`config`] (loadouts), [`executor`], [`catalog`] (MCP servers into Executor), [`hub`],
+//!   [`automation`], [`captain`]. Each has its own
+//!   `Command` and `Event`, wrapped by [`Command`] and [`Event`].
 //! - [`tool`]: FTLL's agent tools: a call on its way from a satellite to the commander, and the
 //!   questions agents ask the user.
 //!
@@ -25,9 +26,11 @@
 
 pub mod automation;
 pub mod captain;
+pub mod catalog;
 pub mod command;
 pub mod config;
 pub mod event;
+pub mod executor;
 pub mod git;
 pub mod hub;
 pub mod ids;
@@ -78,10 +81,12 @@ use serde::{Deserialize, Serialize};
 /// 16: runtime modes and grants, questions, project trust, and threads waiting on the user.
 /// 17: loadouts: `config.*` commands, replies and events, `config.apply` to satellites, and the
 /// `config.blob` uplink.
-/// 18: taken by the executor (E1).
+/// 18: unused (once held for the executor, E1, which landed after 19).
 /// 19: git actions and pull requests: `git.message`, `git.action`, `git.forge`, `git.pr_*`,
 /// `Thread::pr` with the `thread.pr_*` events, and `WorkspaceChoice::PullRequest`.
-pub const PROTOCOL_VERSION: u32 = 19;
+/// 20: Executor and the MCP catalog: `executor.*` and `catalog.*` commands, replies and events,
+/// the `executor.mcp` uplink and its reply, and the `executor` MCP transport.
+pub const PROTOCOL_VERSION: u32 = 20;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

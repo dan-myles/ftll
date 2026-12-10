@@ -867,3 +867,6 @@ fn machine(id: &str) -> MachineId {
 // Loadouts (unit C6): in this binary rather than one of their own, to keep test links few.
 #[path = "tools/loadouts.rs"]
 mod loadouts;
+// Executor (unit E1), for the same reason.
+#[path = "tools/executor.rs"]
+mod executor;

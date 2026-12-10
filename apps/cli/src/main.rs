@@ -13,6 +13,7 @@
 //! ftll doctor [--port N] [--data-dir D] [--opencode-bin P] [--label L] [--app P]
 //! ftll loadout list | show | new | edit | add | rm | assign | unassign | resolve | status | sync | import | export | apply-dir
 //! ftll secret set NAME | list | rm NAME
+//! ftll mcp list | show | add | rm | test | to-executor | import | executor
 //! ftll --version
 //! ```
 //!
@@ -24,6 +25,7 @@
 
 mod doctor;
 mod loadout;
+mod mcp;
 mod secret;
 mod service;
 mod shell_path;
@@ -52,6 +54,7 @@ commands:
   doctor      check that this machine can run FTLL
   loadout     agent config (MCP servers, skills, agents, rules) kept on the commander and pushed to every machine
   secret      secrets loadouts reference, kept encrypted on the commander
+  mcp         MCP servers kept on the commander, and Executor, the one MCP server every machine gets
   --version   print the version
 
 ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--commander ADDR]
@@ -64,7 +67,8 @@ ftll up [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME]
 ftll service install [--role up|commander|satellite] [--label LABEL] [--data-dir PATH] [-- ROLE FLAGS…] | uninstall | status | logs [-f]
 ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [--app PATH]
 ftll loadout list | show NAME | new NAME | edit NAME | add NAME KIND SPEC | rm NAME ITEM | assign NAME | status | import (see `ftll loadout help`)
-ftll secret set NAME | list | rm NAME";
+ftll secret set NAME | list | rm NAME
+ftll mcp list | show NAME | add NAME ... | test NAME | to-executor NAME | import | executor (see `ftll mcp help`)";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -99,6 +103,13 @@ fn main() -> ExitCode {
             _ => loadout::run(rest),
         },
         "secret" | "secrets" => secret::run(rest),
+        "mcp" => match rest.first().map(String::as_str) {
+            Some("help" | "--help" | "-h") => {
+                println!("{}", mcp::USAGE);
+                ExitCode::SUCCESS
+            }
+            _ => mcp::run(rest),
+        },
         "service" => service::run(rest),
         other => {
             eprintln!("ftll: unknown command {other}\n{USAGE}");

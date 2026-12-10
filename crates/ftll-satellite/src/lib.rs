@@ -18,12 +18,14 @@
 //! - [`trust`]: how this satellite reaches its commander and proves who it is.
 //! - [`layout`]: where `ftll up` keeps this satellite's data, and moving the old layout there.
 //! - [`mcp`]: the `ftll` MCP server its agents call, and forwarding their calls to the commander.
+//! - [`executor`]: the `executor` MCP server its agents call, tunnelled to the commander's Executor.
 //! - [`loadout`]: applying the config the commander pushes: skills, rules, agents, MCP servers and
 //!   settings in a folder `opencode serve` reads, and secrets in its environment.
 
 pub mod approvals;
 pub mod backends;
 pub mod config;
+pub mod executor;
 pub mod git;
 pub mod layout;
 pub mod loadout;
@@ -88,6 +90,8 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
 ) -> std::io::Result<()> {
     // Agent tools: the endpoint is bound first, so OpenCode starts configured with it.
     let (tools, endpoint) = ftll_mcp::http::bind().await?;
+    // Executor: so is the tunnel, which both servers find through their environment.
+    let (executor, executor_endpoint) = ftll_mcp::http::bind().await?;
     let opencode_home = config.data_dir.join(config::OPENCODE_HOME);
     std::fs::create_dir_all(opencode_home.join("config").join("opencode"))?;
     if !opencode_home.join("config.json").exists() {
@@ -129,12 +133,25 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
         let (native, theirs) = ftll_opencode::config::with_config_file(native, &config_file);
         let (restricted, _) = ftll_opencode::config::with_config_file(restricted, &config_file);
         user_file = theirs;
-        (native, restricted)
+        // Executor
+        let tunnel = |mut server: ftll_opencode::ServerConfig| {
+            server.env.push((
+                ftll_opencode::config::EXECUTOR_URL.into(),
+                executor_endpoint.url.clone().into(),
+            ));
+            server.env.push((
+                ftll_opencode::config::EXECUTOR_TOKEN.into(),
+                executor_endpoint.token.clone().into(),
+            ));
+            server
+        };
+        (tunnel(native), tunnel(restricted))
     });
     let restarter = loadout::RestarterSlot::default();
     let setup = Setup {
         user_file,
         restarter: restarter.clone(),
+        executor: Some((executor, executor_endpoint)),
     };
     run_inner(
         config,
@@ -165,6 +182,9 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
 struct Setup {
     user_file: Option<std::path::PathBuf>,
     restarter: loadout::RestarterSlot,
+    // Executor
+    /// The tunnel's listener and endpoint, bound before the backend was configured.
+    executor: Option<(TcpListener, ftll_mcp::Endpoint)>,
 }
 
 /// As [`run`], with the agent backend `start` makes from the sessions this satellite's threads
@@ -317,7 +337,19 @@ where
         server.machine.clone(),
         server.uplink.clone(),
     ));
-    tokio::spawn(mcp::serve(tools, endpoint.token, host));
+    tokio::spawn(mcp::serve(tools, endpoint.token, host.clone()));
+    // Executor: the tunnel to the commander's, for this machine's agents.
+    let (executor, executor_endpoint) = match setup.executor {
+        Some(bound) => bound,
+        None => ftll_mcp::http::bind().await?,
+    };
+    tracing::info!(url = %executor_endpoint.url, "executor tunnel listening");
+    tokio::spawn(executor::serve(
+        executor,
+        executor_endpoint.token,
+        host,
+        server.uplink.clone(),
+    ));
     // Commander: dial out to it beside serving clients. Refused for good, the satellite still runs.
     if let Some(dialer) = uplink {
         let server = server.clone();

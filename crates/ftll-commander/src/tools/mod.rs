@@ -384,7 +384,7 @@ fn keep(
 
 /// `thread` as a caller, if the mirror of `machine`'s log holds it. A thread only just made may
 /// not be mirrored yet, so it is waited for, briefly.
-async fn caller(
+pub(crate) async fn caller(
     commander: &Arc<Commander>,
     machine: &MachineId,
     thread: &ThreadId,

@@ -83,6 +83,9 @@ pub struct Commander {
     tools: crate::tools::Tools,
     // Loadouts
     loadouts: crate::loadout::Loadouts,
+    // Executor
+    executor: Arc<crate::executor::Executor>,
+    catalog: crate::catalog::Catalog,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -128,8 +131,14 @@ impl Commander {
             network: std::sync::OnceLock::new(),
             tools: crate::tools::Tools::default(),
             loadouts: crate::loadout::Loadouts::new(&data, core_log),
+            executor: Arc::new(crate::executor::Executor::new(&data)),
+            catalog: crate::catalog::Catalog::default(),
         });
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
+        // Executor: its gateway first, so entries registered with it answer once it runs.
+        crate::catalog::start(&commander).await;
+        let starting = commander.clone();
+        tokio::spawn(async move { crate::executor::Executor::start(&starting).await });
         Ok(commander)
     }
 
@@ -189,6 +198,20 @@ impl Commander {
     /// Loadouts: config pushed to satellites, and the blobs skills live in.
     pub fn loadouts(&self) -> &crate::loadout::Loadouts {
         &self.loadouts
+    }
+
+    /// Executor: the one MCP server, run or reached from here.
+    pub fn executor(&self) -> &crate::executor::Executor {
+        &self.executor
+    }
+
+    pub(crate) fn executor_arc(&self) -> &Arc<crate::executor::Executor> {
+        &self.executor
+    }
+
+    /// The MCP catalog's live state: its gateway.
+    pub fn catalog(&self) -> &crate::catalog::Catalog {
+        &self.catalog
     }
 
     /// Runs `f` on the state, under the lock, on the blocking pool.

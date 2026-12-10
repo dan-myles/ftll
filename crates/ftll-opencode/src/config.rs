@@ -39,6 +39,14 @@ pub const FILE: &str = "opencode.json";
 pub const SKILLS: &str = "skills";
 /// Where rules go in that folder, one file each.
 pub const RULES: &str = "rules";
+// Executor
+/// The variable holding the satellite's loopback `executor` endpoint, set on `opencode serve`.
+pub const EXECUTOR_URL: &str = "FTLL_EXECUTOR_URL";
+/// The variable holding that endpoint's bearer token (not an Executor credential: it opens only
+/// the satellite's own tunnel).
+pub const EXECUTOR_TOKEN: &str = "FTLL_EXECUTOR_TOKEN";
+/// How long an Executor call may take, in milliseconds: approvals and long programs wait.
+pub const EXECUTOR_TIMEOUT_MS: u64 = 20 * 60 * 1000;
 
 /// `config` reading FTLL's config file at `file`. Returns the file the user had named in
 /// `OPENCODE_CONFIG` themselves, if any: FTLL's file takes its place, so its content is merged
@@ -239,6 +247,17 @@ pub fn render(
                         }
                         entry
                     }
+                    // Executor: the satellite's tunnel, whose address and token OpenCode has in
+                    // its environment. Its six tools are plain tools (`executor_search`), not
+                    // wrapped again in OpenCode's own code mode.
+                    Transport::Executor => json!({
+                        "type": "remote",
+                        "url": format!("{{env:{EXECUTOR_URL}}}"),
+                        "headers": { "Authorization": format!("Bearer {{env:{EXECUTOR_TOKEN}}}") },
+                        "oauth": false,
+                        "codemode": false,
+                        "timeout": { "execution": EXECUTOR_TIMEOUT_MS },
+                    }),
                 };
                 if server.disabled || missing {
                     entry["disabled"] = true.into();
@@ -373,6 +392,25 @@ mod tests {
         assert_eq!(config["agents"]["reviewer"]["mode"], "subagent");
         assert_eq!(config["model"], "opencode/big-pickle");
         assert!(config["mcp"]["servers"]["github"].get("disabled").is_none());
+    }
+
+    #[test]
+    fn the_executor_item_points_at_the_satellites_tunnel() {
+        let items = vec![Item::Mcp(McpServer {
+            name: "executor".into(),
+            transport: Transport::Executor,
+            disabled: false,
+            broker: Vec::new(),
+        })];
+        let config = render(&items, Path::new("/ftll"), None, |_| true, "deadbolt");
+        let server = &config["mcp"]["servers"]["executor"];
+        assert_eq!(server["type"], "remote");
+        assert_eq!(server["url"], "{env:FTLL_EXECUTOR_URL}");
+        assert_eq!(
+            server["headers"]["Authorization"],
+            "Bearer {env:FTLL_EXECUTOR_TOKEN}"
+        );
+        assert_eq!(server["codemode"], false);
     }
 
     #[test]

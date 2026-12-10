@@ -223,6 +223,8 @@ impl Item {
                             }
                         }
                     }
+                    // Executor
+                    Transport::Executor => {}
                 }
                 // Deadbolt
                 if !server.broker.is_empty() && !matches!(server.transport, Transport::Local { .. }) {
@@ -474,6 +476,7 @@ impl McpServer {
         let (env, headers) = match &self.transport {
             Transport::Local { env, .. } => (Some(env), None),
             Transport::Remote { headers, .. } => (None, Some(headers)),
+            Transport::Executor => (None, None),
         };
         env.into_iter()
             .flat_map(|env| env.values())
@@ -498,6 +501,11 @@ pub enum Transport {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         headers: BTreeMap<String, String>,
     },
+    // Executor
+    /// The commander's Executor, reached through the satellite's tunnel (`crate::executor`). The
+    /// built-in loadout `executor` holds the one item of this kind; the satellite fills in its
+    /// endpoint.
+    Executor,
 }
 
 /// A skill: a folder with `SKILL.md` and any files beside it, each stored as a blob.

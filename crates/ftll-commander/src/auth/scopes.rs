@@ -110,6 +110,11 @@ fn command_scope(command: &Command) -> Scope {
             tool::Command::Questions => Scope::Read,
             tool::Command::Answer { .. } => Scope::Operate,
         },
+        // Executor and the catalog: reading needs `read`; the rest starts servers on the
+        // commander or changes what every machine's agents reach, so it needs `admin`.
+        Command::Executor(command) if command.changes() => Scope::Admin,
+        Command::Catalog(command) if command.changes() => Scope::Admin,
+        Command::Executor(_) | Command::Catalog(_) => Scope::Read,
     }
 }
 
