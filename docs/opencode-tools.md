@@ -10,7 +10,7 @@ This audit is of OpenCode 2.4.6 (b774eac), `packages/core/src/tool`, and FTLL ru
 version (`http::OPENCODE_VERSION`, checked every time a server starts, restarts included): a
 later version could replace a hidden tool without changing any count FTLL can see. The live test
 `the_model_is_offered_only_tools_that_ask_ftll_or_only_read` in
-`crates/ftll-opencode/tests/live.rs` reads what a real `opencode serve` offers the model under
+`crates/ftll-opencode/tests/it/live.rs` reads what a real `opencode serve` offers the model under
 these rules. It fails on any direct tool, Code Mode namespace, larger namespace or named Code Mode
 tool that isn't listed here. The same check, run on a session without the denies, catches the
 denied tools, which shows the check can see them.

@@ -1,0 +1,12 @@
+//! The crate's integration tests, in one binary: each extra binary links the whole crate
+//! graph again. Add a module here, not a file under `tests/`.
+
+mod dependencies;
+mod latency;
+mod mirror;
+mod mirror_simulation;
+mod outbox_simulation;
+mod recovery;
+mod routing;
+mod terminals;
+mod tools;

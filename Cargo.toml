@@ -109,6 +109,9 @@ accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e9
 
 [profile.dev.package."*"]
 opt-level = 2
+# Backtraces through dependencies keep file and line; their variables aren't kept. Full debug info
+# for every dependency was a third of a cold build and 2 GB of target/.
+debug = "line-tables-only"
 
 # Rune's builder is generic, so most UI code is compiled in ftll-ui itself. At opt-level 0 a
 # 500-thread sidebar takes 2.2 ms to build on CI; at 1 it takes about what release does.
@@ -117,4 +120,9 @@ opt-level = 1
 
 # The design system's parts build every row ftll-ui draws, so they get the same treatment.
 [profile.dev.package.ftll-design]
+opt-level = 1
+
+# The store decodes every event it reads (serde_json, monomorphized here), and the simulations read
+# hundreds of thousands. At opt-level 0 that was most of their run time.
+[profile.dev.package.ftll-store]
 opt-level = 1

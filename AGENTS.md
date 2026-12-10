@@ -38,6 +38,21 @@ Run `cargo fmt --all`, `cargo lint` and `cargo test --workspace` before calling 
 - Workspace dependencies only: add versions to the root `[workspace.dependencies]`, then
   `dep.workspace = true` in the crate.
 
+## Tests and build time
+
+- One integration-test binary per crate: `tests/it/main.rs`, with a module per subject in
+  `tests/it/<module>.rs`. Never add a file directly under `tests/`; each one is another binary
+  that links the whole crate graph. Run one module with `cargo test -p <crate> --test it <module>::`.
+  A test that starts this binary as a child picks its entry with `--exact <module>::<name>`; an
+  entry several modules share goes in `main.rs`.
+- Prefer a few high-value tests over many tiny ones. Test behaviour at the highest level that is
+  still fast and deterministic, and don't repeat an assertion another test already makes.
+- Wall-clock budgets run in release only:
+  `#[cfg_attr(debug_assertions, ignore = "wall-clock budget, release only: <command>")]`.
+- No sleeps in tests. Wait on an event or a condition, and give every wait a generous limit (60 s)
+  that only a real hang reaches. Hold a port you reserve until the code under test takes it.
+- Simulation, race, crash and e2e tests stay; they are the high-value ones.
+
 ## Agent setup
 
 - Repo skills live in `.agents/skills/`; `.claude/skills` is a symlink to it. Don't duplicate skills.

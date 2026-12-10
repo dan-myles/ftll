@@ -57,8 +57,6 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 const ID: &str = "opencode";
-const FIRST_RESTART: Duration = Duration::from_secs(1);
-const MAX_RESTART: Duration = Duration::from_secs(30);
 /// A server that ran this long before exiting counts as having worked: the next restart is quick.
 const STABLE: Duration = Duration::from_secs(60);
 /// How long a planned restart waits for the old server to be gone.
@@ -359,7 +357,8 @@ async fn supervise(
     shared: Arc<Shared>,
     mut planned: tokio::sync::mpsc::UnboundedReceiver<Restart>,
 ) {
-    let mut backoff = FIRST_RESTART;
+    let (first, max) = config.restart;
+    let mut backoff = first;
     let mut started = tokio::time::Instant::now();
     let mut open = true;
     loop {
@@ -388,7 +387,7 @@ async fn supervise(
                         let _ = done.send(Err(error));
                         loop {
                             tokio::time::sleep(backoff).await;
-                            backoff = (backoff * 2).min(MAX_RESTART);
+                            backoff = (backoff * 2).min(max);
                             match Server::start(&config).await {
                                 Ok((next, client)) => {
                                     shared.server_up(Arc::new(client.clone()), Some(client)).await;
@@ -412,11 +411,11 @@ async fn supervise(
         shared.server_down(&message).await;
         drop(server);
         if started.elapsed() >= STABLE {
-            backoff = FIRST_RESTART;
+            backoff = first;
         }
         server = loop {
             tokio::time::sleep(backoff).await;
-            backoff = (backoff * 2).min(MAX_RESTART);
+            backoff = (backoff * 2).min(max);
             match Server::start(&config).await {
                 Ok((server, client)) => {
                     tracing::debug!(base = client.base(), "switching to the restarted server");

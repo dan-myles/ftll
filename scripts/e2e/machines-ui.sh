@@ -6,4 +6,4 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 cargo build -p ftll-desktop -p ftll-cli
-cargo test -p ftll-cli --test routing the_app_pairs_a_third_satellite -- --ignored --nocapture
+cargo test -p ftll-cli --test it routing::the_app_pairs_a_third_satellite -- --ignored --nocapture

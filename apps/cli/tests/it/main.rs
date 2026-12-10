@@ -1,0 +1,24 @@
+//! The crate's integration tests, in one binary: each extra binary links the whole crate
+//! graph again. Add a module here, not a file under `tests/`.
+
+mod commander;
+mod e2e_approvals;
+mod e2e_delegate;
+mod e2e_first_session;
+mod e2e_git;
+mod e2e_transcript;
+mod e2e_two_satellites;
+mod fleet;
+mod routing;
+mod satellite;
+mod signals;
+mod trust;
+mod up;
+
+/// The entry `Launcher::this_test_binary("scripted_satellite")` starts in a child process: a
+/// satellite on the scripted backend. It must stay at the binary's root, where `--exact` finds it.
+/// Run as a test, it returns at once.
+#[test]
+fn scripted_satellite() {
+    ftll_testkit::scripted::satellite_entry();
+}

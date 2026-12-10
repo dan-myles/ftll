@@ -105,20 +105,20 @@ Budgets on the wall clock need optimised code and a quiet machine, so their test
 debug builds and run in release:
 
 ```sh
-cargo test --release -p ftll-design --test design streaming -- --nocapture   # a streaming thread's frame budget
-cargo test --release -p ftll-testkit --test link_latency -- --nocapture      # chat p99 under 5 ms while a 100 MB blob moves, or a terminal floods
-cargo test --release -p ftll-commander --test latency -- --nocapture         # the commander adds under 2 ms at p99
+cargo test --release -p ftll-design --test it design::streaming -- --nocapture   # a streaming thread's frame budget
+cargo test --release -p ftll-testkit --test it link_latency:: -- --nocapture      # chat p99 under 5 ms while a 100 MB blob moves, or a terminal floods
+cargo test --release -p ftll-commander --test it latency:: -- --nocapture         # the commander adds under 2 ms at p99
 cargo test --release -p ftll-ui --lib terminal::tests::frame_budget -- --nocapture  # a 50k-line cat and top-like redraws under 2 ms a frame
 cargo test --release -p ftll-ui --lib a_sidebar_of_500_threads -- --nocapture # a 500-thread sidebar builds in under 2 ms
-cargo test --release -p ftll-link --test lane_load -- --nocapture            # over iroh: chat p99 under 5 ms beside a 100 MB lane, and relayed throughput
+cargo test --release -p ftll-link --test it lane_load:: -- --nocapture            # over iroh: chat p99 under 5 ms beside a 100 MB lane, and relayed throughput
 ```
 
 The deterministic simulations run 2,000 seeds in `cargo test`; run the long ones once in release
 (`FTLL_SIM_THREADS` caps the threads):
 
 ```sh
-FTLL_SIM_SEEDS=50000 FTLL_SIM_THREADS=6 cargo test --release -p ftll-commander --test simulation -- --nocapture
-FTLL_SIM_SEEDS=50000 FTLL_SIM_THREADS=6 cargo test --release -p ftll-commander --test outbox_simulation -- --nocapture
+FTLL_SIM_SEEDS=50000 FTLL_SIM_THREADS=6 cargo test --release -p ftll-commander --test it mirror_simulation:: -- --nocapture
+FTLL_SIM_SEEDS=50000 FTLL_SIM_THREADS=6 cargo test --release -p ftll-commander --test it outbox_simulation:: -- --nocapture
 ```
 
 `ftll up` keeps its data in `~/.ftll/commander` and `~/.ftll/satellite` (`FTLL_DATA_DIR` moves the

@@ -92,7 +92,7 @@ onboarding on (the hero's mark shrinks into the title row).
 
 `cargo test -p ftll-design` runs the design tests: the token-only source lint, the rendered-tree
 lint over every scene in both appearances, contrast on every ground, the streaming frame budget
-(release only: `cargo test --release -p ftll-design --test design streaming`), idle scenes
+(release only: `cargo test --release -p ftll-design --test it design::streaming`), idle scenes
 drawing nothing, live dither stepping at 12 fps, reveals ending, no amber when nothing waits, the
 brand being the FTLL mark, ticks travelling, labels decoding, and the hero's mark moving into the
 title row. To hold another crate to the tokens:

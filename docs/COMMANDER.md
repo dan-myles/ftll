@@ -541,10 +541,10 @@ run on each machine (local file tools) still go in a loadout directly.
   [status]|install|off|use managed|use URL [--key-secret NAME]|use cloud --key-secret NAME`, with
   `--json`; `ftll doctor` says whether Executor runs, what to run next, and whether an Executor of
   the user's own listens on 4312.
-- **Evidence.** `crates/ftll-commander/tests/tools/executor.rs` (in the `tools` binary: the tunnel
+- **Evidence.** `crates/ftll-commander/tests/it/tools/executor.rs` (module `tools::executor` of the `it` binary: the tunnel
   against a stand-in Executor checking the bearer, streams on a lane, approvals, the built-in
   loadout's file, no key on the satellite; a stdio catalog entry with a `secret:` env tested and
-  reached by the stand-in through the gateway). `apps/cli/tests/e2e_two_satellites/loadouts.rs` `executor_on_a_real_fleet` (ignored): a
+  reached by the stand-in through the gateway). `apps/cli/tests/it/e2e_two_satellites/loadouts.rs` `executor_on_a_real_fleet` (ignored): a
   real commander with the real install of `executor@2.0.0-beta.83`, two satellites with real
   `opencode serve`.
 - **Not yet:** a card of its own for Executor's approval prompts (approvals #3 is in; see above); settings and onboarding screens

@@ -885,7 +885,9 @@ pub struct Client {
     killed: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
-const WAIT: Duration = Duration::from_secs(10);
+/// How long a test client waits for a reply or a stream item: long enough that only a real hang
+/// fails, on a machine loaded by parallel builds.
+const WAIT: Duration = Duration::from_secs(60);
 
 /// How a test client presents itself.
 pub fn client_config() -> LinkConfig {

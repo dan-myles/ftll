@@ -5,4 +5,4 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 opencode --version
-exec cargo test -p ftll-cli --test e2e_approvals -- --ignored --nocapture
+exec cargo test -p ftll-cli --test it e2e_approvals:: -- --ignored --nocapture

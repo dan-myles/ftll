@@ -120,7 +120,7 @@ Bulk bytes ride **lanes** on the same stream with per-lane credit, so a transfer
 control frame by more than one 64 KB chunk. Today's use is blobs: `blob.put` (the app opens a lane;
 the satellite hashes the bytes into `blobs/tmp/` and moves them to `blobs/<sha256>` only when size and
 hash match) and `blob.get` (the satellite opens a lane and streams the file). A 100 MB blob moving
-while a reply streams keeps chat delta p99 under 5 ms (`ftll-testkit/tests/link_latency.rs`).
+while a reply streams keeps chat delta p99 under 5 ms (`ftll-testkit/tests/it/link_latency.rs`).
 
 `ftll-client` keeps its link up with `ftll-link`'s `Reconnect` (jittered backoff from 200 ms to 5 s)
 and, on every new link, resubscribes from its cursors, resends unanswered commands and restarts
@@ -166,7 +166,7 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
   between the two commits is finished when the commander next opens, before it serves anything.
 - **Threads** are served from the mirror in the satellite's seq space, also while it is offline;
   `ThreadSnapshot.log` names the log.
-- The deterministic mirror simulation (`crates/ftll-commander/tests/simulation.rs`, same knobs as
+- The deterministic mirror simulation (`crates/ftll-commander/tests/it/mirror_simulation.rs`, same knobs as
   the satellite's) drops and re-links satellites, restarts and crashes the commander, wipes
   satellites and follows threads and the shell through it all.
 
@@ -318,7 +318,7 @@ OS threads of its own (read, write from a bounded queue, wait), never a Tokio wo
   offset is gone. Output frames go at the lane's pace straight from the history, so nothing buffers
   beyond it: an app that falls behind the history gets a reset and the history again. Input bytes
   come back on the same lane. A terminal running `yes` keeps chat delta p99 under 1 ms on the same
-  link, flowing or stalled (`ftll-testkit/tests/link_latency.rs`).
+  link, flowing or stalled (`ftll-testkit/tests/it/link_latency.rs`).
 - **Through the commander** (`ftll-commander/src/server/terminals.rs`), a terminal request goes
   to the machine whose log holds the thread, under the app's request id. For an attach the
   commander accepts the satellite's lane, opens one of its own to the app and copies chunks
@@ -535,13 +535,13 @@ Reads have a deadline (connect 5 s, request 30 s, opening the stream 10 s includ
 server start 30 s in all). Requests whose effect can land after FTLL stops waiting (a prompt, an
 interrupt, a withdrawal) have none past connecting: they answer, or their connection or server
 dies. It is tested against a captured real stream (`tests/fixtures`), a
-scripted server (`tests/stream.rs`), a stand-in server process (`tests/supervise.rs`), and the
+scripted server (`tests/it/stream.rs`), a stand-in server process (`tests/it/supervise.rs`), and the
 simulation below. The OpenAPI spec of the pinned OpenCode version is in
 `crates/ftll-opencode/openapi/`.
 
 ## Simulation
 
-`crates/ftll-satellite/tests/simulation` is the merge gate for the session and run lifecycle. A seeded,
+`crates/ftll-satellite/tests/it/simulation` is the merge gate for the session and run lifecycle. A seeded,
 in-process OpenCode 2.4.6 (`world`, modelled on its source) drives the real orchestrator (with its
 store inline, `Orchestrator::new_inline`) and the OpenCode backend's session tasks
 (`OpenCode::with_api`) on a single-threaded runtime with a paused clock, so a seed is one exact
@@ -597,11 +597,11 @@ the held bytes stay within their budget after every action. Settling waits until
 server is out and no child's report waits, so a slow read-back can't land after the checks.
 `FTLL_SIM_KEYS` adds backend keys and parents to a replayed seed's trace.
 
-`cargo test -p ftll-satellite --test simulation` runs seeds 0 to 1,999 (about 30 s with 18 threads) plus the scripted
+`cargo test -p ftll-satellite --test it simulation::` runs seeds 0 to 1,999 (about 30 s with 18 threads) plus the scripted
 regressions in `scenarios.rs`, one per bug found. The eighth review's probes of the session task
-are kept as tests too: `crates/ftll-opencode/tests/probes.rs`, the timed-out interrupt in
-`tests/stream.rs`, and `crates/ftll-satellite/tests/sparse_bodies.rs`. `cargo test --release -p ftll-satellite
---test simulation -- --ignored` runs 50,000 seeds (about 12 minutes in release with 18 threads). `FTLL_SIM_SEEDS`,
+are kept as tests too: `crates/ftll-opencode/tests/it/probes.rs`, the timed-out interrupt in
+`tests/it/stream.rs`, and `crates/ftll-satellite/tests/it/sparse_bodies.rs`. `cargo test --release -p ftll-satellite
+--test it simulation:: -- --ignored` runs 50,000 seeds (about 12 minutes in release with 18 threads). `FTLL_SIM_SEEDS`,
 `FTLL_SIM_FIRST` and `FTLL_SIM_SEED` widen it or replay one seed with its full history;
 `FTLL_SIM_THREADS` sets how many seeds run at once (a third of the cores by default). Add a
 scenario for every bug it finds.

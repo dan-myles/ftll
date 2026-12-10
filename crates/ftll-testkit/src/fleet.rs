@@ -31,8 +31,9 @@ pub const UP_LISTENING: &str = "ftll up listening on ";
 /// The environment every process a fleet starts gets: the file keychain, never the real one.
 pub const KEYCHAIN: (&str, &str) = ("FTLL_KEYCHAIN", "file");
 
-/// How long a machine may take to start listening.
-const START: Duration = Duration::from_secs(20);
+/// How long a machine may take to start listening: long enough that only a real hang fails, on a
+/// machine loaded by parallel builds.
+const START: Duration = Duration::from_secs(60);
 /// How long a machine may take to stop after SIGTERM.
 const STOP: Duration = Duration::from_secs(10);
 

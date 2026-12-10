@@ -15,7 +15,7 @@ fi
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 status=0
-cargo test -p ftll-cli --test e2e_delegate -- --ignored --nocapture 2>&1 | tee "$log" || status=$?
+cargo test -p ftll-cli --test it e2e_delegate:: -- --ignored --nocapture 2>&1 | tee "$log" || status=$?
 if grep -q "skipped: free tier limit" "$log"; then
   echo "delegate: skipped: free tier limit (OpenCode's free models are rate-limited until the daily reset)"
 fi

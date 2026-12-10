@@ -38,7 +38,7 @@ pub const MIN_FRAME: u32 = DATA_CHUNK as u32 + 64;
 pub const LOCAL_RTT: Duration = Duration::from_millis(5);
 
 /// The most a lane grants on a local network over a multi-stream transport: 256 KB moves a lane
-/// at full speed there while keeping chat's p99 under 5 ms (`tests/lane_load.rs`).
+/// at full speed there while keeping chat's p99 under 5 ms (`tests/it/lane_load.rs`).
 pub const LOCAL_LANE_WINDOW: u32 = 256 * 1024;
 
 /// Settings for one side of a link. [`LinkConfig::new`] gives sensible defaults.

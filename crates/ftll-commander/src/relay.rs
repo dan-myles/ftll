@@ -74,6 +74,22 @@ fn host(ip: IpAddr) -> String {
 impl Relay {
     /// Starts the relay on `bind:port` (0 picks a port), naming itself `https://<advertise>:<port>`.
     pub async fn start(trust: Arc<Trust>, bind: IpAddr, port: u16, advertise: IpAddr) -> io::Result<Self> {
+        if port != 0 {
+            return Self::start_on(trust, bind, port, advertise).await;
+        }
+        // QUIC address discovery listens on UDP at the HTTPS port's number. A TCP port the system
+        // picked can be taken on UDP (by another process's QUIC endpoint, say): pick again.
+        let mut tries = 0;
+        loop {
+            match Self::start_on(trust.clone(), bind, 0, advertise).await {
+                Err(error) if error.kind() == io::ErrorKind::AddrInUse && tries < 20 => tries += 1,
+                outcome => return outcome,
+            }
+        }
+    }
+
+    async fn start_on(trust: Arc<Trust>, bind: IpAddr, port: u16, advertise: IpAddr) -> io::Result<Self> {
+        let picked = port == 0;
         let https = std::net::TcpListener::bind(SocketAddr::new(bind, port)).map_err(|error| {
             io::Error::new(
                 error.kind(),
@@ -85,6 +101,11 @@ impl Relay {
         })?;
         https.set_nonblocking(true)?;
         let port = https.local_addr()?.port();
+        if picked {
+            // Checked here, not left to the QUIC server, whose failure says only that it couldn't
+            // bind.
+            std::net::UdpSocket::bind(SocketAddr::new(bind, port))?;
+        }
         let probes = std::net::TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))?;
         probes.set_nonblocking(true)?;
 

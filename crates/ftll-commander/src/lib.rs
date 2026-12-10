@@ -29,7 +29,7 @@
 //! - [`executor`]: Executor, the one MCP server, run here and tunnelled to every satellite.
 //! - [`catalog`]: every MCP server definition, and the gateway that lets Executor reach them.
 //!
-//! The commander never depends on an agent backend: it runs no model (`tests/dependencies.rs`).
+//! The commander never depends on an agent backend: it runs no model (`tests/it/dependencies.rs`).
 
 pub mod auth;
 pub mod blobs;

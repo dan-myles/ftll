@@ -130,15 +130,25 @@ fn checkpoints(store: &crate::store::Store, thread: &ThreadId) -> crate::store::
 impl<B: Backend> Orchestrator<B> {
     /// Takes checkpoints as the log says threads are made and turns end, until the log closes.
     /// Also refreshes a workspace's status when a turn in it ends.
-    pub async fn keep_checkpoints(self: Arc<Self>) {
-        let mut live = self.live();
-        let mut cursor = self.read(|store| store.last_seq()).await.unwrap_or_default();
+    ///
+    /// Subscribes to the log when called, before the caller spawns the returned future: a thread
+    /// made before the task first runs (on a loaded machine, say) still gets its checkpoint.
+    pub fn keep_checkpoints(self: Arc<Self>) -> impl std::future::Future<Output = ()> {
+        let live = self.live();
+        self.keep_checkpoints_from(live)
+    }
+
+    async fn keep_checkpoints_from(self: Arc<Self>, mut live: broadcast::Receiver<EventRecord>) {
+        // Where a catch-up after lagging starts if no record has come yet: anything later than
+        // this either arrived live or is read back.
+        let floor = self.read(|store| store.last_seq()).await.unwrap_or_default();
+        let mut cursor: Option<Seq> = None;
         let mut chains: HashMap<ThreadId, JoinHandle<()>> = HashMap::new();
         loop {
             let records: Vec<EventRecord> = match live.recv().await {
                 Ok(record) => vec![record],
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    let after = cursor;
+                    let after = cursor.unwrap_or(floor);
                     match self.read(move |store| store.events_after(after, None)).await {
                         Ok(records) => records,
                         Err(error) => {
@@ -150,10 +160,10 @@ impl<B: Backend> Orchestrator<B> {
                 Err(broadcast::error::RecvError::Closed) => return,
             };
             for record in records {
-                if record.seq <= cursor {
+                if cursor.is_some_and(|cursor| record.seq <= cursor) {
                     continue;
                 }
-                cursor = record.seq;
+                cursor = Some(record.seq);
                 let (thread, run, why) = match record.event {
                     Event::ThreadCreated { thread } => (thread.id, None, Why::Made),
                     Event::RunStarted { run } => (run.thread, None, Why::Start),

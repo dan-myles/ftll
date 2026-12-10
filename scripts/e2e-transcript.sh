@@ -10,7 +10,7 @@ export FTLL_E2E_SNAPSHOT="$PWD/target/e2e-transcript.json"
 rm -f "$FTLL_E2E_SNAPSHOT"
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
-cargo test -p ftll-cli --test e2e_transcript -- --ignored --nocapture 2>&1 | tee "$log"
+cargo test -p ftll-cli --test it e2e_transcript:: -- --ignored --nocapture 2>&1 | tee "$log"
 if grep -q "skipped: free tier limit" "$log"; then
   echo "e2e-transcript: skipped: free tier limit (OpenCode's free models are rate-limited until the daily reset)"
   exit 0
