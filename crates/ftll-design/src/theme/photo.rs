@@ -56,6 +56,11 @@ const MASK: ([f32; 8], [f32; 8]) = (
 /// (their stops are 0.26, 0.55 and 0.78), so the picture carries further down a sidebar than
 /// down their chat before the mask takes it.
 const OVERLAY: ([f32; 4], [f32; 4]) = ([0.0, 0.18, 0.38, 0.55], [0.16, 0.38, 0.55, 0.75]);
+/// How much of the picture shows at `t` (0 at the top, 1 at the foot): the Haze's mask under
+/// its overlay.
+fn fade(t: f32) -> f32 {
+    (1.0 - at(OVERLAY, t)) * at(MASK, t)
+}
 
 fn at<const N: usize>((values, stops): ([f32; N], [f32; N]), t: f32) -> f32 {
     if t <= stops[0] {
@@ -68,6 +73,33 @@ fn at<const N: usize>((values, stops): ([f32; N], [f32; N]), t: f32) -> f32 {
         }
     }
     values[N - 1]
+}
+
+/// Every dot [`print`] can lay for `p` at any size, as straight-alpha sRGB RGBA: each pixel lit
+/// and unlit wherever some cell of the Bayer matrix would leave it so, at its row's fade. The
+/// row wash is solved against the hardest of these.
+pub fn dots(p: &Photo, dark: bool) -> Vec<[u8; 4]> {
+    let mut out = Vec::with_capacity(p.w * p.h * 2);
+    for sy in 0..p.h {
+        let t = (sy as f32 + 0.5) / p.h as f32;
+        let a = (fade(t) * 255.0).round() as u8;
+        for sx in 0..p.w {
+            let i = (sy * p.w + sx) * 3;
+            let rgb = [p.rgb[i], p.rgb[i + 1], p.rgb[i + 2]].map(f32::from);
+            let peak = rgb[0].max(rgb[1]).max(rgb[2]);
+            let floor = if dark { 0.08 } else { 0.6 };
+            let lit = peak / 255.0 > 0.5 / 16.0;
+            let unlit = peak / 255.0 <= 15.5 / 16.0;
+            for gain in [lit.then(|| 255.0 / peak.max(1.0)), unlit.then_some(floor)]
+                .into_iter()
+                .flatten()
+            {
+                let c = rgb.map(|v| (v * gain).round().min(255.0) as u8);
+                out.push([c[0], c[1], c[2], a]);
+            }
+        }
+    }
+    out
 }
 
 /// `p` printed at 2 texture pixels per block, `w` by `h` texture pixels (the picture covers the
@@ -87,7 +119,7 @@ pub fn print(p: &Photo, dark: bool, w: usize, h: usize) -> Vec<u8> {
         if t >= 1.0 {
             break;
         }
-        let alpha = (1.0 - at(OVERLAY, t)) * at(MASK, t);
+        let alpha = fade(t);
         for bx in 0..bw {
             let sx = ((bx as f32 + 0.5) * scale).min((p.w - 1) as f32) as usize;
             let sy = ((by as f32 + 0.5) * scale).min((p.h - 1) as f32) as usize;

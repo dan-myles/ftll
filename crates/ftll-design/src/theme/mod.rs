@@ -332,11 +332,18 @@ impl Theme {
     /// be bright, so meta (`ink3`) moves most of the way to `ink2`, keeping 4.5:1 over any
     /// wallpaper (`wallpaper::tests`).
     /// The theme for rows over a backdrop that washes them (`backdrop::row_wash`): the wash as
-    /// each row's ground, and hover and selection laid over it, so no state of a row loses it.
+    /// the sheet's ground ([`sheet`]), and hover and selection laid over it, so no state of a row
+    /// loses it.
     pub fn with_row_ground(mut self, wash: Color) -> Theme {
         self.row_ground = wash;
         self.hover = over(self.hover, wash);
-        self.select = over(self.select, wash);
+        // On paper the selection is laid twice: once is close to the frosted picture behind it.
+        let select = if self.dark {
+            self.select
+        } else {
+            over(self.select, self.select)
+        };
+        self.select = over(select, wash);
         self
     }
 
@@ -591,23 +598,29 @@ pub fn focus_ring(th: &Theme, e: El) -> El {
     e.outline(w, offset, th.ink.alpha(a))
 }
 
-/// `e`, a sidebar row, over the theme's row wash when it has one: the row's own ground filled
-/// with the paper wash, feathered 12 pt beyond it, so a backdrop that runs strong in the
-/// sidebar's gaps and margins is knocked back where rows sit. Nothing when the backdrop needs no
-/// wash.
-pub fn washed(th: &Theme, e: El) -> El {
+/// The sidebar's sheet over a backdrop that needs one (`backdrop::row_wash`): one continuous
+/// layer of the wash under every row and header, its top edge feathered into the picture above,
+/// so the list reads as one sheet of glass rather than a pill per row. Nothing when the backdrop
+/// needs no wash.
+pub fn sheet(th: &Theme, e: El) -> El {
     if th.row_ground.a <= 0.0 {
         return e;
     }
-    e.fill(th.row_ground).box_shadow(rune::Shadow {
-        x: 0.0,
-        y: 0.0,
-        blur: 24.0,
-        spread: -4.0,
-        color: th.row_ground,
-        inset: false,
+    e.fill(th.row_ground)
+}
+
+/// The sheet's soft top: its colour from nothing to full over `SHEET_FADE`, ending at `top`.
+/// Laid in before whatever sits over it (the wordmark), so it never greys what is drawn above.
+pub fn sheet_fade(th: &Theme, top: f32) -> Option<El> {
+    (th.row_ground.a > 0.0).then(|| {
+        el().pin(Some(0.0), Some(top - SHEET_FADE), Some(0.0), None)
+            .h(SHEET_FADE)
+            .gradient(th.row_ground.alpha(0.0), th.row_ground)
     })
 }
+
+/// How far above the sidebar's sheet its colour fades in ([`sheet_fade`]).
+pub const SHEET_FADE: f32 = 28.0;
 
 /// `top` composited onto `under` as the renderer blends by default: in encoded sRGB. Colours
 /// hold linear sRGB, so this encodes, blends and decodes.

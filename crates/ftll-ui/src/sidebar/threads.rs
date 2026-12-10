@@ -9,7 +9,7 @@ use rune::{Drag, El, Phase, PointerPress, Tx, col, el, row, text_input};
 use super::projects::{icon_button, more};
 use super::{MenuState, Target};
 use crate::app::State;
-use crate::theme::{self, Status, Theme, glass, icon, motion, parts, radius, size, space, text, tint};
+use crate::theme::{Status, Theme, glass, icon, motion, parts, radius, size, space, text, tint};
 use crate::widgets::MenuAt;
 
 /// A thread's row: always two lines, the title over its meta, on Synara's rhythm.
@@ -400,7 +400,6 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         } else {
             (size::THREAD - LINE) / 2.0
         });
-    let base = theme::washed(th, base);
     let mut line = if dragging {
         glass::lit(th, base)
     } else if selected {

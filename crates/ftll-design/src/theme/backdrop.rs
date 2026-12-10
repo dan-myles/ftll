@@ -62,6 +62,30 @@ impl Picture {
         }
     }
 
+    /// The hardest ground the picture can print over `ground`, of every dot at any size
+    /// ([`photo::dots`]): the brightest on dark, where the inks are light, the darkest on light.
+    fn extreme(self, dark: bool, ground: rune::Color) -> rune::Color {
+        use crate::audit::contrast::luminance;
+        let decode = rune::theme::srgb_decode;
+        photo::dots(self.photo(), dark)
+            .into_iter()
+            .map(|d| {
+                let c = |k: usize| decode(f32::from(d[k]) / 255.0);
+                let top = rune::Color {
+                    r: c(0),
+                    g: c(1),
+                    b: c(2),
+                    a: f32::from(d[3]) / 255.0,
+                };
+                super::over(top, ground)
+            })
+            .min_by(|a, b| {
+                let order = luminance(*a).total_cmp(&luminance(*b));
+                if dark { order.reverse() } else { order }
+            })
+            .unwrap_or(ground)
+    }
+
     /// The picture at block resolution, decoded once.
     fn photo(self) -> &'static photo::Photo {
         use std::sync::OnceLock;
@@ -379,16 +403,13 @@ pub fn render(b: Backdrop, frost: Frost, th: &Theme, w: u32, h: u32) -> Vec<u8> 
 /// backdrop already keeps text at 4.5:1 everywhere.
 pub fn row_wash(b: Backdrop, th: &Theme) -> Option<rune::Color> {
     use crate::audit::contrast::ratio;
-    if !matches!(b.resolve(th.dark), Backdrop::Photo(_)) {
+    let Backdrop::Photo(picture) = b.resolve(th.dark) else {
         return None;
-    }
-    let ground = th.panel;
-    let extreme = if th.dark {
-        rune::Color::WHITE
-    } else {
-        rune::Color::BLACK
     };
+    let ground = th.panel;
     let glass = th.on_glass();
+    // The hardest ground the picture can print: its brightest dot on dark, its darkest on light.
+    let extreme = picture.extreme(th.dark, ground);
     let wash = |a: f32| ground.alpha(a);
     let reads = |a: f32| {
         let under = super::over(wash(a), extreme);

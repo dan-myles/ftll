@@ -10,7 +10,7 @@ use super::layout::{Fold, Group, Of};
 use super::threads::{self, drop_line};
 use super::{MenuState, Target};
 use crate::app::State;
-use crate::theme::{self, Theme, icon, motion, radius, size, space, text};
+use crate::theme::{Theme, icon, motion, radius, size, space, text};
 use crate::widgets::MenuAt;
 
 /// A 22 pt square button holding one glyph, washed under the pointer.
@@ -50,7 +50,7 @@ pub fn chevron(th: &Theme, open: bool) -> El {
 /// A project's header where it only names a section (the Inbox's): the name, quiet, as the
 /// Threads view's headers are.
 pub fn section_header(th: &Theme, key: &str, name: &str, _count: usize) -> El {
-    theme::washed(th, row())
+    row()
         .radius(radius::CONTROL)
         .key(key.to_owned())
         .role("heading")
@@ -114,7 +114,7 @@ fn header(s: &State, th: &Theme, group: &Group) -> El {
     };
     let toggle = id.clone();
     let h = motion::hover(
-        theme::washed(th, row())
+        row()
             .key(format!("project-header-{id}"))
             .role("button")
             .label(label)
@@ -209,7 +209,7 @@ pub fn fold(s: &State, th: &Theme, threads: &[&ftll_protocol::Thread], fold: Fol
     };
     let slug = name.to_lowercase();
     let head = motion::hover(
-        theme::washed(th, row())
+        row()
             .key(format!("fold-{slug}"))
             .trace_name(ftll_design::audit::render::TOP_ROW_TRACE)
             .role("button")

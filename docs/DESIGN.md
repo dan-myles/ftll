@@ -1009,7 +1009,8 @@ pull request (`parts::pr_badge`: the number in its state's colour, open green, m
 draft quiet, closed red, and a 6 pt checks mark), the worktree, the words for what needs you, the
 machine when it isn't home, and the time at its right end. A row with nothing else keeps its two
 lines with the time alone ("5h"): judged calmer than folding to one line, where the time jumped
-between lines. Swarms read "12 agents · 5/12 · 1 waits". Pull requests come from
+between lines. Swarms read "12 agents · 1 waiting on you", or "3 agents · 7 of 9 steps done" while nothing
+waits (plain words, as H1 has them). Pull requests come from
 `Sidebar::prs`, which only scenes fill until the protocol carries them (G2).
 
 **The backdrop photographs** (`theme::photo`, `backdrop::{DARK_DEFAULT, LIGHT_DEFAULT}`). The
@@ -1024,10 +1025,15 @@ domain) in dark, Sounion's columns at sunset (rumer279, CC BY 2.0) in light. Set
 Theme default, Space (the generated horizon), each photograph and None. It renders once per theme
 and size and is cached.
 
-Every sidebar row lays a wash of the panel colour under itself (`theme::washed`,
-`Theme::row_ground`, feathered 12 pt), its opacity solved so text in every ink over the wash on
-the brightest (dark) or darkest (light) possible dot clears 4.6:1; `backdrop::tests` checks every
-pixel through the wash. The picture runs full in the gaps, the margins and around the wordmark.
+The list sits on one sheet of the panel colour (`theme::sheet`, `Theme::row_ground`), from the
+wordmark's row down, its top fading in over 28 pt under the wordmark (`theme::sheet_fade`). Rows
+and headers draw nothing of their own; only the selected row fills (in light the selection is laid
+twice, so it holds over the frosted picture). The sheet's opacity is solved against the hardest
+dot the picture can print at any size (`photo::dots`, every pixel lit and unlit at its row's fade:
+the brightest in dark, the darkest in light), so every ink clears 4.6:1 while the picture shows
+as much as that allows; `backdrop::tests` checks every pixel through it. (design-polish: v4 laid a
+feathered wash per row, which over Sounion broke into a frosted pill per row and header; a blind
+judge preferred the one sheet in both themes.)
 
 **Sections, revised.** The rule between Swarms and Threads is gone at the user's word; the glyph,
 the 13/600 name and the count stay. The gap from a section's header to its first row is one

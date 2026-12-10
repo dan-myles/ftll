@@ -443,11 +443,11 @@ pub struct OrchestratorRow<'a> {
 }
 
 /// An orchestrator in the sidebar, on a thread's anatomy: its name with its pixel mark in the
-/// trailing slot, then "12 agents · 5/12" and what waits on you ("1 waits"). Its goal is the
-/// row's label.
+/// trailing slot, then "12 agents · 1 waiting on you", or "3 agents · 7 of 9 steps done" while
+/// nothing waits. Its goal is the row's label.
 pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
     let agents = if r.agents == 1 { "agent" } else { "agents" };
-    theme::washed(th, row())
+    row()
         .key(r.key.to_owned())
         .trace_name(crate::audit::render::ROW_TRACE)
         .label(format!(
@@ -481,17 +481,14 @@ pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
                     row().w_full().h(16.0).center_y().child(
                         row()
                             .center_y()
-                            .child(
-                                line(
-                                    th,
-                                    format!("{} {agents} · {}/{}", r.agents, r.done, r.steps),
-                                    text::FIGURE,
-                                )
-                                .color(th.ink3),
-                            )
-                            .children((r.waiting > 0).then(|| {
-                                line(th, format!(" · {} waits", r.waiting), text::FIGURE).color(th.ink2)
-                            })),
+                            .child(line(th, format!("{} {agents} · ", r.agents), text::FIGURE).color(th.ink3))
+                            // Plain words, no bare fraction: what waits on you, or how far it got.
+                            .child(if r.waiting > 0 {
+                                line(th, format!("{} waiting on you", r.waiting), text::FIGURE).color(th.ink2)
+                            } else {
+                                line(th, format!("{} of {} steps done", r.done, r.steps), text::FIGURE)
+                                    .color(th.ink3)
+                            }),
                     ),
                 ),
         )

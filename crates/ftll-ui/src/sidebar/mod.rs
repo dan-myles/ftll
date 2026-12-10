@@ -298,7 +298,7 @@ fn quiet_row(
     figure: Option<String>,
 ) -> El {
     motion::hover(
-        theme::washed(th, row())
+        row()
             .key(key)
             .role("button")
             .label(label)
@@ -339,7 +339,7 @@ fn section_heading(
     };
     let style = s.sidebar.section_style;
     let folded = s.sidebar.folded.contains(&section);
-    let base = theme::washed(th, row())
+    let base = row()
         .radius(radius::CONTROL)
         .key(key)
         .role("heading")
@@ -553,10 +553,11 @@ pub fn panel(s: &State, th: &Theme) -> Option<El> {
     }
     let look = s.appearance.look;
     let glass_th = if see_through(look) { th.on_glass() } else { *th };
-    // Over a landmark every row lays a paper wash under its text, so the picture can run strong.
+    // Over a photograph the list sits on one sheet of the panel's colour, so the picture can run
+    // strong above it.
     let glass_th = match look
         .backdrop
-        .and_then(|b| ftll_design::theme::backdrop::row_wash(b, &glass_th))
+        .and_then(|b| ftll_design::theme::backdrop::row_wash(b, th))
     {
         Some(wash) => glass_th.with_row_ground(wash),
         None => glass_th,
@@ -567,6 +568,7 @@ pub fn panel(s: &State, th: &Theme) -> Option<El> {
         col()
             .w_full()
             .h_full()
+            .children(theme::sheet_fade(th, BRAND_ROW))
             // The wordmark at the rows' text edge, as Synara sets its name, and a new thread at
             // the right (the v4 round judged it clearer than centred).
             .child(
@@ -589,7 +591,14 @@ pub fn panel(s: &State, th: &Theme) -> Option<El> {
                         .on_press(|s: &mut State| s.new_thread_here()),
                     ),
             )
-            .child(build(s, th, &layout).w_full().grow(1.0).shrink().min_h(0.0))
+            // One sheet under every row and header, the picture above it and in its margins.
+            .child(
+                theme::sheet(th, build(s, th, &layout))
+                    .w_full()
+                    .grow(1.0)
+                    .shrink()
+                    .min_h(0.0),
+            )
     }))
 }
 
