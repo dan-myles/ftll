@@ -232,6 +232,8 @@ impl MachineCommand {
             C::Settings(_) | C::Provider(_) => Target::Commander,
             // Memory (H2)
             C::Memory(_) => Target::Commander,
+            // Outbox and the decision queue
+            C::Queue(_) => Target::Commander,
         }
     }
 }

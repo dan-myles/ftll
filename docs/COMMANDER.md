@@ -799,7 +799,7 @@ endpoint), `ftll-satellite/src/mcp.rs` (hosting, caller identity, forwarding),
 - **`ask_user`** writes `tool.asked` to the commander's log and waits up to ten minutes for
   `tool.answered`, then returns the question's id to wait again with. Clients list waiting
   questions with `tool.questions` and answer with `tool.answer`. The thread's question card and
-  `needs_input` status wait for approvals #3, and the "Needs you" queue for H4.
+  `needs_input` status wait for approvals #3. H4's decision queue lists and answers them.
 - **Not yet:** `ftll_thread` `steer`, `interrupt`, `move`, `settle`; `ftll_machines status`. A unit
   adds a tool with a spec in `ftll-mcp` (`Registry::add`) and a handler in its own module
   (`ftll_commander::tools::Handler`, `Tools::add`); nothing matches on tool names centrally.
@@ -816,6 +816,35 @@ The commander folds four sources into one ordered queue, served on `subscribe_fl
 Each entry names its source thread, machine, project and captain. Answering in the queue routes the
 answer to wherever it was asked. The app shows the queue as a "Needs you" panel and a dock badge;
 quiet hours and DND apply to notifications, never to the queue itself.
+
+**As built (H4).** Code: `ftll-protocol/src/{queue.rs,hub/outbox.rs}`,
+`ftll-commander/src/{queue.rs,hub/outbox.rs}`, `ftll-mcp/src/tools/hub.rs`, `ftll-ui/src/queue/`.
+
+- **Where it is served.** Its own subscription, `subscribe_queue` (`StreamItem::Queue`, the whole
+  queue, again on each change), not a part of `subscribe_fleet`: the fleet stays C5's, and the
+  queue moves on its own signal. Commands are `queue.answer`, `queue.pause` (do-not-disturb),
+  `queue.seen` (presence) and `queue.brief_dismiss`; events `queue.notice`, `queue.answered`,
+  `queue.paused`. Its tables are a migration subject of their own (`queue`).
+- **The app.** No "Needs you" panel: the sidebar's Inbox *is* the queue (two-line rows, amber
+  marks, the rail's count is its total), the open entry fills the main column, and a request there
+  is drawn by the transcript's own approval and question cards (each entry carries its item;
+  swarm and `ask_user` questions are drawn as a one-question item). Keys work as in the thread.
+- **Folding.** Read at snapshot time from the sources, never copied: notices (`queue_notices`),
+  the threads waiting on the user (an in-memory index folded from each mirrored batch, rebuilt
+  from the mirrors on open), `questions`, `hubs.alert`, `outbox`, `config_machines.error`.
+- **Answers.** The first claim (`queue_answers`, under the core's lock, in the transaction that
+  does what it does locally) wins on every device. An approval's or the harness's answer is sent
+  by the queue's driver under `queue/<entry>/<attempt>` with `when_online` delivery until its
+  machine answers, so a restart or a reconnect delivers it once; a machine's refusal marks the
+  attempt failed and the entry, still waiting, shows why.
+- **Outbox.** `notify_user` is a `project_hub` action beside H6's timers: one tool, one handler
+  (`hub::outbox::HubTool`) routing each call by its `action`; only a swarm's PM may notify. An answer is the PM's `outbox_answered` inbox event (a person's: it wakes at once and is
+  never churn).
+- **Attention.** Settings › Notifications (`attention.*`). The commander marks each entry
+  `notify` and says when notifications are held: quiet hours hold all but urgent, do-not-disturb
+  holds everything. Digest notices are gathered per interval (per minute in `active` mode).
+  `queue.seen` after `attention.away_minutes`, or do-not-disturb ending, makes the catch-up brief.
+- **Not yet:** Board decisions in the brief (H3), captains as askers (H7).
 
 ## 4. Binaries and packaging
 

@@ -186,6 +186,9 @@ pub enum Event {
     Executor(crate::executor::Event),
     #[serde(untagged)]
     Catalog(crate::catalog::Event),
+    // Outbox and the decision queue
+    #[serde(untagged)]
+    Queue(crate::queue::Event),
 }
 
 impl Event {
@@ -239,7 +242,9 @@ impl Event {
             | Event::Captain(_)
             | Event::Tool(_)
             | Event::Executor(_)
-            | Event::Catalog(_) => None,
+            | Event::Catalog(_)
+            // Outbox and the decision queue
+            | Event::Queue(_) => None,
         }
     }
 
@@ -257,6 +262,8 @@ impl Event {
                 | Event::Tool(_)
                 | Event::Executor(_)
                 | Event::Catalog(_)
+                // Outbox and the decision queue
+                | Event::Queue(_)
         )
     }
 

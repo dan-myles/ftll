@@ -1,0 +1,200 @@
+//! The decision queue over real links (`docs/COMMANDER.md` §7.2, H4): two satellites on the
+//! scripted backend, the swarm's PM on sat-1, a thread on sat-2 asking for approval, and an app
+//! following `subscribe_queue`.
+//!
+//! - The approval from sat-2 and the swarm's question (`notify_user`) are in one queue, oldest
+//!   first, each naming its machine.
+//! - Answered from the queue while sat-2 is away, the approval reaches sat-2 when it is back,
+//!   once, and its run goes on.
+//! - The question answered with its recommended option comes back to the PM as an inbox event.
+
+use ftll_protocol::Request;
+use ftll_protocol::hub::Settings;
+use ftll_protocol::queue::{Answer, Kind, Queue};
+use ftll_protocol::{ApprovalDecision, ThreadStatus};
+
+use super::*;
+
+async fn next_queue(app: &mut Client, id: &RequestId) -> Queue {
+    loop {
+        let (subscription, item) = app.next_stream_within(WAIT).await;
+        if &subscription == id
+            && let ftll_protocol::StreamItem::Queue(queue) = item
+        {
+            return *queue;
+        }
+    }
+}
+
+async fn queue_until(app: &mut Client, id: &RequestId, ready: impl Fn(&Queue) -> bool) -> Queue {
+    loop {
+        let queue = next_queue(app, id).await;
+        if ready(&queue) {
+            return queue;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_approval_on_satellite_two_and_a_swarm_question_share_one_queue_and_each_answer_lands_once() {
+    let Fleet {
+        commander,
+        addr,
+        mut app,
+        project,
+        one,
+        mut two,
+        two_uplink,
+        ..
+    } = fleet().await;
+    let follow = RequestId("follow-queue".into());
+    assert_eq!(
+        app.request_as(follow.clone(), Request::SubscribeQueue).await,
+        Ok(Reply::Subscribed)
+    );
+    assert!(next_queue(&mut app, &follow).await.entries.is_empty());
+
+    // The swarm, its PM on sat-1 (the least busy, and first).
+    for command in [
+        ftll_protocol::hub::Command::Enable {
+            project: project.id.clone(),
+            goal: Some("Ship the login page".into()),
+            machine: Some("sat-1".into()),
+        },
+        ftll_protocol::hub::Command::Configure {
+            project: project.id.clone(),
+            settings: Settings {
+                coalesce_ms: Some(0),
+                ..Settings::default()
+            },
+        },
+    ] {
+        assert_eq!(app.command(Command::Hub(command)).await, Ok(Reply::Accepted));
+    }
+    let pm = until("the PM", async || {
+        let project = project.id.clone();
+        commander
+            .read(move |core| {
+                let hubs = ftll_commander::hub::snapshot(core, ftll_store::now()).ok()?;
+                let pm = hubs.get(&project)?.pm.clone()?;
+                ftll_commander::hub::mirrored(core, &pm)
+            })
+            .await
+    })
+    .await;
+
+    // A thread on sat-2 asks for approval; then the PM asks the user a question.
+    let worker = create(&mut app, &project, "sat-2").await;
+    let sent = app
+        .command(Command::MessageSend {
+            thread: worker.id.clone(),
+            text: "ask".into(),
+            attachments: Vec::new(),
+            delivery: Default::default(),
+        })
+        .await;
+    assert!(matches!(sent, Ok(Reply::MessageSent { .. })), "{sent:?}");
+    queue_until(&mut app, &follow, |q| q.entries.len() == 1).await;
+    let (said, error) = agent(
+        &mut app,
+        &commander,
+        &pm,
+        "project_hub",
+        json!({ "action": "notify_user", "title": "Deploy the login page now?",
+                "options": ["Deploy", "Wait for review"], "recommended": 0 }),
+    )
+    .await;
+    assert!(!error, "{said}");
+    let both = queue_until(&mut app, &follow, |q| q.entries.len() == 2).await;
+    let approval = both.entries[0].clone();
+    let notice = both.entries[1].clone();
+    assert_eq!(
+        (approval.kind, approval.machine.as_ref().map(MachineId::as_str)),
+        (Kind::Approval, Some("sat-2")),
+        "the older first: {both:#?}"
+    );
+    assert_eq!(approval.thread.as_ref(), Some(&worker.id));
+    assert_eq!(
+        (
+            notice.kind,
+            notice.swarm,
+            notice.recommended,
+            notice.machine.as_ref().map(MachineId::as_str)
+        ),
+        (Kind::Notice, true, Some(0), Some("sat-1"))
+    );
+
+    // sat-2 goes away; the approval is answered from the queue, and leaves it at once.
+    two_uplink.abort();
+    offline(&commander, "sat-2").await;
+    let allow = Command::Queue(ftll_protocol::queue::Command::Answer {
+        entry: approval.key.clone(),
+        answer: Answer::Approval {
+            decision: ApprovalDecision::Once,
+        },
+    });
+    assert_eq!(app.command(allow.clone()).await, Ok(Reply::Accepted));
+    assert_eq!(
+        app.command(allow).await,
+        Ok(Reply::Accepted),
+        "a second device, the same answer"
+    );
+    queue_until(&mut app, &follow, |q| {
+        q.entries.len() == 1 && q.entries[0].key == notice.key
+    })
+    .await;
+    assert!(two.backend.answered.lock().unwrap().is_empty());
+    // Back, sat-2 takes the answer once and the run goes on.
+    two.dial_commander("sat-2", local(&commander, addr), HEARTBEAT);
+    online(&commander, "sat-2").await;
+    until("sat-2 to take the answer", async || {
+        (!two.backend.answered.lock().unwrap().is_empty()).then_some(())
+    })
+    .await;
+    until("the worker to go on", async || {
+        let thread = worker.id.clone();
+        let status = two
+            .orchestrator
+            .read(move |s| s.thread(&thread))
+            .await
+            .ok()??
+            .status;
+        (status == ThreadStatus::Running).then_some(())
+    })
+    .await;
+    assert_eq!(*two.backend.answered.lock().unwrap(), ["per_1 Once"]);
+
+    // The question, by its recommended option: the PM hears of it once.
+    let pick = Command::Queue(ftll_protocol::queue::Command::Answer {
+        entry: notice.key.clone(),
+        answer: Answer::Text {
+            text: notice.options[0].clone(),
+        },
+    });
+    assert_eq!(app.command(pick).await, Ok(Reply::Accepted));
+    let other = Command::Queue(ftll_protocol::queue::Command::Answer {
+        entry: notice.key.clone(),
+        answer: Answer::Text {
+            text: "Wait for review".into(),
+        },
+    });
+    assert_eq!(
+        app.command(other).await.unwrap_err().code,
+        ftll_protocol::ErrorCode::Conflict
+    );
+    queue_until(&mut app, &follow, |q| q.entries.is_empty()).await;
+    let wake = until("the PM's inbox event", async || {
+        one.backend
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|text| text.starts_with("<ftll-wake") && text.contains("outbox_answered"))
+            .cloned()
+    })
+    .await;
+    assert!(
+        wake.contains("Deploy the login page now?") && wake.contains("Deploy"),
+        "{wake}"
+    );
+}

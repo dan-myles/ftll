@@ -14,6 +14,8 @@
 pub mod inbox;
 // Memory (H2)
 pub mod memory;
+// Outbox and the decision queue
+pub mod outbox;
 pub mod project;
 
 use serde::{Deserialize, Serialize};

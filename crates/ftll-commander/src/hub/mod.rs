@@ -28,6 +28,8 @@ pub mod context;
 pub mod inbox;
 // Memory (H2)
 pub mod memory;
+// Outbox and the decision queue
+pub mod outbox;
 pub mod rotation;
 pub mod wake;
 
@@ -356,6 +358,8 @@ fn inbox_kind(text: &str) -> hub::InboxKind {
     match text {
         "thread_failed" => hub::InboxKind::ThreadFailed,
         "manual_wake" => hub::InboxKind::ManualWake,
+        // Outbox and the decision queue
+        "outbox_answered" => hub::InboxKind::OutboxAnswered,
         _ => hub::InboxKind::ThreadCompleted,
     }
 }

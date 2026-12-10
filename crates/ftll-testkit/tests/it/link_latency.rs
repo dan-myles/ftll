@@ -107,7 +107,8 @@ impl Bench {
                     | StreamItem::Fleet(_)
                     | StreamItem::Hub(_)
                     | StreamItem::Grep(_)
-                    | StreamItem::Automations(_) => {}
+                    | StreamItem::Automations(_)
+                    | StreamItem::Queue(_) => {}
                 }
             },
         )

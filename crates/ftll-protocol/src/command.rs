@@ -331,6 +331,9 @@ pub enum Command {
     // Memory (H2)
     #[serde(untagged)]
     Memory(crate::hub::memory::Command),
+    // Outbox and the decision queue
+    #[serde(untagged)]
+    Queue(crate::queue::Command),
 }
 
 impl Command {
@@ -356,6 +359,9 @@ impl Command {
                 | Command::Provider(_)
                 // Memory (H2)
                 | Command::Memory(_)
+                // Outbox and the decision queue: the commander answers, routing approvals'
+                // answers to their machines itself.
+                | Command::Queue(_)
         )
     }
 }

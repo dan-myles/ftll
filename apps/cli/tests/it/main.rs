@@ -11,6 +11,8 @@ mod e2e_git;
 mod e2e_hub;
 // Memory (H2)
 mod e2e_memory;
+// Outbox and the decision queue
+mod e2e_outbox;
 mod e2e_transcript;
 mod e2e_two_satellites;
 mod fleet;

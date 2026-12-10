@@ -59,6 +59,8 @@ pub struct State {
     // Files panel
     pub files: crate::files::FilesUi,
     pub panel: crate::panel::Panel,
+    // Outbox and the decision queue
+    pub queue: crate::queue::QueueUi,
 }
 
 impl State {
@@ -105,6 +107,9 @@ impl State {
         }
         // Onboarding: its replies, and where it is once connected.
         self.onboarding_update(&update);
+        // Outbox and the decision queue: a refused answer, and whether a new queue came.
+        self.queue_reply(&update);
+        let queue = State::is_queue(&update);
         let log = self.store.log.clone();
         let retry = self.approvals.on_update(&update);
         // Palette, keys and notifications: what the update touches, before the store takes it.
@@ -134,6 +139,9 @@ impl State {
         }
         if let Some(touch) = touch {
             self.notify_update(touch);
+        }
+        if queue {
+            self.queue_update();
         }
         if let Some(command) = retry {
             self.retry(command);
@@ -280,6 +288,8 @@ impl State {
         self.hub.open = None;
         // Automations: and their screen.
         self.hub.automations.open = false;
+        // Outbox and the decision queue: and the decision page.
+        self.queue.open = None;
         // Settings and providers: and Settings.
         self.sidebar.settings = false;
         // An open thread is a tab, at the end, until it is closed.

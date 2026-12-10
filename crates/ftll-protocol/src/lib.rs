@@ -50,6 +50,8 @@ pub mod model;
 pub mod placement;
 // Settings and providers
 pub mod provider;
+// Outbox and the decision queue
+pub mod queue;
 pub mod rpc;
 pub mod settings;
 pub mod setup;
@@ -122,7 +124,9 @@ use serde::{Deserialize, Serialize};
 /// 34: automations: `automation.*` commands, replies and events, `subscribe_automations` and
 /// `StreamItem::Automations`, and the `automation_fired` inbox kind (30 to 33 are other units').
 /// 35: a swarm's memory: `memory.*` commands and replies, and `Hub::memory`.
-pub const PROTOCOL_VERSION: u32 = 35;
+/// 36: the decision queue: `queue.*` commands and events, `subscribe_queue` and
+/// `StreamItem::Queue`, and the `outbox_answered` inbox kind.
+pub const PROTOCOL_VERSION: u32 = 36;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

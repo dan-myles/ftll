@@ -10,8 +10,8 @@
 //! item in its thread's satellite log. Show it as the thread's question card (one option list,
 //! free text allowed), answered with `tool.answer`, and set the thread to `needs_input` while it
 //! waits: either the commander projects it into the thread's stream, or the app merges waiting
-//! questions into the thread view. TODO(H4): fold waiting questions into the decision queue
-//! ("Needs you").
+//! questions into the thread view. The decision queue (`crate::queue`) lists the waiting ones
+//! and answers them here.
 
 use std::time::{Duration, Instant};
 
@@ -134,6 +134,12 @@ fn asked(core: &mut Core, question: Question) -> crate::Result<()> {
     Ok(())
 }
 
+// Outbox and the decision queue
+/// Question `id`'s words, if there is one.
+pub(crate) fn text_of(core: &Core, id: &QuestionId) -> crate::Result<Option<String>> {
+    Ok(question(core, id)?.map(|q| q.text))
+}
+
 fn question(core: &Core, id: &QuestionId) -> crate::Result<Option<Question>> {
     let json: Option<String> = core
         .conn()
@@ -158,7 +164,7 @@ pub fn waiting(core: &Core) -> crate::Result<Vec<Question>> {
 }
 
 /// Answers question `id` with `answer`. The same answer again is accepted; another is refused.
-fn answer(core: &mut Core, id: &QuestionId, answer: String) -> Result<bool, RpcError> {
+pub(crate) fn answer(core: &mut Core, id: &QuestionId, answer: String) -> Result<bool, RpcError> {
     let internal = |e: crate::Error| RpcError::new(ErrorCode::Internal, e.to_string());
     let Some(mut question) = question(core, id).map_err(internal)? else {
         return Err(RpcError::new(ErrorCode::NotFound, format!("no question {id}")));

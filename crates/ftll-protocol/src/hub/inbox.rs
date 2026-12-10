@@ -22,12 +22,16 @@ pub enum InboxKind {
     // Automations
     /// An automation that wakes the swarm fired: a schedule, a webhook, an agent's follow-up.
     AutomationFired,
+    // Outbox and the decision queue
+    /// The user answered one of the PM's notices.
+    OutboxAnswered,
 }
 
 impl InboxKind {
     /// Whether a person caused it: those wake at once and never count as churn.
     pub fn human(self) -> bool {
-        matches!(self, InboxKind::ManualWake)
+        // Outbox and the decision queue: an answer is a person's too.
+        matches!(self, InboxKind::ManualWake | InboxKind::OutboxAnswered)
     }
 
     pub fn name(self) -> &'static str {
@@ -37,6 +41,8 @@ impl InboxKind {
             InboxKind::ManualWake => "manual_wake",
             // Automations
             InboxKind::AutomationFired => "automation_fired",
+            // Outbox and the decision queue
+            InboxKind::OutboxAnswered => "outbox_answered",
         }
     }
 }

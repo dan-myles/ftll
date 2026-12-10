@@ -199,6 +199,12 @@ pub const SCENES: &[Scene] = &[
     ("terminal-prompt", crate::terminal::scenes::prompt),
     ("terminal-colours", crate::terminal::scenes::colours),
     ("terminal-split", crate::terminal::scenes::split),
+    // Outbox and the decision queue
+    ("inbox-queue", crate::queue::scenes::inbox),
+    ("inbox-question", crate::queue::scenes::question),
+    ("inbox-brief", crate::queue::scenes::catch_up),
+    ("inbox-held", crate::queue::scenes::held),
+    ("settings-notifications", crate::queue::scenes::settings),
     // Approvals
     ("approval-command", crate::approvals::scenes::approval_command),
     ("approval-edit", crate::approvals::scenes::approval_edit),

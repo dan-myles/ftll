@@ -140,6 +140,10 @@ pub enum Request {
     /// Every automation: [`StreamItem::Automations`] now, then again whenever one changes. A
     /// commander's only.
     SubscribeAutomations,
+    // Outbox and the decision queue
+    /// The decision queue: [`StreamItem::Queue`] now, then again whenever it changes. A
+    /// commander's only.
+    SubscribeQueue,
 }
 
 /// The payload of every link notification a machine sends a client.
@@ -178,6 +182,10 @@ pub enum StreamItem {
     /// Every automation, first when the subscription starts and again on each change. Not in the
     /// log: it moves no cursor.
     Automations(Box<crate::automation::Automations>),
+    // Outbox and the decision queue
+    /// The decision queue, first when the subscription starts and again on each change. Not in
+    /// the log: it moves no cursor.
+    Queue(Box<crate::queue::Queue>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

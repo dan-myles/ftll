@@ -160,7 +160,8 @@ fn last_seq(items: &[StreamItem]) -> Option<Seq> {
         | StreamItem::Fleet(_)
         | StreamItem::Hub(_)
         | StreamItem::Grep(_)
-        | StreamItem::Automations(_) => None,
+        | StreamItem::Automations(_)
+        | StreamItem::Queue(_) => None,
     })
 }
 
@@ -188,7 +189,8 @@ fn folded_text(items: &[StreamItem]) -> String {
             | StreamItem::Fleet(_)
             | StreamItem::Hub(_)
             | StreamItem::Grep(_)
-            | StreamItem::Automations(_) => {}
+            | StreamItem::Automations(_)
+            | StreamItem::Queue(_) => {}
         }
     }
     let view = view.expect("a snapshot");

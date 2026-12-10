@@ -5,9 +5,8 @@
 //! a new message. `cancel_on` drops it when its event comes first. A call's request id names the
 //! timer it makes, so a call run again after a crash makes it once.
 
-use ftll_mcp::tools::hub::{Args, NAME, USAGE};
-use ftll_mcp::tools::timers::{Schedule as Asked, Timer, TimerArgs};
-use ftll_mcp::tools::{parse, text};
+use ftll_mcp::tools::text;
+use ftll_mcp::tools::timers::{Schedule as Asked, Timer, TimerArgs, USAGE};
 use ftll_protocol::automation::{Action, AutomationId, Draft, Schedule, Trigger};
 use ftll_protocol::tool::ToolResult;
 use ftll_protocol::{Millis, ThreadId};
@@ -15,26 +14,10 @@ use serde_json::json;
 
 use super::{New, Row, insert, load, local_zone, schedule};
 use crate::core::Core;
-use crate::tools::{BoxFuture, Caller, Ctx, Done, Handler};
+use crate::tools::{Caller, Ctx, Done};
 
-pub struct HubTool;
-
-impl Handler for HubTool {
-    fn name(&self) -> &'static str {
-        NAME
-    }
-
-    fn run<'a>(&'a self, ctx: &'a Ctx, arguments: serde_json::Value) -> BoxFuture<'a, Done> {
-        Box::pin(async move {
-            match parse::<Args>(&arguments, USAGE) {
-                Ok(args) => run(ctx, args).await,
-                Err(result) => result.into(),
-            }
-        })
-    }
-}
-
-/// Runs one timer action for `ctx`'s caller.
+/// Runs one timer action for `ctx`'s caller. `project_hub`'s one handler
+/// (`crate::hub::outbox::HubTool`) sends its timer actions here.
 pub async fn run(ctx: &Ctx, args: TimerArgs) -> Done {
     let caller = ctx.caller.clone();
     let request = ctx.request.clone();

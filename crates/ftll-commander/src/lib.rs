@@ -50,6 +50,8 @@ pub mod mirror;
 pub mod network;
 pub mod outbox;
 pub mod placement;
+// Outbox and the decision queue
+pub mod queue;
 pub mod registry;
 pub mod relay;
 // Automations

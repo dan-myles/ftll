@@ -6,15 +6,6 @@ use ftll_protocol::automation::{MAX_TEXT, Weekday};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-/// What the tool's description says about timers.
-pub const DESCRIBE: &str = "`schedule_timer` sets a follow-up for yourself: when it fires, FTLL \
-sends you its `note` as a new message (or, for a swarm's orchestrator, wakes you with it). Give exactly one \
-of `in_minutes`, `at` (`YYYY-MM-DD HH:MM`), `every_minutes`, or `daily_at` (`HH:MM`, with optional \
-`weekdays`); `at` and `daily_at` are in `timezone`, the commander's own when left out. `cancel_on` drops the \
-timer when an event happens first: `thread_finished:<thread>`, `thread_completed:<thread>`, \
-`thread_failed:<thread>` or `pr_changed:<thread>`. `list_timers` lists yours; `cancel_timer` drops one. Use \
-these, never cron, `sleep` or the OS, to come back to something later.";
-
 /// The timer actions' names, for the tool's `action` enum.
 pub const ACTIONS: [&str; 3] = ["schedule_timer", "list_timers", "cancel_timer"];
 

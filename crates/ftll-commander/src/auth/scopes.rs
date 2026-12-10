@@ -35,7 +35,9 @@ pub fn required(request: &Request) -> Scope {
         // Files panel: searching is reading.
         | Request::SubscribeGrep { .. }
         // Automations
-        | Request::SubscribeAutomations => Scope::Read,
+        | Request::SubscribeAutomations
+        // Outbox and the decision queue
+        | Request::SubscribeQueue => Scope::Read,
         Request::BlobPut { .. } => Scope::Operate,
         // Only a commander asks a satellite for its log; no client may ask the commander.
         Request::SubscribeLog { .. } => Scope::Admin,
@@ -159,6 +161,9 @@ fn command_scope(command: &Command) -> Scope {
         // Memory (H2): reading is reading; every change is signed by the user who operates.
         Command::Memory(command) if command.changes() => Scope::Operate,
         Command::Memory(_) => Scope::Read,
+        // Outbox and the decision queue: answering, pausing and dismissing act for the user.
+        Command::Queue(command) if command.changes() => Scope::Operate,
+        Command::Queue(_) => Scope::Read,
     }
 }
 
@@ -191,6 +196,8 @@ pub fn describe(request: &Request) -> String {
         Request::SubscribeGrep { .. } => "search files".into(),
         // Automations
         Request::SubscribeAutomations => "follow the automations".into(),
+        // Outbox and the decision queue
+        Request::SubscribeQueue => "follow the Inbox".into(),
         // terminal
         Request::TerminalList { .. } => "list terminals".into(),
         Request::TerminalAttach { .. } | Request::TerminalResize { .. } | Request::TerminalClose { .. } => {

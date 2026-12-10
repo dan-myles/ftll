@@ -1,0 +1,479 @@
+//! How the queue draws: its rows in the Inbox (the sidebar's two-line anatomy, an amber mark for
+//! what waits on you), the catch-up brief at the Inbox's top, the line that says notifications
+//! are held, the decision page in the main column (the approval card, the question card, or a
+//! decision card), the brief's page, and do-not-disturb on the Notifications settings page.
+
+use ftll_protocol::queue::{Brief, Entry, Kind, Line};
+use rune::{El, ScrollSpec, col, el, memo, row};
+
+use super::{BRIEF, ask_line, asker, entry, place};
+use crate::app::State;
+use crate::sidebar::threads::ago;
+use crate::theme::{self, Status, Theme, glass, motion, parts, size, space, text};
+use parts::{Button, Tone};
+
+/// "45 min" or "3 h": how long until `until`.
+fn left(now: i64, until: i64) -> String {
+    let minutes = ((until - now).max(0) + 59_999) / 60_000;
+    if minutes < 60 {
+        format!("{minutes} min")
+    } else {
+        format!("{} h", (minutes + 30) / 60)
+    }
+}
+
+// The Inbox
+
+/// Entry `i`'s row in the Inbox: who asks, then what, with how long it has waited.
+pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
+    let Some(e) = s.store.queue.as_ref().and_then(|q| q.entries.get(i)) else {
+        return col();
+    };
+    let key = format!("queue-{}", e.key);
+    let open = s.queue.open.as_deref() == Some(e.key.as_str());
+    let now = s.sidebar.now();
+    let version = (
+        s.queue.version,
+        s.store.shell.seq,
+        open,
+        now / 60_000,
+        theme::key(th),
+    );
+    memo(key.clone(), version, || {
+        let what = if e.urgent {
+            format!("Urgent · {}", ask_line(e))
+        } else {
+            ask_line(e)
+        };
+        let meta = text::clipped(th, what, text::FIGURE).color(th.ink2);
+        let row = parts::two_line_row(
+            th,
+            &key,
+            &asker(s, e),
+            Some(Status::Waiting),
+            meta,
+            Some(ago(now, e.at)),
+        )
+        .role("button")
+        .focusable(true)
+        .hit();
+        let row = if open {
+            glass::lit(th, row)
+        } else {
+            motion::hover(row, th.hover)
+        };
+        let entry = e.key.clone();
+        row.on_press(move |s: &mut State| s.open_entry(entry.clone()))
+    })
+}
+
+fn counts(brief: &Brief) -> String {
+    [
+        (brief.completed.len(), "finished"),
+        (brief.blocked.len(), "waiting"),
+        (brief.failed.len(), "failed"),
+        (brief.unread.len(), "unread"),
+        (brief.decisions.len(), "decided"),
+        (brief.merged.len(), "merged"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, word)| format!("{n} {word}"))
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
+fn brief_title(brief: &Brief) -> &'static str {
+    if brief.dnd {
+        "While notifications were paused"
+    } else {
+        "While you were away"
+    }
+}
+
+/// The catch-up brief at the Inbox's top: what happened, in figures, to read or put away.
+pub fn brief_row(s: &State, th: &Theme) -> El {
+    let Some(brief) = s.store.queue.as_ref().and_then(|q| q.brief.as_ref()) else {
+        return col();
+    };
+    let open = s.queue.open.as_deref() == Some(BRIEF);
+    col()
+        .key("queue-brief")
+        .w_full()
+        .pt(space::X1)
+        .pb(space::X2)
+        .child(glass::card(
+            th,
+            col()
+                .w_full()
+                .px(space::X3)
+                .py(space::X3)
+                .gap(space::X1)
+                .child(text::line(th, brief_title(brief), text::UI_STRONG).color(th.ink))
+                .child(text::para(th, counts(brief), text::FIGURE).color(th.ink2))
+                .child(
+                    row()
+                        .w_full()
+                        .pt(space::X2)
+                        .gap(space::X2)
+                        .center_y()
+                        .child(
+                            Button::new("Read")
+                                .tone(if open { Tone::Primary } else { Tone::Secondary })
+                                .build(th)
+                                .key("queue-brief-read")
+                                .on_press(|s: &mut State| s.open_brief()),
+                        )
+                        .child(
+                            Button::new("Dismiss")
+                                .tone(Tone::Quiet)
+                                .build(th)
+                                .key("queue-brief-dismiss")
+                                .on_press(|s: &mut State| s.dismiss_brief()),
+                        ),
+                ),
+        ))
+}
+
+/// Above the Inbox while notifications are held: why, for how long, and a way out of
+/// do-not-disturb.
+pub fn inbox_head(s: &State, th: &Theme) -> Option<El> {
+    let held = s.store.queue.as_ref()?.held?;
+    let now = s.sidebar.now();
+    let (words, dnd) = match held {
+        ftll_protocol::hub::outbox::Held::Quiet { until } => {
+            (format!("Quiet hours, {}", left(now, until)), false)
+        }
+        ftll_protocol::hub::outbox::Held::Dnd { until } => (format!("Paused for {}", left(now, until)), true),
+    };
+    Some(
+        row()
+            .key("queue-held")
+            .w_full()
+            .h(size::ROW)
+            .pl(space::X2)
+            .gap(space::X2)
+            .center_y()
+            .child(text::clipped(th, words, text::UI).color(th.ink3).shrink())
+            .child(el().grow(1.0))
+            .children(dnd.then(|| {
+                Button::new("Resume")
+                    .tone(Tone::Quiet)
+                    .build(th)
+                    .key("queue-resume")
+                    .on_press(|s: &mut State| s.pause_notifications(None))
+            })),
+    )
+}
+
+// The main column
+
+/// The bar's title while a decision or the brief is open.
+pub fn bar_title(s: &State, th: &Theme) -> El {
+    let total = s.store.queue.as_ref().map_or(0, |q| q.total);
+    let note = match total {
+        0 => "Nothing waits on you".to_owned(),
+        1 => "1 waiting".to_owned(),
+        n => format!("{n} waiting"),
+    };
+    row()
+        .key("queue-title")
+        .h_full()
+        .px(space::X5)
+        .gap(space::X3)
+        .center_y()
+        .child(text::line(th, "Inbox", text::UI_STRONG).color(th.ink))
+        .child(text::clipped(th, note, text::UI).color(th.ink3).shrink())
+}
+
+/// The open decision, or the brief, filling the main column.
+pub fn page(s: &State, th: &Theme) -> El {
+    let body = match s.queue.open.as_deref() {
+        Some(BRIEF) => brief_page(s, th),
+        Some(key) => match entry(s, key) {
+            Some(e) => decision(s, th, e),
+            None => done(th),
+        },
+        None => done(th),
+    };
+    col()
+        .key("queue-page")
+        .role("main")
+        .label("Inbox")
+        .grow(1.0)
+        .shrink()
+        .w_full()
+        .h(0.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(
+            col()
+                .w_full()
+                .items_center()
+                .px(space::X8)
+                .pt(space::X8)
+                .pb(space::X12)
+                .child(col().w_full().max_w(MEASURE).gap(space::X4).child(body)),
+        )
+}
+
+/// The decision page's measure.
+const MEASURE: f32 = 640.0;
+
+fn done(th: &Theme) -> El {
+    col()
+        .key("queue-done")
+        .w_full()
+        .gap(space::X2)
+        .child(text::line(th, "Nothing waits on you", text::TITLE).color(th.ink))
+        .child(text::para(th, "Answers reach the thread or swarm that asked.", text::UI).color(th.ink3))
+}
+
+/// Who asks and where, over the card: "ftll swarm asks · ftll · this-mac · 4m".
+fn source(s: &State, e: &Entry) -> String {
+    let who = if e.swarm {
+        crate::hub::outbox::asks(s, e.project.as_ref())
+    } else {
+        asker(s, e)
+    };
+    let mut parts = vec![who];
+    let place = place(s, e);
+    if !place.is_empty() {
+        parts.push(place);
+    }
+    parts.push(ago(s.sidebar.now(), e.at));
+    parts.join(" · ")
+}
+
+fn decision(s: &State, th: &Theme, e: &Entry) -> El {
+    let key = e.key.clone();
+    // A request reads as its card does in its thread: the same card, the same buttons and keys.
+    let card = match s.queue.item.as_ref() {
+        Some(item) => crate::approvals::item(item, s, th).unwrap_or_else(|| notice(s, th, e)),
+        None => notice(s, th, e),
+    };
+    let detail = (e.kind == Kind::Notice && !e.detail.is_empty())
+        .then(|| crate::thread::markdown::view(th, &e.detail, false, None));
+    let mut column = col()
+        .key(format!("queue-decision-{key}"))
+        .w_full()
+        .gap(space::X3)
+        .child(
+            text::line(th, source(s, e), text::UI)
+                .color(th.ink3)
+                .key("queue-source"),
+        )
+        .children(detail)
+        .child(card);
+    if let Some((_, message)) = s.queue.error.as_ref().filter(|(k, _)| *k == e.key) {
+        column = column.child(failure(th, message));
+    } else if let Some(failed) = &e.failed {
+        column = column.child(failure(
+            th,
+            &format!("Your last answer didn't reach it: {failed}"),
+        ));
+    }
+    let thread = e
+        .thread
+        .clone()
+        .filter(|t| s.store.shell.thread(t).is_some() && !e.swarm);
+    column.children(thread.map(|thread| {
+        row().w_full().child(
+            Button::new("Open thread")
+                .tone(Tone::Quiet)
+                .build(th)
+                .key("queue-open-thread")
+                .on_press(move |s: &mut State| {
+                    s.close_entry();
+                    s.open_thread(thread.clone());
+                }),
+        )
+    }))
+}
+
+fn failure(th: &Theme, message: &str) -> El {
+    row()
+        .key("queue-error")
+        .w_full()
+        .gap(space::X2)
+        .center_y()
+        .child(parts::mark(th, Status::Failed))
+        .child(text::para(th, message, text::UI).color(th.ink).grow(1.0).shrink())
+}
+
+fn notice(s: &State, th: &Theme, e: &Entry) -> El {
+    let key = e.key.clone();
+    let mut actions = Vec::new();
+    for (i, option) in e.options.iter().enumerate() {
+        let key = key.clone();
+        actions.push(
+            Button::new(option.clone())
+                .tone(if e.recommended == Some(i as u32) {
+                    Tone::Primary
+                } else {
+                    Tone::Secondary
+                })
+                .build(th)
+                .key(format!("queue-option-{i}"))
+                .on_press(move |s: &mut State| s.answer_option(&key, i)),
+        );
+    }
+    actions.push(
+        Button::new("Dismiss")
+            .tone(Tone::Quiet)
+            .build(th)
+            .key("queue-dismiss")
+            .on_press(move |s: &mut State| s.dismiss_entry(&key)),
+    );
+    let ask = match e.kind {
+        // An alert's detail is its own words; a notice's is above the card, in Markdown.
+        Kind::Alert if !e.detail.is_empty() => format!("{}. {}", e.title, e.detail),
+        _ => e.title.clone(),
+    };
+    parts::decision_card(th, true, &asker(s, e), &place(s, e), &ask, None, actions)
+}
+
+// The brief's page
+
+fn brief_page(s: &State, th: &Theme) -> El {
+    let Some(brief) = s.store.queue.as_ref().and_then(|q| q.brief.as_ref()) else {
+        return done(th);
+    };
+    let span = format!(
+        "{} to {}",
+        ago(s.sidebar.now(), brief.from),
+        ago(s.sidebar.now(), brief.to)
+    );
+    let sections: [(&str, Status, &Vec<Line>); 6] = [
+        ("Waiting on you", Status::Waiting, &brief.blocked),
+        ("Failed", Status::Failed, &brief.failed),
+        ("Unread from your swarms", Status::Idle, &brief.unread),
+        ("Finished", Status::Done, &brief.completed),
+        ("Decided", Status::Done, &brief.decisions),
+        ("Merged", Status::Done, &brief.merged),
+    ];
+    col()
+        .key("queue-brief-page")
+        .w_full()
+        .gap(space::X6)
+        .child(
+            col()
+                .w_full()
+                .gap(space::X1)
+                .child(text::line(th, brief_title(brief), text::TITLE).color(th.ink))
+                .child(
+                    text::line(th, format!("From {span} ago · {}", counts(brief)), text::UI).color(th.ink3),
+                ),
+        )
+        .children(
+            sections
+                .into_iter()
+                .filter(|(_, _, lines)| !lines.is_empty())
+                .map(|(name, status, lines)| {
+                    col()
+                        .w_full()
+                        .key(format!("queue-brief-{name}"))
+                        .child(parts::heading(th, name, &lines.len().to_string()))
+                        .child(glass::card(
+                            th,
+                            col().w_full().children(
+                                lines
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, line)| brief_line(s, th, line, status, i + 1 < lines.len())),
+                            ),
+                        ))
+                }),
+        )
+        .child(
+            row().w_full().child(
+                Button::new("Dismiss")
+                    .build(th)
+                    .key("queue-brief-page-dismiss")
+                    .on_press(|s: &mut State| s.dismiss_brief()),
+            ),
+        )
+}
+
+fn brief_line(s: &State, th: &Theme, line: &Line, status: Status, rule: bool) -> El {
+    let r = row()
+        .w_full()
+        .min_h(size::ROW + 4.0)
+        .px(space::X4)
+        .py(space::X1)
+        .gap(space::X3)
+        .center_y()
+        .child(parts::mark(th, status))
+        // Its words may name code: the transcript's Markdown draws it.
+        .child(
+            col()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .child(crate::thread::markdown::view(th, &line.text, false, None)),
+        );
+    let r = if rule {
+        r.border_sides(glass::BOTTOM, th.line)
+    } else {
+        r
+    };
+    match line.thread.clone().filter(|t| s.store.shell.thread(t).is_some()) {
+        Some(thread) => motion::hover(r.role("button").hit(), th.hover).on_press(move |s: &mut State| {
+            s.close_entry();
+            s.open_thread(thread.clone());
+        }),
+        None => r,
+    }
+}
+
+// Settings
+
+/// Do-not-disturb on the Notifications page: where it stands, and for how long to pause.
+pub fn dnd_row(s: &State, th: &Theme) -> (String, El) {
+    let now = s.sidebar.now();
+    let until = s
+        .store
+        .queue
+        .as_ref()
+        .and_then(|q| q.dnd_until)
+        .filter(|u| *u > now);
+    let about = match until {
+        Some(until) => format!(
+            "Paused, {} left. The Inbox still keeps everything.",
+            left(now, until)
+        ),
+        None => "Hold every notification for a while. The Inbox still keeps everything.".to_owned(),
+    };
+    let mut buttons = row().flex_wrap().gap(space::X2).center_y();
+    for (label, minutes, key) in [
+        ("1 hour", 60, "queue-pause-60"),
+        ("4 hours", 240, "queue-pause-240"),
+        ("1 day", 1_440, "queue-pause-1440"),
+    ] {
+        buttons = buttons.child(
+            Button::new(label)
+                .build(th)
+                .key(key)
+                .on_press(move |s: &mut State| s.pause_notifications(Some(minutes))),
+        );
+    }
+    if until.is_some() {
+        buttons = buttons.child(
+            Button::new("Resume")
+                .tone(Tone::Primary)
+                .build(th)
+                .key("queue-pause-off")
+                .on_press(|s: &mut State| s.pause_notifications(None)),
+        );
+    }
+    (about, buttons)
+}
+
+/// Whether the main column shows the queue now.
+pub fn showing(s: &State) -> bool {
+    s.queue.open.is_some() && !s.sidebar.settings && !s.machines.open && s.hub.open.is_none()
+}
+
+/// The theme `version` part a memo of anything above must include.
+pub fn version(s: &State) -> (u64, Option<&str>) {
+    (s.queue.version, s.queue.open.as_deref())
+}

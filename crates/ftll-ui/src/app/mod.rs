@@ -40,6 +40,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         } else if s.hub.open.is_some() {
             // Hub core: a swarm's page, its overview beside its orchestrator's chat.
             crate::hub::view(s, &th, window)
+        } else if s.queue.open.is_some() {
+            // Outbox and the decision queue: the open decision, or the catch-up brief.
+            crate::queue::view::page(s, &th)
         } else {
             thread::view(s, &th, window)
         });
@@ -146,6 +149,8 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         || crate::approvals::on_key(s, key, tx)
         // Palette, keys and notifications: every bound action, from the one registry.
         || crate::keys::on_key(s, key, tx)
+        // Outbox and the decision queue: a decision's number keys, and esc.
+        || crate::queue::on_key(s, key, tx)
         // Transcript: escape closes find and the zoomed image.
         || thread::on_key(s, key, tx)
 }
@@ -171,6 +176,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let settings = crate::settings::poll(s, tx);
     // Files panel: the tab's loads, Go to file's query, finished highlights.
     let files = crate::files::poll(s) | crate::panel::poll(s);
+    // Outbox and the decision queue: you're here, which the commander's catch-up brief needs.
+    s.queue_presence(now);
     // Automations: the editor's schedule, in the commander's words.
     let automations = crate::hub::automation::poll(s);
     sidebar

@@ -96,6 +96,8 @@ pub struct Commander {
     fleet: crate::fleet::Live,
     // Hub core
     hub: crate::hub::Signal,
+    // Outbox and the decision queue
+    queue: crate::hub::Signal,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -131,6 +133,7 @@ impl Commander {
         .map_err(std::io::Error::other)??;
         let core_log = &core.log().clone();
         let hub = core.hub_signal().clone();
+        let queue = core.queue_signal().clone();
         let commander = Arc::new(Self {
             trust,
             log: core.log().clone(),
@@ -149,12 +152,15 @@ impl Commander {
             catalog: crate::catalog::Catalog::default(),
             fleet: crate::fleet::Live::default(),
             hub,
+            queue,
         });
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
         // Hub core: the wake loop.
         tokio::spawn(crate::hub::run(Arc::downgrade(&commander)));
         // Automations: the scheduler.
         tokio::spawn(crate::scheduler::run(Arc::downgrade(&commander)));
+        // Outbox and the decision queue: answers on their way to their machines.
+        tokio::spawn(crate::queue::run(Arc::downgrade(&commander)));
         // Executor: its gateway first, so entries registered with it answer once it runs.
         crate::catalog::start(&commander).await;
         let starting = commander.clone();
@@ -272,6 +278,12 @@ impl Commander {
     /// Bumped whenever a hub may look different.
     pub fn hub_signal(&self) -> &crate::hub::Signal {
         &self.hub
+    }
+
+    // Outbox and the decision queue
+    /// Bumped whenever the decision queue may look different.
+    pub fn queue_signal(&self) -> &crate::hub::Signal {
+        &self.queue
     }
 
     /// Told whenever a machine's link comes or goes.

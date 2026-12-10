@@ -261,6 +261,14 @@ impl<B: Backend> Server<B> {
                 ));
                 return;
             }
+            // Outbox and the decision queue
+            Request::SubscribeQueue => {
+                let _ = incoming.fail(RpcError::new(
+                    ErrorCode::Unsupported,
+                    "a satellite has no decision queue; its commander does",
+                ));
+                return;
+            }
             // Commander
             Request::SubscribeLog { after, at } => {
                 self.subscribe_log(incoming, link, subscriptions, id, after, at)

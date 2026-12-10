@@ -490,6 +490,8 @@ fn version(s: &State, th: &Theme) -> u64 {
     let mut hidden: Vec<&ThreadId> = sidebar.hidden.iter().collect();
     hidden.sort();
     (hidden, &s.hub.open).hash(&mut h);
+    // Outbox and the decision queue: its rows, the open one, and the held line.
+    crate::queue::view::version(s).hash(&mut h);
     let mut folded: Vec<String> = sidebar.folded.iter().map(|f| format!("{f:?}")).collect();
     folded.sort();
     // Not `settings`: an overlay opening over the sidebar never rebuilds it (U1).
@@ -662,7 +664,8 @@ fn build(s: &State, th: &Theme) -> El {
                     .pt(space::X1)
             },
         ),
-        View::Inbox => (None, list::view(s, th, "inbox")),
+        // Outbox and the decision queue: notifications held, said above the Inbox.
+        View::Inbox => (crate::queue::view::inbox_head(s, th), list::view(s, th, "inbox")),
         View::Threads if s.sidebar.pane == Pane::Archived => (None, archived::view(s, th)),
         View::Threads => (None, list::view(s, th, "projects")),
     };

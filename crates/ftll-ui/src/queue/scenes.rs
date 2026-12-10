@@ -1,0 +1,261 @@
+//! Inbox scenes: the decision queue with mixed entries (an approval from another machine, the
+//! swarm's question, an agent's question, an alert), a swarm's question open with its options,
+//! the catch-up brief after do-not-disturb, and the Notifications settings page.
+
+use ftll_client::{Topic, Update};
+use ftll_protocol::hub::outbox::{Held, Mode};
+use ftll_protocol::queue::{Brief, Entry, Kind, Line, Queue};
+use ftll_protocol::{StreamItem, ThreadStatus};
+
+use crate::app::State;
+use crate::scenes::SCENE_EPOCH;
+
+/// The scenes' now: what `crate::scenes::connected` sets the sidebar's clock to.
+const NOW: i64 = SCENE_EPOCH + 4 * 3_600_000;
+
+fn entry(key: &str, kind: Kind, minutes_ago: i64, title: &str) -> Entry {
+    Entry {
+        key: key.into(),
+        kind,
+        urgent: false,
+        at: NOW - minutes_ago * 60_000,
+        title: title.into(),
+        detail: String::new(),
+        project: Some("p-ftll".into()),
+        thread: None,
+        machine: None,
+        swarm: false,
+        options: Vec::new(),
+        recommended: None,
+        other: false,
+        in_thread: false,
+        approval: None,
+        notify: true,
+        failed: None,
+        item: None,
+    }
+}
+
+/// The approval t-proto waits on, as its thread has it.
+fn approval_item() -> ftll_protocol::TurnItem {
+    ftll_protocol::TurnItem {
+        id: "i-per7".into(),
+        thread: "t-proto".into(),
+        run: Some("r-proto".into()),
+        ordinal: 4,
+        status: ftll_protocol::ItemStatus::Running,
+        body: ftll_protocol::TurnItemBody::ApprovalRequest {
+            approval: "per_7".into(),
+            action: "bash".into(),
+            resources: vec!["cargo test -p ftll-protocol --test it".into()],
+            decision: None,
+            kind: ftll_protocol::ApprovalKind::Command,
+            always: vec!["cargo test *".into()],
+            diff: None,
+            reason: None,
+            subagent: None,
+        },
+        parent: None,
+        started_at: Some(NOW - 41 * 60_000),
+        ended_at: None,
+    }
+}
+
+fn swarm_question() -> Entry {
+    Entry {
+        detail: "The protocol split and the event log both touch `rpc.rs`. Merging the split first means \
+                 the log's branch rebases onto it; holding it keeps the log's review small."
+            .into(),
+        swarm: true,
+        thread: Some("t-pm".into()),
+        machine: Some("this-mac".into()),
+        options: vec![
+            "Merge the protocol split first".into(),
+            "Hold it until the event log lands".into(),
+            "Ask me again tomorrow".into(),
+        ],
+        recommended: Some(0),
+        other: true,
+        ..entry(
+            "notice:n:merge",
+            Kind::Notice,
+            12,
+            "Which lands first, the protocol split or the event log?",
+        )
+    }
+}
+
+fn entries() -> Vec<Entry> {
+    vec![
+        Entry {
+            urgent: true,
+            swarm: true,
+            thread: Some("t-pm".into()),
+            detail: "Its last 5 turns failed, so it stopped until you resume it.".into(),
+            options: vec!["Resume".into()],
+            recommended: Some(0),
+            ..entry("alert:breaker:p-ftll:1", Kind::Alert, 3, "Stopped")
+        },
+        Entry {
+            thread: Some("t-proto".into()),
+            machine: Some("studio".into()),
+            item: Some(Box::new(approval_item())),
+            options: vec!["Allow once".into(), "Always allow".into(), "Deny".into()],
+            approval: Some("per_7".into()),
+            ..entry(
+                "approval:t-proto:per_7",
+                Kind::Approval,
+                41,
+                "Run cargo test -p ftll-protocol --test it",
+            )
+        },
+        swarm_question(),
+        Entry {
+            thread: Some("t-stream".into()),
+            machine: Some("this-mac".into()),
+            options: vec!["Every 16 ms".into(), "Every frame".into()],
+            other: true,
+            ..entry(
+                "ask:q:7",
+                Kind::Question,
+                8,
+                "How often should streamed text flush?",
+            )
+        },
+        Entry {
+            project: None,
+            machine: Some("studio".into()),
+            notify: false,
+            detail: "They go once it is back.".into(),
+            ..entry(
+                "alert:offline:studio:1",
+                Kind::Alert,
+                2,
+                "Offline, 2 messages waiting",
+            )
+        },
+    ]
+}
+
+fn ordered(mut entries: Vec<Entry>) -> Vec<Entry> {
+    entries.sort_by(ftll_protocol::queue::order);
+    entries
+}
+
+fn with_queue(s: &mut State, queue: Queue) {
+    s.apply(Update::Stream {
+        topic: Topic::Queue,
+        item: StreamItem::Queue(Box::new(queue)),
+    });
+}
+
+fn base(s: &mut State) {
+    crate::scenes::projects(s);
+    for thread in &mut s.store.shell.threads {
+        match thread.id.as_str() {
+            "t-proto" => thread.status = ThreadStatus::NeedsApproval,
+            "t-copy" => thread.status = ThreadStatus::Failed,
+            _ => {}
+        }
+    }
+    s.sidebar.view = crate::sidebar::View::Inbox;
+}
+
+fn queue(entries: Vec<Entry>) -> Queue {
+    let entries = ordered(entries);
+    Queue {
+        total: entries.len() as u32,
+        entries,
+        mode: Mode::Balanced,
+        ..Queue::default()
+    }
+}
+
+/// The Inbox with everything mixed in it, the approval from studio open.
+pub fn inbox(s: &mut State) {
+    base(s);
+    with_queue(s, queue(entries()));
+    s.open_entry("approval:t-proto:per_7".into());
+}
+
+/// The swarm's question open, its recommended option lit.
+pub fn question(s: &mut State) {
+    base(s);
+    with_queue(s, queue(entries()));
+    s.open_entry("notice:n:merge".into());
+}
+
+fn brief() -> Brief {
+    let line = |text: &str, thread: Option<&str>| Line {
+        text: text.into(),
+        thread: thread.map(Into::into),
+        project: Some("p-ftll".into()),
+    };
+    Brief {
+        from: NOW - 3 * 3_600_000,
+        to: NOW - 60_000,
+        dnd: true,
+        completed: vec![line(
+            "Event log in SQLite finished on studio (3 turns)",
+            Some("t-sqlite"),
+        )],
+        blocked: vec![line(
+            "Split the protocol into modules waits for you",
+            Some("t-proto"),
+        )],
+        failed: vec![line(
+            "Tighten the landing page copy failed on this-mac",
+            Some("t-copy"),
+        )],
+        unread: vec![line(
+            "Which lands first, the protocol split or the event log?",
+            Some("t-pm"),
+        )],
+        decisions: vec![line("Allowed `git push` once", None)],
+        merged: vec![line("#41 merged: Settings from one schema", Some("t-sqlite"))],
+    }
+}
+
+/// Back from do-not-disturb: the brief at the Inbox's top, open in the main column.
+pub fn catch_up(s: &mut State) {
+    base(s);
+    let mut queue = queue(vec![swarm_question()]);
+    queue.brief = Some(brief());
+    with_queue(s, queue);
+    s.open_brief();
+}
+
+/// Quiet hours: the Inbox says notifications are held, and keeps everything; the swarm's
+/// question open beside it.
+pub fn held(s: &mut State) {
+    base(s);
+    let mut queue = queue(entries());
+    queue.held = Some(Held::Quiet {
+        until: NOW + 7 * 3_600_000,
+    });
+    for e in &mut queue.entries {
+        e.notify = e.urgent;
+    }
+    with_queue(s, queue);
+    s.open_entry("notice:n:merge".into());
+}
+
+/// The Notifications settings page: the attention policy, and do-not-disturb on.
+pub fn settings(s: &mut State) {
+    base(s);
+    let mut queue = queue(entries());
+    queue.dnd_until = Some(NOW + 45 * 60_000);
+    queue.held = Some(Held::Dnd {
+        until: NOW + 45 * 60_000,
+    });
+    with_queue(s, queue);
+    s.open_settings_page(ftll_protocol::settings::Page::Notifications);
+    let mut values = ftll_protocol::settings::Values::default();
+    for (key, value) in [
+        ("attention.quiet_hours", serde_json::json!(true)),
+        ("attention.timezone", serde_json::json!("Europe/Berlin")),
+    ] {
+        values.put(key, ftll_protocol::settings::Level::Global, Some(value));
+    }
+    s.settings.commander = Some(values);
+}

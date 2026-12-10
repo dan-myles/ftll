@@ -154,6 +154,7 @@ impl Timeline {
                 | StreamItem::Hub(_)
                 | StreamItem::Grep(_)
                 | StreamItem::Automations(_)
+                | StreamItem::Queue(_)
         ) {
             return;
         }
@@ -167,7 +168,8 @@ impl Timeline {
             | StreamItem::Fleet(_)
             | StreamItem::Hub(_)
             | StreamItem::Grep(_)
-            | StreamItem::Automations(_) => {}
+            | StreamItem::Automations(_)
+            | StreamItem::Queue(_) => {}
             StreamItem::Event(record) => match &record.event {
                 Event::ItemTextAppended { item, .. } => self.bump(item),
                 Event::ItemUpserted { item } => {

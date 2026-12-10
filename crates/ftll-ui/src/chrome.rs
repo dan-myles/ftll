@@ -71,11 +71,17 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     .settings
                     .then(|| crate::settings::view::bar_title(s, th).grow(1.0).shrink().w(0.0)),
             )
+            // Outbox and the decision queue: the Inbox's title over a decision.
+            .children(
+                crate::queue::view::showing(s)
+                    .then(|| crate::queue::view::bar_title(s, th).grow(1.0).shrink().w(0.0)),
+            )
             .children(
                 (!s.machines.open
                     && !s.sidebar.settings
                     && s.hub.open.is_none()
                     && !s.hub.automations.open
+                    && !crate::queue::view::showing(s)
                     && crate::thread::header_in_bar(s))
                 .then(|| {
                     crate::thread::header(s, th, window, true)

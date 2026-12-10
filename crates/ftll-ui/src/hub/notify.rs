@@ -59,6 +59,11 @@ impl State {
             }
         }
         self.hub.seen.retain(|project, _| present.contains(project));
+        // Outbox and the decision queue: with a commander's queue, a swarm's stop and its
+        // questions notify from the queue.
+        if self.store.queue.is_some() {
+            posts.clear();
+        }
         if let Some(sink) = &self.notify.sink {
             for note in &posts {
                 sink.post(note);

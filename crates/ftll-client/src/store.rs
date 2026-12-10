@@ -27,6 +27,9 @@ pub enum Topic {
     // Automations
     /// Every automation ([`ftll_protocol::automation::Automations`]).
     Automations,
+    // Outbox and the decision queue
+    /// The decision queue ([`ftll_protocol::queue::Queue`]).
+    Queue,
 }
 
 /// Everything a connection reports.
@@ -209,7 +212,9 @@ impl Shell {
             | Event::Captain(_)
             | Event::Tool(_)
             | Event::Executor(_)
-            | Event::Catalog(_) => {}
+            | Event::Catalog(_)
+            // Outbox and the decision queue
+            | Event::Queue(_) => {}
             // Composer
             event => composer::apply_shell(self, event),
         }
@@ -349,7 +354,9 @@ impl ThreadView {
             | Event::Captain(_)
             | Event::Tool(_)
             | Event::Executor(_)
-            | Event::Catalog(_) => {}
+            | Event::Catalog(_)
+            // Outbox and the decision queue
+            | Event::Queue(_) => {}
             // Composer
             event => composer::apply_thread(self, event),
         }
@@ -379,6 +386,9 @@ pub struct Store {
     // Automations
     /// Every automation as the commander last sent them; empty from a satellite.
     pub automations: ftll_protocol::automation::Automations,
+    // Outbox and the decision queue
+    /// The decision queue as the commander last sent it; `None` until then, and from a satellite.
+    pub queue: Option<ftll_protocol::queue::Queue>,
 }
 
 impl Store {
@@ -395,6 +405,8 @@ impl Store {
                     self.hubs = Default::default();
                     // Automations
                     self.automations = Default::default();
+                    // Outbox and the decision queue
+                    self.queue = None;
                 }
                 self.log = Some(log);
                 self.connection = Connection::Connected { machine };
@@ -418,7 +430,7 @@ impl Store {
             // Automations: only a commander has these too.
             // Files panel: a refused search reaches the panel as its request's failure.
             Update::Unavailable {
-                topic: Topic::Fleet | Topic::Hub | Topic::Grep(_) | Topic::Automations,
+                topic: Topic::Fleet | Topic::Hub | Topic::Grep(_) | Topic::Automations | Topic::Queue,
                 ..
             } => {}
         }
@@ -455,6 +467,8 @@ impl Store {
             (Topic::Grep(_), _) => {}
             // Automations
             (Topic::Automations, StreamItem::Automations(all)) => self.automations = *all,
+            // Outbox and the decision queue
+            (Topic::Queue, StreamItem::Queue(queue)) => self.queue = Some(*queue),
             (topic, item) => tracing::warn!(?topic, ?item, "a stream item for the wrong topic"),
         }
     }

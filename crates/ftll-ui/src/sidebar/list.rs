@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use ftll_protocol::{ProjectId, Thread, ThreadId};
+use ftll_protocol::{ProjectId, Thread, ThreadId, ThreadStatus};
 use rune::{El, GrowthSpec, col, memo};
 
 use super::layout::{self, Fold, Grouping, Head, Layout};
@@ -49,6 +49,14 @@ pub enum Item {
     InboxHeader { project: ProjectId, name: String },
     /// "Nothing waits on you."
     InboxEmpty,
+    // Outbox and the decision queue: with a commander's queue, the Inbox lists its entries (the
+    // catch-up brief first), then the threads that failed.
+    /// The catch-up brief.
+    QueueBrief,
+    /// A decision, by its place in the queue's entries.
+    QueueEntry(usize),
+    /// The heading over the failed threads.
+    InboxFailed,
 }
 
 /// The list, flattened: built from [`Layout`] once per change to what it holds.
@@ -104,6 +112,8 @@ pub fn structure(s: &State) -> u64 {
     for o in &s.orchestrators {
         (&o.id, o.waits()).hash(&mut h);
     }
+    // Outbox and the decision queue: every snapshot moves it.
+    s.queue.version.hash(&mut h);
     // Hub core: a swarm's orchestrator threads show as its Swarms row, not in the list.
     let mut hidden: Vec<&ThreadId> = sidebar.hidden.iter().collect();
     hidden.sort();
@@ -116,6 +126,11 @@ pub fn structure(s: &State) -> u64 {
 /// the home's headline. A failed thread isn't waiting on you. When the commander's decision queue
 /// (H4) is in the store, this counts its entries.
 pub fn waiting_on_you(s: &State) -> usize {
+    // Outbox and the decision queue: with a commander's queue, the count is its total: approvals,
+    // questions, swarm notices and alerts from every machine.
+    if let Some(total) = crate::queue::total(s) {
+        return total;
+    }
     index(s).waiting.len() + s.orchestrators.iter().filter(|o| o.waits()).count()
 }
 
@@ -160,6 +175,43 @@ fn build(s: &State, version: u64) -> Index {
         index.items.push(item);
         index.keys.push(format!("row-{key}"));
     };
+    if s.sidebar.view == View::Inbox
+        && let Some(queue) = &s.store.queue
+    {
+        // Outbox and the decision queue
+        if queue.brief.is_some() {
+            push(&mut index, Item::QueueBrief, "queue-brief".into());
+        }
+        for (i, e) in queue.entries.iter().enumerate() {
+            push(&mut index, Item::QueueEntry(i), format!("queue-{}", e.key));
+        }
+        let failed: Vec<&Thread> = layout
+            .inbox
+            .iter()
+            .filter(|t| !matches!(t.status, ThreadStatus::NeedsApproval | ThreadStatus::NeedsInput))
+            .copied()
+            .collect();
+        if !failed.is_empty() {
+            push(&mut index, Item::InboxFailed, "inbox-failed".into());
+            let section = index.sections.len();
+            index.sections.push(Rc::from([]));
+            for (i, thread) in failed.into_iter().enumerate() {
+                push(
+                    &mut index,
+                    Item::Thread {
+                        at: at(thread),
+                        section,
+                        index: i,
+                    },
+                    format!("thread-{}", thread.id),
+                );
+            }
+        }
+        if index.items.is_empty() {
+            push(&mut index, Item::InboxEmpty, "inbox-empty".into());
+        }
+        return index;
+    }
     if s.sidebar.view == View::Inbox {
         let swarms: Vec<usize> = (0..s.orchestrators.len())
             .filter(|&i| s.orchestrators[i].waits())
@@ -305,6 +357,8 @@ impl Index {
         Some(match &self.items[i] {
             Item::Heading { first, .. } => super::heading_height(s.sidebar.section_style, *first),
             Item::Swarm(_) => size::THREAD_TWO,
+            // Outbox and the decision queue
+            Item::QueueEntry(_) => size::THREAD_TWO,
             Item::Header { head, first } => {
                 let top = if *first { 0.0 } else { space::X4 };
                 top + match self.heads[*head].of {
@@ -326,7 +380,12 @@ impl Index {
                     }
             }
             // Wrapped prose: laid out to measure.
-            Item::NoProjects | Item::InboxSwarms | Item::InboxHeader { .. } | Item::InboxEmpty => {
+            Item::NoProjects
+            | Item::InboxSwarms
+            | Item::InboxHeader { .. }
+            | Item::InboxEmpty
+            | Item::QueueBrief
+            | Item::InboxFailed => {
                 return None;
             }
         })
@@ -442,6 +501,10 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
             .color(th.ink3)
             .px(space::X2)
             .pt(space::X2),
+        // Outbox and the decision queue
+        Item::QueueBrief => crate::queue::view::brief_row(s, th),
+        Item::QueueEntry(i) => crate::queue::view::row_at(s, th, *i),
+        Item::InboxFailed => orchestrators::heading(th, "Failed"),
     }
 }
 

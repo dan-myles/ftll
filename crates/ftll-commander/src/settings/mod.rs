@@ -114,6 +114,8 @@ async fn set(
     if committed {
         // Every machine's plan includes its settings: a new hash wakes its push.
         commander.loadouts().changed();
+        // Outbox and the decision queue: the attention policy may have changed.
+        commander.queue_signal().bump();
     }
     Ok(wrap(Reply::Values { values }))
 }

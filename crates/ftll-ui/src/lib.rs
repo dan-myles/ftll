@@ -48,6 +48,8 @@ pub mod offline;
 pub mod onboarding;
 pub mod palette;
 pub mod panel;
+// Outbox and the decision queue
+pub mod queue;
 pub mod scenes;
 pub mod settings;
 pub mod sidebar;

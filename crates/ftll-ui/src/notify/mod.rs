@@ -161,7 +161,13 @@ pub fn inbox_count(s: &State) -> u32 {
 }
 
 /// Looks at `thread` again and posts what changed since last time.
-fn observe(n: &mut Notify, looking_at: Option<&ThreadId>, shell: &ftll_client::Shell, thread: &Thread) {
+fn observe(
+    n: &mut Notify,
+    looking_at: Option<&ThreadId>,
+    shell: &ftll_client::Shell,
+    thread: &Thread,
+    queue: Option<&ftll_protocol::queue::Queue>,
+) {
     let now = Seen::of(thread);
     let Some(before) = n.seen.insert(thread.id.clone(), now) else {
         return;
@@ -169,6 +175,13 @@ fn observe(n: &mut Notify, looking_at: Option<&ThreadId>, shell: &ftll_client::S
     let Some(kind) = change(before, now) else {
         return;
     };
+    // Outbox and the decision queue: with a commander's queue, approvals and questions notify
+    // from it; a thread finishing or failing keeps quiet while notifications are held.
+    if queue.is_some() && matches!(kind, Kind::Approval | Kind::Question)
+        || crate::queue::quiet_threads(queue)
+    {
+        return;
+    }
     let quiet = matches!(
         thread.sidebar.shelf,
         Shelf::Snoozed { .. } | Shelf::Settled | Shelf::Archived
@@ -234,11 +247,23 @@ impl State {
                     shell.threads.iter().map(|t| &t.id).collect();
                 self.notify.seen.retain(|id, _| present.contains(id));
                 for thread in &shell.threads {
-                    observe(&mut self.notify, looking_at, shell, thread);
+                    observe(
+                        &mut self.notify,
+                        looking_at,
+                        shell,
+                        thread,
+                        self.store.queue.as_ref(),
+                    );
                 }
             }
             Touch::Thread(id) => match shell.thread(&id) {
-                Some(thread) => observe(&mut self.notify, looking_at, shell, thread),
+                Some(thread) => observe(
+                    &mut self.notify,
+                    looking_at,
+                    shell,
+                    thread,
+                    self.store.queue.as_ref(),
+                ),
                 None => {
                     self.notify.seen.remove(&id);
                 }
@@ -269,6 +294,10 @@ impl State {
 
     /// A notification was clicked: its thread opens.
     pub fn open_notified(&mut self, id: &str) {
+        // Outbox and the decision queue: a decision's notification opens it.
+        if self.open_queue_note(id) {
+            return;
+        }
         if let Some(thread) = thread_of(id)
             && self.store.shell.thread(&thread).is_some()
         {

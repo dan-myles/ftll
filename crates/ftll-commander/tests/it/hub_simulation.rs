@@ -676,3 +676,450 @@ fn the_wake_loop_holds_its_invariants_under_restarts_gaps_and_lost_replies() {
         failures.iter().take(3).cloned().collect::<Vec<_>>().join("\n\n")
     );
 }
+
+// Outbox and the decision queue (H4): notices answered across restarts, approvals answered from
+// the queue while their satellite reconnects, two devices answering at once. Each answer acts
+// once.
+
+use ftll_commander::hub::outbox::{self, Sent};
+use ftll_commander::queue;
+use ftll_protocol::hub::outbox::{Ask, Level, NoticeId};
+use ftll_protocol::queue::{Answer, Kind};
+use ftll_protocol::{ApprovalDecision, ApprovalId, ApprovalKind, ItemStatus, TurnItem, TurnItemBody};
+
+impl World {
+    /// The PM sends a notice under the tool call `call`.
+    fn notify(&mut self, call: &str, level: Level, options: &[&str]) -> Result<Sent, RpcError> {
+        let pm = self.pm().expect("a PM");
+        let (machine, now) = (self.machine.clone(), self.now);
+        let ask = Ask {
+            level: Some(level),
+            title: format!("Decide {call}"),
+            options: options.iter().map(|o| o.to_string()).collect(),
+            recommended: (!options.is_empty()).then_some(0),
+            ..Ask::default()
+        };
+        outbox::notify(
+            self.core(),
+            NoticeId(format!("n:{call}")),
+            &pm,
+            &machine,
+            &PROJECT.into(),
+            ask,
+            now,
+        )
+    }
+
+    fn queue(&mut self) -> ftll_protocol::queue::Queue {
+        let now = self.now;
+        queue::snapshot(self.core(), now).unwrap().0
+    }
+
+    fn answer(&mut self, entry: &str, answer: Answer) -> Result<queue::Answered, RpcError> {
+        let now = self.now;
+        queue::answer(self.core(), entry, answer, now)
+    }
+
+    /// `thread` (a worker's) asks for approval `approval` mid-turn.
+    fn ask_approval(&mut self, thread: &ThreadId, approval: &str) -> String {
+        let run = self.start_run(thread);
+        let ordinal = self.next;
+        let item = TurnItem {
+            id: TurnItemId(self.id("item")),
+            thread: thread.clone(),
+            run: Some(run),
+            ordinal,
+            status: ItemStatus::Running,
+            body: TurnItemBody::ApprovalRequest {
+                approval: ApprovalId(approval.into()),
+                action: "shell".into(),
+                resources: vec!["cargo test".into()],
+                decision: None,
+                kind: ApprovalKind::Command,
+                always: vec!["cargo *".into()],
+                diff: None,
+                reason: None,
+                subagent: None,
+            },
+            parent: None,
+            started_at: Some(self.now),
+            ended_at: None,
+        };
+        self.append(vec![
+            Event::ItemUpserted { item },
+            Event::ThreadStatusChanged {
+                thread: thread.clone(),
+                status: ThreadStatus::NeedsApproval,
+            },
+        ]);
+        format!("approval:{thread}:{approval}")
+    }
+
+    /// One step of the queue's driver against the stand-in satellite: `offline` answers that it
+    /// is queued for the machine; `lose` loses the reply. Returns how many answers it sent.
+    fn drive_queue(&mut self, offline: bool, lose: bool, applied: &mut BTreeMap<String, usize>) -> usize {
+        let pending = queue::plan(self.core()).unwrap();
+        let count = pending.len();
+        for p in pending {
+            let outcome = if offline {
+                Ok(Reply::Queued {
+                    machine: self.machine.clone(),
+                    expires_at: self.now + 1,
+                })
+            } else if let Some(outcome) = self.receipts.get(&p.request) {
+                outcome.clone()
+            } else {
+                // The satellite takes the decision: the item settles, the run goes on.
+                let Command::ApprovalRespond { thread, approval, .. } = &p.route.command else {
+                    panic!("an approval's answer routes approval.respond");
+                };
+                *applied.entry(approval.to_string()).or_default() += 1;
+                self.append(vec![Event::ThreadStatusChanged {
+                    thread: thread.clone(),
+                    status: ThreadStatus::Running,
+                }]);
+                self.resolve_approval(thread, approval);
+                self.receipts.insert(p.request.clone(), Ok(Reply::Accepted));
+                self.trace.push(format!("{} took {}", self.machine, p.request));
+                Ok(Reply::Accepted)
+            };
+            if lose {
+                self.trace.push(format!("lost the reply to {}", p.request));
+                continue;
+            }
+            let now = self.now;
+            queue::delivered(self.core(), &p.entry, p.attempt, outcome, now).unwrap();
+        }
+        count
+    }
+
+    fn resolve_approval(&mut self, thread: &ThreadId, approval: &ApprovalId) {
+        let mut item = self
+            .origin
+            .request_item(thread, approval)
+            .unwrap()
+            .expect("the satellite has the request");
+        item.status = ItemStatus::Completed;
+        if let TurnItemBody::ApprovalRequest { decision, .. } = &mut item.body {
+            *decision = Some(ApprovalDecision::Once);
+        }
+        self.append(vec![Event::ItemUpserted { item }]);
+    }
+}
+
+use ftll_protocol::Command;
+
+#[test]
+fn a_notice_asked_then_a_restart_then_answered_reaches_the_pm_exactly_once() {
+    let mut world = World::new(settings(0));
+    let sent = world
+        .notify("merge", Level::Attention, &["Merge", "Hold"])
+        .unwrap();
+    assert_eq!(sent, Sent::New(NoticeId("n:merge".into())));
+    let entries = world.queue().entries;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        (entries[0].kind, entries[0].swarm, entries[0].recommended),
+        (Kind::Notice, true, Some(0))
+    );
+    assert!(entries[0].notify, "attention notifies outside quiet hours");
+    world.restart();
+    // The tool call resent after the restart: still one notice.
+    assert_eq!(
+        world
+            .notify("merge", Level::Attention, &["Merge", "Hold"])
+            .unwrap(),
+        sent
+    );
+    let merge = Answer::Text { text: "Merge".into() };
+    assert!(matches!(
+        world.answer("notice:n:merge", merge.clone()).unwrap(),
+        queue::Answered::Here { hub: true, .. }
+    ));
+    // A second device: the same answer is a repeat, another is refused.
+    assert_eq!(
+        world.answer("notice:n:merge", merge.clone()).unwrap(),
+        queue::Answered::Again
+    );
+    let late = world.answer("notice:n:merge", Answer::Text { text: "Hold".into() });
+    assert_eq!(late.unwrap_err().code, ErrorCode::Conflict);
+    world.restart();
+    assert_eq!(
+        world.answer("notice:n:merge", merge).unwrap(),
+        queue::Answered::Again
+    );
+    assert!(world.queue().entries.is_empty(), "cleared on every device");
+    world.settle_loop(true);
+    let messages = world.wake_messages();
+    assert_eq!(messages.len(), 1, "one delivery: {:#?}", world.trace);
+    assert!(
+        messages[0].2.contains("outbox_answered") && messages[0].2.contains("Merge"),
+        "{}",
+        messages[0].2
+    );
+}
+
+#[test]
+fn an_approval_answered_from_the_queue_while_its_satellite_reconnects_lands_once() {
+    let mut world = World::new(settings(0));
+    let worker = world.launch_worker();
+    let key = world.ask_approval(&worker, "per_1");
+    world.deliver_all();
+    // A swarm question beside it: both in one queue, oldest first.
+    world.now += 1_000;
+    world
+        .notify("deploy", Level::Attention, &["Deploy", "Wait"])
+        .unwrap();
+    let queue_now = world.queue();
+    let keys: Vec<&str> = queue_now.entries.iter().map(|e| e.key.as_str()).collect();
+    assert_eq!(keys, [key.as_str(), "notice:n:deploy"]);
+    assert_eq!(queue_now.entries[0].kind, Kind::Approval);
+    assert_eq!(queue_now.entries[0].machine, Some(world.machine.clone()));
+
+    let mut applied = BTreeMap::new();
+    let once = Answer::Approval {
+        decision: ApprovalDecision::Once,
+    };
+    assert_eq!(world.answer(&key, once.clone()).unwrap(), queue::Answered::Routed);
+    assert!(
+        world.queue().entries.iter().all(|e| e.key != key),
+        "answered, it leaves the queue on every device"
+    );
+    // The satellite is away: the answer waits in its outbox. Then it reconnects, takes it, and
+    // the reply is lost; the commander restarts and sends it again under the same id.
+    assert_eq!(world.drive_queue(true, false, &mut applied), 1);
+    world.register();
+    world.drive_queue(false, true, &mut applied);
+    world.restart();
+    world.deliver_all();
+    assert_eq!(world.drive_queue(false, false, &mut applied), 1);
+    world.deliver_all();
+    assert_eq!(
+        world.drive_queue(false, false, &mut applied),
+        0,
+        "nothing left to send"
+    );
+    assert_eq!(
+        applied.get("per_1"),
+        Some(&1),
+        "the run went on once: {:#?}",
+        world.trace
+    );
+    assert_eq!(world.answer(&key, once).unwrap(), queue::Answered::Again);
+    let left: Vec<String> = world.queue().entries.into_iter().map(|e| e.key).collect();
+    assert_eq!(left, ["notice:n:deploy"]);
+    assert_eq!(queue::audit(world.core()).unwrap(), [(key, "done".to_owned(), 0)]);
+}
+
+#[test]
+fn quiet_hours_hold_attention_but_urgent_notifies_and_dnd_ends_in_a_brief() {
+    let mut world = World::new(settings(0));
+    // 23:30 UTC, inside quiet hours 22:00 to 07:00 UTC.
+    world.now = (world.now / 86_400_000) * 86_400_000 + (23 * 60 + 30) * 60_000;
+    for (key, value) in [
+        ("attention.quiet_hours", serde_json::json!(true)),
+        ("attention.timezone", serde_json::json!("UTC")),
+    ] {
+        queue::set_setting(world.core(), key, value).unwrap();
+    }
+    world.notify("night", Level::Attention, &["Yes", "No"]).unwrap();
+    world.notify("fire", Level::Urgent, &["Stop", "Go on"]).unwrap();
+    let held = world.queue();
+    assert!(matches!(
+        held.held,
+        Some(ftll_protocol::hub::outbox::Held::Quiet { .. })
+    ));
+    let notify: Vec<(&str, bool)> = held.entries.iter().map(|e| (e.key.as_str(), e.notify)).collect();
+    assert_eq!(
+        notify,
+        [("notice:n:fire", true), ("notice:n:night", false)],
+        "urgent first and notifies; attention waits in the queue, quietly"
+    );
+    // Do not disturb for an hour: nothing notifies, and when it ends the brief lists what came.
+    // From the satellite's clock, which stamps its runs.
+    world.now = ftll_store::now();
+    let start = world.now;
+    let now = world.now;
+    queue::pause(world.core(), Some(now + 3_600_000), now).unwrap();
+    world.now += 60_000;
+    world.notify("during", Level::Digest, &[]).unwrap();
+    let worker = world.launch_worker();
+    world.worker_turn(&worker, RunOutcome::Completed);
+    world.deliver_all();
+    assert!(world.queue().entries.iter().all(|e| !e.notify));
+    world.now = start + 3_600_000 + 1;
+    let now = world.now;
+    assert!(
+        queue::seen(world.core(), now).unwrap(),
+        "back after do not disturb: a brief"
+    );
+    let brief = world.queue().brief.expect("the brief");
+    assert!(brief.dnd && brief.from == start);
+    assert!(
+        brief.unread.iter().any(|l| l.text == "Decide during"),
+        "{brief:?}"
+    );
+    assert!(
+        brief
+            .completed
+            .iter()
+            .any(|l| l.text.starts_with("Worker finished")),
+        "{brief:?}"
+    );
+    queue::dismiss_brief(world.core()).unwrap();
+    assert!(world.queue().brief.is_none());
+}
+
+/// One seed's history of notices, approvals and answers from two devices, with restarts, lost
+/// replies, an offline satellite and reconnects; then the invariants.
+fn run_queue_seed(seed: u64) -> Result<(usize, usize), String> {
+    let mut rng = Rng(seed ^ 0x4a4a);
+    let mut world = World::new(settings(0));
+    let worker = world.launch_worker();
+    let mut applied = BTreeMap::new();
+    let mut notices: Vec<String> = Vec::new();
+    // What each entry was answered with first, as the devices saw it accepted.
+    let mut first: BTreeMap<String, Answer> = BTreeMap::new();
+    let mut busy = false;
+    for step in 0..50 {
+        match rng.below(100) {
+            0..15 => {
+                let call = format!("c{step}");
+                if world.notify(&call, Level::Attention, &["A", "B"]).is_ok() {
+                    notices.push(format!("notice:n:{call}"));
+                }
+            }
+            15..25 if !busy => {
+                world.ask_approval(&worker, &format!("per_{step}"));
+                busy = true;
+            }
+            25..50 => {
+                // Two devices answer whatever waits, possibly differently, possibly at once.
+                let entries = world.queue().entries;
+                if entries.is_empty() {
+                    continue;
+                }
+                let entry = entries[rng.below(entries.len())].clone();
+                for _device in 0..1 + rng.below(2) {
+                    let answer = match entry.kind {
+                        Kind::Approval => Answer::Approval {
+                            decision: ApprovalDecision::Once,
+                        },
+                        _ => Answer::Text {
+                            text: ["A", "B"][rng.below(2)].into(),
+                        },
+                    };
+                    match world.answer(&entry.key, answer.clone()) {
+                        Ok(queue::Answered::Again) => {
+                            if first.get(&entry.key) != Some(&answer) {
+                                return Err(format!("{} took a second, different answer", entry.key));
+                            }
+                        }
+                        Ok(_) => {
+                            if first.insert(entry.key.clone(), answer).is_some() {
+                                return Err(format!("{} was answered twice", entry.key));
+                            }
+                        }
+                        Err(error) if error.code == ErrorCode::Conflict => {}
+                        Err(error) => return Err(format!("{}: {error}", entry.key)),
+                    }
+                }
+            }
+            50..70 => {
+                let (offline, lose) = (rng.percent(25), rng.percent(20));
+                world.drive_queue(offline, lose, &mut applied);
+                if !offline {
+                    world.deliver_all();
+                    busy = world.queue().entries.iter().any(|e| e.kind == Kind::Approval)
+                        || !queue::plan(world.core()).unwrap().is_empty();
+                }
+            }
+            70..80 => world.restart(),
+            80..85 => world.register(),
+            85..90 => world.crash_mid_mirror(),
+            _ => {
+                let count = 1 + rng.below(4);
+                world.deliver(count);
+            }
+        }
+    }
+    // Quiet: everything delivered, every answer sent, the wake loop run dry.
+    for _ in 0..10 {
+        world.deliver_all();
+        world.drive_queue(false, false, &mut applied);
+    }
+    world.deliver_all();
+    world.settle_loop(true);
+    let mut problems = Vec::new();
+    for (approval, times) in &applied {
+        if *times != 1 {
+            problems.push(format!("{approval} was applied {times} times"));
+        }
+    }
+    let answered_approvals = first.keys().filter(|k| k.starts_with("approval:")).count();
+    if applied.len() != answered_approvals {
+        problems.push(format!(
+            "{answered_approvals} approvals answered, {} applied",
+            applied.len()
+        ));
+    }
+    let audit = hub::audit(world.core()).unwrap();
+    for notice in notices.iter().filter(|n| first.contains_key(*n)) {
+        let fed = audit
+            .inbox
+            .iter()
+            .filter(|(o, _)| o.as_deref() == Some(notice.as_str()))
+            .count();
+        if fed != 1 {
+            problems.push(format!("{notice}'s answer reached the inbox {fed} times"));
+        }
+    }
+    if let Some(stuck) = queue::audit(world.core())
+        .unwrap()
+        .into_iter()
+        .find(|(_, state, _)| state == "sending")
+    {
+        problems.push(format!("{stuck:?} is still on its way"));
+    }
+    let shown: Vec<String> = world.queue().entries.into_iter().map(|e| e.key).collect();
+    for key in first.keys() {
+        if shown.contains(key) {
+            problems.push(format!("{key} was answered but still shows"));
+        }
+    }
+    if problems.is_empty() {
+        Ok((answered_approvals, first.len() - answered_approvals))
+    } else {
+        Err(format!(
+            "{}\nhistory:\n{}",
+            problems.join("\n"),
+            world.trace.join("\n")
+        ))
+    }
+}
+
+#[test]
+fn the_queue_acts_once_per_answer_under_restarts_reconnects_and_lost_replies() {
+    if let Some(seed) = env("FTLL_SIM_SEED") {
+        run_queue_seed(seed).unwrap();
+        return;
+    }
+    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(200);
+    let first = env("FTLL_SIM_FIRST").unwrap_or(0);
+    let (mut approvals, mut others, mut failures) = (0, 0, Vec::new());
+    for seed in first..first + seeds {
+        match run_queue_seed(seed) {
+            Ok((a, o)) => (approvals, others) = (approvals + a, others + o),
+            Err(error) => failures.push(format!("seed {seed}: {error}")),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{}",
+        failures[..failures.len().min(3)].join("\n\n")
+    );
+    assert!(
+        approvals > seeds as usize && others > seeds as usize,
+        "the seeds answer things: {approvals} approvals, {others} others"
+    );
+}

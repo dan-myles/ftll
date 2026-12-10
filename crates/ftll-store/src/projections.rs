@@ -273,7 +273,9 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         | Event::Captain(_)
         | Event::Tool(_)
         | Event::Executor(_)
-        | Event::Catalog(_) => {}
+        | Event::Catalog(_)
+        // Outbox and the decision queue
+        | Event::Queue(_) => {}
     }
     Ok(())
 }

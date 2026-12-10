@@ -169,6 +169,8 @@ async fn handle(
         }
         // Automations
         Request::SubscribeAutomations => crate::scheduler::subscribe(commander, incoming, link, &id).await,
+        // Outbox and the decision queue
+        Request::SubscribeQueue => crate::queue::subscribe(commander, incoming, link, &id).await,
     };
     if let Some(task) = started {
         subscriptions.insert(id, task);

@@ -177,7 +177,10 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         return out;
     }
     let page = s.settings.page;
-    let commander = settings::on_page(page).any(|def| def.scope == Scope::Commander)
+    // Outbox and the decision queue: only where a setting can be overridden (Notifications are
+    // everywhere-only).
+    let commander = settings::on_page(page)
+        .any(|def| def.scope == Scope::Commander && (def.levels.machine || def.levels.project))
         || matches!(page, Page::Providers | Page::Tools);
     if commander {
         out.push(context_picker(s, th));
@@ -203,6 +206,16 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         )),
         // Palette, keys and notifications: their page, as the keys module draws it.
         Page::Keybindings => out.push(crate::keys::settings::page(s, th)),
+        // Outbox and the decision queue: the attention policy, then do-not-disturb.
+        Page::Notifications => {
+            out.extend(schema_cards(s, th, page));
+            let (about, control) = crate::queue::view::dnd_row(s, th);
+            out.push(card(
+                th,
+                "Do not disturb",
+                vec![action_row(th, "Pause notifications", &about, control)],
+            ));
+        }
         _ => out.extend(schema_cards(s, th, page)),
     }
     out
@@ -219,7 +232,7 @@ fn failure(th: &Theme, key: &str, message: &str) -> El {
 }
 
 /// A card under a heading.
-fn card(th: &Theme, heading: &str, rows: Vec<El>) -> El {
+pub(crate) fn card(th: &Theme, heading: &str, rows: Vec<El>) -> El {
     let n = rows.len();
     col()
         .key(format!("card-{heading}"))
@@ -240,7 +253,7 @@ fn card(th: &Theme, heading: &str, rows: Vec<El>) -> El {
 }
 
 /// A row: a name and a line on it, `control` at the right.
-fn action_row(th: &Theme, name: &str, about: &str, control: El) -> El {
+pub(crate) fn action_row(th: &Theme, name: &str, about: &str, control: El) -> El {
     action_row_with(th, name, about, None, control)
 }
 

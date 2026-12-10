@@ -91,6 +91,11 @@ pub struct Core {
     // Automations
     /// Bumped when an automation or a fire may look different.
     scheduler: crate::hub::Signal,
+    // Outbox and the decision queue
+    /// The threads waiting on the user, folded from each mirrored batch.
+    pub(crate) waiting: crate::queue::Waiting,
+    /// Bumped when the decision queue may look different.
+    queue: crate::hub::Signal,
 }
 
 /// One satellite link's turn, from its registration to its end.
@@ -136,6 +141,8 @@ impl Core {
                 &crate::scheduler::SCHEDULER,
                 // Memory (H2)
                 &crate::hub::memory::MEMORY,
+                // Outbox and the decision queue
+                &crate::queue::QUEUE,
             ],
         )?;
         let registry = Registry::load(store.conn())?;
@@ -175,7 +182,13 @@ impl Core {
             clock: None,
             // Automations
             scheduler: crate::hub::Signal::default(),
+            waiting: crate::queue::Waiting::default(),
+            queue: crate::hub::Signal::default(),
         };
+        // Outbox and the decision queue: who waits on the user, from every mirror.
+        for (log, mirror) in &core.mirrors {
+            core.waiting.index(log, &mirror.store)?;
+        }
         core.recover()?;
         // Memory (H2): the disk back to the committed revisions.
         if let Err(error) = crate::hub::memory::reconcile(&core) {
@@ -232,6 +245,12 @@ impl Core {
     /// Bumped whenever an automation or a fire may look different.
     pub fn scheduler_signal(&self) -> &crate::hub::Signal {
         &self.scheduler
+    }
+
+    // Outbox and the decision queue
+    /// Bumped whenever the decision queue may look different.
+    pub fn queue_signal(&self) -> &crate::hub::Signal {
+        &self.queue
     }
 
     /// Now, as ingests stamp it: the system's clock, or a simulation's.
@@ -336,6 +355,8 @@ impl Core {
             Ok(())
         })?;
         if let Some(mirror) = opened {
+            // Outbox and the decision queue: a mirror started over holds no one waiting yet.
+            self.waiting.index(&log, &mirror.store)?;
             self.mirrors.insert(log.clone(), mirror);
         }
         let mirror = self.mirrors.get_mut(&log).expect("registered above");
@@ -548,6 +569,10 @@ impl Core {
                 }
                 _ => {}
             }
+        }
+        // Outbox and the decision queue: who waits on the user now.
+        if self.waiting.observe(log, &mirrored) {
+            self.queue.bump();
         }
         // Set before the relay and cleared once it commits, so a relay that failed is retried
         // with the next batch instead of being skipped.

@@ -16,6 +16,8 @@ pub mod keys;
 // Memory (H2)
 pub mod memory;
 pub mod notify;
+// Outbox and the decision queue
+pub mod outbox;
 pub mod overview;
 pub mod scenes;
 pub mod turn;

@@ -178,8 +178,9 @@ impl Registry {
             .add(Arc::new(thread::ThreadTool))
             .add(Arc::new(machines::MachinesTool))
             .add(Arc::new(ask::AskTool))
-            // Automations: `project_hub`'s follow-up timers.
-            .add(Arc::new(crate::scheduler::tool::HubTool))
+            // Outbox and the decision queue, and automations: `project_hub`, one tool for
+            // `notify_user` and the follow-up timers.
+            .add(Arc::new(crate::hub::outbox::HubTool))
             // Memory (H2)
             .add(Arc::new(crate::hub::memory::tool::MemoryTool));
         registry

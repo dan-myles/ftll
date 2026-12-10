@@ -147,6 +147,8 @@ pub async fn command(
         Command::Hub(command) => crate::hub::command(commander, id, command).await,
         // Automations
         Command::Automation(command) => crate::scheduler::command(commander, id, command).await,
+        // Outbox and the decision queue
+        Command::Queue(command) => crate::queue::command(commander, command).await,
         // Loadouts
         Command::Config(command) => crate::loadout::command(commander, id, command).await,
         Command::Executor(command) => crate::executor::command(commander, id, command).await,

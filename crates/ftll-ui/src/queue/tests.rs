@@ -1,0 +1,250 @@
+//! The Inbox driven as a person would: rows open decisions, options and keys answer them, your
+//! own words go too, an answered entry gives way to the next, and notifications and the badge
+//! follow the commander's queue.
+
+use std::sync::{Arc, Mutex};
+
+use ftll_client::{Outbox, Topic, Update};
+use ftll_protocol::queue::{self, Answer, Queue};
+use ftll_protocol::{ApprovalDecision, Command, Delivery, RequestId, StreamItem, ThreadId};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+use crate::app::{self, State};
+use crate::notify::Recorder as Notes;
+use crate::view;
+
+#[derive(Default)]
+struct Sent(Mutex<Vec<Command>>);
+
+impl Outbox for Sent {
+    fn send(&self, command: Command) -> RequestId {
+        let mut sent = self.0.lock().unwrap();
+        sent.push(command);
+        RequestId(format!("r{}", sent.len()))
+    }
+
+    fn resend(&self, _: RequestId, _: Command, _: Delivery) {}
+
+    fn watch(&self, _: ThreadId) {}
+
+    fn unwatch(&self, _: ThreadId) {}
+}
+
+fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Sent>, Arc<Notes>) {
+    runtime_at(scene, 760.0)
+}
+
+fn runtime_at(scene: fn(&mut State), height: f32) -> (Runtime<State>, Arc<Sent>, Arc<Notes>) {
+    let (sent, notes) = (Arc::new(Sent::default()), Arc::new(Notes::default()));
+    let mut state = State::default();
+    state.notify.sink = Some(notes.clone());
+    scene(&mut state);
+    state.outbox = Some(sent.clone());
+    let mut rt = Runtime::new(
+        state,
+        view,
+        (1180.0, height),
+        Env {
+            system_dark: true,
+            scale: 2.0,
+        },
+    );
+    rt.on_key = Some(app::on_key);
+    rt.frame(0.0);
+    (rt, sent, notes)
+}
+
+fn press(rt: &mut Runtime<State>, key: &str) {
+    assert!(rt.find(key).is_some(), "{key} is on screen");
+    rt.click(key);
+    rt.frame(1.0 / 60.0);
+}
+
+fn key(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
+    rt.frame(1.0 / 60.0);
+}
+
+fn answers(sent: &Sent) -> Vec<(String, Answer)> {
+    sent.0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|c| match c {
+            Command::Queue(queue::Command::Answer { entry, answer }) => Some((entry.clone(), answer.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The commander's next queue, changed by `change`.
+fn queue_now(rt: &mut Runtime<State>, change: impl FnOnce(&mut Queue)) {
+    let mut queue = rt.state.store.queue.clone().unwrap();
+    change(&mut queue);
+    queue.total = queue.entries.len() as u32;
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Queue,
+            item: StreamItem::Queue(Box::new(queue)),
+        })
+    });
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn a_swarm_question_answered_by_its_recommended_option_gives_way_to_the_next() {
+    let (mut rt, sent, _) = runtime(super::scenes::question);
+    assert!(
+        rt.find("queue-source").is_some(),
+        "the swarm names itself as the asker"
+    );
+    // The transcript's own question card: pick, then submit.
+    press(&mut rt, "option-notice:n:merge-0-0");
+    press(&mut rt, "submit-notice:n:merge");
+    let merge = (
+        "notice:n:merge".to_owned(),
+        Answer::Text {
+            text: "Merge the protocol split first".into(),
+        },
+    );
+    assert_eq!(answers(&sent), std::slice::from_ref(&merge));
+    // A second submit while it is on its way sends nothing more.
+    press(&mut rt, "submit-notice:n:merge");
+    assert_eq!(answers(&sent).len(), 1);
+    // The commander clears it on every device: the next decision opens, urgent first.
+    queue_now(&mut rt, |q| q.entries.retain(|e| e.key != "notice:n:merge"));
+    assert_eq!(rt.state.queue.open.as_deref(), Some("alert:breaker:p-ftll:1"));
+    assert!(
+        rt.find("queue-notice:n:merge").is_none(),
+        "its row left the Inbox"
+    );
+
+    // An agent's question, in your own words.
+    press(&mut rt, "queue-ask:q:7");
+    press(&mut rt, "typed-ask:q:7-0");
+    key(&mut rt, Key::Text("When a line ends".into()));
+    press(&mut rt, "submit-ask:q:7");
+    assert_eq!(
+        answers(&sent).last(),
+        Some(&(
+            "ask:q:7".to_owned(),
+            Answer::Text {
+                text: "When a line ends".into()
+            }
+        ))
+    );
+}
+
+#[test]
+fn an_approval_from_another_machine_is_answered_from_the_inbox_by_click_or_key() {
+    let (mut rt, sent, _) = runtime(super::scenes::inbox);
+    assert_eq!(rt.state.queue.open.as_deref(), Some("approval:t-proto:per_7"));
+    // The thread's own card and its key: ↵ allows once, as in the transcript.
+    assert!(rt.find("approve-per_7").is_some());
+    key(&mut rt, Key::Enter);
+    assert_eq!(
+        answers(&sent),
+        [(
+            "approval:t-proto:per_7".to_owned(),
+            Answer::Approval {
+                decision: ApprovalDecision::Once
+            }
+        )]
+    );
+    // A swarm's question dismissed from its card.
+    press(&mut rt, "queue-notice:n:merge");
+    press(&mut rt, "dismiss-notice:n:merge");
+    assert_eq!(
+        answers(&sent).last().map(|(_, a)| a.clone()),
+        Some(Answer::Dismiss)
+    );
+    key(&mut rt, Key::Escape);
+    assert_eq!(rt.state.queue.open, None, "esc leaves the page");
+    // A refusal (answered on another device first) says why on the entry.
+    press(&mut rt, "queue-ask:q:7");
+    press(&mut rt, "option-ask:q:7-0-0");
+    press(&mut rt, "submit-ask:q:7");
+    let request = rt.state.queue.sent.last().unwrap().1.clone();
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Failed {
+            request,
+            command: None,
+            error: ftll_protocol::RpcError::new(
+                ftll_protocol::ErrorCode::Conflict,
+                "already answered: Every frame",
+            ),
+        })
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("queue-error").is_some());
+}
+
+#[test]
+fn notifications_and_the_badge_follow_the_queue_once_each() {
+    let (mut rt, sent, notes) = runtime_at(super::scenes::held, 1600.0);
+    // First sight says what is, not what happened: nothing posts. The badge is the total.
+    assert!(notes.posted.lock().unwrap().is_empty());
+    assert_eq!(notes.badges.lock().unwrap().last(), Some(&5));
+    assert!(
+        rt.find("queue-held").is_some(),
+        "quiet hours, said above the Inbox"
+    );
+    let fresh = |key: &str, notify: bool| ftll_protocol::queue::Entry {
+        key: key.into(),
+        notify,
+        ..rt.state.store.queue.as_ref().unwrap().entries[2].clone()
+    };
+    let (quiet, loud) = (fresh("notice:n:quiet", false), fresh("notice:n:loud", true));
+    queue_now(&mut rt, |q| q.entries.extend([quiet.clone(), loud.clone()]));
+    let posted: Vec<String> = notes
+        .posted
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|n| n.id.clone())
+        .collect();
+    assert_eq!(posted, ["queue-notice:n:loud"], "the commander's policy decides");
+    assert_eq!(notes.posted.lock().unwrap()[0].title, "ftll swarm asks");
+    // The same queue again posts nothing; answered elsewhere, it is withdrawn.
+    queue_now(&mut rt, |_| {});
+    assert_eq!(notes.posted.lock().unwrap().len(), 1);
+    queue_now(&mut rt, |q| q.entries.retain(|e| e.key != "notice:n:loud"));
+    assert!(
+        notes
+            .withdrawn
+            .lock()
+            .unwrap()
+            .contains(&"queue-notice:n:loud".to_owned())
+    );
+    assert_eq!(notes.badges.lock().unwrap().last(), Some(&6));
+
+    // The brief, read and put away; do not disturb from Settings.
+    queue_now(&mut rt, |q| {
+        q.brief = Some(ftll_protocol::queue::Brief {
+            completed: vec![ftll_protocol::queue::Line {
+                text: "Event log in SQLite finished on studio".into(),
+                thread: Some("t-sqlite".into()),
+                project: None,
+            }],
+            ..Default::default()
+        })
+    });
+    press(&mut rt, "queue-brief-read");
+    assert!(rt.find("queue-brief-page").is_some());
+    press(&mut rt, "queue-brief-dismiss");
+    rt.update(|s: &mut State, _| s.open_settings_page(ftll_protocol::settings::Page::Notifications));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, "queue-pause-60");
+    let now = rt.state.sidebar.now();
+    let sent = sent.0.lock().unwrap();
+    assert!(sent.contains(&Command::Queue(queue::Command::BriefDismiss)));
+    assert_eq!(
+        sent.last(),
+        Some(&Command::Queue(queue::Command::Pause {
+            until: Some(now + 3_600_000)
+        }))
+    );
+}

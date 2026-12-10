@@ -40,6 +40,7 @@ ftll-satellite.workspace = true
 ftll-store.workspace = true
 ftll-testkit.workspace = true
 iroh-relay = { workspace = true, features = ["server"] }
+jiff.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 

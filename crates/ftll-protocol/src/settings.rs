@@ -48,12 +48,14 @@ pub enum Page {
     Diffs,
     Worktrees,
     Machines,
+    // Outbox and the decision queue
+    Notifications,
     Keybindings,
     Appearance,
 }
 
 impl Page {
-    pub const ALL: [Page; 11] = [
+    pub const ALL: [Page; 12] = [
         Page::General,
         Page::Chat,
         Page::Threads,
@@ -63,6 +65,8 @@ impl Page {
         Page::Diffs,
         Page::Worktrees,
         Page::Machines,
+        // Outbox and the decision queue
+        Page::Notifications,
         Page::Keybindings,
         Page::Appearance,
     ];
@@ -78,6 +82,8 @@ impl Page {
             Page::Diffs => "Diffs",
             Page::Worktrees => "Worktrees",
             Page::Machines => "Machines",
+            // Outbox and the decision queue
+            Page::Notifications => "Notifications",
             Page::Keybindings => "Keybindings",
             Page::Appearance => "Appearance",
         }
@@ -95,6 +101,8 @@ impl Page {
             Page::Diffs => "diffs",
             Page::Worktrees => "worktrees",
             Page::Machines => "machines",
+            // Outbox and the decision queue
+            Page::Notifications => "notifications",
             Page::Keybindings => "keybindings",
             Page::Appearance => "appearance",
         }
@@ -120,6 +128,10 @@ impl Page {
             Page::Diffs => "How the diff panel lays changes out.",
             Page::Worktrees => "Where new threads work.",
             Page::Machines => "Every machine in the fleet has its own screen.",
+            // Outbox and the decision queue
+            Page::Notifications => {
+                "When FTLL tells you about what waits on you. The Inbox always keeps everything."
+            }
             Page::Keybindings => "Keyboard shortcuts.",
             Page::Appearance => "How FTLL looks on this device.",
         }
@@ -457,6 +469,129 @@ pub static DEFS: &[Def] = &[
         reach: Reach::App,
         words: "workspace branch",
     },
+    // Outbox and the decision queue: the attention policy (`hub::outbox::Policy`).
+    Def {
+        key: "attention.mode",
+        page: Page::Notifications,
+        section: "Attention",
+        title: "Notify me",
+        about: "Quiet: only urgent things. Balanced: anything that waits on you. Active: every update a swarm sends.",
+        control: Control::Choice(&[
+            choice("quiet", "Quiet"),
+            choice("balanced", "Balanced"),
+            choice("active", "Active"),
+        ]),
+        default: Default::Str("balanced"),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "notification alert attention swarm inbox",
+    },
+    Def {
+        key: "attention.digest_minutes",
+        page: Page::Notifications,
+        section: "Attention",
+        title: "Gather updates for",
+        about: "Swarm updates that don't need you come as one notification this often.",
+        control: Control::Number {
+            min: 5,
+            max: 1440,
+            unit: "minutes",
+        },
+        default: Default::Int(60),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "digest summary batch",
+    },
+    Def {
+        key: "attention.dedupe_minutes",
+        page: Page::Notifications,
+        section: "Attention",
+        title: "Treat repeats as one for",
+        about: "The same update sent again within this many minutes doesn't notify again. 0 keeps every one.",
+        control: Control::Number {
+            min: 0,
+            max: 1440,
+            unit: "minutes",
+        },
+        default: Default::Int(10),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "dedupe duplicate repeat",
+    },
+    Def {
+        key: "attention.quiet_hours",
+        page: Page::Notifications,
+        section: "Quiet hours",
+        title: "Quiet hours",
+        about: "Hold back notifications at night. Urgent ones still come; the Inbox keeps the rest.",
+        control: Control::Toggle,
+        default: Default::Bool(false),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "night sleep schedule mute",
+    },
+    Def {
+        key: "attention.quiet_from",
+        page: Page::Notifications,
+        section: "Quiet hours",
+        title: "From",
+        about: "When quiet hours start, as 22:00.",
+        control: Control::Text { placeholder: "22:00" },
+        default: Default::Str("22:00"),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "night start",
+    },
+    Def {
+        key: "attention.quiet_to",
+        page: Page::Notifications,
+        section: "Quiet hours",
+        title: "Until",
+        about: "When they end, as 07:00.",
+        control: Control::Text { placeholder: "07:00" },
+        default: Default::Str("07:00"),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "morning end",
+    },
+    Def {
+        key: "attention.timezone",
+        page: Page::Notifications,
+        section: "Quiet hours",
+        title: "Timezone",
+        about: "The timezone quiet hours keep, as Europe/Berlin. Empty, the commander's own.",
+        control: Control::Text {
+            placeholder: "Europe/Berlin",
+        },
+        default: Default::Str(""),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "time zone tz",
+    },
+    Def {
+        key: "attention.away_minutes",
+        page: Page::Notifications,
+        section: "Catch-up",
+        title: "Catch me up after",
+        about: "Away this long, the Inbox opens with what happened meanwhile.",
+        control: Control::Number {
+            min: 15,
+            max: 1440,
+            unit: "minutes",
+        },
+        default: Default::Int(120),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "brief summary away absence catch up",
+    },
     // Appearance
     Def {
         key: "appearance.theme",
@@ -694,6 +829,21 @@ impl Def {
                     Ok(())
                 } else {
                     Err("A branch prefix uses letters, digits, '/', '.', '_' and '-', such as ftll/".into())
+                }
+            }
+            // Outbox and the decision queue
+            "attention.quiet_from" | "attention.quiet_to" => {
+                if crate::hub::outbox::parse_clock(text).is_some() {
+                    Ok(())
+                } else {
+                    Err(format!("{} is a time of day, as 22:00", self.title))
+                }
+            }
+            "attention.timezone" => {
+                if crate::hub::outbox::is_timezone(text) {
+                    Ok(())
+                } else {
+                    Err("A timezone is a name such as Europe/Berlin or UTC".into())
                 }
             }
             "opencode.url" => {

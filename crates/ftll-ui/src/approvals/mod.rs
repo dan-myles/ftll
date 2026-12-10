@@ -212,13 +212,25 @@ fn mode_label(mode: RuntimeMode) -> &'static str {
 impl State {
     /// The selected thread's requests still waiting, oldest first.
     pub fn pending(&self) -> impl Iterator<Item = &TurnItem> {
-        self.thread()
-            .into_iter()
-            .flat_map(|view| view.items.iter())
-            .filter(|item| item.status == ItemStatus::Running && item.body.request().is_some())
+        // Outbox and the decision queue: on the Inbox's page, the request open there is the one
+        // waiting, whatever thread is selected beneath it.
+        let inbox = crate::queue::view::showing(self);
+        let queued = self.queue.item.as_ref().filter(|_| inbox);
+        queued.into_iter().chain(
+            self.thread()
+                .filter(|_| !inbox)
+                .into_iter()
+                .flat_map(|view| view.items.iter())
+                .filter(|item| item.status == ItemStatus::Running && item.body.request().is_some()),
+        )
     }
 
     pub fn respond_approval(&mut self, approval: ApprovalId, decision: ApprovalDecision) {
+        // Outbox and the decision queue: answered on the Inbox's page, the queue routes it.
+        if let Some(key) = self.queue_request(&approval) {
+            self.answer_entry(&key, ftll_protocol::queue::Answer::Approval { decision });
+            return;
+        }
         if let Some(thread) = self.selected.clone() {
             self.send(Command::ApprovalRespond {
                 thread,
@@ -314,14 +326,19 @@ impl State {
     }
 
     fn questions(&self, request: &ApprovalId) -> Option<&[Question]> {
-        self.thread()?.items.iter().find_map(|item| match &item.body {
-            TurnItemBody::UserInputRequest {
-                request: id,
-                questions,
-                ..
-            } if id == request => Some(questions.as_slice()),
-            _ => None,
-        })
+        // Outbox and the decision queue: the question open on the Inbox's page.
+        let queued = self.queue_request(request).and(self.queue.item.as_ref());
+        queued
+            .into_iter()
+            .chain(self.thread().into_iter().flat_map(|view| view.items.iter()))
+            .find_map(|item| match &item.body {
+                TurnItemBody::UserInputRequest {
+                    request: id,
+                    questions,
+                    ..
+                } if id == request => Some(questions.as_slice()),
+                _ => None,
+            })
     }
 
     /// Whether every required question has an answer.
@@ -353,6 +370,13 @@ impl State {
     }
 
     fn answer_questions(&mut self, request: ApprovalId, answers: Option<Answers>) {
+        // Outbox and the decision queue: answered on the Inbox's page, the queue routes it.
+        if let Some(key) = self.queue_request(&request) {
+            self.approvals.highlight = None;
+            self.approvals.revision += 1;
+            self.answer_queue_questions(&key, answers);
+            return;
+        }
         let Some(thread) = self.selected.clone() else {
             return;
         };

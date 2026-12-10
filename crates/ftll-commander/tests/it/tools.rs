@@ -904,3 +904,6 @@ mod automation;
 
 // Memory (H2)
 mod memory;
+// Outbox and the decision queue
+#[path = "tools/queue.rs"]
+mod queue;
