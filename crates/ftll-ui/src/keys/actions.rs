@@ -434,5 +434,14 @@ const MACHINES: &[Action] = &[
 ];
 
 /// Every area's actions, in the order Settings lists them. A unit with actions of its own adds
-/// its slice here (the hub: "Start a swarm for this project" under `Group::Swarms`).
-pub const AREAS: &[&[Action]] = &[APP, THREADS, NAVIGATION, VIEW, APPEARANCE, MACHINES];
+/// its slice here.
+pub const AREAS: &[&[Action]] = &[
+    APP,
+    THREADS,
+    NAVIGATION,
+    VIEW,
+    APPEARANCE,
+    MACHINES,
+    // Hub core
+    crate::hub::keys::SWARMS,
+];

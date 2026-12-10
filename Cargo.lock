@@ -1776,6 +1776,7 @@ dependencies = [
  "ftll-store",
  "ftll-testkit",
  "qrcode",
+ "reqwest",
  "serde",
  "serde_json",
  "serde_norway",

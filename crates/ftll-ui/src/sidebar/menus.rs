@@ -165,7 +165,32 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
     let (pin, archive, path) = (id.clone(), id.clone(), project.path.clone());
     let pinned = project.sidebar.pinned;
     let archived = project.sidebar.archived;
-    vec![
+    // Hub core: start the project's swarm, or open the one it has. Only a commander has swarms.
+    let swarm = s.store.fleet.is_some().then(|| {
+        let project = id.clone();
+        match s.hub_of(id).filter(|hub| hub.enabled) {
+            // The registry's own actions, for this project.
+            Some(_) => Entry::item(
+                "menu-project-swarm",
+                "Open this project's swarm",
+                move |s: &mut State, tx: &mut Tx| {
+                    s.run_swarm_action(project.clone(), crate::hub::keys::OPEN, tx)
+                },
+            ),
+            None => Entry::item(
+                "menu-project-swarm",
+                "Start a swarm for this project",
+                move |s: &mut State, tx: &mut Tx| {
+                    s.run_swarm_action(project.clone(), crate::hub::keys::START, tx)
+                },
+            ),
+        }
+    });
+    let mut entries: Vec<Entry<State>> = swarm.into_iter().chain([Entry::Separator]).collect();
+    if entries.len() == 1 {
+        entries.clear();
+    }
+    entries.extend([
         Entry::item(
             "menu-project-pin",
             if pinned { "Unpin project" } else { "Pin project" },
@@ -188,7 +213,8 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
             },
             move |s: &mut State, _: &mut Tx| s.archive_project(archive.clone(), !archived),
         ),
-    ]
+    ]);
+    entries
 }
 
 /// The open context menu, if any.

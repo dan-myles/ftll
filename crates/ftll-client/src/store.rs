@@ -18,6 +18,9 @@ pub enum Topic {
     // Fleet UI
     /// The commander's machines and devices ([`ftll_protocol::machine::Fleet`]).
     Fleet,
+    // Hub core
+    /// Every project hub ([`ftll_protocol::hub::Hubs`]).
+    Hub,
 }
 
 /// Everything a connection reports.
@@ -341,6 +344,9 @@ pub struct Store {
     // Fleet UI
     /// The commander's fleet as it last sent it; `None` until then, and from a satellite.
     pub fleet: Option<ftll_protocol::machine::Fleet>,
+    // Hub core
+    /// Every project hub as the commander last sent them; empty from a satellite.
+    pub hubs: ftll_protocol::hub::Hubs,
 }
 
 impl Store {
@@ -353,6 +359,8 @@ impl Store {
                     self.shell = Shell::default();
                     self.threads.clear();
                     self.git.clear();
+                    // Hub core
+                    self.hubs = Default::default();
                 }
                 self.log = Some(log);
                 self.connection = Connection::Connected { machine };
@@ -388,6 +396,8 @@ impl Store {
             }
             // Fleet UI
             (Topic::Fleet, StreamItem::Fleet(fleet)) => self.fleet = Some(*fleet),
+            // Hub core
+            (Topic::Hub, StreamItem::Hub(hubs)) => self.hubs = *hubs,
             (topic, item) => tracing::warn!(?topic, ?item, "a stream item for the wrong topic"),
         }
     }

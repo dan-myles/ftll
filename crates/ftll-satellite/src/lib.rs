@@ -19,6 +19,7 @@
 //! - [`layout`]: where `ftll up` keeps this satellite's data, and moving the old layout there.
 //! - [`mcp`]: the `ftll` MCP server its agents call, and forwarding their calls to the commander.
 //! - [`executor`]: the `executor` MCP server its agents call, tunnelled to the commander's Executor.
+//! - [`hub`]: a thread's project hub context, asked of the commander before each turn.
 //! - [`loadout`]: applying the config the commander pushes: skills, rules, agents, MCP servers and
 //!   settings in a folder `opencode serve` reads, and secrets in its environment.
 
@@ -27,6 +28,7 @@ pub mod backends;
 pub mod config;
 pub mod executor;
 pub mod git;
+pub mod hub;
 pub mod layout;
 pub mod loadout;
 pub mod manage;

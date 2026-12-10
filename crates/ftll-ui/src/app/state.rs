@@ -42,6 +42,8 @@ pub struct State {
     pub palette: crate::palette::Palette,
     pub keys: crate::keys::Keys,
     pub notify: crate::notify::Notify,
+    // Hub core
+    pub hub: crate::hub::HubUi,
 }
 
 impl State {
@@ -76,7 +78,29 @@ impl State {
         let retry = self.approvals.on_update(&update);
         // Palette, keys and notifications: what the update touches, before the store takes it.
         let touch = crate::notify::Touch::of(&update);
+        // Hub core: the swarms' rows follow the hubs and the projects' names; what a swarm's
+        // change says to the notifier, taken before the store takes it too.
+        let hubs = matches!(
+            &update,
+            Update::Stream {
+                topic: ftll_client::Topic::Hub | ftll_client::Topic::Shell,
+                ..
+            }
+        );
+        let swarms = matches!(
+            &update,
+            Update::Stream {
+                topic: ftll_client::Topic::Hub,
+                ..
+            }
+        );
         self.store.apply(update);
+        if hubs {
+            self.hub_sync();
+        }
+        if swarms {
+            self.notify_swarms();
+        }
         if let Some(touch) = touch {
             self.notify_update(touch);
         }
@@ -202,6 +226,8 @@ impl State {
         self.machines.open = false;
         // Palette, keys and notifications: its notification has been seen.
         self.notify_opened(&thread);
+        // Hub core: and the swarm page, which opens its chat after this.
+        self.hub.open = None;
         // An open thread is a tab, at the end, until it is closed.
         if !self.sidebar.tabs.contains(&thread) {
             self.sidebar.tabs.push(thread.clone());

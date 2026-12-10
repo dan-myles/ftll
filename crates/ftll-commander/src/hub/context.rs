@@ -1,0 +1,121 @@
+//! The context block every thread of a hub project gets on its session before each turn, built
+//! here from the commander's state when its satellite asks (`hub.context`). A thread whose project
+//! has no hub on gets none. Capped at [`CONTEXT_CAP`] characters; what is cut says which tool call
+//! reads the rest. Memory and the Board join it as their units land.
+//!
+//! [`CONTEXT_CAP`]: ftll_protocol::hub::project::CONTEXT_CAP
+
+use ftll_protocol::hub::project::{CONTEXT_CAP, PLANNER_LINE};
+use ftll_protocol::hub::{Context, Role};
+use ftll_protocol::{MachineId, ThreadId};
+
+use super::{load, mirrored, pm_project, status_word, worker_project, workers};
+use crate::core::Core;
+
+/// Workers listed before the rest are summed up.
+const LISTED: usize = 20;
+
+/// What `thread`'s session carries, asked for by `machine`, the satellite it runs on: `None` for
+/// a thread of a project with no hub on, or one that isn't that machine's.
+pub fn context(core: &Core, machine: &MachineId, thread: &ThreadId) -> crate::Result<Option<Context>> {
+    let Some(found) = mirrored(core, thread) else {
+        return Ok(None);
+    };
+    if found.machine.as_ref() != Some(machine) {
+        return Ok(None);
+    }
+    let conn = core.conn();
+    let Some(row) = load(conn, &found.project)?.filter(|row| row.enabled) else {
+        return Ok(None);
+    };
+    let role = if pm_project(conn, thread)?.as_ref() == Some(&row.project) {
+        Role::Pm
+    } else if worker_project(conn, thread)?.as_ref() == Some(&row.project) {
+        Role::Worker
+    } else {
+        Role::Member
+    };
+    let name = core.project(&row.project)?.map(|p| p.name).unwrap_or_default();
+    let mut head = format!("FTLL project hub for \"{name}\", current as of this turn.\n");
+    match row
+        .settings
+        .goal
+        .as_deref()
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+    {
+        Some(goal) => head.push_str(&format!("Goal: {goal}\n")),
+        None => head.push_str("Goal: none set yet.\n"),
+    }
+    let pm = row.pm.as_ref().map(ThreadId::as_str).unwrap_or("not started yet");
+    match role {
+        Role::Pm => {
+            head.push_str(PLANNER_LINE);
+            head.push_str(
+                "\nYou plan and delegate: launch workers with ftll_thread (launch), follow them with wait and read. \
+                 Each worker that finishes wakes you with a batch naming it.\n",
+            );
+        }
+        Role::Worker => head.push_str(&format!(
+            "Role: worker, launched by this project's orchestrator ({pm}). Do the task in your brief; your last \
+             message is your report.\n"
+        )),
+        Role::Member => head.push_str(&format!(
+            "Role: a thread in this project. Its orchestrator is thread {pm}.\n"
+        )),
+    }
+    head.push_str("Memory: none yet. Board: no tasks yet.\n");
+    let mut tail = String::new();
+    if let Some(models) = row.settings.worker_models.as_ref().filter(|m| !m.is_empty()) {
+        tail.push_str(&format!("Preferred worker models: {}\n", models.join(", ")));
+    }
+    let siblings: Vec<_> = workers(core, &row.project, 200)?
+        .into_iter()
+        .filter(|w| &w.thread != thread)
+        .collect();
+    let mut lines: Vec<String> = siblings
+        .iter()
+        .take(LISTED)
+        .map(|w| {
+            format!(
+                "- {} \"{}\"{}: {}\n",
+                w.thread,
+                w.title,
+                w.machine.as_ref().map(|m| format!(" on {m}")).unwrap_or_default(),
+                status_word(w.status)
+            )
+        })
+        .collect();
+    let mut hidden = siblings.len().saturating_sub(lines.len());
+    let text = loop {
+        let mut text = head.clone();
+        if siblings.is_empty() {
+            text.push_str("Workers: none yet.\n");
+        } else {
+            text.push_str(&format!("Workers ({}):\n", siblings.len()));
+            for line in &lines {
+                text.push_str(line);
+            }
+            if hidden > 0 {
+                text.push_str(&format!("- and {hidden} more: call ftll_thread (list).\n"));
+            }
+        }
+        text.push_str(&tail);
+        if text.chars().count() <= CONTEXT_CAP || lines.is_empty() {
+            break text;
+        }
+        lines.pop();
+        hidden += 1;
+        if lines.is_empty() {
+            tail.clear();
+        }
+    };
+    let text = if text.chars().count() > CONTEXT_CAP {
+        let mut cut: String = text.chars().take(CONTEXT_CAP - 1).collect();
+        cut.push('…');
+        cut
+    } else {
+        text
+    };
+    Ok(Some(Context { role, text }))
+}

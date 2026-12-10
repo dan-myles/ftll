@@ -33,18 +33,18 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
-const MODEL: &str = "opencode/big-pickle";
+pub(super) const MODEL: &str = "opencode/big-pickle";
 const FAKE_MODEL: &str = "lmstudio/ftll-stand-in";
 const PROMPT: &str = "Call the tool `ftll_thread` with action `launch`, brief `Reply with exactly: pong` and \
 machine `sat-2`. Then reply with the thread id it returns.";
 const MODEL_WAIT: Duration = Duration::from_secs(240);
 
-fn free_tier_spent(outcome: &RunOutcome) -> bool {
+pub(super) fn free_tier_spent(outcome: &RunOutcome) -> bool {
     matches!(outcome, RunOutcome::Failed { message } if message.contains("Free usage limit") || message.contains("FreeUsageLimit"))
 }
 
 /// A child process, stopped with SIGTERM (so a satellite stops its `opencode serve`) when dropped.
-struct Stopping(Child);
+pub(super) struct Stopping(pub(super) Child);
 
 impl Drop for Stopping {
     fn drop(&mut self) {
@@ -77,7 +77,7 @@ fn satellite(root: &Path, name: &str, commander: std::net::SocketAddr) -> Stoppi
     Stopping(child)
 }
 
-fn local_auth(dir: &Path) -> String {
+pub(super) fn local_auth(dir: &Path) -> String {
     let path = dir.join(ftll_link::pairing::LOCAL_TOKEN);
     let token = ftll_link::pairing::read_local_token(&path)
         .unwrap()
@@ -85,7 +85,7 @@ fn local_auth(dir: &Path) -> String {
     ftll_protocol::machine::Credential::Local(token).to_auth()
 }
 
-async fn command(client: &mut Client, command: Command) -> Reply {
+pub(super) async fn command(client: &mut Client, command: Command) -> Reply {
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         match client.command(command.clone()).await {
@@ -130,10 +130,10 @@ async fn approve(client: &mut Client, thread: &ThreadId, approval: &ftll_protoco
 }
 
 /// How a thread's run went.
-struct Finished {
-    outcome: RunOutcome,
+pub(super) struct Finished {
+    pub(super) outcome: RunOutcome,
     /// Its last assistant message.
-    said: String,
+    pub(super) said: String,
     /// Whether the agent called `ftll_thread` (a tool item or an approval for it).
     called: bool,
 }
@@ -143,7 +143,7 @@ fn is_ftll_thread(name: &str) -> bool {
 }
 
 /// Follows `thread` until its run finishes.
-async fn finished(addr: std::net::SocketAddr, auth: &str, thread: &ThreadId) -> Finished {
+pub(super) async fn finished(addr: std::net::SocketAddr, auth: &str, thread: &ThreadId) -> Finished {
     let mut watcher = Client::connect_as(addr, Some(auth.to_owned())).await;
     watcher
         .request(Request::SubscribeThread {

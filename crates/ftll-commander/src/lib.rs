@@ -22,6 +22,8 @@
 //! - [`outbox`]: commands queued for a machine that is offline (`delivery: when_online`).
 //! - [`server`]: the listener, and clients' and satellites' links; [`server::router`] carries
 //!   clients' commands to the satellite that runs them.
+//! - [`hub`]: project hubs (swarms): the inbox fed from the mirrors, the wake loop, the circuit
+//!   breaker, PM threads and their rotation, and the context every hub thread's session gets.
 //! - [`tools`]: FTLL's agent tools (`ftll_thread`, `ftll_machines`, `ask_user`), which satellites
 //!   forward their agents' calls to.
 //! - [`loadout`]: loadouts, assignments and secrets, and pushing each satellite its config.
@@ -38,6 +40,7 @@ pub mod config;
 pub mod core;
 pub mod executor;
 pub mod fleet;
+pub mod hub;
 pub mod listen;
 pub mod loadout;
 pub mod mirror;

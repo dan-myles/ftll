@@ -476,6 +476,8 @@ impl Session for Connection {
         // Fleet UI: only a commander has a fleet; each link starts it over with a whole snapshot.
         if welcome.role == Role::Commander {
             self.subscribe(Topic::Fleet, None)?;
+            // Hub core: likewise every project hub.
+            self.subscribe(Topic::Hub, None)?;
         }
         let watched: Vec<_> = self
             .state
@@ -543,6 +545,8 @@ impl Connection {
             Topic::Shell => Request::SubscribeShell { after },
             // Fleet UI
             Topic::Fleet => Request::SubscribeFleet,
+            // Hub core
+            Topic::Hub => Request::SubscribeHub,
             Topic::Thread(thread) => {
                 self.live.by_thread.insert(thread.clone(), id.clone());
                 Request::SubscribeThread {
@@ -842,14 +846,15 @@ impl Connection {
             StreamItem::Event(record) => record.seq,
             // git: a status is not in the log and moves no cursor.
             // Fleet UI: neither is the fleet.
-            StreamItem::Git(_) | StreamItem::Fleet(_) => {
+            // Hub core: nor are the hubs.
+            StreamItem::Git(_) | StreamItem::Fleet(_) | StreamItem::Hub(_) => {
                 emit(&self.sink, Update::Stream { topic, item });
                 return;
             }
         };
         match &topic {
             Topic::Shell => self.state.shell = Some(seq),
-            Topic::Fleet => {}
+            Topic::Fleet | Topic::Hub => {}
             Topic::Thread(thread) => {
                 if let Some(cursor) = self.state.watched.get_mut(thread) {
                     *cursor = Some(seq);

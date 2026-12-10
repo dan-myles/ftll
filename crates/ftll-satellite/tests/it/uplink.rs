@@ -75,8 +75,18 @@ impl FakeCommander {
                 .await
                 .expect("an event in time")
                 .expect("the link is up");
-            let Inbound::Notify(payload) = inbound else {
-                panic!("unexpected request");
+            let payload = match inbound {
+                Inbound::Notify(payload) => payload,
+                // Hub core: before each turn the satellite asks for the thread's hub context.
+                Inbound::Request(request) => {
+                    let Ok(ftll_protocol::machine::Uplink::HubContext { .. }) = request.decode() else {
+                        panic!("unexpected request");
+                    };
+                    request
+                        .reply(&ftll_protocol::Reply::HubContext { context: None })
+                        .unwrap();
+                    continue;
+                }
             };
             if let Ok(Notification::Stream { item, .. }) = payload.decode() {
                 let StreamItem::Event(record) = item else {

@@ -17,6 +17,7 @@
 //! - [`approvals`], [`requests`], [`instructions`]: what OpenCode is told about permissions, its
 //!   requests and questions as items, the isolated config FTLL runs it with, and the project's
 //!   instructions on the server that reads no project config.
+//! - [`context`]: a project hub's context on a session, and the planner profile (`ftll-captain`).
 //! - [`config`]: loadouts: the config file FTLL writes for `opencode serve`, and restarting it
 //!   with new secret values ([`OpenCode::restart`]).
 //!
@@ -26,6 +27,7 @@ pub mod api;
 pub mod approvals;
 pub mod coalesce;
 pub mod config;
+pub mod context;
 pub mod held;
 pub mod http;
 pub mod ids;
@@ -511,6 +513,7 @@ impl Backend for OpenCode {
             generate_title: true,
             fork: true,
             generate_text: true,
+            session_context: true,
         }
     }
 
@@ -662,6 +665,17 @@ impl Backend for OpenCode {
     async fn generate_text(&self, session: &SessionId, prompt: &str) -> Result<String> {
         let (instance, session) = self.route(session).await?;
         instance.running()?.generate(&session, prompt).await
+    }
+
+    // Hub core
+    async fn set_context(
+        &self,
+        session: &SessionId,
+        context: Option<&ftll_protocol::hub::Context>,
+    ) -> Result<()> {
+        let (instance, session) = self.route(session).await?;
+        let shared = &instance.shared;
+        context::apply(&shared.context, shared.api(), &session, context).await
     }
 }
 

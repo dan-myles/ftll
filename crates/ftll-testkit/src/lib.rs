@@ -93,6 +93,9 @@ pub struct Scripted {
     /// Answers `generate_text` gives next, oldest first; when empty it answers [`COMMIT_TEXT`] to
     /// a commit prompt and [`PR_TEXT`] to any other.
     pub texts: Mutex<std::collections::VecDeque<String>>,
+    // Hub core
+    /// Every context set on a session, in order: `None` for one taken off.
+    pub contexts: Mutex<Vec<(SessionId, Option<ftll_protocol::hub::Context>)>>,
 }
 
 impl Scripted {
@@ -173,6 +176,7 @@ impl Scripted {
             asking: Mutex::default(),
             generated: Mutex::default(),
             texts: Mutex::default(),
+            contexts: Mutex::default(),
         })
     }
 
@@ -409,6 +413,7 @@ impl Backend for Scripted {
             generate_title: able,
             fork: able,
             generate_text: able,
+            session_context: true,
             ..Capabilities::default()
         }
     }
@@ -446,21 +451,23 @@ impl Backend for Scripted {
         // isn't taken for its first.
         let key = format!("text:{run}");
         self.calls.lock().unwrap().push("send".into());
-        if text.contains("fail") {
+        // Hub core: what a hub sends its PM is answered plainly, whatever words it holds.
+        let plain = text.starts_with("<ftll-");
+        if !plain && text.contains("fail") {
             return Err(ftll_backend::BackendError::Other(
                 "the scripted backend refused it".into(),
             ));
         }
         // Transcript
-        if text.contains("subagent") {
+        if !plain && text.contains("subagent") {
             self.subagent(session, run, text.contains("orphan"));
             return Ok(());
         }
-        if text.contains("shell") {
+        if !plain && text.contains("shell") {
             self.shell(session, run);
             return Ok(());
         }
-        if text.contains("ask") || text.contains("question") {
+        if !plain && (text.contains("ask") || text.contains("question")) {
             let (key, body) = if text.contains("ask") {
                 ("approval:per_1", approval(None))
             } else {
@@ -496,7 +503,7 @@ impl Backend for Scripted {
                 parent: None,
             },
         );
-        if text.contains("hang") {
+        if !plain && text.contains("hang") {
             return Ok(());
         }
         // Commander
@@ -675,6 +682,19 @@ impl Backend for Scripted {
             PR_TEXT
         }
         .to_owned())
+    }
+
+    // Hub core
+    async fn set_context(
+        &self,
+        session: &SessionId,
+        context: Option<&ftll_protocol::hub::Context>,
+    ) -> Result<()> {
+        self.contexts
+            .lock()
+            .unwrap()
+            .push((session.clone(), context.cloned()));
+        Ok(())
     }
 }
 

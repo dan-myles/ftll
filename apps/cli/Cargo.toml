@@ -27,6 +27,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+reqwest.workspace = true
 ftll-backend.workspace = true
 ftll-client.workspace = true
 ftll-store.workspace = true

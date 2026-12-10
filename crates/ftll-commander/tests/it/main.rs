@@ -2,6 +2,7 @@
 //! graph again. Add a module here, not a file under `tests/`.
 
 mod dependencies;
+mod hub_simulation;
 mod latency;
 mod mirror;
 mod mirror_simulation;

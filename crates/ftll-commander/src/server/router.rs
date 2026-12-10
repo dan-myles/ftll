@@ -143,6 +143,8 @@ pub async fn command(
         }
         // Agent tools
         Command::Tool(command) => crate::tools::ask::command(commander, command).await,
+        // Hub core
+        Command::Hub(command) => crate::hub::command(commander, id, command).await,
         // Loadouts
         Command::Config(command) => crate::loadout::command(commander, id, command).await,
         Command::Executor(command) => crate::executor::command(commander, id, command).await,

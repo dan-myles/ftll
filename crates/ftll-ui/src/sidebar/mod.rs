@@ -140,6 +140,9 @@ pub struct Sidebar {
     pub bare: threads::Bare,
     /// How the sidebar's two sections head themselves.
     pub section_style: SectionStyle,
+    // Hub core
+    /// The swarms' orchestrator threads, which their Swarms rows stand for in the Threads section.
+    pub hidden: HashSet<ThreadId>,
     /// Sections folded away.
     pub folded: HashSet<Section>,
 }
@@ -492,6 +495,10 @@ fn version(s: &State, th: &Theme) -> u64 {
     for o in &s.orchestrators {
         o.hash(&mut h);
     }
+    // Hub core
+    let mut hidden: Vec<&ThreadId> = sidebar.hidden.iter().collect();
+    hidden.sort();
+    (hidden, &s.hub.open).hash(&mut h);
     let mut folded: Vec<String> = sidebar.folded.iter().map(|f| format!("{f:?}")).collect();
     folded.sort();
     (

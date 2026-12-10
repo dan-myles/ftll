@@ -203,6 +203,11 @@ pub enum Uplink {
     /// [`crate::Reply::ExecutorMcp`] with the commander's Executor's response.
     #[serde(rename = "executor.mcp")]
     ExecutorMcp(crate::executor::McpRequest),
+    // Hub core
+    /// What to set on `thread`'s session before its next turn: its project hub's context, or
+    /// none for a thread whose project has no hub on. Answered [`crate::Reply::HubContext`].
+    #[serde(rename = "hub.context")]
+    HubContext { thread: crate::ThreadId },
 }
 
 /// A notification a satellite sends its commander.

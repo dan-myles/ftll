@@ -394,6 +394,13 @@ pub enum Reply {
     ExecutorMcp {
         response: crate::executor::McpResponse,
     },
+    // Hub core
+    /// The answer to [`crate::machine::Uplink::HubContext`]: `None` when the thread's project has
+    /// no hub on, so its session carries no hub entry.
+    HubContext {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context: Option<crate::hub::Context>,
+    },
     // Loadouts
     /// The answer to a `config.*` command: untagged and last, its variants carry their own dotted
     /// names (`config.status`).

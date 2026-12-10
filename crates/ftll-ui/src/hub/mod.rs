@@ -1,0 +1,242 @@
+//! Swarms: a project's hub on the commander, as the app shows it (`docs/COMMANDER.md` §3.3). The
+//! user's word is swarm; no copy here says hub, PM or captain.
+//!
+//! - A project with its hub on is one row in the sidebar's Swarms section
+//!   ([`crate::sidebar::orchestrators`]), filled here from the commander's `subscribe_hub` stream.
+//! - Pressing it opens the swarm's page in the main column: the [`overview`] on the left, the
+//!   orchestrator's chat (its PM thread, the ordinary thread view) beside it.
+//! - A project's menu starts or stops its swarm. Stopping keeps its data and threads.
+//!
+//! Every change is a `hub.*` command; what changed comes back on the stream.
+
+pub mod keys;
+pub mod notify;
+pub mod overview;
+pub mod scenes;
+pub mod turn;
+
+#[cfg(test)]
+mod tests;
+
+use ftll_protocol::hub::{self, AlertKind, Hub, HubState};
+use ftll_protocol::{Command, ProjectId, ThreadStatus};
+use rune::{El, row};
+
+use crate::app::State;
+use crate::sidebar::orchestrators::Orchestrator;
+use crate::theme::{Status, Theme, glass, parts, space, text};
+
+/// The overview's width beside the chat.
+pub const OVERVIEW: f32 = 320.0;
+
+/// What the swarm page holds between frames.
+#[derive(Debug, Default)]
+pub struct HubUi {
+    /// The project whose swarm page shows in the main column.
+    pub open: Option<ProjectId>,
+    /// Wakes (`hub-wake-<id>`) and wake turns (`wake-<item>`) shown with all their events.
+    pub expanded: std::collections::HashSet<String>,
+    /// The project a menu runs a swarm action for, while it runs ([`keys`]).
+    pub target: Option<ProjectId>,
+    /// Whether each swarm waited on you when the notifier last looked ([`notify`]).
+    pub seen: std::collections::HashMap<ProjectId, bool>,
+}
+
+impl State {
+    /// The hub of `project`, as the commander last said.
+    pub fn hub_of(&self, project: &ProjectId) -> Option<&Hub> {
+        self.store.hubs.get(project)
+    }
+
+    /// Folds the commander's hubs into the sidebar's swarm rows, hides their orchestrators'
+    /// threads from the Threads section, and keeps an open swarm page on its current chat.
+    pub(crate) fn hub_sync(&mut self) {
+        let hubs = &self.store.hubs;
+        self.orchestrators = hubs
+            .hubs
+            .iter()
+            .filter(|hub| hub.enabled)
+            .map(|hub| orchestrator(self, hub))
+            .collect();
+        self.sidebar.hidden = hubs
+            .hubs
+            .iter()
+            .flat_map(|hub| hub.sessions.iter().chain(hub.pm.iter()).cloned())
+            .collect();
+        // A fresh session (a rotation) takes over the chat of an open page.
+        let Some(project) = self.hub.open.clone() else {
+            return;
+        };
+        let Some(pm) = self.hub_of(&project).and_then(|hub| hub.pm.clone()) else {
+            return;
+        };
+        if self.selected.as_ref() != Some(&pm) {
+            self.select(pm);
+            self.hub.open = Some(project);
+        }
+    }
+
+    /// Opens `project`'s swarm page, its orchestrator's chat beside the overview.
+    pub fn open_hub(&mut self, project: ProjectId) {
+        self.machines.open = false;
+        if let Some(pm) = self.hub_of(&project).and_then(|hub| hub.pm.clone()) {
+            self.select(pm);
+        } else {
+            self.deselect();
+        }
+        self.hub.open = Some(project);
+    }
+
+    /// Starts a swarm for `project` and opens its page.
+    pub fn start_swarm(&mut self, project: ProjectId) {
+        let command = Command::Hub(hub::Command::Enable {
+            project: project.clone(),
+            goal: None,
+            machine: None,
+        });
+        if self.send(command).is_some() {
+            self.open_hub(project);
+        }
+    }
+
+    /// Stops `project`'s swarm. Its data and threads stay; starting it again picks them up.
+    pub fn stop_swarm(&mut self, project: ProjectId) {
+        self.send(Command::Hub(hub::Command::Disable { project }));
+    }
+
+    /// Lets a swarm the circuit breaker stopped run again.
+    pub fn resume_swarm(&mut self, project: ProjectId) {
+        self.send(Command::Hub(hub::Command::Reset { project }));
+    }
+
+    /// Asks the swarm's orchestrator to look now.
+    pub fn wake_swarm(&mut self, project: ProjectId) {
+        self.send(Command::Hub(hub::Command::Wake { project }));
+    }
+}
+
+/// Its agents waiting on you (an approval or a question).
+fn asking(hub: &Hub) -> usize {
+    hub.workers
+        .iter()
+        .filter(|w| matches!(w.status, ThreadStatus::NeedsApproval | ThreadStatus::NeedsInput))
+        .count()
+}
+
+/// A swarm's state in one mark and word, the same wherever it shows: its sidebar row, its page's
+/// head and the top bar. Amber only for what waits on you: a tripped brake, or an agent asking.
+pub fn display(hub: &Hub) -> (Status, &'static str) {
+    let stopped = hub.alert.as_ref().filter(|alert| alert.kind.stops());
+    match (hub.state, stopped) {
+        (HubState::Off, _) => (Status::Offline, "Stopped"),
+        (_, Some(alert)) if alert.kind == AlertKind::Failures => (Status::Waiting, "Stopped, waiting on you"),
+        (_, Some(_)) | (HubState::Waiting, None) => (Status::Waiting, "Paused"),
+        _ if asking(hub) > 0 => (Status::Waiting, "Waiting on you"),
+        (HubState::Working, None) => (Status::Running, "Working"),
+        (HubState::Starting, None) => (Status::Idle, "Starting"),
+        (HubState::Idle, None) => (Status::Idle, "Idle"),
+    }
+}
+
+/// One swarm as its sidebar row shows it.
+fn orchestrator(s: &State, hub: &Hub) -> Orchestrator {
+    let name = s
+        .store
+        .shell
+        .projects
+        .iter()
+        .find(|p| p.id == hub.project)
+        .map_or_else(|| hub.project.to_string(), |p| p.name.clone());
+    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    let (status, _) = display(hub);
+    Orchestrator {
+        id: hub.project.to_string(),
+        name,
+        goal: hub.settings.goal.clone().unwrap_or_default(),
+        agents: count(hub.workers.len()),
+        waiting: count(asking(hub)),
+        paused: hub.alert.as_ref().is_some_and(|alert| alert.kind.stops()),
+        running: status == Status::Running,
+    }
+}
+
+/// The top bar's title row while a swarm's page shows: its name, and its state as the page and
+/// its row show it.
+pub fn bar_title(s: &State, th: &Theme) -> El {
+    let Some(project) = &s.hub.open else {
+        return rune::el();
+    };
+    let name = s
+        .store
+        .shell
+        .projects
+        .iter()
+        .find(|p| &p.id == project)
+        .map_or_else(|| project.to_string(), |p| p.name.clone());
+    let (status, word) = s.hub_of(project).map_or((Status::Idle, "Starting"), display);
+    row()
+        .key("hub-title")
+        .h_full()
+        .px(space::X5)
+        .gap(space::X3)
+        .center_y()
+        .child(
+            text::clipped(th, format!("{name} swarm"), text::UI_STRONG)
+                .color(th.ink)
+                .shrink(),
+        )
+        .child(
+            row()
+                .key("hub-title-state")
+                .gap(space::X2)
+                .center_y()
+                .child(parts::mark(th, status))
+                .child(text::line(th, word, text::UI).color(th.ink2)),
+        )
+}
+
+/// The swarm page: the overview, then the orchestrator's chat filling the rest.
+pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    let Some(project) = &s.hub.open else {
+        return crate::thread::view(s, th, window);
+    };
+    row()
+        .key("hub")
+        .role("main")
+        .label("Swarm")
+        .grow(1.0)
+        .shrink()
+        .w_full()
+        .h(0.0)
+        .child(
+            overview::view(s, th, project)
+                .w(OVERVIEW)
+                .h_full()
+                .border_sides(glass::RIGHT, th.line),
+        )
+        .child(
+            rune::col()
+                .key("hub-chat")
+                .grow(1.0)
+                .shrink()
+                .w(0.0)
+                .h_full()
+                .child(if s.selected.is_some() {
+                    crate::thread::view(s, th, window)
+                } else {
+                    rune::col()
+                        .key("hub-chat-waiting")
+                        .grow(1.0)
+                        .w_full()
+                        .center()
+                        .child(
+                            crate::theme::text::para(
+                                th,
+                                "The orchestrator's chat opens once a machine with this project is online.",
+                                crate::theme::text::UI,
+                            )
+                            .color(th.ink3),
+                        )
+                }),
+        )
+}

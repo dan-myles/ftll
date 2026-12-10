@@ -125,6 +125,10 @@ pub enum Request {
     /// `admin` client) every device. [`StreamItem::Fleet`] now, then again whenever it changes.
     /// A commander's only.
     SubscribeFleet,
+    // Hub core
+    /// Every project hub: [`StreamItem::Hub`] now, then again whenever one changes. A commander's
+    /// only.
+    SubscribeHub,
 }
 
 /// The payload of every link notification a machine sends a client.
@@ -152,6 +156,10 @@ pub enum StreamItem {
     /// The whole fleet, first when the subscription starts and again on each change. Not in the
     /// log: it moves no cursor.
     Fleet(Box<crate::machine::Fleet>),
+    // Hub core
+    /// Every project hub, first when the subscription starts and again on each change. Not in
+    /// the log: it moves no cursor.
+    Hub(Box<crate::hub::Hubs>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

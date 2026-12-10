@@ -144,7 +144,12 @@ impl<'a> Layout<'a> {
         let mut inbox = Vec::new();
         let (mut snoozed, mut settled) = (Vec::new(), Vec::new());
         let mut listed: Vec<&Thread> = Vec::new();
-        for thread in shell.threads.iter().filter(|t| !archived(&t.project)) {
+        // Hub core: a swarm's orchestrator threads show as its Swarms row instead.
+        for thread in shell
+            .threads
+            .iter()
+            .filter(|t| !archived(&t.project) && !sidebar.hidden.contains(&t.id))
+        {
             let shelf = thread.sidebar.shelf;
             if shelf == Shelf::Archived {
                 continue;

@@ -14,7 +14,7 @@ use crate::theme::{Theme, space, text};
 
 /// The Inbox's list.
 pub fn view(s: &State, th: &Theme, layout: &Layout) -> El {
-    let swarms = orchestrators::rows(s, th, |o| o.waiting > 0);
+    let swarms = orchestrators::rows(s, th, |o| o.waiting > 0 || o.paused);
     let none: Rc<[ThreadId]> = Rc::from([]);
     let mut list = col().key("inbox").w_full();
     if swarms.is_empty() && layout.inbox.is_empty() {

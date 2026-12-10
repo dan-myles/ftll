@@ -134,6 +134,9 @@ pub struct Orchestrator<B> {
     // Loadouts
     /// Where new runs are admitted; a config restart holds it closed.
     pub gate: Arc<crate::loadout::Gate>,
+    // Hub core
+    /// Where each thread's hub context comes from.
+    pub hub: crate::hub::Hub,
 }
 
 type Waiters = Mutex<HashMap<RequestId, Vec<oneshot::Sender<Outcome>>>>;
@@ -312,6 +315,7 @@ impl<B: Backend> Orchestrator<B> {
             approvals: approvals::Gates::default(),
             me: me.clone(),
             gate: Arc::default(),
+            hub: crate::hub::Hub::default(),
         }))
     }
 

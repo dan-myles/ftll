@@ -56,11 +56,14 @@ pub struct Server<B> {
 
 impl<B: Backend> Server<B> {
     pub fn new(machine: MachineId, orchestrator: Arc<Orchestrator<B>>) -> Self {
+        let uplink = crate::mcp::UplinkSlot::default();
+        // Hub core: threads' hub context comes up the same link.
+        orchestrator.hub.attach(uplink.clone());
         Self {
             machine,
             orchestrator,
             blobs: None,
-            uplink: crate::mcp::UplinkSlot::default(),
+            uplink,
             loadout: None,
         }
     }
@@ -74,6 +77,7 @@ impl<B: Backend> Server<B> {
 
     /// Puts this server's uplink in `slot`, which an MCP host already reads.
     pub fn with_uplink(mut self, slot: crate::mcp::UplinkSlot) -> Self {
+        self.orchestrator.hub.attach(slot.clone());
         self.uplink = slot;
         self
     }
@@ -215,6 +219,14 @@ impl<B: Backend> Server<B> {
                 let _ = incoming.fail(RpcError::new(
                     ErrorCode::Unsupported,
                     "a satellite has no fleet; its commander does",
+                ));
+                return;
+            }
+            // Hub core
+            Request::SubscribeHub => {
+                let _ = incoming.fail(RpcError::new(
+                    ErrorCode::Unsupported,
+                    "a satellite has no project hubs; its commander does",
                 ));
                 return;
             }

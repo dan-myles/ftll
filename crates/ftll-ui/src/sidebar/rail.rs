@@ -13,7 +13,11 @@ const BADGE: f32 = 14.0;
 
 /// What the Inbox's count counts: the threads that need you and the swarms with steps waiting.
 pub fn waiting(s: &State, layout: &Layout) -> usize {
-    layout.inbox.len() + s.orchestrators.iter().filter(|o| o.waiting > 0).count()
+    layout.inbox.len()
+        + s.orchestrators
+            .iter()
+            .filter(|o| o.waiting > 0 || o.paused)
+            .count()
 }
 
 fn button(th: &Theme, s: &State, view: View, glyph: &'static rune::Icon, label: String) -> El {

@@ -54,7 +54,13 @@ pub async fn serve(
     };
     let registration = match request.decode::<Uplink>() {
         Ok(Uplink::Register(registration)) => registration,
-        Ok(Uplink::ToolCall(_) | Uplink::Reach | Uplink::ConfigBlob { .. } | Uplink::ExecutorMcp(_)) => {
+        Ok(
+            Uplink::ToolCall(_)
+            | Uplink::Reach
+            | Uplink::ConfigBlob { .. }
+            | Uplink::ExecutorMcp(_)
+            | Uplink::HubContext { .. },
+        ) => {
             let _ = request.fail(RpcError::new(ErrorCode::BadRequest, "register first"));
             link.close("register first");
             return Err(LinkError::closed("the satellite did not register"));
@@ -378,6 +384,19 @@ fn uplink(commander: &Arc<Commander>, machine: &MachineId, request: ftll_link::I
                 let link = request.link().clone();
                 let response = crate::executor::proxy::forward(&commander, &machine, &link, mcp).await;
                 let _ = request.reply(&Reply::ExecutorMcp { response });
+            });
+        }
+        // Hub core: a thread's hub context, only for a thread of the machine whose link asks.
+        Ok(Uplink::HubContext { thread }) => {
+            let (commander, machine) = (commander.clone(), machine.clone());
+            tokio::spawn(async move {
+                let answer = commander
+                    .read(move |core| crate::hub::context::context(core, &machine, &thread))
+                    .await;
+                let _ = match answer {
+                    Ok(context) => request.reply(&Reply::HubContext { context }),
+                    Err(error) => request.fail(RpcError::new(ErrorCode::Internal, error.to_string())),
+                };
             });
         }
         Err(error) => {

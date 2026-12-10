@@ -117,6 +117,9 @@ pub struct Capabilities {
     // Git actions
     /// [`Backend::generate_text`] works.
     pub generate_text: bool,
+    // Hub core
+    /// [`Backend::set_context`] works.
+    pub session_context: bool,
 }
 
 /// A backend's own id for a message it was sent, which a fork cuts at.
@@ -258,6 +261,24 @@ pub trait Backend: Send + Sync + 'static {
     ) -> impl Future<Output = Result<String>> + Send {
         let _ = (session, prompt);
         async { Err(unsupported(self.id(), "generating text")) }
+    }
+
+    // Hub core
+
+    /// Sets the standing context a project hub gives `session`, or takes it off (`None`), before
+    /// the session's next turn: a block of instructions the agent reads beside its own (never in
+    /// the transcript), and for a planner ([`Context::planner`]) a profile that can't edit files
+    /// or run commands. Setting what the session already has is cheap. Every harness can give a
+    /// session standing instructions, so this is a method; one that can't says so.
+    ///
+    /// [`Context::planner`]: ftll_protocol::hub::Context::planner
+    fn set_context(
+        &self,
+        session: &SessionId,
+        context: Option<&ftll_protocol::hub::Context>,
+    ) -> impl Future<Output = Result<()>> + Send {
+        let _ = (session, context);
+        async { Err(unsupported(self.id(), "session context")) }
     }
 }
 

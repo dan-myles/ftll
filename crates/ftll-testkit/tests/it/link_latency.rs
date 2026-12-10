@@ -100,7 +100,8 @@ impl Bench {
                             }
                         }
                     }
-                    StreamItem::Shell(_) | StreamItem::Git(_) | StreamItem::Fleet(_) => {}
+                    StreamItem::Shell(_) | StreamItem::Git(_) | StreamItem::Fleet(_) | StreamItem::Hub(_) => {
+                    }
                 }
             },
         )

@@ -413,9 +413,8 @@ pub fn hill(s: &mut State) {
             name: "Parity".into(),
             goal: "T3 Code parity, CORE rows".into(),
             agents: 12,
-            done: 5,
-            steps: 12,
             waiting: 1,
+            paused: false,
             running: true,
         },
         crate::sidebar::orchestrators::Orchestrator {
@@ -423,9 +422,8 @@ pub fn hill(s: &mut State) {
             name: "Frame budget".into(),
             goal: "p99 under 2 ms in every scene".into(),
             agents: 3,
-            done: 7,
-            steps: 9,
             waiting: 0,
+            paused: false,
             running: true,
         },
     ];

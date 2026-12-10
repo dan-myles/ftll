@@ -1,17 +1,113 @@
-//! The project hub: one per project, with its inbox, Board, memory, artifacts, Outbox and dreams. Its parts get modules of their own here (`project`, `inbox`, `board`, …) as their units land.
+//! The project hub: one per project, with its inbox, wake loop and project manager (PM), and later
+//! its Board, memory, artifacts, Outbox and dreams. See `docs/COMMANDER.md` §3.3.
 //!
-//! Empty until unit H1 fills it. It has its own [`Command`] and [`Event`] so that unit edits
-//! only this file: the top-level [`crate::Command`] and [`crate::Event`] wrap them, and their wire
-//! names are dotted under `hub.`.
+//! - [`project`]: a hub as clients see it ([`Hub`], [`Hubs`]), its settings, and the context a
+//!   satellite gives its threads' sessions.
+//! - [`inbox`]: what wakes the PM: inbox events and the wakes that deliver them.
+//!
+//! It has its own [`Command`] and [`Event`]; the top-level [`crate::Command`] and
+//! [`crate::Event`] wrap them, and their wire names are dotted under `hub.`. Clients follow every
+//! hub with [`crate::Request::SubscribeHub`], which sends [`Hubs`] whole, as the fleet is sent.
+//! The user calls a hub a swarm; no user-facing copy says hub, PM or captain.
+
+pub mod inbox;
+pub mod project;
 
 use serde::{Deserialize, Serialize};
 
-/// Hub commands a client sends its commander.
+pub use inbox::{InboxEvent, InboxKind, Wake, WakeMessage, WakeState, parse_wake};
+pub use project::{Alert, AlertKind, Context, Hub, HubState, Hubs, Role, Settings, Worker};
+
+use crate::ids::{MachineId, ProjectId, ThreadId};
+
+/// Hub commands a client sends its commander. Each answers [`crate::Reply::Accepted`]; what
+/// changed arrives on [`crate::Request::SubscribeHub`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command")]
-pub enum Command {}
+pub enum Command {
+    /// Turn the project's hub on. Its PM thread is made once a machine with a checkout is online:
+    /// `machine` when given, else the home satellite if it has one, else the least busy online
+    /// machine that does. On again after `hub.disable`, it picks up its data and PM thread. On
+    /// an enabled hub it changes nothing but the settings given.
+    #[serde(rename = "hub.enable")]
+    Enable {
+        project: ProjectId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        goal: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<MachineId>,
+    },
+    /// Turn the hub off. Its data and threads stay; nothing wakes the PM until it is on again.
+    #[serde(rename = "hub.disable")]
+    Disable { project: ProjectId },
+    /// Change the hub's settings. Fields left out keep their values.
+    #[serde(rename = "hub.configure")]
+    Configure { project: ProjectId, settings: Settings },
+    /// Wake the PM now with whatever waits in its inbox, as a person asking it to look.
+    #[serde(rename = "hub.wake")]
+    Wake { project: ProjectId },
+    /// Clear a tripped circuit breaker: the PM may be woken again at once.
+    #[serde(rename = "hub.reset")]
+    Reset { project: ProjectId },
+}
 
-/// What happened, in the commander's log.
+impl Command {
+    pub fn project(&self) -> &ProjectId {
+        match self {
+            Command::Enable { project, .. }
+            | Command::Disable { project }
+            | Command::Configure { project, .. }
+            | Command::Wake { project }
+            | Command::Reset { project } => project,
+        }
+    }
+}
+
+/// What happened, in the commander's log: the hub's decisions, for the record. The hub's live
+/// state (inbox, wakes, breaker) is the commander's tables, served whole on `subscribe_hub`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event")]
-pub enum Event {}
+pub enum Event {
+    #[serde(rename = "hub.enabled")]
+    Enabled { project: ProjectId },
+    #[serde(rename = "hub.disabled")]
+    Disabled { project: ProjectId },
+    #[serde(rename = "hub.configured")]
+    Configured { project: ProjectId, settings: Settings },
+    /// A PM thread took over: the first, or a fresh one after rotation or a model fallback.
+    #[serde(rename = "hub.pm_started")]
+    PmStarted {
+        project: ProjectId,
+        thread: ThreadId,
+        machine: MachineId,
+        reason: String,
+    },
+    /// The circuit breaker stopped the wake loop.
+    #[serde(rename = "hub.tripped")]
+    Tripped { project: ProjectId, alert: Alert },
+    #[serde(rename = "hub.reset")]
+    Reset { project: ProjectId },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hub_commands_ride_the_top_level_command_under_dotted_names() {
+        let command = crate::Command::Hub(Command::Enable {
+            project: "p1".into(),
+            goal: Some("Ship it".into()),
+            machine: None,
+        });
+        let wire = serde_json::to_value(&command).unwrap();
+        assert_eq!(wire["command"], "hub.enable");
+        assert_eq!(serde_json::from_value::<crate::Command>(wire).unwrap(), command);
+        let reset: crate::Command =
+            serde_json::from_str(r#"{"command":"hub.reset","project":"p1"}"#).unwrap();
+        assert_eq!(
+            reset,
+            crate::Command::Hub(Command::Reset { project: "p1".into() })
+        );
+    }
+}

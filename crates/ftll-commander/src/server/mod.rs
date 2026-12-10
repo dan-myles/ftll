@@ -20,6 +20,8 @@ mod fleet;
 pub mod router;
 mod satellites;
 mod subscriptions;
+// Hub core: hub subscribers send on the same path.
+pub(crate) use subscriptions::send as send_stream;
 // terminal
 mod terminals;
 
@@ -90,6 +92,8 @@ pub struct Commander {
     catalog: crate::catalog::Catalog,
     // Fleet UI
     fleet: crate::fleet::Live,
+    // Hub core
+    hub: crate::hub::Signal,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -124,6 +128,7 @@ impl Commander {
         .await
         .map_err(std::io::Error::other)??;
         let core_log = &core.log().clone();
+        let hub = core.hub_signal().clone();
         let commander = Arc::new(Self {
             trust,
             log: core.log().clone(),
@@ -141,8 +146,11 @@ impl Commander {
             executor: Arc::new(crate::executor::Executor::new(&data)),
             catalog: crate::catalog::Catalog::default(),
             fleet: crate::fleet::Live::default(),
+            hub,
         });
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
+        // Hub core: the wake loop.
+        tokio::spawn(crate::hub::run(Arc::downgrade(&commander)));
         // Executor: its gateway first, so entries registered with it answer once it runs.
         crate::catalog::start(&commander).await;
         let starting = commander.clone();
@@ -254,6 +262,12 @@ impl Commander {
     /// Load history and backend health, and the signal fleet subscribers wait on.
     pub fn fleet(&self) -> &crate::fleet::Live {
         &self.fleet
+    }
+
+    // Hub core
+    /// Bumped whenever a hub may look different.
+    pub fn hub_signal(&self) -> &crate::hub::Signal {
+        &self.hub
     }
 
     /// Told whenever a machine's link comes or goes.

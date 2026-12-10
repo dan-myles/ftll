@@ -463,28 +463,38 @@ pub fn list_row(th: &Theme, key: &str, cells: Vec<El>, last: bool) -> El {
 #[derive(Clone, Copy, Debug)]
 pub struct OrchestratorRow<'a> {
     pub key: &'a str,
-    /// Waiting when any step waits on you, running while it works, idle otherwise.
+    /// Waiting when it or one of its agents waits on you, running while it works, idle otherwise.
     pub status: Status,
     pub name: &'a str,
     pub goal: &'a str,
+    /// Agents it runs right now.
     pub agents: u32,
-    pub done: u32,
-    pub steps: u32,
+    /// Its agents waiting on you.
     pub waiting: u32,
+    /// Its brake tripped: it waits for you to resume it.
+    pub paused: bool,
 }
 
 /// An orchestrator in the sidebar, on a thread's anatomy: its name with its pixel mark in the
-/// trailing slot, then "12 agents · 1 waiting on you", or "3 agents · 7 of 9 steps done" while
-/// nothing waits. Its goal is the row's label.
+/// trailing slot, then in plain words what it runs and where it stands: "3 agents · 1 waiting on
+/// you", "3 agents · paused", "3 agents · working" or "3 agents · idle". Its goal is the row's
+/// label.
 pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
     let agents = if r.agents == 1 { "agent" } else { "agents" };
+    let (standing, waits) = if r.paused {
+        ("paused".to_owned(), true)
+    } else if r.waiting > 0 {
+        (format!("{} waiting on you", r.waiting), true)
+    } else if r.status == Status::Running {
+        ("working".to_owned(), false)
+    } else {
+        ("idle".to_owned(), false)
+    };
+    let label = format!("{}: {}, {} {agents}, {standing}", r.name, r.goal, r.agents);
     row()
         .key(r.key.to_owned())
         .trace_name(crate::audit::render::ROW_TRACE)
-        .label(format!(
-            "{}: {}, {} {agents}, {} of {} steps done",
-            r.name, r.goal, r.agents, r.done, r.steps
-        ))
+        .label(label)
         .w_full()
         .h(size::THREAD_TWO)
         .radius(radius::CONTROL)
@@ -513,13 +523,12 @@ pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
                         row()
                             .center_y()
                             .child(line(th, format!("{} {agents} · ", r.agents), text::FIGURE).color(th.ink3))
-                            // Plain words, no bare fraction: what waits on you, or how far it got.
-                            .child(if r.waiting > 0 {
-                                line(th, format!("{} waiting on you", r.waiting), text::FIGURE).color(th.ink2)
+                            // What waits on you a step stronger than the rest.
+                            .child(line(th, standing, text::FIGURE).color(if waits {
+                                th.ink2
                             } else {
-                                line(th, format!("{} of {} steps done", r.done, r.steps), text::FIGURE)
-                                    .color(th.ink3)
-                            }),
+                                th.ink3
+                            })),
                     ),
                 ),
         )

@@ -324,7 +324,7 @@ fn summary(core: &Core, thread: &Thread, machine: &MachineId) -> crate::Result<S
 }
 
 /// The text of the thread's last finished assistant message.
-fn last_message(store: &ftll_store::Store, thread: &ThreadId) -> crate::Result<Option<String>> {
+pub(crate) fn last_message(store: &ftll_store::Store, thread: &ThreadId) -> crate::Result<Option<String>> {
     let id: Option<String> = store
         .conn()
         .query_row(

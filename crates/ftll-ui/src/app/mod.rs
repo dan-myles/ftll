@@ -27,6 +27,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         // Fleet UI: the Machines screen takes the main column while it shows.
         .child(if s.machines.open {
             crate::machines::view::view(s, &th)
+        } else if s.hub.open.is_some() {
+            // Hub core: a swarm's page, its overview beside its orchestrator's chat.
+            crate::hub::view(s, &th, window)
         } else {
             thread::view(s, &th, window)
         });

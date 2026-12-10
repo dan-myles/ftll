@@ -870,3 +870,7 @@ mod loadouts;
 // Executor (unit E1), for the same reason.
 #[path = "tools/executor.rs"]
 mod executor;
+
+// Hub core
+#[path = "tools/hub.rs"]
+mod hub;

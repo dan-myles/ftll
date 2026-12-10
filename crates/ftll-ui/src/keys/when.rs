@@ -21,10 +21,19 @@ pub enum Flag {
     Connected,
     /// The app runs on macOS.
     IsMac,
+    // Hub core
+    /// A swarm's page shows.
+    SwarmOpen,
+    /// The project in question (a menu's, the open swarm's, the open thread's) has its swarm on.
+    SwarmOn,
+    /// Its swarm is paused or stopped and waits for you to resume it.
+    SwarmPaused,
+    /// It has no swarm on, and the app talks to a commander that could start one.
+    SwarmStartable,
 }
 
 impl Flag {
-    pub const ALL: [Flag; 9] = [
+    pub const ALL: [Flag; 13] = [
         Flag::ThreadOpen,
         Flag::ThreadRunning,
         Flag::ThreadWaiting,
@@ -34,6 +43,10 @@ impl Flag {
         Flag::MachinesOpen,
         Flag::Connected,
         Flag::IsMac,
+        Flag::SwarmOpen,
+        Flag::SwarmOn,
+        Flag::SwarmPaused,
+        Flag::SwarmStartable,
     ];
 
     pub fn name(self) -> &'static str {
@@ -47,6 +60,10 @@ impl Flag {
             Flag::MachinesOpen => "machinesOpen",
             Flag::Connected => "connected",
             Flag::IsMac => "isMac",
+            Flag::SwarmOpen => "swarmOpen",
+            Flag::SwarmOn => "swarmOn",
+            Flag::SwarmPaused => "swarmPaused",
+            Flag::SwarmStartable => "swarmStartable",
         }
     }
 
@@ -91,6 +108,12 @@ impl Context {
             matches!(s.store.connection, ftll_client::Connection::Connected { .. }) && s.outbox.is_some(),
         );
         set(Flag::IsMac, cfg!(target_os = "macos"));
+        // Hub core
+        let swarm = s.swarm_facts();
+        set(Flag::SwarmOpen, swarm.open);
+        set(Flag::SwarmOn, swarm.on);
+        set(Flag::SwarmPaused, swarm.paused);
+        set(Flag::SwarmStartable, swarm.startable);
         c
     }
 

@@ -126,6 +126,10 @@ pub const SCENES: &[Scene] = &[
     ("machines-rename", crate::machines::scenes::rename),
     ("machines-picker", crate::machines::scenes::picker),
     ("machines-offline-thread", crate::machines::scenes::offline_thread),
+    // Hub core
+    ("hub", crate::hub::scenes::page),
+    ("hub-waiting", crate::hub::scenes::waiting),
+    ("swarms", crate::hub::scenes::sidebar),
     // terminal
     ("terminal-prompt", crate::terminal::scenes::prompt),
     ("terminal-colours", crate::terminal::scenes::colours),
@@ -191,6 +195,11 @@ fn project(id: &str, name: &str) -> Project {
         checkouts: Vec::new(),
         trust: Default::default(),
     }
+}
+
+// Hub core
+pub(crate) fn scene_thread(id: &str, project: &str, title: &str, status: ThreadStatus) -> Thread {
+    thread(id, project, title, status)
 }
 
 fn thread(id: &str, project: &str, title: &str, status: ThreadStatus) -> Thread {

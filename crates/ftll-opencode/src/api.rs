@@ -141,6 +141,12 @@ pub trait Api: Send + Sync + 'static {
     fn remove_instruction(&self, _session: SessionId, _key: String) -> Call<()> {
         Box::pin(async { Ok(()) })
     }
+
+    // Hub core
+    /// Replaces `session`'s own permission rules with `rules`.
+    fn set_rules(&self, _session: SessionId, _rules: Value) -> Call<()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 impl Api for Client {
@@ -292,5 +298,11 @@ impl Api for Client {
     fn remove_instruction(&self, session: SessionId, key: String) -> Call<()> {
         let client = self.clone();
         Box::pin(async move { client.remove_instruction(&session, &key).await })
+    }
+
+    // Hub core
+    fn set_rules(&self, session: SessionId, rules: Value) -> Call<()> {
+        let client = self.clone();
+        Box::pin(async move { client.replace_rules(&session, rules).await })
     }
 }

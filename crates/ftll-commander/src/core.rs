@@ -83,6 +83,11 @@ pub struct Core {
     next_generation: u64,
     /// A test seam: the next ingest stops after its mirror commit, as a crash there would.
     crash_after_mirror: bool,
+    // Hub core
+    /// Bumped when a mirrored event may change a hub.
+    hub: crate::hub::Signal,
+    /// The time ingests stamp what they feed the hubs, when a simulation sets it.
+    clock: Option<Millis>,
 }
 
 /// One satellite link's turn, from its registration to its end.
@@ -118,6 +123,8 @@ impl Core {
                 &crate::loadout::CONFIG,
                 &crate::executor::EXECUTOR,
                 &crate::catalog::CATALOG,
+                // Hub core
+                &crate::hub::HUB,
             ],
         )?;
         let registry = Registry::load(store.conn())?;
@@ -153,6 +160,8 @@ impl Core {
             next_generation: 1,
             crash_after_mirror: false,
             home: None,
+            hub: crate::hub::Signal::default(),
+            clock: None,
         };
         core.recover()?;
         Ok(core)
@@ -184,6 +193,7 @@ impl Core {
                 .collect();
             self.write_machine(events, ftll_store::now(), |_| Ok(()))?;
         }
+        // Hub core: what a crash left unfed, the wake loop's first plan feeds.
         Ok(())
     }
 
@@ -193,6 +203,23 @@ impl Core {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    // Hub core
+    /// Bumped whenever a hub may look different.
+    pub fn hub_signal(&self) -> &crate::hub::Signal {
+        &self.hub
+    }
+
+    /// Now, as ingests stamp it: the system's clock, or a simulation's.
+    pub fn now(&self) -> Millis {
+        self.clock.unwrap_or_else(ftll_store::now)
+    }
+
+    /// Makes [`Core::now`] say `at` (`None`: the system's clock again). For simulations.
+    #[doc(hidden)]
+    pub fn set_clock(&mut self, at: Option<Millis>) {
+        self.clock = at;
     }
 
     /// The commander's database, for its subjects' reads and row writes.
@@ -381,6 +408,11 @@ impl Core {
             "UPDATE mirrors SET relayed = 0, floor = ?2 WHERE log = ?1",
             params![log.as_str(), i64::try_from(floor.0).unwrap_or(i64::MAX)],
         )?;
+        // Hub core: the hubs read the new mirror from its start. What it repeats of the old one
+        // carries the same origin (`<log>:<seq>`), so it feeds nothing twice.
+        append
+            .tx()
+            .execute("UPDATE hub_feeds SET fed = 0 WHERE log = ?1", [log.as_str()])?;
         let records = append.commit()?;
         self.registry = registry;
         self.publish(&records);
@@ -502,6 +534,16 @@ impl Core {
         } else {
             Vec::new()
         };
+        // Hub core: the hubs' feeders. One that fails is fed again with the next batch, or when
+        // the commander next opens; mirroring goes on.
+        let now = self.now();
+        match crate::hub::inbox::feed(self, log, now) {
+            Ok(true) => self.hub.bump(),
+            Ok(false) => {}
+            Err(error) => {
+                tracing::error!(%log, %error, "could not feed the hubs; the next batch tries again")
+            }
+        }
         Ok(Ingested { mirrored, relayed })
     }
 

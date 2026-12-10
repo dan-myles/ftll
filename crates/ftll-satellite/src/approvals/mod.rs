@@ -841,6 +841,8 @@ impl<B: Backend> Orchestrator<B> {
                 })?;
             self.approvals.prepared(thread.clone());
         }
+        // Hub core: the project hub's context, after FTLL's rules, which a PM's profile builds on.
+        self.hub_context(thread, session).await;
         Ok(())
     }
 

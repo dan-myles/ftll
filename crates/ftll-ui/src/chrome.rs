@@ -52,12 +52,19 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     .open
                     .then(|| crate::machines::view::bar_title(s, th).grow(1.0).shrink().w(0.0)),
             )
-            .children((!s.machines.open && crate::thread::header_in_bar(s)).then(|| {
-                crate::thread::header(s, th, window, true)
-                    .grow(1.0)
-                    .shrink()
-                    .w(0.0)
-            }));
+            // Hub core: a swarm's page has its own title row, its state matching the page's.
+            .children(
+                (!s.machines.open && s.hub.open.is_some())
+                    .then(|| crate::hub::bar_title(s, th).grow(1.0).shrink().w(0.0)),
+            )
+            .children(
+                (!s.machines.open && s.hub.open.is_none() && crate::thread::header_in_bar(s)).then(|| {
+                    crate::thread::header(s, th, window, true)
+                        .grow(1.0)
+                        .shrink()
+                        .w(0.0)
+                }),
+            );
     }
     bar.min_w(size::RAIL)
 }

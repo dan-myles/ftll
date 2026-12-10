@@ -1212,6 +1212,53 @@ the rotation brief; the instruction entry on a worker's OpenCode session contain
 under the cap; a non-hub thread has no entry. Snaps of the hub page. `scripts/e2e/hub.sh` with
 big-pickle: send the PM "Reply with exactly: ack" and get `ack`.
 
+As built (H1):
+
+- **Names.** The user's word is swarm: a hub-enabled project is one row in the sidebar's Swarms
+  section (no separate Hubs section), and the copy never says hub, PM or captain. Code keeps
+  COMMANDER's names.
+- **State.** The commander's own subject `hub` (`ftll-commander/src/hub/mod.rs`): `hubs`,
+  `hub_sessions` (every PM thread a hub had), `hub_inbox`, `hub_wakes`, `hub_feeds`. Decisions
+  (`hub.enabled`, `hub.disabled`, `hub.configured`, `hub.pm_started`, `hub.tripped`, `hub.reset`)
+  also go in the commander's log. Clients follow every hub with `subscribe_hub`, sent whole on
+  each change as the fleet is.
+- **Feeders.** Folds over the mirrors, run under the core's lock after each mirrored batch and for
+  every mirror at the start of each plan; a cursor per mirror and a unique origin per event
+  (`<log>:<seq>`) make a crash between the mirror's commit and the feed a gap the next feed fills,
+  never a loss or a repeat. Events are timed by the commander's clock. A worker is a thread one of
+  the hub's PM threads launched with `ftll_thread` (`tool_children`); its turn ending is
+  `thread_completed` or `thread_failed`. `hub.wake` adds `manual_wake`.
+- **Wake loop** (`hub/wake.rs`, driven by `hub::run`): nothing goes to a PM while it works; events
+  gather `coalesce_ms` (10 s by default; a person's at once); the breaker is checked; the wake is
+  claimed with its text in one transaction, then sent as `message.send` under
+  `hub/<project>/wake/<id>/<try>` with `when_online` delivery. A restart resends the same id, which
+  the satellite's receipts answer with the first outcome; a refusal (the PM busy after all) moves
+  to the next try's id. The PM's turn ending marks the wake done or failed.
+- **The message.** `<ftll-wake events="N">`, one line per event: the person-readable summary
+  ("Split the protocol finished on studio") and, in brackets, what only the model needs (thread id,
+  why it failed, its last message). The app draws it as one quiet line ("Woke: …", or "Woke for 3
+  events" with a disclosure).
+- **Breaker** (`hub/breaker.rs`): as §3.3; sources are named by title in the alert. Trips stop the
+  loop (with an `until` for churn and the hourly cap); Resume is `hub.reset`.
+- **PM threads and the profile.** Placed once per request id (`hub/<project>/pm/<n>`, machine
+  fixed before sending): the pinned machine, else `Core::place` (home with a checkout, else the
+  least busy online one). `ftll-captain` is applied as the session's own permission rules (FTLL's
+  fixed rules, then deny `shell` and `edit`), not an OpenCode agent: 2.4.6 fixes a session's agent
+  at creation and applies session rules over the agent's, so an agent's denies would never hold.
+- **Rotation and fallback** (`hub/rotation.rs`): a wake due after 40 turns or 24 hours, or after 3
+  failed PM turns (onto `fallback_model`, with an alert), first makes a fresh PM thread, then goes
+  to it with the rotation brief ahead of the batch. The old thread stays readable; the page follows
+  the current one.
+- **Context injection.** Before every prompt the satellite asks `hub.context` on its uplink (2 s at
+  most; without an answer the session keeps what it has) and calls `Backend::set_context`
+  (`Capabilities::session_context`), which OpenCode implements as the `ftll-project` instruction
+  entry plus the planner rules, writing only what changed. The commander answers only for a thread
+  of the machine whose link asks. Memory and the Board join the block in H2 and H3.
+- **Evidence.** `ftll-commander` `tests/it/hub_simulation.rs` (the named tests, and seeded fault
+  runs: restarts mid-wake, mirror gaps, lost replies), `tests/it/tools/hub.rs` (two satellites over
+  real links), `ftll-ui` `hub::tests`, scenes `hub`, `hub-waiting`, `swarms`, and
+  `scripts/e2e/hub.sh`.
+
 **H2 — Memory.** Depends: H1, C7. Parallel with H3–H6.
 Scope: memory files, revisions, revert, search, disk safety, requests, habits; `project_memory`
 (without dream actions); Memory tab.

@@ -29,7 +29,9 @@ pub fn required(request: &Request) -> Scope {
         // Commander
         | Request::SubscribeLive { .. }
         // Fleet UI: devices are left out for anyone but an admin.
-        | Request::SubscribeFleet => Scope::Read,
+        | Request::SubscribeFleet
+        // Hub core
+        | Request::SubscribeHub => Scope::Read,
         Request::BlobPut { .. } => Scope::Operate,
         // Only a commander asks a satellite for its log; no client may ask the commander.
         Request::SubscribeLog { .. } => Scope::Admin,
@@ -147,6 +149,8 @@ pub fn describe(request: &Request) -> String {
         Request::SubscribeLog { .. } => "follow a machine's log".into(),
         Request::SubscribeLive { .. } => "follow a thread's live status".into(),
         Request::SubscribeFleet => "follow the fleet".into(),
+        // Hub core
+        Request::SubscribeHub => "follow the swarms".into(),
         // terminal
         Request::TerminalList { .. } => "list terminals".into(),
         Request::TerminalAttach { .. } | Request::TerminalResize { .. } | Request::TerminalClose { .. } => {

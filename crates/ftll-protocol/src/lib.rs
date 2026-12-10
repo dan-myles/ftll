@@ -90,7 +90,9 @@ use serde::{Deserialize, Serialize};
 /// `machine.renamed`, and backend health on the uplink (21 is the composer's).
 /// 23: a mirror whose machine's history went backwards: `SubscribeLog.at`, `Machine::diverged`,
 /// the `machine.diverged` and `machine.remirrored` events, and `machine.remirror`.
-pub const PROTOCOL_VERSION: u32 = 23;
+/// 25: the project hub: `hub.*` commands and events, `subscribe_hub` and `StreamItem::Hub`, and
+/// the `hub.context` uplink with its reply (24 is onboarding's).
+pub const PROTOCOL_VERSION: u32 = 25;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

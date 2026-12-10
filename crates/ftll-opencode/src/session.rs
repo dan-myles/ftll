@@ -343,6 +343,9 @@ pub struct Shared {
     retire: AtomicBool,
     /// Bumped whenever `holding` or `retire` changes.
     retire_changed: watch::Sender<u64>,
+    // Hub core
+    /// The hub context each session carries.
+    pub context: crate::context::Applied,
 }
 
 /// Something outside a session's task still needs it; see [`Shared::oblige`]. Dropping it lets
@@ -402,6 +405,7 @@ impl Shared {
             holding: Mutex::default(),
             retire: AtomicBool::new(false),
             retire_changed: watch::channel(0).0,
+            context: crate::context::Applied::default(),
         }
     }
 

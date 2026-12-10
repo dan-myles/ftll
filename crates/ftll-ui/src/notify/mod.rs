@@ -29,6 +29,9 @@ pub enum Kind {
     Finished,
     /// Its run failed.
     Failed,
+    // Hub core
+    /// A swarm came to wait on you: paused, stopped, or one of its agents asking.
+    Swarm,
 }
 
 impl Kind {
@@ -38,6 +41,7 @@ impl Kind {
             Kind::Question => "Waits for an answer",
             Kind::Finished => "Finished",
             Kind::Failed => "Failed",
+            Kind::Swarm => "Waits on you",
         }
     }
 }
@@ -166,7 +170,12 @@ pub fn inbox_count(s: &State) -> u32 {
         .iter()
         .filter(|t| !archived(t) && Glance::of(t).is_some_and(Glance::needs_you))
         .count();
-    let swarms = s.orchestrators.iter().filter(|o| o.waiting > 0).count();
+    // Hub core: a paused swarm waits on you too.
+    let swarms = s
+        .orchestrators
+        .iter()
+        .filter(|o| o.waiting > 0 || o.paused)
+        .count();
     (threads + swarms) as u32
 }
 
@@ -283,6 +292,10 @@ impl State {
             && self.store.shell.thread(&thread).is_some()
         {
             self.open_thread(thread);
+        }
+        // Hub core: a swarm's notification opens its page.
+        if let Some(project) = crate::hub::notify::project_of(id) {
+            self.open_hub(project);
         }
     }
 }

@@ -18,10 +18,10 @@ pub struct Orchestrator {
     pub goal: String,
     /// Agents it runs right now.
     pub agents: u32,
-    pub done: u32,
-    pub steps: u32,
-    /// Its steps waiting on you.
+    /// Its agents waiting on you.
     pub waiting: u32,
+    /// Its brake tripped: it waits for you to resume it.
+    pub paused: bool,
     pub running: bool,
 }
 
@@ -31,14 +31,17 @@ pub fn rows(s: &State, th: &Theme, keep: impl Fn(&Orchestrator) -> bool) -> Vec<
         .iter()
         .filter(|o| keep(o))
         .map(|o| {
-            let status = if o.waiting > 0 {
+            // Hub core: a swarm's row opens its page.
+            let project = ftll_protocol::ProjectId(o.id.clone());
+            let open = s.hub.open.as_ref() == Some(&project);
+            let status = if o.waiting > 0 || o.paused {
                 Status::Waiting
             } else if o.running {
                 Status::Running
             } else {
                 Status::Idle
             };
-            parts::orchestrator_row(
+            let row = parts::orchestrator_row(
                 th,
                 parts::OrchestratorRow {
                     key: &format!("orchestrator-{}", o.id),
@@ -46,11 +49,20 @@ pub fn rows(s: &State, th: &Theme, keep: impl Fn(&Orchestrator) -> bool) -> Vec<
                     name: &o.name,
                     goal: &o.goal,
                     agents: o.agents,
-                    done: o.done,
-                    steps: o.steps,
                     waiting: o.waiting,
+                    paused: o.paused,
                 },
             )
+            .role("button")
+            .focusable(true)
+            .hit();
+            // The open swarm reads as selected, as an open thread's row does.
+            let row = if open {
+                crate::theme::glass::lit(th, row)
+            } else {
+                crate::theme::motion::hover(row, th.hover)
+            };
+            row.on_press(move |s: &mut State| s.open_hub(project.clone()))
         })
         .collect()
 }

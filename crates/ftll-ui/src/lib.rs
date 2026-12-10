@@ -11,6 +11,7 @@
 //! - [`thread`]: the selected thread's header and transcript.
 //! - [`composer`]: the message field with Send and Stop.
 //! - [`git`]: the right panel's Diff tab, the workspace and branch controls.
+//! - [`hub`]: swarms: a project hub's row data, its page (overview and the orchestrator's chat).
 //! - [`offline`]: a message for a machine that is offline, and sending it when it's back.
 //! - [`machines`]: the Machines screen, pairing, the new-thread machine picker, and a thread's
 //!   machine and its offline state.
@@ -31,6 +32,8 @@ pub mod chrome;
 pub mod composer;
 pub mod copy;
 pub mod git;
+// Hub core: swarms.
+pub mod hub;
 // Palette, keys and notifications
 pub mod keys;
 // Fleet UI

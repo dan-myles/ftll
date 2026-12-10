@@ -161,6 +161,8 @@ async fn handle(
         }
         // Fleet UI
         Request::SubscribeFleet => super::fleet::subscribe(commander, identity, incoming, link, &id).await,
+        // Hub core
+        Request::SubscribeHub => crate::hub::subscribe(commander, incoming, link, &id).await,
     };
     if let Some(task) = started {
         subscriptions.insert(id, task);
