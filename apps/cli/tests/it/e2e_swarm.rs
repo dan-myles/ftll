@@ -284,12 +284,15 @@ async fn real() -> Real {
 async fn a_real_webhook_launches_a_batch_from_its_body() {
     use ftll_protocol::automation::{self as auto, Action, BatchAction, Draft, Trigger};
 
+    // Every field bound: the processes stop when their handles drop.
     let Real {
+        _root,
+        _commander,
+        _satellite,
         addr,
         mut client,
         model,
         project,
-        ..
     } = real().await;
     let follow = RequestId("batches".into());
     assert_eq!(
