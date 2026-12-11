@@ -8,6 +8,8 @@ mod composer_races;
 mod composer_recovery;
 mod e2e_sidebar;
 mod files;
+// Thread extras (U4)
+mod extras;
 mod git;
 mod handshake;
 mod live_policy;

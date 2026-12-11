@@ -58,7 +58,6 @@ fn thread(id: &ThreadId, title: &str) -> Thread {
         backend: "scripted".into(),
         model: None,
         variant: None,
-        mode: Default::default(),
         status: ThreadStatus::Idle,
         created_at: 1,
         updated_at: 1,
@@ -69,6 +68,7 @@ fn thread(id: &ThreadId, title: &str) -> Thread {
         runtime_mode: Default::default(),
         grants: Vec::new(),
         project_config: true,
+        forked_from: None,
     }
 }
 

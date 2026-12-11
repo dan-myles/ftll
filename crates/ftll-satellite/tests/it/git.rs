@@ -1389,6 +1389,21 @@ mod actions {
         let merged = stored(&daemon, &thread.id).await;
         assert_eq!(merged.pr.unwrap().state, PrState::Merged);
         assert_eq!(merged.updated_at, before);
+        // Thread extras (U4): merging settles it, once: unsettled by hand, a later read of the
+        // merged pull request leaves it where the user put it.
+        assert_eq!(merged.sidebar.shelf, ftll_protocol::Shelf::Settled);
+        client
+            .command(Command::ThreadShelve {
+                thread: thread.id.clone(),
+                shelf: ftll_protocol::Shelf::Active,
+            })
+            .await
+            .unwrap();
+        assert_eq!(o.pr_sync(&thread.id, true).await, Ok(false));
+        assert_eq!(
+            stored(&daemon, &thread.id).await.sidebar.shelf,
+            ftll_protocol::Shelf::Active
+        );
 
         // Merged isn't read again by the loop, only when asked.
         let reads = o.git.prs.reads();

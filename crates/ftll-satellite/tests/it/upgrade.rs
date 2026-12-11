@@ -122,9 +122,19 @@ fn a_database_from_main_upgrades_in_place_and_loses_nothing() {
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap();
-    // git: the satellite's step 4 (checkpoints) and, git actions, step 5 (pull request marks
-    // and follow-ups) run on top, then the composer's step 6; the log's step 4 is the composer's.
-    assert_eq!(versions, [("log".into(), 4), ("satellite".into(), 6)]);
+    // Every step since runs on top: git's checkpoints, git actions' pull request marks and
+    // follow-ups, thread extras' search columns and past sessions.
+    let latest = |steps: usize| i64::try_from(steps).unwrap();
+    assert_eq!(
+        versions,
+        [
+            ("log".into(), latest(ftll_store::LOG.steps.len())),
+            (
+                "satellite".into(),
+                latest(ftll_satellite::store::schema::SATELLITE.steps.len())
+            )
+        ]
+    );
     let user_version: i64 = store
         .conn()
         .query_row("PRAGMA user_version", [], |row| row.get(0))

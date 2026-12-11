@@ -15,5 +15,7 @@ mod outbox_simulation;
 mod recovery;
 mod routing;
 mod scheduler_simulation;
+// Thread extras (U4)
+mod search;
 mod terminals;
 mod tools;

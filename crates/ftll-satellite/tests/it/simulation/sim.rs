@@ -192,7 +192,6 @@ fn store(path: &std::path::Path, threads: &[(ThreadId, SessionId)]) -> Store {
             backend: "opencode".into(),
             model: None,
             variant: None,
-            mode: ftll_protocol::InteractionMode::Default,
             status: ThreadStatus::Idle,
             created_at: 0,
             updated_at: 0,
@@ -203,6 +202,7 @@ fn store(path: &std::path::Path, threads: &[(ThreadId, SessionId)]) -> Store {
             runtime_mode: Default::default(),
             grants: Vec::new(),
             project_config: true,
+            forked_from: None,
         };
         store
             .append(Batch {
@@ -1477,9 +1477,23 @@ impl Sim {
                 // Rejected by OpenCode with a sibling the user rejected: answered by the user.
                 let replied = w.replies.contains_key(id) && !w.batch_rejected.contains(id);
                 let by_user = answered_by_user.contains(id);
-                // What the policy said when the daemon decided: before or after applying it.
+                // A grant the user made that covers it: one that answers its card is checked below.
+                let covered = card.is_some_and(|card| match &card.body {
+                    TurnItemBody::ApprovalRequest {
+                        action, resources, ..
+                    } => grants
+                        .get(&card.thread)
+                        .is_some_and(|held| policy::granted(held, action, resources)),
+                    _ => false,
+                });
+                // What the policy said when the daemon decided: before or after applying it. After
+                // says allow, but before said ask, when a grant made later in the same batch covers
+                // it (seed 48511): the daemon showed its card under the grants it held then, and the
+                // grant answered the card.
                 let arrival = match (self.arrivals.get(id), self.decided.get(id)) {
-                    (Some(Verdict::Allow), _) | (_, Some(Verdict::Allow)) => Some(&Verdict::Allow),
+                    (Some(Verdict::Allow), _) => Some(&Verdict::Allow),
+                    (Some(Verdict::Ask), Some(Verdict::Allow)) if covered => Some(&Verdict::Ask),
+                    (_, Some(Verdict::Allow)) => Some(&Verdict::Allow),
                     (before, _) => before,
                 };
                 match card {

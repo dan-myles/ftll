@@ -524,6 +524,11 @@ impl<B: Backend> Orchestrator<B> {
             )));
         };
         let (id, number) = (thread.clone(), current.number);
+        // Thread extras (U4)
+        let keep_merged = !self
+            .settings
+            .settle_on_merge()
+            .unwrap_or(!self.options.keep_merged);
         let open = self
             .with(move |inner, live| -> Result<bool, RpcError> {
                 // Re-read under the store lock: a delete may have come in meanwhile.
@@ -534,6 +539,16 @@ impl<B: Backend> Orchestrator<B> {
                     return Ok(false);
                 };
                 let ended = !detail.state.is_open();
+                // Thread extras (U4): settle on merge, once, as it merges, if it's on the shelf
+                // nobody chose and nothing of it runs. A watched one is left for its agent, which
+                // hears about the merge (and that wakes the thread); it settles once idle.
+                let settles = !keep_merged
+                    && !current.watch
+                    && current.state.is_open()
+                    && detail.state == PrState::Merged
+                    && now_thread.sidebar.shelf == ftll_protocol::Shelf::Active
+                    && !now_thread.status.is_running()
+                    && !inner.active.contains_key(&id);
                 let mut pr = detail.thread_pr(current.watch && !ended);
                 pr.watch = current.watch && !ended;
                 let mut rows = Vec::new();
@@ -584,7 +599,7 @@ impl<B: Backend> Orchestrator<B> {
                         at: now(),
                     });
                 }
-                let events = if pr == current {
+                let mut events = if pr == current {
                     Vec::new()
                 } else {
                     vec![Event::ThreadPrUpdated {
@@ -592,6 +607,16 @@ impl<B: Backend> Orchestrator<B> {
                         pr: pr.clone(),
                     }]
                 };
+                // Thread extras (U4)
+                if settles {
+                    events.push(Event::ThreadPlaced {
+                        thread: id.clone(),
+                        place: ftll_protocol::Placement {
+                            shelf: ftll_protocol::Shelf::Settled,
+                            rank: None,
+                        },
+                    });
+                }
                 if !events.is_empty() || !rows.is_empty() {
                     inner.commit(
                         live,

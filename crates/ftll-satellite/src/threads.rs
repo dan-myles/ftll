@@ -29,7 +29,6 @@ pub fn new_thread(
         backend: backend.to_owned(),
         model,
         variant: None,
-        mode: Default::default(),
         status: ThreadStatus::Idle,
         created_at: now,
         updated_at: now,
@@ -46,6 +45,7 @@ pub fn new_thread(
         runtime_mode: Default::default(),
         grants: Vec::new(),
         project_config: true,
+        forked_from: None,
     }
 }
 

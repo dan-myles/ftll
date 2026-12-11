@@ -37,6 +37,11 @@ pub struct Images {
     /// The image open full size: its id, its full-resolution decode, and whether the app has been
     /// told the decode finished.
     full: Option<(u64, Image, bool)>,
+    // Thread extras (U4)
+    /// The open image's bytes, for Save, and its size from its header, for the layout before
+    /// it decodes.
+    full_bytes: Option<std::sync::Arc<[u8]>>,
+    full_size: Option<[u32; 2]>,
     budget: usize,
     draws: Cell<u64>,
     /// Tests: thumbnails asked for while held, not yet decoding ([`Images::hold`]).
@@ -50,6 +55,8 @@ impl Default for Images {
             cache: None,
             thumbs: RefCell::default(),
             full: None,
+            full_bytes: None,
+            full_size: None,
             budget: THUMB_BUDGET,
             draws: Cell::new(0),
             #[cfg(test)]
@@ -200,10 +207,22 @@ impl Images {
 
     /// Starts a full-resolution decode of the image opened full size, or drops it.
     pub fn open(&mut self, uri: Option<&str>) {
+        self.full_bytes = None;
+        self.full_size = None;
         self.full = uri.and_then(|uri| {
-            let image = self.cache.as_ref()?.load(decode_data_uri(uri)?);
+            let bytes = decode_data_uri(uri)?;
+            // Thread extras (U4): kept once for Save, never decoded again per frame.
+            self.full_bytes = Some(bytes.clone().into());
+            let image = self.cache.as_ref()?.load(bytes);
             Some((id(uri), image, false))
         });
+    }
+
+    // Thread extras (U4)
+    /// Opens `part` full size, laid out at its header's size until it decodes.
+    pub fn open_part(&mut self, part: &ImagePart) {
+        self.open(Some(&part.uri));
+        self.full_size = part.size;
     }
 
     fn full(&self, uri: &str) -> Option<&Image> {
@@ -248,20 +267,23 @@ pub fn strip(s: &State, th: &Theme, owner: &str, images: &[ImagePart]) -> El {
         .pt(space::X2)
         .pl(DETAIL_INDENT);
     for (index, image) in images.iter().enumerate() {
-        let uri = image.uri.clone();
+        let part = image.clone();
         let label = image.name.clone().unwrap_or_else(|| image.mime.clone());
+        // Thread extras (U4): the box takes the image's shape from its header, so nothing moves
+        // when it decodes.
+        let (w, h) = thumb_box(image.size);
         let mut thumb = el()
             .key(format!("thumb-{owner}-{index}"))
             .role("button")
             .label(format!("Open {label}"))
             .focusable(true)
             .hit()
-            .size(THUMB, THUMB)
+            .size(w, h)
             .radius(radius::CONTROL)
             .clip_rounded(radius::CONTROL)
             .border(1.0, th.line)
             .fill(th.well)
-            .on_press(move |s: &mut State| s.transcript.zoom(Some(uri.clone())));
+            .on_press(move |s: &mut State| s.transcript.zoom_part(&part));
         let picture = s
             .transcript
             .images
@@ -283,6 +305,26 @@ pub fn strip(s: &State, th: &Theme, owner: &str, images: &[ImagePart]) -> El {
     strip
 }
 
+// Thread extras (U4)
+/// A thumbnail's box: [`THUMB`] tall, as wide as the image's shape asks within half to twice
+/// that; square when the size isn't known.
+pub fn thumb_box(size: Option<[u32; 2]>) -> (f32, f32) {
+    match size {
+        Some([w, h]) if w > 0 && h > 0 => {
+            let aspect = (w as f32 / h as f32).clamp(0.5, 2.0);
+            (THUMB * aspect, THUMB)
+        }
+        _ => (THUMB, THUMB),
+    }
+}
+
+/// The zoomed image's box: its size, scaled to fit the transcript's measure and 520 pt tall,
+/// at most four times over.
+fn zoom_box([w, h]: [f32; 2]) -> (f32, f32) {
+    let scale = (size::MEASURE / w).min(520.0 / h).min(4.0);
+    (w * scale, h * scale)
+}
+
 /// The zoomed image over the transcript, on the scrim; a press anywhere closes it.
 pub fn zoomed(s: &State, th: &Theme) -> Option<El> {
     let uri = s.transcript.zoomed.as_ref()?;
@@ -292,16 +334,41 @@ pub fn zoomed(s: &State, th: &Theme) -> Option<El> {
         .full(uri)
         .cloned()
         .or_else(|| s.transcript.images.thumbnail(uri).filter(|i| i.is_ready()));
+    let images = &s.transcript.images;
+    let known = images.full_size.map(|[w, h]| [w as f32, h as f32]);
     let content = match picture {
         Some(picture) => {
-            let [w, h] = picture.intrinsic_size().unwrap_or([480.0, 360.0]);
-            let scale = (size::MEASURE / w).min(520.0 / h).min(4.0);
-            el().key("zoomed-image")
-                .size(w * scale, h * scale)
+            let (w, h) = zoom_box(picture.intrinsic_size().or(known).unwrap_or([480.0, 360.0]));
+            let mut shown = el()
+                .key("zoomed-image")
+                .size(w, h)
                 .radius(radius::CARD)
                 .clip_rounded(radius::CARD)
                 .border(1.0, th.line_strong)
-                .pixels_fit(picture.pixels(), SurfaceFit::Fit) // design: an attached picture, not texture
+                .pixels_fit(picture.pixels(), SurfaceFit::Fit); // design: an attached picture, not texture
+            // Thread extras (U4): Save Image As… and Copy Image, Rune's own menu; Rune writes the
+            // file the user picks, off the UI thread.
+            if let Some(bytes) = images.full_bytes.clone().filter(|_| images.full(uri).is_some()) {
+                shown = shown.image_menu(
+                    rune::ImageMenu::new(&picture)
+                        .save_bytes(bytes)
+                        .file_name("image"),
+                );
+            }
+            shown
+        }
+        // Thread extras (U4): still decoding, its box already where it will be.
+        None if images
+            .full
+            .as_ref()
+            .is_some_and(|(_, image, _)| !image.is_ready()) =>
+        {
+            let (w, h) = zoom_box(known.unwrap_or([480.0, 360.0]));
+            el().key("zoomed-image")
+                .size(w, h)
+                .radius(radius::CARD)
+                .fill(th.well)
+                .border(1.0, th.line_strong)
         }
         None => text::line(th, "This image could not be shown.", text::UI).color(th.ink2),
     };
@@ -318,10 +385,9 @@ pub fn zoomed(s: &State, th: &Theme) -> Option<El> {
             .fill(th.scrim)
             .on_press(|s: &mut State| s.transcript.zoom(None))
             .child(content)
-            .child(
-                glass::card(th, row().px(space::X3).h(size::CHIP).center())
-                    .child(text::line(th, "Click anywhere to close", text::UI).color(th.ink2)),
-            ),
+            .child(glass::card(th, row().px(space::X3).h(size::CHIP).center()).child(
+                text::line(th, "Click to close. Right-click to save or copy.", text::UI).color(th.ink2),
+            )),
     )
 }
 

@@ -56,8 +56,8 @@ fn thread(id: &str, project: &str, title: &str, status: ThreadStatus, shelf: She
         runtime_mode: Default::default(),
         grants: Vec::new(),
         project_config: true,
-        mode: Default::default(),
         variant: Default::default(),
+        forked_from: None,
     }
 }
 

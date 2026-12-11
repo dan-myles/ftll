@@ -41,7 +41,6 @@ fn origin(threads: usize) -> ftll_store::Store {
                 backend: "scripted".into(),
                 model: None,
                 variant: None,
-                mode: Default::default(),
                 status: ThreadStatus::Idle,
                 created_at: 1,
                 updated_at: 1,
@@ -52,6 +51,7 @@ fn origin(threads: usize) -> ftll_store::Store {
                 runtime_mode: Default::default(),
                 grants: Vec::new(),
                 project_config: true,
+                forked_from: None,
             },
         });
     }

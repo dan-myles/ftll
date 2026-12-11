@@ -33,6 +33,9 @@ pub enum Pick {
     Action(usize),
     Machine(MachineId),
     Swarm(String),
+    // Thread extras (U4)
+    /// A message the commander's search found, by its place in its hits.
+    Message(usize),
 }
 
 impl Pick {
@@ -44,6 +47,8 @@ impl Pick {
             Pick::Action(i) => format!("action:{}", registry()[*i].id),
             Pick::Machine(id) => format!("machine:{id}"),
             Pick::Swarm(id) => format!("swarm:{id}"),
+            // Thread extras (U4): not kept as a recent; it names a hit of one search.
+            Pick::Message(n) => format!("message:{n}"),
         }
     }
 }
@@ -58,6 +63,8 @@ pub enum Section {
     Commands,
     Machines,
     Swarms,
+    // Thread extras (U4)
+    Messages,
 }
 
 impl Section {
@@ -70,6 +77,8 @@ impl Section {
             Section::Commands => "Commands",
             Section::Machines => "Machines",
             Section::Swarms => "Swarms",
+            // Thread extras (U4)
+            Section::Messages => "Messages",
         }
     }
 }
@@ -108,6 +117,11 @@ pub struct Palette {
     pub recents: Vec<String>,
     /// Its glass's share of the window's one blur.
     pub admission: Admission,
+    // Thread extras (U4)
+    /// How many items are the palette's own; the commander's message hits follow them.
+    own: usize,
+    /// The search revision the message rows were built from.
+    messages: Option<u64>,
 }
 
 /// What the item list is built from.
@@ -229,6 +243,9 @@ impl Palette {
         }
         self.items = items;
         self.filtered = None;
+        // Thread extras (U4)
+        self.own = self.items.len();
+        self.messages = None;
     }
 
     /// The rows for the query as typed. Allocates nothing once the lists have grown. True when
@@ -264,7 +281,7 @@ impl Palette {
                 .retain(|&(_, i)| matches!(items[i as usize].pick, Pick::Action(_)));
         }
         // Each section where its best match ranks, its items by score within it.
-        let mut rank = [u8::MAX; 7];
+        let mut rank = [u8::MAX; 8];
         let mut next = 0;
         for &(_, i) in &self.hits {
             let section = self.items[i as usize].section as usize;
@@ -351,7 +368,28 @@ impl State {
             self.palette.rebuild(items);
             self.palette.built = Some(now);
         }
-        self.palette.filter()
+        let filtered = self.palette.filter();
+        // Thread extras (U4): the commander's message hits, under the palette's own rows.
+        let revision = self.search_ui.palette_revision;
+        if !filtered && self.palette.messages == Some(revision) {
+            return false;
+        }
+        let own = self.palette.own;
+        self.palette.items.truncate(own);
+        self.palette
+            .shown
+            .retain(|(section, _)| *section != Section::Messages);
+        let hits = crate::search::palette_items(self);
+        for n in 0..hits.len() {
+            self.palette.shown.push((Section::Messages, (own + n) as u32));
+        }
+        self.palette.items.extend(hits);
+        self.palette.messages = Some(revision);
+        self.palette.cursor = self
+            .palette
+            .cursor
+            .min(self.palette.shown.len().saturating_sub(1));
+        true
     }
 
     pub fn palette_move(&mut self, by: isize) {
@@ -366,11 +404,14 @@ impl State {
             return;
         };
         let pick = self.palette.items[i as usize].pick.clone();
-        let key = pick.key();
-        self.palette.recents.retain(|r| *r != key);
-        self.palette.recents.insert(0, key);
-        self.palette.recents.truncate(RECENTS);
-        self.save_remembered();
+        // Thread extras (U4): a message hit isn't kept as a recent.
+        if !matches!(pick, Pick::Message(_)) {
+            let key = pick.key();
+            self.palette.recents.retain(|r| *r != key);
+            self.palette.recents.insert(0, key);
+            self.palette.recents.truncate(RECENTS);
+            self.save_remembered();
+        }
         self.close_palette();
         // The next open ranks with the new recents.
         self.palette.built = None;
@@ -384,6 +425,12 @@ impl State {
             Pick::Swarm(_) => {
                 self.sidebar.closed = false;
                 self.show_view(crate::sidebar::View::Threads, tx);
+            }
+            // Thread extras (U4)
+            Pick::Message(n) => {
+                if let Some(hit) = self.search_ui.palette_hits.get(n).cloned() {
+                    self.open_hit(&hit);
+                }
             }
         }
     }

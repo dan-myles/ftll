@@ -1,4 +1,4 @@
-//! How the composer's events change what a client knows: the thread's model and mode, its queue,
+//! How the composer's events change what a client knows: the thread's model, its queue,
 //! its context usage, and messages rewound away.
 
 use std::collections::HashMap;
@@ -12,24 +12,18 @@ pub(super) fn apply_shell(shell: &mut Shell, event: &Event) {
         thread,
         model,
         variant,
-        mode,
     } = event
         && let Some(stored) = shell.threads.iter_mut().find(|t| &t.id == thread)
     {
         stored.model.clone_from(model);
         stored.variant.clone_from(variant);
-        stored.mode = *mode;
     }
 }
 
 pub(super) fn apply_thread(view: &mut ThreadView, event: &Event) {
-    if let Event::ThreadConfigured {
-        model, variant, mode, ..
-    } = event
-    {
+    if let Event::ThreadConfigured { model, variant, .. } = event {
         view.thread.model.clone_from(model);
         view.thread.variant.clone_from(variant);
-        view.thread.mode = *mode;
         return;
     }
     if ComposerState::changes(event) {
@@ -64,8 +58,8 @@ pub(super) fn apply_thread(view: &mut ThreadView, event: &Event) {
 #[cfg(test)]
 mod tests {
     use ftll_protocol::{
-        DeliveryState, EventRecord, InteractionMode, ItemStatus, QueuedMessage, Seq, Thread, ThreadSnapshot,
-        ThreadStatus, TurnItem, TurnItemBody, Usage,
+        DeliveryState, EventRecord, ItemStatus, QueuedMessage, Seq, Thread, ThreadSnapshot, ThreadStatus,
+        TurnItem, TurnItemBody, Usage,
     };
 
     use super::*;
@@ -78,7 +72,6 @@ mod tests {
             backend: "opencode".into(),
             model: None,
             variant: None,
-            mode: InteractionMode::Default,
             status: ThreadStatus::Idle,
             created_at: 0,
             updated_at: 0,
@@ -89,6 +82,7 @@ mod tests {
             project_config: Default::default(),
             runtime_mode: Default::default(),
             pr: Default::default(),
+            forked_from: None,
         };
         let item = |id: &str, ordinal| TurnItem {
             id: id.into(),
@@ -205,12 +199,10 @@ mod tests {
                 thread: "t1".into(),
                 model: Some("opencode/flash".into()),
                 variant: Some("high".into()),
-                mode: InteractionMode::Plan,
             },
         ));
         assert_eq!(view.usage.map(|u| u.context_tokens), Some(42));
         assert_eq!(view.thread.variant.as_deref(), Some("high"));
-        assert_eq!(view.thread.mode, InteractionMode::Plan);
         view.apply(&record(
             5,
             Event::ThreadSessionStarted {

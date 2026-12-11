@@ -349,29 +349,32 @@ fn transcript(s: &State, th: &Theme) -> El {
     let theme = *th;
     // The virtual rows are the scroll's last child, as a growth stack must be: the live strip
     // rides in the last row instead of after them.
-    scroller.child(
-        col()
-            .key("transcript-items")
-            .w_full()
-            .max_w(size::MEASURE)
-            .pb(if s.live() { 0.0 } else { space::X4 })
-            .growth(GrowthSpec::default())
-            .virtual_rows(
-                timeline.rows.len(),
-                ESTIMATED_ROW,
-                |s: &State, i| s.transcript.timeline.keys[i].as_str().into(),
-                move |s: &State, i| {
-                    let row = row_view(s, &theme, i);
-                    let last = s.transcript.timeline.rows.len().checked_sub(1) == Some(i);
-                    match live(s, &theme).filter(|_| last) {
-                        Some(strip) => col().w_full().child(row).child(strip),
-                        None => row,
-                    }
-                },
-            )
-            .virtual_rows_version(timeline.version)
-            .virtual_rows_append_only(),
-    )
+    scroller
+        // Thread extras (U4): a fork's link back to where it came from.
+        .children(crate::details::fork_link(s, th))
+        .child(
+            col()
+                .key("transcript-items")
+                .w_full()
+                .max_w(size::MEASURE)
+                .pb(if s.live() { 0.0 } else { space::X4 })
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    timeline.rows.len(),
+                    ESTIMATED_ROW,
+                    |s: &State, i| s.transcript.timeline.keys[i].as_str().into(),
+                    move |s: &State, i| {
+                        let row = row_view(s, &theme, i);
+                        let last = s.transcript.timeline.rows.len().checked_sub(1) == Some(i);
+                        match live(s, &theme).filter(|_| last) {
+                            Some(strip) => col().w_full().child(row).child(strip),
+                            None => row,
+                        }
+                    },
+                )
+                .virtual_rows_version(timeline.version)
+                .virtual_rows_append_only(),
+        )
 }
 
 /// Under the last row while the thread works: the bar already says it is working, so the strip

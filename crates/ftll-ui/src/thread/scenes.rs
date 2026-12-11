@@ -31,6 +31,15 @@ impl Script {
         self
     }
 
+    /// An item of no run, as a fresh session's divider is.
+    pub fn between(&mut self, id: &str, body: TurnItemBody) -> &mut Self {
+        self.child(id, None, ItemStatus::Completed, body);
+        if let Some(last) = self.items.last_mut() {
+            last.run = None;
+        }
+        self
+    }
+
     pub fn item(&mut self, id: &str, status: ItemStatus, body: TurnItemBody) -> &mut Self {
         self.child(id, None, status, body)
     }
@@ -84,7 +93,6 @@ impl Script {
                     backend: "opencode".into(),
                     model: Some("opencode/big-pickle".into()),
                     variant: None,
-                    mode: Default::default(),
                     status: if running {
                         ThreadStatus::Running
                     } else {
@@ -96,6 +104,7 @@ impl Script {
                     workspace: None,
                     pr: None,
                     machine: None,
+                    forked_from: None,
                 },
                 runs: std::mem::take(&mut self.runs),
                 items: std::mem::take(&mut self.items),
@@ -549,6 +558,7 @@ pub fn images(s: &mut State) {
                     mime: "image/png".into(),
                     uri: LOGO.into(),
                     name: None,
+                    size: None,
                 }],
                 metadata: serde_json::Value::Null,
             },

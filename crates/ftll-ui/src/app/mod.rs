@@ -182,6 +182,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     s.queue_presence(now);
     // Automations: the editor's schedule, in the commander's words.
     let automations = crate::hub::automation::poll(s);
+    // Thread extras (U4): the palette's search, and a hit's message once its thread opened.
+    let search = crate::search::poll(s, tx);
     sidebar
         || thread
         || motion
@@ -193,6 +195,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         || settings
         || files
         || automations
+        || search
 }
 
 /// One line about the connection or the last failure, when there is something to say.

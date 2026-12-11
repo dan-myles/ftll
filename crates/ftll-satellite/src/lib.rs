@@ -371,6 +371,8 @@ where
         settle_after: config.settle_after,
         database: Some(config.data_dir.join(config::DATABASE)),
         title_retry: None,
+        // Thread extras (U4): the commander's `threads.settle_on_merge` decides; on until it says.
+        keep_merged: false,
     };
     let orchestrator = Orchestrator::with_options(store, backend, options).map_err(std::io::Error::other)?;
     tokio::spawn(orchestrator.clone().follow_backend(events));

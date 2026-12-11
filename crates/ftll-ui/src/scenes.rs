@@ -124,6 +124,12 @@ pub const SCENES: &[Scene] = &[
     ("dividers", crate::thread::scenes::dividers),
     ("find", crate::thread::scenes::find),
     ("images", crate::thread::scenes::images),
+    // Thread extras (U4)
+    ("search-hits", crate::search::scenes::sidebar),
+    ("search-palette", crate::search::scenes::palette),
+    ("thread-details", crate::details::scenes::details),
+    ("fork-link", crate::details::scenes::fork_link),
+    ("image-zoom", crate::details::scenes::image_zoom),
     ("stress", crate::thread::scenes::stress),
     ("real-run", crate::thread::scenes::real_run),
     // git
@@ -316,7 +322,6 @@ pub(crate) fn thread(id: &str, project: &str, title: &str, status: ThreadStatus)
         backend: "opencode".into(),
         model: Some("opencode/big-pickle".into()),
         variant: None,
-        mode: Default::default(),
         status,
         created_at: 0,
         updated_at: SCENE_EPOCH,
@@ -327,6 +332,7 @@ pub(crate) fn thread(id: &str, project: &str, title: &str, status: ThreadStatus)
         runtime_mode: Default::default(),
         grants: Vec::new(),
         project_config: true,
+        forked_from: None,
     }
 }
 

@@ -209,12 +209,11 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         Event::ThreadPrUnlinked { thread } => {
             place_thread(tx, thread.as_str(), |t| t.pr = None)?;
         }
-        // Composer: the thread's model, variant and mode; not activity.
+        // Composer: the thread's model and variant; not activity.
         Event::ThreadConfigured {
             thread,
             model,
             variant,
-            mode,
         } => {
             let text: String = tx
                 .query_row(
@@ -227,7 +226,6 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
             let mut stored: Thread = serde_json::from_str(&text)?;
             stored.model.clone_from(model);
             stored.variant.clone_from(variant);
-            stored.mode = *mode;
             tx.execute(
                 "UPDATE threads SET json = ?2 WHERE id = ?1",
                 params![thread.as_str(), serde_json::to_string(&stored)?],

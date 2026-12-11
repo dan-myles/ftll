@@ -524,6 +524,12 @@ pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run) -> El {
                 && !matches!(i.body, TurnItemBody::Usage { .. })
         })
         .map(|i| i.id.clone());
+    // Thread extras (U4): a turn from before the session was cleared can't be forked.
+    let before_clear = |item: &ftll_protocol::TurnItemId| {
+        view.session_from
+            .is_some_and(|from| view.items.iter().any(|i| &i.id == item && i.ordinal < from))
+    };
+    let last = last.filter(|item| !before_clear(item));
     let fork = can_fork.then_some(last).flatten().map(|item| {
         let thread = view.thread.id.clone();
         parts::icon_button_at(th, &icon::GIT_FORK, "Fork from here", size::CHIP)

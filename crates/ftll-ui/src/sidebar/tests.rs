@@ -436,6 +436,10 @@ fn search_sends_each_query_and_arrows_and_return_open_a_result() {
         title: title.into(),
         snippet: Some("…event…".into()),
         item: None,
+        field: Default::default(),
+        marks: Vec::new(),
+        machine: None,
+        title_marks: Vec::new(),
     };
     let hits = vec![
         hit("t-unread", "Explain the event log"),
@@ -538,7 +542,6 @@ fn big_shell(threads: usize) -> State {
             backend: "opencode".into(),
             model: None,
             variant: None,
-            mode: Default::default(),
             status: statuses[i % statuses.len()],
             created_at: 0,
             updated_at: i64::try_from(i).unwrap(),
@@ -550,6 +553,7 @@ fn big_shell(threads: usize) -> State {
                 ..ftll_protocol::ThreadSidebar::default()
             },
             machine: None,
+            forked_from: None,
         })
         .collect();
     s.apply(Update::Stream {

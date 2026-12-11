@@ -22,7 +22,6 @@ fn thread(id: &str) -> Thread {
         backend: "opencode".into(),
         model: None,
         variant: None,
-        mode: Default::default(),
         status: ThreadStatus::Idle,
         created_at: 0,
         updated_at: 0,
@@ -33,6 +32,7 @@ fn thread(id: &str) -> Thread {
         runtime_mode: Default::default(),
         grants: Vec::new(),
         project_config: true,
+        forked_from: None,
     }
 }
 

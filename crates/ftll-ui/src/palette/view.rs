@@ -38,10 +38,16 @@ fn row(s: &State, th: &Theme, at: usize, i: u32) -> El {
         Pick::Action(index) => format!("palette-action-{}", crate::keys::registry()[*index].id),
         Pick::Machine(id) => format!("palette-machine-{id}"),
         Pick::Swarm(id) => format!("palette-swarm-{id}"),
+        // Thread extras (U4)
+        Pick::Message(n) => format!("palette-message-{n}"),
     };
     let query = s.palette.query.text.trim_start();
     let query = query.strip_prefix('>').unwrap_or(query);
-    let matched = super::index::highlights(&item.label, query);
+    let matched = match item.pick {
+        // Thread extras (U4): the words the commander's index matched.
+        Pick::Message(n) => crate::search::palette_marks(s, n),
+        _ => super::index::highlights(&item.label, query),
+    };
     parts::palette_item_with(
         th,
         at == s.palette.cursor,

@@ -2,7 +2,7 @@
 //!
 //! - [`input`]: the field, its keys (Return or Cmd/Ctrl+Return, history, stash), sending.
 //! - [`popovers`]: `/` commands and `@` file mentions as you type.
-//! - [`pickers`]: model, effort (variant) and mode, and the context window.
+//! - [`pickers`]: model and effort (variant), and the context window.
 //! - [`queue`]: messages waiting for the run, with send now, edit, reorder and remove.
 //! - [`attachments`]: pasted, dropped and picked files and images.
 //! - [`previews`]: a sent message's images, read back from the satellite when opened.
@@ -24,8 +24,8 @@ use std::collections::HashMap;
 
 use ftll_client::{Budget, DeviceEvent, ThreadView};
 use ftll_protocol::{
-    AttachmentKind, Command, DeliveryState, InteractionMode, ModelInfo, ProjectId, QueuedId, Reply,
-    RequestId, SlashCommand, Thread, ThreadId, TurnItem, TurnItemBody, TurnItemId,
+    AttachmentKind, Command, DeliveryState, ModelInfo, ProjectId, QueuedId, Reply, RequestId, SlashCommand,
+    Thread, ThreadId, TurnItem, TurnItemBody, TurnItemId,
 };
 use rune::{El, TextEdit, col, row};
 
@@ -52,7 +52,7 @@ enum Asked {
     Models(ProjectId),
     Commands(ProjectId),
     Files,
-    /// A `thread.create` whose new thread gets the default variant and mode.
+    /// A `thread.create` whose new thread gets the default variant.
     NewThread,
     /// A message sent from the field, kept so a refusal can put it back.
     Send(Box<Sent>),
@@ -214,10 +214,10 @@ impl State {
         }
     }
 
-    /// A thread asked for with request `id` takes the default effort and mode once it exists.
+    /// A thread asked for with request `id` takes the default effort once it exists.
     pub(crate) fn new_thread_asked(&mut self, id: RequestId) {
         let prefs = &self.composer.prefs;
-        if prefs.default_variant.is_some() || prefs.default_mode != InteractionMode::Default {
+        if prefs.default_variant.is_some() {
             self.composer.asked.insert(id, Asked::NewThread);
         }
     }
@@ -271,7 +271,6 @@ impl State {
                     thread: thread.id.clone(),
                     model: thread.model.clone(),
                     variant: prefs.default_variant.clone(),
-                    mode: prefs.default_mode,
                 };
                 if let Some(outbox) = &self.outbox {
                     outbox.send(command);
@@ -425,7 +424,7 @@ pub(crate) fn chip(th: &Theme, key: &str, label: &str) -> El {
     theme::button(th, key, label, Tone::Quiet)
 }
 
-/// A chip that acts at once (the mode toggles, a queued message's controls): its word in the
+/// A chip that acts at once (a queued message's controls): its word in the
 /// toolbar's voice, `UI` in `ink`, no chevron.
 pub(crate) fn quiet_chip(th: &Theme, key: &str, words: &str, ink: rune::Color) -> El {
     motion::hover(

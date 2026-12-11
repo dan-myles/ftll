@@ -193,7 +193,7 @@ impl State {
 
     /// Opens everything hiding the current hit (its subagent cards, a fold, a visibility mode,
     /// folded reasoning or tool output, `<details>`), then scrolls to it.
-    fn reveal_hit(&mut self, tx: &mut rune::Tx) {
+    pub(crate) fn reveal_hit(&mut self, tx: &mut rune::Tx) {
         let Some(view) = self.selected.as_ref().and_then(|id| self.store.threads.get(id)) else {
             return;
         };

@@ -132,15 +132,6 @@ pub struct QueuedMessage {
     pub maybe_received: bool,
 }
 
-/// Default works on the code; plan only reads and plans (OpenCode's `build` and `plan` agents).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum InteractionMode {
-    #[default]
-    Default,
-    Plan,
-}
-
 /// A model the thread's backend can run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelInfo {

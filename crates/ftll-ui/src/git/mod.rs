@@ -47,6 +47,8 @@ pub enum Tab {
     Plan,
     // Git actions
     Pr,
+    // Thread extras (U4)
+    Details,
 }
 
 impl Tab {
@@ -57,6 +59,8 @@ impl Tab {
             Tab::Files => "Files",
             Tab::Plan => "Plan",
             Tab::Pr => "Pull request",
+            // Thread extras (U4)
+            Tab::Details => "Details",
         }
     }
 }

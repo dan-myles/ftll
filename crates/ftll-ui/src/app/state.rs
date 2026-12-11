@@ -52,6 +52,9 @@ pub struct State {
     pub hub: crate::hub::HubUi,
     // Onboarding
     pub onboarding: crate::onboarding::Onboarding,
+    // Thread extras (U4)
+    pub search_ui: crate::search::SearchUi,
+    pub details: crate::details::Details,
     // Settings and providers
     pub settings: crate::settings::Settings,
     /// Decodes attachment previews. `None` in headless scenes.
@@ -110,6 +113,9 @@ impl State {
         // Outbox and the decision queue: a refused answer, and whether a new queue came.
         self.queue_reply(&update);
         let queue = State::is_queue(&update);
+        // Thread extras (U4): the palette's search, and answers to the details tab's actions.
+        self.search_update(&update);
+        self.details_update(&update);
         let log = self.store.log.clone();
         let retry = self.approvals.on_update(&update);
         // Palette, keys and notifications: what the update touches, before the store takes it.

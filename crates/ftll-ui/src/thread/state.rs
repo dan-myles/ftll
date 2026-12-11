@@ -129,6 +129,14 @@ impl TranscriptState {
         self.epoch += 1;
     }
 
+    // Thread extras (U4)
+    /// Opens `part` full size, laid out at its known size while it decodes.
+    pub fn zoom_part(&mut self, part: &ftll_protocol::ImagePart) {
+        self.images.open_part(part);
+        self.zoomed = Some(part.uri.clone());
+        self.epoch += 1;
+    }
+
     /// Raises `intent` for the pane that handles it, and meanwhile does what the transcript can:
     /// opens the diff a file reference points at in this thread, or copies the path.
     pub fn emit(&mut self, intent: Intent, view: Option<&ThreadView>, tx: &mut Tx) {

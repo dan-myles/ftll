@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Millis;
-use crate::composer::{InteractionMode, QueuedMessage, Usage};
+use crate::composer::{QueuedMessage, Usage};
 use crate::ids::{ProjectId, QueuedId, RunId, Seq, ThreadId, TurnItemId};
 use crate::model::{
     PermissionGrant, Project, ProjectTrust, Run, RunOutcome, RuntimeMode, Thread, ThreadStatus, TurnItem,
@@ -99,7 +99,6 @@ pub enum Event {
         thread: ThreadId,
         model: Option<String>,
         variant: Option<String>,
-        mode: InteractionMode,
     },
     #[serde(rename = "thread.usage")]
     ThreadUsage { thread: ThreadId, usage: Usage },

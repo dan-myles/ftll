@@ -14,15 +14,15 @@
 //! that follows the thread straight after its reply finds it.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ftll_link::{Link, LinkError, Payload};
 use ftll_protocol::placement::{self, Delivery, Place, Target};
 use ftll_protocol::{
-    ClientRequest, Command, ErrorCode, MachineId, ProjectId, Reply, Request, RequestId, RpcError, SearchHit,
-    ThreadId, machine,
+    ClientRequest, Command, ErrorCode, MachineId, ProjectId, Reply, Request, RequestId, RpcError, ThreadId,
+    machine,
 };
 
 use super::Commander;
@@ -35,9 +35,6 @@ const FORWARD_WAIT: Duration = Duration::from_secs(60);
 pub const HOME_BOOT: Duration = Duration::from_secs(60);
 /// How long a reply naming a new thread or project waits for the mirror to have it.
 const MIRROR_WAIT: Duration = Duration::from_secs(5);
-/// The most search hits, and how long a search across the mirrors may take.
-const SEARCH_LIMIT: u32 = 100;
-const SEARCH_BUDGET: Duration = Duration::from_millis(250);
 
 fn internal(error: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::Internal, error.to_string())
@@ -120,7 +117,11 @@ pub async fn command(
         Command::ProjectList => Ok(Reply::Projects {
             projects: commander.read(|core| core.projects()).await.map_err(internal)?,
         }),
-        Command::ThreadSearch { query, limit, .. } => search(commander, query, limit).await,
+        Command::ThreadSearch {
+            query,
+            limit,
+            channel,
+        } => search(commander, query, limit, channel).await,
         Command::Placement(placement::Command::ProjectAdd {
             path,
             machine,
@@ -524,44 +525,26 @@ async fn wait_mirror(
     }
 }
 
-/// Threads matching `query` on every mirror, offline machines' included, each mirror's best
-/// first, taken in turn.
-async fn search(commander: &Arc<Commander>, query: String, limit: u32) -> Result<Reply, RpcError> {
-    let limit = limit.clamp(1, SEARCH_LIMIT);
-    let paths: Vec<PathBuf> = commander.read(|core| core.mirror_paths()).await;
+/// Threads matching `query` on every mirror, offline machines' included ([`crate::search`]). A
+/// search a newer one on its channel stopped answers with no hits; the client has moved on.
+async fn search(
+    commander: &Arc<Commander>,
+    query: String,
+    limit: u32,
+    channel: Option<String>,
+) -> Result<Reply, RpcError> {
+    let ticket = channel.map(|channel| commander.searches().take(&channel));
+    let sources = commander.read(|core| core.search_sources()).await;
     let searched = query.clone();
     let found = tokio::task::spawn_blocking(move || {
-        let started = Instant::now();
-        let mut found: Vec<Vec<SearchHit>> = Vec::new();
-        for path in paths {
-            let flags =
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-            let Ok(conn) = rusqlite::Connection::open_with_flags(&path, flags) else {
-                continue;
-            };
-            conn.progress_handler(2_000, Some(move || started.elapsed() > SEARCH_BUDGET));
-            match ftll_store::search(&conn, &searched, limit) {
-                Ok(hits) => found.push(hits),
-                Err(error) => tracing::debug!(path = %path.display(), %error, "a mirror's search stopped"),
-            }
-        }
-        found
+        crate::search::search(&sources, &searched, limit, ticket.as_ref())
     })
     .await
     .map_err(internal)?;
-    let mut hits = Vec::new();
-    let mut lists: Vec<std::vec::IntoIter<SearchHit>> = found.into_iter().map(Vec::into_iter).collect();
-    while hits.len() < limit as usize && !lists.is_empty() {
-        lists.retain_mut(|list| match list.next() {
-            Some(hit) => {
-                hits.push(hit);
-                true
-            }
-            None => false,
-        });
-    }
-    hits.truncate(limit as usize);
-    Ok(Reply::SearchResults { query, hits })
+    Ok(Reply::SearchResults {
+        query,
+        hits: found.hits,
+    })
 }
 
 /// Recovery: starts the mirror of `machine`, whose history went backwards, over from its log's

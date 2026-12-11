@@ -8,7 +8,7 @@ use ftll_protocol::{
 };
 use ftll_testkit::{Client, Daemon};
 
-async fn add_project(client: &mut Client, path: &std::path::Path) -> Project {
+pub(crate) async fn add_project(client: &mut Client, path: &std::path::Path) -> Project {
     match client
         .command(Command::ProjectAdd {
             path: path.to_str().unwrap().into(),
@@ -20,7 +20,7 @@ async fn add_project(client: &mut Client, path: &std::path::Path) -> Project {
     }
 }
 
-async fn create_thread(client: &mut Client, project: &Project) -> Thread {
+pub(crate) async fn create_thread(client: &mut Client, project: &Project) -> Thread {
     match client
         .command(Command::ThreadCreate {
             project: project.id.clone(),
@@ -50,7 +50,7 @@ async fn search(client: &mut Client, query: &str) -> Vec<SearchHit> {
 }
 
 /// The thread as a new shell subscriber sees it.
-async fn shell_thread(daemon: &Daemon, id: &ThreadId) -> Option<Thread> {
+pub(crate) async fn shell_thread(daemon: &Daemon, id: &ThreadId) -> Option<Thread> {
     let mut client = Client::connect(daemon.addr).await;
     client
         .request(Request::SubscribeShell { after: None })
@@ -64,7 +64,7 @@ async fn shell_thread(daemon: &Daemon, id: &ThreadId) -> Option<Thread> {
 }
 
 /// Sends `text` and waits until the thread is idle again with its reply recorded.
-async fn converse(client: &mut Client, daemon: &Daemon, thread: &ThreadId, text: &str) {
+pub(crate) async fn converse(client: &mut Client, daemon: &Daemon, thread: &ThreadId, text: &str) {
     client
         .command(Command::MessageSend {
             thread: thread.clone(),
@@ -357,6 +357,7 @@ async fn scratch_threads_get_a_folder_that_can_become_a_project() {
         settle_after: None,
         database: None,
         title_retry: None,
+        keep_merged: false,
     };
     let daemon = Daemon::start_with(data.path(), options).await;
     let mut client = Client::connect(daemon.addr).await;
@@ -430,7 +431,7 @@ async fn without_a_scratch_folder_scratch_is_refused_and_projects_pin_and_archiv
 
 // Regressions from the review of 067b541. Each failed there.
 
-async fn transcript(daemon: &Daemon, id: &ThreadId) -> ftll_protocol::ThreadSnapshot {
+pub(crate) async fn transcript(daemon: &Daemon, id: &ThreadId) -> ftll_protocol::ThreadSnapshot {
     let mut client = Client::connect(daemon.addr).await;
     client
         .request(Request::SubscribeThread {
@@ -474,7 +475,10 @@ fn user_ids(backend: &ftll_testkit::Scripted, snapshot: &ftll_protocol::ThreadSn
         .collect()
 }
 
-fn reply_saying(snapshot: &ftll_protocol::ThreadSnapshot, said: &str) -> ftll_protocol::TurnItemId {
+pub(crate) fn reply_saying(
+    snapshot: &ftll_protocol::ThreadSnapshot,
+    said: &str,
+) -> ftll_protocol::TurnItemId {
     snapshot
         .items
         .iter()
@@ -484,7 +488,7 @@ fn reply_saying(snapshot: &ftll_protocol::ThreadSnapshot, said: &str) -> ftll_pr
         .clone()
 }
 
-async fn fork(client: &mut Client, thread: &ThreadId, item: ftll_protocol::TurnItemId) -> Thread {
+pub(crate) async fn fork(client: &mut Client, thread: &ThreadId, item: ftll_protocol::TurnItemId) -> Thread {
     match client
         .command(Command::ThreadFork {
             thread: thread.clone(),
@@ -798,6 +802,7 @@ async fn an_empty_scratch_folder_goes_with_its_last_thread_and_a_used_one_stays(
         settle_after: None,
         database: None,
         title_retry: None,
+        keep_merged: false,
     };
     let daemon = Daemon::start_with(data.path(), options).await;
     let mut client = Client::connect(daemon.addr).await;

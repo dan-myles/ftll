@@ -4,9 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::composer::{
-    Attachment, AttachmentBytes, Delivery, FileMatch, InteractionMode, ModelInfo, SlashCommand,
-};
+use crate::composer::{Attachment, AttachmentBytes, Delivery, FileMatch, ModelInfo, SlashCommand};
 use crate::ids::{ApprovalId, ProjectId, QueuedId, RunId, ThreadId, TurnItemId};
 use crate::model::{Answers, ApprovalDecision, PermissionGrant, Project, ProjectTrust, RuntimeMode, Thread};
 use crate::sidebar::{Placement, SearchHit, Shelf};
@@ -234,13 +232,12 @@ pub enum Command {
         query: String,
         limit: u32,
     },
-    /// Set the model, its variant and the interaction mode for the thread's next messages.
+    /// Set the model and its variant for the thread's next messages.
     #[serde(rename = "thread.configure")]
     ThreadConfigure {
         thread: ThreadId,
         model: Option<String>,
         variant: Option<String>,
-        mode: InteractionMode,
     },
     /// Summarize the conversation so far to free the context window. Runs like a message.
     #[serde(rename = "thread.compact")]

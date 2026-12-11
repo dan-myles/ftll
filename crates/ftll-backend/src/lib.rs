@@ -9,8 +9,8 @@
 //! hide what a backend can't do instead of the trait growing a method per agent.
 
 use ftll_protocol::{
-    Answers, ApprovalDecision, ApprovalId, InteractionMode, ItemStatus, ModelInfo, RunId, RunOutcome,
-    SlashCommand, TurnItemBody,
+    Answers, ApprovalDecision, ApprovalId, ItemStatus, ModelInfo, RunId, RunOutcome, SlashCommand,
+    TurnItemBody,
 };
 use tokio::sync::mpsc;
 
@@ -299,7 +299,6 @@ pub struct SessionConfig {
     pub model: Option<String>,
     /// The model's variant (reasoning effort), or `None` for its default.
     pub variant: Option<String>,
-    pub mode: InteractionMode,
 }
 
 /// A message for the agent, with its attachments resolved on this machine.

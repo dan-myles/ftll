@@ -252,8 +252,8 @@ pub const FIELDS: &[(&str, &str)] = &[
     ("variant", "configure: the model's variant (reasoning effort)."),
     (
         "mode",
-        "configure: `default` or `plan`. runtime_mode, default_runtime_mode: `approval_required`, \
-`auto_accept_edits`, `auto` or `full_access`.",
+        "runtime_mode, default_runtime_mode: `approval_required`, `auto_accept_edits`, `auto` or \
+`full_access`.",
     ),
     ("grant", "revoke_grant: the grant, as the thread lists it."),
     (

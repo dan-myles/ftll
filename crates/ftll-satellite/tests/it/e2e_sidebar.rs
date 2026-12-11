@@ -292,6 +292,91 @@ async fn opencode_titles_forks_and_deletes_sessions() {
     );
 }
 
+// Thread extras (U4)
+/// `/clear` on a real session: the agent forgets, and a fork from before the clear is refused.
+#[tokio::test]
+#[ignore = "needs opencode 2.x on PATH and network access"]
+async fn opencode_clear_forgets_and_a_fork_from_before_it_is_refused() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (sink, events) = tokio::sync::mpsc::unbounded_channel();
+    let backend = Arc::new(OpenCode::start(&server_config(), sink).await.unwrap());
+    let opencode = backend.client().expect("opencode is running");
+    let store = Store::open(&data.path().join("ftlld.sqlite")).unwrap();
+    let orchestrator = Orchestrator::with_options(store, Some(backend.clone()), Options::default()).unwrap();
+    tokio::spawn(orchestrator.clone().follow_backend(events));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let serving = orchestrator.clone();
+    tokio::spawn(async move { ftll_satellite::serve(listener, "e2e".into(), serving).await });
+    let mut client = Client::connect(addr).await;
+    let Reply::Project { project } = command(
+        &mut client,
+        Command::ProjectAdd {
+            path: folder.path().to_str().unwrap().into(),
+        },
+    )
+    .await
+    else {
+        panic!("expected a project");
+    };
+    let Reply::Thread { thread: t } = command(
+        &mut client,
+        Command::ThreadCreate {
+            project: project.id.clone(),
+            title: None,
+            model: Some(MODEL.into()),
+            workspace: Default::default(),
+        },
+    )
+    .await
+    else {
+        panic!("expected a thread");
+    };
+    let said = converse(
+        addr,
+        &t.id,
+        "Remember this code word: PELICAN. Reply with OK and nothing else.",
+    )
+    .await;
+    println!("before /clear: {said:?}");
+    let old = session(&orchestrator, &t.id).await;
+
+    assert_eq!(
+        command(&mut client, Command::ThreadClear { thread: t.id.clone() }).await,
+        Reply::Accepted
+    );
+    let fresh = session(&orchestrator, &t.id).await;
+    println!("/clear: session {old} -> {fresh}");
+    assert_ne!(old, fresh, "a new OpenCode session");
+    assert!(opencode.user_messages(&fresh).await.unwrap().is_empty());
+    let forgot = converse(
+        addr,
+        &t.id,
+        "What code word were you told to remember? If you were told none, reply NONE and nothing else.",
+    )
+    .await;
+    println!("after /clear: {forgot:?}");
+    assert!(!forgot.to_lowercase().contains("pelican"), "{forgot:?}");
+    // A fork from before the clear is refused: the new session never had that turn.
+    let items = snapshot(&orchestrator, &t.id).await.items;
+    let above = items
+        .iter()
+        .find(|i| matches!(i.body, TurnItemBody::AssistantMessage { .. }))
+        .unwrap()
+        .id
+        .clone();
+    let refused = client
+        .command(Command::ThreadFork {
+            thread: t.id.clone(),
+            item: Some(above),
+        })
+        .await
+        .unwrap_err();
+    println!("a fork from before the clear: {}", refused.message);
+    assert_eq!(refused.message, ftll_satellite::manage::BEFORE_CLEAR);
+}
+
 /// The review of 067b541 found a fork from the first reply after a failed send carried the next
 /// turn too, because the cut was found by counting user messages. This builds that history on a
 /// real session (a user message whose send never reached OpenCode, then two real turns), forks at

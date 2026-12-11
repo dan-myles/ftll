@@ -549,6 +549,8 @@ pub const AREAS: &[&[Action]] = &[
     crate::hub::keys::SWARMS,
     // Automations
     crate::hub::automation::ACTIONS,
+    // Thread extras (U4)
+    crate::details::keys::EXTRAS,
     // Settings and providers
     SETTINGS,
     // Composer

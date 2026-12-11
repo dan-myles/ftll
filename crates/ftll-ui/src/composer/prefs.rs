@@ -1,7 +1,6 @@
 //! The composer's settings, kept on this machine by `ftll_client::Device`: how Return sends, what a
 //! message does while the agent works, the model new threads start on, and stashed prompts.
 
-use ftll_protocol::InteractionMode;
 use ftll_protocol::composer::Delivery;
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +26,6 @@ pub struct Prefs {
     /// `provider/model` for new threads, `None` for the backend's default.
     pub default_model: Option<String>,
     pub default_variant: Option<String>,
-    pub default_mode: InteractionMode,
     /// Newest last.
     pub stash: Vec<String>,
 }
@@ -90,7 +88,6 @@ mod tests {
             follow_up: FollowUp::Steer,
             default_model: Some("opencode/flash".into()),
             default_variant: Some("high".into()),
-            default_mode: InteractionMode::Plan,
             stash: vec!["later".into()],
         };
         assert_eq!(Prefs::parse(Some(&prefs.to_json())), prefs);

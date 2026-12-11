@@ -34,6 +34,8 @@ pub mod credentials;
 pub mod held;
 pub mod http;
 pub mod ids;
+// Thread extras (U4)
+pub mod image_size;
 pub mod instructions;
 pub mod mapper;
 pub mod mcp;

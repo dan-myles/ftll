@@ -589,7 +589,11 @@ impl Mapper {
                         })
                     })
                 });
-                if card.state == Attach::Unknown
+                // Also a card an earlier read only guessed was the period going (it read the child
+                // running before its prompt was stored): what was stored since says where it went,
+                // and a stop of that period closes it rather than the next period's end.
+                let guessed = matches!(card.state, Attach::Period(_)) && card.prompt.is_none();
+                if (card.state == Attach::Unknown || guessed)
                     && let Some((period, id)) = by_text
                 {
                     claimed.insert(id.clone());

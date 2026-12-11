@@ -5,8 +5,8 @@
 use ftll_backend::PromptFile;
 use ftll_protocol::composer::Delivery;
 use ftll_protocol::{
-    Attachment, AttachmentKind, Command, ErrorCode, Event, InteractionMode, QueuedId, Reply, Request,
-    RunOutcome, StreamItem, Thread, ThreadSnapshot, TurnItemBody, TurnItemId,
+    Attachment, AttachmentKind, Command, ErrorCode, Event, QueuedId, Reply, Request, RunOutcome, StreamItem,
+    Thread, ThreadSnapshot, TurnItemBody, TurnItemId,
 };
 use ftll_testkit::{Client, Daemon};
 
@@ -358,7 +358,7 @@ async fn attachments_reach_the_backend_and_the_transcript_names_them() {
 }
 
 #[tokio::test]
-async fn configuring_sets_the_model_variant_and_mode() {
+async fn configuring_sets_the_model_and_variant() {
     let Setup {
         daemon,
         mut client,
@@ -369,18 +369,16 @@ async fn configuring_sets_the_model_variant_and_mode() {
         thread: thread.id.clone(),
         model: Some("scripted/deep".into()),
         variant: Some("high".into()),
-        mode: InteractionMode::Plan,
     };
     assert_eq!(client.command(configure).await, Ok(Reply::Accepted));
     let config = daemon.backend.configured.lock().unwrap()[0].clone();
     assert_eq!(
-        (config.model.as_deref(), config.variant.as_deref(), config.mode),
-        (Some("scripted/deep"), Some("high"), InteractionMode::Plan)
+        (config.model.as_deref(), config.variant.as_deref()),
+        (Some("scripted/deep"), Some("high"))
     );
     let stored = snapshot(daemon.addr, &thread).await.thread;
     assert_eq!(stored.model.as_deref(), Some("scripted/deep"));
     assert_eq!(stored.variant.as_deref(), Some("high"));
-    assert_eq!(stored.mode, InteractionMode::Plan);
 }
 
 #[tokio::test]

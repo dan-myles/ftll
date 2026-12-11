@@ -383,7 +383,6 @@ mod tests {
             backend: "opencode".into(),
             model: None,
             variant: None,
-            mode: Default::default(),
             status: ThreadStatus::Idle,
             created_at: 0,
             updated_at,
@@ -395,6 +394,7 @@ mod tests {
             machine: None,
             workspace: None,
             pr: None,
+            forked_from: None,
         }
     }
 

@@ -102,6 +102,8 @@ pub struct Commander {
     queue: crate::hub::Signal,
     // BYOK (K1)
     credentials: crate::credentials::Live,
+    // Thread extras (U4)
+    searches: crate::search::Searches,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -109,6 +111,12 @@ fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Commander {
+    // Thread extras (U4)
+    /// The newest search on each client's channel.
+    pub fn searches(&self) -> &crate::search::Searches {
+        &self.searches
+    }
+
     /// Opens the commander's data in `dir` (finishing anything a crash left) as `name`.
     pub async fn open(dir: &Path, name: impl Into<String>) -> std::io::Result<Arc<Self>> {
         Self::open_with(dir, name, None).await
@@ -154,6 +162,8 @@ impl Commander {
             loadouts: crate::loadout::Loadouts::new(&data, core_log),
             executor: Arc::new(crate::executor::Executor::new(&data)),
             catalog: crate::catalog::Catalog::default(),
+            // Thread extras (U4)
+            searches: crate::search::Searches::default(),
             fleet: crate::fleet::Live::default(),
             hub,
             queue,

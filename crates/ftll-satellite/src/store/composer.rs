@@ -758,7 +758,7 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use ftll_protocol::{InteractionMode, Project, Thread, ThreadStatus};
+    use ftll_protocol::{Project, Thread, ThreadStatus};
 
     use super::*;
     use crate::store::Batch;
@@ -772,7 +772,6 @@ mod tests {
             backend: "scripted".into(),
             model: None,
             variant: None,
-            mode: InteractionMode::Default,
             status: ThreadStatus::Idle,
             created_at: 0,
             updated_at: 0,
@@ -783,6 +782,7 @@ mod tests {
             project_config: Default::default(),
             runtime_mode: Default::default(),
             pr: Default::default(),
+            forked_from: None,
         };
         let project = Project {
             id: "p1".into(),
@@ -1152,7 +1152,6 @@ mod tests {
                     thread: thread.clone(),
                     model: Some("opencode/flash".into()),
                     variant: Some("high".into()),
-                    mode: InteractionMode::Plan,
                 }],
                 ..Batch::default()
             })
@@ -1160,7 +1159,6 @@ mod tests {
         let stored = store.thread(&thread).unwrap().unwrap();
         assert_eq!(stored.model.as_deref(), Some("opencode/flash"));
         assert_eq!(stored.variant.as_deref(), Some("high"));
-        assert_eq!(stored.mode, InteractionMode::Plan);
         assert_eq!(stored.updated_at, 0);
     }
 }

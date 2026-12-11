@@ -35,6 +35,10 @@ pub struct Options {
     /// The first wait before a failed backend title write is tried again; it doubles each time.
     /// `None` is one second.
     pub title_retry: Option<Duration>,
+    // Thread extras (U4)
+    /// Leave a thread where it is when its pull request merges, until the commander's
+    /// `threads.settle_on_merge` says otherwise. By default it settles.
+    pub keep_merged: bool,
 }
 
 /// State management keeps beside the store: per-thread title locks, the search reader, the latest
@@ -49,6 +53,10 @@ pub struct Locks {
     retitle: Mutex<std::collections::BTreeSet<ThreadId>>,
     retitled: Arc<tokio::sync::Notify>,
 }
+
+// Thread extras (U4)
+/// Why a reply from before the thread's session was cleared can't be forked.
+pub const BEFORE_CLEAR: &str = "This reply is from before the session was cleared; fork from a later one.";
 
 /// Why a thread from before forks were supported can't be forked.
 pub const PREDATES_FORKS: &str = "This thread started before forks were supported.";
@@ -688,6 +696,21 @@ impl<B: Backend> Orchestrator<B> {
             }
         }
         let session = self.session(&source).await?;
+        // Thread extras (U4): a fresh session (`thread.clear`) never had what came before it, and
+        // the old session's ids are gone, so a cut there can't be made exactly: refused.
+        if let Some(id) = &item {
+            let (owner, at) = (
+                source.clone(),
+                snapshot.items.iter().find(|i| &i.id == id).map(|i| i.ordinal),
+            );
+            let from = self
+                .read(move |store| store.session_from(&owner))
+                .await
+                .map_err(internal)?;
+            if from.zip(at).is_some_and(|(from, at)| at < from) {
+                return Err(unsupported(BEFORE_CLEAR));
+            }
+        }
         let backend = self.backend()?;
         let mut thread = threads::new_thread(
             original.project.clone(),
@@ -707,7 +730,12 @@ impl<B: Backend> Orchestrator<B> {
         thread.project_config = original.project_config;
         // Composer: the fork runs with the original's settings.
         thread.variant.clone_from(&original.variant);
-        thread.mode = original.mode;
+        // Thread extras (U4): the fork links back to where it came from.
+        thread.forked_from = Some(Box::new(ftll_protocol::ForkOrigin {
+            thread: source.clone(),
+            item: item.clone(),
+            title: original.title.clone(),
+        }));
         let copy = fork_items(&snapshot.items, item.as_ref(), &thread.id)?;
         // Each user message's backend id, minted before it was sent (or recorded as a fork's copy).
         // One never recorded is left out; the backend then refuses a cut that would carry it
@@ -992,7 +1020,6 @@ mod tests {
             backend: "opencode".into(),
             model: None,
             variant: None,
-            mode: Default::default(),
             status,
             created_at: 0,
             updated_at,
@@ -1003,6 +1030,7 @@ mod tests {
             workspace: None,
             pr: None,
             machine: None,
+            forked_from: None,
         }
     }
 

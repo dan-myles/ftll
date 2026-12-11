@@ -507,14 +507,12 @@ impl<B: Backend> Orchestrator<B> {
                 thread,
                 model,
                 variant,
-                mode,
             } => {
                 let _gate = self.enter(&thread).await;
                 let session = self.session(&thread).await?;
                 let config = SessionConfig {
                     model: model.clone(),
                     variant: variant.clone(),
-                    mode,
                 };
                 self.backend()?
                     .configure(&session, config)
@@ -526,7 +524,6 @@ impl<B: Backend> Orchestrator<B> {
                             thread,
                             model,
                             variant,
-                            mode,
                         }],
                         receipt: Some((request, Reply::Accepted)),
                         ..Batch::default()
@@ -1528,7 +1525,6 @@ impl<B: Backend> Orchestrator<B> {
                 config: SessionConfig {
                     model: found.model,
                     variant: found.variant,
-                    mode: found.mode,
                 },
                 // Approvals: on the same server as before, with or without the project's config.
                 project_config: found.project_config,

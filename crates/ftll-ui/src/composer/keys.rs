@@ -1,5 +1,5 @@
-//! The composer in the one action registry (`crate::keys::actions`): its pickers, the Build and
-//! Plan toggle, and sending a follow-up as a queued message or a steer. ⌘K, the app menu and the
+//! The composer in the one action registry (`crate::keys::actions`): its pickers, and sending a
+//! follow-up as a queued message or a steer. ⌘K, the app menu and the
 //! keybindings read them. Return and ⌘Return in the field stay the field's own.
 
 use rune::Tx;
@@ -11,7 +11,6 @@ use crate::keys::actions::{Action, Group};
 /// Its actions' ids, stable for the keybindings file.
 pub const MODEL: &str = "composer.pickModel";
 pub const EFFORT: &str = "composer.pickEffort";
-pub const MODE: &str = "composer.toggleMode";
 pub const QUEUE: &str = "composer.queue";
 pub const STEER: &str = "composer.steer";
 
@@ -44,15 +43,6 @@ pub const COMPOSER: &[Action] = &[
         when: Some("threadOpen"),
         palette: true,
         run: |s, _| s.open_effort_picker(),
-    },
-    Action {
-        id: MODE,
-        title: "Switch between Build and Plan",
-        group: Group::Composer,
-        keys: &[],
-        when: Some("threadOpen"),
-        palette: true,
-        run: |s, _| s.toggle_mode(),
     },
     Action {
         id: QUEUE,

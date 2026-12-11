@@ -1,9 +1,9 @@
-//! The toolbar under the field: attach, the thread's model, its effort (the model's variants) and
-//! mode, a slot for the approvals unit's permission mode, the context window, and send. The model
+//! The toolbar under the field: attach, the thread's model, its effort (the model's variants), a
+//! slot for the approvals unit's permission mode, the context window, and send. The model
 //! picker is Cmd/Ctrl+Shift+M; the effort picker Cmd/Ctrl+Shift+E.
 
 use ftll_protocol::composer::MAX_PROMPT_CHARS;
-use ftll_protocol::{Command, InteractionMode, ModelInfo};
+use ftll_protocol::{Command, ModelInfo};
 use rune::{Align, El, Key, KeyEvent, Side, TextEdit, Tx, col, row, text_input};
 
 use super::input::{self, mod_key};
@@ -130,7 +130,7 @@ impl State {
         self.composer.picker = Some(Picker::Effort { selected });
     }
 
-    fn configure(&mut self, model: Option<String>, variant: Option<String>, mode: InteractionMode) {
+    fn configure(&mut self, model: Option<String>, variant: Option<String>) {
         let Some(thread) = self.selected.clone() else {
             return;
         };
@@ -138,12 +138,10 @@ impl State {
             thread,
             model: model.clone(),
             variant: variant.clone(),
-            mode,
         });
         let prefs = &mut self.composer.prefs;
         prefs.default_model = model;
         prefs.default_variant = variant;
-        prefs.default_mode = mode;
         self.save_prefs();
     }
 
@@ -157,7 +155,7 @@ impl State {
                 .any(|m| m.id == id && m.variants.contains(v))
         });
         self.composer.picker = None;
-        self.configure(Some(id), variant, thread.mode);
+        self.configure(Some(id), variant);
     }
 
     /// `None` is the model's default effort.
@@ -170,18 +168,7 @@ impl State {
             .clone()
             .or_else(|| self.current_model().map(|m| m.id.clone()));
         self.composer.picker = None;
-        self.configure(model, variant, thread.mode);
-    }
-
-    pub fn toggle_mode(&mut self) {
-        let Some(thread) = self.current_thread().cloned() else {
-            return;
-        };
-        let mode = match thread.mode {
-            InteractionMode::Default => InteractionMode::Plan,
-            InteractionMode::Plan => InteractionMode::Default,
-        };
-        self.configure(thread.model, thread.variant, mode);
+        self.configure(model, variant);
     }
 
     fn picker_rows(&self) -> usize {
@@ -278,7 +265,7 @@ pub fn effort_label(variant: &str) -> String {
     })
 }
 
-/// The toolbar (DESIGN §11.1): attach, the model and its effort, the mode, the access chip; then
+/// The toolbar (DESIGN §11.1): attach, the model and its effort, the access chip; then
 /// the context meter and the send disc. As the card narrows the meter goes first, then the effort;
 /// the model's name stays readable. Below `MEASURE_MIN` (a swarm's chat) it takes two rows.
 pub fn toolbar(s: &State, th: &Theme) -> El {
@@ -330,17 +317,7 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
                 .on_press(|s: &mut State| s.open_effort_picker()),
         );
     }
-    let plan = thread.is_some_and(|t| t.mode == InteractionMode::Plan);
     chips = chips
-        .child(
-            super::quiet_chip(th, "mode-chip", if plan { "Plan" } else { "Build" }, th.ink3)
-                .label(if plan {
-                    "Plan mode: reads and plans only"
-                } else {
-                    "Build mode: works on the code"
-                })
-                .on_press(|s: &mut State| s.toggle_mode()),
-        )
         // Fleet UI: the machine it runs on, when that isn't home.
         .children(crate::machines::thread::chip(s, th));
     // Approvals: the thread's runtime mode, the access chip (its keys in its tooltip), its menu.

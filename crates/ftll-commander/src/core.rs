@@ -743,6 +743,21 @@ impl Core {
             .collect()
     }
 
+    // Thread extras (U4)
+    /// Every mirror's file with the machine it mirrors, for searches.
+    pub fn search_sources(&self) -> Vec<crate::search::Source> {
+        let dir = self.dir.join(MIRRORS);
+        self.mirrors
+            .iter()
+            .filter_map(|(log, mirror)| {
+                Some(crate::search::Source {
+                    path: crate::mirror::path(&dir, log).ok()?,
+                    machine: mirror.machine.clone(),
+                })
+            })
+            .collect()
+    }
+
     /// The mirror of `log`, for reads.
     pub fn mirror_store(&self, log: &LogId) -> Option<&ftll_store::Store> {
         self.mirrors.get(log).map(|mirror| &mirror.store)

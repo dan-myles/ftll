@@ -67,7 +67,7 @@ pub mod tool;
 pub use command::{Command, Reply};
 pub use composer::{
     Attachment, AttachmentBytes, AttachmentKind, AttachmentMeta, ComposerState, DeliveryState, FileMatch,
-    InteractionMode, ModelInfo, QueuedMessage, SlashCommand, Undelivered, Usage,
+    ModelInfo, QueuedMessage, SlashCommand, Undelivered, Usage,
 };
 pub use event::{Event, EventRecord};
 pub use git::{Diff, DiffFile, DiffKind, GitStatus, ThreadPr, Workspace, WorkspaceChoice};
@@ -79,9 +79,12 @@ pub use model::{
     ProjectTrust, Question, QuestionOption, Run, RunOutcome, RunStatus, RuntimeMode, Thread, ThreadStatus,
     Todo, TodoStatus, TokenUsage, TurnItem, TurnItemBody,
 };
+// Thread extras (U4)
+pub use model::ForkOrigin;
 pub use placement::{Checkout, Delivery};
 pub use rpc::{ClientRequest, ErrorCode, Notification, Request, RpcError, StreamItem};
 pub use shell::ShellSnapshot;
+pub use sidebar::SearchField;
 pub use sidebar::{Abilities, Placement, ProjectSidebar, SearchHit, Shelf, ThreadSidebar, TitleSource};
 pub use thread::ThreadSnapshot;
 
@@ -133,7 +136,10 @@ use serde::{Deserialize, Serialize};
 /// `credentials.*` pushes, the `credential.*` uplinks, sign-in method questions, the settings page
 /// `accounts` and the onboarding step `accounts`.
 /// 38: FTLL's tools for outside agents: `tool.call`, answered with `Reply::ToolResult`.
-pub const PROTOCOL_VERSION: u32 = 38;
+/// 39: thread extras: fork origins (`Thread::forked_from`), image sizes, and search hits with their
+/// field, marks and machine; and no interaction mode (user: no plan mode): `Thread::mode` and the
+/// `mode` of `thread.configure` and `thread.configured` are gone.
+pub const PROTOCOL_VERSION: u32 = 39;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

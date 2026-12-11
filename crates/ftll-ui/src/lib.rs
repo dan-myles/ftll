@@ -35,6 +35,8 @@ pub mod composer;
 pub mod copy;
 // Files panel
 pub mod files;
+// Thread extras (U4)
+pub mod details;
 pub mod git;
 // Hub core: swarms.
 pub mod home;
@@ -51,6 +53,8 @@ pub mod panel;
 // Outbox and the decision queue
 pub mod queue;
 pub mod scenes;
+// Thread extras (U4)
+pub mod search;
 pub mod settings;
 pub mod sidebar;
 pub mod terminal;

@@ -660,6 +660,7 @@ fn image_tool(id: &str, uri: &str) -> TurnItemBody {
             mime: "image/png".into(),
             uri: uri.into(),
             name: Some(format!("{id} thumbnail")),
+            size: None,
         }],
         metadata: serde_json::Value::Null,
     }
@@ -1047,6 +1048,7 @@ fn a_visible_thumbnail_outlives_an_offscreen_one() {
         mime: "image/png".into(),
         uri: a.into(),
         name: None,
+        size: None,
     };
     for _ in 0..20 {
         assert_eq!(

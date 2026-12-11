@@ -59,6 +59,8 @@ pub mod relay;
 // Automations
 pub mod scheduler;
 pub mod schema;
+// Thread extras (U4)
+pub mod search;
 pub mod server;
 pub mod setup;
 // Settings and providers

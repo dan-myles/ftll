@@ -1,0 +1,179 @@
+//! Search driven like a user: a hit opens its thread at the message, and ⌘K asks the commander
+//! about messages once per query, keeping only the latest answer.
+
+use std::sync::{Arc, Mutex};
+
+use ftll_client::{Outbox, Topic, Update};
+use ftll_protocol::{
+    Command, ItemStatus, Reply, RequestId, RunStatus, Seq, StreamItem, ThreadId, ThreadSnapshot,
+};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+use crate::app::{self, State};
+use crate::view;
+
+#[derive(Default)]
+struct Recorder(Mutex<Vec<Command>>);
+
+impl Outbox for Recorder {
+    fn send(&self, command: Command) -> RequestId {
+        let mut sent = self.0.lock().unwrap();
+        sent.push(command);
+        RequestId(format!("r{}", sent.len()))
+    }
+    fn watch(&self, _: ThreadId) {}
+    fn unwatch(&self, _: ThreadId) {}
+}
+
+impl Recorder {
+    fn take(&self) -> Vec<Command> {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
+}
+
+fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
+    let recorder = Arc::new(Recorder::default());
+    let mut state = State::default();
+    scene(&mut state);
+    state.outbox = Some(recorder.clone());
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, (1180.0, 1000.0), env);
+    rt.on_key = Some(app::on_key);
+    rt.poll = Some(app::poll);
+    rt.frame(0.0);
+    recorder.take();
+    (rt, recorder)
+}
+
+fn frame(rt: &mut Runtime<State>) {
+    rt.frame(1.0 / 60.0);
+}
+
+fn key(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
+    frame(rt);
+}
+
+/// `t-run`'s transcript arriving, with the message the hit names deep in it.
+fn transcript(s: &mut State) {
+    let mut script = crate::thread::scenes::Script::default();
+    script.run("r1", RunStatus::Completed);
+    for n in 0..40 {
+        script.item(
+            &format!("m{n}"),
+            ItemStatus::Completed,
+            crate::thread::scenes::reply(&format!("Paragraph {n} about rendering.")),
+        );
+    }
+    script.item(
+        "a1",
+        ItemStatus::Completed,
+        crate::thread::scenes::reply("So every event the mirror ingests updates the index."),
+    );
+    let mut view = State::default();
+    script.apply(&mut view, "Stream replies into the transcript");
+    let mut snapshot = view.thread().unwrap().clone();
+    snapshot.thread.id = "t-run".into();
+    for item in &mut snapshot.items {
+        item.thread = "t-run".into();
+    }
+    s.apply(Update::Stream {
+        topic: Topic::Thread("t-run".into()),
+        item: StreamItem::Thread(ThreadSnapshot {
+            seq: Seq(10),
+            thread: snapshot.thread,
+            runs: snapshot.runs,
+            items: snapshot.items,
+            log: None,
+            queue: Vec::new(),
+            usage: None,
+            session_from: None,
+            undelivered: Vec::new(),
+        }),
+    });
+}
+
+#[test]
+fn a_message_hit_opens_its_thread_at_the_message_with_the_word_marked() {
+    let (mut rt, _) = runtime(crate::search::scenes::sidebar);
+    assert!(rt.find("hit-t-fail").is_some(), "a branch hit from pi shows");
+    rt.click("hit-t-run");
+    frame(&mut rt);
+    assert_eq!(rt.state.selected, Some("t-run".into()));
+    assert!(rt.state.search_ui.reveal.is_some(), "waits for the transcript");
+    rt.update(|s: &mut State, _| transcript(s));
+    frame(&mut rt);
+    frame(&mut rt);
+    assert!(rt.state.search_ui.reveal.is_none());
+    let find = rt.state.transcript.find.as_ref().expect("the find bar opened");
+    assert_eq!(find.query.text, "event");
+    assert_eq!(find.current_item().map(|i| i.as_str()), Some("a1"));
+}
+
+#[test]
+fn the_palette_asks_once_per_query_keeps_the_latest_answer_and_opens_a_message() {
+    let (mut rt, sent) = runtime(|s| {
+        crate::scenes::sidebar_statuses(s);
+        s.deselect();
+    });
+    rt.key(KeyEvent {
+        key: Key::Command('k'),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    });
+    frame(&mut rt);
+    key(&mut rt, Key::Text("e".into()));
+    assert!(sent.take().is_empty(), "one letter asks nothing");
+    key(&mut rt, Key::Text("v".into()));
+    key(&mut rt, Key::Text("e".into()));
+    frame(&mut rt);
+    let asked = sent.take();
+    assert!(
+        matches!(&asked[..], [
+            Command::ThreadSearch { query: a, channel: Some(c1), .. },
+            Command::ThreadSearch { query: b, channel: Some(c2), limit }
+        ] if a == "ev" && b == "eve" && c1 == c2 && *limit == crate::search::PALETTE_LIMIT),
+        "{asked:?}"
+    );
+    let hits = crate::search::scenes::hits();
+    // The older query's answer comes late: dropped.
+    let late = hits.clone();
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Replied {
+            request: "r1".into(),
+            reply: Reply::SearchResults {
+                query: "ev".into(),
+                hits: late.clone(),
+            },
+        })
+    });
+    frame(&mut rt);
+    assert!(rt.find("palette-message-0").is_none());
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Replied {
+            request: "r2".into(),
+            reply: Reply::SearchResults {
+                query: "eve".into(),
+                hits: hits.clone(),
+            },
+        })
+    });
+    frame(&mut rt);
+    assert!(rt.find("palette-message-3").is_some(), "the Messages rows");
+    rt.click("palette-message-3");
+    frame(&mut rt);
+    assert_eq!(rt.state.selected, Some("t-run".into()));
+    assert!(!rt.state.palette.open);
+    assert!(
+        !rt.state.palette.recents.iter().any(|r| r.starts_with("message:")),
+        "a hit isn't a recent"
+    );
+}

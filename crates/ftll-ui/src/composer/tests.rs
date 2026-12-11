@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use ftll_client::{Outbox, Update};
 use ftll_protocol::composer::Delivery;
-use ftll_protocol::{Command, DeliveryState, FileMatch, InteractionMode, Reply, RequestId, ThreadId};
+use ftll_protocol::{Command, DeliveryState, FileMatch, Reply, RequestId, ThreadId};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 use super::prefs::SendKey;
@@ -237,7 +237,6 @@ fn mod_shift_m_opens_the_model_picker_and_return_picks() {
             thread: "t-sqlite".into(),
             model: Some("opencode/muse-ember-1.1-free".into()),
             variant: Some("high".into()),
-            mode: InteractionMode::Default,
         },
         "the effort carries over when the new model has it"
     );

@@ -71,6 +71,12 @@ impl Live {
             Some((days > 0).then(|| Duration::from_secs(days * 86_400)))
         })
     }
+
+    // Thread extras (U4)
+    /// Whether a thread settles as its pull request merges, when the commander set it.
+    pub fn settle_on_merge(&self) -> Option<bool> {
+        self.read(|state| state.settings.values.get("threads.settle_on_merge")?.as_bool())
+    }
 }
 
 /// The secret the settings name as the external server's password, if they choose one.

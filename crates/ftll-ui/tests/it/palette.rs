@@ -113,7 +113,6 @@ fn the_palette_opens_in_one_frame_over_ten_thousand_threads() {
                     backend: "opencode".into(),
                     model: None,
                     variant: None,
-                    mode: Default::default(),
                     status: Default::default(),
                     created_at: 0,
                     updated_at: n as i64,
@@ -121,6 +120,7 @@ fn the_palette_opens_in_one_frame_over_ten_thousand_threads() {
                     pr: None,
                     sidebar: Default::default(),
                     machine: None,
+                    forked_from: None,
                 })
                 .collect(),
         }),

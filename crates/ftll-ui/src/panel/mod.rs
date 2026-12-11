@@ -35,9 +35,16 @@ pub fn tab_name(tab: Tab) -> &'static str {
 
 /// The tab a saved name names.
 pub fn tab_named(name: &str) -> Option<Tab> {
-    [Tab::Diff, Tab::Terminal, Tab::Files, Tab::Plan, Tab::Pr]
-        .into_iter()
-        .find(|t| tab_name(*t) == name)
+    [
+        Tab::Diff,
+        Tab::Terminal,
+        Tab::Files,
+        Tab::Plan,
+        Tab::Pr,
+        Tab::Details,
+    ]
+    .into_iter()
+    .find(|t| tab_name(*t) == name)
 }
 
 /// The drag strip on the docked panel's left edge.
@@ -142,6 +149,12 @@ pub fn spec(tab: Tab) -> PanelTab {
             key: "pr",
             name: "Pull request",
             icon: &icon::GIT_PULL_REQUEST,
+        },
+        // Thread extras (U4)
+        Tab::Details => PanelTab {
+            key: "details",
+            name: "Details",
+            icon: &icon::FILE_TEXT,
         },
     }
 }

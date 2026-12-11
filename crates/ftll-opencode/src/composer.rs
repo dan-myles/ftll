@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use base64::display::Base64Display;
 use ftll_backend::{BackendError, MessageRef, Models, Prompt, PromptFile, Result, SessionConfig, SessionId};
-use ftll_protocol::{InteractionMode, ModelInfo, SlashCommand};
+use ftll_protocol::{ModelInfo, SlashCommand};
 use reqwest::{Method, RequestBuilder};
 use serde::ser::{Serialize, SerializeMap, Serializer};
 use serde_json::{Value, json};
@@ -97,21 +97,15 @@ impl Client {
         Ok(commands(&reply))
     }
 
-    /// Switches the session's model (when `config` names one) and agent.
+    /// Switches the session's model, when `config` names one.
     pub async fn configure(&self, session: &SessionId, config: &SessionConfig) -> Result<()> {
-        if let Some(model) = &config.model {
-            let body = json!({ "model": model_with_variant(model, config.variant.as_deref())? });
-            let path = format!("/api/session/{session}/model");
-            self.empty(
-                "session.switchModel",
-                self.request(Method::POST, &path).json(&body),
-            )
-            .await?;
-        }
-        let path = format!("/api/session/{session}/agent");
-        let body = json!({ "agent": agent(config.mode) });
+        let Some(model) = &config.model else {
+            return Ok(());
+        };
+        let body = json!({ "model": model_with_variant(model, config.variant.as_deref())? });
+        let path = format!("/api/session/{session}/model");
         self.empty(
-            "session.switchAgent",
+            "session.switchModel",
             self.request(Method::POST, &path).json(&body),
         )
         .await
@@ -150,14 +144,6 @@ impl Client {
     }
 }
 
-/// OpenCode's agent for each interaction mode.
-pub fn agent(mode: InteractionMode) -> &'static str {
-    match mode {
-        InteractionMode::Default => "build",
-        InteractionMode::Plan => "plan",
-    }
-}
-
 /// `Model.Ref` for `model` with `variant`.
 pub fn model_with_variant(model: &str, variant: Option<&str>) -> Result<Value> {
     let mut reference = model_ref(model)?;
@@ -171,7 +157,6 @@ pub fn model_with_variant(model: &str, variant: Option<&str>) -> Result<Value> {
 pub fn session_body(directory: &str, model: Option<&str>, config: &SessionConfig) -> Result<Value> {
     let mut body = json!({
         "location": { "directory": directory },
-        "agent": agent(config.mode),
         // Approvals: every session asks FTLL before acting, and its subagents copy that.
         "permissions": crate::approvals::fixed_rules(),
     });
@@ -373,17 +358,15 @@ mod tests {
     }
 
     #[test]
-    fn a_session_starts_with_its_model_variant_and_agent() {
+    fn a_session_starts_with_its_model_and_variant() {
         let config = SessionConfig {
             model: None,
             variant: Some("high".into()),
-            mode: InteractionMode::Plan,
         };
         assert_eq!(
             session_body("/work", Some("opencode/deepseek"), &config).unwrap(),
             json!({
                 "location": { "directory": "/work" },
-                "agent": "plan",
                 "model": { "providerID": "opencode", "id": "deepseek", "variant": "high" },
                 // Approvals: it asks FTLL before acting.
                 "permissions": crate::approvals::fixed_rules(),

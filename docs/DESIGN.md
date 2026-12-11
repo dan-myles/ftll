@@ -695,8 +695,8 @@ Built (composer-restyle), on composer #5's toolbar:
   Return and ⌘Return do is the send disc's tooltip (`input::send_help`); the access chip's keys
   are its tooltip, not a key cap.
 - Chips are `UI` at 28 pt: the model (`ink2`, chevron), its effort as people say it ("High",
-  `ink3`, chevron; `pickers::effort_label`, keyed by the backend's id), the mode (Build or Plan,
-  `ink3`, no chevron: it toggles), access. The model and effort pickers open above the whole
+  `ink3`, chevron; `pickers::effort_label`, keyed by the backend's id), access. No mode chip:
+  there is no plan mode (user decision). The model and effort pickers open above the whole
   card, never over the field.
 - Right: the context meter (`FIGURE`), then the send disc (`parts::send_disc`). While a run goes
   the disc says which Return does: `LIST_PLUS` labelled "Queue" (after the run), or `ARROW_UP`

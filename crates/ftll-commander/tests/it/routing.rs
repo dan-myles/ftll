@@ -22,9 +22,12 @@ use tokio::task::JoinHandle;
 /// Long enough that only a real hang fails, on a machine loaded by parallel builds: a relink and
 /// two reads of git status can take seconds there.
 const WAIT: Duration = Duration::from_secs(60);
-const HEARTBEAT: Duration = Duration::from_millis(50);
+pub(crate) const HEARTBEAT: Duration = Duration::from_millis(50);
 
-async fn commander(dir: &Path, home: Option<&str>) -> (Arc<Commander>, SocketAddr, JoinHandle<()>) {
+pub(crate) async fn commander(
+    dir: &Path,
+    home: Option<&str>,
+) -> (Arc<Commander>, SocketAddr, JoinHandle<()>) {
     let commander = Commander::open_with(dir, "hq", home.map(MachineId::from))
         .await
         .unwrap();
@@ -40,7 +43,7 @@ async fn commander(dir: &Path, home: Option<&str>) -> (Arc<Commander>, SocketAdd
 }
 
 /// A satellite on this machine dials the commander with its local token.
-fn local(commander: &Commander, addr: SocketAddr) -> Target {
+pub(crate) fn local(commander: &Commander, addr: SocketAddr) -> Target {
     Target {
         addr: addr.to_string(),
         pin: None,
@@ -50,23 +53,23 @@ fn local(commander: &Commander, addr: SocketAddr) -> Target {
 }
 
 /// An app on this machine, linked to the commander with its local token.
-async fn linked(commander: &Commander, addr: SocketAddr) -> Client {
+pub(crate) async fn linked(commander: &Commander, addr: SocketAddr) -> Client {
     Client::connect_as(addr, Some(commander.trust().local_credential())).await
 }
 
-fn prepared(root: &Path, name: &str) -> PathBuf {
+pub(crate) fn prepared(root: &Path, name: &str) -> PathBuf {
     let dir = root.join(name);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
-fn folder(root: &Path, name: &str) -> PathBuf {
+pub(crate) fn folder(root: &Path, name: &str) -> PathBuf {
     let dir = root.join(name);
     std::fs::create_dir_all(&dir).unwrap();
     dir.canonicalize().unwrap()
 }
 
-async fn until<T>(what: &str, mut check: impl AsyncFnMut() -> Option<T>) -> T {
+pub(crate) async fn until<T>(what: &str, mut check: impl AsyncFnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + WAIT;
     loop {
         if let Some(found) = check().await {
@@ -88,7 +91,7 @@ async fn status(commander: &Commander, id: &str) -> Option<MachineStatus> {
 
 /// Online in the registry and linked: the registry says online a moment before the link is
 /// routable.
-async fn online(commander: &Commander, id: &str) {
+pub(crate) async fn online(commander: &Commander, id: &str) {
     until(&format!("{id} online"), async || {
         (status(commander, id).await == Some(MachineStatus::Online)
             && commander.is_online(&ftll_protocol::MachineId(id.into())))
@@ -97,14 +100,19 @@ async fn online(commander: &Commander, id: &str) {
     .await;
 }
 
-async fn offline(commander: &Commander, id: &str) {
+pub(crate) async fn offline(commander: &Commander, id: &str) {
     until(&format!("{id} offline"), async || {
         (status(commander, id).await == Some(MachineStatus::Offline)).then_some(())
     })
     .await;
 }
 
-async fn add(client: &mut Client, path: &Path, machine: &str, project: Option<&Project>) -> Project {
+pub(crate) async fn add(
+    client: &mut Client,
+    path: &Path,
+    machine: &str,
+    project: Option<&Project>,
+) -> Project {
     let command = Command::Placement(placement::Command::ProjectAdd {
         path: path.to_str().unwrap().into(),
         machine: Some(machine.into()),
@@ -116,7 +124,7 @@ async fn add(client: &mut Client, path: &Path, machine: &str, project: Option<&P
     }
 }
 
-async fn create(client: &mut Client, project: &Project, on: Place) -> Thread {
+pub(crate) async fn create(client: &mut Client, project: &Project, on: Place) -> Thread {
     let command = Command::Placement(placement::Command::ThreadCreate {
         project: project.id.clone(),
         title: None,

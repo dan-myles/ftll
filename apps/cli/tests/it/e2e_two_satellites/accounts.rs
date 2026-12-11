@@ -32,7 +32,7 @@ const MODEL_WAIT: Duration = Duration::from_secs(240);
 const PROMPT: &str = "Reply with exactly: pong";
 const STAND_IN_KEY: &str = "sk-e2e-standin-k1-7f3a9c21";
 
-struct Stopping(Child);
+pub(super) struct Stopping(pub(super) Child);
 
 impl Drop for Stopping {
     fn drop(&mut self) {
@@ -53,27 +53,27 @@ impl Drop for Stopping {
     }
 }
 
-fn log_file(root: &Path, name: &str) -> std::fs::File {
+pub(super) fn log_file(root: &Path, name: &str) -> std::fs::File {
     std::fs::File::create(root.join(format!("{name}.log"))).unwrap()
 }
 
-fn local_auth(dir: &Path) -> String {
+pub(super) fn local_auth(dir: &Path) -> String {
     let path = dir.join(ftll_link::pairing::LOCAL_TOKEN);
     let token = ftll_link::pairing::read_local_token(&path).unwrap().unwrap();
     machine::Credential::Local(token).to_auth()
 }
 
 /// The endpoint to use: (base URL, model, key, whether it is the stand-in).
-struct Endpoint {
-    base_url: String,
-    model: String,
-    key: String,
+pub(super) struct Endpoint {
+    pub(super) base_url: String,
+    pub(super) model: String,
+    pub(super) key: String,
     stand_in: bool,
 }
 
 /// The coordinator's gateway, if its file is there and its key command answers. Nothing of it is
 /// printed.
-fn gateway() -> Option<Endpoint> {
+pub(super) fn gateway() -> Option<Endpoint> {
     let home = std::env::var_os("HOME")?;
     let file = PathBuf::from(home).join(".ftll-coord/secrets/e2e-gateway.env");
     let text = std::fs::read_to_string(file).ok()?;

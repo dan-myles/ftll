@@ -138,6 +138,35 @@ pub const LOG: Subject = Subject {
         json TEXT NOT NULL
     );
     ",
+        // 5 (thread extras, U4): titles are
+        // searched with the thread's branch (its worktree's folder and its pull request's head)
+        // and its pull request (number and title), and know whether the thread is archived. Each
+        // row keeps its rowid.
+        "
+    ALTER TABLE search_titles RENAME TO search_titles_old;
+    CREATE VIRTUAL TABLE search_titles USING fts5 (
+        thread UNINDEXED,
+        title,
+        branch,
+        pr,
+        archived UNINDEXED,
+        tokenize = 'unicode61 remove_diacritics 2',
+        prefix = '2 3'
+    );
+    INSERT INTO search_titles (rowid, thread, title, branch, pr, archived)
+        SELECT o.rowid, o.thread, o.title,
+               trim(COALESCE(replace(json_extract(t.json, '$.workspace.path'),
+                        rtrim(json_extract(t.json, '$.workspace.path'),
+                              replace(json_extract(t.json, '$.workspace.path'), '/', '')), ''), '')
+                    || ' ' || COALESCE(json_extract(t.json, '$.pr.head'), '')),
+               CASE WHEN json_extract(t.json, '$.pr.number') IS NULL THEN ''
+                    ELSE '#' || json_extract(t.json, '$.pr.number') || ' '
+                         || COALESCE(json_extract(t.json, '$.pr.title'), '') END,
+               COALESCE(json_extract(t.json, '$.sidebar.shelf.shelf'), 'active') = 'archived'
+        FROM search_titles_old o LEFT JOIN threads t ON t.id = o.thread
+        ORDER BY o.rowid;
+    DROP TABLE search_titles_old;
+    ",
     ],
     // Legacy 1 had the log's step 1; 2 added streamed text; 3 touched only the satellite's tables;
     // 4 added search.
@@ -237,11 +266,18 @@ mod tests {
             .unwrap()
     }
 
+    fn log_latest() -> i64 {
+        i64::try_from(LOG.steps.len()).unwrap()
+    }
+
     #[test]
     fn a_new_database_gets_every_subject_at_its_latest() {
         let mut conn = Connection::open_in_memory().unwrap();
         migrate(&mut conn, &[&LOG, &OTHER]).unwrap();
-        assert_eq!(versions(&conn), [("log".into(), 4), ("other".into(), 1)]);
+        assert_eq!(
+            versions(&conn),
+            [("log".into(), log_latest()), ("other".into(), 1)]
+        );
         let user_version: i64 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
@@ -256,7 +292,11 @@ mod tests {
         migrate(&mut conn, &[&LOG, &OTHER_LATER, &THIRD]).unwrap();
         assert_eq!(
             versions(&conn),
-            [("log".into(), 4), ("other".into(), 2), ("third".into(), 1)]
+            [
+                ("log".into(), log_latest()),
+                ("other".into(), 2),
+                ("third".into(), 1)
+            ]
         );
         // Opening again changes nothing, and a build without a subject leaves its tables alone.
         migrate(&mut conn, &[&LOG]).unwrap();

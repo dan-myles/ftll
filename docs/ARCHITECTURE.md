@@ -206,11 +206,15 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
   carries `user_version` 100, which older builds refuse. Snapshots come from the projections; replays come from the log.
   The UI's state is a fold over the same events (`ftll_client::Store`), which gives reconnect,
   scrollback and multi-window sync.
-- **Search**: FTS5 indexes of thread titles and finished messages, kept as projections in the
-  same transaction as the events that change them. A message is indexed once, when it stops
-  streaming, so text deltas never touch it. A search scores titles plus the newest 1000 matching
-  messages, builds snippets only for the hits it returns, and runs on its own read-only
-  connection, so it never holds the store lock; a newer search on the same channel stops it.
+- **Search**: FTS5 indexes of thread titles (with the branch and pull request) and finished
+  messages, kept as projections in the same transaction as the events that change them, on every
+  satellite and in every commander mirror. A message is indexed once, when it stops streaming, so
+  text deltas never touch it. A search scores the newest 500 matching titles by bm25 and takes the
+  newest 1000 matching messages, then marks the matched words and cuts excerpts in Rust for only
+  the hits it returns, on its own read-only connection; a newer search on the same channel stops
+  it. The commander searches every mirror at once (`ftll-commander/src/search`).
+- **Forks across a clear**: a fork from before the thread's last `/clear` is refused (the fresh
+  session never had those turns, and their ids are gone), and the transcript offers none there.
 - **Forks**: the daemon mints the backend's id for each user message before sending it
   (`Backend::new_message_ref`, OpenCode's ascending `msg_` format), stores it in `message_refs` in
   the same commit as the message, and sends the prompt under it. It also records the ids a backend

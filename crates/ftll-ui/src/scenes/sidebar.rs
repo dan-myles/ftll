@@ -42,7 +42,6 @@ fn thread(
         backend: "opencode".into(),
         model: Some("opencode/big-pickle".into()),
         variant: None,
-        mode: Default::default(),
         status,
         created_at: 0,
         // `at` orders the fixture's activity, newest highest, seven minutes apart.
@@ -61,6 +60,7 @@ fn thread(
             ..ThreadSidebar::default()
         },
         machine: None,
+        forked_from: None,
     }
 }
 
@@ -251,6 +251,10 @@ pub fn search(s: &mut State) {
                     title: "Explain the event log".into(),
                     snippet: None,
                     item: None,
+                    field: Default::default(),
+                    marks: Vec::new(),
+                    machine: None,
+                    title_marks: Vec::new(),
                 },
                 SearchHit {
                     thread: "t-run".into(),
@@ -260,6 +264,10 @@ pub fn search(s: &mut State) {
                         "…each delta is an item.text_appended event, coalesced every 33 ms…".into(),
                     ),
                     item: Some("i4".into()),
+                    field: Default::default(),
+                    marks: Vec::new(),
+                    machine: None,
+                    title_marks: Vec::new(),
                 },
                 SearchHit {
                     thread: "t-copy".into(),
@@ -267,6 +275,10 @@ pub fn search(s: &mut State) {
                     title: "Tighten the landing page copy".into(),
                     snippet: Some("…the launch event is on the 12th, so the hero says…".into()),
                     item: Some("i9".into()),
+                    field: Default::default(),
+                    marks: Vec::new(),
+                    machine: None,
+                    title_marks: Vec::new(),
                 },
             ],
         },

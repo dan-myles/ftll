@@ -246,6 +246,8 @@ fn images(data: &Value) -> Vec<ImagePart> {
                     mime: mime.to_owned(),
                     uri: uri.to_owned(),
                     name: str_at(part, &["name"]).map(str::to_owned),
+                    // Thread extras (U4)
+                    size: crate::image_size::of_data_uri(uri),
                 },
             )
         })
@@ -2653,6 +2655,50 @@ mod tests {
             json!({"sessionID": "ses_0", "id": id, "metadata": {"sessionID": "child", "status": "running"},
                        "content": [{"type": "text", "text": "The subagent is working in the background (sessionID: child)."}]}),
         ))
+    }
+
+    // Thread extras (U4): seed 26754 of the satellite's simulation, before its fix.
+    /// A read finds the child running before the call's prompt is stored, so the card is guessed
+    /// to be the period going. That period is stopped in a gap and the child runs again for
+    /// another call. The next read finds the prompt stored in the stopped period: the card closes
+    /// as stopped there, not with the later period's reply.
+    #[test]
+    fn a_card_a_read_guessed_closes_with_the_period_its_prompt_is_stored_in() {
+        let mut m = Mapper::for_root("ses_0", HeldStore::default());
+        background_call(&mut m, "first");
+        let running = |m: &Mapper| ReadOf {
+            active: true,
+            pending: false,
+            asked: m.card_clock(),
+        };
+        let read = running(&m);
+        assert!(
+            m.child_read("child", read, None, &[], true).is_empty(),
+            "nothing to close yet"
+        );
+        let history = [
+            PeriodOf {
+                start: 1.0,
+                ended: Some((ItemStatus::Failed, None)),
+                prompts: vec!["msg_a".into()],
+                prompt_text: vec![Some("work".into())],
+                end: Some(2.0),
+            },
+            PeriodOf {
+                start: 3.0,
+                ended: None,
+                prompts: vec!["msg_b".into()],
+                prompt_text: vec![Some("another call's work".into())],
+                end: None,
+            },
+        ];
+        let read = running(&m);
+        let closed = m.child_read("child", read, None, &history, true);
+        assert!(
+            closed.iter().any(|kind| matches!(kind,
+                BackendEventKind::Item { key, status: ItemStatus::Failed, .. } if key == "tool:first")),
+            "the card closes as its stopped period did: {closed:?}"
+        );
     }
 
     /// Review 8, finding 2: a follow-up to a running child doesn't move work already shown under

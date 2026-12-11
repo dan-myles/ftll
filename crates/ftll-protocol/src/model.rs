@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::Millis;
-use crate::composer::{AttachmentMeta, InteractionMode};
+use crate::composer::AttachmentMeta;
 use crate::ids::{ApprovalId, ProjectId, RunId, ThreadId, TurnItemId};
 use crate::sidebar::{ProjectSidebar, ThreadSidebar};
 
@@ -77,8 +77,6 @@ pub struct Thread {
     /// The model's variant (reasoning effort), or `None` for its default.
     #[serde(default)]
     pub variant: Option<String>,
-    #[serde(default)]
-    pub mode: InteractionMode,
     pub status: ThreadStatus,
     pub created_at: Millis,
     pub updated_at: Millis,
@@ -107,6 +105,22 @@ pub struct Thread {
     /// project without it.
     #[serde(default = "yes")]
     pub project_config: bool,
+    // Thread extras (U4)
+    /// The thread and response this one was forked from. Boxed: most threads have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forked_from: Option<Box<ForkOrigin>>,
+}
+
+// Thread extras (U4)
+/// Where a fork came from, kept on the fork so it can link back, also once the source is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForkOrigin {
+    pub thread: ThreadId,
+    /// The response it was forked at; `None` for the whole thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<crate::ids::TurnItemId>,
+    /// The source's title when it was forked.
+    pub title: String,
 }
 
 fn yes() -> bool {
@@ -392,6 +406,11 @@ pub struct ImagePart {
     pub uri: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    // Thread extras (U4)
+    /// Its size in pixels, read from its header when it arrived, so a thumbnail takes its place
+    /// before it decodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[u32; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -111,6 +111,8 @@ pub fn body(s: &State, th: &Theme) -> El {
         Tab::Plan => plan(s, th),
         // Git actions
         Tab::Pr => super::actions_view::tab(s, th),
+        // Thread extras (U4)
+        Tab::Details => crate::details::body(s, th),
     }
 }
 
@@ -124,6 +126,8 @@ pub fn tabs(s: &State) -> Vec<Tab> {
     if s.thread_pr().is_some() || s.thread_forge().ready() {
         tabs.push(Tab::Pr);
     }
+    // Thread extras (U4)
+    tabs.push(Tab::Details);
     tabs
 }
 

@@ -6,7 +6,7 @@ use ftll_protocol::{Command, RequestId, SearchHit, Shelf};
 use rune::{El, Key, KeyEvent, Tx, col, row, text_input};
 
 use crate::app::State;
-use crate::theme::{Theme, glass, icon, motion, radius, size, space, text};
+use crate::theme::{Theme, icon, motion, radius, size, space, text};
 
 pub const RESULT_LIMIT: u32 = 50;
 
@@ -51,6 +51,10 @@ pub fn results(s: &State) -> Vec<SearchHit> {
             title: t.title.clone(),
             snippet: None,
             item: None,
+            field: Default::default(),
+            marks: Vec::new(),
+            machine: None,
+            title_marks: Vec::new(),
         })
         .collect()
 }
@@ -89,8 +93,8 @@ impl State {
     pub fn open_search_result(&mut self) {
         let hit = results(self).into_iter().nth(self.sidebar.search.cursor);
         if let Some(hit) = hit {
-            self.clear_search();
-            self.open_thread(hit.thread);
+            // Thread extras (U4): at the message that matched.
+            self.open_hit(&hit);
         }
     }
 
@@ -172,56 +176,10 @@ pub fn view(s: &State, th: &Theme) -> El {
             .py(space::X2),
         );
     }
+    // Thread extras (U4): matched words marked, the machine named, the passage under the title.
     for (index, hit) in results.iter().enumerate() {
         let current = index == s.sidebar.search.cursor;
-        let project = s
-            .store
-            .shell
-            .projects
-            .iter()
-            .find(|p| p.id == hit.project)
-            .map(|p| p.name.clone())
-            .unwrap_or_default();
-        let open = hit.thread.clone();
-        let item = col()
-            .key(format!("hit-{}", hit.thread))
-            .role("option")
-            .label(hit.title.clone())
-            .focusable(true)
-            .hit()
-            .w_full()
-            .min_h(size::ROW)
-            .px(space::X2)
-            .py(space::X1 + 1.0)
-            .radius(radius::CONTROL);
-        let item = if current {
-            glass::lit(th, item)
-        } else {
-            motion::hover(item, th.hover)
-        };
-        list = list.child(
-            item.on_press(move |s: &mut State| {
-                s.clear_search();
-                s.open_thread(open.clone());
-            })
-            .child(
-                row()
-                    .w_full()
-                    .gap(space::X2)
-                    .child(
-                        text::clipped(th, hit.title.clone(), text::UI)
-                            .color(th.ink)
-                            .grow(1.0)
-                            .shrink(),
-                    )
-                    .child(text::line(th, project, text::UI).color(th.ink3)),
-            )
-            .children(
-                hit.snippet
-                    .clone()
-                    .map(|snippet| text::clipped(th, snippet, text::UI).color(th.ink3)),
-            ),
-        );
+        list = list.child(crate::search::hit_row(s, th, hit, current));
     }
     list
 }

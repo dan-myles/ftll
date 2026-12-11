@@ -350,6 +350,20 @@ pub static DEFS: &[Def] = &[
         reach: Reach::Machine,
         words: "archive auto tidy shelf",
     },
+    // Thread extras (U4)
+    Def {
+        key: "threads.settle_on_merge",
+        page: Page::Threads,
+        section: "Tidying",
+        title: "Settle when the pull request merges",
+        about: "A thread whose pull request merges moves to Settled, unless its agent watches the pull request or it is pinned, snoozed or running.",
+        control: Control::Toggle,
+        default: Default::Bool(true),
+        scope: Scope::Commander,
+        levels: Levels::MACHINE,
+        reach: Reach::Machine,
+        words: "archive auto tidy shelf merged pr",
+    },
     // Providers
     Def {
         key: "providers.disabled",

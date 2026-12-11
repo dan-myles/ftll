@@ -58,7 +58,7 @@ back, `activity` for tool calls and commands too). `list` lists threads (`scope`
 `project` or `all`); `search` finds them by words. `interrupt` stops its turn; `organize` puts it on a \
 `shelf` (`pinned`, `settled`, `snoozed` with `until`, `archived`, `active`); `settle` is `organize` to \
 settled. One-command actions: rename, retitle, fork (from `item`), clear, compact, rewind (to `item`), delete, \
-resume, configure (`model`, `variant`, `mode`), runtime_mode, revoke_grant, slash (`name`, `arguments`), \
+resume, configure (`model`, `variant`), runtime_mode, revoke_grant, slash (`name`, `arguments`), \
 queued_send_now, queued_update, queued_remove, queued_move, retry_delivery, discard_delivery.",
     schema,
 };
@@ -108,8 +108,8 @@ fn schema() -> Value {
         },
         "mode": {
             "type": "string",
-            "enum": ["auto", "queue", "steer", "restart", "default", "plan"],
-            "description": "send: how it is delivered (`auto` by default). configure: `default` or `plan`."
+            "enum": ["auto", "queue", "steer", "restart"],
+            "description": "send: how it is delivered (`auto` by default)."
         },
         "fresh_context": {
             "type": "boolean",
