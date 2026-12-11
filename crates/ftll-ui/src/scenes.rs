@@ -279,6 +279,13 @@ pub const SCENES: &[Scene] = &[
     ("composer-queue-returned", crate::composer::scenes::queue_returned),
     ("composer-attachments", crate::composer::scenes::attachments),
     ("composer-undelivered", crate::composer::scenes::undelivered),
+    // Projects and scripts
+    ("clone-dialog", crate::scripts::scenes::clone_dialog),
+    ("clone-progress", crate::scripts::scenes::clone_progress),
+    ("scripts-menu", crate::scripts::scenes::menu),
+    ("script-running", crate::scripts::scenes::running),
+    ("restore-confirm", crate::scripts::scenes::restore),
+    ("review-comments", crate::scripts::scenes::review),
 ];
 
 /// The moment fixture activity is stamped from, in ms.

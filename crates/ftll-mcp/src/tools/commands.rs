@@ -98,6 +98,15 @@ pub const ROWS: &[Row] = &[
     row("project", "slash_commands", "command.list"),
     row("project", "worktrees", "git.worktrees"),
     row("project", "resolve_pr", "git.pr_resolve"),
+    // Projects and scripts (U5)
+    row("project", "clone", "clone.start"),
+    row("project", "clones", "clone.list"),
+    row("project", "clone_cancel", "clone.cancel"),
+    row("project", "repos", "clone.repos"),
+    row("project", "init", "git.init"),
+    row("project", "scripts", "scripts.list"),
+    row("project", "run_script", "scripts.run"),
+    row("project", "stop_script", "scripts.stop"),
     // machine
     row("machine", "network", "machine.network"),
     row("machine", "rename", "machine.rename"),
@@ -143,6 +152,11 @@ pub const ROWS: &[Row] = &[
     row("git", "unlink_pr", "git.pr_unlink"),
     row("git", "watch_pr", "git.pr_watch"),
     row("git", "refresh_pr", "git.pr_refresh"),
+    // Projects and scripts (U5)
+    row("git", "pull", "git.pull"),
+    row("git", "restore_plan", "git.restore_plan"),
+    row("git", "restore", "git.restore"),
+    row("git", "restore_undo", "git.restore_undo"),
     // files
     with("files", "list", "files.list", r#"{"dir":""}"#),
     row("files", "read", "files.read"),
@@ -307,6 +321,32 @@ branch: the new branch.",
     ("query", "refs, files find, files search: text to match."),
     ("limit", "How many at most."),
     ("from", "branch: where to branch from (HEAD by default)."),
+    // Projects and scripts (U5)
+    (
+        "url",
+        "clone: the repository, as https://, ssh:// or git@host:owner/repo (`repos` lists the machine's GitHub ones).",
+    ),
+    (
+        "parent",
+        "clone: the folder the clone goes in, on the machine (`~/Developer` when left out).",
+    ),
+    ("job", "clone_cancel: the clone's id, from `clone` or `clones`."),
+    (
+        "script",
+        "run_script, stop_script: the script's id, from `scripts` (the repository's ftll.json or t3.json).",
+    ),
+    (
+        "run",
+        "restore_plan, restore: the turn (run id) whose files go back to how they were before it.",
+    ),
+    (
+        "expect",
+        "restore: the plan's `now`, so files that changed since the plan are refused rather than lost.",
+    ),
+    (
+        "kept",
+        "restore_undo: the ref a restore saved the files it replaced under, as its notice names it.",
+    ),
     ("branch", "switch: the branch to check out."),
     ("force", "remove_worktree: remove it with uncommitted changes."),
     (

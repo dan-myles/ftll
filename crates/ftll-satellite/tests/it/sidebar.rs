@@ -1107,7 +1107,7 @@ async fn an_upgrade_keeps_a_named_threads_title_and_lets_an_unnamed_one_take_the
     // Back to legacy schema 3: before title ownership, search, recorded message ids and subjects.
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE search; DROP TABLE search_docs; DROP TABLE search_titles; DROP TABLE message_refs; DROP TABLE git_checkpoints; DROP TABLE git_pr_marks; DROP TABLE git_pr_wakes;
+        "DROP TABLE search; DROP TABLE search_docs; DROP TABLE search_titles; DROP TABLE message_refs; DROP TABLE git_checkpoints; DROP TABLE git_pr_marks; DROP TABLE git_pr_wakes; DROP TABLE clone_jobs; DROP TABLE git_restores;
          DROP TABLE schema_versions; DROP TABLE thread_composer;
          DROP TRIGGER item_blobs; DROP TABLE queue_attachments; DROP TABLE queue; DROP TABLE usage;
          DROP TABLE outbox; DROP TABLE session_starts; DROP TABLE attachment_blobs;

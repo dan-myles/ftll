@@ -15,6 +15,8 @@ mod handshake;
 mod live_policy;
 mod mcp;
 mod peak_rss;
+// Projects and scripts
+mod repo;
 mod retries;
 mod sessions;
 mod sidebar;

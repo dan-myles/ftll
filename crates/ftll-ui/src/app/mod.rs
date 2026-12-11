@@ -63,6 +63,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.extend(crate::git::workspace::overlays(s, &th, window));
     // Git actions
     overlays.extend(crate::git::actions_view::overlays(s, &th));
+    // Projects and scripts: the scripts menu, the clone dialog and the restore confirmation.
+    overlays.extend(crate::scripts::view::overlays(s, &th));
     // Palette, keys and notifications: quit-hold's hint, and the palette over everything.
     overlays.extend(crate::keys::quit::hint(s, &th));
     // Files panel: the Open in menu and Go to file.
@@ -139,6 +141,8 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         return crate::onboarding::on_key(s, key, tx);
     }
     crate::settings::on_key(s, key, tx)
+        // Projects and scripts: Escape closes the scripts menu or its dialogs.
+        || crate::scripts::view::on_key(s, key, tx)
         // Fleet UI: the open dialog's keys.
         || crate::machines::dialogs::on_key(s, key, tx)
         || crate::git::on_key(s, key, tx)
@@ -190,6 +194,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let visuals = crate::visual::poll(s, tx);
     // Artifacts (H5): pictures to ask for and decode, and a browser link to open.
     let artifacts = crate::hub::artifacts::poll(s, tx);
+    // Projects and scripts: the open thread's scripts and running clones, asked while live.
+    let scripts = crate::scripts::poll(s, now, tx);
     visuals
         || artifacts
         || sidebar
@@ -204,6 +210,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         || files
         || automations
         || search
+        || scripts
 }
 
 /// One line about the connection or the last failure, when there is something to say.

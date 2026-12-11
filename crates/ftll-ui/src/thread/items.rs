@@ -130,7 +130,9 @@ pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
         }
         TurnItemBody::UserInputRequest { title, .. } => notice(key, th, Status::Idle, title),
         TurnItemBody::Error { message } => notice(key, th, Status::Failed, message),
-        TurnItemBody::SystemNotice { message } => notice(key, th, Status::Idle, message),
+        TurnItemBody::SystemNotice { message } => notice(key, th, Status::Idle, message)
+            // Projects and scripts: a restore's notice undoes it.
+            .children(crate::scripts::view::undo_restore(th, &view.thread.id, message)),
         TurnItemBody::TodoList { todos } => plan(key, th, todos),
         TurnItemBody::Subagent { .. } => subagent(s, th, view, index),
         TurnItemBody::Compaction { reason, summary } => {
@@ -549,6 +551,8 @@ pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run) -> El {
         .center_y()
         .child(copy)
         .children(fork)
+        // Projects and scripts: the turn's files put back, after a confirmation.
+        .child(crate::scripts::view::restore_button(th, run))
         .children((!facts.is_empty()).then(|| {
             text::line(th, facts.join(" · "), text::FIGURE)
                 .key("turn-facts")

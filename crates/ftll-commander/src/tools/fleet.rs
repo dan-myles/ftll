@@ -74,11 +74,6 @@ impl AgentTool for FleetTool {
                 return agent::passthrough(act, row, &arguments).await;
             }
             match (self.name, action) {
-                (PROJECT, "clone" | "scripts") => ToolResult::error(format!(
-                    "FTLL can't {action} a project yet: the app has no such feature, so neither do its tools. Clone \
-                     with git in a terminal, then `add` the folder."
-                ))
-                .into(),
                 (SWARM, "list") => swarms(act).await,
                 (QUEUE, "list") => queue(act).await,
                 (AUTOMATION, "list") => automations(act).await,

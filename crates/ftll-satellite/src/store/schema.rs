@@ -119,6 +119,34 @@ pub const SATELLITE: Subject = Subject {
         DELETE FROM attachment_blobs WHERE owner = 'queue:' || old.id;
     END;
     ",
+        // 7 (projects and scripts): clones started on this
+        // machine, kept so a restart ends one it cut short and removes its folder; and every
+        // restore of a thread's files, with the ref keeping the files as they were, so a restore
+        // cut short is finished by its own request.
+        "
+    CREATE TABLE clone_jobs (
+        id TEXT PRIMARY KEY,
+        json TEXT NOT NULL,
+        ended INTEGER NOT NULL DEFAULT 0,
+        -- git's pid (and process group) while it runs, so a restart can stop one left running.
+        pid INTEGER
+    );
+    CREATE INDEX clone_jobs_ended ON clone_jobs (ended);
+    CREATE TABLE git_restores (
+        request TEXT PRIMARY KEY,
+        thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+        run TEXT NOT NULL,
+        kept TEXT NOT NULL,
+        now TEXT NOT NULL,
+        tree TEXT NOT NULL,
+        files INTEGER NOT NULL DEFAULT 0,
+        done INTEGER NOT NULL DEFAULT 0,
+        -- An undo names the restore it undoes; a restore undone is marked.
+        undoes TEXT,
+        undone INTEGER NOT NULL DEFAULT 0,
+        at INTEGER NOT NULL
+    );
+    ",
     ],
     // Legacy 1 had sessions; 3 added item keys; 4 added message refs.
     legacy: &[0, 1, 1, 2, 3],

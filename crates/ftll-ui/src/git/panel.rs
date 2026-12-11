@@ -404,6 +404,9 @@ fn content(s: &State, th: &Theme, choice: &Choice) -> El {
     let theme_copy = *th;
     let view = kit::diff_view(th, DIFF, |s: &State| &s.git.diff, |s: &mut State| &mut s.git.diff)
         .text_highlights(move |s: &State, file, at| s.git.highlights(&theme_copy, file, at))
+        // Projects and scripts: comments on lines, for the composer.
+        .on_comment(|s: &mut State, lines, tx: &mut Tx| s.review_start(lines, tx))
+        .annotation(move |s: &State, a| crate::scripts::review::annotation(s, &theme_copy, a))
         .focusable(true)
         .scroll_bar(true)
         .build(s, &kit::kit(th));

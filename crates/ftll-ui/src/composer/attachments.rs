@@ -266,7 +266,9 @@ pub fn attach_button(th: &Theme) -> El {
 
 /// Pending attachments as removable chips.
 pub fn strip(s: &State, th: &Theme) -> Option<El> {
-    if s.composer.attachments.is_empty() {
+    // Projects and scripts: review comments waiting for the next message.
+    let review = crate::scripts::review::chip(s, th);
+    if s.composer.attachments.is_empty() && review.is_none() {
         return None;
     }
     // The context strip: a row of 28 pt chips that wraps, each its kind, its name and a remove;
@@ -328,7 +330,7 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
             ),
         );
     }
-    Some(strip)
+    Some(strip.children(review))
 }
 
 /// Files dropped anywhere on the composer attach.

@@ -435,6 +435,53 @@ impl State {
     }
 }
 
+// Projects and scripts
+impl State {
+    /// A script's terminal started: a thread whose terminals this app already shows gets it as a
+    /// tab. One not loaded yet attaches it with the rest when its tab first shows.
+    pub(crate) fn terminal_adopt(&mut self, thread: &ThreadId, terminal: &TerminalId) {
+        let missing = self
+            .terminal
+            .threads
+            .get(thread)
+            .is_some_and(|g| g.loaded && !g.panes.values().any(|p| &p.terminal == terminal));
+        if missing {
+            self.terminal_attach(thread, Some(terminal.clone()), None);
+        }
+    }
+
+    /// Shows `terminal`'s tab focused, attaching it first when this app hasn't yet.
+    pub(crate) fn terminal_reveal(&mut self, thread: &ThreadId, terminal: &TerminalId, tx: &mut Tx) {
+        let loaded = self.terminal.threads.get(thread).is_some_and(|g| g.loaded);
+        if loaded {
+            self.terminal_adopt(thread, terminal);
+        } else if self
+            .terminal_attach(thread, Some(terminal.clone()), None)
+            .is_some()
+            && let Some(group) = self.terminal.threads.get_mut(thread)
+        {
+            // The rest come with the list; this one is shown first.
+            group.loaded = false;
+        }
+        let Some(group) = self.terminal.threads.get_mut(thread) else {
+            return;
+        };
+        let Some(pane) = group
+            .panes
+            .values()
+            .find(|p| &p.terminal == terminal)
+            .map(|p| p.id)
+        else {
+            return;
+        };
+        if let Some(index) = group.tabs.iter().position(|t| t.panes().contains(&pane)) {
+            group.active = index;
+            group.tabs[index].focus = pane;
+            tx.focus(pane_key(pane), false);
+        }
+    }
+}
+
 /// Takes `pane` out of its tab (and the tab out, when it was the last).
 fn drop_pane(group: &mut Group, pane: PaneId) {
     group.panes.remove(&pane);

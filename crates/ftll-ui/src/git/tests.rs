@@ -467,7 +467,9 @@ fn deleting_a_thread_alone_in_its_worktree_asks_and_never_discards_work_unasked(
     assert!(
         sent.take()
             .iter()
-            .all(|(_, c)| matches!(c, Command::GitForge { .. })),
+            .all(|(_, c)| matches!(c, Command::GitForge { .. })
+                // Projects and scripts: its scripts and clones, also reads.
+                || matches!(c, Command::Repo(r) if r.is_read())),
         "nothing is deleted before the answer"
     );
     press(&mut rt, "worktree-delete");
@@ -518,7 +520,9 @@ fn keeping_the_worktree_deletes_only_the_thread_and_cancel_deletes_nothing() {
     assert!(
         sent.take()
             .iter()
-            .all(|(_, c)| matches!(c, Command::GitForge { .. })),
+            .all(|(_, c)| matches!(c, Command::GitForge { .. })
+                // Projects and scripts: its scripts and clones, also reads.
+                || matches!(c, Command::Repo(r) if r.is_read())),
         "cancel deletes nothing"
     );
 

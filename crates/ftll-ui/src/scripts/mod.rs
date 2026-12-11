@@ -1,0 +1,628 @@
+//! A project's own scripts, cloning a repository, restoring a turn's files, and review comments
+//! on diff lines, all through the commander: nothing here touches a machine.
+//!
+//! - **Scripts.** The thread's bar shows a Scripts control when its repository names scripts
+//!   (`ftll.json`, or T3 Code's `t3.json`). Its menu runs and stops them, shows the ports a
+//!   running one listens on as links, and pulls. A script runs in a terminal of the thread's
+//!   (`script-<id>`), so the Terminal tab shows it. The list is asked when a thread opens, and
+//!   again every second only while its menu is open or one of its scripts runs.
+//! - **Clone.** A dialog takes a URL, `owner/name`, or a repository from the machine's GitHub
+//!   sign-in, a machine and a folder; the clone runs on that machine as a job whose progress is
+//!   read twice a second while one runs. Jobs outlive the app: once connected, the app asks for
+//!   them again and shows any still running.
+//! - **Restore.** A finished turn's Restore asks the machine what restoring its files would
+//!   change and shows it in a confirmation that says plainly which files hold work no turn made;
+//!   the restore names the plan, so files that changed since are refused rather than lost.
+//! - **Review comments** ([`review`]): select diff lines, comment, and the comments ride the next
+//!   message as context, shown as a chip in the composer until then.
+//!
+//! Every answer is bound to the request (and thread) that asked; any other is dropped.
+
+pub mod keys;
+pub mod review;
+pub mod scenes;
+pub mod view;
+
+use std::collections::HashMap;
+
+use ftll_client::Update;
+use ftll_protocol::repo::{self, CloneJob, CloneState, HostRepo, RestorePlan, ScriptRun, Scripts};
+use ftll_protocol::terminal::Status;
+use ftll_protocol::{Command, MachineId, Reply, RequestId, RunId, ThreadId};
+use rune::{TextEdit, Tx};
+
+use crate::app::State;
+use crate::theme::glass;
+
+/// How often a thread's scripts are asked again while its menu is open or one runs, in seconds.
+const SCRIPTS_EVERY: f64 = 1.0;
+/// How often clones are asked again while one runs, in seconds.
+const CLONES_EVERY: f64 = 0.5;
+/// The glass key of the clone dialog and the restore confirmation, for the window's blur.
+pub const GLASS: &str = "scripts-glass";
+
+/// What the app knows and is doing about scripts, clones, restores and review comments.
+#[derive(Default)]
+pub struct ScriptsUi {
+    /// Each thread's scripts, as the machine last listed them.
+    pub listed: HashMap<ThreadId, Scripts>,
+    /// The listing on its way, for which thread.
+    listing: Option<(RequestId, ThreadId)>,
+    /// Which thread's scripts were last asked, and when, on the app clock.
+    pub(crate) asked: Option<(ThreadId, f64)>,
+    /// The scripts menu is open.
+    pub menu: bool,
+    /// Runs, stops and pulls on their way, by request: the thread they were for.
+    acting: HashMap<RequestId, ThreadId>,
+    /// What the last action said, under the scripts in the menu.
+    pub said: Option<String>,
+    pub clone: Option<CloneDialog>,
+    /// Clones the machines reported, running first.
+    pub clones: Vec<CloneJob>,
+    clones_asking: Option<RequestId>,
+    clones_at: Option<f64>,
+    /// Asked once per connection.
+    clones_known: bool,
+    pub restore: Option<Restore>,
+    /// An undo of a restore on its way.
+    undoing: Option<RequestId>,
+    pub review: review::Review,
+    /// The dialogs' glass admission into the window's blur.
+    pub admission: glass::Admission,
+    /// The clock, for polls.
+    now: f64,
+}
+
+/// The clone dialog.
+#[derive(Default)]
+pub struct CloneDialog {
+    /// A URL or `owner/name`; typing filters the picker too.
+    pub url: TextEdit,
+    /// The folder the clone goes in, on that machine; empty is `~/Developer`.
+    pub folder: TextEdit,
+    /// The machine it runs on; `None` is the home machine.
+    pub machine: Option<MachineId>,
+    pub repos: Vec<HostRepo>,
+    /// Why the picker is empty, when the machine said.
+    pub repos_why: Option<String>,
+    asking_repos: Option<RequestId>,
+    starting: Option<RequestId>,
+    /// The job this dialog follows once started.
+    pub job: Option<String>,
+    pub error: Option<String>,
+}
+
+/// A restore being reviewed.
+pub struct Restore {
+    pub thread: ThreadId,
+    pub run: RunId,
+    asking: Option<RequestId>,
+    pub plan: Option<RestorePlan>,
+    restoring: Option<RequestId>,
+    pub error: Option<String>,
+}
+
+impl Restore {
+    pub fn busy(&self) -> bool {
+        self.asking.is_some() || self.restoring.is_some()
+    }
+}
+
+impl ScriptsUi {
+    /// The selected thread's runs going.
+    pub fn running<'a>(&'a self, thread: &ThreadId) -> impl Iterator<Item = &'a ScriptRun> {
+        self.listed
+            .get(thread)
+            .into_iter()
+            .flat_map(|s| s.runs.iter())
+            .filter(|r| r.status == Status::Running)
+    }
+
+    /// The job the clone dialog follows.
+    pub fn followed(&self) -> Option<&CloneJob> {
+        let id = self.clone.as_ref()?.job.as_ref()?;
+        self.clones.iter().find(|j| &j.id == id)
+    }
+
+    /// A dialog of this module is open.
+    pub fn dialog(&self) -> bool {
+        self.clone.is_some()
+            || self
+                .restore
+                .as_ref()
+                .is_some_and(|r| r.plan.is_some() || r.error.is_some())
+    }
+}
+
+fn repo_reply(reply: &Reply) -> Option<&repo::Reply> {
+    match reply {
+        Reply::Repo(reply) => Some(reply),
+        _ => None,
+    }
+}
+
+impl State {
+    fn send_repo(&mut self, command: repo::Command) -> Option<RequestId> {
+        self.send(Command::Repo(command))
+    }
+
+    /// Asks for `thread`'s scripts, unless an ask is on its way.
+    fn list_scripts(&mut self, thread: ThreadId) {
+        if self.scripts.listing.is_some() {
+            return;
+        }
+        self.scripts.asked = Some((thread.clone(), self.scripts.now));
+        if let Some(request) = self.send_repo(repo::Command::ScriptsList {
+            thread: thread.clone(),
+        }) {
+            self.scripts.listing = Some((request, thread));
+        }
+    }
+
+    /// Opens or closes the scripts menu, asking for the list as it opens.
+    pub fn toggle_scripts_menu(&mut self) {
+        self.scripts.menu = !self.scripts.menu;
+        self.scripts.said = None;
+        if self.scripts.menu
+            && let Some(thread) = self.selected.clone()
+        {
+            self.list_scripts(thread);
+        }
+    }
+
+    pub fn close_scripts_menu(&mut self) {
+        self.scripts.menu = false;
+    }
+
+    /// Runs `script` in the selected thread. Until the project is trusted, the trust card asks
+    /// and runs it once the user chose.
+    pub fn run_script(&mut self, script: &str) {
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        self.run_script_in(thread, script);
+    }
+
+    pub(crate) fn run_script_in(&mut self, thread: ThreadId, script: &str) {
+        self.scripts.said = None;
+        if let Some(request) = self.send_repo(repo::Command::ScriptsRun {
+            thread: thread.clone(),
+            script: script.to_owned(),
+        }) {
+            self.scripts.acting.insert(request, thread);
+        }
+    }
+
+    pub fn stop_script(&mut self, script: &str) {
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        if let Some(request) = self.send_repo(repo::Command::ScriptsStop {
+            thread: thread.clone(),
+            script: script.to_owned(),
+        }) {
+            self.scripts.acting.insert(request, thread);
+        }
+    }
+
+    /// Pulls the selected thread's branch.
+    pub fn pull(&mut self) {
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        self.scripts.said = Some("Pulling".into());
+        if let Some(request) = self.send_repo(repo::Command::GitPull {
+            thread: thread.clone(),
+        }) {
+            self.scripts.acting.insert(request, thread);
+        }
+    }
+
+    /// Makes the selected thread's project folder a repository.
+    pub fn git_init(&mut self) {
+        let Some(project) = self.selected_project() else {
+            return;
+        };
+        self.send_repo(repo::Command::GitInit { project });
+    }
+
+    /// Shows the Terminal tab on `run`'s terminal, attaching it when this app hasn't yet.
+    pub fn show_script(&mut self, terminal: &ftll_protocol::terminal::TerminalId, tx: &mut Tx) {
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        self.scripts.menu = false;
+        self.git.open = true;
+        self.git.tab = crate::git::Tab::Terminal;
+        self.terminal_reveal(&thread, terminal, tx);
+    }
+
+    // Clone
+    /// Opens the clone dialog and asks the home machine what its GitHub sign-in can see.
+    pub fn open_clone(&mut self) {
+        self.scripts.clone = Some(CloneDialog::default());
+        self.ask_repos(None);
+    }
+
+    pub fn close_clone(&mut self) {
+        self.scripts.clone = None;
+    }
+
+    fn ask_repos(&mut self, query: Option<String>) {
+        let machine = self.scripts.clone.as_ref().and_then(|c| c.machine.clone());
+        let request = self.send_repo(repo::Command::CloneRepos { machine, query });
+        if let Some(dialog) = &mut self.scripts.clone {
+            dialog.asking_repos = request;
+        }
+    }
+
+    /// Picks the machine the clone runs on, and asks it for its repositories.
+    pub fn clone_on(&mut self, machine: Option<MachineId>) {
+        if let Some(dialog) = &mut self.scripts.clone {
+            dialog.machine = machine;
+            dialog.repos.clear();
+            dialog.repos_why = None;
+        }
+        self.ask_repos(None);
+    }
+
+    /// Puts a picked repository in the field.
+    pub fn pick_repo(&mut self, url: String) {
+        if let Some(dialog) = &mut self.scripts.clone {
+            dialog.url = TextEdit::new(url);
+            dialog.error = None;
+        }
+    }
+
+    /// Starts the clone the dialog describes.
+    pub fn start_clone(&mut self) {
+        let Some(dialog) = &self.scripts.clone else { return };
+        if dialog.starting.is_some() || dialog.job.is_some() {
+            return;
+        }
+        let Some(url) = repo::github_url(&dialog.url.text) else {
+            if let Some(dialog) = &mut self.scripts.clone {
+                dialog.error = Some(
+                    "Paste a repository's address, such as https://github.com/owner/name, or type owner/name"
+                        .into(),
+                );
+            }
+            return;
+        };
+        let parent = Some(dialog.folder.text.trim().to_owned()).filter(|f| !f.is_empty());
+        let machine = dialog.machine.clone();
+        let request = self.send_repo(repo::Command::CloneStart { url, parent, machine });
+        if let Some(dialog) = &mut self.scripts.clone {
+            dialog.starting = request;
+            dialog.error = None;
+        }
+    }
+
+    /// Stops the clone the dialog follows.
+    pub fn cancel_clone(&mut self) {
+        let Some(job) = self.scripts.followed().cloned() else {
+            return;
+        };
+        self.send_repo(repo::Command::CloneCancel {
+            job: job.id,
+            machine: job.machine,
+        });
+    }
+
+    /// Follows a clone already running (one the app found on connecting).
+    pub fn follow_clone(&mut self, job: String) {
+        self.scripts.clone = Some(CloneDialog {
+            job: Some(job),
+            ..CloneDialog::default()
+        });
+    }
+
+    fn ask_clones(&mut self) {
+        if self.scripts.clones_asking.is_some() {
+            return;
+        }
+        self.scripts.clones_at = Some(self.scripts.now);
+        self.scripts.clones_asking = self.send_repo(repo::Command::CloneList { machine: None });
+    }
+
+    // Restore
+    /// Asks what restoring `run`'s files would change; the confirmation opens with the answer.
+    pub fn review_restore(&mut self, run: RunId) {
+        let Some(thread) = self.selected.clone() else {
+            return;
+        };
+        let asking = self.send_repo(repo::Command::GitRestorePlan {
+            thread: thread.clone(),
+            run: run.clone(),
+        });
+        self.scripts.restore = Some(Restore {
+            thread,
+            run,
+            asking,
+            plan: None,
+            restoring: None,
+            error: None,
+        });
+    }
+
+    /// The registry's Restore: the open thread's last finished turn, through the same
+    /// confirmation as its button.
+    pub fn restore_last_turn(&mut self) {
+        let run = self.thread().and_then(|view| {
+            view.runs
+                .iter()
+                .rev()
+                .find(|r| r.status != ftll_protocol::RunStatus::Running)
+                .map(|r| r.id.clone())
+        });
+        match run {
+            Some(run) => self.review_restore(run),
+            None => self.transcript.toast = Some("This thread has no finished turn to restore".into()),
+        }
+    }
+
+    /// The registry's Undo restore: the open thread's newest restore notice. Pressing Undo on a
+    /// restore already undone is refused by the machine, which says so.
+    pub fn undo_last_restore(&mut self) {
+        let found = self.thread().and_then(|view| {
+            view.items.iter().rev().find_map(|item| match &item.body {
+                ftll_protocol::TurnItemBody::SystemNotice { message } => {
+                    repo::restore_ref(message).map(|kept| (view.thread.id.clone(), kept.to_owned()))
+                }
+                _ => None,
+            })
+        });
+        match found {
+            Some((thread, kept)) => self.undo_restore(thread, kept),
+            None => self.transcript.toast = Some("This thread has no restore to undo".into()),
+        }
+    }
+
+    /// Undoes the restore that saved files under `kept`.
+    pub fn undo_restore(&mut self, thread: ThreadId, kept: String) {
+        if self.scripts.undoing.is_some() {
+            return;
+        }
+        self.scripts.undoing = self.send_repo(repo::Command::GitRestoreUndo { thread, kept });
+    }
+
+    pub fn close_restore(&mut self) {
+        self.scripts.restore = None;
+    }
+
+    /// Restores the files the confirmation shows.
+    pub fn confirm_restore(&mut self) {
+        let Some(restore) = &self.scripts.restore else {
+            return;
+        };
+        let Some(plan) = &restore.plan else { return };
+        if restore.busy() {
+            return;
+        }
+        let command = repo::Command::GitRestore {
+            thread: restore.thread.clone(),
+            run: restore.run.clone(),
+            expect: plan.now.clone(),
+        };
+        let request = self.send_repo(command);
+        if let Some(restore) = &mut self.scripts.restore {
+            restore.restoring = request;
+        }
+    }
+
+    pub(crate) fn admit_scripts(&mut self) {
+        glass::BlurSlot::admit(self, GLASS, |s: &mut State| {
+            (&mut s.appearance.blur, &mut s.scripts.admission)
+        });
+    }
+
+    /// What replies and failures mean here. Before the store takes the update.
+    pub(crate) fn scripts_update(&mut self, update: &Update) {
+        match update {
+            Update::Connected { .. } => {
+                self.scripts.clones_known = false;
+                self.scripts.listing = None;
+                self.scripts.clones_asking = None;
+            }
+            Update::Replied { request, reply } => self.scripts_replied(request, reply),
+            Update::Failed { request, error, .. } => self.scripts_failed(request, error),
+            _ => {}
+        }
+    }
+
+    fn scripts_replied(&mut self, request: &RequestId, reply: &Reply) {
+        let ui = &mut self.scripts;
+        if ui.listing.as_ref().is_some_and(|(r, _)| r == request) {
+            let (_, thread) = ui.listing.take().expect("checked");
+            if let Some(repo::Reply::Scripts { scripts }) = repo_reply(reply) {
+                ui.listed.insert(thread, scripts.clone());
+            }
+            return;
+        }
+        if let Some(thread) = ui.acting.remove(request) {
+            match repo_reply(reply) {
+                Some(repo::Reply::ScriptRun { run }) => {
+                    let listed = ui.listed.entry(thread.clone()).or_default();
+                    listed.runs.retain(|r| r.script != run.script);
+                    listed.runs.push(run.clone());
+                    // The Terminal tab already showing this thread's terminals gets it too.
+                    let terminal = run.terminal.clone();
+                    self.terminal_adopt(&thread, &terminal);
+                }
+                Some(repo::Reply::Pulled { pulled }) => {
+                    ui.said = Some(if pulled.changed() {
+                        format!(
+                            "Pulled {}: {} to {}",
+                            pulled.branch,
+                            short(&pulled.before),
+                            short(&pulled.after)
+                        )
+                    } else {
+                        format!("{} is up to date", pulled.branch)
+                    });
+                }
+                _ => {}
+            }
+            // Asked again at once, so the menu shows the change.
+            self.scripts.asked = None;
+            return;
+        }
+        if ui.clones_asking.as_ref() == Some(request) {
+            ui.clones_asking = None;
+            if let Some(repo::Reply::Clones { jobs }) = repo_reply(reply) {
+                ui.clones = jobs.clone();
+                ui.clones
+                    .sort_by_key(|j| (j.state != CloneState::Running, std::cmp::Reverse(j.started_at)));
+                // Found on connecting: one still running opens its progress.
+                if !ui.clones_known {
+                    ui.clones_known = true;
+                    let running = ui
+                        .clones
+                        .iter()
+                        .find(|j| j.state == CloneState::Running)
+                        .map(|j| j.id.clone());
+                    if ui.clone.is_none()
+                        && let Some(id) = running
+                    {
+                        self.follow_clone(id);
+                    }
+                }
+            }
+            return;
+        }
+        if let Some(dialog) = &mut ui.clone {
+            if dialog.asking_repos.as_ref() == Some(request) {
+                dialog.asking_repos = None;
+                if let Some(repo::Reply::HostRepos { repos, why }) = repo_reply(reply) {
+                    dialog.repos = repos.clone();
+                    dialog.repos_why = why.clone();
+                }
+                return;
+            }
+            if dialog.starting.as_ref() == Some(request) {
+                dialog.starting = None;
+                if let Some(repo::Reply::Clone { job }) = repo_reply(reply) {
+                    dialog.job = Some(job.id.clone());
+                    ui.clones.retain(|j| j.id != job.id);
+                    ui.clones.insert(0, job.clone());
+                    ui.clones_at = None;
+                }
+                return;
+            }
+        }
+        if ui.undoing.as_ref() == Some(request) {
+            ui.undoing = None;
+            if let Some(repo::Reply::Restored { restored }) = repo_reply(reply) {
+                let n = restored.files;
+                self.transcript.toast = Some(format!(
+                    "Undid the restore: {n} {} back",
+                    if n == 1 { "file" } else { "files" }
+                ));
+            }
+            return;
+        }
+        if let Some(restore) = &mut ui.restore {
+            if restore.asking.as_ref() == Some(request) {
+                restore.asking = None;
+                if let Some(repo::Reply::RestorePlan { plan }) = repo_reply(reply) {
+                    restore.plan = Some(plan.clone());
+                }
+                return;
+            }
+            if restore.restoring.as_ref() == Some(request) {
+                if let Some(repo::Reply::Restored { restored }) = repo_reply(reply) {
+                    let n = restored.files;
+                    self.transcript.toast =
+                        Some(format!("Restored {n} {}", if n == 1 { "file" } else { "files" }));
+                }
+                self.scripts.restore = None;
+            }
+        }
+    }
+
+    fn scripts_failed(&mut self, request: &RequestId, error: &ftll_protocol::RpcError) {
+        let ui = &mut self.scripts;
+        if ui.listing.as_ref().is_some_and(|(r, _)| r == request) {
+            let (_, thread) = ui.listing.take().expect("checked");
+            ui.listed.insert(
+                thread,
+                Scripts {
+                    error: Some(error.message.clone()),
+                    ..Scripts::default()
+                },
+            );
+            return;
+        }
+        if ui.acting.remove(request).is_some() {
+            // The trust card asks about an untrusted project, with the menu out of its way;
+            // anything else is said in the menu.
+            if error.code == ftll_protocol::ErrorCode::Untrusted {
+                ui.menu = false;
+            } else {
+                ui.said = Some(error.message.clone());
+            }
+            return;
+        }
+        if ui.clones_asking.as_ref() == Some(request) {
+            ui.clones_asking = None;
+            return;
+        }
+        if ui.undoing.as_ref() == Some(request) {
+            ui.undoing = None;
+            self.transcript.toast = Some(error.message.clone());
+            return;
+        }
+        if let Some(dialog) = &mut ui.clone {
+            if dialog.asking_repos.as_ref() == Some(request) {
+                dialog.asking_repos = None;
+                dialog.repos_why = Some(error.message.clone());
+                return;
+            }
+            if dialog.starting.as_ref() == Some(request) {
+                dialog.starting = None;
+                dialog.error = Some(error.message.clone());
+                return;
+            }
+        }
+        if let Some(restore) = &mut ui.restore
+            && (restore.asking.as_ref() == Some(request) || restore.restoring.as_ref() == Some(request))
+        {
+            restore.asking = None;
+            restore.restoring = None;
+            restore.error = Some(error.message.clone());
+        }
+    }
+}
+
+fn short(sha: &str) -> &str {
+    &sha[..sha.len().min(7)]
+}
+
+/// Asks for the selected thread's scripts when it opens, and again while its menu is open or a
+/// script of it runs; asks for clones once connected and while one runs. True when anything
+/// drawn changed.
+pub fn poll(s: &mut State, now: f64, _: &mut Tx) -> bool {
+    s.scripts.now = now;
+    if s.outbox.is_none() || !matches!(s.store.connection, ftll_client::Connection::Connected { .. }) {
+        return false;
+    }
+    if let Some(thread) = s.selected.clone() {
+        let live = s.scripts.menu || s.scripts.running(&thread).next().is_some();
+        let due = match &s.scripts.asked {
+            Some((asked, at)) if *asked == thread => live && now - at >= SCRIPTS_EVERY,
+            _ => true,
+        };
+        if due {
+            s.list_scripts(thread);
+        }
+    }
+    let cloning = s.scripts.clones.iter().any(|j| j.state == CloneState::Running);
+    let due = s.scripts.clones_at.is_none_or(|at| now - at >= CLONES_EVERY);
+    if (!s.scripts.clones_known || cloning) && due {
+        s.ask_clones();
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests;

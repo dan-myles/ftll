@@ -24,6 +24,8 @@
 //!   [`provider`] (providers and accounts on one machine), [`credential`] (accounts the commander
 //!   keeps for every machine). Each has its own
 //!   `Command` and `Event`, wrapped by [`Command`] and [`Event`].
+//! - [`repo`]: a repository's own config and scripts, cloning, pulling and starting a repository,
+//!   and restoring a thread's files to before a turn.
 //! - [`setup`]: onboarding: its progress, the agent check, and importing agent setups.
 //! - [`tool`]: FTLL's agent tools: a call on its way from a satellite to the commander, and the
 //!   questions agents ask the user.
@@ -56,6 +58,8 @@ pub mod placement;
 pub mod provider;
 // Outbox and the decision queue
 pub mod queue;
+// Projects and scripts
+pub mod repo;
 pub mod rpc;
 pub mod settings;
 pub mod setup;
@@ -148,7 +152,9 @@ use serde::{Deserialize, Serialize};
 /// 42: a swarm's artifacts: `artifact.*` commands and replies, `Hub::artifacts`, the
 /// `artifact_published` and `artifact_comment` inbox kinds, `ToolCall::upload` and the
 /// `artifact.blob` uplink request.
-pub const PROTOCOL_VERSION: u32 = 42;
+/// 43: projects and scripts: `scripts.*`, `clone.*`, `git.pull`, `git.init`, `git.restore_plan`,
+/// `git.restore` and `git.restore_undo` with their replies.
+pub const PROTOCOL_VERSION: u32 = 43;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

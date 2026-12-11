@@ -224,7 +224,9 @@ impl State {
             }
             return;
         }
-        if text.is_empty() && self.composer.attachments.is_empty() {
+        // Projects and scripts: review comments are context enough to send.
+        let reviewed = !self.scripts.review.of(&thread).is_empty();
+        if text.is_empty() && self.composer.attachments.is_empty() && !reviewed {
             return;
         }
         if too_long(self) {
@@ -263,13 +265,16 @@ impl State {
         } else {
             Delivery::Queue
         };
+        // Projects and scripts: review comments on the diff ride the message as context.
+        let text = self.review_text(&thread, text);
         let command = Command::MessageSend {
-            thread,
+            thread: thread.clone(),
             text,
             attachments,
             delivery,
         };
         if self.send_draft_to(command, when_back) {
+            self.review_sent(&thread);
             self.composer.draft.clear();
             self.composer.attachments.clear();
             self.composer.mentions.clear();

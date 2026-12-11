@@ -691,6 +691,8 @@ impl State {
         };
         // Folded open ranges and scroll survive a reload of the same thing; a new thing starts over.
         self.git.diff.set_files(files);
+        // Projects and scripts: review comments under their lines in the new diff.
+        self.review_sync();
         self.git.shown = Some(shown);
         self.git.load = Load::Shown;
         if let Some(find) = &mut self.git.find {

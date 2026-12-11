@@ -557,4 +557,6 @@ pub const AREAS: &[&[Action]] = &[
     crate::composer::keys::COMPOSER,
     // Files panel
     crate::files::keys::ACTIONS,
+    // Projects and scripts
+    crate::scripts::keys::ACTIONS,
 ];

@@ -113,7 +113,10 @@ enum Why {
     End,
 }
 
-fn checkpoints(store: &crate::store::Store, thread: &ThreadId) -> crate::store::Result<Vec<Checkpoint>> {
+pub(crate) fn checkpoints(
+    store: &crate::store::Store,
+    thread: &ThreadId,
+) -> crate::store::Result<Vec<Checkpoint>> {
     let mut statement = store
         .conn()
         .prepare("SELECT seq, run, tree FROM git_checkpoints WHERE thread = ?1 ORDER BY seq")?;

@@ -116,6 +116,8 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
             a.compact = !wide;
             a
         }),
+        // Projects and scripts
+        scripts: s.scripts_bar(),
         bare,
     };
     // The bar changes only with what it shows, so typing and streaming don't rebuild it.
@@ -182,6 +184,8 @@ struct Bar {
     waiting: Option<String>,
     // Git actions
     actions: Option<crate::git::actions_view::ActionsInfo>,
+    // Projects and scripts: the repository's scripts, and what of them runs.
+    scripts: Option<crate::scripts::view::ScriptsInfo>,
     /// Drawn in the L frame's top bar: no ground, no hairline.
     bare: bool,
 }
@@ -252,6 +256,12 @@ fn bar(th: &Theme, b: Bar) -> El {
                 }),
         )
         .child(el().grow(1.0))
+        // Projects and scripts: the repository's scripts and their ports.
+        .children(
+            b.scripts
+                .as_ref()
+                .map(|info| crate::scripts::view::control(th, info).mr(space::X1)),
+        )
         // Git actions: the pull request, the quick action and its menu.
         .children(
             b.actions

@@ -66,6 +66,8 @@ pub struct State {
     pub queue: crate::queue::QueueUi,
     // Agents' visuals (V1)
     pub visuals: crate::visual::VisualUi,
+    // Projects and scripts
+    pub scripts: crate::scripts::ScriptsUi,
 }
 
 impl State {
@@ -96,6 +98,8 @@ impl State {
         self.visual_update(&update);
         // Artifacts (H5): answers to the Artifacts tab's reads and changes.
         self.artifacts_update(&update);
+        // Projects and scripts: scripts, clones and restores.
+        self.scripts_update(&update);
         if let Update::Replied {
             request,
             reply: Reply::Thread { thread },

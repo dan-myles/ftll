@@ -157,6 +157,21 @@ pub fn take<B: Backend>(orchestrator: &Orchestrator<B>, settings: &MachineSettin
         })
         .collect();
     orchestrator.git.configure(git);
+    // Projects and scripts: the first settings that keep a default branch up to date pull it.
+    let wanted = settings.values.get("git.auto_pull").and_then(|v| v.as_bool()) == Some(true)
+        || settings
+            .projects
+            .values()
+            .any(|values| values.get("git.auto_pull").and_then(|v| v.as_bool()) == Some(true));
+    if wanted
+        && !orchestrator
+            .git
+            .auto_pulled
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        && let Some(me) = orchestrator.me.upgrade()
+    {
+        tokio::spawn(async move { me.auto_pull_all().await });
+    }
 }
 
 fn wait() -> Duration {

@@ -242,6 +242,8 @@ impl MachineCommand {
             C::Visual(_) => Target::Commander,
             // Artifacts (H5)
             C::Artifact(_) => Target::Commander,
+            // Projects and scripts: a thread's or project's, or a clone's machine.
+            C::Repo(command) => command.target(),
         }
     }
 }

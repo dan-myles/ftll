@@ -23,13 +23,18 @@ const fn spec(name: &'static str, description: &'static str, schema: fn() -> Val
 // project
 
 pub const PROJECT: &str = "project";
-pub const PROJECT_TYPED: &[&str] = &["clone", "scripts"];
+pub const PROJECT_TYPED: &[&str] = &[];
 pub const PROJECT_SPEC: ToolSpec = spec(
     PROJECT,
     "The user's projects. `list` lists them with their checkouts; `add` adds a folder on a `machine` \
 (with `project`, as another checkout of that project); `scratch` makes a scratch thread; `promote`, `pin`, \
 `archive`, `trust` change one; `models` and `slash_commands` list what its agent harness offers; `worktrees` \
-lists its git worktrees; `resolve_pr` looks up a pull request. `clone` and `scripts` are not in FTLL yet.",
+lists its git worktrees; `resolve_pr` looks up a pull request. `clone` (`url`, optional `parent`, `machine`) \
+clones a repository on a machine as a new project, in the background: `clones` shows its progress, \
+`clone_cancel` (`job`) stops it, `repos` lists the machine's GitHub repositories. `init` makes the project's \
+folder a git repository. `scripts` (`thread`) lists the repository's own scripts (ftll.json or t3.json) and \
+the ports a running one listens on; `run_script` and `stop_script` (`thread`, `script`) run and stop one, once \
+the user trusted the project.",
     project_schema,
 );
 
@@ -40,6 +45,8 @@ fn project_schema() -> Value {
         json!({}),
         &[
             "project", "path", "machine", "model", "pinned", "archived", "trust", "pr",
+            // Projects and scripts (U5)
+            "thread", "url", "parent", "job", "query", "script",
         ],
     )
 }
@@ -120,7 +127,9 @@ pub const GIT_SPEC: ToolSpec = spec(
 `from`), `switch` (`branch`), `remove_worktree`, `draft_message` (`git_action`: the thread's model writes the \
 commit or PR text), `act` (`git_action`: commit, push, create_pr, commit_push, commit_push_pr, with `commit` and \
 `pr` texts), `forge`, `pr` (its linked pull request's state), `link_pr`, `unlink_pr`, `watch_pr`, \
-`refresh_pr`, `refresh`. Every action takes `thread`.",
+`refresh_pr`, `refresh`, `pull` (fast-forward only). `restore_plan` (`run`) lists what putting the files \
+back to before that turn changes; `restore` (`run`, `expect`: the plan's `now`) does it, saving the versions it \
+replaces; `restore_undo` (`kept`) puts those back. Every action takes `thread`.",
     git_schema,
 );
 
@@ -141,6 +150,10 @@ fn git_schema() -> Value {
             "commit",
             "pr",
             "watch",
+            // Projects and scripts (U5)
+            "run",
+            "expect",
+            "kept",
         ],
     )
 }

@@ -432,6 +432,14 @@ pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
             icon::small(if by_time { &icon::FOLDER } else { &icon::CLOCK }, th.ink3),
         )
         .on_press(|s: &mut State| s.toggle_grouping()),
+        // Projects and scripts: a repository cloned on a machine becomes a project.
+        projects::icon_button(
+            th,
+            "clone-open".into(),
+            "Clone a repository",
+            icon::small(&icon::GIT_BRANCH, th.ink3),
+        )
+        .on_press(|s: &mut State| s.open_clone()),
         plus,
     ]
 }

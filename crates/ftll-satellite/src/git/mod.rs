@@ -14,6 +14,8 @@
 //! - [`actions`]: commit, push and open a pull request, with drafted messages.
 //! - [`forge`]: pull requests on GitHub, through `gh`, behind a small trait.
 //! - [`pr`]: a thread's pull request: linking, sync and watch.
+//! - [`pull`]: pulling, starting a repository, and keeping a default branch up to date.
+//! - [`restore`]: a thread's files put back as they were before a turn.
 
 pub mod actions;
 pub mod checkpoint;
@@ -21,6 +23,9 @@ pub mod forge;
 pub mod ops;
 pub mod parse;
 pub mod pr;
+// Projects and scripts
+pub mod pull;
+pub mod restore;
 pub mod run;
 pub mod watch;
 pub mod workspace;
@@ -54,6 +59,9 @@ pub struct Git {
     pub(crate) watch: watch::Hub,
     // Git actions
     pub prs: pr::Prs,
+    // Projects and scripts
+    /// Default branches were brought up to date once since this satellite started.
+    pub(crate) auto_pulled: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone, Debug)]
@@ -97,6 +105,7 @@ impl Default for Git {
             blobs: Mutex::default(),
             watch: watch::Hub::default(),
             prs: pr::Prs::default(),
+            auto_pulled: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }

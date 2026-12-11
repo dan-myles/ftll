@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use ftll_backend::{
     Backend, BackendError, BackendEvent, BackendEventKind, SessionConfig, SessionId, StartSession,
 };
+use ftll_protocol::git::WorkspaceChoice;
 use ftll_protocol::{
     Command, ErrorCode, Event, EventRecord, ItemStatus, LogId, Reply, RequestId, RpcError, RunId, RunOutcome,
     Thread, ThreadId, TurnItem, TurnItemBody,
@@ -163,6 +164,11 @@ pub struct Orchestrator<B> {
     // Files panel
     /// File indexes, save locks and content searches.
     pub files: crate::files::Files,
+    // Projects and scripts
+    /// Repository scripts running in threads' terminals.
+    pub scripts: crate::scripts::Scripts,
+    /// Clones running on this machine.
+    pub clones: crate::clone::Clones,
 }
 
 type Waiters = Mutex<HashMap<RequestId, Vec<oneshot::Sender<Outcome>>>>;
@@ -344,6 +350,9 @@ impl<B: Backend> Orchestrator<B> {
             composer,
             // Files panel
             files: crate::files::Files::default(),
+            // Projects and scripts
+            scripts: crate::scripts::Scripts::default(),
+            clones: crate::clone::Clones::default(),
         }))
     }
 
@@ -443,6 +452,8 @@ impl<B: Backend> Orchestrator<B> {
         if matches!(command, Command::ProjectList | Command::AttachmentRead { .. })
             || crate::git::is_read(&command)
             || crate::files::is_read(&command)
+            // Projects and scripts
+            || matches!(&command, Command::Repo(repo) if repo.is_read())
         {
             return self.execute(request, command).await;
         }
@@ -547,6 +558,15 @@ impl<B: Backend> Orchestrator<B> {
                     .map_err(internal)?;
                 // Approvals: a project whose config loads plugins needs the user's choice first.
                 let project_config = self.project_config(&project).await?;
+                // Projects and scripts: so does one whose repo config sets worktrees up; a new
+                // worktree from the current branch starts from it brought up to date.
+                self.scripts_setup_check(&project, &workspace).await?;
+                if matches!(workspace, WorkspaceChoice::NewWorktree { base: None })
+                    && let Err(why) = self.auto_pull(&project).await
+                {
+                    tracing::debug!(project = %project.name, %why, "didn't pull the default branch");
+                }
+                let choice = (workspace.clone(), project.clone());
                 // git: a new worktree is made (or a retry's found) before the session starts in it.
                 // `prepared` holds the repository until the thread is recorded.
                 let config = self.git.config();
@@ -586,7 +606,8 @@ impl<B: Backend> Orchestrator<B> {
                 thread.sidebar.can = crate::manage::abilities(backend.capabilities());
                 let backend_id = backend.id().to_owned();
                 self.approvals.prepared(thread.id.clone());
-                self.with(move |inner, live| {
+                let created = thread.clone();
+                let created_reply = self.with(move |inner, live| {
                     let reply = Reply::Thread {
                         thread: thread.clone(),
                     };
@@ -602,7 +623,12 @@ impl<B: Backend> Orchestrator<B> {
                     inner.sessions.insert(session, thread.id);
                     Ok(reply)
                 })
-                .await
+                .await;
+                // Projects and scripts: the new worktree's setup scripts start.
+                if created_reply.is_ok() {
+                    self.scripts_after_create(&created, &choice.1, &choice.0);
+                }
+                created_reply
             }
             // Composer
             command @ (Command::MessageSend { .. }
@@ -744,6 +770,8 @@ impl<B: Backend> Orchestrator<B> {
             Command::Provider(command) => self.provider(command).await,
             // Files panel
             Command::Files(command) => self.files_command(command).await,
+            // Projects and scripts
+            Command::Repo(command) => self.repo(request, command).await,
             // Commander: its subjects' commands (machines, hubs, captains…) run there, not here.
             _ => Err(RpcError::new(
                 ErrorCode::Unsupported,

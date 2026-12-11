@@ -462,6 +462,20 @@ pub static DEFS: &[Def] = &[
         reach: Reach::Machine,
         words: "worktree name git",
     },
+    // Projects and scripts
+    Def {
+        key: "git.auto_pull",
+        page: Page::SourceControl,
+        section: "Branches",
+        title: "Keep the default branch up to date",
+        about: "When FTLL starts and before it makes a worktree, fast-forward a project's default branch from its upstream, only when it has no commits or changes of its own.",
+        control: Control::Toggle,
+        default: Default::Bool(false),
+        scope: Scope::Commander,
+        levels: Levels::BOTH,
+        reach: Reach::Machine,
+        words: "pull fetch fast forward sync main master upstream",
+    },
     // Diffs
     Def {
         key: "diffs.layout",

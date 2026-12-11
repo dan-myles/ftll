@@ -345,6 +345,9 @@ pub enum Command {
     // Artifacts (H5)
     #[serde(untagged)]
     Artifact(crate::hub::artifact::Command),
+    // Projects and scripts
+    #[serde(untagged)]
+    Repo(crate::repo::Command),
 }
 
 impl Command {
@@ -586,4 +589,7 @@ pub enum Reply {
     // Artifacts (H5)
     #[serde(untagged)]
     Artifact(crate::hub::artifact::Reply),
+    // Projects and scripts
+    #[serde(untagged)]
+    Repo(crate::repo::Reply),
 }

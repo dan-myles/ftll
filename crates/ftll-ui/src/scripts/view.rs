@@ -1,0 +1,769 @@
+//! What scripts, clones and restores draw: the bar's Scripts control and its menu, the clone
+//! dialog, the restore confirmation, and a finished turn's Restore button.
+
+use ftll_protocol::repo::{CloneState, Icon, ScriptRun};
+use ftll_protocol::terminal::Status as RunStatus;
+use ftll_protocol::{Run, RunId};
+use rune::{Align, El, Side, Tx, col, row, text_input};
+
+use crate::app::State;
+use crate::theme::parts::{self, Keys, Look, Tone};
+use crate::theme::{self, Status, Theme, glass, icon, motion, radius, size, space, text};
+use crate::widgets;
+
+/// The bar control's key: the menu opens under it.
+pub const CONTROL: &str = "scripts-control";
+const MENU_WIDTH: f32 = 340.0;
+/// Rows the restore confirmation lists before it says how many more.
+const LISTED: usize = 12;
+
+/// What the bar control shows, hashed into the bar's memo.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ScriptsInfo {
+    pub running: usize,
+    /// The lowest port a running script listens on.
+    pub port: Option<u16>,
+    pub open: bool,
+}
+
+impl State {
+    /// The control, when the selected thread's repository names scripts.
+    pub fn scripts_bar(&self) -> Option<ScriptsInfo> {
+        let thread = self.selected.as_ref()?;
+        let listed = self.scripts.listed.get(thread)?;
+        let any = listed.config.as_ref().is_some_and(|c| !c.scripts.is_empty());
+        if !any && listed.runs.is_empty() {
+            return None;
+        }
+        let running: Vec<&ScriptRun> = self.scripts.running(thread).collect();
+        Some(ScriptsInfo {
+            running: running.len(),
+            port: running.iter().flat_map(|r| r.ports.iter().copied()).min(),
+            open: self.scripts.menu,
+        })
+    }
+}
+
+/// The bar's Scripts control: a terminal glyph and "Scripts", or what runs and where.
+pub fn control(th: &Theme, info: &ScriptsInfo) -> El {
+    let label = match (info.running, info.port) {
+        (0, _) => "Scripts".to_owned(),
+        (_, Some(port)) => format!(":{port}"),
+        (n, None) => format!("{n} running"),
+    };
+    let button = motion::hover(
+        row()
+            .key(CONTROL)
+            .role("button")
+            .label("Project scripts")
+            .focusable(true)
+            .hit()
+            .h(size::CONTROL)
+            .px(space::X2)
+            .gap(space::X1 + 2.0)
+            .center_y()
+            .radius(radius::CONTROL),
+        th.hover,
+    )
+    .children((info.running > 0).then(|| parts::mark(th, Status::Running)))
+    .child(icon::small(&icon::TERMINAL, th.ink2))
+    .child(text::line(th, label, text::UI).color(th.ink2))
+    .on_press(|s: &mut State| s.toggle_scripts_menu());
+    if info.open { glass::lit(th, button) } else { button }
+}
+
+fn icon_of(i: Icon) -> &'static rune::Icon {
+    match i {
+        Icon::Play => &icon::TERMINAL,
+        Icon::Test => &icon::FILE_SEARCH,
+        Icon::Lint => &icon::LIST_FILTER,
+        Icon::Configure => &icon::SETTINGS,
+        Icon::Build => &icon::WRENCH,
+        Icon::Debug => &icon::SEARCH,
+    }
+}
+
+/// A link that opens `url` in the browser.
+fn link(th: &Theme, key: String, label: String, url: String) -> El {
+    parts::link_chip(th, &label, true)
+        .key(key)
+        .label(format!("Open {url}"))
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            if tx.open_url(&url).is_err() {
+                s.scripts.said = Some(format!("Couldn't open {url}"));
+            }
+        })
+}
+
+fn script_row(th: &Theme, script: &ftll_protocol::repo::Script, run: Option<&ScriptRun>) -> El {
+    let id = script.id.clone();
+    let running = run.is_some_and(|r| r.status == RunStatus::Running);
+    let action = if running {
+        let id = id.clone();
+        theme::button(th, &format!("script-stop-{id}"), "Stop", Tone::Quiet)
+            .on_press(move |s: &mut State| s.stop_script(&id))
+    } else {
+        let id = id.clone();
+        theme::button(th, &format!("script-run-{id}"), "Run", Tone::Secondary)
+            .on_press(move |s: &mut State| s.run_script(&id))
+    };
+    let mut links = row()
+        .key(format!("script-links-{id}"))
+        .gap(space::X1)
+        .wrap()
+        .w_full();
+    if let Some(run) = run.filter(|_| running) {
+        for port in &run.ports {
+            links = links.child(link(
+                th,
+                format!("script-port-{id}-{port}"),
+                format!("localhost:{port}"),
+                format!("http://localhost:{port}"),
+            ));
+        }
+        // A preview at one of those ports is that link already.
+        if let Some(url) = &run.preview_url
+            && !run
+                .ports
+                .iter()
+                .any(|p| url.trim_end_matches('/').ends_with(&format!(":{p}")))
+        {
+            links = links.child(link(
+                th,
+                format!("script-preview-{id}"),
+                "Preview".into(),
+                url.clone(),
+            ));
+        }
+    }
+    let show = run.filter(|_| running).map(|run| {
+        let terminal = run.terminal.clone();
+        parts::icon_button_at(th, &icon::TERMINAL, "Show its terminal", size::CHIP)
+            .key(format!("script-show-{id}"))
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| s.show_script(&terminal, tx))
+    });
+    let status = match run.map(|r| r.status) {
+        Some(RunStatus::Running) => Some((Status::Running, "Running".to_owned())),
+        Some(RunStatus::Exited { code: Some(0) }) => Some((Status::Done, "Finished".to_owned())),
+        Some(RunStatus::Exited { code: Some(code) }) => Some((Status::Failed, format!("Exited {code}"))),
+        Some(RunStatus::Exited { code: None }) => Some((Status::Failed, "Stopped".to_owned())),
+        None => None,
+    };
+    col()
+        .key(format!("script-{id}"))
+        .w_full()
+        .px(space::X2)
+        .py(space::X2)
+        .gap(space::X1)
+        .child(
+            row()
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .child(icon::small(icon_of(script.icon), th.ink2))
+                .child(
+                    text::clipped(th, script.name.clone(), text::UI_STRONG)
+                        .color(th.ink)
+                        .grow(1.0)
+                        .shrink(),
+                )
+                .children(status.map(|(st, label)| parts::state(th, st, &label)))
+                .children(show)
+                .child(action),
+        )
+        .child(
+            text::clipped(th, script.command.clone(), text::CODE)
+                .color(th.ink3)
+                .w_full(),
+        )
+        .children(running.then_some(links))
+}
+
+/// The scripts menu, under the bar control.
+fn menu(s: &State, th: &Theme) -> Option<El> {
+    if !s.scripts.menu {
+        return None;
+    }
+    let thread = s.selected.as_ref()?;
+    let listed = s.scripts.listed.get(thread);
+    let mut list = col().key("scripts-list").w_full().gap(1.0);
+    match listed {
+        None => {
+            list = list.child(
+                text::para(th, "Reading this repository's scripts.", text::UI)
+                    .color(th.ink3)
+                    .px(space::X2)
+                    .py(space::X2),
+            );
+        }
+        Some(listed) => {
+            if let Some(config) = &listed.config {
+                list = list.child(
+                    row()
+                        .w_full()
+                        .px(space::X2)
+                        .py(space::X1)
+                        .gap(space::X2)
+                        .center_y()
+                        .child(text::line(th, "Scripts", text::UI_STRONG).color(th.ink))
+                        .child(text::line(th, config.file.clone(), text::CODE).color(th.ink3)),
+                );
+                for script in &config.scripts {
+                    let run = listed.runs.iter().find(|r| r.script == script.id);
+                    list = list.child(script_row(th, script, run));
+                }
+                for skipped in &config.skipped {
+                    list = list.child(
+                        text::para(th, skipped.clone(), text::UI)
+                            .color(th.ink3)
+                            .px(space::X2),
+                    );
+                }
+                if !listed.trusted {
+                    list = list.child(
+                        text::para(
+                            th,
+                            "These come from the repository. They run once you trust this folder; Run asks.",
+                            text::UI,
+                        )
+                        .key("scripts-untrusted")
+                        .color(th.ink3)
+                        .px(space::X2)
+                        .py(space::X1),
+                    );
+                }
+            } else {
+                let words = listed
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "This repository has no ftll.json. Add one at its root to name scripts; FTLL reads T3 Code's t3.json too.".into());
+                list = list.child(
+                    text::para(th, words, text::UI)
+                        .color(th.ink2)
+                        .px(space::X2)
+                        .py(space::X2),
+                );
+            }
+        }
+    }
+    list = list
+        .child(parts::hairline(th).my(space::X1))
+        .child(
+            motion::hover(
+                row()
+                    .key("scripts-pull")
+                    .role("menuitem")
+                    .label("Pull")
+                    .focusable(true)
+                    .hit()
+                    .w_full()
+                    .h(size::ROW)
+                    .px(space::X2)
+                    .gap(space::X2)
+                    .center_y()
+                    .radius(radius::CONTROL),
+                th.hover,
+            )
+            .child(icon::small(&icon::GIT_BRANCH, th.ink2))
+            .child(text::line(th, "Pull", text::UI).color(th.ink).grow(1.0))
+            .child(text::line(th, "fast-forward only", text::FIGURE).color(th.ink3))
+            .on_press(|s: &mut State| s.pull()),
+        )
+        .children(s.scripts.said.clone().map(|said| {
+            text::para(th, said, text::UI)
+                .key("scripts-said")
+                .color(th.ink2)
+                .px(space::X2)
+                .py(space::X1)
+        }));
+    Some(
+        glass::menu(
+            th,
+            col()
+                .key("scripts-menu")
+                .role("menu")
+                .w(MENU_WIDTH)
+                .padding(space::X1 + 1.0),
+        )
+        .motion(motion::FLOAT_IN)
+        .transition(motion::float_in(th))
+        .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
+        .anchored_fit(CONTROL.to_owned(), Side::Bottom, Align::End, space::X1)
+        .raise()
+        .modal(true, State::close_scripts_menu)
+        .child(list),
+    )
+}
+
+fn title(th: &Theme, words: impl Into<String>) -> El {
+    text::para(th, words, text::TITLE).color(th.ink)
+}
+
+fn failed_line(th: &Theme, key: &str, message: String) -> El {
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .gap(space::X2)
+        .center_y()
+        .child(parts::mark(th, Status::Failed))
+        .child(text::para(th, message, text::UI).color(th.ink).grow(1.0).shrink())
+}
+
+/// The clone dialog: where from, on which machine, into which folder; then its progress.
+fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
+    let dialog = s.scripts.clone.as_ref()?;
+    if let Some(job_id) = &dialog.job {
+        let job = s.scripts.clones.iter().find(|j| &j.id == job_id);
+        return Some(clone_progress(th, job_id, job));
+    }
+    let field = text_input(&dialog.url, th.text(text::CODE))
+        .key("clone-url")
+        .label("Repository")
+        .placeholder("https://github.com/owner/name or owner/name", th.ink3)
+        .color(th.ink)
+        .w_full()
+        .px(space::X3)
+        .py(space::X2)
+        .radius(radius::CONTROL)
+        .fill(th.well)
+        .border(1.0, th.line_strong)
+        .single_line()
+        .on_edit(|s: &mut State| match &mut s.scripts.clone {
+            Some(dialog) => &mut dialog.url,
+            None => &mut s.git.scratch,
+        })
+        .on_submit(|s: &mut State, _| s.start_clone());
+    let folder = text_input(&dialog.folder, th.text(text::CODE))
+        .key("clone-folder")
+        .label("Folder")
+        .placeholder("~/Developer", th.ink3)
+        .color(th.ink)
+        .w_full()
+        .px(space::X3)
+        .py(space::X2)
+        .radius(radius::CONTROL)
+        .fill(th.well)
+        .border(1.0, th.line_strong)
+        .single_line()
+        .on_edit(|s: &mut State| match &mut s.scripts.clone {
+            Some(dialog) => &mut dialog.folder,
+            None => &mut s.git.scratch,
+        })
+        .on_submit(|s: &mut State, _| s.start_clone());
+    // The picker: the machine's repositories that match what is typed.
+    let typed = dialog.url.text.trim().to_lowercase();
+    let mut picker = col().key("clone-repos").w_full().gap(1.0);
+    let mut shown = 0;
+    for repo in dialog
+        .repos
+        .iter()
+        .filter(|r| typed.is_empty() || r.name.to_lowercase().contains(&typed))
+        .take(6)
+    {
+        shown += 1;
+        let url = repo.url.clone();
+        picker = picker.child(
+            motion::hover(
+                row()
+                    .key(format!("clone-repo-{}", repo.name))
+                    .role("button")
+                    .label(repo.name.clone())
+                    .focusable(true)
+                    .hit()
+                    .w_full()
+                    .h(size::ROW)
+                    .px(space::X2)
+                    .gap(space::X2)
+                    .center_y()
+                    .radius(radius::CONTROL),
+                th.hover,
+            )
+            .child(
+                text::clipped(th, repo.name.clone(), text::UI)
+                    .color(th.ink)
+                    .shrink(),
+            )
+            .child(
+                text::clipped(th, repo.description.clone(), text::UI)
+                    .color(th.ink3)
+                    .grow(1.0)
+                    .shrink(),
+            )
+            .children(
+                repo.private
+                    .then(|| text::line(th, "Private", text::FIGURE).color(th.ink3)),
+            )
+            .on_press(move |s: &mut State| s.pick_repo(url.clone())),
+        );
+    }
+    let picker_note = match (&dialog.repos_why, shown) {
+        (Some(why), _) => Some(why.clone()),
+        (None, 0) if dialog.repos.is_empty() => {
+            Some("Looking for your GitHub repositories on this machine.".to_owned())
+        }
+        _ => None,
+    };
+    // Machines, when there is more than one to choose from.
+    let machines: Vec<(Option<ftll_protocol::MachineId>, String)> = s
+        .store
+        .fleet
+        .as_ref()
+        .map(|fleet| {
+            fleet
+                .machines
+                .iter()
+                .filter(|m| m.machine.status == ftll_protocol::machine::MachineStatus::Online)
+                .map(|m| (Some(m.machine.id.clone()), m.machine.name.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let home = s.store.fleet.as_ref().and_then(|f| f.home.clone());
+    let chooser = (machines.len() > 1).then(|| {
+        // No choice made: the home machine, where a new project goes by default.
+        let on = machines
+            .iter()
+            .position(|(id, _)| dialog.machine == *id || (dialog.machine.is_none() && *id == home))
+            .unwrap_or(0);
+        let names: Vec<&str> = machines.iter().map(|(_, name)| name.as_str()).collect();
+        let ids: Vec<Option<ftll_protocol::MachineId>> = machines.iter().map(|(id, _)| id.clone()).collect();
+        row()
+            .key("clone-machines")
+            .w_full()
+            .gap(space::X3)
+            .center_y()
+            .child(text::line(th, "On", text::UI).color(th.ink2))
+            .child(parts::segmented_with(
+                th,
+                "clone-machine",
+                &names,
+                on,
+                move |s: &mut State, i| s.clone_on(ids[i].clone()),
+            ))
+    });
+    let busy = dialog.starting.is_some();
+    let go = parts::Button::new("Clone")
+        .tone(Tone::Primary)
+        .keys(Keys::Return)
+        .look(if busy {
+            Look::Busy
+        } else if dialog.url.text.trim().is_empty() {
+            Look::Disabled
+        } else {
+            Look::Rest
+        })
+        .build(th)
+        .key("clone-go")
+        .on_press(State::start_clone);
+    Some(
+        col()
+            .key("clone-dialog")
+            .role("dialog")
+            .label("Clone a repository")
+            .w(size::DIALOG)
+            .gap(space::X3)
+            .child(title(th, "Clone a repository"))
+            .child(
+                text::para(
+                    th,
+                    "It clones on the machine you choose, then opens as a project there. Closing this keeps it going.",
+                    text::READ,
+                )
+                .color(th.ink2),
+            )
+            .child(field)
+            .child(picker)
+            .children(picker_note.map(|note| text::para(th, note, text::UI).key("clone-repos-note").color(th.ink3)))
+            .children(chooser)
+            .child(text::line(th, "Into", text::UI).color(th.ink2))
+            .child(folder)
+            .children(dialog.error.clone().map(|e| failed_line(th, "clone-error", e)))
+            .child(
+                row()
+                    .w_full()
+                    .pt(space::X2)
+                    .gap(space::X2)
+                    .justify_end()
+                    .child(
+                        theme::button_keys(th, "clone-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
+                            .on_press(State::close_clone),
+                    )
+                    .child(go),
+            ),
+    )
+}
+
+fn clone_progress(th: &Theme, id: &str, job: Option<&ftll_protocol::repo::CloneJob>) -> El {
+    let name = job
+        .and_then(|j| ftll_protocol::repo::repo_name(&j.url))
+        .unwrap_or_else(|| "the repository".into());
+    let (state, words) = match job.map(|j| j.state) {
+        Some(CloneState::Done) => (Status::Done, format!("Cloned {name}")),
+        Some(CloneState::Failed) => (Status::Failed, format!("Couldn't clone {name}")),
+        Some(CloneState::Cancelled) => (Status::Idle, format!("Stopped cloning {name}")),
+        _ => (Status::Running, format!("Cloning {name}")),
+    };
+    let running = job.is_none_or(|j| j.state == CloneState::Running);
+    let stage = job.map(|j| j.stage.label()).unwrap_or("Connecting");
+    let percent = job.and_then(|j| j.percent);
+    let progress = percent.map_or(0.0, |p| f32::from(p) / 100.0);
+    let mut body = col().key("clone-progress").w_full().gap(space::X3);
+    if running {
+        body = body.child(parts::progress(th, 9101, progress, true, 0)).child(
+            row()
+                .w_full()
+                .gap(space::X2)
+                .child(text::line(th, stage, text::UI).color(th.ink2).grow(1.0))
+                .children(percent.map(|p| text::line(th, format!("{p}%"), text::FIGURE).color(th.ink3))),
+        );
+    }
+    if let Some(job) = job {
+        body = body.child(
+            text::clipped(th, job.path.clone(), text::CODE)
+                .color(th.ink3)
+                .w_full(),
+        );
+        if let Some(error) = &job.error {
+            body = body.child(failed_line(th, "clone-failed", error.clone()));
+        }
+    }
+    let buttons = if running {
+        vec![
+            theme::button(th, "clone-hide", "Hide", Tone::Quiet).on_press(State::close_clone),
+            theme::button(th, "clone-stop", "Stop clone", Tone::Secondary).on_press(State::cancel_clone),
+        ]
+    } else {
+        vec![
+            theme::button_keys(th, "clone-close", "Close", Tone::Secondary, Keys::Text("esc"))
+                .on_press(State::close_clone),
+        ]
+    };
+    col()
+        .key(format!("clone-job-{id}"))
+        .role("dialog")
+        .label(words.clone())
+        .w(size::DIALOG)
+        .gap(space::X4)
+        .child(
+            row()
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .child(parts::mark(th, state))
+                .child(title(th, words)),
+        )
+        .child(body)
+        .child(
+            row()
+                .w_full()
+                .pt(space::X2)
+                .gap(space::X2)
+                .justify_end()
+                .children(buttons),
+        )
+}
+
+fn change_word(change: ftll_protocol::git::FileChange) -> &'static str {
+    use ftll_protocol::git::FileChange as F;
+    match change {
+        F::Added => "brought back",
+        F::Deleted => "removed",
+        _ => "restored",
+    }
+}
+
+/// The restore confirmation: every file that changes, and plainly whose work goes.
+fn restore_dialog(s: &State, th: &Theme) -> Option<El> {
+    let restore = s.scripts.restore.as_ref()?;
+    if let Some(error) = &restore.error {
+        return Some(
+            col()
+                .key("restore-dialog")
+                .role("dialog")
+                .label("Restore files")
+                .w(size::DIALOG)
+                .gap(space::X3)
+                .child(title(th, "Couldn't restore these files"))
+                .child(failed_line(th, "restore-error", error.clone()))
+                .child(
+                    row().w_full().pt(space::X2).justify_end().child(
+                        theme::button_keys(th, "restore-close", "Close", Tone::Secondary, Keys::Text("esc"))
+                            .on_press(State::close_restore),
+                    ),
+                ),
+        );
+    }
+    let plan = restore.plan.as_ref()?;
+    let total = plan.files.len() + plan.more as usize;
+    if total == 0 {
+        return Some(
+            col()
+                .key("restore-dialog")
+                .role("dialog")
+                .label("Restore files")
+                .w(size::DIALOG)
+                .gap(space::X3)
+                .child(title(th, "Nothing to restore"))
+                .child(
+                    text::para(
+                        th,
+                        "The files are already as they were before this turn.",
+                        text::READ,
+                    )
+                    .color(th.ink2),
+                )
+                .child(
+                    row().w_full().pt(space::X2).justify_end().child(
+                        theme::button_keys(th, "restore-close", "Close", Tone::Secondary, Keys::Text("esc"))
+                            .on_press(State::close_restore),
+                    ),
+                ),
+        );
+    }
+    let mut lines = col().key("restore-files").w_full().gap(1.0);
+    for file in plan.files.iter().take(LISTED) {
+        lines = lines.child(
+            row()
+                .key(format!("restore-file-{}", file.path))
+                .w_full()
+                .h(size::TOOL_LINE)
+                .gap(space::X2)
+                .center_y()
+                .child(
+                    text::clipped(th, file.path.clone(), text::CODE)
+                        .color(th.ink)
+                        .grow(1.0)
+                        .shrink(),
+                )
+                .children(
+                    file.yours
+                        .then(|| text::line(th, "your edits", text::FIGURE).color(th.ink2)),
+                )
+                .child(text::line(th, change_word(file.change), text::FIGURE).color(th.ink3)),
+        );
+    }
+    let left = total.saturating_sub(LISTED);
+    if left > 0 {
+        lines = lines.child(text::line(th, format!("and {left} more"), text::UI).color(th.ink3));
+    }
+    let n = |count: usize, one: &str, many: &str| format!("{count} {}", if count == 1 { one } else { many });
+    let mut about = format!("{} go back to before this turn.", n(total, "file", "files"));
+    if plan.later_turns > 0 {
+        about.push_str(&format!(
+            " Changes from {} after it go too.",
+            n(plan.later_turns as usize, "later turn", "later turns")
+        ));
+    }
+    about.push_str(" Your current versions are saved; you can undo this.");
+    // Not a warning: nothing is lost. It says which files hold the user's own edits.
+    let yours = (plan.yours > 0).then(|| {
+        text::para(
+            th,
+            format!(
+                "{} {} your own edits since the last turn ended. {} saved too.",
+                n(plan.yours as usize, "file", "files"),
+                if plan.yours == 1 { "has" } else { "have" },
+                if plan.yours == 1 { "It is" } else { "They are" },
+            ),
+            text::UI,
+        )
+        .key("restore-yours")
+        .color(th.ink2)
+    });
+    let label = format!("Restore {}", n(total, "file", "files"));
+    let go = parts::Button::new(label)
+        .tone(Tone::Primary)
+        .look(if restore.busy() { Look::Busy } else { Look::Rest })
+        .build(th)
+        .key("restore-yes")
+        .on_press(State::confirm_restore);
+    Some(
+        col()
+            .key("restore-dialog")
+            .role("dialog")
+            .label("Restore files to before this turn")
+            .w(size::DIALOG)
+            .gap(space::X3)
+            .child(title(th, "Restore files to before this turn?"))
+            .child(text::para(th, about, text::READ).color(th.ink2))
+            .children(yours)
+            .child(lines)
+            .child(
+                row()
+                    .w_full()
+                    .pt(space::X2)
+                    .gap(space::X2)
+                    .justify_end()
+                    .child(
+                        theme::button_keys(th, "restore-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
+                            .on_press(State::close_restore),
+                    )
+                    .child(go),
+            ),
+    )
+}
+
+fn close_dialogs(s: &mut State) {
+    s.close_clone();
+    s.close_restore();
+}
+
+/// The menu and the dialogs, over the window.
+pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
+    let mut out: Vec<El> = menu(s, th).into_iter().collect();
+    let leaving = s.appearance.blur.holder() == Some(super::GLASS);
+    if s.scripts.dialog() || leaving {
+        let th = glass::admitted(th, s.scripts.admission);
+        let th = &th;
+        let content = clone_dialog(s, th).or_else(|| restore_dialog(s, th));
+        out.push(widgets::sheet(
+            th,
+            "scripts-dialog",
+            super::GLASS,
+            content,
+            close_dialogs,
+            State::admit_scripts,
+        ));
+    }
+    out
+}
+
+/// Escape closes the menu or a dialog.
+pub fn on_key(s: &mut State, key: &rune::KeyEvent, _: &mut Tx) -> bool {
+    if key.key != rune::Key::Escape {
+        return false;
+    }
+    if s.scripts.menu {
+        s.scripts.menu = false;
+        return true;
+    }
+    if s.scripts.dialog() {
+        close_dialogs(s);
+        return true;
+    }
+    false
+}
+
+/// A finished turn's Restore: what restoring its files would change, to confirm.
+pub fn restore_button(th: &Theme, run: &Run) -> El {
+    let id: RunId = run.id.clone();
+    parts::icon_button_at(th, &icon::UNDO_2, "Restore files to before this turn", size::CHIP)
+        .key(format!("restore-{}", run.id))
+        .on_press(move |s: &mut State| s.review_restore(id.clone()))
+}
+
+/// A restore's notice: Undo restore, naming the versions it saved.
+pub fn undo_restore(th: &Theme, thread: &ftll_protocol::ThreadId, notice: &str) -> Option<El> {
+    let kept = ftll_protocol::repo::restore_ref(notice)?.to_owned();
+    let thread = thread.clone();
+    Some(
+        theme::button(th, &format!("undo-{kept}"), "Undo restore", Tone::Quiet)
+            .on_press(move |s: &mut State| s.undo_restore(thread.clone(), kept.clone())),
+    )
+}
+
+/// The sidebar's Clone a repository.
+pub fn clone_button(th: &Theme) -> El {
+    parts::icon_button_at(th, &icon::GIT_BRANCH, "Clone a repository", size::ICON_BUTTON)
+        .key("clone-open")
+        .on_press(|s: &mut State| s.open_clone())
+}

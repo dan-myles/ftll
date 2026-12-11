@@ -174,6 +174,13 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("thread.new", Action("thread", "launch")),
     ("thread.newScratch", Action("project", "scratch")),
     ("project.add", Action("project", "add")),
+    // Projects and scripts (U5)
+    ("project.clone", Action("project", "clone")),
+    ("scripts.show", Action("project", "scripts")),
+    ("git.pull", Action("git", "pull")),
+    ("git.init", Action("project", "init")),
+    ("git.restore", Action("git", "restore")),
+    ("git.restore_undo", Action("git", "restore_undo")),
     ("thread.rename", Action("thread", "rename")),
     ("thread.pin", Action("thread", "organize")),
     ("thread.settle", Action("thread", "settle")),

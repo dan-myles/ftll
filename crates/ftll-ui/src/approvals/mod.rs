@@ -91,6 +91,8 @@ impl Ui {
                     && matches!(
                         command,
                         Command::ThreadCreate { .. } | Command::MessageSend { .. }
+                            // Projects and scripts: a repository's scripts wait on the same choice.
+                            | Command::Repo(ftll_protocol::repo::Command::ScriptsRun { .. })
                     )
                 {
                     self.trust = Some(trust::Ask {
@@ -455,6 +457,10 @@ impl State {
         match command {
             Command::ThreadCreate { project, .. } => Some(project.clone()),
             Command::MessageSend { thread, .. } => Some(self.store.shell.thread(thread)?.project.clone()),
+            // Projects and scripts
+            Command::Repo(ftll_protocol::repo::Command::ScriptsRun { thread, .. }) => {
+                Some(self.store.shell.thread(thread)?.project.clone())
+            }
             _ => None,
         }
     }
@@ -463,6 +469,10 @@ impl State {
     pub(crate) fn retry(&mut self, command: Command) {
         match command {
             Command::ThreadCreate { project, .. } => self.new_thread(project),
+            // Projects and scripts: its answer shows in the scripts menu.
+            Command::Repo(ftll_protocol::repo::Command::ScriptsRun { thread, script }) => {
+                self.run_script_in(thread, &script);
+            }
             command => {
                 self.send(command);
             }

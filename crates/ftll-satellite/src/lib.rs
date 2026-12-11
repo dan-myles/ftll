@@ -18,6 +18,8 @@
 //! - [`terminal`]: integrated terminals: PTYs in a thread's workspace, served on lanes.
 //! - [`files`]: a workspace's files: the tree, reads, small saves, file and content search, and
 //!   opening one in an editor.
+//! - [`scripts`]: a repository's own config and scripts, run in a thread's terminals.
+//! - [`clone`]: cloning a repository as a new project, as a job on this machine.
 //! - [`uplink`]: dialing the commander, registering, and serving it this machine's log.
 //! - [`trust`]: how this satellite reaches its commander and proves who it is.
 //! - [`layout`]: where `ftll up` keeps this satellite's data, and moving the old layout there.
@@ -32,6 +34,8 @@ pub mod approvals;
 pub mod artifacts;
 pub mod attachments;
 pub mod backends;
+// Projects and scripts
+pub mod clone;
 pub mod config;
 // BYOK (K1)
 pub mod credentials;
@@ -49,6 +53,8 @@ pub mod mcp;
 pub mod orchestrator;
 pub mod projects;
 pub mod queue;
+// Projects and scripts
+pub mod scripts;
 pub mod server;
 // Settings and providers
 pub mod settings;
@@ -393,6 +399,14 @@ where
     tokio::spawn(orchestrator.clone().keep_checkpoints());
     // Composer: messages admitted before a restart that the backend may not have.
     tokio::spawn(orchestrator.clone().resume_outbox());
+    // Projects and scripts: settle scripts follow the log; clones a stop cut short end, and
+    // `clone.repos` asks the same `gh` pull requests use.
+    tokio::spawn(orchestrator.clone().keep_scripts());
+    orchestrator.clones.configure(clone::Config {
+        gh: std::env::var_os("FTLL_GH").map(Into::into),
+        ..clone::Config::default()
+    });
+    orchestrator.recover_clones().await;
     // Loadouts
     let uplink_slot = mcp::UplinkSlot::default();
     let applier = {

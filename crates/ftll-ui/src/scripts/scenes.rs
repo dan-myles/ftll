@@ -1,0 +1,261 @@
+//! Snapshots of projects and scripts: the clone dialog and a clone under way, the scripts menu,
+//! a running script with its port, the restore confirmation, and review comments on a diff
+//! waiting in the composer.
+
+use ftll_protocol::git::FileChange;
+use ftll_protocol::machine::{Fleet, FleetMachine, Machine, MachineStatus};
+use ftll_protocol::repo::{
+    CloneJob, CloneStage, CloneState, HostRepo, Icon, RepoConfig, RestoreFile, RestorePlan, Script,
+    ScriptRun, Scripts, Why,
+};
+use ftll_protocol::terminal::{Status, TerminalId};
+use ftll_protocol::{MachineId, ThreadId};
+use rune::TextEdit;
+use rune_kit::diff::{LineRange, LineRef, Side};
+
+use super::{CloneDialog, Restore};
+use crate::app::State;
+
+const THREAD: &str = "t-stream";
+
+fn machine(id: &str, name: &str) -> FleetMachine {
+    FleetMachine {
+        machine: Machine {
+            id: MachineId(id.into()),
+            name: name.into(),
+            os: "macos".into(),
+            arch: "aarch64".into(),
+            software: "ftll 0.1.0".into(),
+            log: "log_1".into(),
+            status: MachineStatus::Online,
+            last_seen: crate::scenes::SCENE_EPOCH,
+            load: None,
+            route: None,
+            label: None,
+            diverged: None,
+        },
+        history: Vec::new(),
+        backend: None,
+        config: None,
+    }
+}
+
+fn fleet(s: &mut State) {
+    s.store.fleet = Some(Fleet {
+        commander: "studio".into(),
+        home: Some(MachineId("studio".into())),
+        machines: vec![machine("studio", "studio"), machine("devbox", "devbox")],
+        devices: Vec::new(),
+        admin: true,
+    });
+}
+
+fn repos() -> Vec<HostRepo> {
+    vec![
+        HostRepo {
+            name: "octocat/Hello-World".into(),
+            description: "My first repository on GitHub".into(),
+            url: "https://github.com/octocat/Hello-World".into(),
+            private: false,
+        },
+        HostRepo {
+            name: "octocat/Spoon-Knife".into(),
+            description: "This repo is for demonstration purposes only".into(),
+            url: "https://github.com/octocat/Spoon-Knife".into(),
+            private: false,
+        },
+        HostRepo {
+            name: "octocat/linguist".into(),
+            description: "Language savant".into(),
+            url: "https://github.com/octocat/linguist".into(),
+            private: true,
+        },
+    ]
+}
+
+pub fn clone_dialog(s: &mut State) {
+    crate::scenes::streaming(s);
+    fleet(s);
+    s.scripts.clone = Some(CloneDialog {
+        url: TextEdit::new("octocat/"),
+        repos: repos(),
+        ..CloneDialog::default()
+    });
+}
+
+pub fn clone_progress(s: &mut State) {
+    crate::scenes::streaming(s);
+    let job = CloneJob {
+        id: "clone-1".into(),
+        machine: Some(MachineId("studio".into())),
+        url: "https://github.com/octocat/Hello-World".into(),
+        path: "/Users/you/Developer/Hello-World".into(),
+        state: CloneState::Running,
+        stage: CloneStage::Receiving,
+        percent: Some(64),
+        detail: Some("Receiving objects:  64% (9/14)".into()),
+        project: None,
+        error: None,
+        started_at: crate::scenes::SCENE_EPOCH,
+        ended_at: None,
+    };
+    s.scripts.clones = vec![job];
+    s.follow_clone("clone-1".into());
+}
+
+fn config() -> RepoConfig {
+    RepoConfig {
+        file: "ftll.json".into(),
+        scripts: vec![
+            Script {
+                id: "setup".into(),
+                name: "Setup".into(),
+                command: "pnpm install".into(),
+                icon: Icon::Configure,
+                run_on_worktree_create: true,
+                run_on_settle: false,
+                stop_on_settle: false,
+                preview_url: None,
+            },
+            Script {
+                id: "dev".into(),
+                name: "Dev".into(),
+                command: "pnpm dev --port 5173".into(),
+                icon: Icon::Play,
+                run_on_worktree_create: false,
+                run_on_settle: false,
+                stop_on_settle: true,
+                preview_url: Some("http://localhost:5173".into()),
+            },
+            Script {
+                id: "test".into(),
+                name: "Test".into(),
+                command: "cargo test --workspace".into(),
+                icon: Icon::Test,
+                run_on_worktree_create: false,
+                run_on_settle: false,
+                stop_on_settle: false,
+                preview_url: None,
+            },
+        ],
+        skipped: Vec::new(),
+    }
+}
+
+fn listed(s: &mut State, runs: Vec<ScriptRun>) {
+    crate::scenes::streaming(s);
+    let thread: ThreadId = THREAD.into();
+    s.scripts.listed.insert(
+        thread.clone(),
+        Scripts {
+            config: Some(config()),
+            error: None,
+            trusted: true,
+            runs,
+        },
+    );
+    // Listed already: a scene's poll doesn't ask.
+    s.scripts.asked = Some((thread, f64::MAX / 2.0));
+}
+
+pub fn menu(s: &mut State) {
+    listed(
+        s,
+        vec![ScriptRun {
+            script: "setup".into(),
+            name: "Setup".into(),
+            terminal: TerminalId::parse("script-setup").expect("an id"),
+            status: Status::Exited { code: Some(0) },
+            ports: Vec::new(),
+            preview_url: None,
+            why: Why::WorktreeCreated,
+            started_at: crate::scenes::SCENE_EPOCH,
+        }],
+    );
+    s.scripts.menu = true;
+}
+
+pub fn running(s: &mut State) {
+    listed(
+        s,
+        vec![ScriptRun {
+            script: "dev".into(),
+            name: "Dev".into(),
+            terminal: TerminalId::parse("script-dev").expect("an id"),
+            status: Status::Running,
+            ports: vec![5173, 24678],
+            preview_url: Some("http://localhost:5173".into()),
+            why: Why::User,
+            started_at: crate::scenes::SCENE_EPOCH,
+        }],
+    );
+    s.scripts.menu = true;
+}
+
+pub fn restore(s: &mut State) {
+    crate::scenes::streaming(s);
+    let run = s
+        .thread()
+        .and_then(|v| v.runs.last())
+        .map(|r| r.id.clone())
+        .unwrap_or_else(|| "r1".into());
+    let file = |path: &str, change, yours| RestoreFile {
+        path: path.into(),
+        change,
+        yours,
+    };
+    s.scripts.restore = Some(Restore {
+        thread: THREAD.into(),
+        run: run.clone(),
+        asking: None,
+        plan: Some(RestorePlan {
+            run,
+            now: "4b825dc".into(),
+            files: vec![
+                file("notes/plan.md", FileChange::Modified, true),
+                file("crates/ftll-commander/src/outbox.rs", FileChange::Modified, false),
+                file(
+                    "crates/ftll-commander/src/captain.rs",
+                    FileChange::Modified,
+                    false,
+                ),
+                file(
+                    "crates/ftll-protocol/src/decision.rs",
+                    FileChange::Modified,
+                    false,
+                ),
+                file("docs/outbox.md", FileChange::Deleted, false),
+                file("docs/old-outbox.md", FileChange::Added, false),
+            ],
+            more: 0,
+            yours: 1,
+            later_turns: 0,
+        }),
+        restoring: None,
+        error: None,
+    });
+}
+
+pub fn review(s: &mut State) {
+    crate::git::scenes::diff_turn(s);
+    s.composer.set_draft("Tighten these before we ship.");
+    let path = "crates/ftll-commander/src/outbox.rs".to_owned();
+    s.scripts.review.draft = Some(super::review::Draft {
+        thread: THREAD.into(),
+        path: path.clone(),
+        range: LineRange {
+            file: 0,
+            start: LineRef::new(Side::New, 42),
+            end: LineRef::new(Side::New, 44),
+        },
+        field: TextEdit::new("Say why a missing decision is no effect, not an error"),
+    });
+    s.review_save();
+    s.scripts.review.draft = Some(super::review::Draft {
+        thread: THREAD.into(),
+        path,
+        range: LineRange::line(0, LineRef::new(Side::New, 46)),
+        field: TextEdit::new("Name the field"),
+    });
+    s.review_sync();
+}

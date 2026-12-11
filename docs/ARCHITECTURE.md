@@ -77,6 +77,7 @@ which is how "the commander never runs a model" is enforced by the build.
 | `git` | Where a thread works (`Workspace`, `WorkspaceChoice` on `thread.create`), its `GitStatus` (on the thread stream as `StreamItem::Git`), branches, worktrees, diff kinds and commits; `git.*` commands (protocol 8). Git actions and pull requests: `git.message`, `git.action`, `git.forge`, `git.pr_*`, `ThreadPr` on `Thread::pr` with the `thread.pr_*` events (protocol 16) |
 | `settings` | Every setting as data (`DEFS`: type, default, device or commander scope, where it may be overridden, what reads it), values with the override chain (project, then machine, then everywhere, then the default), search, `settings.*` commands, and `MachineSettings` in each config bundle (protocol 27) |
 | `provider` | One machine's providers, accounts and models as its harness reports them, and its own sign-in flow: `provider.*`, forwarded by the commander to the machine named (protocol 27) |
+| `repo` | A repository's own config (`ftll.json`, else `t3.json`) and its scripts' runs with their ports; clone jobs; `scripts.*`, `clone.*`, `git.pull`, `git.init`, `git.restore_plan`, `git.restore`, `git.restore_undo` (protocol 43) |
 | `terminal` | Terminal ids and sizes, `TerminalInfo`, the frames on a terminal's lane (output, reset with a mode preamble, resize, exit, close) and their bounds; `terminal_*` requests (protocol 15) |
 | `files` | A workspace's files by `Scope` (a thread's checkout or a project's folder): `files.list`, `files.read` (text, image, or a refusal for binary and large files), `files.write` (only over the hash it was read with), `files.find` (fuzzy, from the machine's index), `files.editors` and `files.open` ("Open in" on the machine that has the file); content search as `subscribe_grep` with `StreamItem::Grep` batches |
 
@@ -193,6 +194,8 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
 | `terminal` | Integrated terminals: a PTY per terminal in its thread's workspace, bounded history, attaches on lanes (below) |
 | `queue`, `attachments` | The composer: messages held until a run completes, attachments checked and resolved on this machine; its `@` file search is `files` below |
 | `files` | Workspace files (below): the tree, reads, small saves, the one file index (Go to file and the composer's `@` both search it), content search and "Open in" |
+| `scripts` | A repository's scripts in a thread's terminals (`script-<id>`), only once its project is trusted; setup on worktree create, settle scripts as turns end, the ports a running one listens on (`scripts/ports.rs`) |
+| `clone` | Clones as jobs on this machine: progress read from `git clone --progress`, cancel by process group, the folder reserved first and removed on failure, jobs a restart cut short ended (`clone_jobs`) |
 
 - **Event log** (`crates/ftll-store`): every change is an event appended with a `Seq`, and the
   projections it changes are written in the same transaction (`Store::begin` → `Append`), with any
@@ -387,6 +390,12 @@ beside an agent using git in the same checkout. What git prints is read by pure 
   files in, ignored ones out, the real index untouched), kept by `refs/ftll/checkpoints/<thread>/<seq>`
   and recorded in `git_checkpoints` (satellite migration 4). A turn's diff is the checkpoint before
   it against its own, or against the workspace now while it runs.
+- **Pull and restore** (`pull`, `restore`): `git.pull` fast-forwards only, under the repository's
+  lock; `git.auto_pull` keeps a default branch up to date when nothing of the user's is in the way.
+  A restore puts a thread's files back as its checkpoint before a turn had them, if they are still
+  as the plan the user confirmed saw them; the versions it replaces are saved under
+  `refs/ftll/restores/<thread>/<n>` and recorded (`git_restores`) first, so Undo restore puts them
+  back and a crash mid-restore is finished by the same request.
 - **Diffs**: a turn, uncommitted changes (HEAD against the workspace, untracked files included),
   the branch against where it left its base (`origin`'s default branch, else `main` or `master`),
   or one commit against its first parent; renames found, binary files marked. A diff over 1 MB

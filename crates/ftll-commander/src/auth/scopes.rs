@@ -184,6 +184,10 @@ fn command_scope(command: &Command) -> Scope {
         // Artifacts (H5): reading, previews and links are reading; every change is the user's.
         Command::Artifact(command) if command.changes() => Scope::Operate,
         Command::Artifact(_) => Scope::Read,
+        // Projects and scripts: reading scripts, clones, repositories and a restore's plan needs
+        // `read`; running scripts, cloning, pulling and restoring files is operating.
+        Command::Repo(command) if command.is_read() => Scope::Read,
+        Command::Repo(_) => Scope::Operate,
     }
 }
 

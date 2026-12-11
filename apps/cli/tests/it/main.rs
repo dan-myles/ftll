@@ -18,6 +18,8 @@ mod e2e_hub;
 mod e2e_memory;
 // Outbox and the decision queue
 mod e2e_outbox;
+// Projects and scripts
+mod e2e_repo;
 mod e2e_transcript;
 mod e2e_two_satellites;
 // Agents' visuals (V1)

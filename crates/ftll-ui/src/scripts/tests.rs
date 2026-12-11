@@ -1,0 +1,411 @@
+//! Scripts, clones, restores and review comments driven like a user on a headless runtime, with
+//! a recorder standing in for the commander.
+
+use std::sync::{Arc, Mutex};
+
+use ftll_client::{Outbox, Update};
+use ftll_protocol::git::FileChange;
+use ftll_protocol::repo::{
+    self, CloneJob, CloneStage, CloneState, HostRepo, RestoreFile, RestorePlan, Restored, ScriptRun, Why,
+};
+use ftll_protocol::terminal::{Status, TerminalId};
+use ftll_protocol::{Command, ErrorCode, ProjectTrust, Reply, RequestId, RpcError, ThreadId};
+use rune::{Env, Runtime};
+use rune_kit::diff::{LineRange, LineRef, Side};
+
+use crate::app::{self, State};
+use crate::view;
+
+#[derive(Default)]
+struct Recorder {
+    sent: Mutex<Vec<(RequestId, Command)>>,
+}
+
+impl Outbox for Recorder {
+    fn send(&self, command: Command) -> RequestId {
+        let mut sent = self.sent.lock().unwrap();
+        let id = RequestId(format!("r{}", sent.len() + 1));
+        sent.push((id.clone(), command));
+        id
+    }
+
+    fn watch(&self, _: ThreadId) {}
+
+    fn unwatch(&self, _: ThreadId) {}
+}
+
+impl Recorder {
+    fn last(&self, pick: impl Fn(&Command) -> bool) -> (RequestId, Command) {
+        let sent = self.sent.lock().unwrap();
+        sent.iter()
+            .rev()
+            .find(|(_, c)| pick(c))
+            .cloned()
+            .expect("a matching command was sent")
+    }
+}
+
+fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
+    let recorder = Arc::new(Recorder::default());
+    let mut state = State::default();
+    scene(&mut state);
+    state.outbox = Some(recorder.clone());
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, (1440.0, 900.0), env);
+    rt.on_key = Some(app::on_key);
+    rt.poll = Some(app::poll);
+    rt.frame(0.0);
+    (rt, recorder)
+}
+
+fn step(rt: &mut Runtime<State>) {
+    rt.frame(1.0 / 60.0);
+}
+
+fn press(rt: &mut Runtime<State>, key: &str) {
+    assert!(rt.find(key).is_some(), "{key} is on screen");
+    rt.click(key);
+    step(rt);
+}
+
+fn answer(rt: &mut Runtime<State>, request: &RequestId, outcome: Result<Reply, RpcError>) {
+    let update = match outcome {
+        Ok(reply) => Update::Replied {
+            request: request.clone(),
+            reply,
+        },
+        Err(error) => Update::Failed {
+            request: request.clone(),
+            command: None,
+            error,
+        },
+    };
+    rt.update(move |s, _| s.apply(update));
+    step(rt);
+}
+
+fn is_repo(c: &Command, f: impl Fn(&repo::Command) -> bool) -> bool {
+    matches!(c, Command::Repo(r) if f(r))
+}
+
+/// A script runs from the menu, its ports show as links and in the bar, and Stop ends it. Run on
+/// a project not yet trusted brings up the trust card, which runs it once the user trusts it.
+#[test]
+fn the_scripts_menu_runs_a_script_shows_its_port_and_stops_it() {
+    let (mut rt, sent) = runtime(|s| {
+        super::scenes::menu(s);
+        s.scripts.menu = false;
+    });
+    press(&mut rt, super::view::CONTROL);
+    assert!(rt.find("scripts-menu").is_some());
+    press(&mut rt, "script-run-dev");
+    let (first, command) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::ScriptsRun { .. })));
+    // The project isn't trusted: the card asks, and the run goes again once it's answered.
+    let untrusted = Update::Failed {
+        request: first,
+        command: Some(command.clone()),
+        error: RpcError::new(
+            ErrorCode::Untrusted,
+            "This repository's ftll.json runs scripts on this machine",
+        ),
+    };
+    rt.update(move |s, _| s.apply(untrusted));
+    step(&mut rt);
+    assert!(rt.find("trust-card").is_some(), "the trust card asks");
+    press(&mut rt, "trust-yes");
+    let (trusting, trust) = sent.last(|c| matches!(c, Command::ProjectTrustSet { .. }));
+    assert!(matches!(
+        trust,
+        Command::ProjectTrustSet {
+            trust: ProjectTrust::Trusted,
+            ..
+        }
+    ));
+    answer(&mut rt, &trusting, Ok(Reply::Accepted));
+    let (second, again) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::ScriptsRun { .. })));
+    assert_eq!(again, command, "the same run, sent again");
+
+    let run = ScriptRun {
+        script: "dev".into(),
+        name: "Dev".into(),
+        terminal: TerminalId::parse("script-dev").unwrap(),
+        status: Status::Running,
+        ports: vec![5173],
+        preview_url: Some("http://localhost:5173".into()),
+        why: Why::User,
+        started_at: 1,
+    };
+    answer(&mut rt, &second, Ok(Reply::Repo(repo::Reply::ScriptRun { run })));
+    // The bar says where it listens; its menu has the link.
+    assert_eq!(rt.state.scripts_bar().unwrap().port, Some(5173));
+    press(&mut rt, super::view::CONTROL);
+    assert!(rt.find("script-port-dev-5173").is_some(), "the port is a link");
+    assert!(
+        rt.find("script-preview-dev").is_none(),
+        "a preview at that port is the same link"
+    );
+    press(&mut rt, "script-port-dev-5173");
+    assert_eq!(rt.take_url_requests(), ["http://localhost:5173"]);
+
+    press(&mut rt, "script-stop-dev");
+    let (_, stop) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::ScriptsStop { .. })));
+    assert_eq!(
+        stop,
+        Command::Repo(repo::Command::ScriptsStop {
+            thread: "t-stream".into(),
+            script: "dev".into()
+        })
+    );
+}
+
+/// Clone: a repository picked from the machine's list, started, followed through progress, and
+/// stopped.
+#[test]
+fn a_clone_is_picked_started_followed_and_stopped() {
+    let (mut rt, sent) = runtime(crate::scenes::streaming);
+    press(&mut rt, "clone-open");
+    let (asked, _) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::CloneRepos { .. })));
+    let repos = vec![HostRepo {
+        name: "octocat/Hello-World".into(),
+        description: "My first repository on GitHub".into(),
+        url: "https://github.com/octocat/Hello-World".into(),
+        private: false,
+    }];
+    answer(
+        &mut rt,
+        &asked,
+        Ok(Reply::Repo(repo::Reply::HostRepos { repos, why: None })),
+    );
+    press(&mut rt, "clone-repo-octocat/Hello-World");
+    press(&mut rt, "clone-go");
+    let (started, start) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::CloneStart { .. })));
+    assert_eq!(
+        start,
+        Command::Repo(repo::Command::CloneStart {
+            url: "https://github.com/octocat/Hello-World".into(),
+            parent: None,
+            machine: None,
+        })
+    );
+    let mut job = CloneJob {
+        id: "clone-1".into(),
+        machine: Some("studio".into()),
+        url: "https://github.com/octocat/Hello-World".into(),
+        path: "/Users/you/Developer/Hello-World".into(),
+        ..CloneJob::default()
+    };
+    answer(
+        &mut rt,
+        &started,
+        Ok(Reply::Repo(repo::Reply::Clone { job: job.clone() })),
+    );
+    assert!(
+        rt.find("clone-job-clone-1").is_some(),
+        "the dialog follows the job"
+    );
+    // A second Clone press can't start another.
+    assert!(rt.find("clone-go").is_none());
+
+    // Progress, as the next list says.
+    job.stage = CloneStage::Receiving;
+    job.percent = Some(64);
+    rt.update({
+        let job = job.clone();
+        move |s, _| s.scripts.clones = vec![job]
+    });
+    step(&mut rt);
+    assert!(rt.find("clone-progress").is_some());
+    press(&mut rt, "clone-stop");
+    let (_, cancel) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::CloneCancel { .. })));
+    assert_eq!(
+        cancel,
+        Command::Repo(repo::Command::CloneCancel {
+            job: "clone-1".into(),
+            machine: Some("studio".into())
+        })
+    );
+    job.state = CloneState::Cancelled;
+    rt.update(move |s, _| s.scripts.clones = vec![job]);
+    step(&mut rt);
+    press(&mut rt, "clone-close");
+    assert!(rt.state.scripts.clone.is_none());
+}
+
+/// A turn's Restore asks for the plan first; the confirmation says whose work goes; Restore
+/// sends the plan's `now`, so files that changed since are refused rather than lost.
+#[test]
+fn restore_shows_the_plan_and_restores_what_it_showed() {
+    let (mut rt, sent) = runtime(crate::thread::scenes::real_run);
+    let thread = rt.state.selected.clone().unwrap();
+    let run = rt.state.thread().unwrap().runs[0].id.clone();
+    // A finished turn's end shows Restore.
+    press(&mut rt, &format!("restore-{run}"));
+    let (asked, plan) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::GitRestorePlan { .. })));
+    assert_eq!(
+        plan,
+        Command::Repo(repo::Command::GitRestorePlan {
+            thread: thread.clone(),
+            run: run.clone()
+        })
+    );
+    let plan = RestorePlan {
+        run: run.clone(),
+        now: "tree-now".into(),
+        files: vec![
+            RestoreFile {
+                path: "notes.md".into(),
+                change: FileChange::Deleted,
+                yours: true,
+            },
+            RestoreFile {
+                path: "src/lib.rs".into(),
+                change: FileChange::Modified,
+                yours: false,
+            },
+        ],
+        more: 0,
+        yours: 1,
+        later_turns: 0,
+    };
+    answer(
+        &mut rt,
+        &asked,
+        Ok(Reply::Repo(repo::Reply::RestorePlan { plan })),
+    );
+    assert!(rt.find("restore-dialog").is_some());
+    assert!(
+        rt.find("restore-yours").is_some(),
+        "the user's own work is called out"
+    );
+    press(&mut rt, "restore-yes");
+    let (restoring, restore) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::GitRestore { .. })));
+    assert_eq!(
+        restore,
+        Command::Repo(repo::Command::GitRestore {
+            thread: thread.clone(),
+            run,
+            expect: "tree-now".into()
+        })
+    );
+    // A second press while it runs sends nothing more.
+    let before = sent.sent.lock().unwrap().len();
+    press(&mut rt, "restore-yes");
+    assert_eq!(sent.sent.lock().unwrap().len(), before);
+    let restored = Restored {
+        files: 2,
+        kept: "refs/ftll/restores/t-stream/1".into(),
+    };
+    answer(
+        &mut rt,
+        &restoring,
+        Ok(Reply::Repo(repo::Reply::Restored { restored })),
+    );
+    assert!(rt.state.scripts.restore.is_none());
+    assert_eq!(rt.state.transcript.toast.as_deref(), Some("Restored 2 files"));
+
+    // The thread records it, and its notice undoes it.
+    let kept = format!("refs/ftll/restores/{thread}/1");
+    let seq = rt.state.thread().unwrap().seq.0 + 1;
+    let notice = ftll_protocol::TurnItem {
+        id: ftll_protocol::TurnItemId("item-restore".into()),
+        thread: thread.clone(),
+        run: None,
+        ordinal: 10_000,
+        status: ftll_protocol::ItemStatus::Completed,
+        body: ftll_protocol::TurnItemBody::SystemNotice {
+            message: format!(
+                "Restored 2 files to before that turn. Your versions from before the restore are saved at {kept}; Undo restore puts them back."
+            ),
+        },
+        parent: None,
+        started_at: Some(1),
+        ended_at: Some(1),
+    };
+    let update = Update::Stream {
+        topic: ftll_client::Topic::Thread(thread.clone()),
+        item: ftll_protocol::StreamItem::Event(ftll_protocol::EventRecord {
+            seq: ftll_protocol::Seq(seq),
+            at: 1,
+            event: ftll_protocol::Event::ItemUpserted { item: notice },
+        }),
+    };
+    rt.update(move |s, _| s.apply(update));
+    step(&mut rt);
+    if rt.find("jump-latest").is_some() {
+        press(&mut rt, "jump-latest");
+        for _ in 0..30 {
+            step(&mut rt);
+        }
+    }
+    press(&mut rt, &format!("undo-{kept}"));
+    let (_, undo) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::GitRestoreUndo { .. })));
+    assert_eq!(
+        undo,
+        Command::Repo(repo::Command::GitRestoreUndo { thread, kept })
+    );
+}
+
+/// Comments on diff lines wait as a composer chip and go with the next message, once.
+#[test]
+fn review_comments_wait_in_the_composer_and_ride_the_next_message_once() {
+    let (mut rt, sent) = runtime(crate::git::scenes::diff_turn);
+    rt.update(|s, tx| {
+        s.review_start(
+            LineRange {
+                file: 0,
+                start: LineRef::new(Side::New, 42),
+                end: LineRef::new(Side::New, 43),
+            },
+            tx,
+        )
+    });
+    step(&mut rt);
+    assert!(
+        rt.find("review-draft").is_some(),
+        "the comment box opens under the lines"
+    );
+    rt.click("review-draft");
+    rt.paste("Say why");
+    step(&mut rt);
+    press(&mut rt, "review-add");
+    assert!(
+        rt.find("review-chip").is_some(),
+        "the comment waits in the composer"
+    );
+    assert!(rt.find("review-comment-1").is_some(), "and shows under its lines");
+
+    // The thread is running in the scene; let it be idle so the message goes.
+    rt.update(|s, _| {
+        if let Some(view) = s.store.threads.get_mut(&ThreadId::from("t-stream")) {
+            for r in &mut view.runs {
+                r.status = ftll_protocol::RunStatus::Completed;
+            }
+            view.thread.status = ftll_protocol::ThreadStatus::Idle;
+        }
+        s.composer.set_draft("Tighten these");
+    });
+    step(&mut rt);
+    rt.update(|s, _| s.send_message());
+    step(&mut rt);
+    let (_, message) = sent.last(|c| matches!(c, Command::MessageSend { .. }));
+    let Command::MessageSend { text, .. } = message else {
+        unreachable!()
+    };
+    assert!(
+        text.starts_with("Tighten these\n\nReview comments on the diff:"),
+        "{text}"
+    );
+    assert!(
+        text.contains("crates/ftll-commander/src/outbox.rs (lines 42 to 43): Say why"),
+        "{text}"
+    );
+    assert!(
+        text.contains("let Some(asked)"),
+        "the lines' text goes with it: {text}"
+    );
+    assert!(rt.find("review-chip").is_none(), "sent once, then gone");
+    assert!(rt.state.git.diff.annotations().is_empty());
+}

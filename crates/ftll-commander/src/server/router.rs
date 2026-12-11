@@ -158,6 +158,15 @@ pub async fn command(
         Command::Catalog(command) => crate::catalog::command(commander, id, command).await,
         // Onboarding
         Command::Setup(command) => crate::setup::command(commander, id, command, delivery).await,
+        // Projects and scripts: a clone on the machine it names; every machine's clones.
+        Command::Repo(ftll_protocol::repo::Command::CloneList { machine: None }) => {
+            clone_list(commander, id).await
+        }
+        Command::Repo(command) if command.machine().is_some() => {
+            let machine = command.machine().cloned().expect("named");
+            let reply = forward(commander, &machine, id, Command::Repo(command), delivery).await?;
+            Ok(clones_on(reply, &machine))
+        }
         // Settings and providers
         Command::Settings(command) => crate::settings::command(commander, id, command).await,
         Command::Provider(command) => crate::settings::provider(commander, id, command).await,
@@ -278,6 +287,68 @@ async fn project_add(
     };
     let reply = forward(commander, &machine, id, command, delivery).await?;
     settle(commander, &machine, reply).await
+}
+
+// Projects and scripts
+/// How long one machine has to list its clones.
+const CLONE_LIST_WAIT: Duration = Duration::from_secs(5);
+
+/// The clones in `reply` as running on `machine`.
+fn clones_on(reply: Reply, machine: &MachineId) -> Reply {
+    use ftll_protocol::repo::Reply as R;
+    match reply {
+        Reply::Repo(R::Clone { mut job }) => {
+            job.machine = Some(machine.clone());
+            Reply::Repo(R::Clone { job })
+        }
+        Reply::Repo(R::Clones { mut jobs }) => {
+            for job in &mut jobs {
+                job.machine = Some(machine.clone());
+            }
+            Reply::Repo(R::Clones { jobs })
+        }
+        other => other,
+    }
+}
+
+/// `clone.list` with no machine: every linked machine's clones, each asked at once with a
+/// deadline, so one slow machine costs the list its own clones and nothing else.
+async fn clone_list(commander: &Arc<Commander>, id: RequestId) -> Result<Reply, RpcError> {
+    use ftll_protocol::repo::{Command as C, Reply as R};
+    let machines: Vec<MachineId> = commander
+        .read(|core| core.machines())
+        .await
+        .into_iter()
+        .map(|m| m.id)
+        .filter(|m| commander.linked(m).is_some())
+        .collect();
+    let asks = machines.into_iter().map(|machine| {
+        let part = RequestId(format!("{id}~{machine}"));
+        async move {
+            let command = Command::Repo(C::CloneList {
+                machine: Some(machine.clone()),
+            });
+            let reply = tokio::time::timeout(
+                CLONE_LIST_WAIT,
+                forward(commander, &machine, part, command, Delivery::Now),
+            )
+            .await;
+            match reply {
+                Ok(Ok(reply)) => match clones_on(reply, &machine) {
+                    Reply::Repo(R::Clones { jobs }) => jobs,
+                    _ => Vec::new(),
+                },
+                _ => Vec::new(),
+            }
+        }
+    });
+    let mut jobs: Vec<_> = futures_util::future::join_all(asks)
+        .await
+        .into_iter()
+        .flatten()
+        .collect();
+    jobs.sort_by_key(|j| std::cmp::Reverse(j.started_at));
+    Ok(Reply::Repo(R::Clones { jobs }))
 }
 
 /// `thread.reorder` across machines: each machine ranks its own threads, under an id of its own

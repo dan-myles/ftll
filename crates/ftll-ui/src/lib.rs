@@ -55,6 +55,8 @@ pub mod queue;
 pub mod scenes;
 // Thread extras (U4)
 pub mod search;
+// Projects and scripts
+pub mod scripts;
 pub mod settings;
 pub mod sidebar;
 pub mod terminal;
