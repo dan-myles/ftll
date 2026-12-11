@@ -258,6 +258,27 @@ impl ThreadView {
             session_from: snapshot.session_from,
             undelivered: snapshot.undelivered,
         };
+        // A daemon sends items in transcript order with unique ids: taken whole and indexed in
+        // one pass, not grown and placed one by one (a 5,000-turn thread's 35,000 items, Q2).
+        // Anything else (a straggler, a duplicate id, an equal ordinal, which `upsert` places
+        // before its equals) goes through `upsert`, as it always did.
+        let ascending = snapshot
+            .items
+            .windows(2)
+            .all(|pair| pair[0].ordinal < pair[1].ordinal);
+        if ascending {
+            let mut index = HashMap::with_capacity(snapshot.items.len());
+            let unique = snapshot
+                .items
+                .iter()
+                .enumerate()
+                .all(|(at, item)| index.insert(item.id.clone(), at).is_none());
+            if unique {
+                view.items = snapshot.items;
+                view.index = index;
+                return view;
+            }
+        }
         for item in snapshot.items {
             view.upsert(item);
         }

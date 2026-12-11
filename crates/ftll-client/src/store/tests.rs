@@ -225,6 +225,43 @@ fn a_late_item_lands_in_ordinal_order() {
     assert_eq!(view.items[2], message("c", 2, "third!", false));
 }
 
+/// A snapshot's items taken whole (Q2) give the view placing them one by one gives: for items in
+/// order, shuffled, with a duplicate id, and with equal ordinals.
+#[test]
+fn a_snapshot_taken_whole_is_the_snapshot_placed_item_by_item() {
+    let snapshot = |items: Vec<TurnItem>| ThreadSnapshot {
+        seq: Seq(0),
+        thread: thread("t1"),
+        runs: vec![],
+        items,
+        log: None,
+        queue: Vec::new(),
+        usage: None,
+        session_from: None,
+        undelivered: Vec::new(),
+    };
+    let placed = |items: Vec<TurnItem>| {
+        let mut view = ThreadView::from_snapshot(snapshot(Vec::new()));
+        for item in items {
+            view.upsert(item);
+        }
+        view
+    };
+    let ordered: Vec<TurnItem> = (0..40)
+        .map(|n| message(&format!("m{n}"), n, "text", false))
+        .collect();
+    let mut shuffled = ordered.clone();
+    shuffled.swap(3, 31);
+    shuffled.swap(7, 12);
+    let mut duplicate = ordered.clone();
+    duplicate.push(message("m5", 40, "again", false));
+    let mut ties = ordered.clone();
+    ties[10].ordinal = 9;
+    for items in [ordered, shuffled, duplicate, ties, Vec::new()] {
+        assert_eq!(ThreadView::from_snapshot(snapshot(items.clone())), placed(items));
+    }
+}
+
 #[test]
 fn a_failed_command_is_shown_until_one_succeeds() {
     let mut store = Store::default();
