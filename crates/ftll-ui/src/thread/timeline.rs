@@ -70,6 +70,36 @@ pub enum Row {
     Changes(usize),
 }
 
+// Hub finish (H11)
+/// The tools by which an agent asks or tells the user something: a turn that called one is for
+/// them.
+const FOR_THE_USER: [&str; 2] = ["project_hub", "ask_user"];
+
+/// Whether a finished turn of an orchestrator ran in the background: a wake with no person's
+/// event in it started it, and it neither asked nor told the user anything.
+pub fn background(view: &ThreadView, items: &[usize]) -> bool {
+    let mut woke = false;
+    for &i in items {
+        match &view.items[i].body {
+            TurnItemBody::UserMessage { text, .. } => match ftll_protocol::hub::parse_wake(text) {
+                Some(wake) if !wake.human => woke = true,
+                _ => return false,
+            },
+            TurnItemBody::Tool { name, input, .. } => {
+                let asks = FOR_THE_USER.iter().any(|t| name.ends_with(t))
+                    && (name.ends_with("ask_user")
+                        || input.get("action").and_then(|a| a.as_str()) == Some("notify_user"));
+                if asks {
+                    return false;
+                }
+            }
+            TurnItemBody::UserInputRequest { .. } | TurnItemBody::ApprovalRequest { .. } => return false,
+            _ => {}
+        }
+    }
+    woke
+}
+
 /// Tool calls the activity log groups; everything else gets its own row.
 pub fn is_tool(body: &TurnItemBody) -> bool {
     // Agents' visuals (V1): a visual is drawn on its own, never in the activity log.
@@ -140,6 +170,12 @@ pub struct Timeline {
     /// its changes card and that card's revision read them without a pass over every item.
     pub changes: HashMap<usize, Vec<usize>>,
     statuses: HashMap<TurnItemId, ItemStatus>,
+    // Hub finish (H11)
+    /// "For me" in a swarm orchestrator's chat: a finished turn a wake started with no person's
+    /// event in it, that asked nothing of the user, folds into its wake's card until opened.
+    focus: bool,
+    /// The runs folded that way at the last build, for the wake card that opens them.
+    pub background: HashSet<RunId>,
     /// Bumped each time an item or anything inside it changes, so rows rebuild only when what
     /// they show changed.
     revisions: HashMap<TurnItemId, u64>,
@@ -278,6 +314,20 @@ impl Timeline {
         self.mode
     }
 
+    // Hub finish (H11)
+    /// Folds background turns away ("For me") or shows every turn ("All activity").
+    pub fn set_focus(&mut self, focus: bool) {
+        if self.focus != focus {
+            self.focus = focus;
+            self.dirty = true;
+            self.full = true;
+        }
+    }
+
+    pub fn focus(&self) -> bool {
+        self.focus
+    }
+
     /// Asks the next [`Self::sync`] to rebuild, as after a fold or card opens or closes.
     pub fn invalidate(&mut self) {
         self.dirty = true;
@@ -322,6 +372,9 @@ impl Timeline {
         } else {
             self.changed_from(view, expanded)
         };
+        // Hub finish (H11): a full rebuild can change rows mid-list (a folded turn opening), so
+        // it compares against the rows it replaces too.
+        let replaced = from.is_none().then(|| std::mem::take(&mut self.keys));
         let start = match from {
             Some(turn) => self.forget_from(view, turn),
             None => {
@@ -335,7 +388,9 @@ impl Timeline {
         self.touched_items.clear();
         self.touched_runs.clear();
         self.scan(view, expanded, start);
-        if !self.keys[from_row..].starts_with(&old) {
+        if !self.keys[from_row..].starts_with(&old)
+            || replaced.is_some_and(|before| !self.keys.starts_with(&before))
+        {
             self.version += 1;
         }
         self.rebuilds += 1;
@@ -457,6 +512,8 @@ impl Timeline {
 
     /// Forgets every turn, for a build from the first.
     fn clear(&mut self) {
+        // Hub finish (H11)
+        self.background.clear();
         self.children.clear();
         self.parent_of.clear();
         self.index_of.clear();
@@ -551,6 +608,19 @@ impl Timeline {
                 continue;
             };
             let open = expanded.contains(&turn_key(&view.runs[at].id));
+            // Hub finish (H11): "For me" keeps only the wake of a turn that was not for the user.
+            if self.focus && background(view, items) {
+                self.background.insert(view.runs[at].id.clone());
+                if !open {
+                    let wake = items
+                        .iter()
+                        .copied()
+                        .filter(|&i| matches!(view.items[i].body, TurnItemBody::UserMessage { .. }))
+                        .collect::<Vec<_>>();
+                    self.emit(view, expanded, &wake, 0, &mut rows, &mut folded);
+                    continue;
+                }
+            }
             // The last thing the agent said stays in view; so does anything that isn't work.
             let last_reply = items
                 .iter()
@@ -623,6 +693,7 @@ impl Timeline {
             queued: self.queued.clone(),
             ..Timeline::default()
         };
+        full.focus = self.focus;
         full.scan(view, expanded, 0);
         assert_eq!(self.rows, full.rows, "a partial rebuild drew other rows");
         assert_eq!(self.keys, full.keys);
@@ -704,7 +775,15 @@ impl Timeline {
             Row::Item { index, .. } | Row::Tool { index, .. } => {
                 let item = &view.items[index].id;
                 let steps = self.children.get(item).map_or(0, Vec::len) as u64;
-                self.revision(item).wrapping_mul(31).wrapping_add(steps)
+                // Hub finish (H11): a wake's card reads whether its turn is folded.
+                let folded = view.items[index]
+                    .run
+                    .as_ref()
+                    .is_some_and(|run| self.focus && self.background.contains(run));
+                self.revision(item)
+                    .wrapping_mul(31)
+                    .wrapping_add(steps)
+                    .wrapping_add(u64::from(folded) << 40)
             }
             Row::Fold { first, hidden, .. } => {
                 self.revision(&view.items[first].id).wrapping_add(hidden as u64)

@@ -189,7 +189,8 @@ use serde::{Deserialize, Serialize};
 /// 54: U6, the composer and app gaps: files in answers to agent questions (`question.respond`'s
 /// `files`); `$` skills (`Attachment::Skill`, `AttachmentKind::Skill`, `SlashCommand::skill`);
 /// usage limits (`usage.limits` and `Reply::UsageLimits`).
-pub const PROTOCOL_VERSION: u32 = 54;
+/// 55: Settings › Swarms: the settings page `swarms` (`Page::Swarms`).
+pub const PROTOCOL_VERSION: u32 = 55;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

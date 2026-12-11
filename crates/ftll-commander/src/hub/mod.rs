@@ -694,11 +694,23 @@ pub fn apply(
             });
             let json = serde_json::to_string(&settings).map_err(internal)?;
             let project = project.clone();
+            // Hub finish (H11): a model picked for the orchestrator is its session's from now on,
+            // so a fresh session after rotation starts on it too.
+            let picked = change
+                .model
+                .clone()
+                .filter(|model| row.settings.model.as_ref() != Some(model));
             Box::new(move |tx| {
                 tx.execute(
                     "UPDATE hubs SET settings = ?2, updated = ?3 WHERE project = ?1",
                     params![project.as_str(), json, now],
                 )?;
+                if let Some(model) = picked {
+                    tx.execute(
+                        "UPDATE hubs SET model = ?2 WHERE project = ?1 AND pm IS NOT NULL",
+                        params![project.as_str(), model],
+                    )?;
+                }
                 Ok(())
             })
         }

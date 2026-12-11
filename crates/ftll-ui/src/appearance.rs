@@ -109,6 +109,8 @@ impl State {
             && !self.memory_hides_chat()
             && !self.board_hides_chat()
             && !self.artifacts_hide_chat()
+            // Hub finish (H11): and so does its Threads tab.
+            && !self.threads_hide_chat()
             // Named swarms (H7): and so does a named swarm's Drive.
             && !self.drive_hides_chat()
             // Batches (H10): and so does an open batch.

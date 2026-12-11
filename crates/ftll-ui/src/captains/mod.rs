@@ -289,6 +289,8 @@ fn orchestrator(_: &State, captain: &Captain) -> Orchestrator {
         paused: captain.alert.as_ref().is_some_and(|alert| alert.kind.stops()),
         running: status == Status::Running,
         captain: Some(captain.id.clone()),
+        // Hub finish (H11)
+        unread: 0,
     }
 }
 

@@ -16,9 +16,20 @@ pub fn item(item: &TurnItem, s: &State, th: &Theme) -> Option<El> {
         return None;
     };
     let wake = parse_wake(body)?;
-    let key = format!("wake-{}", item.id);
-    let open = s.hub.expanded.contains(&key);
-    let many = wake.events.len() > 1;
+    // Hub finish (H11): "For me" folds a turn that ran in the background into this card; opening
+    // it shows the turn's work and its events.
+    let timeline = &s.transcript.timeline;
+    let folded = item
+        .run
+        .as_ref()
+        .filter(|run| timeline.focus() && timeline.background.contains(*run))
+        .map(crate::thread::timeline::turn_key);
+    let key = folded.clone().unwrap_or_else(|| format!("wake-{}", item.id));
+    let open = match &folded {
+        Some(turn) => s.transcript.expanded.contains(turn),
+        None => s.hub.expanded.contains(&key),
+    };
+    let many = wake.events.len() > 1 || folded.is_some();
     let mut words = match wake.events.as_slice() {
         [] => "Woke".to_owned(),
         [one] => format!("Woke: {one}"),
@@ -28,6 +39,12 @@ pub fn item(item: &TurnItem, s: &State, th: &Theme) -> Option<El> {
         words = format!("Fresh session. {words}");
     }
     let when = item.started_at.map(|at| ago(s.sidebar.now(), at));
+    // Hub finish (H11): a folded turn says it was handled without you.
+    let when = match (&folded, when) {
+        (Some(_), Some(when)) => Some(format!("handled · {when}")),
+        (Some(_), None) => Some("handled".to_owned()),
+        (None, when) => when,
+    };
     let glyph = match (many, open) {
         (true, true) => &icon::CHEVRON_DOWN,
         (true, false) => &icon::CHEVRON_RIGHT,
@@ -59,7 +76,10 @@ pub fn item(item: &TurnItem, s: &State, th: &Theme) -> Option<El> {
         let toggle = key.clone();
         motion::hover(line.role("button").focusable(true).hit().expanded(open), th.hover).on_press(
             move |s: &mut State| {
-                if !s.hub.expanded.remove(&toggle) {
+                if toggle.starts_with("turn-") {
+                    // Hub finish (H11): opening a folded turn changes which rows exist.
+                    s.toggle(&toggle);
+                } else if !s.hub.expanded.remove(&toggle) {
                     s.hub.expanded.insert(toggle.clone());
                 }
                 // Transcript rows are memoized; a click is rare enough to redraw them all.
@@ -70,7 +90,7 @@ pub fn item(item: &TurnItem, s: &State, th: &Theme) -> Option<El> {
         line
     };
     let mut block = col().key(format!("item-{}", item.id)).w_full().child(line);
-    if many && open {
+    if many && open && (wake.events.len() > 1 || folded.is_none()) {
         for event in &wake.events {
             block = block.child(
                 row()

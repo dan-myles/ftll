@@ -108,7 +108,36 @@ pub(crate) fn hub() -> Hub {
         dream: Default::default(),
         // Hub finish (H11)
         rank: None,
-        metrics: Default::default(),
+        metrics: ftll_protocol::hub::Metrics {
+            wakes_day: 14,
+            finished_day: 9,
+            failed_day: 1,
+            tasks_open: 6,
+            tasks_done: 11,
+            usage: vec![
+                ftll_protocol::hub::RoleUsage {
+                    role: Some(ftll_protocol::hub::UsageRole::Orchestrator),
+                    runs: 12,
+                    input: 412_000,
+                    output: 18_400,
+                    cost: 1.38,
+                },
+                ftll_protocol::hub::RoleUsage {
+                    role: Some(ftll_protocol::hub::UsageRole::Worker),
+                    runs: 23,
+                    input: 2_940_000,
+                    output: 121_000,
+                    cost: 6.71,
+                },
+                ftll_protocol::hub::RoleUsage {
+                    role: Some(ftll_protocol::hub::UsageRole::Dream),
+                    runs: 1,
+                    input: 88_000,
+                    output: 3_100,
+                    cost: 0.0,
+                },
+            ],
+        },
     }
 }
 
@@ -165,9 +194,50 @@ fn chat(s: &mut State) {
                 streaming: false,
             },
         ),
+        // Hub finish (H11): a turn a worker's finish started, handled without the user: "For me"
+        // folds it into its wake's card.
+        item(
+            "hb1",
+            2,
+            "rb",
+            TurnItemBody::UserMessage {
+                text: format!(
+                    "{} events=\"1\">\n{}{}\nRead what you need with ftll_thread (read, wait), then decide what happens next.",
+                    inbox::WAKE_OPEN,
+                    inbox::wake_line(
+                        InboxKind::ThreadCompleted,
+                        "Event log in SQLite finished on studio",
+                        "thread t-sqlite; its last message: \"Done, 14 tests pass.\"",
+                    ),
+                    inbox::WAKE_CLOSE,
+                ),
+                attachments: Vec::new(),
+            },
+        ),
+        item(
+            "hb2",
+            3,
+            "rb",
+            TurnItemBody::Tool {
+                name: "ftll_thread".into(),
+                input: serde_json::json!({ "action": "read", "thread": "t-sqlite" }),
+                output: Some("Done, 14 tests pass.".into()),
+                images: Vec::new(),
+                metadata: serde_json::Value::Null,
+            },
+        ),
+        item(
+            "hb3",
+            4,
+            "rb",
+            TurnItemBody::AssistantMessage {
+                text: "The event log landed with its tests passing. Task #2 is in review.".into(),
+                streaming: false,
+            },
+        ),
         item(
             "h3",
-            2,
+            5,
             "r2",
             TurnItemBody::UserMessage {
                 text: format!(
@@ -187,7 +257,7 @@ fn chat(s: &mut State) {
             status: ItemStatus::Running,
             ..item(
                 "h4",
-                3,
+                6,
                 "r2",
                 TurnItemBody::AssistantMessage {
                     text: "The protocol split is waiting on an approval to move `rpc.rs`. Reading its last"
@@ -209,6 +279,13 @@ fn chat(s: &mut State) {
                     status: RunStatus::Completed,
                     started_at: 0,
                     ended_at: Some(1),
+                },
+                Run {
+                    id: "rb".into(),
+                    thread: PM.into(),
+                    status: RunStatus::Completed,
+                    started_at: 1,
+                    ended_at: Some(2),
                 },
                 Run {
                     id: "r2".into(),
@@ -279,6 +356,109 @@ pub fn empty(s: &mut State) {
     s.sidebar.clock = Some(SCENE_EPOCH);
     with_hubs(s, vec![hub]);
     s.open_hub(PROJECT.into());
+}
+
+// Hub finish (H11)
+/// The live swarm's page with its chat showing all activity: the background turn unfolded.
+pub fn all_activity(s: &mut State) {
+    page(s);
+    s.show_all_activity(true);
+}
+
+/// The live swarm's page with its overview dragged wider.
+/// Its question waits in the Inbox, so the overview's Outbox leads with it.
+pub fn split(s: &mut State) {
+    page(s);
+    crate::queue::scenes::swarm_ask(s);
+    s.hub.split = Some(460.0);
+}
+
+/// The project's threads beside its orchestrator: the three agents it launched, and three of
+/// yours, one with a reminder, one settled and one archived.
+fn project_threads(s: &mut State) {
+    use ftll_protocol::sidebar::Shelf;
+    let mut add = |id: &str, title: &str, machine: &str, status: ThreadStatus, shelf: Shelf, age: i64| {
+        let threads = &mut s.store.shell.threads;
+        let at = match threads.iter().position(|t| t.id.as_str() == id) {
+            Some(at) => at,
+            None => {
+                threads.push(crate::scenes::scene_thread(id, PROJECT, title, status));
+                threads.len() - 1
+            }
+        };
+        let thread = &mut threads[at];
+        (thread.project, thread.title, thread.status) = (PROJECT.into(), title.into(), status);
+        thread.machine = Some(machine.into());
+        thread.sidebar.shelf = shelf;
+        thread.updated_at = SCENE_EPOCH - age * 60_000;
+    };
+    add(
+        "t-proto",
+        "Split the protocol into modules",
+        "studio",
+        ThreadStatus::NeedsApproval,
+        Shelf::Active,
+        3,
+    );
+    add(
+        "t-stream",
+        "Stream replies into the transcript",
+        "this-mac",
+        ThreadStatus::Running,
+        Shelf::Active,
+        1,
+    );
+    add(
+        "t-sqlite",
+        "Event log in SQLite",
+        "studio",
+        ThreadStatus::Idle,
+        Shelf::Active,
+        12,
+    );
+    add(
+        "t-docs",
+        "Write the hub section of the README",
+        "this-mac",
+        ThreadStatus::Idle,
+        Shelf::Active,
+        40,
+    );
+    add(
+        "t-bench",
+        "Benchmark the wake loop at 10k events",
+        "studio",
+        ThreadStatus::Idle,
+        Shelf::Snoozed {
+            until: Some(SCENE_EPOCH + 3 * 3_600_000),
+        },
+        95,
+    );
+    add(
+        "t-icons",
+        "Pick the swarm row's mark",
+        "this-mac",
+        ThreadStatus::Idle,
+        Shelf::Settled,
+        300,
+    );
+    add(
+        "t-old",
+        "An archived spike",
+        "this-mac",
+        ThreadStatus::Idle,
+        Shelf::Archived,
+        900,
+    );
+}
+
+/// The swarm's Threads tab: its project's threads in their five groups.
+pub fn threads(s: &mut State) {
+    base(s, hub());
+    project_threads(s);
+    s.open_hub(PROJECT.into());
+    chat(s);
+    s.show_threads(true);
 }
 
 /// The sidebar's Swarms section with the live swarm, an ordinary thread open.

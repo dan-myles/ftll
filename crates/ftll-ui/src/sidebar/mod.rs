@@ -506,6 +506,8 @@ fn version(s: &State, th: &Theme) -> u64 {
     let mut hidden: Vec<&ThreadId> = sidebar.hidden.iter().collect();
     hidden.sort();
     (hidden, &s.hub.open).hash(&mut h);
+    // Hub finish (H11): a swarm row being dragged.
+    s.hub.drag.hash(&mut h);
     // Named swarms (H7): which one's page is open.
     s.hub.captains.open.hash(&mut h);
     // Outbox and the decision queue: its rows, the open one, and the held line.

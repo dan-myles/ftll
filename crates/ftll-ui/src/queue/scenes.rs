@@ -142,6 +142,21 @@ fn ordered(mut entries: Vec<Entry>) -> Vec<Entry> {
     entries
 }
 
+// Hub finish (H11)
+/// The swarm's question waiting in the Inbox: what its overview's Outbox leads with.
+pub(crate) fn swarm_ask(s: &mut State) {
+    let mut ask = swarm_question();
+    ask.at = SCENE_EPOCH - 12 * 60_000;
+    with_queue(
+        s,
+        Queue {
+            entries: vec![ask],
+            total: 1,
+            ..Queue::default()
+        },
+    );
+}
+
 fn with_queue(s: &mut State, queue: Queue) {
     s.apply(Update::Stream {
         topic: Topic::Queue,

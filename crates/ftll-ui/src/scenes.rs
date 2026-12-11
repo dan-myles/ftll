@@ -226,6 +226,10 @@ pub const SCENES: &[Scene] = &[
     ("hub", crate::hub::scenes::page),
     ("hub-waiting", crate::hub::scenes::waiting),
     ("hub-empty", crate::hub::scenes::empty),
+    // Hub finish (H11)
+    ("hub-threads", crate::hub::scenes::threads),
+    ("hub-all", crate::hub::scenes::all_activity),
+    ("hub-split", crate::hub::scenes::split),
     // Memory (H2)
     ("hub-memory", crate::hub::memory::scenes::rules),
     ("hub-memory-history", crate::hub::memory::scenes::history),
@@ -257,6 +261,8 @@ pub const SCENES: &[Scene] = &[
     ("board-empty", crate::hub::board::scenes::empty),
     // Settings and providers
     ("settings-general", crate::settings::scenes::general),
+    // Hub finish (H11)
+    ("settings-swarms", crate::settings::scenes::swarms),
     ("settings-chat", crate::settings::scenes::chat),
     ("settings-threads", crate::settings::scenes::threads),
     ("settings-providers", crate::settings::scenes::providers),

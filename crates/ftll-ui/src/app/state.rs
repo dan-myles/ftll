@@ -178,6 +178,9 @@ impl State {
         crate::sidebar::list::Keep::after(self, keep, snapshot || self.store.shell.seq != shell_seq);
         if hubs {
             self.hub_sync();
+        } else if snapshot || self.store.shell.seq != shell_seq {
+            // Hub finish (H11): a reply read or unread moves a swarm's count.
+            self.swarm_unread_sync();
         }
         if swarms {
             self.notify_swarms();
@@ -197,6 +200,8 @@ impl State {
             self.open_on_reply = None;
         }
         // Transcript
+        // Hub finish (H11): an orchestrator's chat shows what is for you, unless asked for all.
+        self.chat_focus();
         let view = self.selected.as_ref().and_then(|id| self.store.threads.get(id));
         self.transcript.sync(view);
     }
@@ -359,6 +364,8 @@ impl State {
         composer::opened(self);
         // Transcript
         self.transcript.reset();
+        // Hub finish (H11): an orchestrator's chat shows what is for you, unless asked for all.
+        self.chat_focus();
         let view = self.selected.as_ref().and_then(|id| self.store.threads.get(id));
         self.transcript.sync(view);
     }

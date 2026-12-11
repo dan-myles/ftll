@@ -155,6 +155,8 @@ impl State {
                 .any(|m| m.id == id && m.variants.contains(v))
         });
         self.composer.picker = None;
+        // Hub finish (H11): an orchestrator's model is its swarm's too, so a fresh session keeps it.
+        self.swarm_model_chosen(&thread.id, &id);
         self.configure(Some(id), variant);
     }
 

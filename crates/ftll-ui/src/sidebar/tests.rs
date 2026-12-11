@@ -645,6 +645,8 @@ fn frames_over_a_huge_sidebar_stay_under_2_ms() {
                 paused: i == 1,
                 running: i > 1,
                 captain: None,
+                // Hub finish (H11)
+                unread: 0,
             })
             .collect();
         let mut rt = Runtime::new(state, view, (1440.0, 904.0), env);

@@ -421,6 +421,8 @@ pub fn hill(s: &mut State) {
             paused: false,
             running: true,
             captain: None,
+            // Hub finish (H11)
+            unread: 0,
         },
         crate::sidebar::orchestrators::Orchestrator {
             id: "perf".into(),
@@ -431,6 +433,8 @@ pub fn hill(s: &mut State) {
             paused: false,
             running: true,
             captain: None,
+            // Hub finish (H11)
+            unread: 0,
         },
     ];
     let Some(thread) = selected else { return };

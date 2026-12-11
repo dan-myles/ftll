@@ -110,6 +110,8 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                 .color(th.ink2)
         }));
     let mut sections: Vec<El> = Vec::new();
+    // Hub finish (H11): what the swarm asks of you leads the page.
+    sections.extend(outbox(s, th, project));
     if let Some(alert) = &hub.alert {
         // The bar says it's paused or stopped; this says why, and how to go on.
         let stops = alert.kind.stops();
@@ -148,6 +150,8 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             &ftll_protocol::swarm::Owner::Project,
         ));
     }
+    // Hub finish (H11): the day's numbers.
+    sections.extend(today(th, hub));
     // Agents: a thread's row each, the state mark at the right, the machine under the title.
     sections.push(parts::pane_heading(
         th,
@@ -156,7 +160,14 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         "Agents",
         Some(hub.workers.len()),
     ));
-    for worker in hub.workers.iter().take(LISTED) {
+    // Hub finish (H11): the active ones first, waiting on you ahead of working.
+    let mut workers: Vec<&ftll_protocol::hub::Worker> = hub.workers.iter().collect();
+    workers.sort_by_key(|w| match w.status {
+        ThreadStatus::NeedsApproval | ThreadStatus::NeedsInput => 0,
+        ThreadStatus::Running => 1,
+        _ => 2,
+    });
+    for worker in workers.into_iter().take(LISTED) {
         let (status, word) = status_of(worker.status);
         let thread = worker.thread.clone();
         let meta = text::clipped(
@@ -303,6 +314,8 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
     }
     // Automations: what wakes it on a schedule or a webhook, and the ways in.
     sections.extend(super::automation::view::section(s, th, project));
+    // Hub finish (H11): what each role spent.
+    sections.extend(spend(th, hub));
     // Session: where its orchestrator runs, and how far into its session.
     sections.push(parts::pane_heading(
         th,
@@ -329,6 +342,35 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         text::clipped(th, place, text::FIGURE).color(th.ink3),
         None,
     ));
+    // Hub finish (H11): its model, picked as the chat's composer picks it.
+    if hub.enabled && hub.pm.is_some() && s.selected == hub.pm {
+        // The thread's own model, as its machine reports it: what the next turn runs on.
+        let model = hub
+            .pm
+            .as_ref()
+            .and_then(|pm| s.store.shell.thread(pm))
+            .and_then(|t| t.model.clone())
+            .or_else(|| hub.model.clone())
+            .unwrap_or_else(|| "The machine's default".to_owned());
+        sections.push(
+            motion::hover(
+                parts::two_line_row(
+                    th,
+                    "hub-model",
+                    &model,
+                    None,
+                    text::clipped(th, "Orchestrator model · change", text::FIGURE).color(th.ink3),
+                    None,
+                )
+                .role("button")
+                .label(format!("Orchestrator model, {model}. Change it"))
+                .focusable(true)
+                .hit(),
+                th.hover,
+            )
+            .on_press(|s: &mut State| s.open_model_picker()),
+        );
+    }
     // Started, it can be woken or stopped here; not yet, the chat's side says how to begin.
     let actions = hub.enabled.then(|| {
         let (wake, stop) = (project.clone(), project.clone());
@@ -367,4 +409,135 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                 .children(sections),
         )
         .children(actions)
+}
+
+// Hub finish (H11)
+
+/// The Outbox, on top: what the swarm asks of you, each opening in the Inbox.
+fn outbox(s: &State, th: &Theme, project: &ProjectId) -> Vec<El> {
+    let Some(queue) = &s.store.queue else {
+        return Vec::new();
+    };
+    let asks: Vec<_> = queue
+        .entries
+        .iter()
+        .filter(|e| e.swarm && e.project.as_ref() == Some(project))
+        .collect();
+    if asks.is_empty() {
+        return Vec::new();
+    }
+    let now = s.sidebar.now();
+    let mut out = vec![parts::pane_heading(
+        th,
+        "hub-outbox",
+        &icon::INBOX,
+        "Outbox",
+        Some(asks.len()),
+    )];
+    for entry in asks.into_iter().take(LISTED) {
+        let key = entry.key.clone();
+        let meta = match (entry.urgent, entry.options.len()) {
+            (true, 0) => "urgent".to_owned(),
+            (true, n) => format!("urgent · {n} answers"),
+            (false, 0) => "for you".to_owned(),
+            (false, n) => format!("{n} answers"),
+        };
+        out.push(
+            motion::hover(
+                parts::two_line_row(
+                    th,
+                    &format!("hub-outbox-{}", entry.key),
+                    &entry.title,
+                    Some(Status::Waiting),
+                    text::clipped(th, meta.clone(), text::FIGURE).color(th.ink2),
+                    Some(ago(now, entry.at)),
+                )
+                .role("button")
+                .label(format!("{}, {meta}. Open it in the Inbox", entry.title))
+                .focusable(true)
+                .hit(),
+                th.hover,
+            )
+            .on_press(move |s: &mut State| s.open_entry(key.clone())),
+        );
+    }
+    out
+}
+
+/// The day's numbers: wakes, agents' runs and the Board, in two rows.
+fn today(th: &Theme, hub: &ftll_protocol::hub::Hub) -> Vec<El> {
+    let m = &hub.metrics;
+    if !hub.enabled && m.wakes_day == 0 && m.finished_day == 0 {
+        return Vec::new();
+    }
+    let mut runs = vec![
+        plural(m.wakes_day as usize, "wake", "wakes"),
+        format!("{} finished", m.finished_day),
+    ];
+    if m.failed_day > 0 {
+        runs.push(format!("{} failed", m.failed_day));
+    }
+    vec![
+        parts::pane_heading(th, "hub-today", &icon::CLOCK, "Today", None),
+        parts::two_line_row(
+            th,
+            "hub-today-runs",
+            &runs.join(" · "),
+            None,
+            text::clipped(th, "in the last 24 hours", text::FIGURE).color(th.ink3),
+            None,
+        ),
+        parts::two_line_row(
+            th,
+            "hub-today-board",
+            &format!("{} open · {} done", m.tasks_open, m.tasks_done),
+            None,
+            text::clipped(th, "tasks on its Board", text::FIGURE).color(th.ink3),
+            None,
+        ),
+    ]
+}
+
+/// Tokens in a short form: 840, 12k, 1.4M.
+fn tokens(n: u64) -> String {
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..1_000_000 => format!("{}k", n / 1_000),
+        _ => format!("{:.1}M", n as f64 / 1_000_000.0),
+    }
+}
+
+/// What each role spent since the swarm started: its orchestrator, its agents, their delegates
+/// and its dreams.
+fn spend(th: &Theme, hub: &ftll_protocol::hub::Hub) -> Vec<El> {
+    use ftll_protocol::hub::UsageRole;
+    if hub.metrics.usage.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![parts::pane_heading(th, "hub-spend", &icon::BOT, "Spend", None)];
+    for usage in &hub.metrics.usage {
+        let Some(role) = usage.role else { continue };
+        let name = match role {
+            UsageRole::Orchestrator => "Orchestrator",
+            UsageRole::Worker => "Agents",
+            UsageRole::Delegate => "Their delegates",
+            UsageRole::Dream => "Dreams",
+        };
+        let meta = format!(
+            "{} · {} in · {} out",
+            plural(usage.runs as usize, "run", "runs"),
+            tokens(usage.input),
+            tokens(usage.output)
+        );
+        let cost = (usage.cost > 0.0).then(|| format!("${:.2}", usage.cost));
+        out.push(parts::two_line_row(
+            th,
+            &format!("hub-spend-{}", role.name()),
+            name,
+            None,
+            text::clipped(th, meta, text::FIGURE).color(th.ink3),
+            cost,
+        ));
+    }
+    out
 }

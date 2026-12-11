@@ -560,6 +560,8 @@ pub struct OrchestratorRow<'a> {
     pub waiting: u32,
     /// Its brake tripped: it waits for you to resume it.
     pub paused: bool,
+    /// Its threads with replies you haven't read.
+    pub unread: u32,
 }
 
 /// An orchestrator in the sidebar, on a thread's anatomy: its name with its pixel mark in the
@@ -577,7 +579,17 @@ pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
     } else {
         ("idle".to_owned(), false)
     };
-    let label = format!("{}: {}, {} {agents}, {standing}", r.name, r.goal, r.agents);
+    let unread = (r.unread > 0).then(|| format!(" · {} new", r.unread));
+    let label = format!(
+        "{}: {}, {} {agents}, {standing}{}",
+        r.name,
+        r.goal,
+        r.agents,
+        unread
+            .as_deref()
+            .map(|u| u.replace(" · ", ", "))
+            .unwrap_or_default()
+    );
     row()
         .key(r.key.to_owned())
         .trace_name(crate::audit::render::ROW_TRACE)
@@ -619,7 +631,9 @@ pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
                                 th.ink2
                             } else {
                                 th.ink3
-                            })),
+                            }))
+                            // Replies you haven't read, as a thread's row marks them.
+                            .children(unread.map(|u| line(th, u, text::FIGURE).color(th.ink2))),
                     ),
                 ),
         )

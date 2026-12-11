@@ -3,7 +3,7 @@
 //! them yet: the hub fills [`crate::app::State::orchestrators`] once it lands, and until then the
 //! section draws nothing. Its title and noun are in [`crate::copy`].
 
-use rune::El;
+use rune::{Drag, El, Phase, Tx, el};
 
 use crate::app::State;
 use crate::theme::{Status, Theme, parts, size, space, text};
@@ -25,6 +25,9 @@ pub struct Orchestrator {
     // Named swarms (H7)
     /// A named swarm's id; `None` for a project's own swarm (whose `id` is the project's).
     pub captain: Option<ftll_protocol::captain::CaptainId>,
+    // Hub finish (H11)
+    /// Its threads (its orchestrator's and its agents') with replies you haven't read.
+    pub unread: u32,
 }
 
 impl Orchestrator {
@@ -78,18 +81,90 @@ pub fn row(s: &State, th: &Theme, o: &Orchestrator) -> El {
             agents: o.agents,
             waiting: o.waiting,
             paused: o.paused,
+            // Hub finish (H11)
+            unread: o.unread,
         },
     )
     .role("button")
     .focusable(true)
     .hit();
-    // The open swarm reads as selected, as an open thread's row does.
-    let row = if open {
+    // Hub finish (H11): where a drag would drop, a line at this row's edge, inside it so the
+    // list's row heights never move.
+    let swarms = project_swarms(s);
+    let at = swarms.iter().position(|id| id == &o.id);
+    let edge = at.and_then(|at| drop_edge(s, at));
+    let row = match edge {
+        Some(bottom) => row.child(
+            rune::row()
+                .key("swarm-drop-line")
+                .absolute(
+                    0.0,
+                    if bottom {
+                        size::THREAD_TWO - size::PIXEL
+                    } else {
+                        0.0
+                    },
+                )
+                .w_full()
+                .px(space::X2)
+                .child(el().grow(1.0).h(size::PIXEL).fill(th.ink)),
+        ),
+        None => row,
+    };
+    // The open swarm reads as selected, as an open thread's row does; so does one being dragged.
+    let dragged = at.is_some() && s.hub.drag.is_some_and(|(from, _)| Some(from) == at);
+    let row = if open || dragged {
         crate::theme::glass::lit(th, row)
     } else {
         crate::theme::motion::hover(row, th.hover)
     };
-    row.on_press(move |s: &mut State| opens.open(s))
+    let row = row.on_press(move |s: &mut State| opens.open(s));
+    match at {
+        Some(at) => row.on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| drag(s, &swarms, at, d)),
+        None => row,
+    }
+}
+
+// Hub finish (H11)
+/// The project swarms' ids, in the sidebar's order: the ones a drag reorders.
+fn project_swarms(s: &State) -> Vec<String> {
+    s.orchestrators
+        .iter()
+        .filter(|o| o.captain.is_none())
+        .map(|o| o.id.clone())
+        .collect()
+}
+
+/// Whether the drag in progress drops at row `at`'s bottom edge (`true`) or top (`false`).
+fn drop_edge(s: &State, at: usize) -> Option<bool> {
+    let (from, to) = s.hub.drag?;
+    (to == at && to != from).then_some(to > from)
+}
+
+fn drag(s: &mut State, swarms: &[String], from: usize, d: &Drag) {
+    match d.phase {
+        Phase::Down => s.hub.drag = Some((from, from)),
+        Phase::Move => {
+            if let Some((from, to)) = &mut s.hub.drag {
+                let rows = (d.dy / size::THREAD_TWO).round();
+                let last = swarms.len().saturating_sub(1);
+                #[allow(clippy::cast_possible_truncation, reason = "a handful of rows")]
+                let at = (*from as isize + rows as isize).clamp(0, last as isize);
+                *to = at.unsigned_abs();
+            }
+        }
+        Phase::Up => {
+            if let Some((from, to)) = s.hub.drag.take()
+                && !d.cancelled()
+                && from != to
+            {
+                let mut order = swarms.to_vec();
+                let moved = order.remove(from);
+                order.insert(to.min(order.len()), moved);
+                s.reorder_swarms(order.into_iter().map(ftll_protocol::ProjectId).collect());
+            }
+        }
+    }
 }
 
 /// A quiet section heading in the sidebar.

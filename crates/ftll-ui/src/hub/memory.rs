@@ -494,12 +494,18 @@ impl State {
 }
 
 /// The tab strip over the swarm page's right column: Chat and Memory.
-pub fn tabs(s: &State, th: &Theme) -> El {
+pub fn tabs(s: &State, th: &Theme, width: f32) -> El {
     let mut specs = vec![
         PanelTab {
             key: "swarm-chat",
             name: "Chat",
             icon: &icon::MESSAGES_SQUARE,
+        },
+        // Hub finish (H11)
+        PanelTab {
+            key: "swarm-threads",
+            name: "Threads",
+            icon: &icon::ROWS_2,
         },
         PanelTab {
             key: "swarm-memory",
@@ -534,39 +540,53 @@ pub fn tabs(s: &State, th: &Theme) -> El {
         });
     }
     let on = if batch {
-        4
+        // Hub finish (H11): the crumb follows the five tabs.
+        5
     } else if s.artifacts_hide_chat() {
-        3
+        4
     } else if s.hub.board.shown {
+        3
+    } else if s.hub.memory.open {
         2
     } else {
-        usize::from(s.hub.memory.open)
+        // Hub finish (H11)
+        usize::from(s.hub.threads.shown)
     };
-    // Artifacts (H5): four tabs beside a docked right panel name only the open one.
-    let compact = s.git.open;
+    // Artifacts (H5): the tabs beside a docked right panel name only the open one.
+    // Hub finish (H11): or the chat column is too narrow for five names (a wide split).
+    let compact = s.git.open || width < TABS_FULL;
     let strip = parts::panel_tabs(th, &specs, on, compact, |tab, n| match n {
         0 => tab.on_press(|s: &mut State| {
             s.close_batch();
             s.close_artifacts();
             s.show_board(false);
+            s.show_threads(false);
             s.open_chat();
         }),
+        // Hub finish (H11)
         1 => tab.on_press(|s: &mut State| {
             s.close_batch();
-            s.close_artifacts();
-            s.show_board(false);
-            s.open_memory();
+            s.show_threads(true);
         }),
-        // Board
         2 => tab.on_press(|s: &mut State| {
             s.close_batch();
             s.close_artifacts();
+            s.show_board(false);
+            s.show_threads(false);
+            s.open_memory();
+        }),
+        // Board
+        3 => tab.on_press(|s: &mut State| {
+            s.close_batch();
+            s.close_artifacts();
+            s.show_threads(false);
             s.show_board(true);
         }),
         // Artifacts (H5)
-        3 => tab.on_press(|s: &mut State| {
+        4 => tab.on_press(|s: &mut State| {
             s.close_batch();
             s.show_board(false);
+            s.show_threads(false);
             s.open_artifacts();
         }),
         // Motion (A1): the open batch's crumb; it is where you are.
@@ -584,6 +604,10 @@ pub fn tabs(s: &State, th: &Theme) -> El {
         // Board: what on it waits on you.
         .children(super::board::view::waiting(s, th))
 }
+
+// Hub finish (H11)
+/// The chat column's width the five tabs need with their names.
+const TABS_FULL: f32 = 470.0;
 
 /// The words for who made a revision.
 fn by(actor: Actor) -> &'static str {

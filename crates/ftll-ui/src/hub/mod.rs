@@ -26,6 +26,9 @@ pub mod notify;
 pub mod outbox;
 pub mod overview;
 pub mod scenes;
+// Hub finish (H11)
+pub mod settings;
+pub mod threads;
 pub mod turn;
 
 #[cfg(test)]
@@ -43,6 +46,42 @@ use crate::theme::{Status, Theme, glass, motion, parts, size, space, text};
 /// at 1180 to 340 at 1440 and wider, so the chat keeps the transcript's measure.
 pub fn overview_width(window: f32) -> f32 {
     (window * 0.23).round().clamp(size::SIDEBAR, 340.0)
+}
+
+// Hub finish (H11)
+/// The overview's width as the user dragged it, kept to the page: never narrower than the
+/// sidebar, never past 45% of the window, so the chat keeps its measure.
+pub fn split_width(s: &State, window: f32) -> f32 {
+    let max = (window * 0.45).max(size::SIDEBAR);
+    s.hub
+        .split
+        .unwrap_or_else(|| overview_width(window))
+        .clamp(size::SIDEBAR, max)
+}
+
+/// The split's grip: the overview's right edge drags its width.
+const GRIP: f32 = 6.0;
+
+fn split_grip(width: f32, window: f32) -> El {
+    rune::el()
+        .key("hub-split-grip")
+        .role("separator")
+        .label("Drag to resize the overview")
+        .absolute(width - GRIP / 2.0, 0.0)
+        .w(GRIP)
+        .h_full()
+        .hit()
+        .cursor(rune::Cursor::ResizeColumn)
+        .on_drag(
+            move |s: &mut State, d: &mut rune::Drag, _: &mut rune::Tx| match d.phase {
+                rune::Phase::Down => d.data = width,
+                rune::Phase::Move => {
+                    let max = (window * 0.45).max(size::SIDEBAR);
+                    s.hub.split = Some((d.data + d.dx).clamp(size::SIDEBAR, max).round());
+                }
+                rune::Phase::Up => {}
+            },
+        )
 }
 
 /// What the swarm page holds between frames.
@@ -74,6 +113,15 @@ pub struct HubUi {
     // Batches (H10)
     /// The open batch's view, the start sheet, and the report read.
     pub batches: crate::captains::swarm::BatchUi,
+    // Hub finish (H11)
+    /// The Threads tab ([`threads`]).
+    pub threads: threads::ThreadsUi,
+    /// The orchestrator's chat shows every turn, not only what is for you.
+    pub all_activity: bool,
+    /// A swarm row being dragged in the sidebar: from and to, among the project swarms.
+    pub drag: Option<(usize, usize)>,
+    /// The overview's width beside the chat, once the user dragged the split.
+    pub split: Option<f32>,
 }
 
 impl State {
@@ -92,12 +140,10 @@ impl State {
         // Artifacts (H5)
         self.artifacts_sync();
         let hubs = &self.store.hubs;
-        self.orchestrators = hubs
-            .hubs
-            .iter()
-            .filter(|hub| hub.enabled)
-            .map(|hub| orchestrator(self, hub))
-            .collect();
+        // Hub finish (H11): in the order the user dragged them, then the rest by name.
+        let mut on: Vec<&Hub> = hubs.hubs.iter().filter(|hub| hub.enabled).collect();
+        on.sort_by_cached_key(|hub| (hub.rank.is_none(), hub.rank, project_name(self, &hub.project)));
+        self.orchestrators = on.into_iter().map(|hub| orchestrator(self, hub)).collect();
         self.sidebar.hidden = hubs
             .hubs
             .iter()
@@ -120,6 +166,30 @@ impl State {
         if self.selected.as_ref() != Some(&pm) {
             self.select(pm);
             self.hub.open = Some(project);
+        }
+    }
+
+    // Hub finish (H11)
+    /// Recounts each project swarm's unread threads, as a shell change may move them.
+    pub(crate) fn swarm_unread_sync(&mut self) {
+        if self.orchestrators.is_empty() {
+            return;
+        }
+        let counts: Vec<Option<u32>> = self
+            .orchestrators
+            .iter()
+            .map(|o| {
+                if o.captain.is_some() {
+                    return None;
+                }
+                let hub = self.store.hubs.get(&ProjectId(o.id.clone()))?;
+                Some(orchestrator(self, hub).unread)
+            })
+            .collect();
+        for (o, count) in self.orchestrators.iter_mut().zip(counts) {
+            if let Some(count) = count {
+                o.unread = count;
+            }
         }
     }
 
@@ -172,6 +242,53 @@ impl State {
         self.send(Command::Hub(hub::Command::Reset { project }));
     }
 
+    // Hub finish (H11)
+    /// Whether the open chat is a swarm orchestrator's, read "For me".
+    pub(crate) fn chat_focus(&mut self) {
+        let focus = !self.hub.all_activity
+            && self
+                .selected
+                .as_ref()
+                .is_some_and(|thread| self.store.hubs.is_pm(thread));
+        self.transcript.timeline.set_focus(focus);
+    }
+
+    /// Puts the sidebar's project swarms in `order`. The rows move when the commander says so.
+    pub fn reorder_swarms(&mut self, order: Vec<ProjectId>) {
+        self.send(Command::Hub(hub::Command::Reorder { projects: order }));
+    }
+
+    /// Shows every turn of the orchestrator's chat (`true`), or only what is for you.
+    pub fn show_all_activity(&mut self, all: bool) {
+        self.hub.all_activity = all;
+        self.chat_focus();
+        self.transcript.epoch += 1;
+        let view = self.selected.as_ref().and_then(|id| self.store.threads.get(id));
+        self.transcript.sync(view);
+    }
+
+    /// `thread`'s model became `model`: when it is a swarm's orchestrator, the swarm's model is that
+    /// now, so its next session starts on it.
+    pub fn swarm_model_chosen(&mut self, thread: &ftll_protocol::ThreadId, model: &str) {
+        let Some(project) = self
+            .store
+            .hubs
+            .hubs
+            .iter()
+            .find(|hub| hub.enabled && hub.pm.as_ref() == Some(thread))
+            .map(|hub| hub.project.clone())
+        else {
+            return;
+        };
+        self.send(Command::Hub(hub::Command::Configure {
+            project,
+            settings: hub::Settings {
+                model: Some(model.to_owned()),
+                ..hub::Settings::default()
+            },
+        }));
+    }
+
     /// Asks the swarm's orchestrator to look now.
     pub fn wake_swarm(&mut self, project: ProjectId) {
         self.send(Command::Hub(hub::Command::Wake { project }));
@@ -207,15 +324,25 @@ pub fn display(hub: &Hub) -> (Status, &'static str) {
     }
 }
 
-/// One swarm as its sidebar row shows it.
-fn orchestrator(s: &State, hub: &Hub) -> Orchestrator {
-    let name = s
-        .store
+fn project_name(s: &State, project: &ProjectId) -> String {
+    s.store
         .shell
         .projects
         .iter()
-        .find(|p| p.id == hub.project)
-        .map_or_else(|| hub.project.to_string(), |p| p.name.clone());
+        .find(|p| &p.id == project)
+        .map_or_else(|| project.to_string(), |p| p.name.clone())
+}
+
+/// One swarm as its sidebar row shows it.
+fn orchestrator(s: &State, hub: &Hub) -> Orchestrator {
+    let name = project_name(s, &hub.project);
+    // Hub finish (H11): its orchestrator's and agents' threads with replies you haven't read.
+    let unread = hub
+        .pm
+        .iter()
+        .chain(hub.workers.iter().map(|w| &w.thread))
+        .filter(|id| s.store.shell.thread(id).is_some_and(|t| t.sidebar.unread))
+        .count();
     let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     let (status, _) = display(hub);
     Orchestrator {
@@ -228,6 +355,8 @@ fn orchestrator(s: &State, hub: &Hub) -> Orchestrator {
         running: status == Status::Running,
         // Named swarms (H7)
         captain: None,
+        // Hub finish (H11)
+        unread: count(unread),
     }
 }
 
@@ -268,6 +397,44 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
                 .child(parts::mark(th, status))
                 .child(text::line(th, word, text::UI).color(th.ink2)),
         )
+        // Hub finish (H11): over the orchestrator's chat, what it shows.
+        .children(chat_filter_shown(s, project).then(|| {
+            row()
+                .key("hub-filter-slot")
+                .grow(1.0)
+                .justify_end()
+                .center_y()
+                .child(parts::segmented_on(
+                    th,
+                    "hub-filter",
+                    &["For me", "All activity"],
+                    usize::from(s.hub.all_activity),
+                    |s: &mut State, i| s.show_all_activity(i == 1),
+                ))
+        }))
+}
+
+// Hub finish (H11)
+/// About how wide the chat column is: the window less the sidebar and the overview.
+fn chat_width(s: &State, project: &ProjectId, window: f32) -> f32 {
+    let overview = if artifacts_open(s, project) {
+        0.0
+    } else {
+        split_width(s, window)
+    };
+    window - s.side_width() - overview
+}
+
+/// Whether the page shows its orchestrator's chat, so the chat's filter applies.
+fn chat_filter_shown(s: &State, project: &ProjectId) -> bool {
+    s.hub_of(project)
+        .is_some_and(|hub| hub.enabled && hub.pm.is_some() && s.selected == hub.pm)
+        && !s.hub.threads.shown
+        && !s.hub.board.shown
+        // Batches (H10): nor while a batch's view takes the column.
+        && s.batch_shown(project, &ftll_protocol::swarm::Owner::Project).is_none()
+        && !memory_open(s, project)
+        && !artifacts_open(s, project)
 }
 
 /// The swarm page: the overview, then the orchestrator's chat filling the rest.
@@ -295,15 +462,18 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 let (column, width) = if artifacts_open(s, project) {
                     (artifacts::view::list(s, th), artifacts::view::INDEX)
                 } else if memory_open(s, project) {
-                    (memory::list(s, th), overview_width(window.0))
+                    (memory::list(s, th), split_width(s, window.0))
                 } else {
-                    (overview::view(s, th, project), overview_width(window.0))
+                    (overview::view(s, th, project), split_width(s, window.0))
                 };
                 // Motion (A1): one column replacing another is a screen: it fades in, the old one goes.
+                let resizable = !artifacts_open(s, project);
                 motion::screen(column)
                     .w(width)
                     .h_full()
                     .border_sides(glass::RIGHT, th.line)
+                    // Hub finish (H11): its right edge drags the split.
+                    .children(resizable.then(|| split_grip(width, window.0)))
             }),
         )
         .child(
@@ -317,7 +487,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .children(
                     s.hub_of(project)
                         .is_some_and(|h| h.enabled)
-                        .then(|| memory::tabs(s, th)),
+                        .then(|| memory::tabs(s, th, chat_width(s, project, window.0))),
                 )
                 // Motion (A1): a tab's page replacing another is a screen too.
                 .child(motion::screen(if s.hub_of(project).is_some_and(|h| !h.enabled) {
@@ -332,6 +502,9 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     artifacts::view::view(s, th, window.0)
                 } else if memory_open(s, project) {
                     memory::view(s, th)
+                } else if s.hub.threads.shown {
+                    // Hub finish (H11): below the other tabs, as its tab reads.
+                    threads::view(s, th, project)
                 } else if s.selected.is_some() {
                     crate::thread::view(s, th, window)
                 } else {

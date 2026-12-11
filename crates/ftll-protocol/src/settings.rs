@@ -50,6 +50,8 @@ pub enum Page {
     Diffs,
     Worktrees,
     Machines,
+    // Hub finish (H11): each project's swarm.
+    Swarms,
     // Export, import, backup (P3)
     Backups,
     // Outbox and the decision queue
@@ -59,7 +61,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 14] = [
+    pub const ALL: [Page; 15] = [
         Page::General,
         Page::Chat,
         Page::Threads,
@@ -71,6 +73,8 @@ impl Page {
         Page::Diffs,
         Page::Worktrees,
         Page::Machines,
+        // Hub finish (H11)
+        Page::Swarms,
         // Export, import, backup (P3)
         Page::Backups,
         // Outbox and the decision queue
@@ -92,6 +96,8 @@ impl Page {
             Page::Diffs => "Diffs",
             Page::Worktrees => "Worktrees",
             Page::Machines => "Machines",
+            // Hub finish (H11)
+            Page::Swarms => "Swarms",
             // Export, import, backup (P3)
             Page::Backups => "Backups",
             // Outbox and the decision queue
@@ -115,6 +121,8 @@ impl Page {
             Page::Diffs => "diffs",
             Page::Worktrees => "worktrees",
             Page::Machines => "machines",
+            // Hub finish (H11)
+            Page::Swarms => "swarms",
             // Export, import, backup (P3)
             Page::Backups => "backups",
             // Outbox and the decision queue
@@ -146,6 +154,10 @@ impl Page {
             Page::Diffs => "How the diff panel lays changes out.",
             Page::Worktrees => "Where new threads work.",
             Page::Machines => "Every machine in the fleet has its own screen.",
+            // Hub finish (H11)
+            Page::Swarms => {
+                "Each project's swarm: start, open or stop it, and whether other projects may message it."
+            }
             // Export, import, backup (P3)
             Page::Backups => {
                 "Copies of the commander's projects, threads, memory, Board and settings, kept on its machine."

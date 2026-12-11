@@ -207,6 +207,9 @@ pub struct WakeMessage {
     pub rotation: bool,
     /// Each event, as a person reads it.
     pub events: Vec<String>,
+    // Hub finish (H11)
+    /// A person caused one of its events ([`InboxKind::human`]): the turn it starts is for them.
+    pub human: bool,
 }
 
 /// `text` as a wake's message, when it is one.
@@ -217,16 +220,26 @@ pub fn parse_wake(text: &str) -> Option<WakeMessage> {
     }
     let (_, batch) = text.split_once(WAKE_OPEN)?;
     let batch = batch.split(WAKE_CLOSE).next().unwrap_or_default();
-    let events = batch
+    let lines: Vec<(&str, &str)> = batch
         .lines()
         .filter_map(|line| line.strip_prefix("- "))
         .filter_map(|line| line.split_once(": "))
+        .collect();
+    let human = lines
+        .iter()
+        .any(|(kind, _)| InboxKind::parse(kind).is_some_and(InboxKind::human));
+    let events = lines
+        .into_iter()
         .map(|(kind, rest)| match kind {
             "manual_wake" => "You asked it to look".to_owned(),
             _ => rest.split(" [").next().unwrap_or(rest).trim().to_owned(),
         })
         .collect();
-    Some(WakeMessage { rotation, events })
+    Some(WakeMessage {
+        rotation,
+        events,
+        human,
+    })
 }
 
 #[cfg(test)]

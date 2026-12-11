@@ -183,6 +183,15 @@ fn on(s: &mut State, page: Page) {
     s.settings.commander = Some(values());
 }
 
+// Hub finish (H11)
+/// Settings › Swarms: one project's swarm working, the others not started.
+pub fn swarms(s: &mut State) {
+    on(s, Page::Swarms);
+    let mut hub = crate::hub::scenes::hub();
+    hub.project = s.store.shell.projects[0].id.clone();
+    crate::hub::scenes::with_hubs(s, vec![hub]);
+}
+
 pub fn general(s: &mut State) {
     on(s, Page::General);
 }

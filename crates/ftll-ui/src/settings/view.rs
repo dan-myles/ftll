@@ -234,6 +234,8 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
             ),
             ],
         )),
+        // Hub finish (H11): each project's swarm, started, stopped and opened here.
+        Page::Swarms => out.extend(crate::hub::settings::page(s, th)),
         // Export, import, backup (P3): the last backup, the schedule, the list.
         Page::Backups => out.extend(super::backups::page(s, th, schema_cards(s, th, page))),
         // Palette, keys and notifications: their page, as the keys module draws it.

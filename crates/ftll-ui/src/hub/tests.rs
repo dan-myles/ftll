@@ -245,3 +245,167 @@ fn a_swarm_never_started_starts_from_its_page() {
         })
     );
 }
+
+// Hub finish (H11)
+
+/// Drags `key` by `dx`, `dy` in six steps, a frame each.
+fn drag(rt: &mut Runtime<State>, key: &str, dx: f32, dy: f32) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    for step in 1..=6 {
+        let f = step as f32 / 6.0;
+        rt.pointer_move(x + dx * f, y + dy * f);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.pointer_up(x + dx, y + dy);
+    rt.frame(1.0 / 60.0);
+}
+
+#[test]
+fn the_swarm_page_groups_its_threads_folds_background_turns_and_drags_its_split() {
+    // Threads: the five groups, Settled folded until opened, archived left out.
+    let (mut rt, _) = runtime(super::scenes::threads);
+    for group in ["waiting", "working", "idle", "reminder", "settled"] {
+        assert!(rt.find(&format!("hub-threads-{group}")).is_some(), "{group}");
+    }
+    assert!(rt.find("hub-thread-t-proto").is_some() && rt.find("hub-thread-t-pm").is_none());
+    assert!(rt.find("hub-thread-t-icons").is_none() && rt.find("hub-thread-t-old").is_none());
+    press(&mut rt, "hub-threads-settled");
+    assert!(rt.find("hub-thread-t-icons").is_some(), "Settled opens");
+    press(&mut rt, "hub-thread-t-docs");
+    assert_eq!(rt.state.selected, Some("t-docs".into()), "a row opens its thread");
+
+    // The Outbox leads the overview; its notice opens in the Inbox.
+    let (mut rt, _) = runtime(super::scenes::split);
+    press(&mut rt, "hub-outbox-notice:n:merge");
+    assert_eq!(rt.state.queue.open.as_deref(), Some("notice:n:merge"));
+
+    // For me: the turn a worker's finish started folds into its wake's card, which opens it.
+    let (mut rt, recorder) = runtime(super::scenes::page);
+    assert!(rt.find("turn-rb").is_some() && rt.find("row-hb3").is_none());
+    assert!(rt.find("row-h2").is_some(), "the answer to the user stays");
+    press(&mut rt, "turn-rb");
+    assert!(rt.find("row-hb3").is_some(), "the folded turn opens in place");
+    press(&mut rt, "turn-rb");
+    assert!(rt.find("row-hb3").is_none());
+    // All activity: every turn, its wake a quiet line again.
+    press(&mut rt, "hub-filter-All activity");
+    assert!(rt.find("row-hb3").is_some() && rt.find("wake-hb1").is_some());
+    press(&mut rt, "hub-filter-For me");
+    assert!(rt.find("row-hb3").is_none());
+
+    // The split: the overview's edge drags its width, within the page's bounds.
+    let before = super::split_width(&rt.state, 1180.0);
+    drag(&mut rt, "hub-split-grip", 80.0, 0.0);
+    assert_eq!(rt.state.hub.split, Some(before + 80.0));
+    drag(&mut rt, "hub-split-grip", 2_000.0, 0.0);
+    assert_eq!(
+        rt.state.hub.split,
+        Some((1180.0f32 * 0.45).round()),
+        "never past 45%"
+    );
+
+    // Picking the orchestrator's model in its chat is the swarm's model too.
+    rt.update(|s: &mut State, _| s.choose_model("opencode/gpt-oss".into()));
+    rt.frame(1.0 / 60.0);
+    let sent = recorder.0.lock().unwrap().clone();
+    assert!(
+        sent.iter().any(|c| matches!(
+            c,
+            Command::Hub(hub::Command::Configure { settings, .. })
+                if settings.model.as_deref() == Some("opencode/gpt-oss")
+        )),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn swarm_rows_reorder_by_drag_count_unread_and_settings_starts_stops_and_mutes_them() {
+    let (mut rt, recorder) = runtime(|s: &mut State| {
+        super::scenes::sidebar(s);
+        let mut site = super::scenes::hub();
+        site.project = "p-site".into();
+        (site.pm, site.sessions) = (Some("t-pm-site".into()), vec!["t-pm-site".into()]);
+        site.workers.clear();
+        super::scenes::with_hubs(s, vec![super::scenes::hub(), site]);
+    });
+    let names: Vec<String> = rt.state.orchestrators.iter().map(|o| o.id.clone()).collect();
+    assert_eq!(names, ["p-ftll", "p-site"], "unranked: by name");
+    drag(
+        &mut rt,
+        "orchestrator-p-ftll",
+        0.0,
+        crate::theme::size::THREAD_TWO,
+    );
+    assert_eq!(
+        last(&recorder),
+        Command::Hub(hub::Command::Reorder {
+            projects: vec!["p-site".into(), "p-ftll".into()]
+        })
+    );
+    assert_ne!(rt.state.hub.open, Some("p-ftll".into()), "a drag isn't a press");
+    // The commander's order is the one shown.
+    let mut hubs = rt.state.store.hubs.clone();
+    hubs.hubs[0].rank = Some(1);
+    hubs.hubs[1].rank = Some(0);
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Hub,
+            item: StreamItem::Hub(Box::new(hubs)),
+        })
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.orchestrators[0].id, "p-site");
+    // A reply you haven't read in one of its threads counts on its row.
+    assert_eq!(rt.state.orchestrators[1].unread, 0);
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(ftll_protocol::EventRecord {
+                seq: ftll_protocol::Seq(500),
+                at: 500,
+                event: ftll_protocol::Event::ThreadUnreadSet {
+                    thread: "t-stream".into(),
+                    unread: true,
+                },
+            }),
+        });
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.orchestrators[1].unread, 1,
+        "t-stream is one of its agents"
+    );
+
+    // Settings › Swarms: stop one, start the other, turn messages off.
+    let (mut rt, recorder) = runtime(crate::settings::scenes::swarms);
+    press(&mut rt, "settings-swarm-messages-p-ftll");
+    assert_eq!(
+        last(&recorder),
+        Command::Hub(hub::Command::Configure {
+            project: "p-ftll".into(),
+            settings: hub::Settings {
+                accept_messages: Some(false),
+                ..hub::Settings::default()
+            }
+        })
+    );
+    press(&mut rt, "settings-swarm-stop-p-ftll");
+    assert_eq!(
+        last(&recorder),
+        Command::Hub(hub::Command::Disable {
+            project: "p-ftll".into()
+        })
+    );
+    press(&mut rt, "settings-swarm-start-p-site");
+    assert!(matches!(
+        last(&recorder),
+        Command::Hub(hub::Command::Enable { project, .. }) if project.as_str() == "p-site"
+    ));
+    assert_eq!(
+        rt.state.hub.open,
+        Some("p-site".into()),
+        "starting opens its page"
+    );
+}
