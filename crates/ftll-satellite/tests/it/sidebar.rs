@@ -912,7 +912,8 @@ async fn title_of(daemon: &Daemon, id: &ThreadId) -> String {
 
 /// Waits until the backend has been told `title` at least `times` times.
 async fn told(daemon: &Daemon, title: &str, times: usize) {
-    for _ in 0..200 {
+    // Polled every 10 ms for up to 60 s: only a real hang reaches the end.
+    for _ in 0..6000 {
         let count = daemon
             .backend
             .titles
@@ -1199,8 +1200,44 @@ async fn a_failed_title_write_is_tried_again_later_with_longer_waits_until_it_ta
     assert_eq!(writes, 4, "nothing more once it took");
 }
 
+/// Sends a `Usage` event on `session` and waits until the thread shows it. Backend events apply
+/// in order and a batch is fully handled before the next starts, so once this second-of-two marker
+/// shows, every event sent before the first was applied and its follow-up work queued.
+async fn applied(daemon: &Daemon, session: &ftll_backend::SessionId, thread: &ThreadId) {
+    for tokens in [1_001, 1_002] {
+        daemon.backend.emit_any(
+            session,
+            ftll_backend::BackendEventKind::Usage {
+                context_tokens: tokens,
+            },
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            let id = thread.clone();
+            let usage = daemon
+                .orchestrator
+                .read(move |store| store.thread_snapshot(&id))
+                .await
+                .unwrap()
+                .and_then(|snapshot| snapshot.usage);
+            if usage.is_some_and(|u| u.context_tokens == tokens) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "marker {tokens} never applied"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+}
+
+/// While the write a stray started is still on its way, nine more strays make exactly one more
+/// write. The write is held until all nine are queued (events, not timing), so load can't merge
+/// the first stray into the rest or cut the wait short (S5).
 #[tokio::test]
 async fn many_strays_for_one_thread_while_a_write_is_on_its_way_make_one_more_write() {
+    use std::sync::atomic::Ordering;
     let data = tempfile::tempdir().unwrap();
     let folder = tempfile::tempdir().unwrap();
     let daemon = Daemon::start(data.path()).await;
@@ -1214,17 +1251,20 @@ async fn many_strays_for_one_thread_while_a_write_is_on_its_way_make_one_more_wr
         })
         .await
         .unwrap();
-    daemon
-        .backend
-        .title_delay
-        .store(150, std::sync::atomic::Ordering::SeqCst);
+    told(&daemon, "Mine", 1).await;
     let session = ftll_backend::SessionId("ses_0".into());
+    // The first stray's repair write starts, and is held on its way.
+    daemon.backend.hold_title_writes.store(true, Ordering::SeqCst);
     daemon.backend.emit_any(&session, renamed("Stray 0"));
-    tokio::time::sleep(Duration::from_millis(30)).await;
+    daemon.backend.title_writing.notified().await;
+    // Nine more arrive and are queued while it is out.
     for n in 1..10 {
         daemon.backend.emit_any(&session, renamed(&format!("Stray {n}")));
     }
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    applied(&daemon, &session, &thread.id).await;
+    daemon.backend.hold_title_writes.store(false, Ordering::SeqCst);
+    daemon.backend.release_title_write.notify_one();
+    told(&daemon, "Mine", 3).await;
     let writes = daemon
         .backend
         .titles

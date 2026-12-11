@@ -87,6 +87,11 @@ pub struct Scripted {
     /// Title writes that fail (after being recorded), and how long each write takes, in ms.
     pub title_failures: AtomicUsize,
     pub title_delay: std::sync::atomic::AtomicU64,
+    /// When set, a title write waits here (after notifying `title_writing`) until
+    /// `release_title_write`, so a test knows a write is on its way and decides when it lands.
+    pub hold_title_writes: std::sync::atomic::AtomicBool,
+    pub title_writing: tokio::sync::Notify,
+    pub release_title_write: tokio::sync::Notify,
     // Agent tools
     /// The `ftll` MCP server "tool" messages call, as OpenCode would.
     pub tools: Mutex<Option<ftll_mcp::Endpoint>>,
@@ -249,6 +254,9 @@ impl Scripted {
             signed_in: std::sync::atomic::AtomicBool::new(false),
             title_failures: AtomicUsize::new(0),
             title_delay: std::sync::atomic::AtomicU64::new(0),
+            hold_title_writes: std::sync::atomic::AtomicBool::new(false),
+            title_writing: tokio::sync::Notify::new(),
+            release_title_write: tokio::sync::Notify::new(),
             tools: Mutex::default(),
             answered: Mutex::default(),
             calls: Mutex::default(),
@@ -1086,6 +1094,10 @@ impl Backend for Scripted {
     }
 
     async fn set_title(&self, session: &SessionId, title: &str) -> Result<()> {
+        if self.hold_title_writes.load(Ordering::SeqCst) {
+            self.title_writing.notify_one();
+            self.release_title_write.notified().await;
+        }
         let delay = self.title_delay.load(Ordering::SeqCst);
         if delay > 0 {
             tokio::time::sleep(Duration::from_millis(delay)).await;
