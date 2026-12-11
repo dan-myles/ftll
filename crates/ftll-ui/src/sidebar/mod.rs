@@ -21,7 +21,8 @@ pub mod threads;
 mod toasts;
 
 #[cfg(test)]
-mod tests;
+// Motion (A1): its big shell is the home's fixture too.
+pub(crate) mod tests;
 
 use std::collections::HashSet;
 

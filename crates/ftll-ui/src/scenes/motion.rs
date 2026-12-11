@@ -245,6 +245,92 @@ pub fn named_swarm(s: &mut State) {
     ]));
 }
 
+/// Adding a machine over SSH (P2): the copy lands, the link starts and lands, the machine comes
+/// online, and the sheet says it joined. Each step the commander reports through the fleet.
+pub fn ssh(s: &mut State) {
+    use ftll_protocol::machine::{SshLine, SshStep, StepState};
+    crate::machines::scenes::ssh_progress(s);
+    let Some(base) = s.store.fleet.clone() else {
+        return;
+    };
+    let line = |step, state, text: &str| SshLine {
+        step,
+        state,
+        text: text.into(),
+        transfer: None,
+    };
+    let reached = line(
+        SshStep::Reach,
+        StepState::Done,
+        "Reached forge.lan, which runs Linux x86_64",
+    );
+    let copied = line(
+        SshStep::Copy,
+        StepState::Done,
+        "Copied ftll 0.1.0 for Linux x86_64 to forge (41 MB)",
+    );
+    let at = |steps: Vec<SshLine>, done: bool| {
+        let mut fleet = base.clone();
+        if let Some(job) = fleet.ssh.first_mut() {
+            job.steps = steps;
+            job.done = done;
+        }
+        Step::update(Update::Stream {
+            topic: Topic::Fleet,
+            item: StreamItem::Fleet(Box::new(fleet)),
+        })
+    };
+    s.motion.play(Feed::new(vec![
+        (
+            0.3,
+            at(
+                vec![
+                    reached.clone(),
+                    copied.clone(),
+                    line(
+                        SshStep::Link,
+                        StepState::Running,
+                        "Starting ftll satellite on forge over SSH",
+                    ),
+                ],
+                false,
+            ),
+        ),
+        (
+            0.8,
+            at(
+                vec![
+                    reached.clone(),
+                    copied.clone(),
+                    line(
+                        SshStep::Link,
+                        StepState::Done,
+                        "Started ftll satellite on forge over SSH",
+                    ),
+                    line(SshStep::Online, StepState::Running, "Waiting for forge to join"),
+                ],
+                false,
+            ),
+        ),
+        (
+            1.3,
+            at(
+                vec![
+                    reached,
+                    copied,
+                    line(
+                        SshStep::Link,
+                        StepState::Done,
+                        "Started ftll satellite on forge over SSH",
+                    ),
+                    line(SshStep::Online, StepState::Done, "forge joined the fleet"),
+                ],
+                true,
+            ),
+        ),
+    ]));
+}
+
 /// A swarm's batch filling in as its agents land, then settling to a line.
 pub fn batch(s: &mut State) {
     crate::hub::scenes::page(s);

@@ -396,3 +396,62 @@ fn a_kept_row_cross_fades_and_a_new_row_rises_in() {
         row.opacity
     );
 }
+
+/// A thread moving between the home's sections (Q2's repro: a big shell with no thread open, the
+/// top thread toggled Running and Idle, slowly and then quickly). Each section keys its own rows
+/// and the thread is matched, so the row flies from its old section to its new one: no key is
+/// shared between the row leaving and the row arriving (Rune renamed one `#dup`), and the row never
+/// heads the wrong way or wanders off through other sections. The flight's target may move as rows
+/// around it enter and leave the sections in the same commit; the row retargets on its spring.
+#[test]
+fn a_thread_moving_between_home_sections_keeps_one_identity() {
+    let mut rt = Runtime::new(
+        crate::sidebar::tests::big_shell(200),
+        app::view,
+        WINDOW,
+        Env {
+            system_dark: true,
+            scale: 2.0,
+        },
+    );
+    rt.poll = Some(app::poll);
+    let mut run = Run::new(rt, 60.0);
+    run.idle(1.0);
+    run.step();
+    let id = run.rt.state.store.shell.threads[0].id.clone();
+    for n in 0..8u64 {
+        let status = if n % 2 == 0 {
+            ThreadStatus::Running
+        } else {
+            ThreadStatus::Idle
+        };
+        let change = super::event(
+            Topic::Shell,
+            990 + n,
+            Event::ThreadStatusChanged {
+                thread: id.clone(),
+                status,
+            },
+        );
+        run.rt.update(move |s, tx| super::apply(s, change, tx));
+        // Slowly at first, then two frames apart while the last move still flies.
+        run.step_n(if n < 4 { 20 } else { 2 });
+    }
+    run.play(1.0);
+    let row = format!("-thread-{id}");
+    let wrong: Vec<String> = run
+        .finish()
+        .into_iter()
+        .filter(|f| {
+            f.element.contains("#dup")
+                || (f.element.ends_with(&row)
+                    && matches!(f.kind, "reversal" | "jump" | "excursion" | "pop-in" | "pop-out"))
+        })
+        .map(|f| f.to_string())
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(
+        run.rt.elements().iter().all(|e| !e.path.contains("#dup")),
+        "no duplicate keys at rest"
+    );
+}

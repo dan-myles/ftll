@@ -512,7 +512,7 @@ fn opening_an_unread_thread_marks_it_read_once() {
     );
 }
 
-fn big_shell(threads: usize) -> State {
+pub(crate) fn big_shell(threads: usize) -> State {
     let mut s = State::default();
     let projects: Vec<Project> = (0..10)
         .map(|i| Project {

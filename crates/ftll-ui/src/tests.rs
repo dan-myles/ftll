@@ -263,10 +263,10 @@ fn home_lists_what_waits_and_runs_and_opens_a_thread() {
         "waiting, running, failed, then recent"
     );
     // A failed thread isn't waiting on you: it is listed under Failed, not above Running.
-    let wgpu = y(&rt, "home-thread-t-wgpu").expect("the failed thread");
+    let wgpu = y(&rt, "home-failed-thread-t-wgpu").expect("the failed thread");
     assert!(failed < wgpu && wgpu < recent);
     assert!(
-        rt.find("home-thread-t-stage").is_some(),
+        rt.find("home-waiting-thread-t-stage").is_some(),
         "the thread that waits for approval"
     );
     // One number: the home's headline, the rail's badge and the dock's badge all count what waits
@@ -295,6 +295,6 @@ fn home_lists_what_waits_and_runs_and_opens_a_thread() {
         Some(format!("{waits} waiting on you").as_str()),
         "the home's headline"
     );
-    press(&mut rt, "home-thread-t-stage");
+    press(&mut rt, "home-waiting-thread-t-stage");
     assert_eq!(rt.state.selected, Some("t-stage".into()));
 }

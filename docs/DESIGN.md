@@ -1341,11 +1341,13 @@ fake runs with their state and keep calling the parts.
 | Main column | Settings, Machines, a swarm, the Inbox and a thread replace each other as screens; each Settings page too | `app::view`, `settings::view` |
 | Swarm page | its tabs' lit pill slides between Chat, Memory and Board; the overview and the Memory index replace each other as screens; agents rise in | `parts::panel_tabs`, `hub::view`, `hub::overview` |
 | Board | tasks and posts rise in, move when they change place, fade when they leave the view; a task's words cross-fade when its status changes (a grant landing, a lease taken); the list and a task's detail replace each other as screens | `hub::board::view` (enter, swap, screen) |
+| Add a machine over SSH (P2) | the sheet's forms are screens: the form, the steps while it adds, how it ended (a title and its lead never cross-fade); each step the commander reports rises in, its words cross-fade as it lands, the thinking strip fades as it goes; a failure's fix rises in | `machines::ssh` (screen, enter, swap, appear) |
+| Backups (P3) | "Back up now" and "Backing up" swap in place; a finished backup's row rises into Kept, as a beat when the commander answers | `settings::backups` (swap, enter), `motion::ui_beat` |
 | Segmented controls | the selection is one pill that slides to the segment picked (every one of them: the Board's view and sort, Settings' pickers) | `parts::segmented_on`, `parts::segmented_with` |
 | Right panel | its tabs' pill slides as the swarm's does | `parts::panel_tabs` |
 | Palette, menus, sheets | unchanged: `FLOAT_IN` and `FLOAT_OUT` already speak the language | |
 | Onboarding | a step is a screen: the new one rises 16 pt on `GLIDE`, the old one goes at once (a fade let two pages of text show through each other); the ledger's lit row is one shape that slides down to the next step (`matched`); a step's second line cross-fades from what it is doing to what it found | `motion::stage_in`, `onboarding::view::ledger` |
-| Home | rows rise into their group (waiting, running, failed) as beats move threads; the headline's count rolls | `home::row_for`, `home::swarm_row`, `motion::count` |
+| Home | a thread new to the home rises in; one that moves between sections (it starts waiting on you, it stops running) is one row flying to its new place: each section keys its own rows (`home-running-thread-…`) and the thread is matched, so the row leaving never shares a key with the row arriving; the headline's count rolls | `home::row_for`, `home::swarm_row`, `motion::count` |
 | Backdrop | unchanged: no life at rest. A drifting backdrop would burn frames for decoration; the dream band is where the machine layer is alive | |
 
 Left as they are, each with its reason (follow-ups):

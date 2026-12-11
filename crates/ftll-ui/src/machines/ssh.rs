@@ -17,7 +17,7 @@ use rune::{El, TextEdit, col, el, row, text_input};
 use super::Asked;
 use crate::app::State;
 use crate::theme::parts::{Keys, Look, Tone};
-use crate::theme::{self, Status, Theme, dither, glass, parts, size, space, text};
+use crate::theme::{self, Status, Theme, dither, glass, motion, parts, size, space, text};
 
 /// How many of the last lines `ssh` said a failure shows.
 const SAID_LINES: usize = 6;
@@ -281,7 +281,31 @@ fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
 
 /// One step: its mark and words, every line's words on one edge; the running one has the live
 /// strip at its end.
+// Motion (A1): a step the commander reports rises into the list; its words cross-fade as it
+// lands ("Copying" to "Copied"), its mark swaps, and the thinking strip fades as it goes.
 fn step_line(
+    s: &State,
+    th: &Theme,
+    at: usize,
+    state: StepState,
+    words: &str,
+    transfer: Option<Transfer>,
+) -> El {
+    motion::enter(step_body(s, th, at, state, words, transfer))
+}
+
+fn step_words(th: &Theme, at: usize, words: &str, ink: rune::Color) -> El {
+    motion::swap(
+        &format!("ssh-step-{at}-words"),
+        words,
+        text::para(th, words.to_owned(), text::UI)
+            .color(ink)
+            .grow(1.0)
+            .shrink(),
+    )
+}
+
+fn step_body(
     s: &State,
     th: &Theme,
     at: usize,
@@ -309,12 +333,7 @@ fn step_line(
                         .gap(space::X3)
                         .center_y()
                         .child(el().w(size::MARK).child(parts::mark(th, Status::Running)))
-                        .child(
-                            text::para(th, words.to_owned(), text::UI)
-                                .color(th.ink2)
-                                .grow(1.0)
-                                .shrink(),
-                        ),
+                        .child(step_words(th, at, words, th.ink2)),
                 )
                 .child(
                     row()
@@ -334,34 +353,19 @@ fn step_line(
         }
         StepState::Running => line
             .child(el().w(size::MARK).child(parts::mark(th, Status::Running)))
-            .child(
-                text::para(th, words.to_owned(), text::UI)
-                    .color(th.ink2)
-                    .grow(1.0)
-                    .shrink(),
-            )
-            .child(parts::thinking(
+            .child(step_words(th, at, words, th.ink2))
+            .child(motion::appear(parts::thinking(
                 th,
                 dither::id::HOST,
                 s.appearance.pacer.tick(),
                 th.ink3,
-            )),
+            ))),
         StepState::Done => line
             .child(el().w(size::MARK).child(parts::mark(th, Status::Done)))
-            .child(
-                text::para(th, words.to_owned(), text::UI)
-                    .color(th.ink2)
-                    .grow(1.0)
-                    .shrink(),
-            ),
+            .child(step_words(th, at, words, th.ink2)),
         StepState::Failed => line
             .child(el().w(size::MARK).child(parts::mark(th, Status::Failed)))
-            .child(
-                text::para(th, words.to_owned(), text::UI)
-                    .color(th.ink)
-                    .grow(1.0)
-                    .shrink(),
-            ),
+            .child(step_words(th, at, words, th.ink)),
     }
 }
 
@@ -427,8 +431,9 @@ fn progress(s: &State, th: &Theme, sheet: &SshSheet, stage: &Stage) -> El {
             lines[lines.len().saturating_sub(SAID_LINES)..].join("\n")
         });
         body =
+            // Motion (A1): what went wrong and how to fix it rises in under the steps.
             body.child(
-                col()
+                motion::enter(col())
                     .key("ssh-failure")
                     .w_full()
                     .gap(space::X2)
@@ -492,10 +497,20 @@ fn progress(s: &State, th: &Theme, sheet: &SshSheet, stage: &Stage) -> El {
 pub fn view(s: &State, th: &Theme) -> Option<El> {
     let sheet = s.machines.ssh.as_ref()?;
     let stage = sheet.stage(super::fleet(s));
-    let content = match stage {
+    // Motion (A1): the sheet's forms are screens: the form, the steps while it adds, and how it
+    // ended. Each fades in and the one before goes at once, as onboarding's steps do, so a title
+    // and its lead never cross-fade into each other. While it adds, each step rises into the
+    // list and settles where it is.
+    let page = match stage {
+        Stage::Form => "form",
+        Stage::Joined(_) => "joined",
+        Stage::Failed(_) => "failed",
+        _ => "adding",
+    };
+    let content = motion::screen(col().key(format!("ssh-page-{page}")).w_full().child(match stage {
         Stage::Form => form(s, th, sheet),
         _ => progress(s, th, sheet, &stage),
-    };
+    }));
     Some(
         col()
             .key("ssh-dialog")

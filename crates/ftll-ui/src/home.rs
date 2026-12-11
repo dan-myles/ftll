@@ -249,7 +249,7 @@ fn overview(s: &State, th: &Theme) -> El {
             list = list.child(swarm_row(th, swarm));
         }
         for thread in threads.iter().take(LISTED) {
-            list = list.child(row_for(s, th, thread, now));
+            list = list.child(row_for(s, th, thread, now, key));
         }
         if count > LISTED {
             list = list.child(row().w_full().min_h(size::ROW).px(space::X2).center_y().child(
@@ -321,7 +321,9 @@ fn swarm_row(th: &Theme, swarm: &crate::sidebar::orchestrators::Orchestrator) ->
 
 /// A thread's row: its title with its state mark at the right, then its project, what it needs or
 /// where it runs, and how long ago at the right end. Opens it.
-fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64) -> El {
+/// `section` keys the row (`home-running-thread-t-1`): one key per place, so a thread that moves
+/// between sections never shares one with the row it leaves behind.
+fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> El {
     let glance = Glance::of(thread);
     let status = match glance {
         Some(g) if g.waits() => Some(Status::Waiting),
@@ -346,16 +348,20 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64) -> El {
         });
     }
     let id = thread.id.clone();
-    // Motion (A1): a thread rises into its group (waiting, running, failed) as its state moves it.
+    // Motion (A1): a thread new to the home rises in. One that moves between sections (it starts
+    // waiting on you, it stops running) is one row moving: matched by its thread, it flies from
+    // its old section to its new place. Under Reduce Motion nothing is matched: the old row fades
+    // and the new one enters, each under its own section's key.
     motion::hover(
         motion::enter(parts::two_line_row(
             th,
-            &format!("home-thread-{}", thread.id),
+            &format!("{section}-thread-{}", thread.id),
             &thread.title,
             status,
             text::clipped(th, meta.join(" · "), text::FIGURE).color(th.ink3),
             Some(ago(now, thread.updated_at)),
         ))
+        .matched(format!("home-thread-{}", thread.id))
         .role("button")
         .label(thread.title.clone())
         .hit(),
