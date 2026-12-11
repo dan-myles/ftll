@@ -123,7 +123,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
 }
 
 fn tabs(s: &State, th: &Theme) -> El {
-    let specs = [
+    let mut specs = vec![
         PanelTab {
             key: "named-chat",
             name: "Chat",
@@ -147,14 +147,27 @@ fn tabs(s: &State, th: &Theme) -> El {
         };
         s.batch_shown(&c.project, &owner).is_some()
     });
+    // Motion (A1): an open batch is a crumb at the strip's end the lit pill moves to.
+    if batch {
+        specs.push(PanelTab {
+            key: "named-batch",
+            name: "Batch",
+            icon: &icon::LIST_TREE,
+        });
+    }
     let on = match s.hub.captains.tab {
-        _ if batch => usize::MAX,
+        _ if batch => 3,
         Tab::Chat => 0,
         Tab::Issues => 1,
         Tab::Drive => 2,
     };
     let strip = parts::panel_tabs(th, &specs, on, s.git.open, |tab, n| {
+        if n == 3 {
+            // Motion (A1): the open batch's crumb; it is where you are.
+            return tab;
+        }
         tab.on_press(move |s: &mut State| {
+            s.close_batch();
             s.captain_tab(match n {
                 0 => Tab::Chat,
                 1 => Tab::Issues,

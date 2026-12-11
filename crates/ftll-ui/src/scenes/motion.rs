@@ -330,6 +330,15 @@ pub fn ssh(s: &mut State) {
     ]));
 }
 
+/// A batch's view open while its agents land and it settles (H10): the landed count rolls, items'
+/// words cross-fade, the summary takes the standing line's place, the Batch crumb lit.
+pub fn batch_view(s: &mut State) {
+    crate::captains::swarm::scenes::motion(s);
+    if let Some(id) = s.store.hubs.batches.first().map(|b| b.id.clone()) {
+        s.open_batch(id);
+    }
+}
+
 /// A thread moving to another machine (H9): the move starts, steps through, and lands; each as the
 /// fleet reports it.
 pub fn moving(s: &mut State) {

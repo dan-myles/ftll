@@ -495,7 +495,7 @@ impl State {
 
 /// The tab strip over the swarm page's right column: Chat and Memory.
 pub fn tabs(s: &State, th: &Theme) -> El {
-    let specs = [
+    let mut specs = vec![
         PanelTab {
             key: "swarm-chat",
             name: "Chat",
@@ -524,9 +524,17 @@ pub fn tabs(s: &State, th: &Theme) -> El {
         s.batch_shown(project, &ftll_protocol::swarm::Owner::Project)
             .is_some()
     });
+    // Motion (A1): an open batch is a place, a crumb at the strip's end the lit pill moves to;
+    // any other tab leaves it.
+    if batch {
+        specs.push(PanelTab {
+            key: "swarm-batch",
+            name: "Batch",
+            icon: &icon::LIST_TREE,
+        });
+    }
     let on = if batch {
-        // Batches (H10): the batch's view is no tab's.
-        usize::MAX
+        4
     } else if s.artifacts_hide_chat() {
         3
     } else if s.hub.board.shown {
@@ -538,25 +546,31 @@ pub fn tabs(s: &State, th: &Theme) -> El {
     let compact = s.git.open;
     let strip = parts::panel_tabs(th, &specs, on, compact, |tab, n| match n {
         0 => tab.on_press(|s: &mut State| {
+            s.close_batch();
             s.close_artifacts();
             s.show_board(false);
             s.open_chat();
         }),
         1 => tab.on_press(|s: &mut State| {
+            s.close_batch();
             s.close_artifacts();
             s.show_board(false);
             s.open_memory();
         }),
         // Board
         2 => tab.on_press(|s: &mut State| {
+            s.close_batch();
             s.close_artifacts();
             s.show_board(true);
         }),
         // Artifacts (H5)
-        _ => tab.on_press(|s: &mut State| {
+        3 => tab.on_press(|s: &mut State| {
+            s.close_batch();
             s.show_board(false);
             s.open_artifacts();
         }),
+        // Motion (A1): the open batch's crumb; it is where you are.
+        _ => tab,
     })
     .key("hub-tabs");
     row()

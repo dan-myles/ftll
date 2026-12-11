@@ -359,15 +359,21 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
     }
     head = head
         .child(theme::button(th, "batch-close", "Back to chat", Tone::Quiet).on_press(State::close_batch));
-    // Where it stands, in one line.
+    // Where it stands, in one line. Motion (A1): while it runs the landed count rolls as agents
+    // land; settled, the summary takes the line's place at once (two sentences cross-faded read
+    // as neither).
     let standing = if batch.settled() {
         let mut words = rollup.words();
         if batch.state == BatchState::Canceled {
             words.push_str(" · canceled");
         }
-        format!("{words} · {}", took(batch, now))
+        motion::replace(
+            text::clipped(th, format!("{words} · {}", took(batch, now)), text::UI)
+                .key("batch-standing")
+                .color(th.ink2),
+        )
     } else {
-        let mut parts = vec![format!("{} of {} landed", rollup.landed(), rollup.total())];
+        let mut parts = vec![format!("of {} landed", rollup.total())];
         if rollup.running > 0 {
             parts.push(format!("{} at work", rollup.running));
         }
@@ -378,7 +384,26 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
             parts.push(format!("{} queued", rollup.queued));
         }
         parts.push(took(batch, now));
-        parts.join(" · ")
+        motion::replace(
+            row()
+                .key("batch-standing-running")
+                .w_full()
+                .min_w(0.0)
+                .gap(space::X1)
+                .center_y()
+                .child(motion::count(
+                    th,
+                    "batch-view-landed",
+                    rollup.landed(),
+                    text::UI,
+                    th.ink2,
+                ))
+                .child(
+                    text::clipped(th, parts.join(" · "), text::UI)
+                        .color(th.ink2)
+                        .shrink(),
+                ),
+        )
     };
     let mut policy = vec![format!("{} at a time", batch.max_parallel)];
     policy.push(match batch.retry.attempts {
@@ -392,11 +417,7 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
         .pt(space::X4)
         .pb(space::X2)
         .gap(space::X1)
-        .child(
-            text::line(th, standing, text::UI)
-                .key("batch-standing")
-                .color(th.ink2),
-        )
+        .child(standing)
         .child(text::line(th, policy.join(" · "), text::FIGURE).color(th.ink3));
     let mut rows: Vec<El> = Vec::with_capacity(batch.items.len() + 4);
     rows.push(parts::pane_heading(
@@ -457,6 +478,8 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
             tail,
         )
         .trace_name(ftll_design::audit::render::BATCH_ROW_TRACE);
+        // Motion (A1): an item placed later (a retry on another machine) rises in.
+        let row = motion::enter(row);
         rows.push(match &item.thread {
             Some(thread) => {
                 let thread = thread.clone();
@@ -482,8 +505,9 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
                 (theme::key(th), &batch.id, text.len()).hash(&mut hasher);
                 let (theme, src) = (*th, text.clone());
+                // Motion (A1): the report rises in under the agents when the commander has it.
                 rows.push(
-                    col()
+                    motion::enter(col())
                         .key("batch-report-text")
                         .w_full()
                         .px(space::X3)
