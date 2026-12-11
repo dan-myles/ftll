@@ -7,6 +7,7 @@ publish.workspace = true
 
 # Never a backend or a role: the satellite hosts this server and the commander reads its schemas.
 [dependencies]
+ftll-chart.workspace = true
 ftll-protocol.workspace = true
 getrandom.workspace = true
 http-body-util.workspace = true

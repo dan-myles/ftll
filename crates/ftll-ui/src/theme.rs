@@ -5,6 +5,7 @@
 
 pub use ftll_design::theme::{
     Status, Texture, Theme, dither, glass, icon, motion, radius, sheet, sheet_fade, size, space, text, tint,
+    visual,
 };
 pub use ftll_design::{kit, parts};
 

@@ -6,6 +6,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+ftll-chart.workspace = true
 # terminal: the emulator. Its own PTY and event loop go unused; bytes come from the machine.
 alacritty_terminal.workspace = true
 base64.workspace = true

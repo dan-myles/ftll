@@ -49,6 +49,10 @@ pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
     if let Some(card) = crate::approvals::item(item, s, th) {
         return card;
     }
+    // Agents' visuals (V1): an `ftll_visual` call is its visual's card.
+    if let Some(card) = crate::visual::item(item, s, th) {
+        return card;
+    }
     // Hub core: a swarm's wake reads as one quiet line in its orchestrator's chat.
     if let Some(line) = crate::hub::turn::item(item, s, th) {
         return line;

@@ -16,6 +16,8 @@ members = [
     "crates/ftll-testkit",
     "crates/ftll-keychain",
     "crates/ftll-mcp",
+    "crates/ftll-visual",
+    "crates/ftll-chart",
 ]
 
 [workspace.package]
@@ -39,6 +41,8 @@ ftll-commander = { path = "crates/ftll-commander" }
 ftll-testkit = { path = "crates/ftll-testkit" }
 ftll-keychain = { path = "crates/ftll-keychain" }
 ftll-mcp = { path = "crates/ftll-mcp" }
+ftll-visual = { path = "crates/ftll-visual" }
+ftll-chart = { path = "crates/ftll-chart" }
 
 # Rune is pre-release and git-only. Bump `rev` on rune, rune-kit, rune-notify and every [patch.crates-io] entry
 # below together: Cargo treats each (url, rev) pair as a separate source.
@@ -50,6 +54,15 @@ rune-notify = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a
 rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "1dc777fe2e925a930c899a43c06906a5a7e807d1" }
 
 aws-lc-rs = "1"
+# Agents' visuals (ftll-visual, on the commander only): Blitz renders HTML and SVG with Stylo,
+# Taffy and Vello's CPU renderer. No JavaScript, no webview, no network provider.
+blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = ["svg"] }
+blitz-html = { version = "=0.3.0-beta.6", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.6", default-features = false, features = ["svg"] }
+blitz-traits = { version = "=0.3.0-beta.6", default-features = false }
+anyrender = "=0.15.1"
+anyrender_vello_cpu = "=0.19.0"
+parley = { version = "=0.13.0", default-features = false, features = ["std"] }
 base64 = "0.22"
 bytes = "1"
 cap-std = "4"

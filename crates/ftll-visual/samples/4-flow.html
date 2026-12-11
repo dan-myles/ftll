@@ -1,0 +1,19 @@
+<div class="flow">
+  <div class="node">Agent</div><span class="arrow">→</span>
+  <div class="node"><code>ftll_visual</code></div><span class="arrow">→</span>
+  <div class="node live">Commander renders</div><span class="arrow">→</span>
+  <div class="node">PNG blob</div><span class="arrow">→</span>
+  <div class="node">Transcript card</div>
+</div>
+<p class="caption" style="margin-top:12px">Rendered once per theme at 2x, cached by content hash.</p>
+<svg width="640" height="120" viewBox="0 0 640 120">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--ink3)"/></marker></defs>
+  <rect x="10" y="40" width="140" height="40" rx="8" fill="none" stroke="var(--line-strong)"/>
+  <text x="80" y="65" text-anchor="middle" font-size="13" fill="var(--ink)">Satellite</text>
+  <rect x="250" y="40" width="140" height="40" rx="8" fill="none" stroke="var(--live)"/>
+  <text x="320" y="65" text-anchor="middle" font-size="13" fill="var(--ink)">Commander</text>
+  <rect x="490" y="40" width="140" height="40" rx="8" fill="none" stroke="var(--line-strong)"/>
+  <text x="560" y="65" text-anchor="middle" font-size="13" fill="var(--ink)">App</text>
+  <line x1="150" y1="60" x2="248" y2="60" stroke="var(--ink3)" stroke-width="1.5" marker-end="url(#a)"/>
+  <line x1="390" y1="60" x2="488" y2="60" stroke="var(--ink3)" stroke-width="1.5" marker-end="url(#a)"/>
+</svg>

@@ -64,6 +64,8 @@ pub struct State {
     pub panel: crate::panel::Panel,
     // Outbox and the decision queue
     pub queue: crate::queue::QueueUi,
+    // Agents' visuals (V1)
+    pub visuals: crate::visual::VisualUi,
 }
 
 impl State {
@@ -90,6 +92,8 @@ impl State {
         self.automations_update(&update);
         // Memory (H2): answers to the Memory tab's reads and changes.
         self.memory_update(&update);
+        // Agents' visuals (V1): renders and browser links.
+        self.visual_update(&update);
         if let Update::Replied {
             request,
             reply: Reply::Thread { thread },

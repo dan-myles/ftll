@@ -209,6 +209,10 @@ async fn answer(
     if request.uri().path() == crate::tools::outside::PATH {
         return crate::tools::outside::http(commander, peer, secure, request).await;
     }
+    // Agents' visuals (V1): a page a browser opens, by its link's token.
+    if request.uri().path().starts_with(crate::visual::PAGE_PREFIX) {
+        return visual_page(commander, &request);
+    }
     let Some(id) = request
         .uri()
         .path()
@@ -313,6 +317,46 @@ async fn answer(
             refused(StatusCode::INTERNAL_SERVER_ERROR, "the commander failed")
         }
     }
+}
+
+// Agents' visuals (V1)
+/// `GET /visual/<token>`: the page, read-only, under a policy that runs and loads nothing. An
+/// unknown or expired token is a plain 404.
+fn visual_page(commander: &Commander, request: &Request<Incoming>) -> Response<Full<Bytes>> {
+    if request.method() != Method::GET {
+        return refused(StatusCode::METHOD_NOT_ALLOWED, "GET a visual");
+    }
+    // The page's two faces.
+    if let Some(font) = ftll_visual::page::font(request.uri().path()) {
+        let mut response = Response::new(Full::new(Bytes::from_static(font)));
+        let headers = response.headers_mut();
+        headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static("font/ttf"));
+        headers.insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("max-age=86400"),
+        );
+        headers.insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            header::HeaderValue::from_static("nosniff"),
+        );
+        return response;
+    }
+    let Some(page) = crate::visual::serve_page(commander, request.uri().path()) else {
+        return refused(StatusCode::NOT_FOUND, "no such visual, or its link expired");
+    };
+    let mut response = Response::new(Full::new(Bytes::from(page)));
+    let headers = response.headers_mut();
+    let fixed = [
+        (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+        (header::CONTENT_SECURITY_POLICY, ftll_visual::page::CSP),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::REFERRER_POLICY, "no-referrer"),
+        (header::CACHE_CONTROL, "no-store"),
+    ];
+    for (name, value) in fixed {
+        headers.insert(name, header::HeaderValue::from_static(value));
+    }
+    response
 }
 
 #[cfg(test)]

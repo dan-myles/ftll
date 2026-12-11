@@ -66,6 +66,8 @@ pub mod setup;
 // Settings and providers
 pub mod settings;
 pub mod tools;
+// Agents' visuals (V1)
+pub mod visual;
 
 use std::net::SocketAddr;
 

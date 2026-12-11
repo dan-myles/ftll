@@ -339,6 +339,9 @@ pub enum Command {
     Account(crate::credential::Command),
     #[serde(untagged)]
     Credentials(crate::credential::Push),
+    // Agents' visuals (V1)
+    #[serde(untagged)]
+    Visual(crate::visual::Command),
 }
 
 impl Command {
@@ -373,6 +376,8 @@ impl Command {
                 // a satellite's own link, never through routing.
                 | Command::Account(_)
                 | Command::Credentials(_)
+                // Agents' visuals (V1): the commander renders them.
+                | Command::Visual(_)
         )
     }
 }
@@ -570,4 +575,7 @@ pub enum Reply {
     // BYOK (K1)
     #[serde(untagged)]
     Account(crate::credential::Reply),
+    // Agents' visuals (V1)
+    #[serde(untagged)]
+    Visual(crate::visual::Reply),
 }

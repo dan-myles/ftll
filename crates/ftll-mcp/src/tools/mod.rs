@@ -17,6 +17,8 @@ pub mod machines;
 pub mod memory;
 pub mod thread;
 pub mod timers;
+// Agents' visuals (V1)
+pub mod visual;
 
 use serde::de::DeserializeOwned;
 
@@ -35,6 +37,8 @@ pub fn defaults() -> Vec<ToolSpec> {
         hub::SPEC,
         memory::SPEC,
         board::SPEC,
+        // Agents' visuals (V1)
+        visual::SPEC,
     ];
     tools.extend(
         fleet::specs()
@@ -47,7 +51,7 @@ pub fn defaults() -> Vec<ToolSpec> {
 /// Tools only an agent outside FTLL gets: its mailbox, and a swarm's memory as the user edits it.
 pub const OUTSIDE_ONLY: &[&str] = &[fleet::MEMORY, fleet::INBOX];
 /// Tools only an agent in a thread gets: they act for that thread.
-pub const THREADS_ONLY: &[&str] = &[ask::NAME, hub::NAME, memory::NAME, board::NAME];
+pub const THREADS_ONLY: &[&str] = &[ask::NAME, hub::NAME, memory::NAME, board::NAME, visual::NAME];
 
 /// Every tool an agent outside FTLL gets (`ftll mcp`, the commander's `/mcp`, `ftll call`).
 pub fn outside() -> Vec<ToolSpec> {

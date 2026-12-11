@@ -923,3 +923,6 @@ mod agents;
 // Board
 #[path = "tools/board.rs"]
 mod board;
+// Agents' visuals (V1)
+#[path = "tools/visual.rs"]
+mod visual;

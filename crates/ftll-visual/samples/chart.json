@@ -1,0 +1,9 @@
+{
+  "kind": "bar",
+  "x": { "label": "Crate", "categories": ["stylo", "ftll-ui", "rune", "iroh", "sqlite", "serde"] },
+  "y": { "label": "Clean build", "unit": "s" },
+  "series": [
+    { "name": "Before", "values": [54, 36, 27, 14, 8, 5] },
+    { "name": "After", "values": [41, 30, 27, 12, 8, 4] }
+  ]
+}

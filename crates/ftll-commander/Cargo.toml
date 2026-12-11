@@ -8,6 +8,8 @@ publish.workspace = true
 # Never a backend crate (ftll-backend, ftll-opencode): the commander runs no model.
 # `tests/it/dependencies.rs` holds the build to that. Tests may use them, through scripted satellites.
 [dependencies]
+ftll-chart.workspace = true
+ftll-visual.workspace = true
 aws-lc-rs.workspace = true
 ftll-keychain.workspace = true
 ftll-link.workspace = true

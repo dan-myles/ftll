@@ -169,6 +169,8 @@ pub async fn command(
             ErrorCode::BadRequest,
             "only a commander sends credentials.*, to its own satellites",
         )),
+        // Agents' visuals (V1)
+        Command::Visual(command) => crate::visual::command(commander, command).await,
         command if !command.is_machine_command() => Err(RpcError::new(
             ErrorCode::Unsupported,
             "this commander does not do that yet",

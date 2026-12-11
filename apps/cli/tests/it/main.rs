@@ -18,6 +18,8 @@ mod e2e_memory;
 mod e2e_outbox;
 mod e2e_transcript;
 mod e2e_two_satellites;
+// Agents' visuals (V1)
+mod e2e_visual;
 mod fleet;
 mod routing;
 mod satellite;

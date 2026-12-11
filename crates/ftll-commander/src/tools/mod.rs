@@ -240,7 +240,9 @@ impl Registry {
             // Memory (H2)
             .add(Arc::new(crate::hub::memory::tool::MemoryTool))
             // Board: `project_board`.
-            .add(Arc::new(crate::hub::board::tool::BoardTool));
+            .add(Arc::new(crate::hub::board::tool::BoardTool))
+            // Agents' visuals (V1)
+            .add(Arc::new(crate::visual::VisualTool));
         registry
     }
 

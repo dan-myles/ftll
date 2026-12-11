@@ -168,7 +168,8 @@ pub const READS: &[&str] = &[
     "todowrite",
 ];
 
-/// FTLL's own agent tools that only read or ask the user, as OpenCode names them
+/// FTLL's own agent tools that only read, ask the user or show them something (`ftll_visual`
+/// posts into the calling thread's own transcript), as OpenCode names them
 /// (`<server>_<tool>`): every mode lets them through. `ftll_thread` is one tool for reading and
 /// for acting; only [`FTLL_THREAD_READS`] of its actions pass, so launching and sending a thread
 /// follow the mode, as every other server's tools do.
@@ -178,7 +179,7 @@ pub const READS: &[&str] = &[
 /// trusted project's config runs outside FTLL's modes anyway.
 /// `ftll_machine`'s actions that change anything need the admin scope, which a thread's agent
 /// never has (MCP for everything), so for an agent in a thread it only reads.
-pub const FTLL_READS: &[&str] = &["ftll_machine", "ftll_ask_user"];
+pub const FTLL_READS: &[&str] = &["ftll_machine", "ftll_ask_user", "ftll_visual"];
 /// `ftll_thread` as OpenCode names it; the request's resource is the call's `action`.
 pub const FTLL_THREAD: &str = "ftll_thread";
 /// The actions of `ftll_thread` that only read.
@@ -429,13 +430,17 @@ mod tests {
             );
         }
         // FTLL's own tools are the names OpenCode gives the tools of FTLL's server.
-        use ftll_mcp::tools::{ask, machines, thread};
+        use ftll_mcp::tools::{ask, machines, thread, visual};
         assert_eq!(effective(ftll_mcp::SERVER, machines::NAME), "ftll_machine");
         assert_eq!(effective(ftll_mcp::SERVER, ask::NAME), "ftll_ask_user");
+        assert_eq!(
+            effective(ftll_mcp::SERVER, visual::NAME),
+            ftll_protocol::visual::TOOL
+        );
         assert_eq!(effective(ftll_mcp::SERVER, thread::NAME), FTLL_THREAD);
         for name in FTLL_READS {
             assert!(
-                [machines::NAME, ask::NAME]
+                [machines::NAME, ask::NAME, visual::NAME]
                     .iter()
                     .any(|tool| effective(ftll_mcp::SERVER, tool) == *name),
                 "{name}"

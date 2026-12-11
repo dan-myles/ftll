@@ -130,6 +130,13 @@ pub const SCENES: &[Scene] = &[
     ("thread-details", crate::details::scenes::details),
     ("fork-link", crate::details::scenes::fork_link),
     ("image-zoom", crate::details::scenes::image_zoom),
+    // Agents' visuals (V1)
+    ("visual-chart", crate::visual::scenes::chart),
+    ("visual-html", crate::visual::scenes::html),
+    ("visual-diagram", crate::visual::scenes::diagram),
+    ("visual-expanded", crate::visual::scenes::expanded),
+    ("visual-failed", crate::visual::scenes::failed),
+    ("visual-e2e", crate::visual::scenes::e2e),
     ("stress", crate::thread::scenes::stress),
     ("real-run", crate::thread::scenes::real_run),
     // git

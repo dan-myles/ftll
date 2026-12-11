@@ -104,6 +104,8 @@ pub struct Commander {
     credentials: crate::credentials::Live,
     // Thread extras (U4)
     searches: crate::search::Searches,
+    // Agents' visuals (V1)
+    visuals: crate::visual::Visuals,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -168,6 +170,8 @@ impl Commander {
             hub,
             queue,
             credentials: crate::credentials::Live::default(),
+            // Agents' visuals (V1): renders go to the commander's blobs, beside skill files.
+            visuals: crate::visual::Visuals::new(crate::blobs::Blobs::new(data.join(crate::blobs::FOLDER))),
         });
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
         // Hub core: the wake loop.
@@ -246,6 +250,11 @@ impl Commander {
 
     pub fn loadouts(&self) -> &crate::loadout::Loadouts {
         &self.loadouts
+    }
+
+    /// Agents' visuals (V1).
+    pub fn visuals(&self) -> &crate::visual::Visuals {
+        &self.visuals
     }
 
     /// Executor: the one MCP server, run or reached from here.

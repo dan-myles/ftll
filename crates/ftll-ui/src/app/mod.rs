@@ -151,6 +151,8 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         || crate::keys::on_key(s, key, tx)
         // Outbox and the decision queue: a decision's number keys, and esc.
         || crate::queue::on_key(s, key, tx)
+        // Agents' visuals (V1): escape closes the expanded visual.
+        || crate::visual::on_key(s, key)
         // Transcript: escape closes find and the zoomed image.
         || thread::on_key(s, key, tx)
 }
@@ -184,7 +186,10 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let automations = crate::hub::automation::poll(s);
     // Thread extras (U4): the palette's search, and a hit's message once its thread opened.
     let search = crate::search::poll(s, tx);
-    sidebar
+    // Agents' visuals (V1): renders to ask for, blobs to decode, saves and opens.
+    let visuals = crate::visual::poll(s, tx);
+    visuals
+        || sidebar
         || thread
         || motion
         || git

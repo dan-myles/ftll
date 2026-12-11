@@ -1,0 +1,155 @@
+/* FTLL's stylesheet for agents' visuals. It sits after the tokens (tokens-dark.css or
+   tokens-light.css, generated from ftll-design) and before the agent's own <style>, so plain
+   HTML already looks like FTLL and an agent can still adjust. Only token variables here: no
+   colour, size or radius by hand. The vocabulary is documented in docs/VISUALS.md. */
+
+html { background: var(--ground); color: var(--ink); }
+body {
+  margin: 0;
+  padding: var(--space-5);
+  background: var(--ground);
+  color: var(--ink);
+  font-family: Geist, sans-serif;
+  font-size: var(--size-read);
+  line-height: var(--line-read);
+}
+* { box-sizing: border-box; }
+
+/* Type */
+h1 {
+  font-size: var(--size-title); line-height: var(--line-title);
+  font-weight: var(--weight-title); letter-spacing: var(--tracking-title);
+  margin: 0 0 var(--space-3);
+}
+h1 + .caption, h1 + p.caption { margin-top: calc(0px - var(--space-2)); }
+h2 {
+  font-size: var(--size-read); line-height: var(--line-read); font-weight: 550;
+  margin: var(--space-5) 0 var(--space-2);
+}
+h3 {
+  font-size: var(--size-ui); line-height: var(--line-ui); font-weight: 500; color: var(--ink2);
+  margin: var(--space-4) 0 var(--space-1);
+}
+h1:first-child, h2:first-child, h3:first-child { margin-top: 0; }
+p { margin: 0 0 var(--space-3); }
+p:last-child { margin-bottom: 0; }
+a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-strong); }
+strong, b { font-weight: 550; }
+small, .caption, figcaption {
+  font-size: var(--size-ui); line-height: var(--line-ui); color: var(--ink3);
+}
+.muted { color: var(--ink2); }
+.quiet { color: var(--ink3); }
+.num { font-variant-numeric: tabular-nums; text-align: right; }
+.up, .ok { color: var(--ok); }
+.down, .fail { color: var(--fail); }
+ul, ol { margin: 0 0 var(--space-3); padding-left: var(--space-5); }
+li { margin: 0 0 var(--space-1); }
+hr { border: none; border-top: 1px solid var(--line); margin: var(--space-4) 0; }
+
+/* Code */
+code, kbd, samp, pre, .mono {
+  font-family: "Geist Mono", monospace;
+  font-size: var(--size-code); line-height: var(--line-code);
+}
+code {
+  background: var(--well); border-radius: var(--radius-chip); padding: 1px var(--space-1);
+}
+pre {
+  background: var(--well); border-radius: var(--radius-control);
+  padding: var(--space-3) var(--space-4); margin: 0 0 var(--space-3);
+  white-space: pre-wrap; overflow: hidden;
+}
+pre code { background: none; padding: 0; }
+
+/* Tables: no box of their own (the visual already sits in a card), rows divided by
+   hairlines, the head by a stronger one. */
+table {
+  width: 100%; border-collapse: separate; border-spacing: 0;
+  font-size: var(--size-ui); line-height: var(--line-ui);
+  margin: 0 0 var(--space-3);
+}
+th {
+  text-align: left; font-weight: 500; color: var(--ink3);
+  padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line-strong);
+}
+th:first-child, td:first-child { padding-left: 0; }
+th:last-child, td:last-child { padding-right: 0; }
+td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); }
+tr:last-child td { border-bottom: none; }
+th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Layout */
+.grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-3); margin: 0 0 var(--space-3);
+}
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-6); margin: 0 0 var(--space-3); }
+.row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.stack > * + * { margin-top: var(--space-3); }
+
+/* Surfaces: hairline, never filled differently from the ground, never nested. */
+.card {
+  border: 1px solid var(--line); border-radius: var(--radius-card);
+  padding: var(--space-4); margin: 0 0 var(--space-3);
+}
+.grid > .card, .cols > .card { margin: 0; }
+
+/* A stat tile: a label, a figure, an optional change, on a quiet fill with no edge. */
+.stat {
+  background: var(--well); border-radius: var(--radius-control);
+  padding: var(--space-3) var(--space-4);
+}
+.stat .label { font-size: var(--size-ui); line-height: var(--line-ui); color: var(--ink3); }
+.stat .value {
+  font-size: var(--size-display); line-height: var(--line-display);
+  font-weight: var(--weight-display); letter-spacing: var(--tracking-display);
+  font-variant-numeric: tabular-nums;
+}
+.stat .delta {
+  font-size: var(--size-figure); line-height: var(--line-figure); color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+.stat .delta.up { color: var(--ok); }
+.stat .delta.down { color: var(--fail); }
+
+/* Callouts: a note set apart. Neutral by default; ok, fail and info tint it. */
+.callout {
+  border-radius: var(--radius-control);
+  background: var(--well); padding: var(--space-3) var(--space-4); margin: 0 0 var(--space-3);
+}
+.callout.ok { background: var(--ok-wash); color: var(--ink); }
+.callout.fail { background: var(--fail-wash); color: var(--ink); }
+.callout.info { background: var(--live-wash); color: var(--ink); }
+
+/* Chips: a short fact beside a name. */
+.chip {
+  display: inline-block; border: 1px solid var(--line-strong); border-radius: var(--radius-chip);
+  padding: 0 var(--space-2); font-size: var(--size-figure); line-height: var(--line-ui);
+  color: var(--ink2);
+}
+
+/* Charts: a figure around an <svg>, its caption under it, a legend beside. */
+.chart { margin: 0 0 var(--space-3); }
+.chart svg { display: block; width: 100%; height: auto; }
+.legend { display: flex; flex-wrap: wrap; gap: var(--space-3); font-size: var(--size-ui); line-height: var(--line-ui); color: var(--ink2); }
+.legend .key { display: inline-block; width: 10px; height: 10px; margin-right: 6px; }
+.s1 { color: var(--series-1); } .s2 { color: var(--series-2); } .s3 { color: var(--series-3); }
+.s4 { color: var(--series-4); }
+.key.s1 { background: var(--series-1); } .key.s2 { background: var(--series-2); }
+.key.s3 { background: var(--series-3); } .key.s4 { background: var(--series-4); }
+
+
+/* FTLL's own charts (the `chart` action): marks in SVG, labels laid over them. */
+.ftll-chart > svg { position: absolute; left: 0; top: 0; }
+
+/* Diagrams: nodes joined by arrows, in a row that wraps. */
+.flow { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-3); }
+.node {
+  border: 1px solid var(--line-strong); border-radius: var(--radius-control);
+  padding: var(--space-2) var(--space-3); font-size: var(--size-ui); line-height: var(--line-ui);
+}
+.node.live { border-color: var(--live); }
+.node.ok { border-color: var(--ok-edge); color: var(--ink); }
+.node.fail { border-color: var(--fail-edge); color: var(--ink); }
+.arrow { color: var(--ink3); }

@@ -70,7 +70,10 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         );
     }
     thread = thread.child(transcript(s, th)).child(footer(s, th));
-    thread.children(images::zoomed(s, th))
+    thread
+        .children(images::zoomed(s, th))
+        // Agents' visuals (V1)
+        .children(crate::visual::expanded(s, th))
 }
 
 /// The open thread's title row: the title (unless the open tab already names it), its project,
@@ -429,6 +432,11 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
         Row::Item { index, .. } => crate::composer::footer_revision(&view.items[index], s, view),
         _ => 0,
     };
+    // Agents' visuals (V1): a visual card draws its render's state at the card's width.
+    let visual = match *row_ {
+        Row::Item { index, .. } => crate::visual::memo_key(s, &view.items[index], th.dark),
+        _ => None,
+    };
     let version = (
         timeline.row_revision(view, row_),
         lead.to_bits(),
@@ -437,6 +445,7 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
         theme::key(th),
         s.transcript.images.ready(shows),
         footer,
+        visual,
     );
     memo(key.clone(), version, || {
         s.transcript.row_builds.set(s.transcript.row_builds.get() + 1);

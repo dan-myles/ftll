@@ -27,6 +27,7 @@
 //! - [`setup`]: onboarding: its progress, the agent check, and importing agent setups.
 //! - [`tool`]: FTLL's agent tools: a call on its way from a satellite to the commander, and the
 //!   questions agents ask the user.
+//! - [`visual`]: agents' visuals: what `ftll_visual` posts, and rendering it on the commander.
 //!
 //! Events carry a [`Seq`] from the daemon's log, so a client that reconnects asks for everything
 //! after the last one it saw instead of starting over.
@@ -63,6 +64,8 @@ pub mod sidebar;
 pub mod terminal;
 pub mod thread;
 pub mod tool;
+// Agents' visuals (V1)
+pub mod visual;
 
 pub use command::{Command, Reply};
 pub use composer::{
@@ -141,7 +144,8 @@ use serde::{Deserialize, Serialize};
 /// `mode` of `thread.configure` and `thread.configured` are gone.
 /// 40: the Board: `board.*` commands and events, `subscribe_board` and `StreamItem::Board`, its
 /// inbox kinds, `Hub::board` (what on it waits on the user, also in the decision queue), and Board task triggers.
-pub const PROTOCOL_VERSION: u32 = 40;
+/// 41: agents' visuals: `visual.render` and `visual.open` commands and their replies.
+pub const PROTOCOL_VERSION: u32 = 41;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

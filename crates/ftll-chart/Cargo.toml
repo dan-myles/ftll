@@ -1,0 +1,14 @@
+[package]
+name = "ftll-chart"
+description = "Agents' charts: the declarative spec, its bounds, and the layout FTLL draws natively and as SVG"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Pure: no Rune, no Blitz. The app draws a layout with Rune; the commander writes it as SVG.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

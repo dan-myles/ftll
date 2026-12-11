@@ -247,9 +247,30 @@ lucide!(
     r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 12h18"/>"#
 );
 
+// Agents' visuals (V1): a visual card's actions.
+lucide!(
+    MAXIMIZE_2,
+    "maximize-2",
+    r#"<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/>"#
+);
+lucide!(
+    DOWNLOAD,
+    "download",
+    r#"<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>"#
+);
+lucide!(
+    EXTERNAL_LINK,
+    "external-link",
+    r#"<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#
+);
+
 /// Every icon in the set, for the audit and the gallery.
-pub fn all() -> [&'static Icon; 44] {
+pub fn all() -> [&'static Icon; 47] {
     [
+        // Agents' visuals (V1)
+        &MAXIMIZE_2,
+        &DOWNLOAD,
+        &EXTERNAL_LINK,
         &SQUARE_PEN,
         &SEARCH,
         &FOLDER,

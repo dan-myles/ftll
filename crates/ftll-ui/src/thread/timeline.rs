@@ -72,10 +72,12 @@ pub enum Row {
 
 /// Tool calls the activity log groups; everything else gets its own row.
 pub fn is_tool(body: &TurnItemBody) -> bool {
-    matches!(
-        body,
-        TurnItemBody::CommandExecution { .. } | TurnItemBody::Tool { .. }
-    )
+    // Agents' visuals (V1): a visual is drawn on its own, never in the activity log.
+    !crate::visual::is_visual(body)
+        && matches!(
+            body,
+            TurnItemBody::CommandExecution { .. } | TurnItemBody::Tool { .. }
+        )
 }
 
 /// The expansion key of the run of tool calls that starts with `first`.
@@ -91,15 +93,17 @@ pub fn turn_key(run: &RunId) -> String {
 /// What a finished run folds away behind its head: the work, not what it said last or what it
 /// asked of you. File changes are collected into the run's changes card either way.
 fn is_work(body: &TurnItemBody) -> bool {
-    matches!(
-        body,
-        TurnItemBody::CommandExecution { .. }
-            | TurnItemBody::Tool { .. }
-            | TurnItemBody::Reasoning { .. }
-            | TurnItemBody::Subagent { .. }
-            | TurnItemBody::TodoList { .. }
-            | TurnItemBody::AssistantMessage { .. }
-    )
+    // Agents' visuals (V1): a visual stays when its run folds, like the run's last reply.
+    !crate::visual::is_visual(body)
+        && matches!(
+            body,
+            TurnItemBody::CommandExecution { .. }
+                | TurnItemBody::Tool { .. }
+                | TurnItemBody::Reasoning { .. }
+                | TurnItemBody::Subagent { .. }
+                | TurnItemBody::TodoList { .. }
+                | TurnItemBody::AssistantMessage { .. }
+        )
 }
 
 /// The expansion key of a subagent card.

@@ -179,6 +179,8 @@ fn command_scope(command: &Command) -> Scope {
         Command::Account(command) if command.changes() => Scope::Admin,
         Command::Account(_) => Scope::Read,
         Command::Credentials(_) => Scope::Admin,
+        // Agents' visuals (V1): rendering and a page link read what is already in a thread.
+        Command::Visual(_) => Scope::Read,
     }
 }
 

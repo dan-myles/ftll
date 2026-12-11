@@ -103,6 +103,15 @@ pub const COMMANDS: &[(&str, Cover)] = &[
 answers in the Inbox",
         ),
     ),
+    // Agents' visuals (V1): agents post visuals with `visual`; these show one to the person.
+    (
+        "visual.render",
+        Excluded("the app drawing a visual an agent already posted with `visual`"),
+    ),
+    (
+        "visual.open",
+        Excluded("opening a visual in the person's own browser"),
+    ),
 ];
 
 /// Request kinds other than `command`.

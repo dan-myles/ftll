@@ -1,0 +1,32 @@
+{
+  "action": "chart",
+  "title": "Crate build times",
+  "spec": {
+    "kind": "bar",
+    "series": [
+      {
+        "name": "Build time",
+        "values": [
+          54,
+          36,
+          27,
+          14
+        ]
+      }
+    ],
+    "x": {
+      "categories": [
+        "stylo",
+        "ftll-ui",
+        "rune",
+        "iroh"
+      ],
+      "label": "Crate"
+    },
+    "y": {
+      "label": "Build time",
+      "min": 0,
+      "unit": "s"
+    }
+  }
+}

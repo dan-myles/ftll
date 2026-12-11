@@ -1164,3 +1164,28 @@ fn the_hero_card_rises_after_the_mark_begins() {
     assert!(before == 0, "it holds while the mark resolves: {moving:?}");
     assert!(during > 30, "then rises from half a second: {moving:?}");
 }
+
+// Agents' visuals (V1)
+/// The tokens the commander styles agents' HTML with are these tokens: `ftll-visual` holds them
+/// as CSS, written by `theme::visual::css_tokens`. `FTLL_BLESS=1` rewrites them after a token
+/// changes.
+#[test]
+fn visuals_wear_the_same_tokens() {
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ftll-visual/assets");
+    for (dark, file) in [(true, "tokens-dark.css"), (false, "tokens-light.css")] {
+        let made = ftll_design::theme::visual::css_tokens(&theme(dark));
+        let path = assets.join(file);
+        if std::env::var_os("FTLL_BLESS").is_some() {
+            std::fs::write(&path, &made).unwrap();
+        }
+        let kept = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(kept, made, "{file} is out of date: run with FTLL_BLESS=1");
+    }
+    // Amber is "waiting on you": never a series.
+    for dark in [true, false] {
+        let th = theme(dark);
+        for c in ftll_design::theme::visual::series(&th) {
+            assert_ne!(c, th.signal);
+        }
+    }
+}

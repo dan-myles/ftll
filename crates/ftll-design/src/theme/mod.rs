@@ -15,6 +15,8 @@ pub mod photo;
 pub mod syntax;
 pub mod terminal;
 pub mod text;
+// Agents' visuals (V1)
+pub mod visual;
 pub mod wallpaper;
 
 use rune::{Color, Cx, El, el, oklch, oklcha};
@@ -490,6 +492,10 @@ impl Theme {
             ("dither_hi", self.dither_hi),
         ];
         roles.extend(syntax::roles(self));
+        // Agents' visuals (V1): the chart series.
+        for (i, c) in visual::series(self).into_iter().enumerate() {
+            roles.push((["series_1", "series_2", "series_3", "series_4"][i], c));
+        }
         // Glass: each tint, and meta text lifted for it.
         roles.push(("ink3_on_glass", self.on_glass().ink3));
         for (name, g) in [

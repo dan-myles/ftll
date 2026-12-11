@@ -1,0 +1,25 @@
+[package]
+name = "ftll-visual"
+description = "Agents' visuals: FTLL's stylesheet, HTML made safe, and Blitz rendering it to PNG off the async threads"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ftll-chart.workspace = true
+blitz-dom = { workspace = true }
+blitz-html = { workspace = true }
+blitz-paint = { workspace = true }
+blitz-traits = { workspace = true }
+anyrender = { workspace = true }
+anyrender_vello_cpu = { workspace = true }
+parley.workspace = true
+png.workspace = true
+tokio = { workspace = true, features = ["time", "sync"] }
+tracing.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

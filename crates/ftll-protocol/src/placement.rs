@@ -238,6 +238,8 @@ impl MachineCommand {
             C::Queue(_) => Target::Commander,
             // BYOK (K1)
             C::Account(_) | C::Credentials(_) => Target::Commander,
+            // Agents' visuals (V1)
+            C::Visual(_) => Target::Commander,
         }
     }
 }

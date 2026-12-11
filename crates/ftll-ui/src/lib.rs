@@ -60,6 +60,8 @@ pub mod sidebar;
 pub mod terminal;
 pub mod theme;
 pub mod thread;
+// Agents' visuals (V1)
+pub mod visual;
 pub mod widgets;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -142,6 +144,9 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
         // Transcript
         setup: Some(|s: &mut State, waker| {
             s.transcript.set_image_cache(rune::ImageCache::new(waker.clone()));
+            // Agents' visuals (V1): rendered visuals decode off the UI thread and wake it.
+            s.visuals
+                .set_cache(rune::ImageCache::new(waker.clone()), waker.clone());
             // terminal: wakes the app when a terminal has something new to draw.
             s.terminal.set_waker(waker.clone());
             // Files panel: wakes the app when a highlight or an image decode finishes.
