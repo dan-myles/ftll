@@ -455,7 +455,7 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
             Row::Fold { first, hidden, depth } => (tools::fold(th, &view.items[first].id, hidden), depth),
             Row::TurnEnd(run) => (items::turn_end(s, th, view, &view.runs[run]), 0),
             Row::TurnHead { run, open } => (items::turn_head(th, &view.runs[run], open), 0),
-            Row::Changes(run) => (diff::changes(s, th, view, &view.runs[run]), 0),
+            Row::Changes(run) => (diff::changes(s, th, view, run), 0),
         };
         match depth {
             0 => col().w_full().pt(lead).child(content),

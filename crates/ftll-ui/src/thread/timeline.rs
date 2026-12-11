@@ -136,6 +136,9 @@ pub struct Timeline {
     pub row_of: HashMap<usize, usize>,
     /// Calls folded out of sight, with the first call of their run (whose fold opens them).
     pub folded_in: HashMap<usize, usize>,
+    /// Each run's file changes, in transcript order, by the run's place in the thread's runs:
+    /// its changes card and that card's revision read them without a pass over every item.
+    pub changes: HashMap<usize, Vec<usize>>,
     statuses: HashMap<TurnItemId, ItemStatus>,
     /// Bumped each time an item or anything inside it changes, so rows rebuild only when what
     /// they show changed.
@@ -145,6 +148,45 @@ pub struct Timeline {
     /// Bumped by every change to the thread's content, so find knows its hits are stale.
     pub content: u64,
     pub rebuilds: u64,
+    /// The rebuilds that rebuilt only the last turns.
+    pub partial_rebuilds: u64,
+    /// How many turns drew a head for each run (a run split by another's items has two), so
+    /// forgetting one keeps the run in `headed` while another still heads it.
+    heads: HashMap<usize, usize>,
+    /// Where each turn's scan and rows began at the last build, so a change inside the last
+    /// turns rebuilds only them: a tool call in a 5,000-turn thread costs its turn, not the
+    /// thread.
+    turns: Vec<Turn>,
+    /// The first turn of each run (`None` for items of no run).
+    first_turn: HashMap<Option<RunId>, usize>,
+    /// Each run's place in the thread's runs; the first run of an id wins.
+    run_at: HashMap<RunId, usize>,
+    /// The thread's runs and items at the last build, with the id of the last of each: more of
+    /// both since then, and the same last ones in place, means nothing moved.
+    built_runs: usize,
+    built_items: usize,
+    last_run: Option<RunId>,
+    last_item: Option<TurnItemId>,
+    /// Since the last build: a change no turn holds alone (a snapshot, a mode, a fold, a
+    /// parent), so every turn rebuilds.
+    full: bool,
+    /// Since the last build: items whose status changed, and runs that finished.
+    touched_items: Vec<TurnItemId>,
+    touched_runs: Vec<RunId>,
+}
+
+/// Where one turn began at the last build.
+#[derive(Debug, Clone)]
+struct Turn {
+    run: Option<RunId>,
+    /// The first item the turn's scan read: one past the last turn's last top-level item, so
+    /// the subagent work and usage between two turns rescan with the later one.
+    scan: usize,
+    /// Its first row.
+    row: usize,
+    /// Its run's place in the thread's runs, when the run had finished and the turn drew a
+    /// head for it.
+    headed: Option<usize>,
 }
 
 impl Timeline {
@@ -167,6 +209,7 @@ impl Timeline {
         match item {
             StreamItem::Thread(_) => {
                 self.dirty = true;
+                self.full = true;
                 self.generation += 1;
             }
             StreamItem::Git(_)
@@ -179,20 +222,29 @@ impl Timeline {
             StreamItem::Event(record) => match &record.event {
                 Event::ItemTextAppended { item, .. } => self.bump(item),
                 Event::ItemUpserted { item } => {
-                    // A parent added, corrected or dropped moves the item between cards.
+                    // A parent added, corrected or dropped moves the item between cards. A new
+                    // item only joins one, which rebuilding from its turn covers.
+                    let known = self.statuses.contains_key(&item.id);
                     let before = match &item.parent {
                         Some(parent) => self.parent_of.insert(item.id.clone(), parent.clone()),
                         None => self.parent_of.remove(&item.id),
                     };
                     if before.as_ref() != item.parent.as_ref() {
                         self.dirty = true;
+                        self.full |= known;
                     }
                     self.bump(&item.id);
                     if self.statuses.insert(item.id.clone(), item.status) != Some(item.status) {
                         self.dirty = true;
+                        self.touched_items.push(item.id.clone());
                     }
                 }
-                Event::RunStarted { .. } | Event::RunFinished { .. } => self.dirty = true,
+                // A new run has no items yet: its first item rebuilds the last turn.
+                Event::RunStarted { .. } => self.dirty = true,
+                Event::RunFinished { run, .. } => {
+                    self.dirty = true;
+                    self.touched_runs.push(run.clone());
+                }
                 _ => {}
             },
             StreamItem::Shell(_) => {}
@@ -218,6 +270,7 @@ impl Timeline {
         if self.mode != mode {
             self.mode = mode;
             self.dirty = true;
+            self.full = true;
         }
     }
 
@@ -228,6 +281,7 @@ impl Timeline {
     /// Asks the next [`Self::sync`] to rebuild, as after a fold or card opens or closes.
     pub fn invalidate(&mut self) {
         self.dirty = true;
+        self.full = true;
     }
 
     /// Rebuilds the rows if anything structural changed since the last call. `expanded` holds
@@ -241,6 +295,7 @@ impl Timeline {
         if queued != self.queued {
             self.queued = queued;
             self.dirty = true;
+            self.full = true;
         }
         if !self.dirty && thread == self.thread {
             return;
@@ -250,35 +305,199 @@ impl Timeline {
             self.statuses.clear();
             self.revisions.clear();
             self.version += 1;
+            self.full = true;
         }
         self.thread = thread;
         let Some(view) = view else {
             self.rows.clear();
             self.keys.clear();
+            self.full = true;
             return;
         };
         if self.statuses.is_empty() {
             self.statuses = view.items.iter().map(|i| (i.id.clone(), i.status)).collect();
         }
-        let old = std::mem::take(&mut self.keys);
-        self.build(view, expanded);
-        if !self.keys.starts_with(&old) {
+        let from = if self.full {
+            None
+        } else {
+            self.changed_from(view, expanded)
+        };
+        let start = match from {
+            Some(turn) => self.forget_from(view, turn),
+            None => {
+                self.clear();
+                0
+            }
+        };
+        let from_row = self.rows.len();
+        let old = self.keys.split_off(from_row);
+        self.full = false;
+        self.touched_items.clear();
+        self.touched_runs.clear();
+        self.scan(view, expanded, start);
+        if !self.keys[from_row..].starts_with(&old) {
             self.version += 1;
         }
         self.rebuilds += 1;
+        self.partial_rebuilds += u64::from(from.is_some());
+        #[cfg(debug_assertions)]
+        if from.is_some() {
+            self.check_against_a_full_build(view, expanded);
+        }
     }
 
-    fn build(&mut self, view: &ThreadView, expanded: &HashSet<String>) {
+    /// The first turn a change since the last build can reach, when the turns before it are
+    /// untouched: no item moved, and nothing in or after that turn reaches back into an
+    /// earlier one (a subagent card's work, a run's changes, a turn's usage). `None` rebuilds
+    /// every turn.
+    fn changed_from(&self, view: &ThreadView, expanded: &HashSet<String>) -> Option<usize> {
+        let (items, runs) = (self.built_items, self.built_runs);
+        if self.turns.is_empty()
+            || view.items.len() < items
+            || view.runs.len() < runs
+            || items.checked_sub(1).map(|i| &view.items[i].id) != self.last_item.as_ref()
+            || runs.checked_sub(1).map(|r| &view.runs[r].id) != self.last_run.as_ref()
+        {
+            return None;
+        }
+        // The earliest item a change touched: a new item is past the old ones.
+        let mut from = items;
+        for id in &self.touched_items {
+            from = from.min(self.index_of.get(id).copied().unwrap_or(items));
+        }
+        let mut turn = self.turns.partition_point(|t| t.scan <= from).saturating_sub(1);
+        for run in &self.touched_runs {
+            if let Some(&at) = self.first_turn.get(&Some(run.clone())) {
+                turn = turn.min(at);
+            }
+        }
+        let start = self.turns[turn].scan;
+        for (index, item) in view.items.iter().enumerate().skip(start) {
+            // A file change of a run met in an earlier turn joins that turn's changes card.
+            if matches!(item.body, TurnItemBody::FileChange { .. })
+                && self.first_turn.get(&item.run).is_some_and(|&t| t < turn)
+            {
+                return None;
+            }
+            // Subagent work across the line: an earlier card that is open draws it, or it sits
+            // earlier than its card.
+            if let Some(parent) = &item.parent
+                && self.index_of.get(parent).is_some_and(|&p| p < start)
+                && expanded.contains(&card_key(parent))
+            {
+                return None;
+            }
+            if index < items
+                && self
+                    .children
+                    .get(&item.id)
+                    .is_some_and(|work| work.iter().any(|&w| w < start))
+            {
+                return None;
+            }
+        }
+        Some(turn)
+    }
+
+    /// Forgets what turns `turn` on put in the maps, rows and keys, leaving the state the build
+    /// had just before it reached that turn. [`Self::changed_from`] made sure nothing before the
+    /// turn depends on what follows.
+    fn forget_from(&mut self, view: &ThreadView, turn: usize) -> usize {
+        let start = self.turns[turn].scan;
+        let row = self.turns[turn].row;
+        for row in &self.rows[row..] {
+            match *row {
+                Row::Item { index, .. } | Row::Tool { index, .. } => {
+                    self.row_of.remove(&index);
+                }
+                Row::Changes(run) => {
+                    for index in self.changes.get(&run).into_iter().flatten() {
+                        self.row_of.remove(index);
+                    }
+                }
+                Row::Fold { .. } | Row::TurnEnd(_) | Row::TurnHead { .. } => {}
+            }
+        }
+        self.rows.truncate(row);
+        let mut runs = HashSet::new();
+        for (index, item) in view.items.iter().enumerate().take(self.built_items).skip(start) {
+            self.folded_in.remove(&index);
+            if let Some(parent) = &item.parent
+                && let Some(work) = self.children.get_mut(parent)
+            {
+                work.retain(|&index| index < start);
+            }
+            if let (Some(run), TurnItemBody::FileChange { .. }) = (&item.run, &item.body)
+                && let Some(&at) = self.run_at.get(run)
+            {
+                runs.insert(at);
+            }
+        }
+        for at in runs {
+            if let Some(changes) = self.changes.get_mut(&at) {
+                changes.retain(|&index| index < start);
+            }
+        }
+        for (n, gone) in self.turns.drain(turn..).enumerate() {
+            if let Some(at) = gone.headed
+                && let Some(heads) = self.heads.get_mut(&at)
+            {
+                *heads -= 1;
+                if *heads == 0 {
+                    self.heads.remove(&at);
+                    self.headed.remove(&at);
+                }
+            }
+            if self.first_turn.get(&gone.run) == Some(&(turn + n)) {
+                self.first_turn.remove(&gone.run);
+            }
+        }
+        start
+    }
+
+    /// Forgets every turn, for a build from the first.
+    fn clear(&mut self) {
         self.children.clear();
         self.parent_of.clear();
         self.index_of.clear();
         self.usage.clear();
         self.headed.clear();
+        self.heads.clear();
         self.row_of.clear();
         self.folded_in.clear();
-        // Top-level items, split into turns by run.
-        let mut turns: Vec<(Option<RunId>, Vec<usize>)> = Vec::new();
-        for (index, item) in view.items.iter().enumerate() {
+        self.changes.clear();
+        self.rows.clear();
+        self.keys.clear();
+        self.turns.clear();
+        self.first_turn.clear();
+        self.run_at.clear();
+        self.built_runs = 0;
+        self.last_run = None;
+    }
+
+    /// Builds the turns from item `start` on, after the ones already built.
+    fn scan(&mut self, view: &ThreadView, expanded: &HashSet<String>, start: usize) {
+        // Each run's place, found once: a lookup per turn or per item would make a long thread's
+        // rebuild quadratic. The first run of an id wins, as a scan from the front would find.
+        for (at, run) in view.runs.iter().enumerate().skip(self.built_runs) {
+            self.run_at.entry(run.id.clone()).or_insert(at);
+        }
+        self.built_runs = view.runs.len();
+        self.last_run = view.runs.last().map(|r| r.id.clone());
+        self.built_items = view.items.len();
+        self.last_item = view.items.last().map(|i| i.id.clone());
+        let run_at = std::mem::take(&mut self.run_at);
+        // Top-level items, split into turns by run, each with where its scan began.
+        let mut turns: Vec<(Option<RunId>, Vec<usize>, usize)> = Vec::new();
+        let mut scan = start;
+        for (index, item) in view.items.iter().enumerate().skip(start) {
+            // A run's changes card shows every file change of the run, even one in a subagent's
+            // work or a queued message's.
+            if let (Some(run), TurnItemBody::FileChange { .. }) = (&item.run, &item.body)
+                && let Some(&at) = run_at.get(run)
+            {
+                self.changes.entry(at).or_default().push(index);
+            }
             // Composer: a message back in the queue shows there while it waits.
             if self.queued.contains(&item.id) {
                 continue;
@@ -296,18 +515,25 @@ impl Timeline {
                 continue;
             }
             match turns.last_mut() {
-                Some((run, items)) if *run == item.run => items.push(index),
-                _ => turns.push((item.run.clone(), vec![index])),
+                Some((run, items, _)) if *run == item.run => items.push(index),
+                _ => turns.push((item.run.clone(), vec![index], scan)),
             }
+            scan = index + 1;
         }
-        let mut rows = Vec::new();
+        let from_row = self.rows.len();
+        let mut rows = std::mem::take(&mut self.rows);
         let mut folded = Vec::new();
-        let mut headed = HashSet::new();
-        for (run, items) in &turns {
-            let finished = run.as_ref().and_then(|run| {
-                view.runs
-                    .iter()
-                    .position(|r| &r.id == run && r.status != RunStatus::Running)
+        for (run, items, scan) in &turns {
+            let finished = run
+                .as_ref()
+                .and_then(|run| run_at.get(run).copied())
+                .filter(|&at| view.runs[at].status != RunStatus::Running);
+            self.first_turn.entry(run.clone()).or_insert(self.turns.len());
+            self.turns.push(Turn {
+                run: run.clone(),
+                scan: *scan,
+                row: rows.len(),
+                headed: None,
             });
             let Some(at) = finished else {
                 self.emit(view, expanded, items, 0, &mut rows, &mut folded);
@@ -338,7 +564,11 @@ impl Timeline {
                 .collect();
             self.emit(view, expanded, asked, 0, &mut rows, &mut folded);
             if worked {
-                headed.insert(at);
+                if let Some(turn) = self.turns.last_mut() {
+                    turn.headed = Some(at);
+                }
+                *self.heads.entry(at).or_default() += 1;
+                self.headed.insert(at);
                 rows.push(Row::TurnHead { run: at, open });
             }
             self.emit(view, expanded, &shown, 0, &mut rows, &mut folded);
@@ -347,38 +577,58 @@ impl Timeline {
             }
             rows.push(Row::TurnEnd(at));
         }
-        self.keys = rows
-            .iter()
-            .map(|row| match *row {
-                Row::Item { index, .. } | Row::Tool { index, .. } => format!("row-{}", view.items[index].id),
-                Row::Fold { first, .. } => format!("fold-{}", view.items[first].id),
-                Row::TurnEnd(run) => format!("end-{}", view.runs[run].id),
-                Row::TurnHead { run, .. } => format!("head-{}", view.runs[run].id),
-                Row::Changes(run) => format!("changes-{}", view.runs[run].id),
-            })
-            .collect();
-        for (at, row) in rows.iter().enumerate() {
+        self.run_at = run_at;
+        self.keys.extend(rows[from_row..].iter().map(|row| match *row {
+            Row::Item { index, .. } | Row::Tool { index, .. } => format!("row-{}", view.items[index].id),
+            Row::Fold { first, .. } => format!("fold-{}", view.items[first].id),
+            Row::TurnEnd(run) => format!("end-{}", view.runs[run].id),
+            Row::TurnHead { run, .. } => format!("head-{}", view.runs[run].id),
+            Row::Changes(run) => format!("changes-{}", view.runs[run].id),
+        }));
+        for (at, row) in rows.iter().enumerate().skip(from_row) {
             match *row {
                 Row::Item { index, .. } | Row::Tool { index, .. } => {
                     self.row_of.insert(index, at);
                 }
                 // A finished run's file changes are drawn in its changes card.
                 Row::Changes(run) => {
-                    let id = &view.runs[run].id;
-                    for (index, item) in view.items.iter().enumerate() {
-                        if item.run.as_ref() == Some(id)
-                            && matches!(item.body, TurnItemBody::FileChange { .. })
-                        {
-                            self.row_of.insert(index, at);
-                        }
+                    for &index in self.changes.get(&run).into_iter().flatten() {
+                        self.row_of.insert(index, at);
                     }
                 }
                 _ => {}
             }
         }
         self.folded_in.extend(folded);
-        self.headed = headed;
         self.rows = rows;
+    }
+
+    /// Debug builds hold every partial build to a full one from scratch: the same rows, keys and
+    /// maps, or the partial build missed a dependency.
+    #[cfg(debug_assertions)]
+    fn check_against_a_full_build(&self, view: &ThreadView, expanded: &HashSet<String>) {
+        let mut full = Timeline {
+            mode: self.mode,
+            queued: self.queued.clone(),
+            ..Timeline::default()
+        };
+        full.scan(view, expanded, 0);
+        assert_eq!(self.rows, full.rows, "a partial rebuild drew other rows");
+        assert_eq!(self.keys, full.keys);
+        assert_eq!(self.row_of, full.row_of);
+        assert_eq!(self.folded_in, full.folded_in);
+        assert_eq!(self.headed, full.headed);
+        assert_eq!(self.index_of, full.index_of);
+        assert_eq!(self.children, full.children);
+        assert_eq!(self.usage, full.usage);
+        assert_eq!(
+            self.changes
+                .iter()
+                .filter(|(_, c)| !c.is_empty())
+                .collect::<HashMap<_, _>>(),
+            full.changes.iter().collect::<HashMap<_, _>>()
+        );
+        assert_eq!(self.first_turn, full.first_turn);
     }
 
     /// Rows for `items` at `depth`: runs of tool calls folded when long, and open subagent
@@ -453,15 +703,9 @@ impl Timeline {
                 .unwrap_or(0)
                 .unsigned_abs()
                 .wrapping_add(u64::from(open)),
-            Row::Changes(run) => {
-                let id = &view.runs[run].id;
-                view.items
-                    .iter()
-                    .filter(|i| {
-                        i.run.as_ref() == Some(id) && matches!(i.body, TurnItemBody::FileChange { .. })
-                    })
-                    .fold(0u64, |h, i| h.wrapping_mul(31).wrapping_add(self.revision(&i.id)))
-            }
+            Row::Changes(run) => self.changes.get(&run).into_iter().flatten().fold(0u64, |h, &i| {
+                h.wrapping_mul(31).wrapping_add(self.revision(&view.items[i].id))
+            }),
             Row::TurnEnd(run) => view.runs[run].ended_at.unwrap_or(0).unsigned_abs().wrapping_add(
                 self.usage
                     .get(&view.runs[run].id)
@@ -880,5 +1124,162 @@ mod tests {
             after[0] > before[0] && after[1] > before[1],
             "{before:?} -> {after:?}"
         );
+    }
+
+    /// A live thread's events, seeded and random, through the timeline: runs starting and
+    /// finishing, items arriving (late ones too, and visuals among them), changing status and joining subagent cards
+    /// (also cards of earlier turns), runs interleaving, folds and modes changing. Every partial
+    /// rebuild is held to a full one (`check_against_a_full_build`, debug builds). The mix is
+    /// harsher than a real stream (late items, old runs, old cards, a fold or mode every 20
+    /// events), and still a third of the rebuilds or more must be partial.
+    #[test]
+    fn partial_rebuilds_match_full_ones_over_random_live_runs() {
+        for seed in 0..40u64 {
+            let mut rng = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut next = move |n: usize| {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                (rng % n as u64) as usize
+            };
+            let mut v = view(vec![text("first", "r0")], &[("r0", RunStatus::Completed)]);
+            let mut timeline = Timeline::default();
+            let mut expanded = HashSet::new();
+            timeline.sync(Some(&v), &expanded);
+            let mut seq = 1;
+            let mut ordinal = 1u64;
+            let (mut runs, mut running) = (1, None::<String>);
+            let mut subagents: Vec<String> = Vec::new();
+            for step in 0..400 {
+                seq += 1;
+                let event = match next(20) {
+                    0 | 1 if running.is_none() => {
+                        let id = format!("r{runs}");
+                        runs += 1;
+                        running = Some(id.clone());
+                        Event::RunStarted {
+                            run: Run {
+                                id: id.as_str().into(),
+                                thread: "t".into(),
+                                status: RunStatus::Running,
+                                started_at: 0,
+                                ended_at: None,
+                            },
+                        }
+                    }
+                    2 if running.is_some() => Event::RunFinished {
+                        thread: "t".into(),
+                        run: running.take().unwrap().as_str().into(),
+                        outcome: ftll_protocol::RunOutcome::Completed,
+                    },
+                    3 => {
+                        // A fold, card or turn opens or closes; a mode changes now and then.
+                        let keys = [
+                            turn_key(&RunId::from(format!("r{}", next(runs)).as_str())),
+                            card_key(&TurnItemId::from(
+                                subagents
+                                    .get(next(subagents.len().max(1)))
+                                    .map_or("x", String::as_str),
+                            )),
+                            fold_key(&v.items[next(v.items.len())].id),
+                        ];
+                        let key = keys[next(3)].clone();
+                        if !expanded.remove(&key) {
+                            expanded.insert(key);
+                        }
+                        timeline.invalidate();
+                        if next(4) == 0 {
+                            timeline.set_mode(ToolVisibility::ALL[next(3)]);
+                        }
+                        timeline.sync(Some(&v), &expanded);
+                        continue;
+                    }
+                    4..=6 if !v.items.is_empty() => {
+                        // A status changes, most often near the end.
+                        let len = v.items.len();
+                        let at = if next(4) == 0 {
+                            next(len)
+                        } else {
+                            len - 1 - next(len.min(6))
+                        };
+                        let mut item = v.items[at].clone();
+                        item.status =
+                            [ItemStatus::Running, ItemStatus::Completed, ItemStatus::Failed][next(3)];
+                        Event::ItemUpserted { item }
+                    }
+                    _ => {
+                        let run = match (&running, next(40)) {
+                            (_, 0) => None,
+                            (_, 1) => Some(format!("r{}", next(runs))),
+                            (Some(run), _) => Some(run.clone()),
+                            (None, _) => Some(format!("r{}", runs - 1)),
+                        };
+                        let id = format!("i{step}");
+                        let body = match next(10) {
+                            0 => TurnItemBody::UserMessage {
+                                text: "go".into(),
+                                attachments: Vec::new(),
+                            },
+                            1 => TurnItemBody::AssistantMessage {
+                                text: "hi".into(),
+                                streaming: false,
+                            },
+                            2 => TurnItemBody::FileChange {
+                                path: "a.rs".into(),
+                                diffs: vec![],
+                            },
+                            3 => TurnItemBody::Usage {
+                                usage: TokenUsage::default(),
+                            },
+                            4 => {
+                                subagents.push(id.clone());
+                                TurnItemBody::Subagent {
+                                    session: "s".into(),
+                                    agent: "general".into(),
+                                    description: "d".into(),
+                                    prompt: "p".into(),
+                                    result: None,
+                                }
+                            }
+                            // Agents' visuals (V1): drawn on their own, kept when the run folds.
+                            5 => crate::visual::scenes::visual(crate::visual::scenes::bar_chart()),
+                            _ => tool(&id, ItemStatus::Running).body,
+                        };
+                        // Work inside a card: mostly the newest card, now and then an old one.
+                        let parent = (!subagents.is_empty() && next(4) == 0).then(|| {
+                            let n = subagents.len();
+                            subagents[if next(5) == 0 { next(n) } else { n - 1 }].clone()
+                        });
+                        // A straggler lands before the end now and then.
+                        let at = if next(25) == 0 {
+                            ordinal.saturating_sub(3)
+                        } else {
+                            ordinal
+                        };
+                        ordinal += 1;
+                        let mut item = item(&id, "r0", ItemStatus::Running, body);
+                        item.run = run.map(|r| r.as_str().into());
+                        item.parent = parent.filter(|p| *p != id).map(|p| p.as_str().into());
+                        item.ordinal = at;
+                        Event::ItemUpserted { item }
+                    }
+                };
+                let record = EventRecord {
+                    seq: Seq(seq),
+                    at: 0,
+                    event,
+                };
+                timeline.observe(&StreamItem::Event(record.clone()));
+                v.apply(&record);
+                timeline.sync(Some(&v), &expanded);
+            }
+            // Every partial rebuild above was checked against a full one.
+            assert!(
+                timeline.partial_rebuilds * 3 > timeline.rebuilds,
+                "seed {seed}: {} of {} rebuilds were partial",
+                timeline.partial_rebuilds,
+                timeline.rebuilds
+            );
+        }
     }
 }

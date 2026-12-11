@@ -114,10 +114,11 @@ struct Changed<'a> {
     deletions: u32,
 }
 
-/// The files `run` changed, in the order it first touched them.
-fn changed_in<'a>(view: &'a ftll_client::ThreadView, run: &ftll_protocol::RunId) -> Vec<Changed<'a>> {
+/// The files a run changed (its file change items, `items`, in transcript order), in the order it
+/// first touched them.
+fn changed_in<'a>(view: &'a ftll_client::ThreadView, items: &[usize]) -> Vec<Changed<'a>> {
     let mut files: Vec<Changed<'a>> = Vec::new();
-    for item in view.items.iter().filter(|i| i.run.as_ref() == Some(run)) {
+    for item in items.iter().map(|&i| &view.items[i]) {
         let ftll_protocol::TurnItemBody::FileChange { path, diffs } = &item.body else {
             continue;
         };
@@ -155,9 +156,17 @@ fn changed_in<'a>(view: &'a ftll_client::ThreadView, run: &ftll_protocol::RunId)
 }
 
 /// Every file a finished run changed, as one hairline card: how many and the summed counts in
-/// its head, then a row per file. A row opens to the file's diff.
-pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, run: &ftll_protocol::Run) -> El {
-    let files = changed_in(view, &run.id);
+/// its head, then a row per file. A row opens to the file's diff. `at` is the run's place in the
+/// thread's runs.
+pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize) -> El {
+    let run = &view.runs[at];
+    let items = s
+        .transcript
+        .timeline
+        .changes
+        .get(&at)
+        .map_or(&[][..], Vec::as_slice);
+    let files = changed_in(view, items);
     let (added, removed) = files
         .iter()
         .fold((0, 0), |(a, d), f| (a + f.additions, d + f.deletions));

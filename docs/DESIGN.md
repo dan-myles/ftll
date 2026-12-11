@@ -509,6 +509,42 @@ Release, headless, the whole window, median of 21 frames
 | 50,000 | Settings opening or closing | 2,153 ms | 0.81 ms |
 | 50,000 | Scroll step | 373 ms | 0.25 ms |
 
+### 8.1 Runtime budgets and the benchmark suite (Q2)
+
+The app runs against budgets, and a release test asserts each one, so a regression fails the
+gate. `crates/ftll-ui/tests/it/perf.rs` drives the real `State` and view in a headless runtime
+over fixed, seeded data. Its report prints one JSON line per metric, with the machine's load
+average, so runs compare:
+
+```sh
+cargo test --release -p ftll-ui --test it perf::report -- --ignored --nocapture   # every metric
+cargo test --release -p ftll-ui --test it perf::                                  # the budgets
+```
+
+Compare runs only within the same load band, or run before and after back to back.
+
+| Metric | Budget |
+| --- | --- |
+| Frame CPU while streaming or scrolling | p99 under 2 ms (§7.1); never over one 120 Hz frame (8.33 ms) |
+| Input to paint (a key, a click, a live item arriving) | under one frame |
+| Thread switch, click to transcript painted | under 50 ms |
+| Launch to an interactive window | under 500 ms |
+
+Rule: nothing per frame, per delta or per item may cost the whole transcript or the whole
+thread list. The transcript's timeline rebuilds from the turn a change reached
+(`thread::timeline`, a full build from scratch checks every partial one in debug builds).
+
+Release, headless, 1440×900@2x, Apple M5 Max shared with other builds (load average 16 to 21):
+
+| Metric | Size | Before (main 9d70ed0) | After |
+| --- | --- | --- | --- |
+| A tool call arriving, then finishing, to painted | 5,000 turns (35,000 items) | p50 344 ms, p99 536 ms | p50 0.67 to 1.6 ms, p99 1.5 to 3.6 ms |
+| Thread opened: snapshot arriving to painted | 5,000 turns | 262 ms | 15 to 16 ms |
+| Launch to first frame / interactive | 50,000 threads | 55 ms | 58 to 66 ms (unchanged) |
+| Keystroke in the composer | 5,000 turns | p99 1.3 ms | same |
+| Scroll frame | 5,000 turns | p99 1.5 ms | same |
+| Palette open / keystroke | 50,000 threads | 12.5 / 4.3 ms | same |
+
 ## 9. Migration from v2 for the D1 crate
 
 D1 (`crates/ftll-design`, branch `feat/design-foundation`, PR #7, head `adc4c34`) keeps all of its
