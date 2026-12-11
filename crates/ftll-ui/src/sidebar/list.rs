@@ -10,11 +10,12 @@
 //! the selected row when the selection moves.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use ftll_protocol::{ProjectId, Thread, ThreadId, ThreadStatus};
+use ftll_client::{Topic, Update};
+use ftll_protocol::{Event, ProjectId, Shelf, StreamItem, Thread, ThreadId, ThreadStatus};
 use rune::{El, GrowthSpec, col, memo};
 
 use super::layout::{self, Fold, Grouping, Head, Layout};
@@ -80,16 +81,31 @@ pub struct Index {
     pub version: u64,
 }
 
-/// The cached index and the structure it was built for.
+/// The cached index and the structure it was built for, and a count of the shell's changes that
+/// may move the list's rows ([`Keep`]).
 #[derive(Debug, Default)]
-pub struct Cache(RefCell<Option<Rc<Index>>>);
+pub struct Cache(RefCell<Option<Rc<Index>>>, Cell<u64>);
+
+impl Cache {
+    /// How many shell changes have moved the list's structure so far.
+    pub fn changes(&self) -> u64 {
+        self.1.get()
+    }
+}
+
+/// The list built from scratch for the state now, whatever is cached: for tests that hold a kept
+/// index to a rebuild.
+#[cfg(test)]
+pub(crate) fn built_fresh(s: &State) -> Index {
+    build(s, 0, None)
+}
 
 /// What decides the list's rows: everything but selection, hover, drags and overlays. O(1) in the
-/// number of threads: the shell's seq moves with every change to a thread.
+/// number of threads: the shell's changes count moves with every change that may move a row.
 pub fn structure(s: &State) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let (shell, sidebar) = (&s.store.shell, &s.sidebar);
-    (shell.seq, shell.threads.len(), shell.projects.len()).hash(&mut h);
+    (sidebar.list.1.get(), shell.threads.len(), shell.projects.len()).hash(&mut h);
     let mut collapsed: Vec<&ProjectId> = sidebar.collapsed.iter().collect();
     collapsed.sort();
     let mut folds: Vec<String> = sidebar.open_folds.iter().map(|f| format!("{f:?}")).collect();
@@ -119,6 +135,134 @@ pub fn structure(s: &State) -> u64 {
     hidden.sort();
     hidden.hash(&mut h);
     h.finish()
+}
+
+/// One thread's shell event, as the list sees the thread, taken before the store applies it: a run
+/// starting or finishing, a status, a title, a PR. When the event leaves the thread where the list
+/// has it, the list keeps its index and only the thread's row redraws: no re-sort of the threads,
+/// and the virtual rows keep their keys. Most status changes are of the thread already on top.
+pub struct Keep {
+    thread: ThreadId,
+    at: usize,
+    threads: usize,
+    updated_at: i64,
+    shape: Shape,
+    index: Rc<Index>,
+}
+
+/// What the list's layout reads of a thread, but its time and its place.
+#[derive(Debug, PartialEq)]
+struct Shape {
+    project: ProjectId,
+    shelf: Shelf,
+    rank: Option<u32>,
+    needs_you: bool,
+    waits: bool,
+    hidden: bool,
+    height: u32,
+    when: Option<layout::When>,
+}
+
+fn shape(s: &State, t: &Thread) -> Shape {
+    let glance = Glance::of(t);
+    Shape {
+        project: t.project.clone(),
+        shelf: t.sidebar.shelf,
+        rank: t.sidebar.rank,
+        needs_you: glance.is_some_and(Glance::needs_you),
+        waits: glance.is_some_and(Glance::waits),
+        hidden: s.sidebar.hidden.contains(&t.id),
+        height: threads::row_height(s, t).to_bits(),
+        when: (s.sidebar.grouping == Grouping::Time).then(|| layout::When::of(s.sidebar.now(), t.updated_at)),
+    }
+}
+
+impl Keep {
+    /// The event's thread now, when the event names one thread and the list's index is current.
+    pub fn before(s: &State, update: &Update) -> Option<Keep> {
+        let Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(record),
+        } = update
+        else {
+            return None;
+        };
+        let thread = match &record.event {
+            Event::RunStarted { run } => &run.thread,
+            Event::RunFinished { thread, .. }
+            | Event::ThreadStatusChanged { thread, .. }
+            | Event::ThreadRenamed { thread, .. }
+            | Event::ThreadTitled { thread, .. }
+            | Event::ThreadUnreadSet { thread, .. }
+            | Event::ThreadRuntimeModeSet { thread, .. }
+            | Event::ThreadPermissionsGranted { thread, .. }
+            | Event::ThreadPermissionRevoked { thread, .. }
+            | Event::ThreadPrLinked { thread, .. }
+            | Event::ThreadPrUpdated { thread, .. }
+            | Event::ThreadPrUnlinked { thread } => thread,
+            _ => return None,
+        };
+        let index = cached(s).filter(|i| i.version == structure(s))?;
+        let shell = &s.store.shell;
+        // The thread at work is most often on top already.
+        let at = if shell.threads.first().is_some_and(|t| &t.id == thread) {
+            0
+        } else {
+            shell.threads.iter().position(|t| &t.id == thread)?
+        };
+        let t = &shell.threads[at];
+        Some(Keep {
+            thread: thread.clone(),
+            at,
+            threads: shell.threads.len(),
+            updated_at: t.updated_at,
+            shape: shape(s, t),
+            index,
+        })
+    }
+
+    /// Whether the list's rows are where they were after the store applied the event: the thread
+    /// is in its place, the layout reads the same of it, and if its time moved on (which lifts it
+    /// within each list it is in) it was first in each already.
+    fn holds(&self, s: &State) -> bool {
+        let shell = &s.store.shell;
+        let Some(t) = shell.threads.get(self.at).filter(|t| t.id == self.thread) else {
+            return false;
+        };
+        if shell.threads.len() != self.threads || shape(s, t) != self.shape {
+            return false;
+        }
+        if t.updated_at == self.updated_at {
+            return true;
+        }
+        if t.updated_at < self.updated_at {
+            return false;
+        }
+        let index = &self.index;
+        let first_row = index.items.iter().all(|item| match *item {
+            Item::Thread { at, index, .. } => at != self.at || index == 0,
+            _ => true,
+        });
+        let first_in = |places: &[usize]| places.iter().position(|&p| p == self.at).is_none_or(|i| i == 0);
+        // Waiting is in the Inbox's order: by project, then newest.
+        let first_waiting = match index.waiting.iter().position(|&p| p == self.at) {
+            None | Some(0) => true,
+            Some(i) => shell
+                .threads
+                .get(index.waiting[i - 1])
+                .is_none_or(|above| above.project != t.project),
+        };
+        first_row && first_in(&index.snoozed) && first_in(&index.settled) && first_waiting
+    }
+
+    /// After the store applied `update`: a shell that changed in a way [`Keep`] can't vouch for
+    /// moves the list's structure, so the index is built again when next asked for.
+    pub fn after(s: &State, keep: Option<Keep>, changed: bool) {
+        if changed && !keep.is_some_and(|k| k.holds(s)) {
+            let count = &s.sidebar.list.1;
+            count.set(count.get() + 1);
+        }
+    }
 }
 
 /// How many things wait on you: threads asking for an approval or an answer, and swarms with an
@@ -153,22 +297,26 @@ pub fn index(s: &State) -> Rc<Index> {
     if let Some(index) = cache.0.borrow().as_ref().filter(|i| i.version == version) {
         return Rc::clone(index);
     }
-    let index = Rc::new(build(s, version));
+    let previous = cache.0.borrow().clone();
+    let index = Rc::new(build(s, version, previous.as_deref()));
     *cache.0.borrow_mut() = Some(Rc::clone(&index));
     index
 }
 
-fn build(s: &State, version: u64) -> Index {
+fn build(s: &State, version: u64, previous: Option<&Index>) -> Index {
     let shell = &s.store.shell;
     let layout = Layout::new(shell, &s.sidebar);
-    // Threads by place in the shell, so a row finds its thread without a search.
-    let place: std::collections::HashMap<&ThreadId, usize> = shell
-        .threads
-        .iter()
-        .enumerate()
-        .map(|(i, t)| (&t.id, i))
-        .collect();
-    let at = |t: &Thread| place[&t.id];
+    // A thread's place in the shell, so a row finds its thread without a search: the layout's
+    // threads are the shell's own, so a place is where one sits in the shell's slice.
+    let (base, size) = (
+        shell.threads.as_ptr() as usize,
+        std::mem::size_of::<Thread>().max(1),
+    );
+    let at = |t: &Thread| {
+        let at = (std::ptr::from_ref(t) as usize - base) / size;
+        debug_assert!(shell.threads[at].id == t.id, "a layout thread is the shell's");
+        at
+    };
     let mut index = Index {
         version,
         order: layout.order.iter().map(|id| (*id).clone()).collect(),
@@ -183,19 +331,20 @@ fn build(s: &State, version: u64) -> Index {
         ..Index::default()
     };
     // A row's key is its content's key under `row-`: the row and what it draws are two elements.
+    // Each key is formatted once, with its prefix.
     let push = |index: &mut Index, item: Item, key: String| {
         index.items.push(item);
-        index.keys.push(format!("row-{key}"));
+        index.keys.push(key);
     };
     if s.sidebar.view == View::Inbox
         && let Some(queue) = &s.store.queue
     {
         // Outbox and the decision queue
         if queue.brief.is_some() {
-            push(&mut index, Item::QueueBrief, "queue-brief".into());
+            push(&mut index, Item::QueueBrief, "row-queue-brief".into());
         }
         for (i, e) in queue.entries.iter().enumerate() {
-            push(&mut index, Item::QueueEntry(i), format!("queue-{}", e.key));
+            push(&mut index, Item::QueueEntry(i), format!("row-queue-{}", e.key));
         }
         let failed: Vec<&Thread> = layout
             .inbox
@@ -204,7 +353,7 @@ fn build(s: &State, version: u64) -> Index {
             .copied()
             .collect();
         if !failed.is_empty() {
-            push(&mut index, Item::InboxFailed, "inbox-failed".into());
+            push(&mut index, Item::InboxFailed, "row-inbox-failed".into());
             let section = index.sections.len();
             index.sections.push(Rc::from([]));
             for (i, thread) in failed.into_iter().enumerate() {
@@ -215,12 +364,12 @@ fn build(s: &State, version: u64) -> Index {
                         section,
                         index: i,
                     },
-                    format!("thread-{}", thread.id),
+                    format!("row-thread-{}", thread.id),
                 );
             }
         }
         if index.items.is_empty() {
-            push(&mut index, Item::InboxEmpty, "inbox-empty".into());
+            push(&mut index, Item::InboxEmpty, "row-inbox-empty".into());
         }
         return index;
     }
@@ -229,16 +378,16 @@ fn build(s: &State, version: u64) -> Index {
             .filter(|&i| s.orchestrators[i].waits())
             .collect();
         if swarms.is_empty() && layout.inbox.is_empty() {
-            push(&mut index, Item::InboxEmpty, "inbox-empty".into());
+            push(&mut index, Item::InboxEmpty, "row-inbox-empty".into());
             return index;
         }
         if !swarms.is_empty() {
-            push(&mut index, Item::InboxSwarms, "inbox-swarms".into());
+            push(&mut index, Item::InboxSwarms, "row-inbox-swarms".into());
             for i in swarms {
                 push(
                     &mut index,
                     Item::Swarm(i),
-                    format!("orchestrator-{}", s.orchestrators[i].id),
+                    format!("row-orchestrator-{}", s.orchestrators[i].id),
                 );
             }
         }
@@ -259,7 +408,7 @@ fn build(s: &State, version: u64) -> Index {
                         project: thread.project.clone(),
                         name,
                     },
-                    format!("inbox-header-{}", thread.project),
+                    format!("row-inbox-header-{}", thread.project),
                 );
                 run = 0;
             }
@@ -270,7 +419,7 @@ fn build(s: &State, version: u64) -> Index {
                     section,
                     index: run,
                 },
-                format!("thread-{}", thread.id),
+                format!("row-thread-{}", thread.id),
             );
             run += 1;
         }
@@ -285,11 +434,11 @@ fn build(s: &State, version: u64) -> Index {
                 count: s.orchestrators.len(),
                 first: true,
             },
-            "swarms-heading".into(),
+            "row-swarms-heading".into(),
         );
         if !s.sidebar.folded.contains(&Section::Swarms) {
             for (i, o) in s.orchestrators.iter().enumerate() {
-                push(&mut index, Item::Swarm(i), format!("orchestrator-{}", o.id));
+                push(&mut index, Item::Swarm(i), format!("row-orchestrator-{}", o.id));
             }
         }
     }
@@ -303,13 +452,13 @@ fn build(s: &State, version: u64) -> Index {
             count: layout.groups.iter().map(layout::Group::len).sum(),
             first: !swarms,
         },
-        "projects-heading".into(),
+        "row-projects-heading".into(),
     );
     if s.sidebar.folded.contains(&Section::Threads) {
         return index;
     }
     if layout.projects.is_empty() {
-        push(&mut index, Item::NoProjects, "no-projects".into());
+        push(&mut index, Item::NoProjects, "row-no-projects".into());
     }
     let drags = |head: &layout::GroupHead| !matches!(head.of, Head::When(_));
     for (g, group) in layout.groups.iter().enumerate() {
@@ -323,7 +472,7 @@ fn build(s: &State, version: u64) -> Index {
                 head: slot,
                 first: g == 0,
             },
-            head.key(),
+            format!("row-{}", head.key()),
         );
         index.heads.push(head);
         if collapsed {
@@ -331,10 +480,14 @@ fn build(s: &State, version: u64) -> Index {
         }
         for threads in [&group.pinned, &group.threads] {
             let section = index.sections.len();
-            index.sections.push(if draggable {
-                threads.iter().map(|t| t.id.clone()).collect()
-            } else {
-                Rc::from([])
+            // A section that didn't change keeps its ids: an event moves one thread, in one.
+            let kept = previous.and_then(|p| p.sections.get(section)).filter(|ids| {
+                ids.len() == threads.len() && ids.iter().zip(threads.iter()).all(|(id, t)| *id == t.id)
+            });
+            index.sections.push(match kept {
+                Some(ids) if draggable => Rc::clone(ids),
+                _ if draggable => threads.iter().map(|t| t.id.clone()).collect(),
+                _ => Rc::from([]),
             });
             for (i, thread) in threads.iter().enumerate() {
                 push(
@@ -344,7 +497,7 @@ fn build(s: &State, version: u64) -> Index {
                         section,
                         index: i,
                     },
-                    format!("thread-{}", thread.id),
+                    format!("row-thread-{}", thread.id),
                 );
             }
         }

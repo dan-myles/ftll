@@ -142,7 +142,21 @@ impl State {
                 ..
             }
         );
+        // Sidebar & thread management: a shell event that leaves its thread where the list has it
+        // keeps the list's index; any other change to the shell rebuilds it (Q2).
+        let keep = crate::sidebar::list::Keep::before(self, &update);
+        let (shell_seq, snapshot) = (
+            self.store.shell.seq,
+            matches!(
+                &update,
+                Update::Stream {
+                    item: ftll_protocol::StreamItem::Shell(_),
+                    ..
+                }
+            ),
+        );
         self.store.apply(update);
+        crate::sidebar::list::Keep::after(self, keep, snapshot || self.store.shell.seq != shell_seq);
         if hubs {
             self.hub_sync();
         }

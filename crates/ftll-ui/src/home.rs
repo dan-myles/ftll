@@ -21,6 +21,8 @@ pub fn view(s: &State, th: &Theme) -> El {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (
         crate::sidebar::list::index(s).version,
+        // A thread's status or title changes without moving the list's rows.
+        s.store.shell.seq,
         crate::theme::key(th),
         s.sidebar.now() / 60_000,
         s.appearance.look.frame == ftll_design::window::Frame::L,
@@ -104,48 +106,58 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 /// Where things stand, the one action, and the three lists.
 fn overview(s: &State, th: &Theme) -> El {
     let shell = &s.store.shell;
-    let listed: Vec<&Thread> = shell
+    // Each list keeps its threads' places in the shell: a place is the tie-break a stable sort by
+    // time would keep, and tells in O(1) whether a thread is in another list. With 50,000 threads,
+    // asking each list whether it held a thread cost seconds a redraw.
+    let listed: Vec<(usize, &Thread)> = shell
         .threads
         .iter()
-        .filter(|t| t.sidebar.shelf != ftll_protocol::Shelf::Archived && !s.sidebar.hidden.contains(&t.id))
+        .enumerate()
+        .filter(|(_, t)| {
+            t.sidebar.shelf != ftll_protocol::Shelf::Archived && !s.sidebar.hidden.contains(&t.id)
+        })
         .collect();
     // What waits on you, from the one source the rail's and the dock's badges read.
     let index = crate::sidebar::list::index(s);
-    let mut waiting: Vec<&Thread> = index
+    let mut waits_at = vec![false; shell.threads.len()];
+    for &at in &index.waiting {
+        if let Some(w) = waits_at.get_mut(at) {
+            *w = true;
+        }
+    }
+    let mut waiting: Vec<(usize, &Thread)> = index
         .waiting
         .iter()
-        .filter_map(|&i| shell.threads.get(i))
+        .filter_map(|&at| Some((at, shell.threads.get(at)?)))
         .collect();
     let swarms: Vec<&crate::sidebar::orchestrators::Orchestrator> =
         s.orchestrators.iter().filter(|o| o.waits()).collect();
     let waits = crate::sidebar::list::waiting_on_you(s);
     // A failed thread isn't waiting on you: its own group, outside the headline's count.
-    let mut failed: Vec<&Thread> = listed
+    let failed_ = |t: &Thread| Glance::of(t) == Some(Glance::Failed);
+    let running_ = |t: &Thread| t.status == ThreadStatus::Running;
+    let mut failed: Vec<(usize, &Thread)> = listed.iter().copied().filter(|(_, t)| failed_(t)).collect();
+    let mut running: Vec<(usize, &Thread)> = listed.iter().copied().filter(|(_, t)| running_(t)).collect();
+    let mut recent: Vec<(usize, &Thread)> = listed
         .iter()
         .copied()
-        .filter(|t| Glance::of(t) == Some(Glance::Failed))
+        .filter(|&(at, t)| !waits_at[at] && !running_(t) && !failed_(t))
         .collect();
-    let mut running: Vec<&Thread> = listed
-        .iter()
-        .copied()
-        .filter(|t| t.status == ThreadStatus::Running)
-        .collect();
-    let newest = |a: &&Thread, b: &&Thread| b.updated_at.cmp(&a.updated_at);
-    waiting.sort_by(newest);
-    running.sort_by(newest);
-    failed.sort_by(newest);
-    let mut recent: Vec<&Thread> = listed
-        .iter()
-        .copied()
-        .filter(|t| {
-            !waiting
-                .iter()
-                .chain(&running)
-                .chain(&failed)
-                .any(|w| w.id == t.id)
-        })
-        .collect();
-    recent.sort_by(newest);
+    // Newest first. Running is sorted whole (its machines are named in its order); the others
+    // show their first few and a count, so only those few are put in order.
+    let newest = |&(at, t): &(usize, &Thread)| (std::cmp::Reverse(t.updated_at), at);
+    // Waiting keeps the Inbox's order between threads of the same time, as a stable sort does.
+    waiting.sort_by_key(|(_, t)| std::cmp::Reverse(t.updated_at));
+    running.sort_by_key(newest);
+    for threads in [&mut failed, &mut recent] {
+        if threads.len() > LISTED {
+            threads.select_nth_unstable_by_key(LISTED - 1, newest);
+        }
+        let shown = threads.len().min(LISTED);
+        threads[..shown].sort_by_key(newest);
+    }
+    let [waiting, running, failed, recent] =
+        [waiting, running, failed, recent].map(|l| l.into_iter().map(|(_, t)| t).collect::<Vec<&Thread>>());
     // The machines the running threads are on, home first.
     // The other machines the running threads are on; this one goes without saying.
     let mut machines: Vec<String> = Vec::new();

@@ -532,7 +532,10 @@ Compare runs only within the same load band, or run before and after back to bac
 
 Rule: nothing per frame, per delta or per item may cost the whole transcript or the whole
 thread list. The transcript's timeline rebuilds from the turn a change reached
-(`thread::timeline`, a full build from scratch checks every partial one in debug builds).
+(`thread::timeline`, a full build from scratch checks every partial one in debug builds). A
+shell event that leaves its thread where the sidebar has it keeps the list's index, and only the
+thread's row redraws (`sidebar::list::Keep`, held to a rebuild by a seeded simulation). The sidebar
+budgets: `cargo test --release -p ftll-ui --lib sidebar::`.
 
 Release, headless, 1440×900@2x, Apple M5 Max shared with other builds (load average 16 to 21):
 
@@ -544,6 +547,8 @@ Release, headless, 1440×900@2x, Apple M5 Max shared with other builds (load ave
 | Keystroke in the composer | 5,000 turns | p99 1.3 ms | same |
 | Scroll frame | 5,000 turns | p99 1.5 ms | same |
 | Palette open / keystroke | 50,000 threads | 12.5 / 4.3 ms | same |
+| The top thread's status changes, to painted | 10,000 / 50,000 threads | 97 ms / 4,103 ms (main 10156ed) | 1.4 to 2.8 / 3.6 to 4.8 ms |
+| A thread moves to the top of its project, to painted | 10,000 / 50,000 threads | 97 ms / 4,103 ms | 3.2 to 4.9 / 18.5 to 19.9 ms (over budget: a move rebuilds the list) |
 
 ## 9. Migration from v2 for the D1 crate
 

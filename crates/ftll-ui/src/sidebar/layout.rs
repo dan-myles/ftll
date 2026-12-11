@@ -196,14 +196,26 @@ fn newest(a: &&Thread, b: &&Thread) -> std::cmp::Ordering {
 
 impl<'a> Layout<'a> {
     pub fn new(shell: &'a Shell, sidebar: &Sidebar) -> Self {
-        let archived = |id: &ProjectId| shell.projects.iter().any(|p| &p.id == id && p.sidebar.archived);
-        let scratch = |id: &ProjectId| shell.projects.iter().any(|p| &p.id == id && p.sidebar.scratch);
+        // Each project's flags and place, found once: a scan of the projects per thread, or per
+        // comparison while sorting, made 50,000 threads cost tens of milliseconds.
+        let mut flags: HashMap<&ProjectId, (bool, bool)> = HashMap::with_capacity(shell.projects.len());
+        for p in &shell.projects {
+            let (archived, scratch) = flags.entry(&p.id).or_default();
+            *archived |= p.sidebar.archived;
+            *scratch |= p.sidebar.scratch;
+        }
+        let archived = |id: &ProjectId| flags.get(id).is_some_and(|f| f.0);
+        let scratch = |id: &ProjectId| flags.get(id).is_some_and(|f| f.1);
         let mut projects: Vec<&Project> = shell
             .projects
             .iter()
             .filter(|p| !p.sidebar.archived && !p.sidebar.scratch)
             .collect();
         projects.sort_by_key(|p| !p.sidebar.pinned);
+        let mut places: HashMap<&ProjectId, usize> = HashMap::with_capacity(projects.len());
+        for (at, p) in projects.iter().enumerate() {
+            places.entry(&p.id).or_insert(at);
+        }
 
         let mut inbox = Vec::new();
         let (mut snoozed, mut settled) = (Vec::new(), Vec::new());
@@ -229,13 +241,8 @@ impl<'a> Layout<'a> {
         }
         // The Inbox groups by project, in the sidebar's project order (scratch folders last),
         // newest first within each.
-        let place = |t: &Thread| {
-            projects
-                .iter()
-                .position(|p| p.id == t.project)
-                .unwrap_or(projects.len())
-        };
-        inbox.sort_by(|a, b| place(a).cmp(&place(b)).then_with(|| newest(a, b)));
+        let place = |t: &Thread| places.get(&t.project).copied().unwrap_or(projects.len());
+        inbox.sort_by_cached_key(|t| (place(t), std::cmp::Reverse(t.updated_at)));
         snoozed.sort_by(newest);
         settled.sort_by(newest);
 
