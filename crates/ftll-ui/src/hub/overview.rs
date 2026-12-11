@@ -139,6 +139,8 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             ),
         );
     }
+    // Motion (A1): a batch's rollup over the agents it fans out to (H10 builds on it).
+    sections.extend(crate::motion::prototype::batch(s, th).map(|b| b.mt(space::X3)));
     // Agents: a thread's row each, the state mark at the right, the machine under the title.
     sections.push(parts::pane_heading(
         th,
@@ -163,16 +165,17 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         } else {
             th.ink3
         });
+        // Motion (A1): an agent the orchestrator launches rises in.
         sections.push(
             motion::hover(
-                parts::two_line_row(
+                motion::enter(parts::two_line_row(
                     th,
                     &format!("hub-agent-{}", worker.thread),
                     &worker.title,
                     Some(status),
                     meta,
                     None,
-                )
+                ))
                 .role("button")
                 .label(format!("{}, {word}", worker.title))
                 .hit(),

@@ -62,8 +62,14 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
 
 /// The screen, filling the main column.
 pub fn view(s: &State, th: &Theme) -> El {
-    let content = col()
-        .key("settings-page")
+    // Motion (A1): each page is its own screen, keyed by it: a new page fades in, the old goes.
+    let shown = if s.settings.query.text.trim().is_empty() {
+        s.settings.page.slug()
+    } else {
+        "search"
+    };
+    let content = theme::motion::screen(col())
+        .key(format!("settings-page-{shown}"))
         .grow(1.0)
         .shrink()
         .w(0.0)

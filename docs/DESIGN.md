@@ -183,6 +183,11 @@ longest onboarding title ("Make stapler the commander") with room.
 | `MARK_REVEAL` | 1.1 s, linear in shader | the mark resolving |
 | `FIELD_REVEAL` | 1.4 s | a glyph or Bayer field arriving |
 | `LIVE_FPS` | 12 fps | stepped live dither (thinking, download edge) |
+| `ENTER` / `EXIT` | 0.26, 0 / 0.16, 0 | rows and lines arriving; anything leaving (§20) |
+| `COUNT` | 0.36 s | a count rolling to its new number (§20) |
+
+Every token belongs to one of the five intents of the motion language (§20): enter, exit, move,
+emphasise, settle.
 
 ## 3. The dither system
 
@@ -1195,3 +1200,150 @@ behind ⌘K. No card and no own bar in the L frame (its top bar holds the window
   its mark, then the project and what it needs or where it works, the time at the right. A row
   opens its thread; past five, "N more in the sidebar".
 - With no project yet: "Start with a project", one sentence, Choose folder….
+
+## 20. The motion language (A1)
+
+The user, 2026-12-11: "really focus on beautiful animations for these things like dreaming etc and
+everything in the app, and constantly hillclimb performance, has to be snappy". Earlier:
+"floating, everything animated subtly, always high fps". Motion in FTLL is one designed system:
+every state change the user sees moves with intent, and nothing moves to decorate.
+
+### 20.1 Five intents
+
+A view says what kind of change it makes and never picks a duration. Helpers live in
+`ftll_design::theme::motion`.
+
+| Intent | Spring | What moves | Helper | Where |
+| --- | --- | --- | --- | --- |
+| **Enter** | `ENTER` 0.26 s; cards `SETTLE`; floats `FLOAT_IN` | opacity, and a short rise: 6 pt for a row (`ROW_RISE`), 16 for a card (`RISE`), 12 into the dock | `enter`, `appear`, `arrive`, `rise`, `float_in` | sidebar and Inbox rows, Board tasks and posts, swarm agents, the stop button, a dream's files |
+| **Exit** | `EXIT` 0.16 s | opacity only, where it stood, quicker than any entrance | built into the above, `swap`, `screen` | a settled row, an answered card, the folded work |
+| **Move** | `SNAP` in a list or control; `GLIDE` for panes | place, springing from where it was drawn | `moves`, matched shapes | rows reordering, the panel and swarm tabs' lit pill, corner ticks |
+| **Emphasise** | `PRESS` 0.22 s, 0.18 bounce | the one overshoot: a press releasing, a count rolling | `press`, `count` | buttons, the rail's Inbox count, section counts, a dream's and a batch's tally |
+| **Settle** | `SETTLE` 0.32 s | a shape resolving into its rest form | `settle`, `swap` | an approval into its one line, a dream ending, a batch into its summary |
+
+Two compound forms cover most of the app:
+
+- **Swap** (`motion::swap(key, form, child)`): one thing changing form in place. The old form
+  fades out where it was on `EXIT` while the new one fades in on `ENTER`; neither travels. A
+  thread row's second line as its state changes, send becoming queue or steer, writing becoming
+  thinking, an approval becoming "Allowed once".
+- **Screen** (`motion::screen`): one region replacing another wholesale (Settings, a swarm, the
+  Inbox, a thread; a swarm's tabs; each Settings page). The new one fades in on `ENTER` and the old
+  one goes at once, so two pages of text never show through each other.
+
+### 20.2 Four rules
+
+1. **Interruptible.** A new target mid-flight springs on from the value drawn now. Rune's springs
+   retarget; nothing here uses timed tweens that would restart.
+2. **Reduce Motion.** Entrances become a short crossfade or nothing, travel lands at once, matched
+   shapes fade instead of flying, counts change in place, live dither holds one pose, labels
+   don't decode. `motion::tests` plays every beat in both modes.
+3. **Input is never delayed.** The action happens now and the motion follows. No entrance waits
+   (`enter_delay` only on the onboarding hero's card, under a reveal nobody acts on), and a
+   motion that made the app feel slower was cut (the fold, §20.5).
+4. **Zero frames at rest.** Every motion ends; live dither steps at 12 fps only while work runs.
+   `design::scenes_at_rest_draw_nothing...` and `motion::tests::every_motion_scene_comes_to_rest...`
+   hold it.
+
+### 20.3 Beats: when the machine changes something
+
+Rune gives motion a cause: a commit no input caused (data a commander sent) lands at once. That
+is right for a reconnect's catch-up or a snapshot, but it froze every change the user should see
+happen. `ftll_ui::motion::beat` names those, one update at a time, and the connection asks for
+motion for them (`Tx::animated`):
+
+- thread created, deleted, placed (settled, snoozed, pinned), reordered, changing status or
+  unread; a project added; a run starting; an item arriving or changing in a transcript; a
+  thread's queue; a PR linked or unlinked;
+- a whole-value stream replacing one the app already showed: the Inbox's queue, a Board page of
+  the same view, the swarms, the fleet.
+
+Not beats: streamed text (it has its own word reveal), usage, settings, snapshots, a first value,
+and a run finishing (§20.5). Scenes play beats from a scripted `motion::Feed` (`motion-sidebar`,
+`motion-inbox`, `motion-thread`, `motion-approval`), through the same path.
+
+### 20.4 Dreaming and batches (for H8 and H10)
+
+Both are drawn now as parts with fake timelines (`motion::prototype`, scenes `motion-dream`,
+`dream-settled`, `motion-batch`, `batch-settled`), so they arrive designed. H8 and H10 replace the
+fake runs with their state and keep calling the parts.
+
+**A dream** (`parts::dream`), at the top of a swarm's Memory tab while it consolidates:
+
+- A 56 pt band of Bayer landscape (`Mode::Drift`) drifting one whole pixel every two live steps
+  (6 pixels a second): weather passing over the memory. The landscape and its Bayer cells travel
+  together, so it never shimmers; its edges hold. When the dream ends the field stops where it is;
+  under Reduce Motion it never moves. GPU only; the view rebuilds at 12 fps like the thinking strip.
+- Head: the running mark, "Dreaming", the plan bar (one pixel square per file) and a rolling
+  "2 of 5". One sentence of what it does.
+- Each file arrives as a line when the dream reaches it (enter): mark, path in mono, what is
+  happening. When its revision lands the mark swaps to done and the words cross-fade to what the
+  revision did ("revision 4 · 2 notes merged"). Files not reached yet aren't listed.
+- Ended: the head swaps to "Dreamt just now", the sentence to what it changed. H8 decides when the
+  card leaves; it should stay until the user opens the Memory tab once after it ends.
+
+**A batch** (`parts::batch`), in the swarm's overview while one ask fans out to many agents:
+
+- Head: the running mark and the batch's title.
+- One pixel mark per agent, in order. A mark swaps the moment its agent's state changes (marks
+  never fade: the silhouette is the news), so the grid fills in like a board.
+- A rolling count of agents landed. No progress track: the grid already is the progress, and a
+  third way of saying it was decoration (deslop review).
+- The last three to land fade in at the top of a short feed (appear: rising would fight the rows
+  being pushed down).
+- All landed: the card settles in its own shape. The tally becomes the summary in place,
+  "12 agents · 11 done · 1 failed · 4m 12s", and the last three to land stay as the record. (A first cut collapsed the card to one line; the rows below it moved up faster than
+  the card's frame shrank, so they slid under it. Keeping the shape keeps the layout still.) A failure shows as its X in the grid and in the
+  words; the card's own mark is done, since the batch finished.
+
+### 20.5 Audit, screen by screen
+
+| Screen | What moves now | How |
+| --- | --- | --- |
+| Sidebar rows | status words cross-fade, new rows rise in, settled and snoozed rows fade as the rest close up, reorders slide, the section counts and the rail's Inbox count roll | `sidebar::list::row` (enter), `threads::row_for` (swap), `motion::count` |
+| Inbox | decisions arrive and leave, the count rolls; the next decision replaces the answered one as a screen | beats on `Queue`, the same rows |
+| Transcript | tool calls and replies arrive (growth rows open), writing and thinking cross-fade | beats on `ItemUpserted`, `thread::live` (swap) |
+| Approvals | the card rises into place; answered, it fades where it stood as its one line fades in | `motion::rise`, `approvals::card::settled` (swap) |
+| Composer | send, queue and steer cross-fade their glyph; stop arrives beside send with a run and leaves with it | `parts::send_disc`, `composer::pickers` |
+| Main column | Settings, Machines, a swarm, the Inbox and a thread replace each other as screens; each Settings page too | `app::view`, `settings::view` |
+| Swarm page | its tabs' lit pill slides between Chat, Memory and Board; the overview and the Memory index replace each other as screens; agents rise in | `parts::panel_tabs`, `hub::view`, `hub::overview` |
+| Board | tasks and posts rise in, move when they change place, fade when they leave the view | `hub::board::view` (enter) |
+| Right panel | its tabs' pill slides as the swarm's does | `parts::panel_tabs` |
+| Palette, menus, sheets | unchanged: `FLOAT_IN` and `FLOAT_OUT` already speak the language | |
+| Onboarding, home | unchanged: §3.5 and §7 already are the language (reveals, rise, decode); home rows move with the beats | |
+| Backdrop | unchanged: no life at rest. A drifting backdrop would burn frames for decoration; the dream band is where the machine layer is alive | |
+
+Left as they are, each with its reason (follow-ups):
+
+- **Virtual lists land inserted rows at once** (Rune): a row the commander adds to the sidebar or
+  the Inbox rises in, but the rows below it move down in one frame, where a plain growth stack
+  grows the row open. Removals already close the gap on a spring. Asks Rune to grow inserted
+  virtual rows open.
+- **The fold** ("Worked for…") lands at once when a run finishes, as on main: Rune's growth stack
+  holds the folded rows' room while they fade as the fold's head grows open, so the answer dips
+  40 pt before it rises. It needs a collapse that fades and closes in one move (Rune, then the
+  transcript).
+- **A growing transcript row lays its contents out at once** (Rune): the thinking strip under an
+  answered card moves with the row's height instead of gliding. `animate_layout` on that row is
+  the transcript owner's call.
+- **Board lanes.** The Board lists tasks (H3); a task changing status slides within the list. A
+  lane view, when it comes, should move a card between lanes with `matched` (move).
+
+### 20.6 Proof
+
+`ftll_ui::motion::tests`:
+
+- `beats_are_the_changes_a_user_sees_happen`: what is and isn't a beat.
+- `every_motion_scene_comes_to_rest_in_full_and_reduced_motion`: each scripted scene, played to its
+  end, draws nothing and asks for no wake (a scene that ends with an agent at work keeps its 12 fps
+  live dither).
+- `the_beats_spring_without_snapping`: Rune's motion gate over every script. No snap, flash,
+  pop, jump, reversal, remount or late wake, except the ones listed above and the design's own
+  steps (pixel marks, live dither, status verbs), which carry `MotionIntent::STEP`/`CUT` or are
+  allowed with their reason.
+- `motion_holds_the_frame_budget` (release): CPU per frame at 120 Hz over each script, three
+  runs each, the median run's p99 under 8 ms (§8's budget). Wall clock on a shared machine: one
+  run the scheduler stalls shows the stall, not the frame.
+
+Strips: `cargo desktop -- --scene motion-sidebar --script <(echo '{"events":[]}') --strip out.png
+--frames 210 --every 6`.

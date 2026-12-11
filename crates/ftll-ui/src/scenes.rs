@@ -14,6 +14,8 @@ mod sidebar;
 pub use sidebar::statuses as sidebar_statuses;
 // Design hill-climb: the benchmark scene, judged at `hill::WINDOW`.
 pub mod hill;
+// Motion (A1): scripted beats, the dream and the batch.
+pub mod motion;
 
 /// A scene's name and how it changes the initial state.
 pub type Scene = (&'static str, fn(&mut State));
@@ -176,6 +178,15 @@ pub const SCENES: &[Scene] = &[
     ("machines-picker", crate::machines::scenes::picker),
     ("machines-offline-thread", crate::machines::scenes::offline_thread),
     // Hub core
+    // Motion (A1): each plays a scripted feed after it opens; `motion-` scenes end at rest.
+    ("motion-sidebar", motion::sidebar),
+    ("motion-inbox", motion::inbox),
+    ("motion-thread", motion::thread),
+    ("motion-approval", motion::approval),
+    ("motion-dream", motion::dream),
+    ("motion-batch", motion::batch),
+    ("dream-settled", motion::dream_settled),
+    ("batch-settled", motion::batch_settled),
     ("hub", crate::hub::scenes::page),
     ("hub-waiting", crate::hub::scenes::waiting),
     ("hub-empty", crate::hub::scenes::empty),

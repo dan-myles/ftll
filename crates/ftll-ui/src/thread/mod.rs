@@ -409,11 +409,16 @@ fn live(s: &State, th: &Theme) -> Option<El> {
             .pt(space::X4)
             .h(size::TOOL_LINE + space::X4)
             .center_y()
-            .child(if writing {
-                parts::running(th, dither::id::HOST, s.appearance.pacer.tick(), "Writing")
-            } else {
-                parts::thinking(th, dither::id::HOST, s.appearance.pacer.tick(), th.ink2)
-            }),
+            // Motion (A1): writing and thinking cross-fade as the agent moves between them.
+            .child(theme::motion::swap(
+                "live-strip",
+                writing,
+                if writing {
+                    parts::running(th, dither::id::HOST, s.appearance.pacer.tick(), "Writing")
+                } else {
+                    parts::thinking(th, dither::id::HOST, s.appearance.pacer.tick(), th.ink2)
+                },
+            )),
     )
 }
 

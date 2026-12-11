@@ -1,0 +1,199 @@
+//! Motion (A1): what moves when the machine, not the user, changes something.
+//!
+//! Rune gives motion a cause: a commit no input in the window caused (data a commander sent, a
+//! poll) lands at once, so a reconnect's catch-up or a snapshot never animates. That is right for
+//! bulk, but it also froze every change the user should see happen: a thread going from working
+//! to waiting, a row arriving, an Inbox item leaving, a Board task changing lanes. [`beat`] names
+//! those, one update at a time, and the host asks for motion for them (`Tx::animated`), so they
+//! move on the design's springs (docs/DESIGN.md §20) while everything else still lands at once.
+//!
+//! Headless scenes have no commander, so a scene that shows a beat plays a scripted [`Feed`]:
+//! updates at times after the scene opens, applied through the same path the connection uses.
+//! The dream and the batch (H8, H10) aren't built yet; [`prototype`] runs them on fake data.
+
+pub mod prototype;
+#[cfg(test)]
+mod tests;
+
+use std::collections::VecDeque;
+
+use ftll_client::{Store, Topic, Update};
+use ftll_protocol::{Event, StreamItem};
+use rune::Tx;
+
+use crate::app::State;
+
+/// Whether `update` is a change the user should see happen, judged against the `store` it is
+/// about to change. Snapshots (a thread opened, a resync) and streamed text are not: they land at
+/// once. A whole-value stream (the Inbox, a Board page, the swarms, the fleet) is a beat when
+/// it replaces one the app already showed, not when it first arrives.
+pub fn beat(store: &Store, update: &Update) -> bool {
+    let Update::Stream { topic, item } = update else {
+        return false;
+    };
+    match item {
+        StreamItem::Event(record) => event_beat(&record.event),
+        StreamItem::Queue(_) => store.queue.is_some(),
+        StreamItem::Board(page) => store.board.as_ref().is_some_and(|old| old.view == page.view),
+        StreamItem::Hub(_) => !store.hubs.hubs.is_empty(),
+        StreamItem::Fleet(_) => store.fleet.is_some(),
+        // A thread's history arriving, the shell's snapshot, git status, search batches.
+        _ => {
+            let _ = topic;
+            false
+        }
+    }
+}
+
+/// The events a user sees happen: threads arriving, leaving, moving and changing state; turns
+/// starting; items arriving in a transcript; a thread's queue. Not text deltas, usage, or
+/// settings, which change in place or not at all on screen. Not a run finishing either: its work
+/// folds behind "Worked for", and Rune's growth stack holds the folded rows' room while they fade
+/// as the fold's head grows open, so the answer would dip before it rose. The fold lands at once
+/// until the transcript can collapse and fade in one move (docs/DESIGN.md §20.5).
+fn event_beat(event: &Event) -> bool {
+    use Event as E;
+    matches!(
+        event,
+        E::ProjectAdded { .. }
+            | E::ThreadCreated { .. }
+            | E::ThreadDeleted { .. }
+            | E::ThreadPlaced { .. }
+            | E::ThreadsReordered { .. }
+            | E::ThreadStatusChanged { .. }
+            | E::ThreadUnreadSet { .. }
+            | E::RunStarted { .. }
+            | E::ItemUpserted { .. }
+            | E::ItemsRemoved { .. }
+            | E::ItemWithdrawn { .. }
+            | E::QueueAdded { .. }
+            | E::QueueRemoved { .. }
+            | E::QueueMoved { .. }
+            | E::QueueReturned { .. }
+            | E::ThreadPrLinked { .. }
+            | E::ThreadPrUnlinked { .. }
+    )
+}
+
+/// Applies `update` from the commander, asking for motion when it is a [`beat`] (or an approval
+/// arrived, which rises into the dock).
+pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
+    let beat = beat(&s.store, &update) || ui_beat(s, &update);
+    s.apply(update);
+    // Approvals: a card that came in waiting rises in.
+    let arrival = s.approvals.take_arrival();
+    if beat || arrival {
+        tx.animated();
+    }
+}
+
+/// A beat in what the app keeps beside the store: a swarm's artifacts listed again while the tab
+/// already shows them (an agent published, a comment came in). The first listing lands at once.
+fn ui_beat(s: &State, update: &Update) -> bool {
+    use ftll_protocol::Reply;
+    use ftll_protocol::hub::artifact::Reply as Artifacts;
+    matches!(
+        update,
+        Update::Replied {
+            reply: Reply::Artifact(Artifacts::Listing { .. } | Artifacts::Artifact { .. }),
+            ..
+        }
+    ) && s.hub.artifacts.listing.is_some()
+}
+
+/// What the app keeps for motion: a scene's scripted feed, and the prototypes.
+#[derive(Default)]
+pub struct Motion {
+    feed: Option<Feed>,
+    pub dream: Option<prototype::DreamRun>,
+    pub batch: Option<prototype::BatchRun>,
+}
+
+/// One step of a scripted feed.
+pub enum Step {
+    /// An update as the commander would send it.
+    Update(Box<Update>),
+    /// A change the user would make (a click, a key) at this time: it animates as input does.
+    Act(fn(&mut State)),
+}
+
+impl Step {
+    pub fn update(update: Update) -> Step {
+        Step::Update(Box::new(update))
+    }
+}
+
+/// Steps at seconds after the scene's first frame.
+#[derive(Default)]
+pub struct Feed {
+    start: Option<f64>,
+    steps: VecDeque<(f64, Step)>,
+}
+
+impl Feed {
+    pub fn new(mut steps: Vec<(f64, Step)>) -> Feed {
+        steps.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Feed {
+            start: None,
+            steps: steps.into(),
+        }
+    }
+}
+
+impl Motion {
+    /// Plays `feed` from the next frame.
+    pub fn play(&mut self, feed: Feed) {
+        self.feed = Some(feed);
+    }
+
+    /// Whether anything scripted is still to come.
+    pub fn scripted(&self) -> bool {
+        self.feed.as_ref().is_some_and(|f| !f.steps.is_empty())
+            || self.dream.is_some_and(|d| d.live())
+            || self.batch.is_some_and(|b| b.live())
+    }
+}
+
+/// The app's poll, for motion: due steps of a scene's feed and the prototypes' timelines. Asks for
+/// a wake at the next step, and none once the script has run out, so the window rests.
+pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let mut changed = prototype::poll(s, now, tx);
+    let Some(feed) = s.motion.feed.as_mut() else {
+        return changed;
+    };
+    let start = *feed.start.get_or_insert(now);
+    let mut due = Vec::new();
+    while feed.steps.front().is_some_and(|(at, _)| start + at <= now + 1e-9) {
+        if let Some((_, step)) = feed.steps.pop_front() {
+            due.push(step);
+        }
+    }
+    if let Some((at, _)) = feed.steps.front() {
+        tx.wake_at(start + at);
+    } else {
+        s.motion.feed = None;
+    }
+    for step in due {
+        changed = true;
+        match step {
+            Step::Update(update) => apply(s, *update, tx),
+            Step::Act(act) => {
+                act(s);
+                tx.animated();
+            }
+        }
+    }
+    changed
+}
+
+/// A topic's event, as a scene's feed sends it.
+pub fn event(topic: Topic, seq: u64, event: Event) -> Update {
+    Update::Stream {
+        topic,
+        item: StreamItem::Event(ftll_protocol::EventRecord {
+            seq: ftll_protocol::Seq(seq),
+            at: crate::scenes::SCENE_EPOCH,
+            event,
+        }),
+    }
+}

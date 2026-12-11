@@ -600,8 +600,18 @@ pub fn view(s: &State, th: &Theme, _project: &ProjectId) -> El {
             }
             _ => {
                 let rows: Vec<El> = match page.view.tab {
-                    Tab::Tasks => page.tasks.iter().map(|t| task_row(th, t, now)).collect(),
-                    Tab::Posts => page.posts.iter().map(|p| post_row(th, p, now)).collect(),
+                    // Motion (A1): a task or post the commander adds rises in; one that leaves the
+                    // view fades as the rest close up, and one that moves slides to its place.
+                    Tab::Tasks => page
+                        .tasks
+                        .iter()
+                        .map(|t| motion::enter(task_row(th, t, now)))
+                        .collect(),
+                    Tab::Posts => page
+                        .posts
+                        .iter()
+                        .map(|p| motion::enter(post_row(th, p, now)))
+                        .collect(),
                 };
                 let shown = rows.len();
                 let list = if rows.is_empty() {

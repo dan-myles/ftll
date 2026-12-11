@@ -697,16 +697,19 @@ pub fn panel_tabs(
     wire: impl Fn(El, usize) -> El,
 ) -> El {
     let mut strip = row().key("panel-tabs").role("tablist").gap(space::X1).center_y();
+    // Motion (A1): the lit pill is one shape that moves to the tab you pick (one id per strip).
+    let lit = tabs.first().map(|t| format!("panel-tab-lit-{}", t.key));
     for (n, tab) in tabs.iter().enumerate() {
         let selected = n == on;
         let named = selected || !compact;
-        let t = panel_tab(
+        let t = panel_tab_lit(
             th,
             format!("panel-tab-{}", tab.key),
             tab.name,
             tab.icon,
             selected,
             named,
+            lit.as_deref(),
         );
         strip = strip.child(wire(t, n));
     }
@@ -724,6 +727,21 @@ pub fn panel_tab(
     selected: bool,
     named: bool,
 ) -> El {
+    panel_tab_lit(th, key, name, i, selected, named, None)
+}
+
+/// [`panel_tab`] whose lit fill is a pill matched as `lit` across its strip: picking another tab
+/// moves the pill there on `SNAP` (move, docs/DESIGN.md §20) instead of fading one out and another
+/// in. Under Reduce Motion it fades, as nothing is matched.
+fn panel_tab_lit(
+    th: &Theme,
+    key: String,
+    name: &str,
+    i: &'static rune::Icon,
+    selected: bool,
+    named: bool,
+    lit: Option<&str>,
+) -> El {
     let t = row()
         .key(key)
         .role("tab")
@@ -737,10 +755,20 @@ pub fn panel_tab(
         .gap(space::X2)
         .center()
         .radius(radius::CONTROL);
-    let t = if selected {
-        glass::lit(th, t)
-    } else {
-        motion::hover(t, th.hover)
+    let t = match (selected, lit) {
+        (true, Some(id)) => t.child(
+            glass::lit(th, el())
+                .key(format!("{id}-pill"))
+                .absolute(0.0, 0.0)
+                .w_full()
+                .h_full()
+                .radius(radius::CONTROL)
+                .matched(id.to_owned())
+                .matched_in_place()
+                .matched_motion(motion::SNAP),
+        ),
+        (true, None) => glass::lit(th, t),
+        (false, _) => motion::hover(t, th.hover),
     };
     let ink = if selected { th.ink } else { th.ink2 };
     let t = t.child(icon::icon(i, ink));

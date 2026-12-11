@@ -43,12 +43,16 @@ pub enum Mode {
     Field = 5,
     /// The mark's wake running on past it, thinning to nothing: the sidebar's brand row.
     Trail = 6,
+    // Motion (A1)
+    /// A Bayer landscape drifting one whole pixel at a time with the live tick: a swarm
+    /// dreaming (consolidating its memory). Weather passing, never a crawl.
+    Drift = 7,
 }
 
 impl Mode {
     /// Texture with nothing to measure: the Texture setting thins or removes it.
     pub fn decorative(self) -> bool {
-        matches!(self, Mode::Glyphs | Mode::Field | Mode::Trail)
+        matches!(self, Mode::Glyphs | Mode::Field | Mode::Trail | Mode::Drift)
     }
 }
 
@@ -182,6 +186,20 @@ impl Spec {
         }
     }
 
+    // Motion (A1)
+    /// A field drifting with `tick` while `live`: a dream running. Still, it is the field it
+    /// stopped on, so a dream that ends leaves its landscape where it was.
+    pub fn drift(th: &Theme, seed: f32, live: bool, tick: u64) -> Spec {
+        Spec {
+            seed,
+            live,
+            tick,
+            // Live steps per pixel of travel: 12 fps over 2 is 6 pixels a second.
+            value: DRIFT_STEPS,
+            ..Spec::new(Mode::Drift, th.dither_lo, th.dither_hi)
+        }
+    }
+
     pub fn reveal(mut self, th: &Theme, secs: f32) -> Spec {
         self.reveal = motion::dither_reveal(th, secs);
         self
@@ -234,6 +252,9 @@ pub fn resolve(th: &Theme, mut spec: Spec) -> Option<Spec> {
     Some(spec)
 }
 
+/// Live steps for each pixel a drift travels.
+pub const DRIFT_STEPS: f32 = 2.0;
+
 /// The Quiet texture's intensity.
 pub const QUIET: f32 = 0.45;
 
@@ -261,6 +282,9 @@ pub mod id {
     /// The sidebar's brand trail.
     pub const TRAIL: u32 = 31;
     pub const PROGRESS: u32 = 40;
+    // Motion (A1)
+    /// A swarm's dream: its drifting band.
+    pub const DREAM: u32 = 50;
     /// Machine meters: `METER + n` for the nth machine, up to 64.
     pub const METER: u32 = 100;
     /// Texture previews: three.
@@ -297,6 +321,8 @@ pub fn slot(th: &Theme, slot_id: u32, spec: Spec) -> El {
     rune::effect(slot_id)
         .key(key)
         .trace_name(trace)
+        // Motion (A1): live dither steps at 12 fps by design; a step is not a snap.
+        .motion_intent(rune::MotionIntent::STEP)
         .effect_data([
             spec.mode as u32 as f32,
             spec.seed,
@@ -510,7 +536,8 @@ impl<S: 'static> Compositor<S> for Dither {
         f.ui.draw_with(f.encoder, f.target, clear, &mut |pass, site| {
             let Some(spec) = specs.get(&site.mark) else { return };
             let (age, progress) = reveals.draw(site.mark, spec.reveal);
-            let time = if spec.live {
+            // A drift that stopped holds the place its last tick left it at.
+            let time = if spec.live || spec.mode == Mode::Drift {
                 (spec.tick as f64 / motion::LIVE_FPS) as f32
             } else {
                 age.min(spec.reveal)

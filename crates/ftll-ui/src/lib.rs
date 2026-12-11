@@ -45,6 +45,8 @@ pub mod hub;
 pub mod keys;
 // Fleet UI
 pub mod machines;
+// Motion (A1): what moves when the machine changes something, and the dream and batch prototypes.
+pub mod motion;
 pub mod notify;
 pub mod offline;
 pub mod onboarding;
@@ -251,13 +253,8 @@ impl Inner {
             if current.load(Ordering::SeqCst) != generation {
                 return;
             }
-            updates.update(move |s: &mut State, tx| {
-                s.apply(update);
-                // Approvals: a card that came in waiting rises in.
-                if s.approvals.take_arrival() {
-                    tx.animated();
-                }
-            });
+            // Motion (A1): the changes the user should see happen move; the rest lands at once.
+            updates.update(move |s: &mut State, tx| motion::apply(s, update, tx));
         });
         let fresh = generation > 1;
         self.handle.update(move |s: &mut State, _| {

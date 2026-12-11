@@ -73,11 +73,12 @@ fn row_for(s: &State, th: &Theme, artifact: &Artifact) -> El {
     .focusable(true)
     .hit()
     .on_press(move |s: &mut State| s.artifact_pick(slug.clone()));
-    if picked {
+    // Motion (A1): an artifact an agent publishes rises into the index.
+    motion::enter(if picked {
         glass::lit(th, r)
     } else {
         motion::hover(r, th.hover)
-    }
+    })
 }
 
 /// The index, in the swarm page's left column while the Artifacts tab is open.
@@ -573,7 +574,8 @@ fn comment_card(s: &State, th: &Theme, root: &Comment, replies: &[&Comment]) -> 
     let id = root.id;
     let focused = s.hub.artifacts.focus == Some(id);
     let asks = root.for_user && !root.resolved && !replies.iter().any(|r| r.actor == Actor::User);
-    let mut card = col()
+    // Motion (A1): a comment arriving rises into the rail; a resolved one fades as the rest close up.
+    let mut card = motion::enter(col())
         .key(format!("artifact-comment-{id}"))
         .w_full()
         .padding(space::X3)

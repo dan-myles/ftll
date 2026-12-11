@@ -7,6 +7,9 @@
 //! parts in [`machine`]) for machine things.
 
 mod controls;
+// Motion (A1): the dream and the batch rollup, drawn ahead of H8 and H10.
+mod batch;
+mod dream;
 mod layout;
 mod machine;
 // Fleet UI
@@ -14,7 +17,9 @@ mod pairing;
 mod rows;
 mod surfaces;
 
+pub use batch::*;
 pub use controls::*;
+pub use dream::*;
 pub use layout::*;
 pub use machine::*;
 pub use pairing::*;
@@ -106,7 +111,12 @@ pub fn mark(th: &Theme, s: Status) -> El {
 /// box's own border.
 pub fn mark_in(s: Status, c: Color) -> El {
     let p = size::PIXEL;
-    let m = el().size(size::MARK, size::MARK).role("icon").label(s.name());
+    // Motion (A1): a mark's silhouette is the news, so it swaps in one frame, never morphs.
+    let m = el()
+        .size(size::MARK, size::MARK)
+        .role("icon")
+        .label(s.name())
+        .motion_intent(rune::MotionIntent::CUT | rune::MotionIntent::STEP);
     if s == Status::Waiting {
         return m
             .border(p, c)

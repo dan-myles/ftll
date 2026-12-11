@@ -35,7 +35,7 @@ use rune::{El, row};
 
 use crate::app::State;
 use crate::sidebar::orchestrators::Orchestrator;
-use crate::theme::{Status, Theme, glass, parts, size, space, text};
+use crate::theme::{Status, Theme, glass, motion, parts, size, space, text};
 
 /// The overview's width beside the chat: about a fifth of the window, from the sidebar's own width
 /// at 1180 to 340 at 1440 and wider, so the chat keeps the transcript's measure.
@@ -268,7 +268,11 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 } else {
                     (overview::view(s, th, project), overview_width(window.0))
                 };
-                column.w(width).h_full().border_sides(glass::RIGHT, th.line)
+                // Motion (A1): one column replacing another is a screen: it fades in, the old one goes.
+                motion::screen(column)
+                    .w(width)
+                    .h_full()
+                    .border_sides(glass::RIGHT, th.line)
             }),
         )
         .child(
@@ -284,7 +288,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                         .is_some_and(|h| h.enabled)
                         .then(|| memory::tabs(s, th)),
                 )
-                .child(if s.hub_of(project).is_some_and(|h| !h.enabled) {
+                // Motion (A1): a tab's page replacing another is a screen too.
+                .child(motion::screen(if s.hub_of(project).is_some_and(|h| !h.enabled) {
                     start(th, project)
                 } else if s.hub.board.shown {
                     board::view::view(s, th, project)
@@ -309,7 +314,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                             )
                             .color(th.ink3),
                         )
-                }),
+                })),
         )
 }
 

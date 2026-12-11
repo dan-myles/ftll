@@ -1,4 +1,4 @@
-// FTLL dither. One fragment shader, six modes, no textures, no buffers: everything arrives as
+// FTLL dither. One fragment shader, eight modes, no textures, no buffers: everything arrives as
 // immediates. Positions are snapped to device pixels so every dither pixel is a whole pixel.
 // Rune's `CLIP_WGSL` is prepended, so a slot is cut by its clip, soft edges and rounded corners
 // exactly as Rune cuts its own primitives.
@@ -267,6 +267,25 @@ fn field(px: vec2<f32>, size_px: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(0.0);
 }
 
+// A field drifting: the landscape and its Bayer cells slide together one whole pixel every few
+// live steps, so the pattern travels and never shimmers. The edges and the hole stay put.
+// Not live (time 0, or reduced motion), it holds the landscape it stopped on.
+fn drift(px: vec2<f32>, size_px: vec2<f32>) -> vec4<f32> {
+    let scale = p.view.z;
+    let ps = max(1.0, floor(p.params.x * scale));
+    let cell = floor(px / ps);
+    let travel = floor(floor(p.view.w * 12.0 + 0.5) / max(p.params.w, 1.0));
+    let src = cell + vec2<f32>(travel, 0.0);
+    let uv = (src + 0.5) * ps / size_px;
+    let t = landscape(uv, size_px.x / size_px.y, p.m.w, 0.0) * p.params.y;
+    let k = keep((cell + 0.5) * ps / scale, size_px / scale);
+    if hash(cell + p.m.w) > p.m.z * 1.15 { return vec4<f32>(0.0); }
+    if bayer8(vec2<u32>(src)) < t * k {
+        return out(mix(p.c1.rgb, p.c2.rgb, smoothstep(0.6, 1.0, t)), p.c1.a);
+    }
+    return vec4<f32>(0.0);
+}
+
 // The mark's wake running on: Bayer density falling from the start of the slot to nothing at
 // its end, the same gesture as the wake inside the mark.
 fn trail(px: vec2<f32>, size_px: vec2<f32>) -> vec4<f32> {
@@ -288,6 +307,7 @@ fn shade(px: vec2<f32>, size_px: vec2<f32>) -> vec4<f32> {
         case 2u: { return bars(px, size_px); }
         case 3u: { return progress(px, size_px); }
         case 4u: { return thinking(px, size_px); }
+        case 7u: { return drift(px, size_px); }
         default: { return field(px, size_px); }
     }
 }

@@ -29,7 +29,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         // Approvals: a project's config waits for the user's trust choice.
         .children(approvals::trust_card(s, &th))
         // Fleet UI: the Machines screen takes the main column while it shows.
-        .child(if s.sidebar.settings {
+        // Motion (A1): a screen taking the column fades in; the one it replaces goes at once.
+        .child(theme::motion::screen(if s.sidebar.settings {
             // Settings and providers: so does Settings.
             crate::settings::view(s, &th)
         } else if s.machines.open {
@@ -45,7 +46,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             crate::queue::view::page(s, &th)
         } else {
             thread::view(s, &th, window)
-        });
+        }));
     // git and design: the right panel beside the main column.
     let main = row()
         .key("main-row")
@@ -167,6 +168,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let sidebar = sidebar::poll(s, now, tx);
     // Transcript: finished image decodes.
     let thread = thread::poll(s, now, tx);
+    // Motion (A1): a scene's feed and the prototypes, before the pacer reads whether they live.
+    let scripted = crate::motion::poll(s, now, tx);
     // Restyle: the live dither's 12 fps step, the bar's state label, and the transient blur.
     let motion = s.poll_motion(now, tx);
     // git: a large diff fetched on a lane, and reloads queued by the stream.
@@ -200,6 +203,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         || artifacts
         || sidebar
         || thread
+        || scripted
         || motion
         || git
         || terminal

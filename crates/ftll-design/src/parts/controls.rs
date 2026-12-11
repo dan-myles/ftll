@@ -603,15 +603,20 @@ pub fn send_disc(th: &Theme, glyph: &'static rune::Icon, label: &str, disabled: 
         .center()
         .radius(radius::pill(size::SEND))
         .fill(if quiet || disabled { th.select } else { th.action })
-        .child(icon::icon(
-            glyph,
-            if quiet {
-                th.ink
-            } else if disabled {
-                th.ink3
-            } else {
-                th.on_action
-            },
+        // Motion (A1): send becoming queue or steer cross-fades its glyph; the fill springs.
+        .child(motion::swap(
+            "send-glyph",
+            label,
+            icon::icon(
+                glyph,
+                if quiet {
+                    th.ink
+                } else if disabled {
+                    th.ink3
+                } else {
+                    th.on_action
+                },
+            ),
         ));
     if disabled {
         b.disabled(true)

@@ -592,7 +592,8 @@ fn index_of(s: &State) -> Option<Rc<Index>> {
 /// Row `i`: its content in a plain column, since the list keys the row itself (`row-…`) and the
 /// content keeps its own key.
 fn row(s: &State, th: &Theme, i: usize) -> El {
-    col().w_full().child(content(s, th, i))
+    // Motion (A1): a row the commander adds rises in; one it takes away fades as the rest close up.
+    theme::motion::enter(col().w_full()).child(content(s, th, i))
 }
 
 /// What row `i` shows, rebuilt only when that changed.

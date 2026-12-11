@@ -334,7 +334,14 @@ pub(super) fn section_heading(
         .h(HEADING)
         .child(el().size(icon::SMALL, icon::SMALL).center().child(lead))
         .child(text::line(th, name, text::SECTION).color(th.ink))
-        .child(text::line(th, count.to_string(), text::FIGURE).color(th.ink3))
+        // Motion (A1): the count rolls as rows come and go.
+        .child(motion::count(
+            th,
+            format!("{key}-count"),
+            count,
+            text::FIGURE,
+            th.ink3,
+        ))
         .child(el().grow(1.0))
         .children(actions);
     let head = if style == SectionStyle::Chevron {

@@ -75,11 +75,14 @@ fn buttons(s: &State, th: &Theme, inbox: usize) -> El {
             .radius(BADGE / 2.0)
             .fill(th.signal)
             .center()
-            .child(
-                text::line(th, waiting.to_string(), text::FIGURE)
-                    .key("rail-inbox-count")
-                    .color(th.on_signal),
-            )
+            // Motion (A1): the count rolls as things arrive and are answered.
+            .child(motion::count(
+                th,
+                "rail-inbox-count",
+                waiting,
+                text::FIGURE,
+                th.on_signal,
+            ))
     }));
     let settings_on = s.sidebar.settings;
     let settings = {

@@ -398,6 +398,11 @@ pub fn layout(elements: &[ElementInfo], viewport: (f32, f32)) -> Vec<Problem> {
         if !has_text && !CONTROL_ROLES.contains(&e.role) {
             continue;
         }
+        // Motion (A1): a rolling count's wheels keep their other faces mounted, clipped out of
+        // view above and below the one they show, and lay them out themselves.
+        if ancestors(e).any(|a| a.trace_name == Some(crate::theme::motion::COUNT_TRACE)) {
+            continue;
+        }
         let what = e.text.clone().or_else(|| e.label.clone()).unwrap_or_default();
         let mut problem = |p: String| {
             out.push(Problem {

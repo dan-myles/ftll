@@ -436,8 +436,8 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                     .child(trailing),
             )
             .children(two.then(|| {
-                row()
-                    .key("meta")
+                // Motion (A1): the words change with the thread's state; they cross-fade.
+                motion::swap("meta", glance.map_or("", Glance::label), row())
                     .w_full()
                     .h(META)
                     .gap(space::X3)

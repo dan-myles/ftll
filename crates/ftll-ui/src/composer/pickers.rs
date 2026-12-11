@@ -391,7 +391,8 @@ fn send_buttons(s: &State, th: &Theme) -> El {
         return send;
     }
     row().gap(space::X1 + 2.0).center_y().child(send).child(
-        parts::send_button(th, true, false)
+        // Motion (A1): stop arrives beside send when a run starts, and leaves when it ends.
+        motion::enter(parts::send_button(th, true, false))
             .key("stop")
             .help("Stop the run")
             .on_press(|s: &mut State| s.stop()),

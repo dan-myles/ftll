@@ -1,0 +1,239 @@
+//! Motion scenes (A1): a screen, then a scripted feed of what a commander would send, so a
+//! strip or a test sees each beat move (`cargo desktop -- --scene motion-sidebar --strip ...`).
+//! Every feed ends, and the window rests after its last beat. The dream and the batch run their
+//! prototypes on fake timelines (docs/DESIGN.md §20.4).
+
+use ftll_client::{Topic, Update};
+use ftll_protocol::{
+    Event, ItemStatus, Placement, RunOutcome, Shelf, StreamItem, ThreadStatus, TurnItemBody,
+};
+
+use crate::app::State;
+use crate::motion::prototype::{BatchRun, DreamRun};
+use crate::motion::{Feed, Step, event};
+
+fn status(seq: u64, thread: &str, status: ThreadStatus) -> Step {
+    Step::update(event(
+        Topic::Shell,
+        seq,
+        Event::ThreadStatusChanged {
+            thread: thread.into(),
+            status,
+        },
+    ))
+}
+
+/// The sidebar's beats: a thread starts waiting on you, a new one arrives, an answered one runs
+/// again, one is settled away, and the list is reordered. Each at its own time, then rest.
+pub fn sidebar(s: &mut State) {
+    super::sidebar::statuses(s);
+    let arriving = s
+        .store
+        .shell
+        .threads
+        .iter()
+        .find(|t| t.id.as_str() == "t-idle")
+        .map(|t| ftll_protocol::Thread {
+            id: "t-new".into(),
+            title: "Profile the first frame".into(),
+            status: ThreadStatus::Running,
+            updated_at: t.updated_at + 60 * 60_000,
+            ..t.clone()
+        });
+    let mut steps = vec![
+        (0.3, status(41, "t-idle", ThreadStatus::NeedsApproval)),
+        (1.6, status(43, "t-approve", ThreadStatus::Running)),
+        (
+            2.2,
+            Step::update(event(
+                Topic::Shell,
+                44,
+                Event::ThreadPlaced {
+                    thread: "t-stop".into(),
+                    place: Placement {
+                        shelf: Shelf::Settled,
+                        ..Placement::default()
+                    },
+                },
+            )),
+        ),
+        (2.8, status(45, "t-run", ThreadStatus::Idle)),
+    ];
+    if let Some(thread) = arriving {
+        steps.push((
+            1.0,
+            Step::update(event(Topic::Shell, 42, Event::ThreadCreated { thread })),
+        ));
+    }
+    s.motion.play(Feed::new(steps));
+}
+
+/// A turn's beats: the reply finishes, a command runs and lands, the answer arrives, and the run
+/// ends, folding its work behind "Worked for".
+pub fn thread(s: &mut State) {
+    super::streaming(s);
+    // The run started 1m 34s before it ends, so the fold says how long it worked.
+    let started = super::SCENE_EPOCH - 94_000;
+    if let Some(view) = s.store.threads.get_mut(&"t-stream".into()) {
+        for run in &mut view.runs {
+            run.started_at = started;
+        }
+    }
+    let topic = || Topic::Thread("t-stream".into());
+    let upsert = |seq, item| Step::update(event(topic(), seq, Event::ItemUpserted { item }));
+    let reply = |id: &str, n, status, text: &str, streaming| {
+        super::item(
+            id,
+            n,
+            status,
+            TurnItemBody::AssistantMessage {
+                text: text.into(),
+                streaming,
+            },
+        )
+    };
+    let command = |status, output: Option<&str>| {
+        super::item(
+            "i5",
+            4,
+            status,
+            TurnItemBody::CommandExecution {
+                command: "cargo test -p ftll-opencode coalesce".into(),
+                output: output.map(Into::into),
+                exit_code: output.map(|_| 0),
+            },
+        )
+    };
+    s.motion.play(Feed::new(vec![
+        (
+            0.3,
+            upsert(
+                10,
+                reply(
+                    "i4",
+                    3,
+                    ItemStatus::Completed,
+                    "Deltas are joined in **`ftll-opencode`** before they reach the daemon:\n\n\
+                     1. `Coalescer::push` appends a delta to the one it holds when both are for the same item.\n\
+                     2. Anything else releases the held delta first, so order is kept.\n\
+                     3. The pump flushes every `33 ms`, about two frames at 60 Hz, so a burst lands as one.",
+                    false,
+                ),
+            ),
+        ),
+        (0.7, upsert(11, command(ItemStatus::Running, None))),
+        (
+            1.4,
+            upsert(12, command(ItemStatus::Completed, Some("test coalesce::joins ... ok"))),
+        ),
+        (
+            1.8,
+            upsert(
+                13,
+                reply(
+                    "i6",
+                    5,
+                    ItemStatus::Completed,
+                    "The coalescer's test passes: a burst of 40 deltas reaches the daemon as 3.",
+                    false,
+                ),
+            ),
+        ),
+        (
+            2.4,
+            Step::update(event(
+                topic(),
+                14,
+                Event::RunFinished {
+                    thread: "t-stream".into(),
+                    run: "r1".into(),
+                    outcome: RunOutcome::Completed,
+                },
+            )),
+        ),
+        (2.7, status(15, "t-stream", ThreadStatus::Idle)),
+    ]));
+}
+
+/// An approval answered: the card in the dock leaves, the request settles into its one line in
+/// the transcript, and the thread runs again.
+pub fn approval(s: &mut State) {
+    use crate::approvals::scenes as a;
+    a::approval_command(s);
+    let thread = || Topic::Thread(a::THREAD.into());
+    let answered = ftll_protocol::TurnItem {
+        id: "a1".into(),
+        thread: a::THREAD.into(),
+        run: Some("r1".into()),
+        ordinal: 2,
+        status: ItemStatus::Completed,
+        body: a::command_body(Some(ftll_protocol::ApprovalDecision::Once)),
+        parent: None,
+        started_at: None,
+        ended_at: None,
+    };
+    s.motion.play(Feed::new(vec![
+        (
+            0.4,
+            Step::update(event(thread(), 20, Event::ItemUpserted { item: answered })),
+        ),
+        (0.4, status(21, a::THREAD, ThreadStatus::Running)),
+    ]));
+}
+
+/// The Inbox's beats: a decision arrives, then the open one is answered and leaves, and the
+/// rail's count rolls with each.
+pub fn inbox(s: &mut State) {
+    crate::queue::scenes::inbox(s);
+    let Some(queue) = s.store.queue.clone() else {
+        return;
+    };
+    let mut arrived = queue.clone();
+    if let Some(first) = queue.entries.iter().find(|e| !e.urgent).cloned() {
+        let mut new = first;
+        new.key = "notice:a1:arrived".into();
+        new.title = "Should the dream run before or after the nightly build?".into();
+        new.at += 60_000;
+        arrived.entries.insert(0, new);
+        arrived.total += 1;
+    }
+    let mut answered = arrived.clone();
+    if let Some(open) = s.queue.open.clone() {
+        answered.entries.retain(|e| e.key != open);
+        answered.total = answered.total.saturating_sub(1);
+    }
+    let queue_update = |q: ftll_protocol::queue::Queue| {
+        Step::update(Update::Stream {
+            topic: Topic::Queue,
+            item: StreamItem::Queue(Box::new(q)),
+        })
+    };
+    s.motion.play(Feed::new(vec![
+        (0.3, queue_update(arrived)),
+        (1.4, queue_update(answered)),
+    ]));
+}
+
+/// A swarm dreaming over its memory, from its first file to its last revision.
+pub fn dream(s: &mut State) {
+    crate::hub::memory::scenes::rules(s);
+    s.motion.dream = Some(DreamRun::at(0.0));
+}
+
+/// The dream once it has ended: the band holds still, every revision settled.
+pub fn dream_settled(s: &mut State) {
+    crate::hub::memory::scenes::rules(s);
+    s.motion.dream = Some(DreamRun::at(60.0));
+}
+
+/// A swarm's batch filling in as its agents land, then settling to a line.
+pub fn batch(s: &mut State) {
+    crate::hub::scenes::page(s);
+    s.motion.batch = Some(BatchRun::at(0.0));
+}
+
+/// The batch once every agent has landed.
+pub fn batch_settled(s: &mut State) {
+    crate::hub::scenes::page(s);
+    s.motion.batch = Some(BatchRun::at(60.0));
+}

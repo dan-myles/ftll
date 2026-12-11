@@ -396,7 +396,9 @@ fn assert_every_item_draws(rt: &Runtime<State>) {
             TurnItemBody::UserInputRequest { request, .. } => format!("questions-{request}"),
             _ => format!("item-{}", item.id),
         };
-        assert!(rt.find(&key).is_some(), "{:?} is drawn", item.body);
+        // Motion (A1): an answered card is its own form, `<key>.settled`.
+        let drawn = rt.find(&key).is_some() || rt.find(&format!("{key}.settled")).is_some();
+        assert!(drawn, "{:?} is drawn", item.body);
     }
 }
 

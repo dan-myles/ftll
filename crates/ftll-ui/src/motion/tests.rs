@@ -1,0 +1,392 @@
+//! Motion (A1): what moves, that it moves without snapping, that it holds the frame budget, and
+//! that the window rests after it, in full motion and under Reduce Motion.
+
+use std::time::Instant;
+
+use ftll_client::{Topic, Update};
+use ftll_protocol::{Event, ShellSnapshot, StreamItem, ThreadStatus};
+use rune::motion_gate::{self, Run};
+use rune::{Env, Runtime};
+
+use crate::app::{self, State};
+use crate::scenes::SCENES;
+
+const WINDOW: (f32, f32) = (1180.0, 760.0);
+
+/// Every scene that plays a script: each beat of the app, the dream and the batch.
+fn motion_scenes() -> impl Iterator<Item = (&'static str, fn(&mut State))> {
+    SCENES
+        .iter()
+        .filter(|(name, _)| name.starts_with("motion-"))
+        .copied()
+}
+
+fn open(scene: fn(&mut State), reduced: bool) -> Runtime<State> {
+    let mut state = State::default();
+    scene(&mut state);
+    let mut rt = Runtime::new(
+        state,
+        app::view,
+        WINDOW,
+        Env {
+            system_dark: true,
+            scale: 2.0,
+        },
+    );
+    rt.poll = Some(app::poll);
+    rt.on_key = Some(app::on_key);
+    rt.set_system_reduced_motion(reduced);
+    rt
+}
+
+#[test]
+fn beats_are_the_changes_a_user_sees_happen() {
+    let store = ftll_client::Store::default();
+    let shell = |event| super::event(Topic::Shell, 1, event);
+    assert!(super::beat(
+        &store,
+        &shell(Event::ThreadStatusChanged {
+            thread: "t".into(),
+            status: ThreadStatus::NeedsApproval,
+        })
+    ));
+    assert!(super::beat(
+        &store,
+        &shell(Event::ThreadDeleted { thread: "t".into() })
+    ));
+    // Streamed text grows in place; a snapshot (a thread opened, a resync) lands at once.
+    assert!(!super::beat(
+        &store,
+        &super::event(
+            Topic::Thread("t".into()),
+            2,
+            Event::ItemTextAppended {
+                thread: "t".into(),
+                item: "i".into(),
+                text: " more".into(),
+            },
+        )
+    ));
+    let snapshot = Update::Stream {
+        topic: Topic::Shell,
+        item: StreamItem::Shell(ShellSnapshot {
+            seq: ftll_protocol::Seq(1),
+            projects: Vec::new(),
+            threads: Vec::new(),
+            default_runtime_mode: Default::default(),
+        }),
+    };
+    assert!(!super::beat(&store, &snapshot));
+    // A whole-value stream moves when it replaces one the app showed, not when it first comes.
+    let queue = || Update::Stream {
+        topic: Topic::Queue,
+        item: StreamItem::Queue(Box::default()),
+    };
+    let mut store = store;
+    assert!(!super::beat(&store, &queue()));
+    store.apply(queue());
+    assert!(super::beat(&store, &queue()));
+}
+
+/// Plays a scene's script to its end and 1.5 s past it (springs land well inside that); returns
+/// the frames (at 120 Hz) still drawing in the next half second, and the wake still asked for.
+fn play_out(rt: &mut Runtime<State>) -> (usize, Option<std::time::Duration>) {
+    let dt = 1.0 / 120.0;
+    rt.frame(0.0);
+    let mut left = 120 * 30;
+    while rt.state.motion.scripted() && left > 0 {
+        rt.frame(dt);
+        left -= 1;
+    }
+    assert!(left > 0, "the script ends");
+    for _ in 0..180 {
+        rt.frame(dt);
+    }
+    let drawing = (0..60).filter(|_| rt.frame(dt)).count();
+    (drawing, rt.next_wake())
+}
+
+#[test]
+fn every_motion_scene_comes_to_rest_in_full_and_reduced_motion() {
+    let mut wrong = Vec::new();
+    for (name, scene) in motion_scenes() {
+        for reduced in [false, true] {
+            let mut rt = open(scene, reduced);
+            let (drawing, wake) = play_out(&mut rt);
+            // A scene that ends with an agent at work keeps its live dither: 12 steps a second.
+            let live = rt.state.live();
+            let rests = if live {
+                drawing <= 7
+            } else {
+                drawing == 0 && wake.is_none()
+            };
+            if !rests {
+                wrong.push(format!(
+                    "{name} (reduced {reduced}, live {live}): {drawing} frames drawn at rest, next wake {wake:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The kinds of motion-gate finding that mean something snapped, blinked or went the wrong way.
+/// The others (`ink-overlap` while a form cross-fades, `excursion` as rows travel, `jerk` as a
+/// spring retargets) describe motion that is meant; the test prints them for the report.
+const SNAPS: &[&str] = &[
+    "snap",
+    "flash",
+    "pop-in",
+    "pop-out",
+    "appear-then-jump",
+    "jump",
+    "offset-jump",
+    "reversal",
+    "remount",
+    "bad-handover",
+    "text-swap",
+    "wakes-after-end",
+];
+
+/// Snaps that are the design, or Rune's, each with why: (scene, kind, element, reason).
+const ALLOWED: &[(&str, &str, &str, &str)] = &[
+    (
+        "",
+        "jump",
+        "/row-",
+        "Rune lays a virtual list's inserted row out at once, so the rows under it move in one \
+         frame (growth stacks grow theirs open); a Rune follow-up",
+    ),
+    (
+        "",
+        "offset-jump",
+        "/row-",
+        "the same virtual-list insertion, carrying a header's rows",
+    ),
+    (
+        "motion-inbox",
+        "",
+        "approval-",
+        "the next decision replaces the answered one in place: a new card, its ticks re-landing",
+    ),
+    (
+        "motion-inbox",
+        "remount",
+        "",
+        "the next decision replaces the answered one in place",
+    ),
+    (
+        "motion-thread",
+        "",
+        "line-i5",
+        "a tool line's verb steps from Running to Ran, as every status word does (DESIGN §7)",
+    ),
+    (
+        "motion-thread",
+        "reversal",
+        "",
+        "the run's fold: not a beat, so the app lands it at once; the headless runtime animates \
+         every commit (DESIGN §20.5)",
+    ),
+    (
+        "motion-approval",
+        "jump",
+        "/live",
+        "a transcript row's contents lay out at once inside a growing row (Rune); the strip under \
+         an answered card moves with the row's height",
+    ),
+];
+
+fn allowed(scene: &str, f: &motion_gate::Finding) -> Option<&'static str> {
+    ALLOWED
+        .iter()
+        .find(|(s, kind, element, _)| {
+            scene.starts_with(s) && (kind.is_empty() || f.kind == *kind) && f.element.contains(element)
+        })
+        .map(|(.., why)| *why)
+}
+
+/// Rune's motion gate over each scene's script: nothing snaps, blinks or reverses where it should
+/// spring, and nothing asks for frames after the motion ended.
+#[test]
+fn the_beats_spring_without_snapping() {
+    let mut wrong = Vec::new();
+    for (name, scene) in motion_scenes() {
+        let mut run = Run::new(open(scene, false), 60.0);
+        run.step();
+        while run.rt.state.motion.scripted() && run.rec.frames < 60 * 30 {
+            run.step();
+        }
+        run.play(1.5);
+        run.quiet();
+        run.play(0.5);
+        for f in run.finish() {
+            let snap = SNAPS.contains(&f.kind);
+            match (snap, allowed(name, &f)) {
+                (true, None) => wrong.push(format!("{name}: {f}")),
+                (true, Some(why)) => println!("allowed {name}: {} {} ({why})", f.kind, f.element),
+                (false, _) => println!("noted {name}: {f}"),
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} snaps:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The frame budget while each beat moves: CPU per frame at 120 Hz, the whole window. DESIGN §8:
+/// 8.33 ms a frame, and the window at rest after.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --lib motion::"
+)]
+fn motion_holds_the_frame_budget() {
+    const BUDGET_MS: f64 = 8.0;
+    // Wall clock on a shared machine: a run the scheduler stalls shows its stall, not the frame.
+    // Each script runs three times; every run is reported and the median run's p99 is judged, as
+    // the streaming budget in ftll-design does.
+    const RUNS: usize = 3;
+    let mut over = Vec::new();
+    for (name, scene) in motion_scenes() {
+        let mut p99s = Vec::new();
+        for run in 1..=RUNS {
+            let mut rt = open(scene, false);
+            rt.frame(0.0);
+            // Warm the glyph atlas and the caches the first frame fills.
+            for _ in 0..10 {
+                rt.frame(1.0 / 120.0);
+            }
+            let mut samples = Vec::new();
+            let mut left = 120 * 30;
+            while (rt.state.motion.scripted() || samples.len() < 120) && left > 0 {
+                let t = Instant::now();
+                let drew = rt.frame(1.0 / 120.0);
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                if drew {
+                    samples.push(ms);
+                }
+                left -= 1;
+            }
+            samples.sort_by(f64::total_cmp);
+            let at = |q: f64| samples[((samples.len() as f64 * q) as usize).min(samples.len() - 1)];
+            let (p50, p95, p99, max) = (at(0.5), at(0.95), at(0.99), at(1.0));
+            println!(
+                "motion {name} run {run}: {} frames, p50 {p50:.3} ms, p95 {p95:.3} ms, p99 {p99:.3} ms, max {max:.3} ms",
+                samples.len()
+            );
+            p99s.push(p99);
+        }
+        p99s.sort_by(f64::total_cmp);
+        let median = p99s[RUNS / 2];
+        println!("motion {name}: median p99 {median:.3} ms");
+        if median > BUDGET_MS {
+            over.push(format!("{name}: median p99 {median:.3} ms"));
+        }
+    }
+    assert!(over.is_empty(), "over {BUDGET_MS} ms: {}", over.join(", "));
+}
+
+/// The sidebar's two paths (Q2): a status change that leaves its thread in place keeps the list's
+/// index, and its row still redraws, so the second line cross-fades; a new thread rebuilds the
+/// index, and its row rises in.
+#[test]
+fn a_kept_row_cross_fades_and_a_new_row_rises_in() {
+    let mut rt = open(crate::scenes::sidebar_statuses, false);
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    // The store's first thread, as Q2's own test steps it: its status changes until one leaves it
+    // where the list has it.
+    let top = rt.state.store.shell.threads[0].id.clone();
+    let meta = |rt: &Runtime<State>| -> Vec<(String, bool, f32)> {
+        rt.elements()
+            .into_iter()
+            .filter(|e| {
+                e.path.contains(&format!("thread-{top}/"))
+                    && e.key.as_deref().is_some_and(|k| k.starts_with("meta."))
+            })
+            .map(|e| (e.key.unwrap_or_default(), e.exiting, e.opacity))
+            .collect()
+    };
+    let mut kept = None;
+    for (n, status) in [
+        ThreadStatus::Running,
+        ThreadStatus::Interrupted,
+        ThreadStatus::Running,
+        ThreadStatus::Failed,
+        ThreadStatus::Idle,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let was = meta(&rt);
+        let at = rt
+            .state
+            .store
+            .shell
+            .thread(&top)
+            .map(|t| t.updated_at)
+            .expect("the first thread");
+        let before = rt.state.sidebar.list.changes();
+        let change = Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(ftll_protocol::EventRecord {
+                seq: ftll_protocol::Seq(900 + n as u64),
+                at,
+                event: Event::ThreadStatusChanged {
+                    thread: top.clone(),
+                    status,
+                },
+            }),
+        };
+        rt.update(move |s, tx| super::apply(s, change, tx));
+        rt.frame(1.0 / 60.0);
+        let now = meta(&rt);
+        let changed_words = was.first().is_some_and(|w| now.iter().any(|(k, ..)| *k != w.0));
+        if rt.state.sidebar.list.changes() == before && changed_words {
+            kept = Some((was, now));
+            break;
+        }
+        rt.settle_all();
+        rt.frame(1.0 / 60.0);
+    }
+    let (was, now) = kept.expect("a status change on the first thread kept the list's index");
+    assert!(
+        now.iter().any(|(k, exiting, _)| *k == was[0].0 && *exiting),
+        "on the kept row the old words fade out where they were: {now:?}"
+    );
+    assert!(
+        now.iter()
+            .any(|(k, exiting, o)| *k != was[0].0 && !*exiting && *o < 1.0),
+        "and the new words fade in: {now:?}"
+    );
+
+    // A thread the commander creates goes through the rebuild, and its row rises in.
+    let mut thread = rt
+        .state
+        .store
+        .shell
+        .thread(&top)
+        .cloned()
+        .expect("the top thread");
+    thread.id = "t-arrives".into();
+    thread.title = "Arrives with a rise".into();
+    thread.updated_at += 3_600_000;
+    let before = rt.state.sidebar.list.changes();
+    let created = super::event(Topic::Shell, 901, Event::ThreadCreated { thread });
+    rt.update(move |s, tx| super::apply(s, created, tx));
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state.sidebar.list.changes() > before,
+        "a new thread rebuilds the index"
+    );
+    let row = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("row-thread-t-arrives"))
+        .expect("the new row is built");
+    assert!(
+        row.opacity < 1.0,
+        "the new row is still rising in: {}",
+        row.opacity
+    );
+}

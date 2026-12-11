@@ -1248,7 +1248,8 @@ fn the_inbox_gathers_what_waits_on_you_across_projects() {
         rt.elements()
             .into_iter()
             .find(|e| e.key.as_deref() == Some("rail-inbox-count"))
-            .and_then(|e| e.text)
+            // Motion (A1): the count rolls, so its digits are columns and its label the number.
+            .and_then(|e| e.text.or(e.label))
     };
     // The badge counts what waits on you: an approval and a question. The failed run is in the
     // Inbox's list but isn't waiting on you.

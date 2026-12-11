@@ -37,6 +37,20 @@ fn open(scene: &str, dark: bool) -> Runtime<State> {
     for _ in 0..90 {
         rt.frame(1.0 / 60.0);
     }
+    // Motion (A1): a scene with a script plays it to its end, then settles, so the audits judge
+    // where it lands rather than a frame mid-flight.
+    // The clock is virtual: tenth-second steps reach every beat.
+    if rt.state.motion.scripted() {
+        let mut left = 300;
+        while rt.state.motion.scripted() && left > 0 {
+            rt.frame(0.1);
+            left -= 1;
+        }
+        // A second past the last beat: every spring and roll it started has landed.
+        for _ in 0..10 {
+            rt.frame(0.1);
+        }
+    }
     rt
 }
 
@@ -166,7 +180,8 @@ fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
     let (mut wrong, mut still, mut live) = (Vec::new(), 0, 0);
     for (scene, _) in SCENES {
         // The stress thread is for frame budgets; the undo toast leaves on its own 5 s clock.
-        if matches!(*scene, "stress" | "sidebar-toast") {
+        // Motion (A1): a `motion-` scene plays a scripted feed; `motion::tests` holds it to rest.
+        if matches!(*scene, "stress" | "sidebar-toast") || scene.starts_with("motion-") {
             continue;
         }
         let mut rt = open(scene, true);

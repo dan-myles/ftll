@@ -1090,6 +1090,10 @@ pub fn view(s: &State, th: &Theme) -> El {
         Pick::Requests => requests_view(s, th, listing),
         Pick::Habits => habits_view(s, th, listing),
     };
+    // Motion (A1): a dream over the memory leads the reader while it runs (H8 builds on it).
+    if let Some(dream) = crate::motion::prototype::dream(s, th) {
+        reader.insert(0, dream.mt(space::X5).mb(space::X2));
+    }
     if let Some(error) = &memory.error {
         reader.insert(
             1,

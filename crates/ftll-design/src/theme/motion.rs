@@ -6,8 +6,28 @@
 //! steps at [`LIVE_FPS`], and a mono label that changes state decodes over [`DECODE`] in
 //! [`DECODE_STEPS`] stepped frames. Under reduced motion reveals settle at once, live dither
 //! holds one pose and labels change without decoding.
+//!
+//! # The motion language (docs/DESIGN.md §20)
+//!
+//! Every change the user sees is one of five intents, each with its spring and its helper here.
+//! A view says what kind of change it is (`motion::enter(row)`) and never picks a duration.
+//!
+//! | Intent | Spring | What moves | Helper |
+//! | --- | --- | --- | --- |
+//! | Enter | [`ENTER`], floats [`FLOAT_IN`], cards [`SETTLE`] | opacity, and a short rise | [`enter`], [`appear`], [`arrive`], [`rise`], [`float_in`] |
+//! | Exit | [`EXIT`] | opacity only, faster than any entrance | [`enter`], [`swap`], [`screen`] |
+//! | Move | [`SNAP`] in a list or control, [`GLIDE`] for panes | place: from where it was drawn | [`moves`] |
+//! | Emphasise | [`PRESS`] | the one overshoot: a release, a count rolling | [`press`], [`count`] |
+//! | Settle | [`SETTLE`] | a shape resolving into its rest form | [`settle`], [`swap`] |
+//!
+//! Four rules hold for all of them. A new target mid-flight springs on from where the value is
+//! drawn (Rune's springs retarget), so nothing snaps. Under Reduce Motion an entrance is a short
+//! crossfade or nothing, travel lands at once, and live dither holds one pose. The action
+//! happens now and the motion follows: nothing waits on an animation, so no entrance is delayed
+//! (the onboarding hero's [`CARD_DELAY`] is the one exception, under a reveal nobody acts on).
+//! At rest the window draws no frames.
 
-use rune::{El, Spring, Transition};
+use rune::{Anim, El, Spring, Transition};
 
 use super::Theme;
 
@@ -25,6 +45,17 @@ pub const GLIDE: Spring = Spring::new(0.40, 0.0);
 pub const FLOAT_IN: Spring = Spring::new(0.30, 0.12);
 /// Palette, menus, dialogs leaving: opacity only.
 pub const FLOAT_OUT: Spring = Spring::new(0.18, 0.0);
+
+// The motion language (A1): the intents the tokens above don't already name.
+/// Enter: a row, an item or a line arriving in a list. Quicker than a card's [`SETTLE`]: a list
+/// takes many of these, and the content is what the eye wants, not the arrival.
+pub const ENTER: Spring = Spring::new(0.26, 0.0);
+/// Exit: what leaves fades on this, quicker than anything enters, so it never holds the eye.
+pub const EXIT: Spring = Spring::new(0.16, 0.0);
+/// How far a row or a line rises as it enters. A card rises [`RISE`].
+pub const ROW_RISE: f32 = 6.0;
+/// A count rolling to its new number, seconds: Rune's rolling text at a small counter's pace.
+pub const COUNT: f32 = 0.36;
 
 /// The mark resolving out of dither, seconds.
 pub const MARK_REVEAL: f32 = 1.1;
@@ -99,16 +130,26 @@ pub fn float_in(_th: &Theme) -> Transition {
     )
 }
 
-/// A card arriving: it rises [`RISE`] with opacity on `SETTLE`.
+/// A card arriving: it rises [`RISE`] with opacity on `SETTLE`, and leaves on opacity alone on
+/// [`EXIT`], where it was.
 pub fn arrive(e: El) -> El {
     e.motion(SETTLE)
-        .transition(Transition::offset(0.0, RISE).combined(Transition::opacity()))
+        .transition(Transition::asymmetric(
+            Transition::offset(0.0, RISE).combined(Transition::opacity()),
+            Transition::opacity(),
+        ))
+        .transition_motion(SETTLE, EXIT)
 }
 
-/// The approval rising [`DOCK_RISE`] with opacity into the dock.
+/// The approval rising [`DOCK_RISE`] with opacity into the dock. Answered, it fades where it
+/// stood on [`EXIT`] as its one line takes its place.
 pub fn rise(e: El) -> El {
     e.motion(SETTLE)
-        .transition(Transition::offset(0.0, DOCK_RISE).combined(Transition::opacity()))
+        .transition(Transition::asymmetric(
+            Transition::offset(0.0, DOCK_RISE).combined(Transition::opacity()),
+            Transition::opacity(),
+        ))
+        .transition_motion(SETTLE, EXIT)
 }
 
 /// The onboarding card: it rises [`RISE`] on `GLIDE`, after `delay` seconds. The hero waits
@@ -121,6 +162,81 @@ pub fn stage_in(e: El, delay: f32) -> El {
         ))
         .transition_motion(GLIDE, FLOAT_OUT)
         .enter_delay(delay)
+}
+
+/// Enter: a row, an item or a line arriving. It rises [`ROW_RISE`] with opacity on [`ENTER`], and
+/// leaves on opacity alone on [`EXIT`] while the rows around it close the gap on their springs.
+/// Rows a virtual list remounts on scroll never replay it. A commit no input caused lands it at
+/// once unless the host asks for the motion (`Tx::animated`; ftll-ui does for the beats it
+/// names in `motion::beat`).
+pub fn enter(e: El) -> El {
+    e.transition(Transition::asymmetric(
+        Transition::offset(0.0, ROW_RISE).combined(Transition::opacity()),
+        Transition::opacity(),
+    ))
+    .transition_motion(ENTER, EXIT)
+}
+
+/// Move: when the layout puts this element somewhere else (a row reordering, a task changing
+/// its group, a pane making room), it springs there on [`SNAP`] from where it was drawn.
+pub fn moves(e: El) -> El {
+    e.motion(SNAP)
+}
+
+/// Settle: a shape resolving into its rest form (a card into its answered line, a fold closing,
+/// a run's rollup into its summary). Layout and colour change on [`SETTLE`].
+pub fn settle(e: El) -> El {
+    e.motion(SETTLE)
+}
+
+/// Enter without travel: opacity in on [`ENTER`], out on [`EXIT`]. For what arrives where
+/// travel would fight the layout: a row prepended to a feed (the rows below it move down as it
+/// rises up), a strip that comes and goes in place.
+pub fn appear(e: El) -> El {
+    e.transition(Transition::opacity()).transition_motion(ENTER, EXIT)
+}
+
+/// One thing changing form in place: `child`, keyed by `key` and its `form`. When the form
+/// changes, the old one fades out where it was on [`EXIT`] while the new one fades in on
+/// [`ENTER`]; neither travels. For a control whose look changes with its state (send becoming
+/// stop) and a line whose words change with a status. Replaces `child`'s key.
+pub fn swap(key: &str, form: impl std::fmt::Display, child: El) -> El {
+    appear(child.key(format!("{key}.{form}")))
+}
+
+/// A screen taking the main column (Settings, a swarm, the Inbox, a thread): it fades in on
+/// [`ENTER`] and the one it replaces goes at once, so two screens never show through each other.
+pub fn screen(e: El) -> El {
+    e.transition(Transition::opacity())
+        .transition_motion(ENTER, Anim::INSTANT)
+}
+
+/// Emphasise: a count that rolls to its new number, only the digits that changed, the way it
+/// moved (up as it grows). `key` must be unique in the window and stable between builds; it
+/// remembers the number it last drew. Under reduced motion the number changes in place.
+pub fn count(
+    th: &Theme,
+    key: impl Into<String>,
+    n: impl std::fmt::Display,
+    font: rune::TextStyle,
+    color: rune::Color,
+) -> El {
+    let rolling = rune_kit::RollingText::new(key, n.to_string())
+        .font(th.text(font))
+        .color(color)
+        .duration(COUNT)
+        .reduced_motion(th.reduced_motion);
+    KIT.with(|k| rolling.build(k)).trace_name(COUNT_TRACE)
+}
+
+/// The trace name of a rolling [`count`]: the layout audit knows its wheels hide their other
+/// faces on purpose.
+pub const COUNT_TRACE: &str = "count";
+
+thread_local! {
+    /// The kit a rolling count builds with: its font and colour are set, so the kit only fills
+    /// what a count never draws.
+    static KIT: rune_kit::Kit = rune_kit::Kit::neutral(true);
 }
 
 /// The step a label draws at: `step`, or settled under reduced motion.

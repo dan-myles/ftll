@@ -77,8 +77,9 @@ fn settled(
     } else {
         parts::glyph(parts::Glyph::Close, th.ink3)
     });
-    row()
-        .key(key)
+    // Motion (A1): the line is its own form (`<key>.settled`), so the card fades where it stood
+    // as the line fades in, rather than one element morphing and its border snapping off.
+    motion::swap(&key, "settled", row())
         .w_full()
         .h(size::TOOL_LINE)
         .gap(space::X2)
