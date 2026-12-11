@@ -1,5 +1,5 @@
 //! What opens above the field as you type: `/` lists commands (FTLL's and the backend's), `@`
-//! searches the workspace's files on the daemon.
+//! searches the workspace's files on the daemon, `$` lists the backend's skills (U6).
 
 use ftll_protocol::{FileMatch, RequestId, SlashCommand};
 use rune::{Align, El, Key, KeyEvent, Side, col, row};
@@ -18,6 +18,9 @@ pub enum Token {
     Slash(String),
     /// `@query` ends at the caret; `start` is the byte of the `@`.
     Mention { start: usize, query: String },
+    // `$` skills (U6)
+    /// `$query` ends at the caret; `start` is the byte of the `$`.
+    Skill { start: usize, query: String },
 }
 
 /// The `/` or `@` token at `caret` (a byte offset), if any.
@@ -30,6 +33,13 @@ pub fn token(text: &str, caret: usize) -> Option<Token> {
     }
     let start = before.rfind(char::is_whitespace).map_or(0, |at| at + 1);
     let word = &before[start..];
+    // `$` skills (U6)
+    if let Some(query) = word.strip_prefix('$') {
+        return Some(Token::Skill {
+            start,
+            query: query.to_owned(),
+        });
+    }
     let query = word.strip_prefix('@')?;
     Some(Token::Mention {
         start,
@@ -53,6 +63,12 @@ pub enum Popover {
         /// The newest search; replies to older ones are dropped.
         asked: Option<RequestId>,
     },
+    // `$` skills (U6)
+    Skills {
+        start: usize,
+        query: String,
+        selected: usize,
+    },
 }
 
 impl Popover {
@@ -65,6 +81,14 @@ impl Popover {
             }
             Some(Token::Slash(query)) => {
                 *self = Popover::Slash { query, selected: 0 };
+                None
+            }
+            Some(Token::Skill { start, query }) => {
+                *self = Popover::Skills {
+                    start,
+                    query,
+                    selected: 0,
+                };
                 None
             }
             Some(Token::Mention { start, query }) => {
@@ -140,7 +164,7 @@ pub fn parse_slash(text: &str, backend: &[SlashCommand]) -> Option<Slash> {
         "model" => Some(Slash::Model),
         "compact" => Some(Slash::Compact),
         "clear" => Some(Slash::Clear),
-        _ if backend.iter().any(|c| c.name == name) => Some(Slash::Backend {
+        _ if backend.iter().any(|c| c.name == name && c.skill.is_none()) => Some(Slash::Backend {
             name: name.to_owned(),
             arguments: arguments.trim().to_owned(),
         }),
@@ -164,7 +188,8 @@ pub fn slash_entries(query: &str, backend: &[SlashCommand]) -> Vec<SlashEntry> {
         description: (*description).to_owned(),
         built_in: true,
     });
-    let theirs = backend.iter().map(|c| SlashEntry {
+    // `$` skills (U6): skills are the `$` menu's.
+    let theirs = backend.iter().filter(|c| c.skill.is_none()).map(|c| SlashEntry {
         name: c.name.clone(),
         description: c.description.clone().unwrap_or_default(),
         built_in: false,
@@ -172,6 +197,38 @@ pub fn slash_entries(query: &str, backend: &[SlashCommand]) -> Vec<SlashEntry> {
     built_in
         .chain(theirs)
         .filter(|e| e.name.to_lowercase().starts_with(&query))
+        .collect()
+}
+
+// `$` skills (U6)
+/// Skills whose names contain `query`, those starting with it first.
+pub fn skill_entries<'a>(query: &str, backend: &'a [SlashCommand]) -> Vec<&'a SlashCommand> {
+    let query = query.to_lowercase();
+    let mut found: Vec<&SlashCommand> = backend
+        .iter()
+        .filter(|c| c.skill.is_some() && c.name.to_lowercase().contains(&query))
+        .collect();
+    found.sort_by_key(|c| !c.name.to_lowercase().starts_with(&query));
+    found
+}
+
+/// The skills `text` names as `$name` words, as attachments the agent loads with it.
+pub fn named_skills(text: &str, backend: &[SlashCommand]) -> Vec<ftll_protocol::Attachment> {
+    let words: std::collections::HashSet<&str> = text
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | '.' | ';' | ':' | '!' | '?' | ')' | '('))
+        .filter_map(|w| w.strip_prefix('$'))
+        .collect();
+    backend
+        .iter()
+        .filter_map(|c| {
+            let id = c.skill.as_ref()?;
+            words
+                .contains(c.name.as_str())
+                .then(|| ftll_protocol::Attachment::Skill {
+                    id: id.clone(),
+                    name: c.name.clone(),
+                })
+        })
         .collect()
 }
 
@@ -214,6 +271,20 @@ impl State {
                 self.composer.mentions.push(found.path.clone());
                 self.composer.popover = Popover::Closed;
             }
+            // `$` skills (U6): the word becomes `$name`.
+            Popover::Skills { start, query, .. } => {
+                let Some(name) = skill_entries(&query, self.composer_commands())
+                    .get(at)
+                    .map(|c| c.name.clone())
+                else {
+                    return;
+                };
+                let (_, caret) = self.composer.draft.range();
+                let draft = &mut self.composer.draft;
+                draft.set_selection(start, caret);
+                draft.insert(&format!("${name} "));
+                self.composer.popover = Popover::Closed;
+            }
             Popover::Closed => {}
         }
     }
@@ -223,6 +294,7 @@ fn rows(composer: &Composer, s: &State) -> usize {
     match &composer.popover {
         Popover::Slash { .. } => s.slash_menu().len(),
         Popover::Files { results, .. } => results.len(),
+        Popover::Skills { query, .. } => skill_entries(query, s.composer_commands()).len(),
         Popover::Closed => 0,
     }
 }
@@ -234,7 +306,9 @@ pub fn key(s: &mut State, key: &KeyEvent) -> bool {
     }
     let count = rows(&s.composer, s);
     let selected = match &mut s.composer.popover {
-        Popover::Slash { selected, .. } | Popover::Files { selected, .. } => selected,
+        Popover::Slash { selected, .. }
+        | Popover::Files { selected, .. }
+        | Popover::Skills { selected, .. } => selected,
         Popover::Closed => return false,
     };
     match key.key {
@@ -297,6 +371,34 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     at == *selected,
                     title,
                     Some(entry.description.clone()),
+                    at,
+                ));
+            }
+        }
+        // `$` skills (U6)
+        Popover::Skills { query, selected, .. } => {
+            let skills = skill_entries(query, s.composer_commands());
+            if skills.is_empty() {
+                let hint = if s.composer_commands().iter().any(|c| c.skill.is_some()) {
+                    format!("No skills match {query:?}")
+                } else {
+                    "This project has no skills".to_owned()
+                };
+                list = list.child(
+                    text::line(th, hint, text::UI)
+                        .key("skills-empty")
+                        .color(th.ink3)
+                        .padding(space::X2),
+                );
+            }
+            for (at, skill) in skills.iter().enumerate() {
+                let title = text::line(th, format!("${}", skill.name), text::UI).color(th.ink);
+                list = list.child(entry_row(
+                    th,
+                    format!("skill-{}", skill.name),
+                    at == *selected,
+                    title,
+                    skill.description.clone(),
                     at,
                 ));
             }
@@ -418,6 +520,7 @@ mod tests {
         let backend = [SlashCommand {
             name: "review".into(),
             description: Some("review changes".into()),
+            skill: None,
         }];
         assert_eq!(parse_slash("/compact", &backend), Some(Slash::Compact));
         assert_eq!(

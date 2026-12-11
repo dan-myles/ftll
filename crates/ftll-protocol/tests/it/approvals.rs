@@ -15,6 +15,7 @@ fn a_question_answer_names_each_question_by_key() {
         thread: "t1".into(),
         request: "frm_1".into(),
         answers: Some(answers),
+        files: Default::default(),
     };
     let line = encode(&command).unwrap();
     assert_eq!(

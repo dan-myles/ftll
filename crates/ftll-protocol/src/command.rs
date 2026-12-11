@@ -164,6 +164,13 @@ pub enum Command {
         thread: ThreadId,
         request: ApprovalId,
         answers: Option<Answers>,
+        // Agent questions (U6)
+        /// Files for questions that take the user's own words, by question key: the machine keeps
+        /// them in its data folder and adds their paths to that question's answer. Inline bytes
+        /// only, within the limits of a message's attachments ([`crate::composer::MAX_ATTACHMENTS`],
+        /// [`crate::composer::MAX_MESSAGE_BYTES`]).
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        files: std::collections::BTreeMap<String, Vec<Attachment>>,
     },
     /// Takes effect on the agent's next request for permission.
     #[serde(rename = "thread.runtime_mode.set")]
@@ -225,6 +232,11 @@ pub enum Command {
     /// The backend's own slash commands for the project.
     #[serde(rename = "command.list")]
     SlashCommandList { project: ProjectId },
+    // Usage limits (U6)
+    /// The account's allowance where the project runs, when its agent harness reports one.
+    /// Replies [`Reply::UsageLimits`].
+    #[serde(rename = "usage.limits")]
+    UsageLimits { project: ProjectId },
     /// Fuzzy-match workspace paths against `query`, best first.
     #[serde(rename = "file.search")]
     FileSearch {
@@ -565,6 +577,11 @@ pub enum Reply {
     },
     SlashCommands {
         commands: Vec<SlashCommand>,
+    },
+    // Usage limits (U6)
+    /// `None` when the harness reports no allowance for the account in use.
+    UsageLimits {
+        limits: Option<crate::composer::UsageLimits>,
     },
     Files {
         files: Vec<FileMatch>,

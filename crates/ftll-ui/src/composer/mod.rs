@@ -5,16 +5,18 @@
 //! - [`pickers`]: model and effort (variant), and the context window.
 //! - [`queue`]: messages waiting for the run, with send now, edit, reorder and remove.
 //! - [`attachments`]: pasted, dropped and picked files and images.
-//! - [`previews`]: a sent message's images, read back from the satellite when opened.
 //! - [`prefs`]: the settings kept on this machine.
 
 mod attachments;
+// Context chips (U6)
+pub mod context;
+// Usage limits (U6)
 mod input;
 pub mod keys;
+pub mod limits;
 mod pickers;
 mod popovers;
 pub mod prefs;
-mod previews;
 mod queue;
 pub mod scenes;
 #[cfg(test)]
@@ -33,7 +35,6 @@ pub use attachments::Pending;
 pub use pickers::Picker;
 pub use popovers::Popover;
 pub use prefs::Prefs;
-pub use previews::{Preview, Previews};
 
 use crate::app::State;
 use crate::theme::parts::Tone;
@@ -56,8 +57,10 @@ enum Asked {
     NewThread,
     /// A message sent from the field, kept so a refusal can put it back.
     Send(Box<Sent>),
-    /// The bytes of a sent message's attachment, for its preview.
+    /// The bytes of a sent message's image, for its thumbnail (U6).
     Attachment(TurnItemId, u32),
+    /// The project's allowance (U6).
+    Limits(ProjectId),
 }
 
 /// What the field held when it was sent.
@@ -67,6 +70,8 @@ struct Sent {
     text: String,
     attachments: Vec<Pending>,
     mentions: Vec<String>,
+    // Context chips (U6)
+    contexts: Vec<context::Context>,
 }
 
 /// Which draft a file read belongs to. A read that comes back after the user switched threads or
@@ -89,6 +94,14 @@ pub struct Recall {
 pub struct Composer {
     pub draft: TextEdit,
     pub attachments: Vec<Pending>,
+    // Context chips (U6)
+    /// Text brought along for the next message, as chips.
+    pub contexts: Vec<context::Context>,
+    // Usage limits (U6)
+    /// Each project's allowance, as last asked.
+    pub limits: HashMap<ProjectId, limits::Known>,
+    /// A stopped thread set to resume when its limit resets.
+    pub resume_at: Option<limits::ResumeAt>,
     /// Paths picked from the `@` popover. Each still written in the draft when it's sent goes with
     /// it as a file.
     pub mentions: Vec<String>,
@@ -108,14 +121,13 @@ pub struct Composer {
     reading: HashMap<u64, ReadFor>,
     /// The room the reads on their way share; see [`Budget`]. Fresh whenever none are.
     budget: Option<Budget>,
-    pub previews: Previews,
     /// Counts drafts: a new thread or a sent message starts the next one.
     generation: u64,
     next_id: u64,
 }
 
 impl Composer {
-    fn next_id(&mut self) -> u64 {
+    pub(crate) fn next_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
     }
@@ -145,6 +157,7 @@ impl Composer {
         self.draft = TextEdit::default();
         self.attachments.clear();
         self.mentions.clear();
+        self.contexts.clear();
         self.popover = Popover::Closed;
         self.picker = None;
         self.recall = None;
@@ -173,6 +186,27 @@ impl State {
         models.models.iter().find(|m| &m.id == id)
     }
 
+    // Images in messages (U6)
+    /// Asks the machine for the sent images rows drew without their bytes. Results for another
+    /// thread still land by their message's id, which is unique.
+    pub(crate) fn ask_sent_images(&mut self) -> bool {
+        let wanted = self.transcript.images.take_wanted();
+        let Some(thread) = self.selected.clone() else {
+            return false;
+        };
+        for (item, position) in wanted.iter().cloned() {
+            self.composer_ask(
+                Command::AttachmentRead {
+                    thread: thread.clone(),
+                    item: item.clone(),
+                    position,
+                },
+                Asked::Attachment(item, position),
+            );
+        }
+        !wanted.is_empty()
+    }
+
     fn composer_ask(&mut self, command: Command, asked: Asked) {
         let outbox = self.outbox.clone();
         if let Some(outbox) = outbox {
@@ -186,6 +220,8 @@ impl State {
         let Some(project) = self.current_project() else {
             return;
         };
+        // Usage limits (U6)
+        self.load_limits(project.clone());
         let asking = |asked: &HashMap<RequestId, Asked>, what: &Asked| asked.values().any(|a| a == what);
         // An empty list is asked again: OpenCode may still have been loading.
         if !self
@@ -246,24 +282,41 @@ impl State {
             (Asked::Send(sent), None) => {
                 // The daemon refused it: put it back unless the user has moved on.
                 let here = self.selected.as_ref() == Some(&sent.thread);
-                if here && self.composer.draft.text.is_empty() && self.composer.attachments.is_empty() {
+                if here
+                    && self.composer.draft.text.is_empty()
+                    && self.composer.attachments.is_empty()
+                    && self.composer.contexts.is_empty()
+                {
                     let Sent {
                         text,
                         attachments,
                         mentions,
+                        contexts,
                         ..
                     } = *sent;
                     self.composer.set_draft(text);
                     self.composer.attachments = attachments;
                     self.composer.mentions = mentions;
+                    self.composer.contexts = contexts;
                 }
             }
             (Asked::Attachment(item, position), reply) => {
+                // Images in messages (U6): only an image's bytes make a thumbnail.
                 let bytes = match reply {
-                    Some(Reply::Attachment { attachment }) => Some(attachment),
+                    Some(Reply::Attachment { attachment }) if attachment.mime.starts_with("image/") => {
+                        Some(std::sync::Arc::<[u8]>::from(attachment.data.as_ref()))
+                    }
                     _ => None,
                 };
-                self.preview_arrived(&item, position, bytes);
+                self.transcript.images.sent_arrived(&item, position, bytes);
+            }
+            // Usage limits (U6): no answer counts as none, so it isn't asked again at once.
+            (Asked::Limits(project), reply) => {
+                let limits = match reply {
+                    Some(Reply::UsageLimits { limits }) => limits.clone(),
+                    _ => None,
+                };
+                self.limits_arrived(project, limits);
             }
             (Asked::NewThread, Some(Reply::Thread { thread })) => {
                 let prefs = &self.composer.prefs;
@@ -282,6 +335,10 @@ impl State {
 
     /// What this machine's device worker reports: preferences, and files read for attaching.
     pub fn on_device(&mut self, event: DeviceEvent) {
+        // Agent questions (U6): a file read for a question's answer.
+        let Some(event) = self.answer_file_read(event) else {
+            return;
+        };
         match event {
             DeviceEvent::PrefsLoaded(json) => self.composer.prefs = Prefs::parse(json.as_deref()),
             DeviceEvent::Read {
@@ -344,6 +401,7 @@ impl State {
             text: self.composer.draft.text.clone(),
             attachments: self.composer.attachments.clone(),
             mentions: self.composer.mentions.clone(),
+            contexts: self.composer.contexts.clone(),
         };
         let id = if when_back {
             // Fleet UI
@@ -401,6 +459,8 @@ pub fn view(s: &State, th: &Theme) -> El {
         radius::FLOAT,
     )
     .children(queue::view(s, th))
+    // Usage limits (U6)
+    .children(limits::meter(s, th))
     .children(attachments::strip(s, th))
     .child(input::field(s, th))
     .child(pickers::toolbar(s, th));
@@ -456,16 +516,8 @@ pub fn footer_revision(item: &TurnItem, s: &State, view: &ThreadView) -> u64 {
         return 0;
     };
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for position in 0..attachments.len() {
-        let position = u32::try_from(position).unwrap_or(u32::MAX);
-        match s.composer.previews.get(&item.id, position) {
-            None => 0u8.hash(&mut hasher),
-            Some(Preview::Loading) => 1u8.hash(&mut hasher),
-            Some(Preview::Failed(why)) => why.hash(&mut hasher),
-            // Once shown, a preview stays as it is.
-            Some(Preview::Shown(_)) => 2u8.hash(&mut hasher),
-        }
-    }
+    // Images in messages (U6)
+    crate::thread::images::sent_revision(s, &item.id, attachments).hash(&mut hasher);
     if let Some(undelivered) = view.undelivered.iter().find(|u| u.item == item.id) {
         format!("{:?}", undelivered.state).hash(&mut hasher);
         undelivered.error.hash(&mut hasher);
@@ -481,43 +533,50 @@ pub fn sent_footer(item: &TurnItem, s: &State, view: &ThreadView, th: &Theme) ->
         return row();
     };
     let id = item.id.clone();
-    let mut footer = row().gap(space::X1).pt(space::X1).center_y();
-    let mut shown = Vec::new();
-    for (position, attachment) in attachments.iter().enumerate() {
-        let position = u32::try_from(position).unwrap_or(u32::MAX);
-        let name = text::clipped(th, attachment.name.clone(), text::UI)
-            .color(th.ink3)
-            .max_w(220.0);
-        if attachment.kind != AttachmentKind::Image || attachment.size.is_none() {
-            footer = footer.child(name.px(space::X2));
+    let footer = row().gap(space::X1).pt(space::X1).center_y();
+    // Images in messages (U6): images show as thumbnails, other files as chips on a row of their
+    // own, both right under the bubble, so a file never reads as an image's caption.
+    let mut files = row()
+        .key(format!("sent-files-{id}"))
+        .gap(space::X1)
+        .flex_wrap()
+        .justify_end();
+    let mut any_file = false;
+    for attachment in attachments {
+        if attachment.kind == AttachmentKind::Image && attachment.size.is_some() {
             continue;
         }
-        let open = s.composer.previews.get(&id, position);
-        if let Some(preview) = open {
-            shown.push(preview.clone());
-        }
-        let item = id.clone();
-        footer = footer.child(
-            motion::hover(
+        any_file = true;
+        // `$` skills (U6): a skill reads as it was written.
+        let (kind, name) = match attachment.kind {
+            AttachmentKind::Skill => ("Skill", format!("${}", attachment.name)),
+            AttachmentKind::Path => ("Folder", attachment.name.clone()),
+            _ => ("File", attachment.name.clone()),
+        };
+        files = files.child(
+            glass::well(
+                th,
                 row()
-                    .key(format!("preview-{id}-{position}"))
-                    .role("button")
-                    .label(if open.is_some() {
-                        format!("Hide {}", attachment.name)
-                    } else {
-                        format!("Show {}", attachment.name)
-                    })
-                    .focusable(true)
+                    .label(format!("{kind} {name}"))
                     .h(size::PILL)
+                    .max_w(280.0)
+                    .min_w(0.0)
+                    .shrink()
                     .px(space::X2)
-                    .center_y()
-                    .radius(radius::CHIP),
-                th.hover,
+                    .gap(space::X1 + 2.0)
+                    .center_y(),
+                radius::CHIP,
             )
-            .child(name)
-            .on_press(move |s: &mut State| s.toggle_preview(item.clone(), position)),
+            .child(text::line(th, kind, text::FIGURE).color(th.ink3))
+            .child(
+                text::clipped(th, name, text::UI)
+                    .color(th.ink2)
+                    .shrink()
+                    .min_w(0.0),
+            ),
         );
     }
+    let files = any_file.then_some(files);
     let footer = match view.undelivered.iter().find(|u| u.item == item.id) {
         Some(undelivered) => {
             let (line, actions) = delivery_line(undelivered.state, &undelivered.error);
@@ -544,22 +603,37 @@ pub fn sent_footer(item: &TurnItem, s: &State, view: &ThreadView, th: &Theme) ->
             footer
         }
         None if view.session_from.is_some_and(|from| item.ordinal < from) => footer,
-        None => footer.child(
-            // Quiet until the message is under the pointer: the transcript reads as the
-            // conversation, its actions there when reached for.
-            chip(th, &format!("edit-from-{}", item.id), "Edit from here")
-                .group_opacity(0.0, 1.0)
-                .on_press(move |s: &mut State| s.edit_from(id.clone())),
-        ),
+        None => {
+            // Rewind with files (U6): files back to before its turn too, when it started one.
+            let with_files = item.run.is_some().then(|| {
+                let id = id.clone();
+                chip(th, &format!("edit-with-files-{}", item.id), "Edit with files")
+                    .help("Put the files back as they were before this message, then edit it".to_owned())
+                    .group_opacity(0.0, 1.0)
+                    .on_press(move |s: &mut State| s.edit_from_with_files(id.clone()))
+            });
+            footer
+                .child(
+                    // Quiet until the message is under the pointer: the transcript reads as the
+                    // conversation, its actions there when reached for.
+                    chip(th, &format!("edit-from-{}", item.id), "Edit from here")
+                        .group_opacity(0.0, 1.0)
+                        .on_press(move |s: &mut State| s.edit_from(id.clone())),
+                )
+                .children(with_files)
+        }
     };
-    if shown.is_empty() {
+    let strip = crate::thread::images::sent_strip(s, th, &item.id, attachments);
+    if strip.is_none() && files.is_none() {
         return footer;
     }
     col()
         .items_end()
-        .gap(space::X2)
+        .gap(space::X1)
+        .pt(space::X1)
+        .children(strip)
+        .children(files)
         .child(footer)
-        .children(shown.into_iter().map(|preview| preview_view(&preview, th)))
 }
 
 /// What a sent message the agent may not have says under it, and whether Retry and Discard go
@@ -575,14 +649,5 @@ pub(crate) fn delivery_line(state: DeliveryState, error: &str) -> (String, bool)
             "Discarded. It may still have reached the agent.".to_owned(),
             false,
         ),
-    }
-}
-
-fn preview_view(preview: &Preview, th: &Theme) -> El {
-    match preview {
-        Preview::Loading => text::line(th, "Loading preview…", text::UI).color(th.ink3),
-        Preview::Failed(why) => text::para(th, why.clone(), text::UI).color(th.ink3),
-        // An image the user attached: content, not styling.
-        Preview::Shown(image) => rune::el().w(240.0).radius(radius::CONTROL).pixels(image.pixels()), // design: an attached image
     }
 }

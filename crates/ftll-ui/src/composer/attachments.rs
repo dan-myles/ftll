@@ -268,7 +268,9 @@ pub fn attach_button(th: &Theme) -> El {
 pub fn strip(s: &State, th: &Theme) -> Option<El> {
     // Projects and scripts: review comments waiting for the next message.
     let review = crate::scripts::review::chip(s, th);
-    if s.composer.attachments.is_empty() && review.is_none() {
+    // Context chips (U6)
+    let contexts = super::context::chips(s, th);
+    if s.composer.attachments.is_empty() && review.is_none() && contexts.is_empty() {
         return None;
     }
     // The context strip: a row of 28 pt chips that wraps, each its kind, its name and a remove;
@@ -285,6 +287,7 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
             AttachmentKind::Image => "Image",
             AttachmentKind::File => "File",
             AttachmentKind::Path => "Folder",
+            AttachmentKind::Skill => "Skill",
         };
         let id = pending.id;
         strip = strip.child(
@@ -330,7 +333,7 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
             ),
         );
     }
-    Some(strip.children(review))
+    Some(strip.children(review).children(contexts))
 }
 
 /// Files dropped anywhere on the composer attach.

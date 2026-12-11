@@ -186,7 +186,10 @@ use serde::{Deserialize, Serialize};
 /// 53: automations launch batches (`Action::LaunchSwarm` carries its items, fixed or from a
 /// webhook's body), and wake or start threads for a named swarm (`captain` on `WakeSwarm` and
 /// `Template`).
-pub const PROTOCOL_VERSION: u32 = 53;
+/// 54: U6, the composer and app gaps: files in answers to agent questions (`question.respond`'s
+/// `files`); `$` skills (`Attachment::Skill`, `AttachmentKind::Skill`, `SlashCommand::skill`);
+/// usage limits (`usage.limits` and `Reply::UsageLimits`).
+pub const PROTOCOL_VERSION: u32 = 54;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

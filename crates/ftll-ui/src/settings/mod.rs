@@ -116,6 +116,12 @@ pub fn device(s: &State, key: &str) -> Value {
     }
 }
 
+// Spellcheck (U6)
+/// Whether prose fields mark misspelled words.
+pub fn spellcheck(s: &State) -> bool {
+    device(s, "appearance.spellcheck").as_bool().unwrap_or(true)
+}
+
 /// A device setting's value as a string.
 pub fn device_str(s: &State, key: &str) -> String {
     device(s, key).as_str().unwrap_or_default().to_owned()

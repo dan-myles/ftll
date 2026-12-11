@@ -153,6 +153,94 @@ pub fn mention(s: &mut State) {
     };
 }
 
+// Usage limits (U6)
+/// The thread's last run failed on a used-up allowance, which resets in three hours.
+pub fn limits(s: &mut State) {
+    use ftll_protocol::composer::{UsageLimits, UsageMeter};
+    open(s, ThreadStatus::Failed);
+    let now = s.sidebar.now();
+    for thread in &mut s.store.shell.threads {
+        if thread.id.as_str() == "t-sqlite" {
+            thread.status = ThreadStatus::Failed;
+            thread.sidebar.finished = 1;
+        }
+    }
+    let meter = |label: &str, percent: f32, limited: bool| UsageMeter {
+        label: label.into(),
+        percent,
+        limited,
+        resets_at: Some(now + 3 * 3_600_000),
+    };
+    s.limits_arrived(
+        "p-ftll".into(),
+        Some(UsageLimits {
+            account: "Team Zen".into(),
+            meters: vec![
+                meter("Rolling", 100.0, true),
+                meter("Weekly", 64.0, false),
+                meter("Monthly", 22.0, false),
+            ],
+            url: None,
+        }),
+    );
+}
+
+/// The same, set to resume when the limit resets.
+pub fn limits_resuming(s: &mut State) {
+    limits(s);
+    s.toggle_resume_at_reset();
+}
+
+// Context chips (U6)
+/// A terminal's excerpt brought along with a question.
+pub fn context(s: &mut State) {
+    open(s, ThreadStatus::Idle);
+    s.composer.draft = TextEdit::new("Why does the release build fail to link?");
+    s.add_context(
+        super::context::Source::Terminal,
+        "   Compiling ftll-desktop v0.0.1\nerror: linking with `cc` failed: exit status: 1\n  = note: ld: library 'iconv' not found\nerror: could not compile `ftll-desktop`".into(),
+    );
+}
+
+// `$` skills (U6)
+/// The project's skills, as the backend lists them beside its commands.
+pub fn with_skills(s: &mut State) {
+    open(s, ThreadStatus::Idle);
+    let skill = |id: &str, name: &str, description: &str| ftll_protocol::SlashCommand {
+        name: name.into(),
+        description: Some(description.into()),
+        skill: Some(id.into()),
+    };
+    s.composer.commands.insert(
+        "p-ftll".into(),
+        vec![
+            ftll_protocol::SlashCommand {
+                name: "review".into(),
+                description: Some("Review the working tree".into()),
+                skill: None,
+            },
+            skill("skl_pdf", "pdf", "Read, fill and merge PDF files"),
+            skill(
+                "skl_perf",
+                "perf-profile",
+                "Profile a release build and read the flame graph",
+            ),
+            skill("skl_deslop", "deslop-ui", "Find and fix generic UI design tells"),
+        ],
+    );
+}
+
+/// `$p` typed: the skills menu open.
+pub fn skills(s: &mut State) {
+    with_skills(s);
+    s.composer.draft = TextEdit::new("Profile the transcript scroll with $p");
+    s.composer.popover = Popover::Skills {
+        start: 36,
+        query: "p".into(),
+        selected: 0,
+    };
+}
+
 pub fn models(s: &mut State) {
     open(s, ThreadStatus::Idle);
     // BYOK (K1): two OpenCode accounts, so the picker names the one in use.

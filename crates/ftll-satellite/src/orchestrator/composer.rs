@@ -459,6 +459,14 @@ impl<B: Backend> Orchestrator<B> {
                 delivery,
             } => {
                 attachments::check(&text, &attachments)?;
+                // `$` skills (U6): only a backend that loads skills takes them.
+                let skills = attachments.iter().any(|a| matches!(a, Attachment::Skill { .. }));
+                if skills && !self.backend()?.capabilities().skills {
+                    return Err(RpcError::new(
+                        ErrorCode::Unsupported,
+                        "this machine's agent can't load skills",
+                    ));
+                }
                 let _gate = self.enter(&thread).await;
                 self.ready_to_send(&thread).await?;
                 let admitted = self
@@ -497,6 +505,16 @@ impl<B: Backend> Orchestrator<B> {
                 let commands = backend.commands(&path).await.map_err(backend_error)?;
                 Ok(Reply::SlashCommands { commands })
             }
+            // Usage limits (U6)
+            Command::UsageLimits { project } => {
+                let path = self.project_path(project).await?;
+                let backend = self.backend()?;
+                if !backend.capabilities().usage_limits {
+                    return Ok(Reply::UsageLimits { limits: None });
+                }
+                let limits = backend.usage_limits(&path).await.map_err(backend_error)?;
+                Ok(Reply::UsageLimits { limits })
+            }
             Command::FileSearch {
                 project,
                 query,
@@ -526,12 +544,47 @@ impl<B: Backend> Orchestrator<B> {
                     .await
                     .map_err(backend_error)?;
                 self.with(move |inner, live| {
+                    // Model switch (U6): a thread already under way says where it switched. The
+                    // session stays, so the new model gets the whole conversation.
+                    let before = inner
+                        .store
+                        .thread(&thread)
+                        .map_err(internal)?
+                        .and_then(|t| t.model);
+                    let mut events = Vec::new();
+                    if let (Some(from), Some(to)) = (&before, &model)
+                        && from != to
+                        && match inner.ordinals.get(&thread) {
+                            Some(next) => *next,
+                            None => inner.store.next_ordinal(&thread).map_err(internal)?,
+                        } > 0
+                    {
+                        let now = now();
+                        events.push(Event::ItemUpserted {
+                            item: TurnItem {
+                                id: threads::new_item_id(),
+                                thread: thread.clone(),
+                                run: None,
+                                ordinal: inner.next_ordinal(&thread)?,
+                                status: ItemStatus::Completed,
+                                body: TurnItemBody::SystemNotice {
+                                    message: format!(
+                                        "Switched from {from} to {to}. The agent keeps the conversation."
+                                    ),
+                                },
+                                parent: None,
+                                started_at: Some(now),
+                                ended_at: Some(now),
+                            },
+                        });
+                    }
+                    events.push(Event::ThreadConfigured {
+                        thread,
+                        model,
+                        variant,
+                    });
                     let batch = Batch {
-                        events: vec![Event::ThreadConfigured {
-                            thread,
-                            model,
-                            variant,
-                        }],
+                        events,
                         receipt: Some((request, Reply::Accepted)),
                         ..Batch::default()
                     };
@@ -981,6 +1034,8 @@ impl<B: Backend> Orchestrator<B> {
         let prompt = Prompt {
             text: outbound.prompt.text.clone(),
             files: attachments::prompt_files(&outbound.prompt.attachments),
+            // `$` skills (U6)
+            skills: attachments::prompt_skills(&outbound.prompt.attachments),
             // Only a message joining a run the daemon holds steers; one that starts a run never
             // joins work the backend started on its own.
             intent: if started_run { Intent::Start } else { Intent::Steer },

@@ -291,6 +291,11 @@ enum Stored {
     Path {
         path: String,
     },
+    // `$` skills (U6)
+    Skill {
+        id: String,
+        name: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -346,6 +351,10 @@ fn save_blobs(tx: &Transaction<'_>, owner: &str, attachments: &[Attachment]) -> 
                 });
             }
             Attachment::Path { path } => stored.push(Stored::Path { path: path.clone() }),
+            Attachment::Skill { id, name } => stored.push(Stored::Skill {
+                id: id.clone(),
+                name: name.clone(),
+            }),
         }
     }
     Ok(stored)
@@ -367,6 +376,7 @@ fn load_blobs(conn: &rusqlite::Connection, owner: &str, stored: Vec<Stored>) -> 
                 })
             }
             Stored::Path { path } => Ok(Attachment::Path { path }),
+            Stored::Skill { id, name } => Ok(Attachment::Skill { id, name }),
         })
         .collect()
 }

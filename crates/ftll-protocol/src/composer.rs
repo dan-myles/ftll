@@ -52,6 +52,10 @@ pub enum Attachment {
     /// A file or folder on the daemon's machine, relative to the project or absolute: an
     /// `@`-mention, or a folder dropped on a client running beside its daemon.
     Path { path: String },
+    // `$` skills (U6)
+    /// A skill of the backend's ([`SlashCommand::skill`]) the agent loads with the message: a
+    /// `$name` the user picked in the composer.
+    Skill { id: String, name: String },
 }
 
 impl Attachment {
@@ -73,6 +77,12 @@ impl Attachment {
                 size: None,
                 mime: None,
             },
+            Attachment::Skill { name, .. } => AttachmentMeta {
+                name: name.clone(),
+                kind: AttachmentKind::Skill,
+                size: None,
+                mime: None,
+            },
         }
     }
 }
@@ -84,6 +94,8 @@ pub enum AttachmentKind {
     File,
     /// A path on the daemon's machine, sent by reference.
     Path,
+    /// A skill the agent loads with the message (U6).
+    Skill,
 }
 
 /// What the transcript and the queue show of an attachment; the bytes stay with the daemon.
@@ -153,6 +165,46 @@ pub struct ModelInfo {
 pub struct SlashCommand {
     pub name: String,
     pub description: Option<String>,
+    // `$` skills (U6)
+    /// Set for one of the backend's skills, which the composer's `$` menu offers instead of `/`:
+    /// its id, which [`Attachment::Skill`] carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<String>,
+}
+
+// Usage limits (U6)
+/// A provider account's allowance, as the agent harness reports it: OpenCode 2.4.6 reports its own
+/// Console's (OpenCode Go's rolling, weekly and monthly meters, and spending budgets).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageLimits {
+    /// Whose allowance it is, such as the Console workspace's name.
+    pub account: String,
+    pub meters: Vec<UsageMeter>,
+    /// Where the account's usage is shown in full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageMeter {
+    /// "Rolling", "Weekly", "Monthly", or a budget's name.
+    pub label: String,
+    /// How much is used, 0 to 100.
+    pub percent: f32,
+    /// Used up: runs on it fail until `resets_at`.
+    pub limited: bool,
+    pub resets_at: Option<crate::Millis>,
+}
+
+impl UsageLimits {
+    /// The meter closest to its limit; a used-up one first.
+    pub fn fullest(&self) -> Option<&UsageMeter> {
+        self.meters.iter().max_by(|a, b| {
+            (a.limited, a.percent)
+                .partial_cmp(&(b.limited, b.percent))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+    }
 }
 
 /// A workspace path matching a file search: the one type `file.search` and `files.find` share.

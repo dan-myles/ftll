@@ -121,6 +121,9 @@ pub struct Scripted {
     // Git actions
     /// Every prompt `generate_text` was given, in order.
     pub generated: Mutex<Vec<String>>,
+    // Text model (U6)
+    /// The model each `generate_text` was asked to write with, in order.
+    pub text_models: Mutex<Vec<Option<String>>>,
     /// Answers `generate_text` gives next, oldest first; when empty it answers [`COMMIT_TEXT`] to
     /// a commit prompt and [`PR_TEXT`] to any other.
     pub texts: Mutex<std::collections::VecDeque<String>>,
@@ -225,6 +228,27 @@ pub fn question(answers: Option<Answers>) -> TurnItemBody {
     }
 }
 
+// Agent questions (U6)
+/// Question `frm_1` with one question, `q0`, that takes the user's own words (and files): what a
+/// prompt with "question" and "files" asks.
+pub fn open_question(answers: Option<Answers>) -> TurnItemBody {
+    TurnItemBody::UserInputRequest {
+        request: "frm_1".into(),
+        title: "Questions".into(),
+        questions: vec![ftll_protocol::Question {
+            key: "q0".into(),
+            header: "Screenshot".into(),
+            question: "Show me what you see".into(),
+            options: Vec::new(),
+            multiple: false,
+            custom: true,
+            required: true,
+        }],
+        answers,
+        subagent: None,
+    }
+}
+
 // Git actions
 /// What the scripted model writes for a commit message.
 pub const COMMIT_TEXT: &str = r#"{"subject":"Add the scripted change","body":"- one file\n- another"}"#;
@@ -270,6 +294,7 @@ impl Scripted {
             project_config: Mutex::default(),
             asking: Mutex::default(),
             generated: Mutex::default(),
+            text_models: Mutex::default(),
             texts: Mutex::default(),
             contexts: Mutex::default(),
             sent_prompts: Mutex::default(),
@@ -547,6 +572,8 @@ impl Backend for Scripted {
             compact: true,
             rewind: true,
             slash_commands: true,
+            // `$` skills (U6)
+            skills: true,
             // BYOK (K1)
             credentials: true,
             // Thread transfer (H9)
@@ -847,6 +874,9 @@ impl Backend for Scripted {
         if !plain && (text.contains("ask") || text.contains("question")) {
             let (key, body) = if text.contains("ask") {
                 ("approval:per_1", approval(None))
+            } else if text.contains("files") {
+                // Agent questions (U6): a question that takes the user's own words, and files.
+                ("question:frm_1", open_question(None))
             } else {
                 ("question:frm_1", question(None))
             };
@@ -1123,8 +1153,10 @@ impl Backend for Scripted {
     }
 
     // Git actions
-    async fn generate_text(&self, _: &SessionId, prompt: &str) -> Result<String> {
+    async fn generate_text(&self, _: &SessionId, prompt: &str, model: Option<&str>) -> Result<String> {
         self.generated.lock().unwrap().push(prompt.to_owned());
+        // Text model (U6)
+        self.text_models.lock().unwrap().push(model.map(str::to_owned));
         if let Some(text) = self.texts.lock().unwrap().pop_front() {
             return Ok(text);
         }

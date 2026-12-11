@@ -318,8 +318,9 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         );
     }
     chips = chips
-        // Fleet UI: the machine it runs on, when that isn't home.
-        .children(crate::machines::thread::chip(s, th));
+        // Fleet UI: the machine it runs on, when that isn't home; Host picker (U6): a picker
+        // while a new thread can still move.
+        .children(crate::machines::host::chip(s, th).or_else(|| crate::machines::thread::chip(s, th)));
     // Approvals: the thread's runtime mode, the access chip (its keys in its tooltip), its menu.
     let access = crate::approvals::picker(s, th, false);
     let mut bar = row().w_full().gap(space::X1).center_y();
@@ -331,6 +332,8 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         bar = bar.child(chips.child(access));
     }
     bar = bar.children(crate::approvals::picker_menu(s, th));
+    // Host picker (U6)
+    bar = bar.children(crate::machines::host::menu(s, th));
     let length = input::length(s);
     if length > MAX_PROMPT_CHARS * 9 / 10 {
         let color = if input::too_long(s) { th.fail } else { th.ink3 };

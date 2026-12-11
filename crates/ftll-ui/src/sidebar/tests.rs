@@ -39,7 +39,10 @@ impl Recorder {
             .filter(|command| {
                 !matches!(
                     command,
-                    Command::ModelList { .. } | Command::SlashCommandList { .. }
+                    Command::ModelList { .. }
+                        | Command::SlashCommandList { .. }
+                        // Usage limits (U6)
+                        | Command::UsageLimits { .. }
                 )
             })
             .collect()

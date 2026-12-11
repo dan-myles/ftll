@@ -380,6 +380,8 @@ where
     let backend = start(sessions, sink).await?;
     let options = manage::Options {
         scratch_dir: Some(config.data_dir.join(config::SCRATCH)),
+        // Agent questions (U6)
+        question_files: Some(config.data_dir.join(config::QUESTION_FILES)),
         settle_after: config.settle_after,
         database: Some(config.data_dir.join(config::DATABASE)),
         title_retry: None,

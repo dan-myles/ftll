@@ -211,10 +211,13 @@ impl<B: Backend> Orchestrator<B> {
             message.unwritten = Some(CANT_WRITE.into());
             return Ok(Reply::GitMessage { message });
         }
+        // Text model (U6): the machine's text model writes it when one is set.
+        let model = self.settings.text_model();
         let write = |prompt: String| {
-            let session = session.clone();
+            let (session, model) = (session.clone(), model.clone());
             async move {
-                match tokio::time::timeout(WRITING, backend.generate_text(&session, &prompt)).await {
+                let writing = backend.generate_text(&session, &prompt, model.as_deref());
+                match tokio::time::timeout(WRITING, writing).await {
                     Ok(Ok(text)) => Ok(text),
                     Ok(Err(error)) => Err(backend_error(error).message),
                     Err(_) => Err("The model took too long to write it".to_owned()),

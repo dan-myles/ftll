@@ -159,6 +159,8 @@ impl MachineCommand {
             // Composer
             | C::ModelList { project }
             | C::SlashCommandList { project }
+            // Usage limits (U6)
+            | C::UsageLimits { project }
             | C::FileSearch { project, .. } => Target::Project(project),
             C::MessageSend { thread, .. }
             | C::RunInterrupt { thread, .. }

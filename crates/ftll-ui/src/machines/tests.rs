@@ -322,6 +322,65 @@ fn a_new_thread_on_a_project_held_by_several_machines_asks_where_and_remembers()
     assert!(matches!(last(&recorder), Command::ThreadCreate { .. }));
 }
 
+// Host picker (U6)
+/// An empty thread's machine is a picker in its composer: picking another starts the thread there,
+/// then deletes the empty one; an offline machine isn't a choice, and a thread with a message
+/// can't move.
+#[test]
+fn a_new_thread_moves_to_the_machine_picked_in_its_composer() {
+    let (mut rt, recorder) = runtime(|s| {
+        scenes::host_picker(s);
+        s.machines.host_menu = false;
+    });
+    assert_eq!(
+        label(&rt, "host-chip").as_deref(),
+        Some("Runs on this-mac, placed on Any machine"),
+        "the commander's pick unless the project pins a machine"
+    );
+    press(&mut rt, "host-chip");
+    rt.click("host-pi");
+    rt.frame(1.0 / 60.0);
+    assert!(recorder.sent.lock().unwrap().is_empty(), "pi is offline");
+    press(&mut rt, "host-studio");
+    assert_eq!(
+        last(&recorder),
+        Command::Placement(placement::Command::ThreadCreate {
+            project: "p-site".into(),
+            title: None,
+            model: None,
+            workspace: Default::default(),
+            on: Place::Machine {
+                machine: "studio".into()
+            },
+        })
+    );
+    let request = ftll_protocol::RequestId(format!("r{}", recorder.sent.lock().unwrap().len()));
+    let mut moved = crate::scenes::thread(
+        "t-moved",
+        "p-site",
+        "New thread",
+        ftll_protocol::ThreadStatus::Idle,
+    );
+    moved.machine = Some("studio".into());
+    rt.update(move |s: &mut State, _| {
+        s.apply(ftll_client::Update::Replied {
+            request,
+            reply: ftll_protocol::Reply::Thread { thread: moved },
+        })
+    });
+    rt.frame(2.0 / 60.0);
+    assert_eq!(
+        last(&recorder),
+        Command::ThreadDelete {
+            thread: "t-new".into()
+        },
+        "the empty one goes once the new one exists"
+    );
+    assert_eq!(rt.state.selected.as_ref().map(|t| t.as_str()), Some("t-moved"));
+    let (rt, _) = runtime(scenes::offline_thread);
+    assert!(rt.find("host-chip").is_none(), "a thread with messages stays");
+}
+
 #[test]
 fn a_thread_whose_machine_is_offline_waits_for_it_and_move_waits_for_transfer() {
     let (mut rt, recorder) = runtime(scenes::offline_thread);

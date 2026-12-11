@@ -28,7 +28,8 @@ pub const PROJECT_SPEC: ToolSpec = spec(
     PROJECT,
     "The user's projects. `list` lists them with their checkouts; `add` adds a folder on a `machine` \
 (with `project`, as another checkout of that project); `scratch` makes a scratch thread; `promote`, `pin`, \
-`archive`, `trust` change one; `models` and `slash_commands` list what its agent harness offers; `worktrees` \
+`archive`, `trust` change one; `models` and `slash_commands` list what its agent harness offers, `usage_limits` the \
+account's allowance; `worktrees` \
 lists its git worktrees; `resolve_pr` looks up a pull request. `clone` (`url`, optional `parent`, `machine`) \
 clones a repository on a machine as a new project, in the background: `clones` shows its progress, \
 `clone_cancel` (`job`) stops it, `repos` lists the machine's GitHub repositories. `init` makes the project's \

@@ -1,5 +1,5 @@
 //! Where a new thread runs. A project held on one machine starts its threads there with no
-//! question. Held on several, New thread asks first: Auto (the commander's choice: home when it
+//! question. Held on several, New thread asks first: Any machine (the commander's choice: home when it
 //! holds the project, else the least busy machine holding it) or one machine. The choice is
 //! remembered per project and offered first next time; Return takes it.
 
@@ -108,7 +108,8 @@ fn choice(s: &State, th: &Theme, at: usize, place: &Place, on: bool) -> El {
     let (key, name, detail, status, offline) = match place {
         Place::Auto => (
             "place-auto".to_owned(),
-            "Auto".to_owned(),
+            // Host picker (U6): placement's word for the commander's pick (H7, H9).
+            "Any machine".to_owned(),
             match super::home(s) {
                 Some(home) => format!(
                     "{} when it has the project, else the least busy machine",

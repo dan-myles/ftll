@@ -62,11 +62,13 @@ pub fn send_help(s: &State) -> String {
         };
         return format!("{now} a follow-up, {send}; {opposite} to {other}");
     }
-    format!("Send, {send}. @ mentions a file, / runs a command")
+    format!("Send, {send}. @ mentions a file, / runs a command, $ uses a skill")
 }
 
 pub fn field(s: &State, th: &Theme) -> El {
     text_input(&s.composer.draft, th.text(text::READ))
+        // Spellcheck (U6)
+        .spellcheck(crate::settings::spellcheck(s))
         .key("composer-input")
         .label("Message")
         .placeholder(placeholder(s), th.ink3)
@@ -226,6 +228,8 @@ impl State {
         }
         // Projects and scripts: review comments are context enough to send.
         let reviewed = !self.scripts.review.of(&thread).is_empty();
+        // Context chips (U6): so are a terminal's excerpts.
+        let reviewed = reviewed || !self.composer.contexts.is_empty();
         if text.is_empty() && self.composer.attachments.is_empty() && !reviewed {
             return;
         }
@@ -255,6 +259,8 @@ impl State {
                 attachments.push(Attachment::Path { path: path.clone() });
             }
         }
+        // `$` skills (U6): each skill the text names loads with it.
+        attachments.extend(popovers::named_skills(&text, self.composer_commands()));
         let follow_up = if opposite {
             self.composer.prefs.follow_up.other()
         } else {
@@ -267,6 +273,8 @@ impl State {
         };
         // Projects and scripts: review comments on the diff ride the message as context.
         let text = self.review_text(&thread, text);
+        // Context chips (U6)
+        let text = super::context::with_contexts(text, &self.composer.contexts);
         let command = Command::MessageSend {
             thread: thread.clone(),
             text,
@@ -278,6 +286,7 @@ impl State {
             self.composer.draft.clear();
             self.composer.attachments.clear();
             self.composer.mentions.clear();
+            self.composer.contexts.clear();
             self.composer.recall = None;
             self.composer.popover = Popover::Closed;
         }

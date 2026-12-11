@@ -422,6 +422,25 @@ impl Client {
             .ok_or_else(|| BackendError::Other("opencode session.generate returned no text".into()))
     }
 
+    // Text model (U6)
+    /// Text for `prompt` from `model` alone (`experimental.generate.text`), outside any session.
+    pub async fn generate_with(&self, model: &str, prompt: &str) -> Result<String> {
+        let body = json!({ "prompt": prompt, "model": crate::composer::model_with_variant(model, None)? });
+        let reply = self
+            .json(
+                "generate.text",
+                self.request(Method::POST, "/api/experimental/generate/text")
+                    .json(&body),
+            )
+            .await?;
+        reply
+            .pointer("/data/text")
+            .or_else(|| reply.get("text"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| BackendError::Other("opencode generate.text returned no text".into()))
+    }
+
     /// Opens the event stream. OpenCode doesn't replay it, so open it before prompting. Only
     /// opening is bounded ([`Deadlines::subscribe`]); the stream itself runs until it ends.
     /// A running shell's output from byte `cursor`, and the cursor to read from next.

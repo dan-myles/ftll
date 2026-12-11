@@ -33,6 +33,10 @@ impl Outbox for Recorder {
 impl Recorder {
     fn take(&self) -> Vec<Command> {
         std::mem::take(&mut *self.sent.lock().unwrap())
+            .into_iter()
+            // Usage limits (U6): what opening a thread asks for isn't the cards'.
+            .filter(|c| !matches!(c, Command::UsageLimits { .. }))
+            .collect()
     }
 }
 
@@ -214,6 +218,7 @@ fn answered(answers: &[(&str, &[&str])]) -> Command {
         thread: THREAD.into(),
         request: "frm_sync".into(),
         answers: Some(answers),
+        files: Default::default(),
     }
 }
 
@@ -221,6 +226,8 @@ fn answered(answers: &[(&str, &[&str])]) -> Command {
 fn a_question_is_answered_by_picking_an_option_and_submitting() {
     let (mut rt, recorder) = runtime(scenes::question);
     assert!(rt.find("needs-attention").is_some());
+    // Agent questions (U6): the agent is held, so the bar doesn't also say it's working.
+    assert!(rt.find("thread-state").is_none());
     press(&mut rt, "option-frm_sync-0-1");
     press(&mut rt, "submit-frm_sync");
     assert_eq!(
@@ -273,6 +280,69 @@ fn arrows_and_return_pick_an_option_and_submit() {
     );
 }
 
+// Agent questions (U6)
+/// Records reads instead of touching the disk.
+#[derive(Default)]
+struct Reads(Mutex<Vec<u64>>);
+
+impl ftll_client::Device for Reads {
+    fn read(&self, request: u64, _: std::path::PathBuf, _: ftll_client::Budget) {
+        self.0.lock().unwrap().push(request);
+    }
+
+    fn save_prefs(&self, _: String) {}
+}
+
+/// A file dropped on a question that takes words is read on this machine, shows as a chip, holds
+/// Submit until it's read, and goes with the answer; one dropped on an options-only question
+/// isn't taken.
+#[test]
+fn a_file_dropped_on_a_question_goes_with_its_answer() {
+    let (mut rt, recorder) = runtime(scenes::question);
+    let reads = Arc::new(Reads::default());
+    rt.state.device = Some(reads.clone());
+    press(&mut rt, "option-frm_sync-0-1");
+    let options_only = rt.find("question-frm_sync-1").unwrap();
+    rt.drop_files(vec!["other.png".into()], Some(options_only));
+    assert!(reads.0.lock().unwrap().is_empty(), "q1 takes options only");
+    let at = rt.find("attach-answer-frm_sync-0").unwrap();
+    rt.drop_files(vec!["trace.png".into()], Some(at));
+    rt.frame(1.0 / 60.0);
+    let read = reads.0.lock().unwrap().clone();
+    assert_eq!(read.len(), 1);
+    press(&mut rt, "submit-frm_sync");
+    assert!(recorder.take().is_empty(), "held until the file is read");
+    let request = read[0];
+    rt.update(move |s: &mut State, _| {
+        s.on_device(ftll_client::DeviceEvent::Read {
+            request,
+            path: "trace.png".into(),
+            result: Ok(ftll_client::LocalFile::File {
+                name: "trace.png".into(),
+                mime: "image/png".into(),
+                data: vec![1, 2, 3].into(),
+            }),
+        })
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.composer.attachments.is_empty(), "not the composer's");
+    let chip = rt.state.approvals.drafts[&"frm_sync".into()].files["q0"][0].id;
+    assert!(rt.find(&format!("answer-file-frm_sync-{chip}")).is_some());
+    press(&mut rt, "submit-frm_sync");
+    let Command::QuestionRespond { answers, files, .. } = &recorder.take()[0] else {
+        panic!("an answer")
+    };
+    assert_eq!(answers.as_ref().unwrap()["q0"], ["FULL"]);
+    assert_eq!(
+        files["q0"],
+        [ftll_protocol::Attachment::Inline {
+            name: "trace.png".into(),
+            mime: "image/png".into(),
+            data: vec![1, 2, 3].into(),
+        }]
+    );
+}
+
 #[test]
 fn dismissing_a_question_sends_no_answers() {
     let (mut rt, recorder) = runtime(scenes::question);
@@ -283,6 +353,7 @@ fn dismissing_a_question_sends_no_answers() {
             thread: THREAD.into(),
             request: "frm_sync".into(),
             answers: None,
+            files: Default::default(),
         }]
     );
 }

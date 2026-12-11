@@ -14,6 +14,8 @@
 //! so a reply that arrives after its dialog closed changes nothing.
 
 pub mod dialogs;
+// Host picker (U6)
+pub mod host;
 pub mod picker;
 // Thread transfer (H9)
 pub mod transfer;
@@ -87,6 +89,11 @@ pub struct Machines {
     pub mover: Option<transfer::Mover>,
     /// Moves whose line the user dismissed, by move id.
     pub dismissed: std::collections::HashSet<String>,
+    // Host picker (U6)
+    /// The composer's machine menu is open.
+    pub host_menu: bool,
+    /// An empty thread being started over on another machine.
+    pub moving: Option<host::Moving>,
 }
 
 /// The pairing dialog: which kind of device, and the link once the commander made one.

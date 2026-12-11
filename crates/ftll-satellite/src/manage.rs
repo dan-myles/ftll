@@ -39,6 +39,9 @@ pub struct Options {
     /// Leave a thread where it is when its pull request merges, until the commander's
     /// `threads.settle_on_merge` says otherwise. By default it settles.
     pub keep_merged: bool,
+    // Agent questions (U6)
+    /// Where files attached to answers are kept, a folder per thread. `None` refuses them.
+    pub question_files: Option<PathBuf>,
 }
 
 /// State management keeps beside the store: per-thread title locks, the search reader, the latest
@@ -656,6 +659,16 @@ impl<B: Backend> Orchestrator<B> {
             .await?;
         // terminal: its terminals stop with it, and any that was starting.
         self.terminals.close_thread(&deleting);
+        // Agent questions (U6): the files its answers named go with it.
+        if let Some(root) = self.options.question_files.clone() {
+            let thread = deleting.clone();
+            let removed = tokio::task::spawn_blocking(move || {
+                crate::approvals::files::remove_thread(&root, &thread);
+            });
+            if let Err(error) = removed.await {
+                tracing::warn!(%error, "removing a thread's answer files stopped");
+            }
+        }
         if let Some(project) = emptied {
             // A scratch folder goes with its last thread only when nothing was written in it.
             match tokio::fs::remove_dir(&project.path).await {

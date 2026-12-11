@@ -5,6 +5,11 @@
 //! size, and the least recently drawn are evicted past [`THUMB_BUDGET`]. Only the image open full
 //! size decodes at full resolution. A row's memo includes whether its images are ready, and
 //! [`Images::poll`] tells the app when a decode finishes so the row redraws.
+//!
+//! Images in messages (U6): a sent message carries only what was attached, so its images go by
+//! a `sent:` name ([`sent_uri`]) whose bytes come from the machine with `attachment.read`, asked
+//! for only when a row draws one ([`Images::want`], sent from the app's poll), and kept within
+//! [`SENT_BUDGET`].
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -47,6 +52,29 @@ pub struct Images {
     /// Tests: thumbnails asked for while held, not yet decoding ([`Images::hold`]).
     #[cfg(test)]
     held: RefCell<Option<Vec<String>>>,
+    // Images in messages (U6)
+    sent: Sent,
+}
+
+// Images in messages (U6)
+/// Sent images' bytes kept at once, in bytes. Their thumbnails stay in [`THUMB_BUDGET`].
+pub const SENT_BUDGET: usize = 64 * 1024 * 1024;
+
+/// A sent image's name, by its message and its place among the message's attachments.
+pub fn sent_uri(item: &ftll_protocol::TurnItemId, position: u32) -> String {
+    format!("sent:{item}:{position}")
+}
+
+/// Sent images: their bytes as they arrive, oldest first, and what rows want read.
+#[derive(Default)]
+struct Sent {
+    bytes: std::collections::VecDeque<(String, std::sync::Arc<[u8]>)>,
+    /// Asked for, or failed: not asked again until evicted.
+    asked: std::collections::HashSet<String>,
+    failed: std::collections::HashSet<String>,
+    wanted: RefCell<Vec<(ftll_protocol::TurnItemId, u32)>>,
+    /// Bytes arrived since the last poll.
+    arrived: bool,
 }
 
 impl Default for Images {
@@ -61,6 +89,7 @@ impl Default for Images {
             draws: Cell::new(0),
             #[cfg(test)]
             held: RefCell::default(),
+            sent: Sent::default(),
         }
     }
 }
@@ -118,7 +147,7 @@ impl Images {
             held.push(uri.to_owned());
             return None;
         }
-        let (cache, bytes) = (self.cache.as_ref()?, decode_data_uri(uri)?);
+        let (cache, bytes) = (self.cache.as_ref()?, self.bytes_of(uri)?);
         let image = cache.load_scaled(bytes, THUMB, THUMB_SCALE);
         thumbs.insert(
             key,
@@ -171,7 +200,8 @@ impl Images {
     /// True once since each thumbnail finished decoding, so the app redraws the rows waiting on
     /// it. Also keeps the budget once sizes are known.
     pub fn poll(&mut self) -> bool {
-        let mut changed = false;
+        // Images in messages (U6): bytes that arrived redraw the rows that want them.
+        let mut changed = std::mem::take(&mut self.sent.arrived);
         if let Some((_, image, announced)) = &mut self.full
             && !*announced
             && image.is_ready()
@@ -210,9 +240,9 @@ impl Images {
         self.full_bytes = None;
         self.full_size = None;
         self.full = uri.and_then(|uri| {
-            let bytes = decode_data_uri(uri)?;
+            let bytes = self.bytes_of(uri)?;
             // Thread extras (U4): kept once for Save, never decoded again per frame.
-            self.full_bytes = Some(bytes.clone().into());
+            self.full_bytes = Some(bytes.clone());
             let image = self.cache.as_ref()?.load(bytes);
             Some((id(uri), image, false))
         });
@@ -246,6 +276,92 @@ impl Images {
         for uri in held {
             self.thumbnail(&uri);
         }
+    }
+
+    // Images in messages (U6)
+    /// The bytes behind `uri`: a `data:` URI's own, or a sent image's once read.
+    fn bytes_of(&self, uri: &str) -> Option<std::sync::Arc<[u8]>> {
+        if uri.starts_with("sent:") {
+            return self
+                .sent
+                .bytes
+                .iter()
+                .find(|(u, _)| u == uri)
+                .map(|(_, b)| b.clone());
+        }
+        decode_data_uri(uri).map(Into::into)
+    }
+
+    /// A row draws sent image `position` of `item`: unless its thumbnail or bytes are here, or
+    /// it was asked for, the app's next poll asks the machine for it.
+    pub fn want(&self, item: &ftll_protocol::TurnItemId, position: u32) {
+        let uri = sent_uri(item, position);
+        let here = self.thumbs.borrow().contains_key(&id(&uri))
+            || self.sent.asked.contains(&uri)
+            || self.sent.bytes.iter().any(|(u, _)| *u == uri);
+        if !here {
+            let mut wanted = self.sent.wanted.borrow_mut();
+            if !wanted.iter().any(|(i, p)| i == item && *p == position) {
+                wanted.push((item.clone(), position));
+            }
+        }
+    }
+
+    /// What rows want read since the last call; each counts as asked for.
+    pub fn take_wanted(&mut self) -> Vec<(ftll_protocol::TurnItemId, u32)> {
+        let wanted = std::mem::take(&mut *self.sent.wanted.borrow_mut());
+        for (item, position) in &wanted {
+            self.sent.asked.insert(sent_uri(item, *position));
+        }
+        wanted
+    }
+
+    /// A sent image's bytes arrived, or `None`: it couldn't be read, or isn't an image.
+    pub fn sent_arrived(
+        &mut self,
+        item: &ftll_protocol::TurnItemId,
+        position: u32,
+        bytes: Option<std::sync::Arc<[u8]>>,
+    ) {
+        let uri = sent_uri(item, position);
+        self.sent.arrived = true;
+        let Some(bytes) = bytes else {
+            self.sent.failed.insert(uri);
+            return;
+        };
+        self.sent.bytes.retain(|(u, _)| *u != uri);
+        self.sent.bytes.push_back((uri, bytes));
+        let mut used: usize = self.sent.bytes.iter().map(|(_, b)| b.len()).sum();
+        while used > SENT_BUDGET && self.sent.bytes.len() > 1 {
+            let Some((gone, bytes)) = self.sent.bytes.pop_front() else {
+                break;
+            };
+            used -= bytes.len();
+            // Drawn again with no thumbnail kept, it is read again.
+            self.sent.asked.remove(&gone);
+        }
+    }
+
+    /// Whether a sent image couldn't be shown.
+    pub fn sent_failed(&self, uri: &str) -> bool {
+        self.sent.failed.contains(uri)
+    }
+
+    /// Whether `uri`'s thumbnail is ready to draw, for the memo of the row showing it; marks it
+    /// recently drawn.
+    pub fn ready_uri(&self, uri: &str) -> bool {
+        let draw = self.draws.get() + 1;
+        self.draws.set(draw);
+        let mut thumbs = self.thumbs.borrow_mut();
+        thumbs.get_mut(&id(uri)).is_some_and(|t| {
+            t.last_drawn = draw;
+            t.image.is_ready()
+        })
+    }
+
+    /// Sent images' bytes kept now.
+    pub fn sent_bytes(&self) -> usize {
+        self.sent.bytes.iter().map(|(_, b)| b.len()).sum()
     }
 
     /// Blocks until every image started has decoded, for headless snapshots.
@@ -303,6 +419,87 @@ pub fn strip(s: &State, th: &Theme, owner: &str, images: &[ImagePart]) -> El {
         strip = strip.child(thumb);
     }
     strip
+}
+
+// Images in messages (U6)
+/// A sent message's images as thumbnails, each asked for from the machine as it is first drawn; a
+/// press opens one full size. `None` when it has none.
+pub fn sent_strip(
+    s: &State,
+    th: &Theme,
+    item: &ftll_protocol::TurnItemId,
+    attachments: &[ftll_protocol::AttachmentMeta],
+) -> Option<El> {
+    let images: Vec<(u32, &ftll_protocol::AttachmentMeta)> = attachments
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.kind == ftll_protocol::AttachmentKind::Image && a.size.is_some())
+        .map(|(at, a)| (u32::try_from(at).unwrap_or(u32::MAX), a))
+        .collect();
+    if images.is_empty() {
+        return None;
+    }
+    let mut strip = row()
+        .key(format!("sent-images-{item}"))
+        .gap(space::X2)
+        .flex_wrap();
+    for (position, attachment) in images {
+        let uri = sent_uri(item, position);
+        let picture = s
+            .transcript
+            .images
+            .thumbnail(&uri)
+            .filter(|i| i.is_ready() && i.error().is_none());
+        if picture.is_none() {
+            s.transcript.images.want(item, position);
+        }
+        let open = uri.clone();
+        let mut thumb = el()
+            .key(format!("thumb-{item}-{position}"))
+            .role("button")
+            .label(format!("Open {}", attachment.name))
+            .focusable(true)
+            .hit()
+            .size(THUMB, THUMB)
+            .radius(radius::CONTROL)
+            .clip_rounded(radius::CONTROL)
+            .border(1.0, th.line)
+            .fill(th.well)
+            .on_press(move |s: &mut State| s.transcript.zoom(Some(open.clone())));
+        thumb = match picture {
+            Some(picture) => thumb.child(
+                el().w_full()
+                    .h_full()
+                    .pixels_fit(picture.pixels(), SurfaceFit::Fill), // design: an attached picture, not texture
+            ),
+            // Still on its way: the empty well, its name in the label; one that can't be read says so.
+            None if s.transcript.images.sent_failed(&uri) => thumb.center().px(space::X2).child(
+                text::clipped(th, format!("{} couldn't be shown", attachment.name), text::FIGURE)
+                    .color(th.ink3),
+            ),
+            None => thumb,
+        };
+        strip = strip.child(thumb);
+    }
+    Some(strip)
+}
+
+/// What [`sent_strip`] draws of `attachments`, as a number for the row's memo.
+pub fn sent_revision(
+    s: &State,
+    item: &ftll_protocol::TurnItemId,
+    attachments: &[ftll_protocol::AttachmentMeta],
+) -> u64 {
+    let images = &s.transcript.images;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for (at, a) in attachments.iter().enumerate() {
+        if a.kind != ftll_protocol::AttachmentKind::Image {
+            continue;
+        }
+        let uri = sent_uri(item, u32::try_from(at).unwrap_or(u32::MAX));
+        (images.ready_uri(&uri), images.sent_failed(&uri)).hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 // Thread extras (U4)

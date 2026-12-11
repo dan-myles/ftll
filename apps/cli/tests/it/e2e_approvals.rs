@@ -250,6 +250,7 @@ async fn run(
                             thread: thread.id.clone(),
                             request: request.clone(),
                             answers,
+                            files: Default::default(),
                         },
                     )
                     .await;

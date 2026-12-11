@@ -575,6 +575,60 @@ pub fn images(s: &mut State) {
     s.transcript.images.poll();
 }
 
+// Images in messages (U6)
+/// A message the user sent with two images and a file: the images as thumbnails.
+pub fn sent_images(s: &mut State) {
+    use ftll_protocol::{AttachmentKind, AttachmentMeta};
+    let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
+    s.transcript.set_image_cache(cache);
+    let image = |name: &str| AttachmentMeta {
+        name: name.into(),
+        kind: AttachmentKind::Image,
+        size: Some(2_310),
+        mime: Some("image/png".into()),
+    };
+    let mut script = Script::default();
+    script
+        .run("r1", RunStatus::Completed)
+        .item(
+            "u1",
+            ItemStatus::Completed,
+            TurnItemBody::UserMessage {
+                text: "The header wraps on narrow windows. Here's before and after the resize.".into(),
+                attachments: vec![
+                    image("before.png"),
+                    image("after.png"),
+                    AttachmentMeta {
+                        name: "layout.log".into(),
+                        kind: AttachmentKind::File,
+                        size: Some(812),
+                        mime: Some("text/plain".into()),
+                    },
+                ],
+            },
+        )
+        .item(
+            "a1",
+            ItemStatus::Completed,
+            reply(
+                "The title doesn't shrink, so the toolbar wraps under it. I'll let the title truncate first.",
+            ),
+        );
+    script.apply(s, "Images");
+    let bytes: std::sync::Arc<[u8]> = super::images::decode_data_uri(LOGO).unwrap().into();
+    let item: ftll_protocol::TurnItemId = "u1".into();
+    for position in [0, 1] {
+        s.transcript
+            .images
+            .sent_arrived(&item, position, Some(bytes.clone()));
+        s.transcript
+            .images
+            .thumbnail(&super::images::sent_uri(&item, position));
+    }
+    s.transcript.images.wait();
+    s.transcript.images.poll();
+}
+
 /// A long thread: 2,000 items of every kind, for the frame budget.
 pub fn stress(s: &mut State) {
     let mut script = Script::default();

@@ -1285,6 +1285,12 @@ mod actions {
             .await
             .unwrap();
         write(&work, "src/login.rs", "fn login() {}\n");
+        // Text model (U6): the machine's text model writes the commit and the pull request.
+        let mut settings = ftll_protocol::settings::MachineSettings::default();
+        settings
+            .values
+            .insert("models.text".into(), "scripted/fast".into());
+        daemon.orchestrator.settings.set(settings);
 
         let drafted = client
             .command(Command::GitMessage {
@@ -1307,6 +1313,10 @@ mod actions {
         let prompts = daemon.backend.generated.lock().unwrap().clone();
         assert!(prompts[0].contains("commit message") && prompts[0].contains("src/login.rs"));
         assert!(prompts[1].contains("Add the scripted change (about to be committed)"));
+        assert_eq!(
+            *daemon.backend.text_models.lock().unwrap(),
+            [Some("scripted/fast".to_owned()), Some("scripted/fast".to_owned())]
+        );
         // Drafting ran nothing.
         assert_eq!(sh(&work, &["rev-list", "--count", "HEAD"]).trim(), "1");
 

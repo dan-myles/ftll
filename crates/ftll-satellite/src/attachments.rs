@@ -38,7 +38,7 @@ fn inline_bytes(attachments: &[Attachment]) -> usize {
         .iter()
         .map(|a| match a {
             Attachment::Inline { data, .. } => data.len(),
-            Attachment::Path { .. } => 0,
+            Attachment::Path { .. } | Attachment::Skill { .. } => 0,
         })
         .sum()
 }
@@ -170,7 +170,8 @@ fn open_error(path: &str, error: &std::io::Error) -> RpcError {
 /// Each path resolved inside the project: files read into bytes, folders named. Blocking.
 pub fn resolve(root: &str, attachments: &[Attachment]) -> Result<Resolved, RpcError> {
     let mut resolved = Resolved::default();
-    if attachments.iter().all(|a| matches!(a, Attachment::Inline { .. })) {
+    // `$` skills (U6): a skill goes as it is, like bytes.
+    if attachments.iter().all(|a| !matches!(a, Attachment::Path { .. })) {
         resolved.files = attachments.to_vec();
         return Ok(resolved);
     }
@@ -226,7 +227,7 @@ pub fn resolve(root: &str, attachments: &[Attachment]) -> Result<Resolved, RpcEr
 /// no paths touches no disk and stays on the caller's task: most messages, and the simulation's,
 /// whose virtual clock a blocking task's real time would otherwise move.
 pub async fn resolve_off_thread(root: String, attachments: Vec<Attachment>) -> Result<Resolved, RpcError> {
-    if attachments.iter().all(|a| matches!(a, Attachment::Inline { .. })) {
+    if attachments.iter().all(|a| !matches!(a, Attachment::Path { .. })) {
         return resolve(&root, &attachments);
     }
     tokio::task::spawn_blocking(move || resolve(&root, &attachments))
@@ -247,7 +248,19 @@ pub fn prompt_files(files: &[Attachment]) -> Vec<PromptFile> {
                     data: data.clone(),
                 })
             }
-            Attachment::Path { .. } => None,
+            Attachment::Path { .. } | Attachment::Skill { .. } => None,
+        })
+        .collect()
+}
+
+// `$` skills (U6)
+/// The skills a message loads, by id.
+pub fn prompt_skills(files: &[Attachment]) -> Vec<String> {
+    files
+        .iter()
+        .filter_map(|a| match a {
+            Attachment::Skill { id, .. } => Some(id.clone()),
+            _ => None,
         })
         .collect()
 }

@@ -133,6 +133,8 @@ pub const SCENES: &[Scene] = &[
     ("dividers", crate::thread::scenes::dividers),
     ("find", crate::thread::scenes::find),
     ("images", crate::thread::scenes::images),
+    // Images in messages (U6)
+    ("sent-images", crate::thread::scenes::sent_images),
     // Thread extras (U4)
     ("search-hits", crate::search::scenes::sidebar),
     ("search-palette", crate::search::scenes::palette),
@@ -326,12 +328,26 @@ pub const SCENES: &[Scene] = &[
     ),
     ("question", crate::approvals::scenes::question),
     ("question-single", crate::approvals::scenes::question_single),
+    // Agent questions (U6)
+    ("question-files", crate::approvals::scenes::question_files),
     ("requests-resolved", crate::approvals::scenes::resolved),
     ("mode-picker", crate::approvals::scenes::mode_picker),
     ("trust", crate::approvals::scenes::trust),
     // Composer
     ("composer-idle", crate::composer::scenes::idle),
     ("composer-mention", crate::composer::scenes::mention),
+    // `$` skills (U6)
+    ("composer-skills", crate::composer::scenes::skills),
+    // Context chips (U6)
+    ("composer-context", crate::composer::scenes::context),
+    // Usage limits (U6)
+    ("composer-limits", crate::composer::scenes::limits),
+    (
+        "composer-limits-resuming",
+        crate::composer::scenes::limits_resuming,
+    ),
+    // Host picker (U6)
+    ("host-picker", crate::machines::scenes::host_picker),
     ("composer-models", crate::composer::scenes::models),
     ("composer-queue", crate::composer::scenes::queue),
     ("composer-queue-paused", crate::composer::scenes::queue_paused),

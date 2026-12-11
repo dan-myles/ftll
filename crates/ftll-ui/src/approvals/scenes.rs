@@ -2,8 +2,9 @@
 
 use ftll_client::{Topic, Update};
 use ftll_protocol::{
-    Answers, ApprovalDecision, ApprovalKind, ItemStatus, PermissionGrant, Question, QuestionOption, Run,
-    RunStatus, RuntimeMode, Seq, StreamItem, Thread, ThreadSnapshot, ThreadStatus, TurnItem, TurnItemBody,
+    Answers, ApprovalDecision, ApprovalId, ApprovalKind, ItemStatus, PermissionGrant, Question,
+    QuestionOption, Run, RunStatus, RuntimeMode, Seq, StreamItem, Thread, ThreadSnapshot, ThreadStatus,
+    TurnItem, TurnItemBody,
 };
 
 use crate::app::State;
@@ -215,6 +216,28 @@ pub fn question(s: &mut State) {
         unreachable!()
     };
     s.pick(&"frm_sync".into(), &questions[1], "Busy timeout");
+}
+
+// Agent questions (U6)
+/// The question with a screenshot and a log attached to its typed answer.
+pub fn question_files(s: &mut State) {
+    question(s);
+    let request: ApprovalId = "frm_sync".into();
+    s.typed_answer(&request, "q0").text = "FULL, see the trace".into();
+    let draft = s.approvals.drafts.entry(request).or_default();
+    let files = draft.files.entry("q0".into()).or_default();
+    files.push(crate::composer::Pending::bytes(
+        901,
+        "wal-trace.png".into(),
+        "image/png".into(),
+        vec![0u8; 48 * 1024],
+    ));
+    files.push(crate::composer::Pending::bytes(
+        902,
+        "fsync-timings.log".into(),
+        "text/plain".into(),
+        vec![b'x'; 3 * 1024],
+    ));
 }
 
 /// One question as `ftll_ask_user` asks it: the question alone, a few plain options, and room to

@@ -94,7 +94,28 @@ impl Client {
         let reply = self
             .json("command.list", self.located("/api/command", directory))
             .await?;
-        Ok(commands(&reply))
+        let mut listed = commands(&reply);
+        // `$` skills (U6): the folder's skills, which the `$` menu offers.
+        let skills = self
+            .json("skill.list", self.located("/api/skill", directory))
+            .await?;
+        listed.extend(skill_commands(&skills));
+        Ok(listed)
+    }
+
+    // Usage limits (U6)
+    /// The OpenCode Console allowance of the workspace `directory` is signed in to, if any.
+    pub async fn usage_limits(
+        &self,
+        directory: &str,
+    ) -> Result<Option<ftll_protocol::composer::UsageLimits>> {
+        let reply = self
+            .json(
+                "usage.limits",
+                self.located("/api/experimental/usage/limits", directory),
+            )
+            .await?;
+        Ok(usage_limits(&reply))
     }
 
     /// Switches the session's model, when `config` names one.
@@ -200,6 +221,11 @@ impl Serialize for PromptBody<'_> {
         if !prompt.files.is_empty() {
             let files: Vec<FilePart<'_>> = prompt.files.iter().map(FilePart).collect();
             body.serialize_entry("files", &files)?;
+        }
+        // `$` skills (U6): `PromptInput.SkillAttachment`s, loaded with the message.
+        if !prompt.skills.is_empty() {
+            let skills: Vec<Value> = prompt.skills.iter().map(|id| json!({ "id": id })).collect();
+            body.serialize_entry("skills", &skills)?;
         }
         body.end()
     }
@@ -316,6 +342,89 @@ pub fn commands(reply: &Value) -> Vec<SlashCommand> {
             Some(SlashCommand {
                 name: str_of(c, "name")?.to_owned(),
                 description: str_of(c, "description").map(str::to_owned),
+                skill: None,
+            })
+        })
+        .collect()
+}
+
+// Usage limits (U6)
+/// `experimental.usage.limits`' answer: OpenCode Go's meters, then each spending budget.
+pub fn usage_limits(reply: &Value) -> Option<ftll_protocol::composer::UsageLimits> {
+    use ftll_protocol::composer::{UsageLimits, UsageMeter};
+    let data = reply.get("data").filter(|d| !d.is_null())?;
+    let workspace = data.get("workspace");
+    let account = workspace
+        .and_then(|w| str_of(w, "name").or_else(|| str_of(w, "id")))
+        .unwrap_or("OpenCode")
+        .to_owned();
+    let resets = |v: &Value| v.get("resetsAt").and_then(Value::as_f64).map(|ms| ms as i64);
+    let mut meters = Vec::new();
+    if let Some(go) = data.get("go") {
+        for (key, label) in [
+            ("rolling", "Rolling"),
+            ("weekly", "Weekly"),
+            ("monthly", "Monthly"),
+        ] {
+            let Some(meter) = go.get(key) else { continue };
+            meters.push(UsageMeter {
+                label: label.into(),
+                percent: meter
+                    .get("percent")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 100.0) as f32,
+                limited: meter.get("limited").and_then(Value::as_bool).unwrap_or(false),
+                resets_at: resets(meter),
+            });
+        }
+    }
+    for budget in data
+        .get("budgets")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let (Some(limit), Some(spent)) = (
+            budget.get("limit").and_then(Value::as_f64),
+            budget.get("spent").and_then(Value::as_f64),
+        ) else {
+            continue;
+        };
+        let percent = if limit > 0.0 {
+            (spent / limit * 100.0).clamp(0.0, 100.0)
+        } else {
+            100.0
+        };
+        meters.push(UsageMeter {
+            label: format!("Budget ${limit:.0}"),
+            percent: percent as f32,
+            limited: spent >= limit,
+            resets_at: resets(budget),
+        });
+    }
+    Some(UsageLimits {
+        account,
+        meters,
+        url: workspace.and_then(|w| str_of(w, "usageURL")).map(str::to_owned),
+    })
+}
+
+// `$` skills (U6)
+/// `skill.list`'s skills, as commands the `$` menu offers.
+pub fn skill_commands(reply: &Value) -> Vec<SlashCommand> {
+    reply
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            Some(SlashCommand {
+                name: str_of(s, "name")?.to_owned(),
+                description: str_of(s, "description")
+                    .filter(|d| !d.trim().is_empty())
+                    .map(str::to_owned),
+                skill: Some(str_of(s, "id")?.to_owned()),
             })
         })
         .collect()
@@ -342,6 +451,7 @@ mod tests {
                 },
             ],
             intent: Intent::Start,
+            skills: vec!["pdf".into()],
         };
         assert_eq!(
             serde_json::to_value(PromptBody("msg_0001", &prompt)).unwrap(),
@@ -353,6 +463,7 @@ mod tests {
                     { "uri": "data:text/plain;base64,aGk=", "name": "a.txt" },
                     { "uri": "file:///work/my%20app/src", "name": "src" },
                 ],
+                "skills": [{ "id": "pdf" }],
             })
         );
     }
@@ -411,6 +522,29 @@ mod tests {
         );
     }
 
+    // Usage limits (U6)
+    #[test]
+    fn usage_limits_read_go_meters_and_budgets_and_none_when_signed_out() {
+        assert_eq!(usage_limits(&json!({ "data": null })), None);
+        let reply = json!({ "data": {
+            "workspace": { "id": "wrk_1", "name": "Team", "usageURL": "https://opencode.ai/usage" },
+            "go": {
+                "rolling": { "percent": 92.5, "limited": false, "resetsAt": 1000 },
+                "weekly": { "percent": 40, "limited": false, "resetsAt": 2000 },
+                "monthly": { "percent": 10, "limited": false, "resetsAt": 3000 },
+            },
+            "budgets": [{ "id": "b", "limit": 20, "spent": 20, "resetsAt": 4000 }],
+        }});
+        let limits = usage_limits(&reply).unwrap();
+        assert_eq!(limits.account, "Team");
+        assert_eq!(limits.meters.len(), 4);
+        let fullest = limits.fullest().unwrap();
+        assert_eq!(
+            (fullest.label.as_str(), fullest.limited, fullest.resets_at),
+            ("Budget $20", true, Some(4000))
+        );
+    }
+
     #[test]
     fn commands_keep_names_and_descriptions() {
         let reply =
@@ -420,13 +554,25 @@ mod tests {
             [
                 SlashCommand {
                     name: "review".into(),
-                    description: Some("review changes".into())
+                    description: Some("review changes".into()),
+                    skill: None,
                 },
                 SlashCommand {
                     name: "init".into(),
-                    description: None
+                    description: None,
+                    skill: None,
                 },
             ]
+        );
+        // `$` skills (U6)
+        let skills = json!({ "data": [{ "id": "skl_1", "name": "pdf", "description": "", "path": "/s", "content": "" }] });
+        assert_eq!(
+            skill_commands(&skills),
+            [SlashCommand {
+                name: "pdf".into(),
+                description: None,
+                skill: Some("skl_1".into()),
+            }]
         );
     }
 }

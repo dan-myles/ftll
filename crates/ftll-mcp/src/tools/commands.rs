@@ -96,6 +96,8 @@ pub const ROWS: &[Row] = &[
     row("project", "trust", "project.trust.set"),
     row("project", "models", "model.list"),
     row("project", "slash_commands", "command.list"),
+    // Usage limits (U6)
+    row("project", "usage_limits", "usage.limits"),
     row("project", "worktrees", "git.worktrees"),
     row("project", "resolve_pr", "git.pr_resolve"),
     // Projects and scripts (U5)

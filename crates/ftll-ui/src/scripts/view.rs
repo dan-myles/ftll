@@ -654,6 +654,12 @@ fn restore_dialog(s: &State, th: &Theme) -> Option<El> {
         ));
     }
     about.push_str(" Your current versions are saved; you can undo this.");
+    // Rewind with files (U6)
+    if restore.then_edit.is_some() {
+        about.push_str(
+            " Then the conversation goes back to before this message, and its text returns to the field.",
+        );
+    }
     // Not a warning: nothing is lost. It says which files hold the user's own edits.
     let yours = (plan.yours > 0).then(|| {
         text::para(

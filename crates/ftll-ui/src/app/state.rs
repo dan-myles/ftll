@@ -111,6 +111,10 @@ impl State {
         self.scripts_update(&update);
         // Named swarms (H7): the Drive's reads and saves, and the create sheet's answer.
         self.captains_update(&update);
+        // Host picker (U6): a thread started over elsewhere replaces the empty one.
+        self.host_moved(&update);
+        // Usage limits (U6): a finished run asks for the allowance again.
+        self.limits_update(&update);
         if let Update::Replied {
             request,
             reply: Reply::Thread { thread },
@@ -224,6 +228,12 @@ impl State {
             return;
         }
         self.create_thread(project, ftll_protocol::placement::Place::Auto);
+    }
+
+    // Host picker (U6)
+    /// The thread create whose reply opens the new thread, while one is on its way.
+    pub(crate) fn opening(&self) -> Option<RequestId> {
+        self.open_on_reply.clone()
     }
 
     /// Starts a thread in `project` on `on`, and opens it once the machine made it.

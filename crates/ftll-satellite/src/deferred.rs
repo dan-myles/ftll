@@ -274,8 +274,8 @@ impl Backend for Deferred {
         self.running()?.generate_title(session).await
     }
 
-    async fn generate_text(&self, session: &SessionId, prompt: &str) -> Result<String> {
-        self.running()?.generate_text(session, prompt).await
+    async fn generate_text(&self, session: &SessionId, prompt: &str, model: Option<&str>) -> Result<String> {
+        self.running()?.generate_text(session, prompt, model).await
     }
 
     // Hub core: a swarm's standing instructions reach the running OpenCode.

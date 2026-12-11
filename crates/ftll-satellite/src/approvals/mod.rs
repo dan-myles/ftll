@@ -16,6 +16,8 @@
 //! - A thread waits on the user while any of its requests does, including a subagent's that
 //!   outlived the thread's own run. When ftlld starts, nobody waits for anything asked before.
 
+// Agent questions (U6)
+pub mod files;
 pub mod policy;
 pub mod project_config;
 
@@ -515,12 +517,57 @@ impl<B: Backend> Orchestrator<B> {
         thread: ThreadId,
         id: ApprovalId,
         answers: Option<Answers>,
+        attached: files::Files,
     ) -> Outcome {
+        // Agent questions (U6): the files are kept first, and their paths join the answer.
+        let answers = match answers {
+            Some(answers) if attached.values().any(|f| !f.is_empty()) => {
+                Some(self.keep_files(&thread, &id, answers, attached).await?)
+            }
+            answers => answers,
+        };
         if let Some(answers) = &answers {
             check_size(answers)?;
         }
         self.respond(thread, id, Answer::Answers(answers.map(normalize)))
             .await
+    }
+
+    // Agent questions (U6)
+    /// Saves an answer's files on this machine and names their paths in it.
+    async fn keep_files(
+        &self,
+        thread: &ThreadId,
+        id: &ApprovalId,
+        mut answers: Answers,
+        attached: files::Files,
+    ) -> Result<Answers, RpcError> {
+        let Some(root) = self.options.question_files.clone() else {
+            return Err(RpcError::new(
+                ErrorCode::Unsupported,
+                "this machine keeps no files for answers",
+            ));
+        };
+        let (t, i) = (thread.clone(), id.clone());
+        let item = self
+            .read(move |store| store.request_item(&t, &i))
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| not_found(format!("request {id} in thread {thread}")))?;
+        let TurnItemBody::UserInputRequest { questions, .. } = item.body else {
+            return Err(RpcError::new(
+                ErrorCode::BadRequest,
+                format!("{id} is not a question"),
+            ));
+        };
+        files::check(&questions, &attached)?;
+        let (thread, id) = (thread.clone(), id.clone());
+        let saved =
+            tokio::task::spawn_blocking(move || files::save(&root, &thread, &id, &questions, &attached))
+                .await
+                .map_err(|error| RpcError::new(ErrorCode::Internal, error.to_string()))??;
+        files::name_in(&mut answers, saved);
+        Ok(answers)
     }
 
     async fn respond(&self, thread: ThreadId, id: ApprovalId, answer: Answer) -> Outcome {

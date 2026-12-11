@@ -244,6 +244,32 @@ pub fn picker(s: &mut State) {
     s.pick_machine(&"p-site".into());
 }
 
+// Host picker (U6)
+/// A new, empty thread in the website project, which three machines hold, its machine menu open.
+pub fn host_picker(s: &mut State) {
+    fleet_projects(s);
+    let mut thread =
+        crate::scenes::thread("t-new", "p-site", "New thread", ftll_protocol::ThreadStatus::Idle);
+    thread.machine = Some("this-mac".into());
+    s.store.shell.threads.push(thread.clone());
+    s.apply(Update::Stream {
+        topic: Topic::Thread("t-new".into()),
+        item: StreamItem::Thread(ftll_protocol::ThreadSnapshot {
+            seq: ftll_protocol::Seq(1),
+            thread,
+            runs: Vec::new(),
+            items: Vec::new(),
+            log: None,
+            queue: Vec::new(),
+            usage: None,
+            session_from: None,
+            undelivered: Vec::new(),
+        }),
+    });
+    s.selected = Some("t-new".into());
+    s.machines.host_menu = true;
+}
+
 /// A thread on `pi`, which is offline, with a message typed.
 pub fn offline_thread(s: &mut State) {
     crate::offline::scene(s);

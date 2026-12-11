@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use ftll_client::{Outbox, Update};
 use ftll_protocol::composer::Delivery;
-use ftll_protocol::{Command, DeliveryState, FileMatch, Reply, RequestId, ThreadId};
+use ftll_protocol::{Attachment, Command, DeliveryState, FileMatch, Reply, RequestId, ThreadId};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 use super::prefs::SendKey;
@@ -407,6 +407,109 @@ fn edit_from_here_rewinds_and_returns_the_text() {
     );
 }
 
+// Usage limits (U6)
+/// Opening a thread asks for its project's allowance; used up, the toolbar says when it resets,
+/// and a thread stopped on it resumes then (once, with the run count it stopped at).
+#[test]
+fn a_thread_stopped_on_a_used_up_limit_resumes_when_it_resets() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    rt.update(|s: &mut State, _| s.select("t-proto".into()));
+    rt.frame(2.0 / 60.0);
+    assert!(
+        recorder.sent.lock().unwrap().iter().any(|(_, c)| *c
+            == Command::UsageLimits {
+                project: "p-ftll".into()
+            }),
+        "asked on opening"
+    );
+    let (mut rt2, recorder) = runtime(scenes::limits);
+    std::mem::swap(&mut rt, &mut rt2);
+    rt.poll = Some(crate::app::poll);
+    assert!(rt.find("usage-limit").is_some());
+    rt.click("resume-at-reset");
+    rt.frame(2.0 / 60.0);
+    rt.frame(3.0 / 60.0);
+    let resumes = |r: &Recorder| {
+        r.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, c)| matches!(c, Command::ThreadResume { .. }))
+            .count()
+    };
+    assert_eq!(resumes(&recorder), 0, "not before the reset");
+    rt.update(|s: &mut State, _| s.sidebar.clock = s.sidebar.clock.map(|t| t + 3 * 3_600_000));
+    rt.frame(4.0 / 60.0);
+    rt.frame(5.0 / 60.0);
+    assert_eq!(resumes(&recorder), 1, "once");
+    assert!(recorder.sent.lock().unwrap().iter().any(|(_, c)| *c
+        == Command::ThreadResume {
+            thread: "t-sqlite".into(),
+            after: 1
+        }));
+}
+
+// Rewind with files (U6)
+/// "Edit with files" asks what restoring the message's turn would change; once the user confirms
+/// and the files are back, the conversation rewinds and the text returns to the field.
+#[test]
+fn edit_with_files_restores_the_files_then_rewinds() {
+    use ftll_protocol::repo;
+    let (mut rt, recorder) = runtime(scenes::idle);
+    rt.click("edit-with-files-u1");
+    rt.frame(1.0 / 60.0);
+    let (asked, command) = recorder.last();
+    assert_eq!(
+        command,
+        Command::Repo(repo::Command::GitRestorePlan {
+            thread: "t-sqlite".into(),
+            run: "r1".into()
+        })
+    );
+    let reply = |request: RequestId, reply: repo::Reply| {
+        move |s: &mut State, _: &mut rune::Tx| {
+            s.apply(Update::Replied {
+                request,
+                reply: Reply::Repo(reply),
+            })
+        }
+    };
+    let plan = repo::RestorePlan {
+        run: "r1".into(),
+        now: "4b825dc".into(),
+        files: Vec::new(),
+        more: 0,
+        yours: 0,
+        later_turns: 0,
+    };
+    rt.update(reply(asked, repo::Reply::RestorePlan { plan }));
+    rt.frame(2.0 / 60.0);
+    assert_eq!(
+        rt.state.composer.draft.text, "",
+        "nothing rewinds before the files are back"
+    );
+    rt.update(|s: &mut State, _| s.confirm_restore());
+    let (restoring, command) = recorder.last();
+    assert!(matches!(command, Command::Repo(repo::Command::GitRestore { .. })));
+    let restored = repo::Restored {
+        files: 2,
+        kept: "refs/ftll/restores/t-sqlite/1".into(),
+    };
+    rt.update(reply(restoring, repo::Reply::Restored { restored }));
+    rt.frame(3.0 / 60.0);
+    assert_eq!(
+        recorder.last().1,
+        Command::ThreadRewind {
+            thread: "t-sqlite".into(),
+            item: "u1".into()
+        }
+    );
+    assert_eq!(
+        rt.state.composer.draft.text,
+        "Where does the daemon write events?"
+    );
+}
+
 /// Records reads instead of touching the disk.
 #[derive(Default)]
 struct Reads(Mutex<Vec<u64>>, Mutex<Vec<ftll_client::Budget>>);
@@ -673,48 +776,116 @@ fn files_read_together_share_the_drafts_room() {
     );
 }
 
-/// Third review of #5: a sent image's bytes come from `attachment.read` only when its preview is
-/// opened, and only a few previews stay open.
+// `$` skills (U6)
+/// `$` opens the project's skills (not in the `/` menu), Return writes the pick as `$name`, and the
+/// message loads each skill its text names.
 #[test]
-fn a_preview_reads_the_attachment_only_when_opened() {
-    let (mut s, _, recorder) = with_device(scenes::idle);
-    s.toggle_preview("u1".into(), 0);
-    let (request, command) = recorder.last();
+fn dollar_picks_a_skill_and_the_message_loads_it() {
+    let (mut rt, recorder) = runtime(scenes::with_skills);
+    typed(&mut rt, "/");
+    assert!(rt.find("slash-review").is_some() && rt.find("slash-pdf").is_none());
+    press(&mut rt, Key::Escape, Mods::default());
+    rt.update(|s: &mut State, _| s.composer.set_draft(""));
+    rt.frame(2.0 / 60.0);
+    typed(&mut rt, "Profile it with $pe");
+    assert!(
+        rt.find("skill-perf-profile").is_some(),
+        "names containing the query"
+    );
+    assert!(rt.find("skill-pdf").is_none());
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.composer.draft.text, "Profile it with $perf-profile ");
+    typed(&mut rt, "and $pdf.");
+    press(&mut rt, Key::Escape, Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    let Command::MessageSend { attachments, .. } = recorder.last().1 else {
+        panic!("a message")
+    };
     assert_eq!(
-        command,
-        Command::AttachmentRead {
+        attachments,
+        [
+            Attachment::Skill {
+                id: "skl_pdf".into(),
+                name: "pdf".into()
+            },
+            Attachment::Skill {
+                id: "skl_perf".into(),
+                name: "perf-profile".into()
+            },
+        ]
+    );
+}
+
+// Context chips (U6)
+/// A terminal excerpt waits as a chip, can be removed, and otherwise goes after the text, fenced;
+/// it alone is enough to send.
+#[test]
+fn a_context_chip_goes_with_the_message_and_can_be_removed() {
+    use super::context::Source;
+    let (mut rt, recorder) = runtime(scenes::idle);
+    rt.update(|s: &mut State, _| {
+        s.add_context(Source::Terminal, "dropped".into());
+        s.add_context(Source::Terminal, "error: linker `cc` not found".into());
+    });
+    rt.frame(2.0 / 60.0);
+    let dropped = rt.state.composer.contexts[0].id;
+    rt.click(&format!("remove-context-{dropped}"));
+    rt.frame(3.0 / 60.0);
+    rt.click("composer-input");
+    press(&mut rt, Key::Enter, Mods::default());
+    let Command::MessageSend { text, .. } = recorder.last().1 else {
+        panic!("a message")
+    };
+    assert_eq!(text, "Terminal output:\n```\nerror: linker `cc` not found\n```");
+    assert!(rt.state.composer.contexts.is_empty());
+}
+
+/// Images in messages (U6), after the third review of #5: a sent image shows as a thumbnail whose
+/// bytes the app asks the machine for once, when its row is first drawn; they land as the
+/// thumbnail's source, and a press opens it full size. One that can't be read says so.
+#[test]
+fn a_sent_image_is_read_once_when_drawn_and_opens_full_size() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    rt.poll = Some(crate::app::poll);
+    rt.frame(2.0 / 60.0);
+    rt.frame(3.0 / 60.0);
+    let reads: Vec<_> = recorder
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, c)| matches!(c, Command::AttachmentRead { .. }))
+        .cloned()
+        .collect();
+    assert_eq!(
+        reads.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>(),
+        [Command::AttachmentRead {
             thread: "t-sqlite".into(),
             item: "u1".into(),
-            position: 0
-        }
+            position: 1
+        }],
+        "only the image, once"
     );
-    assert!(matches!(
-        s.composer.previews.get(&"u1".into(), 0),
-        Some(super::Preview::Loading)
-    ));
-    s.apply(Update::Replied {
-        request,
-        reply: Reply::Attachment {
-            attachment: ftll_protocol::AttachmentBytes {
-                name: "a.png".into(),
-                mime: "image/png".into(),
-                data: vec![1, 2, 3].into(),
+    assert!(rt.find("thumb-u1-1").is_some());
+    let request = reads[0].0.clone();
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Replied {
+            request,
+            reply: Reply::Attachment {
+                attachment: ftll_protocol::AttachmentBytes {
+                    name: "schema.png".into(),
+                    mime: "image/png".into(),
+                    data: vec![1, 2, 3].into(),
+                },
             },
-        },
+        });
     });
-    assert!(
-        matches!(s.composer.previews.get(&"u1".into(), 0), Some(super::Preview::Failed(why)) if why.contains("desktop app")),
-        "headless, it says where previews show"
-    );
-    s.toggle_preview("u1".into(), 0);
-    assert!(
-        s.composer.previews.get(&"u1".into(), 0).is_none(),
-        "pressed again, it closes"
-    );
-    for position in 0..10 {
-        s.toggle_preview("u1".into(), position);
-    }
-    assert_eq!(s.composer.previews.len(), super::previews::KEPT);
+    rt.frame(4.0 / 60.0);
+    assert_eq!(rt.state.transcript.images.sent_bytes(), 3);
+    rt.click("thumb-u1-1");
+    rt.frame(5.0 / 60.0);
+    assert_eq!(rt.state.transcript.zoomed.as_deref(), Some("sent:u1:1"));
+    assert!(rt.find("image-zoom").is_some());
 }
 
 /// Fourth review of #5: a thread the daemon couldn't send offers Try again, which asks for it

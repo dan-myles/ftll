@@ -380,7 +380,7 @@ impl State {
         }
     }
 
-    /// Puts the focused pane's selection in the composer, as a fenced block after what's there.
+    /// Brings the focused pane's selection along with the next message, as a context chip (U6).
     pub fn terminal_excerpt(&mut self) {
         let Some(thread) = self.terminal_thread() else {
             return;
@@ -398,11 +398,8 @@ impl State {
             return;
         };
         let excerpt: String = text.chars().take(EXCERPT).collect();
-        let before = self.composer.draft.text.trim_end();
-        let gap = if before.is_empty() { "" } else { "\n\n" };
-        let draft = format!("{before}{gap}```\n{excerpt}\n```\n");
-        self.composer.set_draft(draft);
         pane.session.with(|e| e.clear_selection());
+        self.add_context(crate::composer::context::Source::Terminal, excerpt);
     }
 
     pub fn terminal_focus(&mut self, pane: PaneId) {

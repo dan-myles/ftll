@@ -165,6 +165,12 @@ pub struct Capabilities {
     pub rewind: bool,
     /// [`Backend::commands`] and [`Backend::run_command`].
     pub slash_commands: bool,
+    // `$` skills (U6)
+    /// [`Backend::commands`] lists the backend's skills too, and [`Prompt::skills`] loads them.
+    pub skills: bool,
+    // Usage limits (U6)
+    /// [`Backend::usage_limits`].
+    pub usage_limits: bool,
     // BYOK (K1)
     /// [`Backend::credentials`]: the harness's credential store can be read and written, so the
     /// commander's accounts can be given to it.
@@ -352,6 +358,9 @@ pub struct SessionConfig {
 pub struct Prompt {
     pub text: String,
     pub files: Vec<PromptFile>,
+    // `$` skills (U6)
+    /// Skill ids the agent loads with the message. Empty unless [`Capabilities::skills`].
+    pub skills: Vec<String>,
     pub intent: Intent,
     /// Sent before, perhaps received: after a restart or a failed attempt. The backend checks
     /// what became of it, so a reply it finished meanwhile still arrives.
@@ -377,6 +386,7 @@ impl From<String> for Prompt {
         Self {
             text,
             files: Vec::new(),
+            skills: Vec::new(),
             intent: Intent::Start,
             replay: false,
         }
@@ -501,6 +511,17 @@ pub trait Backend: Send + Sync + 'static {
         async { Err(unsupported(self.id(), "slash commands")) }
     }
 
+    // Usage limits (U6)
+    /// The account's allowance for work in `directory`, `None` when there is none to report. See
+    /// [`Capabilities::usage_limits`].
+    fn usage_limits(
+        &self,
+        directory: &str,
+    ) -> impl Future<Output = Result<Option<ftll_protocol::composer::UsageLimits>>> + Send {
+        let _ = directory;
+        async { Err(unsupported(self.id(), "usage limits")) }
+    }
+
     /// Run slash command `name` as the daemon's run `run`. See [`Capabilities::slash_commands`].
     fn run_command(
         &self,
@@ -569,15 +590,17 @@ pub trait Backend: Send + Sync + 'static {
 
     // Git actions
 
-    /// Text for `prompt`, written by the session's model with the conversation as context, without
-    /// adding to the session's history: commit messages and pull request descriptions. Every
+    /// Text for `prompt`, without adding to the session's history: commit messages and pull
+    /// request descriptions. Written by `model` (`provider/model`, the text model, U6) from the
+    /// prompt alone, or with none by the session's model with the conversation as context. Every
     /// harness can ask its model for text, so this is a method; one that can't says so.
     fn generate_text(
         &self,
         session: &SessionId,
         prompt: &str,
+        model: Option<&str>,
     ) -> impl Future<Output = Result<String>> + Send {
-        let _ = (session, prompt);
+        let _ = (session, prompt, model);
         async { Err(unsupported(self.id(), "generating text")) }
     }
 

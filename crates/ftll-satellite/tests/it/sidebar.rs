@@ -360,6 +360,7 @@ async fn scratch_threads_get_a_folder_that_can_become_a_project() {
         database: None,
         title_retry: None,
         keep_merged: false,
+        question_files: None,
     };
     let daemon = Daemon::start_with(data.path(), options).await;
     let mut client = Client::connect(daemon.addr).await;
@@ -806,6 +807,7 @@ async fn an_empty_scratch_folder_goes_with_its_last_thread_and_a_used_one_stays(
         database: None,
         title_retry: None,
         keep_merged: false,
+        question_files: None,
     };
     let daemon = Daemon::start_with(data.path(), options).await;
     let mut client = Client::connect(daemon.addr).await;

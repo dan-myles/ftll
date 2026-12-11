@@ -7,6 +7,8 @@
 //! - `keys`: shortcuts while a request waits or the picker is open.
 
 mod card;
+// Agent questions (U6)
+mod files;
 mod keys;
 mod mode;
 pub mod scenes;
@@ -51,6 +53,9 @@ pub struct Ui {
     deciding: Option<(RequestId, Command)>,
     /// A request came in waiting since the last frame: its card rises in.
     arrived: bool,
+    // Agent questions (U6)
+    /// Files being read for answers.
+    reads: files::Reads,
 }
 
 impl Ui {
@@ -118,6 +123,9 @@ impl Ui {
 struct Draft {
     picked: HashMap<String, Vec<String>>,
     typed: HashMap<String, TextEdit>,
+    // Agent questions (U6)
+    /// Files for the answer, by question key.
+    files: HashMap<String, Vec<crate::composer::Pending>>,
 }
 
 impl Draft {
@@ -130,7 +138,8 @@ impl Draft {
     }
 
     fn answered(&self, question: &Question) -> bool {
-        !self.values(question).is_empty()
+        // Agent questions (U6): files alone answer a question.
+        !self.values(question).is_empty() || self.files.get(&question.key).is_some_and(|f| !f.is_empty())
     }
 
     /// The options picked and anything typed; on a single-answer question, what's typed wins.
@@ -176,7 +185,9 @@ pub fn row_revision(s: &State, item: &TurnItem) -> (u64, u64) {
         return (0, 0);
     }
     let oldest = s.pending().next().map_or(u64::MAX, |oldest| oldest.ordinal);
-    (s.approvals.revision, oldest)
+    // Spellcheck (U6): the answer field draws it.
+    let spellcheck = u64::from(crate::settings::spellcheck(s));
+    (s.approvals.revision * 2 + spellcheck, oldest)
 }
 
 /// Where the arrow keys start: the first question with options and no answer.
@@ -363,8 +374,49 @@ impl State {
         let Some(questions) = self.questions(&request).map(<[Question]>::to_vec) else {
             return;
         };
-        let answers = self.approvals.drafts.get(&request).map(|d| d.answers(&questions));
+        // Agent questions (U6): the files go with the answer, so it waits for them.
+        if self.approvals.reads.waiting(&request) {
+            self.notice = Some("Wait for the files to be read, then submit.".into());
+            return;
+        }
+        let draft = self.approvals.drafts.get(&request);
+        let answers = draft.map(|d| d.answers(&questions));
+        let files = draft.map(Draft::attachments).unwrap_or_default();
+        if !files.is_empty() {
+            self.answer_with_files(request, answers, files);
+            return;
+        }
         self.answer_questions(request, answers);
+    }
+
+    // Agent questions (U6)
+    /// Answers with files straight to the thread's machine, also from the Inbox: the decision
+    /// queue records answers as words, and a file's bytes don't belong in that record. The
+    /// question's entry leaves the queue once its item settles.
+    fn answer_with_files(
+        &mut self,
+        request: ApprovalId,
+        answers: Option<Answers>,
+        files: std::collections::BTreeMap<String, Vec<ftll_protocol::Attachment>>,
+    ) {
+        let queued = self
+            .queue_request(&request)
+            .and(self.queue.item.as_ref())
+            .map(|item| item.thread.clone());
+        let Some(thread) = queued.or_else(|| self.selected.clone()) else {
+            return;
+        };
+        self.approvals.highlight = None;
+        self.approvals.revision += 1;
+        let sent = self.send(Command::QuestionRespond {
+            thread,
+            request: request.clone(),
+            answers,
+            files,
+        });
+        if let Some(command) = sent {
+            self.approvals.answering.insert(command, request);
+        }
     }
 
     pub fn dismiss_questions(&mut self, request: ApprovalId) {
@@ -395,6 +447,7 @@ impl State {
             thread,
             request: request.clone(),
             answers,
+            files: Default::default(),
         });
         if let Some(command) = sent {
             self.approvals.answering.insert(command, request);

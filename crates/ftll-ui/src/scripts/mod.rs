@@ -100,6 +100,9 @@ pub struct Restore {
     pub plan: Option<RestorePlan>,
     restoring: Option<RequestId>,
     pub error: Option<String>,
+    // Rewind with files (U6)
+    /// The message to edit from once the files are back: "Edit from here" with files.
+    pub then_edit: Option<ftll_protocol::TurnItemId>,
 }
 
 impl Restore {
@@ -342,7 +345,27 @@ impl State {
             plan: None,
             restoring: None,
             error: None,
+            then_edit: None,
         });
+    }
+
+    // Rewind with files (U6)
+    /// "Edit from here" with files: the files go back to before the message's turn, through
+    /// the restore's confirmation, then the conversation is rewound and the text returns to the
+    /// field. Files first, so a refused restore leaves the conversation as it was.
+    pub fn edit_from_with_files(&mut self, item: ftll_protocol::TurnItemId) {
+        let run = self
+            .thread()
+            .and_then(|view| view.items.iter().find(|i| i.id == item))
+            .and_then(|i| i.run.clone());
+        let Some(run) = run else {
+            self.transcript.toast = Some("This message started no turn whose files can go back".into());
+            return;
+        };
+        self.review_restore(run);
+        if let Some(restore) = &mut self.scripts.restore {
+            restore.then_edit = Some(item);
+        }
     }
 
     /// The registry's Restore: the open thread's last finished turn, through the same
@@ -530,12 +553,20 @@ impl State {
                 return;
             }
             if restore.restoring.as_ref() == Some(request) {
-                if let Some(repo::Reply::Restored { restored }) = repo_reply(reply) {
-                    let n = restored.files;
+                let then_edit = restore.then_edit.take();
+                let restored = repo_reply(reply).and_then(|r| match r {
+                    repo::Reply::Restored { restored } => Some(restored.files),
+                    _ => None,
+                });
+                if let Some(n) = restored {
                     self.transcript.toast =
                         Some(format!("Restored {n} {}", if n == 1 { "file" } else { "files" }));
                 }
                 self.scripts.restore = None;
+                // Rewind with files (U6): the files are back; now the conversation.
+                if let (Some(item), Some(_)) = (then_edit, restored) {
+                    self.edit_from(item);
+                }
             }
         }
     }

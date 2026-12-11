@@ -278,11 +278,17 @@ async fn attachments_reach_the_backend_and_the_transcript_names_them() {
             Attachment::Path {
                 path: "notes.txt".into(),
             },
+            // `$` skills (U6)
+            Attachment::Skill {
+                id: "skl_pdf".into(),
+                name: "pdf".into(),
+            },
         ],
         delivery: Delivery::Queue,
     };
     client.command(command).await.unwrap();
     let prompt = daemon.backend.sent_prompts.lock().unwrap()[0].1.clone();
+    assert_eq!(prompt.skills, ["skl_pdf"], "the skill loads with the message");
     assert_eq!(
         prompt.files,
         [
@@ -317,6 +323,7 @@ async fn attachments_reach_the_backend_and_the_transcript_names_them() {
         [
             ("shot.png", AttachmentKind::Image),
             ("notes.txt", AttachmentKind::File),
+            ("pdf", AttachmentKind::Skill),
             ("docs/", AttachmentKind::Path)
         ],
         "what went, files in the order their bytes are kept, then folders"
@@ -341,7 +348,7 @@ async fn attachments_reach_the_backend_and_the_transcript_names_them() {
         other => panic!("expected the attachment, got {other:?}"),
     }
     assert_eq!(
-        client.command(read(2)).await.unwrap_err().code,
+        client.command(read(3)).await.unwrap_err().code,
         ErrorCode::NotFound,
         "a folder went by name; it has no bytes"
     );
@@ -381,6 +388,39 @@ async fn configuring_sets_the_model_and_variant() {
     let stored = snapshot(daemon.addr, &thread).await.thread;
     assert_eq!(stored.model.as_deref(), Some("scripted/deep"));
     assert_eq!(stored.variant.as_deref(), Some("high"));
+
+    // Model switch (U6): once under way, a switch says so in the transcript; the session stays.
+    let session = daemon.backend.last_session();
+    client
+        .command(send(&thread, "hello", Delivery::Queue))
+        .await
+        .unwrap();
+    events_until(&mut client, |e| matches!(e, Event::RunFinished { .. })).await;
+    let switch = Command::ThreadConfigure {
+        thread: thread.id.clone(),
+        model: Some("scripted/fast".into()),
+        variant: None,
+    };
+    assert_eq!(client.command(switch).await, Ok(Reply::Accepted));
+    let notices: Vec<String> = snapshot(daemon.addr, &thread)
+        .await
+        .items
+        .into_iter()
+        .filter_map(|i| match i.body {
+            TurnItemBody::SystemNotice { message } => Some(message),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        notices,
+        ["Switched from scripted/deep to scripted/fast. The agent keeps the conversation."],
+        "the first choice, before any message, says nothing"
+    );
+    assert_eq!(
+        daemon.backend.last_session(),
+        session,
+        "same session, same conversation"
+    );
 }
 
 #[tokio::test]

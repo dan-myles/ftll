@@ -95,7 +95,22 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
         .map(|p| p.name.clone());
     // git: an open right panel takes from the bar's room.
     let wide = window.0 - s.side_width() - s.git_panel_width(window) >= BAR_FULL;
-    let label = s.state_label();
+    // Agent questions (U6): while a question or approval waits on the user, the agent is held,
+    // so the bar says only that, not "Working" beside it.
+    let waiting = crate::approvals::waiting_label(s);
+    let label = if waiting.is_some() { None } else { s.state_label() };
+    // Usage limits (U6): a thread set to resume when its limit resets isn't failed, and isn't
+    // waiting on you either.
+    let resuming = s
+        .composer
+        .resume_at
+        .as_ref()
+        .is_some_and(|r| s.selected.as_ref() == Some(&r.thread));
+    let label = if resuming {
+        Some((theme::Status::Idle, "Resumes at reset"))
+    } else {
+        label
+    };
     let bar_of = Bar {
         title: if s.sidebar.closed { String::new() } else { title },
         project,
@@ -110,7 +125,7 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
             g
         }),
         // Approvals
-        waiting: crate::approvals::waiting_label(s),
+        waiting,
         // Git actions
         actions: s.actions_bar().map(|mut a| {
             a.compact = !wide;
@@ -126,7 +141,11 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
 
 /// The app's poll: redraws for finished image decodes.
 pub fn poll(s: &mut State, _: f64, _: &mut Tx) -> bool {
-    s.transcript.images.poll()
+    // Images in messages (U6): sent images rows drew are asked for here, outside the view.
+    s.ask_sent_images();
+    // Usage limits (U6): a thread set to resume when its limit resets.
+    let resumed = s.poll_resume();
+    s.transcript.images.poll() || resumed
 }
 
 /// mod+F finds in the thread; Escape closes the find bar or the zoomed image.
@@ -180,7 +199,7 @@ struct Bar {
     theme: (bool, bool, bool, u32, theme::Texture, bool),
     // git
     git: Option<crate::git::workspace::BarInfo>,
-    /// Approvals: what waits on the user, while the agent works on.
+    /// Approvals: what waits on the user, drawn instead of the thread's state.
     waiting: Option<String>,
     // Git actions
     actions: Option<crate::git::actions_view::ActionsInfo>,
@@ -233,7 +252,7 @@ fn bar(th: &Theme, b: Bar) -> El {
         )
         .children(b.label.map(|(status, label)| {
             row()
-                .key("state")
+                .key("thread-state")
                 .ml(space::X3)
                 .gap(space::X2)
                 .center_y()

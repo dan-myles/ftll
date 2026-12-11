@@ -652,6 +652,8 @@ impl<B: Backend> Orchestrator<B> {
             command @ (Command::MessageSend { .. }
             | Command::ModelList { .. }
             | Command::SlashCommandList { .. }
+            // Usage limits (U6)
+            | Command::UsageLimits { .. }
             | Command::FileSearch { .. }
             | Command::ThreadConfigure { .. }
             | Command::ThreadCompact { .. }
@@ -703,7 +705,8 @@ impl<B: Backend> Orchestrator<B> {
                 thread,
                 request: id,
                 answers,
-            } => self.respond_question(thread, id, answers).await,
+                files,
+            } => self.respond_question(thread, id, answers, files).await,
             Command::ThreadRuntimeModeSet { thread, mode } => self.set_runtime_mode(thread, mode).await,
             Command::DefaultRuntimeModeSet { mode } => self.set_default_runtime_mode(mode).await,
             Command::ThreadGrantRevoke { thread, grant } => self.revoke_grant(thread, grant).await,

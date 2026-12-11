@@ -557,6 +557,10 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     compact: true,
     rewind: true,
     slash_commands: true,
+    // `$` skills (U6)
+    skills: true,
+    // Usage limits (U6)
+    usage_limits: true,
     // BYOK (K1)
     credentials: true,
     // Thread transfer (H9)
@@ -722,6 +726,11 @@ impl Backend for OpenCode {
         self.native.running()?.commands(directory).await
     }
 
+    // Usage limits (U6)
+    async fn usage_limits(&self, directory: &str) -> Result<Option<ftll_protocol::composer::UsageLimits>> {
+        self.native.running()?.usage_limits(directory).await
+    }
+
     async fn run_command(&self, session: &SessionId, run: &RunId, name: &str, arguments: &str) -> Result<()> {
         let (instance, session) = self.route(session).await?;
         let work = Work::Command {
@@ -805,9 +814,13 @@ impl Backend for OpenCode {
     }
 
     // Git actions
-    async fn generate_text(&self, session: &SessionId, prompt: &str) -> Result<String> {
+    async fn generate_text(&self, session: &SessionId, prompt: &str, model: Option<&str>) -> Result<String> {
         let (instance, session) = self.route(session).await?;
-        instance.running()?.generate(&session, prompt).await
+        match model {
+            // Text model (U6)
+            Some(model) => instance.running()?.generate_with(model, prompt).await,
+            None => instance.running()?.generate(&session, prompt).await,
+        }
     }
 
     // Hub core

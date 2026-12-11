@@ -200,6 +200,7 @@ async fn a_question_waits_for_input_and_takes_answers_or_a_dismissal() {
         thread: thread.id.clone(),
         request: "frm_1".into(),
         answers,
+        files: Default::default(),
     };
     assert_eq!(
         client.command(respond(Some(answers.clone()))).await,
@@ -215,6 +216,79 @@ async fn a_question_waits_for_input_and_takes_answers_or_a_dismissal() {
         dismiss.unwrap_err().code,
         ErrorCode::Conflict,
         "it was answered already"
+    );
+}
+
+// Agent questions (U6)
+/// A file attached to an answer is kept on the machine and named in the answer; the same answer
+/// again is a repeat, another is refused without touching the kept file, and the file goes with
+/// its thread.
+#[tokio::test]
+async fn files_in_an_answer_are_kept_named_and_go_with_the_thread() {
+    use ftll_protocol::Attachment;
+    let (data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let kept = data.path().join("question-files");
+    let options = ftll_satellite::manage::Options {
+        question_files: Some(kept.clone()),
+        ..Default::default()
+    };
+    let daemon = Daemon::start_with(data.path(), options).await;
+    let mut client = Client::connect(daemon.addr).await;
+    let thread = thread_in(&mut client, folder.path()).await;
+    send(&mut client, &thread, "question me, with files").await;
+    let file = |bytes: &[u8]| Attachment::Inline {
+        name: "shot.png".into(),
+        mime: "image/png".into(),
+        data: bytes.to_vec().into(),
+    };
+    let respond = |bytes: &[u8]| Command::QuestionRespond {
+        thread: thread.id.clone(),
+        request: "frm_1".into(),
+        answers: Some(Answers::from([("q0".to_owned(), vec!["here".to_owned()])])),
+        files: [("q0".to_owned(), vec![file(bytes)])].into(),
+    };
+    assert_eq!(client.command(respond(b"pixels")).await, Ok(Reply::Accepted));
+    let answered = daemon.backend.answered.lock().unwrap().clone();
+    assert_eq!(answered.len(), 1);
+    let item = request_item(&snapshot(&daemon, &thread).await);
+    let ftll_protocol::TurnItemBody::UserInputRequest {
+        answers: Some(answers),
+        ..
+    } = &item.body
+    else {
+        panic!("answered, got {item:?}")
+    };
+    let path = answers["q0"][1]
+        .strip_prefix("Attached file: ")
+        .expect("the answer names the file")
+        .to_owned();
+    assert!(path.starts_with(kept.to_str().unwrap()) && path.ends_with("shot.png"));
+    assert_eq!(std::fs::read(&path).unwrap(), b"pixels");
+    assert!(answered[0].contains(&path), "the agent got the path");
+
+    assert_eq!(
+        client.command(respond(b"pixels")).await,
+        Ok(Reply::Accepted),
+        "a repeat"
+    );
+    let other = client.command(respond(b"other")).await;
+    assert_eq!(other.unwrap_err().code, ErrorCode::Conflict);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"pixels",
+        "a kept file never changes"
+    );
+    assert_eq!(daemon.backend.answered.lock().unwrap().len(), 1);
+
+    let deleted = client
+        .command(Command::ThreadDelete {
+            thread: thread.id.clone(),
+        })
+        .await;
+    assert_eq!(deleted, Ok(Reply::Accepted));
+    assert!(
+        !std::path::Path::new(&path).exists(),
+        "files go with their thread"
     );
 }
 
@@ -1146,6 +1220,7 @@ async fn the_backend_echo_of_an_answer_keeps_what_was_answered() {
         thread: thread.id.clone(),
         request: "frm_1".into(),
         answers: Some(answers),
+        files: Default::default(),
     };
     assert_eq!(client.command(respond(typed.clone())).await, Ok(Reply::Accepted));
     let echo = Answers::from([("q0".to_owned(), vec!["Green".to_owned()])]);
@@ -1181,6 +1256,7 @@ async fn an_oversized_answer_is_refused_before_it_reaches_the_agent() {
             thread: thread.id.clone(),
             request: "frm_1".into(),
             answers: Some(huge),
+            files: Default::default(),
         })
         .await;
     assert_eq!(answer.unwrap_err().code, ErrorCode::BadRequest);

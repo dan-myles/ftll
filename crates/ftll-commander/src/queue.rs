@@ -851,6 +851,7 @@ fn route(thread: &ThreadId, item: &TurnItem, answer: &Answer) -> Result<(String,
                     thread: thread.clone(),
                     request: request.clone(),
                     answers,
+                    files: Default::default(),
                 },
             ))
         }

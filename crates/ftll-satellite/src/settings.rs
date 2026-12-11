@@ -72,6 +72,12 @@ impl Live {
         })
     }
 
+    // Text model (U6)
+    /// The model that writes titles, summaries, commit messages and pull requests, when set.
+    pub fn text_model(&self) -> Option<String> {
+        self.read(|state| Some(state.settings.values.get("models.text")?.as_str()?.to_owned()))
+    }
+
     // Thread extras (U4)
     /// Whether a thread settles as its pull request merges, when the commander set it.
     pub fn settle_on_merge(&self) -> Option<bool> {

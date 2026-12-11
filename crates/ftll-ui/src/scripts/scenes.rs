@@ -235,6 +235,7 @@ pub fn restore(s: &mut State) {
         }),
         restoring: None,
         error: None,
+        then_edit: None,
     });
 }
 

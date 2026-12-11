@@ -395,7 +395,7 @@ pub static DEFS: &[Def] = &[
         page: Page::Providers,
         section: "Models",
         title: "Text model",
-        about: "Writes thread titles and conversation summaries (OpenCode's title and summary agents). Unset, they use OpenCode's choice.",
+        about: "Writes thread titles, conversation summaries, commit messages and pull requests. Unset, titles and summaries use OpenCode's choice and commit and pull request text the thread's model.",
         control: Control::Model,
         default: Default::Unset,
         scope: Scope::Commander,
@@ -754,6 +754,20 @@ pub static DEFS: &[Def] = &[
         levels: Levels::NONE,
         reach: Reach::App,
         words: "font size scale zoom typography",
+    },
+    // Spellcheck (U6)
+    Def {
+        key: "appearance.spellcheck",
+        page: Page::Appearance,
+        section: "Text",
+        title: "Check spelling",
+        about: "Marks misspelled words as you write a message or an answer, with suggestions in the field's menu.",
+        control: Control::Toggle,
+        default: Default::Bool(true),
+        scope: Scope::Device,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "spelling spellcheck dictionary typo",
     },
 ];
 

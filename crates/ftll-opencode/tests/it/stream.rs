@@ -2302,6 +2302,7 @@ async fn a_start_waits_for_an_open_period_and_a_steer_joins_only_its_own_run() {
     let steer = |text: &str| Prompt {
         text: text.into(),
         files: Vec::new(),
+        skills: Vec::new(),
         intent: Intent::Steer,
         replay: false,
     };
@@ -2353,6 +2354,7 @@ async fn a_prompt_whose_id_opencode_has_is_already_sent() {
     let prompt = Prompt {
         text: "again".into(),
         files: Vec::new(),
+        skills: Vec::new(),
         intent: Intent::Start,
         replay: true,
     };

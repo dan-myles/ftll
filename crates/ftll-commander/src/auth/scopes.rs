@@ -68,6 +68,8 @@ fn command_scope(command: &Command) -> Scope {
         // Composer
         | Command::ModelList { .. }
         | Command::SlashCommandList { .. }
+        // Usage limits (U6)
+        | Command::UsageLimits { .. }
         | Command::FileSearch { .. }
         | Command::AttachmentRead { .. } => Scope::Read,
         Command::ProjectAdd { .. }

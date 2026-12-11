@@ -415,6 +415,7 @@ fn option_row(
 
 fn pending_question(
     th: &Theme,
+    s: &State,
     id: &ApprovalId,
     index: usize,
     question: &Question,
@@ -470,6 +471,8 @@ fn pending_question(
         let (request, key, submit_request) = (id.clone(), question.key.clone(), id.clone());
         block = block.child(
             text_input(typed, th.text(text::UI))
+                // Spellcheck (U6)
+                .spellcheck(crate::settings::spellcheck(s))
                 .key(format!("typed-{id}-{index}"))
                 .label(format!("Your answer to {}", question.header))
                 .placeholder(
@@ -492,6 +495,11 @@ fn pending_question(
                 .on_edit(move |s: &mut State| s.typed_answer(&request, &key))
                 .on_submit(move |s: &mut State, _| s.submit_answers(submit_request.clone())),
         );
+        // Agent questions (U6): files for the answer, picked or dropped on the question.
+        let (request, key) = (id.clone(), question.key.clone());
+        block = block
+            .child(super::files::strip(th, s, id, index, question))
+            .on_drop_files(move |s: &mut State, paths, _| s.attach_to_answer(&request, &key, paths));
     }
     block
 }
@@ -553,6 +561,7 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
     for (index, question) in questions.iter().enumerate() {
         card = card.child(pending_question(
             th,
+            s,
             request,
             index,
             question,
