@@ -395,7 +395,11 @@ mod tests {
             let text = std::fs::read_to_string(&file).unwrap();
             for body in enums(&text, "Command") {
                 for line in body.lines() {
-                    if let Some(rest) = line.trim().strip_prefix("#[serde(rename = \"") {
+                    // A variant's rename names a command; a field's (deeper in) only renames the field.
+                    let variant = line.starts_with("    #") && !line.starts_with("     ");
+                    if let Some(rest) = line.trim().strip_prefix("#[serde(rename = \"")
+                        && variant
+                    {
                         names.push(rest.split('"').next().unwrap().to_owned());
                     }
                 }

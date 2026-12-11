@@ -5,9 +5,9 @@
 //! instruction entry (`ftll-project`), with the goal and the planner line, under the cap.
 //!
 //! The satellite starts OpenCode through a wrapper that writes down the port and password FTLL
-//! gives it, so the test can ask OpenCode directly. Runs on `opencode/big-pickle` unless
-//! `FTLL_E2E_MODEL` names another; when OpenCode's free tier is spent it says "skipped: free tier
-//! limit" instead of failing. Ignored by default: `scripts/e2e/hub.sh`, or
+//! gives it, so the test can ask OpenCode directly. Runs on `FTLL_E2E_MODEL`, else the user's
+//! gateway through BYOK (`e2e_board::model_for`), else `opencode/big-pickle`; when OpenCode's free
+//! tier is spent it says "skipped: free tier limit" instead of failing. Ignored by default: `scripts/e2e/hub.sh`, or
 //! `cargo test -p ftll-cli --test it e2e_hub:: -- --ignored --nocapture`.
 
 #![cfg(unix)]
@@ -22,10 +22,10 @@ use ftll_protocol::machine::{self, MachineStatus};
 use ftll_protocol::placement;
 use ftll_protocol::{Command, Reply, Request, RequestId, RunOutcome, StreamItem, ThreadId};
 use ftll_testkit::Client;
-use ftll_testkit::fleet::{COMMANDER_LISTENING, LISTENING, spawn};
+use ftll_testkit::fleet::{COMMANDER_LISTENING, KEYCHAIN, LISTENING, spawn};
 use serde_json::Value;
 
-use super::e2e_delegate::{Finished, MODEL, Stopping, command, finished, free_tier_spent, local_auth};
+use super::e2e_delegate::{Finished, Stopping, command, finished, free_tier_spent, local_auth};
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
 const GOAL: &str = "Answer the user's questions in as few words as they ask for.";
@@ -76,13 +76,13 @@ async fn next_hubs(client: &mut Client, id: &RequestId) -> hub::Hubs {
 #[tokio::test]
 #[ignore = "needs opencode 2.x on PATH, and network access for a hosted model"]
 async fn a_swarms_orchestrator_answers_and_carries_its_hub_context() {
-    let model = std::env::var("FTLL_E2E_MODEL").unwrap_or_else(|_| MODEL.into());
     let root = tempfile::tempdir().unwrap();
     let mut commander = Process::new(FTLL);
     commander
         .args(["commander", "--port", "0", "--name", "commander", "--data-dir"])
         .arg(root.path().join("commander"))
-        .env("RUST_LOG", "warn,ftll_commander::hub=info");
+        .env("RUST_LOG", "warn,ftll_commander::hub=info")
+        .env(KEYCHAIN.0, KEYCHAIN.1);
     let (commander, addr) = spawn(commander, COMMANDER_LISTENING, "ftll commander").unwrap();
     let _commander = Stopping(commander);
     let record = root.path().join("opencode-serve.txt");
@@ -95,7 +95,8 @@ async fn a_swarms_orchestrator_answers_and_carries_its_hub_context() {
         .arg(root.path().join("sat-1"))
         .arg("--opencode-bin")
         .arg(&binary)
-        .env("RUST_LOG", "warn");
+        .env("RUST_LOG", "warn")
+        .env(KEYCHAIN.0, KEYCHAIN.1);
     let (satellite, _) = spawn(satellite, LISTENING, "sat-1").expect("the satellite starts");
     let _satellite = Stopping(satellite);
     let auth = local_auth(&root.path().join("commander"));
@@ -112,6 +113,8 @@ async fn a_swarms_orchestrator_answers_and_carries_its_hub_context() {
         assert!(Instant::now() < deadline, "the satellite registers");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    // S5: the user's gateway through BYOK when its file is there.
+    let model = super::e2e_board::model_for(addr, &root.path().join("commander"), &mut client).await;
     let folder = root.path().join("app");
     std::fs::create_dir_all(&folder).unwrap();
     let Reply::Project { project } = command(

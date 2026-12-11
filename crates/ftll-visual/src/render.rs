@@ -103,8 +103,9 @@ impl std::fmt::Display for RenderError {
 /// from a [`Renderer`] thread, never from an async task.
 pub fn render_blocking(document: &str, theme: Theme, width: u32) -> Result<Png, RenderError> {
     let scale = SCALE;
+    let document = crate::svgtext::in_ftll_faces(document);
     let mut doc = HtmlDocument::from_html(
-        document,
+        &document,
         DocumentConfig {
             viewport: Some(Viewport::new(
                 (width as f32 * scale) as u32,

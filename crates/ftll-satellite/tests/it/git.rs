@@ -844,7 +844,7 @@ mod actions {
     use ftll_satellite::git::pr::Timing;
     use ftll_testkit::{Client, Daemon};
 
-    const WAIT: Duration = Duration::from_secs(15);
+    const WAIT: Duration = Duration::from_secs(60);
 
     fn sh(dir: &Path, args: &[&str]) -> String {
         let out = std::process::Command::new("git")

@@ -3,8 +3,8 @@
 //! minute, the shortest) starts a thread from its template on the satellite; that thread, told
 //! "Reply with exactly: pong", answers `pong`. The automation is then paused, and fires no more.
 //!
-//! Runs on `opencode/big-pickle` unless `FTLL_E2E_MODEL` names another; when OpenCode's free tier
-//! is spent it says "skipped: free tier limit" instead of failing. Ignored by default:
+//! Runs on `FTLL_E2E_MODEL`, else the user's gateway through BYOK (`e2e_board::model_for`), else
+//! `opencode/big-pickle`; when OpenCode's free tier is spent it says "skipped: free tier limit" instead of failing. Ignored by default:
 //! `scripts/e2e/automation.sh`, or
 //! `cargo test -p ftll-cli --test it e2e_automation:: -- --ignored --nocapture`.
 
@@ -20,9 +20,9 @@ use ftll_protocol::machine::{self, MachineStatus};
 use ftll_protocol::placement;
 use ftll_protocol::{Command, Reply, Request, RequestId, RunOutcome, StreamItem};
 use ftll_testkit::Client;
-use ftll_testkit::fleet::{COMMANDER_LISTENING, LISTENING, spawn};
+use ftll_testkit::fleet::{COMMANDER_LISTENING, KEYCHAIN, LISTENING, spawn};
 
-use super::e2e_delegate::{Finished, MODEL, Stopping, command, finished, free_tier_spent, local_auth};
+use super::e2e_delegate::{Finished, Stopping, command, finished, free_tier_spent, local_auth};
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
 
@@ -41,13 +41,13 @@ async fn next_all(client: &mut Client, id: &RequestId) -> Automations {
 #[tokio::test]
 #[ignore = "needs opencode 2.x on PATH, and network access for a hosted model"]
 async fn an_interval_automation_starts_a_thread_that_answers() {
-    let model = std::env::var("FTLL_E2E_MODEL").unwrap_or_else(|_| MODEL.into());
     let root = tempfile::tempdir().unwrap();
     let mut commander = Process::new(FTLL);
     commander
         .args(["commander", "--port", "0", "--name", "commander", "--data-dir"])
         .arg(root.path().join("commander"))
-        .env("RUST_LOG", "warn,ftll_commander::scheduler=info");
+        .env("RUST_LOG", "warn,ftll_commander::scheduler=info")
+        .env(KEYCHAIN.0, KEYCHAIN.1);
     let (commander, addr) = spawn(commander, COMMANDER_LISTENING, "ftll commander").unwrap();
     let _commander = Stopping(commander);
     let mut satellite = Process::new(FTLL);
@@ -56,7 +56,8 @@ async fn an_interval_automation_starts_a_thread_that_answers() {
         .arg(addr.to_string())
         .arg("--data-dir")
         .arg(root.path().join("sat-1"))
-        .env("RUST_LOG", "warn");
+        .env("RUST_LOG", "warn")
+        .env(KEYCHAIN.0, KEYCHAIN.1);
     let (satellite, _) = spawn(satellite, LISTENING, "sat-1").expect("the satellite starts");
     let _satellite = Stopping(satellite);
     let auth = local_auth(&root.path().join("commander"));
@@ -73,6 +74,8 @@ async fn an_interval_automation_starts_a_thread_that_answers() {
         assert!(Instant::now() < deadline, "the satellite registers");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    // S5: the user's gateway through BYOK when its file is there.
+    let model = super::e2e_board::model_for(addr, &root.path().join("commander"), &mut client).await;
     let folder = root.path().join("app");
     std::fs::create_dir_all(&folder).unwrap();
     let Reply::Project { project } = command(
@@ -155,13 +158,19 @@ async fn an_interval_automation_starts_a_thread_that_answers() {
     }
     assert_eq!(outcome, RunOutcome::Completed);
     assert_eq!(said.trim().trim_end_matches('.').to_lowercase(), "pong");
-    let all = next_all(&mut client, &follow).await;
-    let a = all.get(&automation).unwrap();
-    assert!(a.paused);
-    assert!(
-        a.fires.iter().all(|f| f.state == FireState::Done),
-        "{:?}",
-        a.fires
-    );
+    // The stream may still carry what came before the pause (its fire settling): read on until
+    // it shows the pause, with every fire done.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let all = next_all(&mut client, &follow).await;
+        let a = all.get(&automation).unwrap();
+        if a.paused && a.fires.iter().all(|f| f.state == FireState::Done) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "never paused with every fire done: {a:?}"
+        );
+    }
     println!("automation: ok");
 }

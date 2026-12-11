@@ -391,6 +391,34 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
         (true, false) => Some("Pinned"),
         _ => None,
     };
+    // S5: the Board tasks that link it; each opens on the Board.
+    let tasks = (!open.tasks.is_empty()).then(|| {
+        row()
+            .key("artifact-tasks")
+            .w_full()
+            .gap(space::X1)
+            .center_y()
+            .wrap()
+            .child(text::line(th, "Tasks", text::FIGURE).color(th.ink3).pr(space::X1))
+            .children(open.tasks.iter().map(|task| {
+                let seq = task.seq;
+                let words = format!("#{seq} {}", task.title);
+                motion::hover(
+                    row()
+                        .key(format!("artifact-task-{seq}"))
+                        .role("button")
+                        .label(format!("Open task {words} on the Board"))
+                        .focusable(true)
+                        .hit()
+                        .px(space::X1)
+                        .radius(radius::CONTROL)
+                        .min_w(0.0)
+                        .child(text::clipped(th, words, text::FIGURE).color(th.ink2).shrink()),
+                    th.hover,
+                )
+                .on_press(move |s: &mut State| s.artifact_open_task(seq))
+            }))
+    });
     col()
         .key("artifact-head")
         .w_full()
@@ -429,6 +457,7 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
                         .color(th.ink3)
                 })),
         )
+        .children(tasks)
 }
 
 /// The passages of open, unresolved threads, in order, and which of them is the focused one.

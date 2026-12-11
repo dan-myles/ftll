@@ -2464,6 +2464,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "usvg",
 ]
 
 [[package]]

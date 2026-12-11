@@ -90,6 +90,15 @@ pub fn detail(
     let task = task(conn, project, &row)?;
     let depends_on = refs(conn, project, &task.depends_on)?;
     let dependents = refs(conn, project, &super::dependents(conn, project, seq)?)?;
+    // S5: what it links, with each one's title once it is published.
+    let mut artifacts = Vec::new();
+    for slug in &task.artifacts {
+        let title = crate::hub::artifact::artifact(conn, project, slug)?.map(|a| a.title);
+        artifacts.push(ftll_protocol::hub::board::LinkedArtifact {
+            slug: slug.clone(),
+            title,
+        });
+    }
     Ok(Some(TaskDetail {
         task,
         body: row.body,
@@ -97,6 +106,7 @@ pub fn detail(
         creator: row.creator,
         depends_on,
         dependents,
+        artifacts,
     }))
 }
 

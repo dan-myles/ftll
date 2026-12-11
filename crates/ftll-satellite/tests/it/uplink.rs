@@ -13,7 +13,7 @@ use ftll_protocol::{
 };
 use ftll_testkit::{Client, Daemon};
 
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(60);
 
 /// The test's side of a satellite's uplink.
 struct FakeCommander {

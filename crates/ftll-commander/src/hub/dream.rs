@@ -1327,6 +1327,7 @@ pub fn finish(core: &mut Core, run: &Row, finish: Finish, now: Millis) -> Result
             priority: None,
             labels: vec!["dream".into()],
             depends_on: Vec::new(),
+            artifacts: Vec::new(),
         };
         let request = RequestId(format!("dream/{}/task/{i}", run.id));
         match super::board::apply(core, &request, &who, &run.project, op) {

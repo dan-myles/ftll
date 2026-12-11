@@ -315,8 +315,8 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     let shelf_mark = || match thread.sidebar.shelf {
         Shelf::Pinned => Some(icon::small(&icon::PIN, th.ink3)),
         Shelf::Snoozed { .. } => Some(icon::small(&icon::CLOCK, th.ink3)),
-        Shelf::Settled => Some(parts::mark(th, Status::Done)),
-        Shelf::Active | Shelf::Archived => None,
+        // A settled thread is listed only in the Settled fold, which says so once (S5).
+        Shelf::Active | Shelf::Settled | Shelf::Archived => None,
     };
     let menu_id = id.clone();
     let menu_button = icon_button(th, menu_key, "Thread actions", more(th.ink3))

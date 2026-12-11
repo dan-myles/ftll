@@ -121,6 +121,25 @@ pub(super) async fn add_gateway(
     wanted
 }
 
+/// The model an e2e run on the commander at `addr` uses (S5): `FTLL_E2E_MODEL` when set; else
+/// the user's gateway, added there as a BYOK endpoint; else `opencode/big-pickle`.
+pub(super) async fn model_for(
+    addr: std::net::SocketAddr,
+    commander_dir: &std::path::Path,
+    client: &mut Client,
+) -> String {
+    if let Ok(model) = std::env::var("FTLL_E2E_MODEL") {
+        return model;
+    }
+    match gateway() {
+        Some(gateway) => add_gateway(addr, commander_dir, client, &gateway).await,
+        None => {
+            println!("model: {MODEL} (no gateway file, or FTLL_E2E_BIG_PICKLE)");
+            MODEL.to_owned()
+        }
+    }
+}
+
 async fn next_page(client: &mut Client, id: &RequestId) -> BoardPage {
     loop {
         let (subscription, item) = client.next_stream_within(Duration::from_secs(60)).await;
@@ -211,6 +230,7 @@ async fn a_worker_claims_a_task_with_project_board_and_sends_it_to_review() {
         priority: Some(1),
         labels: vec!["docs".into()],
         depends_on: Vec::new(),
+        artifacts: Vec::new(),
     });
     assert_eq!(command(&mut client, create).await, Reply::Accepted);
     let Reply::Thread { thread } = command(

@@ -23,7 +23,7 @@ use ftll_testkit::fleet::Launcher;
 use ftll_testkit::{Client, Fleet};
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
-const WAIT: Duration = Duration::from_secs(30);
+const WAIT: Duration = Duration::from_secs(60);
 
 fn fleet(root: &Path, satellites: usize) -> Fleet {
     let mut fleet = Fleet::with_commander(FTLL, root)

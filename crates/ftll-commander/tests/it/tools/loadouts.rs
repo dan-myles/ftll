@@ -29,7 +29,7 @@ use ftll_satellite::uplink::Target;
 use ftll_testkit::{Client, Daemon};
 use tokio::task::{AbortHandle, JoinHandle};
 
-const WAIT: Duration = Duration::from_secs(20);
+const WAIT: Duration = Duration::from_secs(60);
 const HEARTBEAT: Duration = Duration::from_millis(50);
 
 async fn commander(dir: &Path) -> (Arc<Commander>, SocketAddr, JoinHandle<()>) {

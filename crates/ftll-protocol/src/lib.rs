@@ -175,7 +175,11 @@ use serde::{Deserialize, Serialize};
 /// 50: a swarm's finish: `hub.reorder` and `hub.reordered`, `Hub::rank` and `Hub::metrics` (with
 /// usage by role), the settings `worker_preferences` and `accept_messages`, the captain commands'
 /// settings boxed (same wire), and the `project_message` inbox kind.
-pub const PROTOCOL_VERSION: u32 = 50;
+/// 51: machines report which accounts runs used (the `credential.used` uplink); Board tasks link
+/// artifacts (`Task::artifacts`, `TaskDetail::artifacts`, `board.task_create`'s `artifacts`, and
+/// the tasks on an artifact's read); `board.post`'s `kind` goes out as `post_kind` (it clashed with
+/// `Request`'s own `kind` tag, so a post never read back).
+pub const PROTOCOL_VERSION: u32 = 51;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

@@ -1524,8 +1524,12 @@ third review round is refused until a user grants it. Runtime tests and snaps.
 - **Pages.** `subscribe_board` answers one view (tab, labels, status, sort, offset, limit at most
   200, the open task) and sends that page again when it changes: a few indexed queries whatever
   the Board's size. The app watches one view at a time (`Outbox::watch_board`).
+- **Artifacts (S5).** A task links the swarm's artifacts by slug (`artifacts` on `create_task`,
+  `update_task` and `board.task_create`; an update replaces the list, at most 16). Its detail lists
+  them with their titles, or "Not published yet"; an artifact's read names the tasks that link it.
+  Each opens the other in the app.
 - **Bounds.** 100,000 tasks and 100,000 posts a project; titles 200 characters, bodies 8 KB, 10
-  labels, 20 dependencies, 10 mentions; lists 50 to an agent.
+  labels, 20 dependencies, 16 artifacts, 10 mentions; lists 50 to an agent.
 - **Not yet:** peer notices with hop limits (`notify_peer`) and grooming; the Board's part of the context block names counts and the
   caller's leases only.
 

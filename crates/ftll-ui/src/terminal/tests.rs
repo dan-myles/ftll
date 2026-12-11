@@ -494,33 +494,21 @@ fn an_exit_shows_and_a_close_takes_the_pane_away() {
     until(&mut rt, "the close", |rt| panes(rt).is_empty());
 }
 
-static TERMINAL_CHANGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// The app's poll, counting the frames the terminal asked to draw.
-fn counting_poll(s: &mut State, now: f64, tx: &mut rune::Tx) -> bool {
-    let before = crate::terminal::poll(s, tx);
-    if before {
-        TERMINAL_CHANGES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    }
-    crate::app::poll(s, now, tx) || before
-}
-
 #[test]
 fn cmd_j_hides_it_again_and_an_idle_terminal_draws_nothing() {
     let (mut rt, machine) = shown();
     frames(&mut rt, 10);
-    rt.poll = Some(counting_poll);
-    TERMINAL_CHANGES.store(0, std::sync::atomic::Ordering::SeqCst);
+    let rested = rt.state.terminal.changes;
     // (The streaming scene's own thinking dither still steps; the terminal adds nothing.)
     frames(&mut rt, 60);
     assert_eq!(
-        TERMINAL_CHANGES.load(std::sync::atomic::Ordering::SeqCst),
-        0,
+        rt.state.terminal.changes, rested,
         "an idle terminal asks for no frame"
     );
+    // Counted where the terminal polls, so a change the app's own poll takes is seen too.
     machine.send(0, TerminalEvent::Output(b"x".to_vec()));
-    until(&mut rt, "output to wake it", |_| {
-        TERMINAL_CHANGES.load(std::sync::atomic::Ordering::SeqCst) > 0
+    until(&mut rt, "output to wake it", |rt| {
+        rt.state.terminal.changes > rested
     });
     key(&mut rt, Key::Command('j'), CMD);
     assert!(!rt.state.git.open, "⌘J again hides the panel");
@@ -566,7 +554,6 @@ fn report(label: &str, times: &mut [f64]) -> f64 {
 /// with each one's whole-app frame p99, and no frames from the terminal once it rests.
 fn budget(scene: fn(&mut State), label: &str) -> (f64, f64) {
     let (mut rt, machine) = shown_in(scene);
-    rt.poll = Some(counting_poll);
     frames(&mut rt, 5);
     let pane = panes(&rt)[0];
     let rows = rt.state.terminal.pane(pane).unwrap().session.screen.size.rows as usize;
@@ -622,11 +609,10 @@ fn budget(scene: fn(&mut State), label: &str) -> (f64, f64) {
     );
     let top_p99 = report(&format!("{label}: 300 full-screen redraws"), &mut top);
 
-    rt.poll = Some(counting_poll);
     frames(&mut rt, 5);
-    TERMINAL_CHANGES.store(0, std::sync::atomic::Ordering::SeqCst);
+    let rested = rt.state.terminal.changes;
     frames(&mut rt, 120);
-    let idle = TERMINAL_CHANGES.load(std::sync::atomic::Ordering::SeqCst);
+    let idle = rt.state.terminal.changes - rested;
     println!("frames the terminal asked for at rest: {idle}");
     assert_eq!(idle, 0);
     (cat_p99, top_p99)

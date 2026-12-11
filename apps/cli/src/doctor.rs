@@ -460,7 +460,7 @@ fn handshake(addr: SocketAddr, token: Option<String>) -> Option<Answer> {
     })
 }
 
-/// The running commander's network, if one on this machine answers on `port`.
+/// The running commander's network and accounts, if one on this machine answers on `port`.
 fn network(port: u16, data_dir: &Path) -> Vec<Finding> {
     let Some(commander) = ftll_link::pairing::local_token_near(data_dir)
         .into_iter()
@@ -473,18 +473,73 @@ fn network(port: u16, data_dir: &Path) -> Vec<Finding> {
         return Vec::new();
     };
     let answer = runtime.block_on(async {
-        tokio::time::timeout(PATIENCE, crate::trust::network(port, &commander))
+        tokio::time::timeout(PATIENCE, crate::trust::checkup(port, &commander))
             .await
             .ok()
             .flatten()
     });
-    match answer {
-        None => Vec::new(),
-        Some(Err(error)) => vec![note(format!(
+    let Some(checkup) = answer else {
+        return Vec::new();
+    };
+    let mut findings = match checkup.network {
+        Err(error) => vec![note(format!(
             "The commander didn't say how other machines reach it: {error}."
         ))],
-        Some(Ok(network)) => network_findings(&network),
+        Ok(network) => network_findings(&network),
+    };
+    // S5
+    findings.extend(match checkup.accounts {
+        Err(error) => vec![note(format!("The commander didn't list its accounts: {error}."))],
+        Ok(accounts) => account_findings(&accounts),
+    });
+    findings
+}
+
+/// The commander's accounts by name and state, never a value. A login that needs a person is a
+/// note: the machine itself is fine.
+fn account_findings(accounts: &[ftll_protocol::credential::Account]) -> Vec<Finding> {
+    use ftll_protocol::credential::{Applied, State, provider_name};
+    if accounts.is_empty() {
+        return vec![ok(
+            "The commander keeps no provider accounts; agents use what each machine's OpenCode has. \
+             Add one with `ftll accounts add-key PROVIDER`."
+                .into(),
+        )];
     }
+    accounts
+        .iter()
+        .map(|account| {
+            // An endpoint is its own provider, named by its label.
+            let whose = match account.kind {
+                ftll_protocol::credential::Kind::Endpoint => "endpoint".to_owned(),
+                _ => format!("{} account", provider_name(&account.integration)),
+            };
+            let name = format!(
+                "The {whose} {}{}",
+                account.label,
+                if account.active { " (in use)" } else { "" }
+            );
+            let failed: Vec<&str> = account
+                .machines
+                .iter()
+                .filter(|m| matches!(m.applied, Applied::Failed { .. }))
+                .map(|m| m.machine.as_str())
+                .collect();
+            match &account.state {
+                State::NeedsSignIn { reason } => note(format!("{name} needs signing in again: {reason}.")),
+                State::Rejected { reason } => note(format!("{name} was refused: {reason}.")),
+                State::Expiring => note(format!("{name} expires soon; sign in again before it does.")),
+                State::Ok if !failed.is_empty() => {
+                    note(format!("{name} is fine, but didn't reach {}.", failed.join(", ")))
+                }
+                State::Ok => ok(format!(
+                    "{name} is fine, on {} machine{}.",
+                    account.machines.len(),
+                    if account.machines.len() == 1 { "" } else { "s" }
+                )),
+            }
+        })
+        .collect()
 }
 
 /// What `machine.network` says, in sentences.
@@ -902,6 +957,65 @@ mod tests {
     use super::*;
 
     // Git actions
+    #[test]
+    fn accounts_read_by_name_and_state_never_a_value() {
+        use ftll_protocol::credential::{Account, Applied, Kind, OnMachine, State};
+        let account = |label: &str, state: State, applied: Applied| Account {
+            id: ftll_protocol::credential::AccountId(format!("acc_{label}")),
+            integration: "openai".into(),
+            method: None,
+            label: label.into(),
+            kind: Kind::Key,
+            scope: Default::default(),
+            state,
+            version: 1,
+            created_at: 0,
+            updated_at: 0,
+            last_used_at: None,
+            expires_at: None,
+            active: label == "Work",
+            machines: vec![OnMachine {
+                machine: "sat-a".into(),
+                applied,
+                active: label == "Work",
+            }],
+            endpoint: None,
+            origin: None,
+        };
+        let findings = account_findings(&[
+            account("Work", State::Ok, Applied::Applied),
+            account(
+                "Home",
+                State::NeedsSignIn {
+                    reason: "the refresh was refused".into(),
+                },
+                Applied::Applied,
+            ),
+            account("Lab", State::Ok, Applied::Failed { reason: "x".into() }),
+        ]);
+        let lines: Vec<(Verdict, &str)> = findings
+            .iter()
+            .map(|f| (f.verdict, f.sentence.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (
+                    Verdict::Ok,
+                    "The OpenAI account Work (in use) is fine, on 1 machine."
+                ),
+                (
+                    Verdict::Note,
+                    "The OpenAI account Home needs signing in again: the refresh was refused."
+                ),
+                (
+                    Verdict::Note,
+                    "The OpenAI account Lab is fine, but didn't reach sat-a."
+                ),
+            ]
+        );
+    }
+
     #[test]
     fn the_github_cli_is_a_note_unless_signed_in() {
         let bin = Path::new("/opt/bin/gh");

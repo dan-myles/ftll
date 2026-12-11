@@ -135,6 +135,7 @@ fn read(
         artifact,
         text: Some(text.into()),
         comments,
+        tasks: Vec::new(),
     }
 }
 

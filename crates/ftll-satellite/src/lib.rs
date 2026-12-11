@@ -466,6 +466,7 @@ where
         orchestrator.clone(),
         Some(applier.clone()),
         uplink_slot.clone(),
+        orchestrator.logins.clone(),
     );
     tokio::spawn(credentials.clone().watch(credentials::SCAN));
     let server = Arc::new(

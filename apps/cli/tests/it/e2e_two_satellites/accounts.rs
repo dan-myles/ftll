@@ -434,6 +434,37 @@ async fn an_endpoint_added_once_on_the_commander_answers_a_thread_on_another_sat
         );
     }
 
+    // S5: sat-b reports the run with its next scan (every 30 s), and `ftll doctor` on the
+    // commander lists the account by name and state.
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        let Ok(Reply::Account(credential::Reply::Accounts { accounts })) =
+            client.command(Command::Account(credential::Command::List)).await
+        else {
+            panic!("accounts")
+        };
+        if let Some(used) = accounts.iter().find_map(|a| a.last_used_at) {
+            println!("last_used_at reported: {used}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "sat-b never reported the account used");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let doctor = Process::new(FTLL)
+        .args(["doctor", "--port", &addr.port().to_string(), "--data-dir"])
+        .arg(root.join("commander"))
+        .env(KEYCHAIN.0, KEYCHAIN.1)
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&doctor.stdout).into_owned();
+    let line = report
+        .lines()
+        .find(|line| line.contains("endpoint E2E gateway"))
+        .unwrap_or_else(|| panic!("doctor lists the account: {report}"));
+    println!("ftll doctor: {line}");
+    assert!(line.contains("is fine, on 2 machines"), "{line}");
+    assert!(!report.contains(&endpoint.key));
+
     // No file or log under the commander's or either satellite's folder holds the key.
     drop(satellites);
     let mut every = Vec::new();

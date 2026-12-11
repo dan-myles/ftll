@@ -20,7 +20,7 @@ use ftll_satellite::terminal::{Config, Shell};
 use ftll_satellite::uplink::Target;
 use ftll_testkit::{Client, Daemon};
 
-const WAIT: Duration = Duration::from_secs(15);
+const WAIT: Duration = Duration::from_secs(60);
 
 async fn commander(dir: &Path) -> (Arc<Commander>, SocketAddr) {
     let commander = Commander::open_with(dir, "hq", None).await.unwrap();

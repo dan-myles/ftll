@@ -129,6 +129,7 @@ async fn workers_on_two_satellites_race_for_a_task_one_wins_and_the_board_keeps_
             priority: None,
             labels: vec!["login".into()],
             depends_on,
+            artifacts: Vec::new(),
         });
         assert_eq!(app.command(create).await, Ok(Reply::Accepted));
     }
@@ -279,6 +280,7 @@ async fn workers_on_two_satellites_race_for_a_task_one_wins_and_the_board_keeps_
         priority: Some(0),
         labels: Vec::new(),
         depends_on: Vec::new(),
+        artifacts: Vec::new(),
     });
     assert_eq!(app.command(create).await, Ok(Reply::Accepted));
     let past = ftll_store::now() - 31 * 60_000;

@@ -1170,11 +1170,15 @@ fn run_machines(args: Vec<String>) -> Result<(), Failure> {
 
 /// Sends `command` on `link` and keeps the link open.
 pub(crate) async fn request(link: &Link, command: machine::Command) -> Result<Reply, Failure> {
+    ask(link, Command::Machine(command)).await
+}
+
+async fn ask(link: &Link, command: Command) -> Result<Reply, Failure> {
     let id = RequestId(format!(
         "cli_{}",
         pairing::base32::encode(&pairing::random::<10>())
     ));
-    let request = ClientRequest::new(id, Request::Command(Command::Machine(command)));
+    let request = ClientRequest::new(id, Request::Command(command));
     link.request::<_, Reply>(&request)
         .await
         .map_err(|error| match error {
@@ -1183,20 +1187,36 @@ pub(crate) async fn request(link: &Link, command: machine::Command) -> Result<Re
         })
 }
 
-/// The commander's network, for `ftll doctor`: `None` when nothing answers.
-pub async fn network(port: u16, data_dir: &Path) -> Option<Result<machine::Network, String>> {
+/// What `ftll doctor` asks the commander on this machine.
+pub struct Checkup {
+    pub network: Result<machine::Network, String>,
+    // S5
+    pub accounts: Result<Vec<ftll_protocol::credential::Account>, String>,
+}
+
+/// The commander's network and accounts, for `ftll doctor`: `None` when nothing answers.
+pub async fn checkup(port: u16, data_dir: &Path) -> Option<Checkup> {
+    use ftll_protocol::credential;
     let local = Local {
         port,
         data_dir: data_dir.to_owned(),
     };
     let link = local.link("ftll doctor").await.ok()?;
-    let reply = request(&link, machine::Command::Network).await;
-    link.close("done");
-    Some(match reply {
+    let said = |failure: Failure| match failure {
+        Failure::Failed(message) | Failure::Usage(message) => message,
+    };
+    let network = match request(&link, machine::Command::Network).await {
         Ok(Reply::Network { network }) => Ok(network),
         Ok(other) => Err(format!("the commander answered {other:?}")),
-        Err(Failure::Failed(message) | Failure::Usage(message)) => Err(message),
-    })
+        Err(failure) => Err(said(failure)),
+    };
+    let accounts = match ask(&link, Command::Account(credential::Command::List)).await {
+        Ok(Reply::Account(credential::Reply::Accounts { accounts })) => Ok(accounts),
+        Ok(other) => Err(format!("the commander answered {other:?}")),
+        Err(failure) => Err(said(failure)),
+    };
+    link.close("done");
+    Some(Checkup { network, accounts })
 }
 
 #[cfg(test)]

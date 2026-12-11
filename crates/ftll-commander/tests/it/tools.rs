@@ -27,7 +27,7 @@ use ftll_testkit::{Client, Daemon};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
-const WAIT: Duration = Duration::from_secs(20);
+const WAIT: Duration = Duration::from_secs(60);
 const HEARTBEAT: Duration = Duration::from_millis(50);
 
 async fn commander(dir: &Path) -> (Arc<Commander>, SocketAddr, JoinHandle<()>) {

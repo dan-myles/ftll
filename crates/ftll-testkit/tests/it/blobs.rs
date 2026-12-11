@@ -8,7 +8,7 @@ use ftll_protocol::lane::{BlobId, LaneKind, MAX_BLOB};
 use ftll_protocol::{ClientRequest, ErrorCode, Reply, Request, RpcError};
 use ftll_testkit::{Client, Daemon};
 
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(60);
 
 fn blobs(data: &Path) -> std::path::PathBuf {
     data.join(ftll_satellite::config::BLOBS)

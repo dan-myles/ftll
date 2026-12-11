@@ -206,6 +206,28 @@ pub fn connect(s: &mut State) {
     s.connect();
 }
 
+/// S5: a machine restored from an older backup: what it said, and Mirror again; then its
+/// confirmation.
+pub fn diverged(s: &mut State) {
+    screen(s);
+    if let Some(fleet) = s.store.fleet.as_mut()
+        && let Some(studio) = fleet
+            .machines
+            .iter_mut()
+            .find(|m| m.machine.id.as_str() == "studio")
+    {
+        studio.machine.diverged = Some(ftll_protocol::machine::Diverged {
+            mirrored: ftll_protocol::Seq(4_812),
+            reason: "its log is at event 3,960, behind the 4,812 mirrored here".into(),
+        });
+    }
+}
+
+pub fn remirror(s: &mut State) {
+    diverged(s);
+    s.ask_remirror("studio".into());
+}
+
 pub fn rename(s: &mut State) {
     screen(s);
     s.start_machine_rename("studio".into());

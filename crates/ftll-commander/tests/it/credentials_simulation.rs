@@ -231,6 +231,9 @@ impl Up for SimUp {
                         .map_err(|e| e.message)
                 }
                 Uplink::Captured { .. } => Err("captures are driven by the simulation".to_owned()),
+                Uplink::Used { used } => vault::used(hub.core(), &from, &used, now)
+                    .map(|()| Reply::Accepted)
+                    .map_err(|e| e.message),
             }
         })();
         Box::pin(async move { answer })
@@ -326,6 +329,7 @@ impl Sim {
                 index,
                 now: self.now.clone(),
             }),
+            Arc::default(),
         )
     }
 

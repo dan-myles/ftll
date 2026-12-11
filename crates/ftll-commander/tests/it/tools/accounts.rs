@@ -612,6 +612,7 @@ async fn a_login_handed_up_before_its_machine_dies_is_kept_once_and_released_aft
             daemon.orchestrator.clone(),
             Some(daemon.loadout.clone()),
             daemon.uplink.clone(),
+            daemon.orchestrator.logins.clone(),
         );
     }
     assert!(
@@ -682,5 +683,106 @@ async fn a_satellite_its_commander_no_longer_takes_forgets_every_account() {
         world.backend(0).credential_ids(),
         ["cred_theirs"],
         "what isn't FTLL's stays"
+    );
+}
+
+/// S5: a run that fails on a refused key says so in the account's words, not the provider's;
+/// once OpenCode says the login is broken, with its reason. Each run marks its account used,
+/// which the machine reports with its next scan.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_failing_on_its_login_names_the_account_and_every_run_marks_it_used() {
+    use ftll_protocol::{ThreadId, TurnItemBody};
+    let mut world = World::new(&["s1"]).await;
+    let work = added(
+        world
+            .account("add", add_key("openai", "Work", "sk-openai-s5-UNIQUEVALUE-0005"))
+            .await,
+    );
+    world.holds(0, &[("openai", "s5-UNIQUEVALUE", true)]).await;
+    assert_eq!(work.last_used_at, None);
+
+    let (orchestrator, credentials) = {
+        let daemon = &world.satellites[0].0;
+        (daemon.orchestrator.clone(), daemon.credentials.clone())
+    };
+    let mut client = Client::connect(world.satellites[0].0.addr).await;
+    let folder = world.root.join("project");
+    std::fs::create_dir_all(&folder).unwrap();
+    let Ok(Reply::Project { project }) = client
+        .command(Command::ProjectAdd {
+            path: folder.to_str().unwrap().into(),
+        })
+        .await
+    else {
+        panic!("a project")
+    };
+    let Ok(Reply::Thread { thread }) = client
+        .command(Command::ThreadCreate {
+            project: project.id,
+            title: None,
+            model: Some("openai/gpt-5".into()),
+            workspace: Default::default(),
+        })
+        .await
+    else {
+        panic!("a thread")
+    };
+    // The error items of `thread`'s run number `runs`, once it has ended.
+    let errors_after = async |client: &mut Client, thread: &ThreadId, runs: usize| -> Vec<String> {
+        client
+            .command(Command::MessageSend {
+                thread: thread.clone(),
+                text: "refused login".into(),
+                attachments: Vec::new(),
+                delivery: Default::default(),
+            })
+            .await
+            .unwrap();
+        until("the run to fail", async || {
+            let id = thread.clone();
+            let snapshot = orchestrator
+                .read(move |store| store.thread_snapshot(&id))
+                .await
+                .unwrap()
+                .unwrap();
+            (snapshot.runs.len() == runs && snapshot.runs.iter().all(|r| r.ended_at.is_some())).then(|| {
+                snapshot
+                    .items
+                    .iter()
+                    .filter_map(|item| match &item.body {
+                        TurnItemBody::Error { message } => Some(message.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+        })
+        .await
+    };
+
+    let errors = errors_after(&mut client, &thread.id, 1).await;
+    assert_eq!(
+        errors,
+        ["OpenAI refused the key Work. Replace it in Accounts."],
+        "the account's words, not {:?}",
+        ftll_testkit::REFUSED_LOGIN
+    );
+    // The scan reports the use; the commander shows it.
+    credentials.scan().await;
+    let used = world.list().await[0].last_used_at;
+    assert!(used.is_some(), "a run on it marks it used");
+
+    // OpenCode says the login is broken: the next failure gives its reason.
+    let local = world.copies(0)[0].0.clone();
+    world
+        .backend(0)
+        .broken
+        .lock()
+        .unwrap()
+        .insert(local, "the key was revoked".into());
+    credentials.scan().await;
+    let errors = errors_after(&mut client, &thread.id, 2).await;
+    assert_eq!(
+        errors.last().map(String::as_str),
+        Some("OpenAI refused the key Work (the key was revoked). Replace it in Accounts.")
     );
 }

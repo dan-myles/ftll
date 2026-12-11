@@ -390,6 +390,17 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
         };
         facts = facts.child(fact(th, format!("machine-config-{id}"), status, words, ink));
     }
+    // S5: a machine whose history went backwards mirrors nothing new until a person says so.
+    // The machine's own words go in the confirmation, where there's room for them.
+    if machine.diverged.is_some() {
+        facts = facts.child(fact(
+            th,
+            format!("machine-diverged-{id}"),
+            Some(Status::Failed),
+            "Its history went backwards".to_owned(),
+            th.ink,
+        ));
+    }
     // Revoking is for paired machines: the commander's own satellite has no device to revoke.
     let device = fleet(s).and_then(|f| {
         f.devices
@@ -403,6 +414,14 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
             theme::button(th, &format!("rename-{id}"), "Rename", Tone::Quiet).on_press({
                 let id = id.clone();
                 move |s: &mut State| s.start_machine_rename(id.clone())
+            }),
+        );
+    }
+    if admin && renaming.is_none() && machine.diverged.is_some() {
+        foot = foot.child(
+            theme::button(th, &format!("remirror-{id}"), "Mirror again", Tone::Secondary).on_press({
+                let id = id.clone();
+                move |s: &mut State| s.ask_remirror(id.clone())
             }),
         );
     }

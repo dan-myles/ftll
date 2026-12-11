@@ -311,6 +311,7 @@ pub async fn seed(ctx: &Ctx, target: ProjectId, key: String, boot: Bootstrap) ->
                         priority: task.priority,
                         labels: task.labels,
                         depends_on: Vec::new(),
+                        artifacts: Vec::new(),
                     };
                     let outcome = super::board::apply(&mut inner.core, &request, &who, &target, op)?;
                     made.extend(outcome.task.map(|t| t.seq));

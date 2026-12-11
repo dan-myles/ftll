@@ -4,8 +4,8 @@
 
 use ftll_client::{Topic, Update};
 use ftll_protocol::hub::board::{
-    BoardPage, BoardView, LabelCount, Lease, Post, PostKind, Review, Summary, Tab, Task, TaskDetail, TaskRef,
-    TaskStatus, Waiting,
+    BoardPage, BoardView, LabelCount, Lease, LinkedArtifact, Post, PostKind, Review, Summary, Tab, Task,
+    TaskDetail, TaskRef, TaskStatus, Waiting,
 };
 use ftll_protocol::{ProjectId, StreamItem};
 
@@ -28,6 +28,7 @@ fn task(seq: u64, title: &str, status: TaskStatus, priority: u8, labels: &[&str]
         review: None,
         created_at: SCENE_EPOCH - ago * MIN - 3_600_000,
         updated_at: SCENE_EPOCH - ago * MIN,
+        artifacts: Vec::new(),
     }
 }
 
@@ -343,6 +344,17 @@ pub fn task_detail(s: &mut State) {
             title: "Unblock dependents in the same transaction".into(),
             status: TaskStatus::Todo,
         }],
+        // S5: one artifact published, one not yet.
+        artifacts: vec![
+            LinkedArtifact {
+                slug: "board-paging".into(),
+                title: Some("How the Board pages".into()),
+            },
+            LinkedArtifact {
+                slug: "facet-bench".into(),
+                title: None,
+            },
+        ],
     });
     show(s, p);
 }

@@ -17,6 +17,7 @@ parley.workspace = true
 png.workspace = true
 tokio = { workspace = true, features = ["time", "sync"] }
 tracing.workspace = true
+usvg.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

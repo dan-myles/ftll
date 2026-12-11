@@ -4,8 +4,8 @@
 //! afterwards the commander's current revision of that file has the line, and so does the file in
 //! the commander's memory folder.
 //!
-//! Runs on `opencode/big-pickle` unless `FTLL_E2E_MODEL` names another; when OpenCode's free tier
-//! is spent it says "skipped: free tier limit" instead of failing. Ignored by default:
+//! Runs on `FTLL_E2E_MODEL`, else the user's gateway through BYOK (`e2e_board::model_for`), else
+//! `opencode/big-pickle`; when OpenCode's free tier is spent it says "skipped: free tier limit" instead of failing. Ignored by default:
 //! `scripts/e2e/memory.sh`, or `cargo test -p ftll-cli --test it e2e_memory:: -- --ignored
 //! --nocapture`.
 
@@ -20,9 +20,9 @@ use ftll_protocol::machine::{self, MachineStatus};
 use ftll_protocol::placement::{self, Place};
 use ftll_protocol::{Command, Reply, RunOutcome};
 use ftll_testkit::Client;
-use ftll_testkit::fleet::{COMMANDER_LISTENING, LISTENING, spawn};
+use ftll_testkit::fleet::{COMMANDER_LISTENING, KEYCHAIN, LISTENING, spawn};
 
-use super::e2e_delegate::{Finished, MODEL, Stopping, command, finished, free_tier_spent, local_auth};
+use super::e2e_delegate::{Finished, Stopping, command, finished, free_tier_spent, local_auth};
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
 const LINE: &str = "FTLL memory e2e: the build runs with cargo, and the tests with cargo test.";
@@ -30,13 +30,13 @@ const LINE: &str = "FTLL memory e2e: the build runs with cargo, and the tests wi
 #[tokio::test]
 #[ignore = "needs opencode 2.x on PATH, and network access for a hosted model"]
 async fn an_agent_appends_one_exact_line_to_a_memory_fact() {
-    let model = std::env::var("FTLL_E2E_MODEL").unwrap_or_else(|_| MODEL.into());
     let root = tempfile::tempdir().unwrap();
     let mut commander = Process::new(FTLL);
     commander
         .args(["commander", "--port", "0", "--name", "commander", "--data-dir"])
         .arg(root.path().join("commander"))
-        .env("RUST_LOG", "warn,ftll_commander::tools=info");
+        .env("RUST_LOG", "warn,ftll_commander::tools=info")
+        .env(KEYCHAIN.0, KEYCHAIN.1);
     let (commander, addr) = spawn(commander, COMMANDER_LISTENING, "ftll commander").unwrap();
     let _commander = Stopping(commander);
     let mut satellite = Process::new(FTLL);
@@ -45,7 +45,8 @@ async fn an_agent_appends_one_exact_line_to_a_memory_fact() {
         .arg(addr.to_string())
         .arg("--data-dir")
         .arg(root.path().join("sat-1"))
-        .env("RUST_LOG", "warn");
+        .env("RUST_LOG", "warn")
+        .env(KEYCHAIN.0, KEYCHAIN.1);
     let (satellite, _) = spawn(satellite, LISTENING, "sat-1").expect("the satellite starts");
     let _satellite = Stopping(satellite);
     let auth = local_auth(&root.path().join("commander"));
@@ -62,6 +63,8 @@ async fn an_agent_appends_one_exact_line_to_a_memory_fact() {
         assert!(Instant::now() < deadline, "the satellite registers");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    // S5: the user's gateway through BYOK when its file is there.
+    let model = super::e2e_board::model_for(addr, &root.path().join("commander"), &mut client).await;
     let folder = root.path().join("app");
     std::fs::create_dir_all(&folder).unwrap();
     let Reply::Project { project } = command(

@@ -125,6 +125,64 @@ async fn agents_publish_versions_and_the_user_reviews_them() {
     let info = decoder.read_info().unwrap();
     assert_eq!((info.info().width, info.info().height), (1200, 1100));
 
+    // S5: a task links it and one not published yet; each side shows the other.
+    let task = Command::Board(ftll_protocol::hub::board::Command::TaskCreate {
+        project: project.id.clone(),
+        title: "Review the login page".into(),
+        body: String::new(),
+        priority: None,
+        labels: Vec::new(),
+        depends_on: Vec::new(),
+        artifacts: vec!["login-shot".into(), "login-notes".into()],
+    });
+    assert_eq!(app.command(task).await, Ok(Reply::Accepted));
+    let (detail, error) = agent(
+        &mut app,
+        &commander,
+        &worker,
+        "project_board",
+        json!({ "action": "get_task", "task": "#1" }),
+    )
+    .await;
+    assert!(!error, "{detail}");
+    assert_eq!(
+        json_of(&detail)["artifacts"],
+        json!([{ "slug": "login-notes" }, { "slug": "login-shot", "title": "Login page" }])
+    );
+    let wire::Reply::Artifact { tasks, .. } = read(&mut app, &project, "login-shot", None).await else {
+        panic!("an artifact");
+    };
+    assert_eq!(
+        tasks
+            .iter()
+            .map(|t| (t.seq, t.title.as_str()))
+            .collect::<Vec<_>>(),
+        [(1, "Review the login page")]
+    );
+    // An update replaces the list; a slug that isn't one is refused.
+    let (refused, error) = agent(
+        &mut app,
+        &commander,
+        &worker,
+        "project_board",
+        json!({ "action": "update_task", "task": "#1", "artifacts": ["Not A Slug"] }),
+    )
+    .await;
+    assert!(error && refused.contains("isn't a slug"), "{refused}");
+    let (_, error) = agent(
+        &mut app,
+        &commander,
+        &worker,
+        "project_board",
+        json!({ "action": "update_task", "task": "#1", "artifacts": [] }),
+    )
+    .await;
+    assert!(!error);
+    let wire::Reply::Artifact { tasks, .. } = read(&mut app, &project, "login-shot", None).await else {
+        panic!("an artifact");
+    };
+    assert!(tasks.is_empty(), "{tasks:?}");
+
     // A path out of the checkout goes nowhere.
     std::fs::write(root.path().join("secret.png"), &png[..64]).unwrap();
     for escape in ["../secret.png", "/etc/hosts"] {

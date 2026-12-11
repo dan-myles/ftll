@@ -56,6 +56,8 @@ pub struct Opened {
     pub version: Version,
     pub text: Option<String>,
     pub comments: Vec<Comment>,
+    /// The Board tasks that link it (S5).
+    pub tasks: Vec<ftll_protocol::hub::board::TaskRef>,
 }
 
 /// What a picture shows: an image's blob, or an HTML version's preview in a theme.
@@ -258,6 +260,15 @@ impl State {
     pub fn close_artifacts(&mut self) {
         self.hub.artifacts.shown = false;
         self.hub.artifacts.expanded = false;
+    }
+
+    // S5: tasks link artifacts
+    /// Opens Board task `seq`, one that links the open artifact, in place of the Artifacts tab.
+    pub fn artifact_open_task(&mut self, seq: u64) {
+        self.close_artifacts();
+        self.board_tab(ftll_protocol::hub::board::Tab::Tasks);
+        self.show_board(true);
+        self.board_open(Some(seq));
     }
 
     /// Whether the open swarm page shows its Artifacts tab, so its chat is hidden.
@@ -610,6 +621,7 @@ impl State {
                     version: shown,
                     text,
                     comments,
+                    tasks,
                     ..
                 })),
             ) if current(&p)
@@ -635,6 +647,7 @@ impl State {
                     version: shown.clone(),
                     text: text.clone(),
                     comments: comments.clone(),
+                    tasks: tasks.clone(),
                 });
             }
             (Asked::Read(p, slug, version), Err(error))

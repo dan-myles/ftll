@@ -21,6 +21,7 @@ impl State {
         m.pair.is_some()
             || m.approve.is_some()
             || m.revoke.is_some()
+            || m.remirror.is_some()
             || m.connect.is_some()
             || m.picker.is_some()
             // SSH bootstrap (P2)
@@ -35,6 +36,7 @@ impl State {
         m.pair = None;
         m.approve = None;
         m.revoke = None;
+        m.remirror = None;
         m.connect = None;
         m.picker = None;
         // SSH bootstrap (P2)
@@ -258,6 +260,38 @@ fn revoke(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
+/// S5: mirroring again a machine whose history went backwards.
+fn remirror(s: &State, th: &Theme) -> Option<El> {
+    let id = s.machines.remirror.as_ref()?;
+    let name = super::name_of(s, id);
+    let head = format!("Mirror {name} again?");
+    let said = fleet(s)
+        .and_then(|f| f.machines.iter().find(|m| &m.machine.id == id))
+        .and_then(|m| m.machine.diverged.as_ref())
+        .map(|d| format!("It says {}. ", d.reason))
+        .unwrap_or_default();
+    let body = format!(
+        "Its history went backwards, as after restoring an older backup. {said}The commander sets its copy aside \
+         (kept on disk, with the history only it holds) and copies this machine's threads again from the start. \
+         Until then they leave the list."
+    );
+    Some(
+        col()
+            .key("remirror-dialog")
+            .role("dialog")
+            .label(head.clone())
+            .w(size::DIALOG)
+            .gap(space::X3)
+            .child(title(th, head))
+            .child(text::para(th, body, text::READ).color(th.ink2))
+            .child(buttons(vec![
+                theme::button_keys(th, "remirror-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
+                    .on_press(State::cancel_remirror),
+                theme::button(th, "remirror-yes", "Mirror again", Tone::Secondary).on_press(State::remirror),
+            ])),
+    )
+}
+
 fn connect(s: &State, th: &Theme) -> Option<El> {
     let connect = s.machines.connect.as_ref()?;
     let busy = connect.busy.is_some();
@@ -348,6 +382,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         .or_else(|| pair(s, th))
         .or_else(|| approve(s, th))
         .or_else(|| revoke(s, th))
+        .or_else(|| remirror(s, th))
         .or_else(|| connect(s, th))
         // SSH bootstrap (P2)
         .or_else(|| super::ssh::view(s, th));

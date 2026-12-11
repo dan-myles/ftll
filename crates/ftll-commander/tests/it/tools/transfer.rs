@@ -133,6 +133,7 @@ async fn a_running_commander_exports_imports_equal_and_a_moved_one_stays_stopped
             priority: None,
             labels: vec!["login".into()],
             depends_on: Vec::new(),
+            artifacts: Vec::new(),
         });
         assert_eq!(app.command(create).await, Ok(Reply::Accepted));
     }

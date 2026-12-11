@@ -145,3 +145,45 @@ fn what_on_the_board_waits_on_you_is_in_the_one_count_the_rail_row_and_page_show
     assert_eq!(crate::sidebar::list::waiting_on_you(&rt.state), 3);
     assert_eq!(rt.state.orchestrators[0].waiting, 3);
 }
+
+/// S5: a task's detail opens an artifact it links in the Artifacts tab and asks to read it, and
+/// the artifact's own head opens a task that links it back on the Board. One not published yet
+/// shows as such and opens nothing.
+#[test]
+fn a_task_and_the_artifacts_it_links_open_each_other() {
+    use ftll_protocol::hub::artifact;
+    let (mut rt, recorder) = runtime(crate::hub::board::scenes::task_detail);
+    assert!(
+        rt.find("board-artifact-facet-bench").is_some(),
+        "the unpublished one shows"
+    );
+    press(&mut rt, "board-artifact-board-paging");
+    rt.update(|s: &mut State, _| {
+        assert!(
+            s.hub.artifacts.shown && !s.hub.board.shown,
+            "the Artifacts tab, not the Board"
+        );
+        assert_eq!(s.hub.artifacts.pick.as_deref(), Some("board-paging"));
+    });
+    let sent = recorder.sent.lock().unwrap().clone();
+    assert!(
+        sent.iter().any(|c| matches!(
+            c,
+            Command::Artifact(artifact::Command::Read { slug, .. }) if slug == "board-paging"
+        )),
+        "{sent:?}"
+    );
+
+    // From an artifact's head to a task that links it.
+    rt.update(|s: &mut State, _| crate::hub::artifacts::scenes::markdown(s));
+    rt.frame(4.0 / 60.0);
+    press(&mut rt, "artifact-task-14");
+    rt.update(|s: &mut State, _| {
+        assert!(
+            s.hub.board.shown && !s.hub.artifacts.shown,
+            "the Board, not the Artifacts tab"
+        );
+    });
+    let view = recorder.view();
+    assert_eq!((view.tab, view.open), (board::Tab::Tasks, Some(14)));
+}

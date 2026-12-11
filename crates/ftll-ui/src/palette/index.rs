@@ -131,12 +131,21 @@ fn score(hay: &[u8], name: usize, query: &[u8]) -> Option<u32> {
         }
         return Some(s);
     }
-    // Otherwise the characters in order, each at the first place it fits, preferring a word
-    // start just ahead.
+    // Otherwise the characters in order, all within the name, or else all within the detail:
+    // never some from each, so "event" doesn't find "Previous thread" by its group's n and t.
+    if let Some(s) = scattered(&hay[..name.min(hay.len())], query) {
+        return Some(s);
+    }
+    let detail = hay.get(name + 1..).filter(|detail| !detail.is_empty())?;
+    scattered(detail, query).map(|s| s.min(DETAIL_CEILING - 1))
+}
+
+/// The characters of `query` in `hay` in order, each at the first place it fits, preferring a
+/// word start just ahead.
+fn scattered(hay: &[u8], query: &[u8]) -> Option<u32> {
     let mut s: u32 = 100;
     let mut at = 0;
     let mut last: Option<usize> = None;
-    let mut in_detail = false;
     for &q in query {
         let rest = &hay[at..];
         let next = rest.iter().position(|&h| h == q)? + at;
@@ -162,7 +171,6 @@ fn score(hay: &[u8], name: usize, query: &[u8]) -> Option<u32> {
         if joined {
             point += 25;
         }
-        in_detail |= pick >= name;
         // Letters far apart read as a worse match than letters close together.
         let gap = pick - last.map_or(0, |l| l + 1);
         s += point;
@@ -170,7 +178,7 @@ fn score(hay: &[u8], name: usize, query: &[u8]) -> Option<u32> {
         last = Some(pick);
         at = pick + 1;
     }
-    Some(if in_detail { s.min(DETAIL_CEILING - 1) } else { s })
+    Some(s)
 }
 
 /// The byte ranges of `name` a query matches, for drawing them brighter: the query as one run
@@ -274,6 +282,15 @@ mod tests {
         );
         index.search(&q("marketing"), &mut out);
         assert_eq!(out.iter().map(|o| o.1).collect::<Vec<_>>(), [6, 4]);
+        // A match never takes some letters from the name and the rest from the detail.
+        index.push("Previous thread", "Navigation", 0);
+        index.search(&q("event"), &mut out);
+        assert!(
+            !out.iter().any(|o| o.1 == 7),
+            "\"event\" isn't prEVious thrEad + Navigation"
+        );
+        index.search(&q("navgtn"), &mut out);
+        assert!(out.iter().any(|o| o.1 == 7), "the detail alone still matches");
         assert_eq!(
             highlights("Run the migration", "mig"),
             vec![std::ops::Range { start: 8, end: 11 }]

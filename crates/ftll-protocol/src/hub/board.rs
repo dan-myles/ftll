@@ -21,6 +21,8 @@ pub const MAX_LABELS: usize = 10;
 pub const MAX_LABEL: usize = 40;
 /// The most tasks one task depends on.
 pub const MAX_DEPS: usize = 20;
+/// The most artifacts one task links (S5).
+pub const MAX_TASK_ARTIFACTS: usize = 16;
 /// The most tasks a project's Board holds.
 pub const MAX_TASKS: u64 = 100_000;
 /// The most tasks or posts one page carries.
@@ -171,6 +173,19 @@ pub struct Task {
     pub review: Option<Review>,
     pub created_at: Millis,
     pub updated_at: Millis,
+    // S5: tasks link artifacts
+    /// The swarm's artifacts it links, by slug, sorted. A slug may name one not published yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<String>,
+}
+
+/// An artifact a task links, as its detail shows it (S5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedArtifact {
+    pub slug: String,
+    /// Its title, once it is published.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// A task named by another's detail: its `#seq`, title and status.
@@ -196,6 +211,9 @@ pub struct TaskDetail {
     pub depends_on: Vec<TaskRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependents: Vec<TaskRef>,
+    // S5
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<LinkedArtifact>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -373,6 +391,9 @@ pub enum Command {
         labels: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         depends_on: Vec<u64>,
+        /// The swarm's artifacts it links, by slug (S5).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        artifacts: Vec<String>,
     },
     /// Move a task: a person may cancel it, reopen it (to do) or mark it done.
     #[serde(rename = "board.task_set_status")]
@@ -389,6 +410,9 @@ pub enum Command {
         project: ProjectId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         channel: Option<String>,
+        /// `post_kind` on the wire: `Request`'s own tag is `kind`, and a command's fields sit
+        /// beside it in one object (S5).
+        #[serde(rename = "post_kind")]
         kind: PostKind,
         body: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

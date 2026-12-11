@@ -29,6 +29,14 @@ transcript card ◀── blob (PNG) ◀── visual.render ◀── app ─�
   and the stylesheet's version. One key renders once, also when two clients ask at the same
   moment. Renders are blobs in the commander's blob store. Failures are remembered too, so a
   document that is too slow isn't tried on every redraw.
+- **Collected.** A transcript names a visual by its source, so a render is only a cache. The
+  commander records each render's blob and when it was last rendered or served, and every six
+  hours (and when it opens) removes those unused for a week. A render whose bytes are also an
+  artifact's body or a skill file stays. Asked for again, a collected render renders again.
+- **Text in FTLL's faces.** Blitz hands inline SVG to usvg with the machine's own fonts, so
+  before it draws a PNG, each inline SVG with text goes through usvg with Geist and Geist Mono
+  only and comes back with its text as paths (`ftll_visual::svgtext`). The browser page keeps
+  live text, in Geist through `@font-face`.
 - **Off the async threads.** Blitz runs on two render threads behind a bounded queue. A caller
   waits at most 10 s; a render that takes longer fails with that reason and its thread finishes
   on its own.

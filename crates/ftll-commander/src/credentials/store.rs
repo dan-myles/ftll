@@ -206,6 +206,16 @@ pub fn put(conn: &Connection, row: &Row) -> Result<()> {
     Ok(())
 }
 
+/// Moves `id`'s last use up to `at`, never back.
+pub fn used(conn: &Connection, id: &AccountId, at: Millis) -> Result<()> {
+    conn.execute(
+        "UPDATE credentials SET last_used_at = ?2
+         WHERE id = ?1 AND (last_used_at IS NULL OR last_used_at < ?2)",
+        params![id.as_str(), at],
+    )?;
+    Ok(())
+}
+
 /// Removes an account and everything about it but its release rows: a login a machine handed up
 /// for it must still go from that machine.
 pub fn delete(conn: &Connection, id: &AccountId) -> Result<()> {

@@ -15,6 +15,13 @@
 //! - **`visual.open`.** The page as a browser shows it, kept for [`LINK_TTL`] under an
 //!   unguessable token and served read-only at `GET /visual/<token>` on the commander's own port
 //!   (beside the webhooks), under a policy that runs and loads nothing.
+//! - **Collecting renders (S5).** A transcript names a visual by its source, never by a render,
+//!   so a render is a cache: each one is recorded (`visual_renders`) with when it was last
+//!   rendered or served, and [`collect`] removes those unused for [`RETAIN`], every
+//!   [`COLLECT_EVERY`] and when the commander opens. A render an artifact version or a loadout
+//!   names (the same bytes, so the same blob) stays, as does one the memory still hands out.
+//!   Stores and collection take one lock, so a blob just handed to a caller is never removed
+//!   under it; a render asked for again after it went is rendered again.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -44,6 +51,23 @@ const KEEP: usize = 512;
 const LINKS: usize = 64;
 /// Threads rendering at once.
 const THREADS: usize = 2;
+// S5: collecting renders
+/// How long an unused render is kept.
+pub const RETAIN: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// How often renders are collected.
+pub const COLLECT_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// The most renders one collection removes.
+const COLLECT_AT_MOST: usize = 1024;
+
+/// The renders' table. A step on main never changes.
+pub const VISUAL: ftll_store::Subject = ftll_store::Subject {
+    name: "visual",
+    steps: &[
+        // 1: each render's blob, and when it was last rendered or served.
+        "CREATE TABLE visual_renders (blob TEXT PRIMARY KEY, used_at INTEGER NOT NULL);",
+    ],
+    legacy: &[],
+};
 
 /// What one render came to.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,6 +89,8 @@ struct Page {
 struct State {
     done: HashMap<[u8; 32], Outcome>,
     order: VecDeque<[u8; 32]>,
+    /// Renders stored or served since the last collection, with when (S5).
+    uses: HashMap<ftll_protocol::lane::BlobId, Millis>,
     running: HashMap<[u8; 32], watch::Receiver<Option<Outcome>>>,
     links: HashMap<String, Page>,
     link_order: VecDeque<String>,
@@ -73,8 +99,14 @@ struct State {
 /// The commander's visuals: the renderer, what it has rendered, and the open links.
 pub struct Visuals {
     renderer: Renderer,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
     blobs: Blobs,
+    /// Held while a render is stored and recorded, and while renders are collected.
+    storing: Arc<Mutex<()>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn bad(message: impl Into<String>) -> RpcError {
@@ -112,13 +144,14 @@ impl Visuals {
     pub fn new(blobs: Blobs) -> Self {
         Self {
             renderer: Renderer::new(THREADS),
-            state: Mutex::default(),
+            state: Arc::default(),
             blobs,
+            storing: Arc::default(),
         }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.state)
     }
 
     /// `source` as a PNG blob: from memory when this key rendered before, joining a render of
@@ -130,8 +163,11 @@ impl Visuals {
         let key = key(source, theme, width);
         let (tx, mut rx) = {
             let mut state = self.lock();
-            if let Some(outcome) = state.done.get(&key) {
-                return outcome.clone();
+            if let Some(outcome) = state.done.get(&key).cloned() {
+                if let Ok(rendered) = &outcome {
+                    state.uses.insert(rendered.blob.clone(), now());
+                }
+                return outcome;
             }
             match state.running.get(&key) {
                 Some(rx) => (None, rx.clone()),
@@ -161,14 +197,18 @@ impl Visuals {
         let _clear = Clear(self, key);
         let job_source = source.clone();
         let blobs = self.blobs.clone();
+        let (storing, state) = (self.storing.clone(), self.state.clone());
         let outcome = self
             .renderer
             .run(move || {
                 let doc = document(&job_source, theme, width).map_err(RenderError::Failed)?;
                 let png = ftll_visual::render_blocking(&doc, theme, width)?;
+                // Stored and recorded as one step, so a collection never removes it in between.
+                let _storing = lock(&storing);
                 let blob = blobs
                     .store(&png.bytes)
                     .map_err(|e| RenderError::Failed(format!("storing it: {e}")))?;
+                lock(&state).uses.insert(blob.clone(), now());
                 Ok(Rendered {
                     blob,
                     width: png.width,
@@ -297,6 +337,84 @@ pub fn serve_page(commander: &Commander, path: &str) -> Option<String> {
         return None;
     }
     commander.visuals().page(token)
+}
+
+// S5: collecting renders
+/// Removes renders unused for [`RETAIN`] before `now` that nothing else names. Returns how many
+/// went. Runs on the blocking pool, under the core's lock.
+pub async fn collect(commander: &Arc<Commander>, now: Millis) -> Result<usize, RpcError> {
+    let me = commander.clone();
+    commander
+        .with(move |inner| {
+            let visuals = me.visuals();
+            let core = &inner.core;
+            let _storing = lock(&visuals.storing);
+            let mut state = visuals.lock();
+            let uses = std::mem::take(&mut state.uses);
+            let conn = core.conn();
+            let mut record = conn.prepare_cached(
+                "INSERT INTO visual_renders (blob, used_at) VALUES (?1, ?2)
+                 ON CONFLICT (blob) DO UPDATE SET used_at = MAX(used_at, excluded.used_at)",
+            )?;
+            for (blob, at) in &uses {
+                record.execute(rusqlite::params![blob.as_str(), at])?;
+            }
+            let before = now - RETAIN.as_millis() as Millis;
+            let old: Vec<String> = conn
+                .prepare_cached(
+                    "SELECT blob FROM visual_renders WHERE used_at < ?1 ORDER BY used_at LIMIT ?2",
+                )?
+                .query_map(rusqlite::params![before, COLLECT_AT_MOST as i64], |row| {
+                    row.get(0)
+                })?
+                .collect::<Result<_, _>>()?;
+            let mut forget = conn.prepare_cached("DELETE FROM visual_renders WHERE blob = ?1")?;
+            let mut removed = 0;
+            for text in old {
+                let Some(blob) = ftll_protocol::lane::BlobId::parse(&text) else {
+                    forget.execute([&text])?;
+                    continue;
+                };
+                // The same bytes as an artifact's body or a skill file: theirs now, kept.
+                let named = crate::hub::artifact::names_blob(conn, &blob)?
+                    || crate::loadout::names_blob(core, &blob)?;
+                if !named {
+                    match std::fs::remove_file(visuals.blobs.path(&blob)) {
+                        Ok(()) => removed += 1,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            tracing::warn!(%blob, %error, "could not remove an old render");
+                            continue;
+                        }
+                    }
+                    let State { done, order, .. } = &mut *state;
+                    done.retain(|_, outcome| !matches!(outcome, Ok(r) if r.blob == blob));
+                    order.retain(|key| done.contains_key(key));
+                }
+                forget.execute([blob.as_str()])?;
+            }
+            if removed > 0 {
+                tracing::info!(removed, "removed renders no one has asked for in a week");
+            }
+            Ok::<_, crate::Error>(removed)
+        })
+        .await
+        .map_err(|error| RpcError::new(ErrorCode::Internal, error.to_string()))
+}
+
+/// Collects renders now and every [`COLLECT_EVERY`], while the commander lives.
+pub async fn collect_every(commander: std::sync::Weak<Commander>, every: Duration) {
+    let mut tick = tokio::time::interval(every);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let Some(commander) = commander.upgrade() else {
+            return;
+        };
+        if let Err(error) = collect(&commander, now()).await {
+            tracing::warn!(%error, "could not collect old renders");
+        }
+    }
 }
 
 /// `ftll_visual`.

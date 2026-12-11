@@ -177,6 +177,14 @@ impl State {
         self.board_watch();
     }
 
+    // S5: tasks link artifacts
+    /// Opens artifact `slug`, one the open task links, in the swarm's Artifacts tab.
+    pub fn board_open_artifact(&mut self, slug: String) {
+        self.show_board(false);
+        self.open_artifacts();
+        self.artifact_pick(slug);
+    }
+
     /// Lets task `seq` go to review once more. Only a person can.
     pub fn board_grant(&mut self, seq: u64) {
         let Some(project) = self.hub.open.clone() else {

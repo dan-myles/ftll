@@ -532,3 +532,31 @@ fn adding_over_ssh_follows_the_commanders_steps_and_a_failure_says_what_to_fix()
     key(&mut rt, Key::Escape);
     assert!(rt.find("ssh-dialog").is_none());
 }
+
+/// S5: a machine whose history went backwards says so, and Mirror again asks first, then sends
+/// `machine.remirror` for it; Cancel sends nothing.
+#[test]
+fn a_diverged_machine_is_mirrored_again_only_once_confirmed() {
+    let (mut rt, recorder) = runtime(crate::machines::scenes::diverged);
+    assert!(
+        text(&rt, "machine-diverged-studio").is_some_and(|t| t.contains("history went backwards")),
+        "the tile says what happened"
+    );
+    let sent = recorder.sent.lock().unwrap().len();
+    press(&mut rt, "remirror-studio");
+    press(&mut rt, "remirror-cancel");
+    assert_eq!(
+        recorder.sent.lock().unwrap().len(),
+        sent,
+        "cancelled: nothing went"
+    );
+    press(&mut rt, "remirror-studio");
+    press(&mut rt, "remirror-yes");
+    assert_eq!(
+        last(&recorder),
+        Command::Machine(machine::Command::Remirror {
+            machine: "studio".into()
+        })
+    );
+    assert!(rt.find("remirror-dialog").is_none());
+}

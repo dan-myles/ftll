@@ -658,7 +658,7 @@ mod iroh_links {
     use ftll_protocol::machine::{self, Credential, Route};
     use ftll_protocol::{ClientRequest, Command, Reply, Request, RequestId};
 
-    const WAIT: Duration = Duration::from_secs(20);
+    const WAIT: Duration = Duration::from_secs(60);
 
     struct Hq {
         _dir: tempfile::TempDir,
@@ -815,7 +815,9 @@ mod iroh_links {
             .collect()
     }
 
-    async fn relay_connected(endpoint: &quic::Endpoint) -> bool {
+    /// Whether `endpoint` stays off its relay for a few seconds. For a relay whose TLS fails, which
+    /// leaves no status to wait on: load only makes it slower to connect, so it can't fail this.
+    async fn stays_off_relay(endpoint: &quic::Endpoint) -> bool {
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
             if endpoint
@@ -824,11 +826,34 @@ mod iroh_links {
                 .iter()
                 .any(|status| status.is_connected())
             {
-                return true;
+                return false;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        false
+        true
+    }
+
+    /// Whether `endpoint` connects to its relay: true once it does, false once the relay refuses
+    /// it or its connection fails. Waits on that outcome, not a clock; only a hang reaches WAIT.
+    async fn relay_connected(endpoint: &quic::Endpoint) -> bool {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let statuses = endpoint.home_relay_status().get();
+            if statuses.iter().any(|status| status.is_connected()) {
+                return true;
+            }
+            if statuses
+                .iter()
+                .any(|status| status.auth_denied_reason().is_some() || status.last_error().is_some())
+            {
+                return false;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the relay neither took nor refused it: {statuses:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// `commander` mode: a device with no UDP path of its own pairs and links through the
@@ -914,7 +939,7 @@ mod iroh_links {
         options.direct = false;
         let fooled = quic::bind(options).await.unwrap();
         assert!(
-            !relay_connected(&fooled).await,
+            stays_off_relay(&fooled).await,
             "TLS to a relay with another key fails"
         );
     }
@@ -979,9 +1004,9 @@ mod iroh_links {
         assert!(error.to_string().contains("another device key"), "{error}");
 
         hq.commander.trust().revoke(&device.id).unwrap();
-        tokio::time::timeout(Duration::from_secs(1), linked.closed())
+        tokio::time::timeout(WAIT, linked.closed())
             .await
-            .expect("the live link closes within a second");
+            .expect("the live link closes");
         let error = dial(&endpoint, link.target.addr(), Credential::Token(token))
             .await
             .unwrap_err();

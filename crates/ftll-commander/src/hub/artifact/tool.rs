@@ -470,11 +470,13 @@ pub async fn command(
                         let artifact =
                             super::artifact(conn, &project, &slug)?.ok_or_else(|| Refused::missing(&slug))?;
                         let shown = super::version(conn, &project, &slug, version)?;
-                        Ok((artifact, shown, super::comments(conn, &project, &slug)?))
+                        // S5: the Board tasks that link it.
+                        let tasks = crate::hub::board::linking(conn, &project, &slug)?;
+                        Ok((artifact, shown, super::comments(conn, &project, &slug)?, tasks))
                     })
                     .await?
             };
-            let (artifact, shown, mut comments) = found;
+            let (artifact, shown, mut comments, tasks) = found;
             let blobs = blobs(commander);
             let at = shown.clone();
             let text = blocking(move || super::body_text(&blobs, &at)).await?;
@@ -485,6 +487,7 @@ pub async fn command(
                 version: shown,
                 text,
                 comments,
+                tasks,
             }));
         }
         _ => {}

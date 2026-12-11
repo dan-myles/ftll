@@ -207,6 +207,11 @@ impl Commander {
         tokio::spawn(crate::hub::board::run(Arc::downgrade(&commander)));
         // Export, import, backup (P3): the nightly backup.
         tokio::spawn(crate::backup::run(Arc::downgrade(&commander)));
+        // S5: renders no one has asked for in a week.
+        tokio::spawn(crate::visual::collect_every(
+            Arc::downgrade(&commander),
+            crate::visual::COLLECT_EVERY,
+        ));
         // Executor: its gateway first, so entries registered with it answer once it runs.
         crate::catalog::start(&commander).await;
         let starting = commander.clone();
@@ -340,10 +345,7 @@ impl Commander {
         f: impl FnOnce(&mut Inner) -> T + Send + 'static,
     ) -> T {
         let inner = self.inner.clone();
-        match tokio::task::spawn_blocking(move || f(&mut lock(&inner))).await {
-            Ok(value) => value,
-            Err(error) => std::panic::resume_unwind(error.into_panic()),
-        }
+        joined(tokio::task::spawn_blocking(move || f(&mut lock(&inner)))).await
     }
 
     /// Reads the core, for tests and checks.
@@ -561,5 +563,40 @@ fn closed_cleanly(error: &LinkError) -> bool {
             reason.starts_with("the other side said goodbye") || reason.starts_with("the other side hung up")
         }
         _ => false,
+    }
+}
+
+/// Awaits a blocking task, re-raising its panic. A blocking task is only cancelled when its runtime
+/// shuts down before the task starts, and then the waiter, on that same runtime, is about to be
+/// dropped too: it waits for that instead of panicking on a worker or running on with a made-up
+/// result that could be written somewhere.
+async fn joined<T>(task: tokio::task::JoinHandle<T>) -> T {
+    match task.await {
+        Ok(value) => value,
+        Err(error) => match error.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(_cancelled) => {
+                tracing::debug!("a blocking task was cancelled: the runtime is shutting down");
+                std::future::pending().await
+            }
+        },
+    }
+}
+
+#[cfg(test)]
+mod joined_tests {
+    use futures_util::FutureExt;
+
+    /// A cancelled task (the runtime shutting down; here an abort) leaves its waiter pending
+    /// instead of panicking in `JoinError::into_panic`.
+    #[tokio::test]
+    async fn a_cancelled_task_leaves_its_waiter_pending() {
+        let task = tokio::spawn(std::future::pending::<()>());
+        task.abort();
+        while !task.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        let mut waiter = std::pin::pin!(super::joined(task));
+        assert!((&mut waiter).now_or_never().is_none());
     }
 }

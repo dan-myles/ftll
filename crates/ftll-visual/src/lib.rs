@@ -15,6 +15,7 @@ pub mod chart;
 pub mod page;
 pub mod render;
 pub mod sanitize;
+pub mod svgtext;
 
 use std::hash::{Hash, Hasher};
 
@@ -34,7 +35,8 @@ pub fn style_version() -> u64 {
         page::TOKENS_DARK,
         page::TOKENS_LIGHT,
         env!("CARGO_PKG_VERSION"),
-        1u32,
+        // 2: inline SVG text in FTLL's faces (S5).
+        2u32,
     )
         .hash(&mut h);
     h.finish()

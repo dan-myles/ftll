@@ -237,6 +237,12 @@ fn run_seed(seed: u64) -> Result<(), String> {
                     .map(|_| pick(&mut rng))
                     .filter(|s| *s <= tasks)
                     .collect(),
+                // S5: some link an artifact, without drawing from the seed's stream.
+                artifacts: if step % 4 == 0 {
+                    vec![format!("plan-{}", step % 3)]
+                } else {
+                    Vec::new()
+                },
             },
             14..34 => Op::Claim {
                 seq: rng.percent(80).then(|| pick(&mut rng)),

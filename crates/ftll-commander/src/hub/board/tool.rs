@@ -152,6 +152,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
             priority,
             mut labels,
             depends_on,
+            artifacts,
         } => {
             // Named swarms (H7): a named swarm's tasks are its issues, by its label.
             if let Some(label) = crate::captain::label_for(&ctx.commander, ctx.caller.id()).await
@@ -165,6 +166,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                 priority,
                 labels,
                 depends_on: seqs(depends_on),
+                artifacts,
             }
         }
         Args::UpdateTask {
@@ -174,6 +176,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
             priority,
             labels,
             depends_on,
+            artifacts,
             status: asked,
         } => match asked {
             Some(asked) => {
@@ -186,6 +189,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                     || priority.is_some()
                     || labels.is_some()
                     || depends_on.is_some()
+                    || artifacts.is_some()
                 {
                     return refused("Change `status` in a call of its own.");
                 }
@@ -206,6 +210,7 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
                 priority,
                 labels,
                 depends_on: depends_on.map(seqs),
+                artifacts,
             },
         },
         Args::ClaimTask { task, lease_minutes } => Op::Claim {

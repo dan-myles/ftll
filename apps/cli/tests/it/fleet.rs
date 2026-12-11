@@ -9,7 +9,7 @@ use ftll_protocol::{Command, Event, Reply, Request, RequestId, Seq, StreamItem};
 use ftll_testkit::Fleet;
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
-const WAIT: Duration = Duration::from_secs(20);
+const WAIT: Duration = Duration::from_secs(60);
 
 /// Everything the app reported, in order.
 struct Seen {

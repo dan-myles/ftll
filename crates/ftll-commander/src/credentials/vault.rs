@@ -377,6 +377,33 @@ pub fn broken(
     Ok(true)
 }
 
+/// Runs on `machine` used these accounts (S5). Only accounts in its scope count, and never a time
+/// later than `now`.
+pub fn used(
+    core: &mut Core,
+    machine: &MachineId,
+    used: &[(AccountId, Millis)],
+    now: Millis,
+) -> Result<(), RpcError> {
+    let rows = store::accounts(core.conn()).map_err(internal)?;
+    let used: Vec<(&AccountId, Millis)> = used
+        .iter()
+        .filter(|(id, _)| rows.get(id).is_some_and(|row| row.scope.includes(machine)))
+        .map(|(id, at)| (id, (*at).min(now)))
+        .collect();
+    if used.is_empty() {
+        return Ok(());
+    }
+    core.write(Vec::new(), |tx| {
+        for (id, at) in &used {
+            store::used(tx, id, *at)?;
+        }
+        Ok(())
+    })
+    .map_err(internal)?;
+    Ok(())
+}
+
 /// The account's state once every machine that took its current version says the login is
 /// broken there: `None` while any doesn't.
 fn broken_state(row: &Row, copies: &BTreeMap<(AccountId, MachineId), (u64, Applied)>) -> Option<State> {

@@ -205,6 +205,7 @@ fn open(s: &mut State, slug: &str, kind: Kind, text: Option<&str>, note: &str, c
             version: shown,
             text: text.map(str::to_owned),
             comments,
+            tasks: Vec::new(),
         }),
         json,
         ..ArtifactsUi::default()
@@ -233,6 +234,21 @@ pub fn markdown(s: &mut State) {
         plan_comments(),
     );
     s.hub.artifacts.focus = Some(1);
+    // S5: the Board tasks that link it.
+    if let Some(open) = s.hub.artifacts.open.as_mut() {
+        open.tasks = vec![
+            ftll_protocol::hub::board::TaskRef {
+                seq: 12,
+                title: "Write the login plan".into(),
+                status: ftll_protocol::hub::board::TaskStatus::Done,
+            },
+            ftll_protocol::hub::board::TaskRef {
+                seq: 14,
+                title: "Rate limits per account".into(),
+                status: ftll_protocol::hub::board::TaskStatus::InProgress,
+            },
+        ];
+    }
 }
 
 /// The same plan in the review view, the index hidden, a passage selected to comment on.

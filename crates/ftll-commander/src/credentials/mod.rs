@@ -666,6 +666,16 @@ pub async fn uplink(
             }
             Ok(ftll_protocol::Reply::Accepted)
         }
+        // S5: machines report use
+        Uplink::Used { mut used } => {
+            used.truncate(ftll_protocol::credential::MAX_USED);
+            let machine = machine.clone();
+            // Only `account.list` shows it: nothing to push and no queue to wake.
+            commander
+                .with(move |inner| vault::used(&mut inner.core, &machine, &used, ftll_store::now()))
+                .await?;
+            Ok(ftll_protocol::Reply::Accepted)
+        }
     }
 }
 
@@ -720,11 +730,17 @@ pub fn alerts(core: &Core) -> crate::Result<Vec<Alert>> {
         .filter_map(|row| {
             let (title, detail) = match &row.state {
                 State::NeedsSignIn { reason } => (
-                    format!("Sign in to {} again", display(&row.integration)),
+                    format!(
+                        "Sign in to {} again",
+                        ftll_protocol::credential::provider_name(&row.integration)
+                    ),
                     format!("{}: {reason}", row.label),
                 ),
                 State::Rejected { reason } => (
-                    format!("{} refused a key", display(&row.integration)),
+                    format!(
+                        "{} refused a key",
+                        ftll_protocol::credential::provider_name(&row.integration)
+                    ),
                     format!("{}: {reason}", row.label),
                 ),
                 State::Ok | State::Expiring => return None,
@@ -738,23 +754,4 @@ pub fn alerts(core: &Core) -> crate::Result<Vec<Alert>> {
             })
         })
         .collect())
-}
-
-/// A provider's name as a person reads it.
-fn display(integration: &str) -> String {
-    match integration {
-        "anthropic" => "Anthropic".into(),
-        "openai" => "OpenAI".into(),
-        "github-copilot" => "GitHub Copilot".into(),
-        "openrouter" => "OpenRouter".into(),
-        "opencode" => "OpenCode".into(),
-        "xai" => "xAI".into(),
-        other => {
-            let mut chars = other.chars();
-            chars
-                .next()
-                .map(|first| first.to_uppercase().chain(chars).collect())
-                .unwrap_or_default()
-        }
-    }
 }

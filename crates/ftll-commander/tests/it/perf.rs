@@ -96,6 +96,7 @@ fn board_of(tasks: u64, posts: u64) -> (tempfile::TempDir, Core) {
                     .map(|k| format!("label-{}", (n * 7 + k * 13) % LABELS))
                     .collect(),
                 depends_on: if n % 9 == 0 && n > 0 { vec![n] } else { Vec::new() },
+                artifacts: Vec::new(),
             },
         )
         .expect("a task");

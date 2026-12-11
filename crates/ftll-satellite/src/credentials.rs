@@ -31,7 +31,7 @@ use ftll_protocol::credential::{
 };
 use ftll_protocol::machine::Uplink as MachineUplink;
 use ftll_protocol::provider::{self, SignIn};
-use ftll_protocol::{ErrorCode, MachineId, Reply, RpcError};
+use ftll_protocol::{ErrorCode, MachineId, Millis, Reply, RpcError};
 
 use crate::loadout::BoxFuture;
 
@@ -131,6 +131,143 @@ struct Known {
     reported: BTreeSet<(AccountId, u64)>,
 }
 
+// S5: what runs need of the accounts
+/// The account a provider's runs use on this machine, as the last push made it.
+#[derive(Debug, Clone)]
+struct InUse {
+    account: AccountId,
+    label: String,
+    kind: Kind,
+    /// Why OpenCode says its login is broken, if it does.
+    broken: Option<String>,
+}
+
+#[derive(Default)]
+struct LoginsState {
+    /// By provider id.
+    in_use: BTreeMap<String, InUse>,
+    /// Accounts runs used since the last report, each with its latest run's end.
+    used: BTreeMap<AccountId, Millis>,
+}
+
+/// What runs on this machine need of its accounts: which one each provider's runs use, whether
+/// its login is broken, and which were used since the last report. The orchestrator reads it as
+/// runs end; [`Credentials`] keeps it and sends the uses up with each scan.
+#[derive(Default)]
+pub struct Logins(Mutex<LoginsState>);
+
+/// The provider a model id names: `openai/gpt-5` is `openai`.
+fn provider_of(model: &str) -> Option<&str> {
+    model
+        .split_once('/')
+        .map(|(provider, _)| provider)
+        .filter(|p| !p.is_empty())
+}
+
+/// Whether a provider's error reads as a refused login or key.
+fn reads_as_auth(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    [
+        "401",
+        "403",
+        "unauthorized",
+        "unauthorised",
+        "forbidden",
+        "authentication",
+        "invalid api key",
+        "invalid x-api-key",
+        "incorrect api key",
+        "api key not valid",
+        "invalid_api_key",
+        "invalid_grant",
+        "token expired",
+        "token has expired",
+        "refresh token",
+        "sign in again",
+        "log in again",
+        "login again",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
+}
+
+impl Logins {
+    fn state(&self) -> std::sync::MutexGuard<'_, LoginsState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A run on `model` ended at `at`: the account its provider uses here was used.
+    pub fn ran(&self, model: Option<&str>, at: Millis) {
+        let Some(provider) = model.and_then(provider_of) else {
+            return;
+        };
+        let mut state = self.state();
+        if let Some(account) = state.in_use.get(provider).map(|in_use| in_use.account.clone()) {
+            let last = state.used.entry(account).or_insert(at);
+            *last = (*last).max(at);
+        }
+    }
+
+    /// What a run on `model` that failed with `message` should say instead, when the account its
+    /// provider uses is why: the account's reason ("Sign in to OpenAI again"), not the provider's
+    /// raw error. `None` when no FTLL account is involved or the failure isn't its login.
+    pub fn explain(&self, model: Option<&str>, message: &str) -> Option<String> {
+        let provider = model.and_then(provider_of)?;
+        let state = self.state();
+        let in_use = state.in_use.get(provider)?;
+        if in_use.broken.is_none() && !reads_as_auth(message) {
+            return None;
+        }
+        let name = ftll_protocol::credential::provider_name(provider);
+        let label = &in_use.label;
+        Some(match (in_use.kind, &in_use.broken) {
+            (Kind::Oauth, Some(reason)) => {
+                format!("Sign in to {name} again: the login {label} stopped working ({reason}).")
+            }
+            (Kind::Oauth, None) => format!("Sign in to {name} again: {name} refused the login {label}."),
+            (_, Some(reason)) => {
+                format!("{name} refused the key {label} ({reason}). Replace it in Accounts.")
+            }
+            (_, None) => format!("{name} refused the key {label}. Replace it in Accounts."),
+        })
+    }
+
+    /// The accounts in use after a push, keeping what was known broken of the same accounts.
+    fn set_in_use(&self, in_use: BTreeMap<String, InUse>) {
+        let mut state = self.state();
+        let before = std::mem::take(&mut state.in_use);
+        state.in_use = in_use
+            .into_iter()
+            .map(|(provider, mut now)| {
+                if let Some(was) = before.get(&provider).filter(|was| was.account == now.account) {
+                    now.broken = was.broken.clone();
+                }
+                (provider, now)
+            })
+            .collect();
+    }
+
+    /// What OpenCode said of each account's login at the last scan.
+    fn set_broken(&self, broken: &BTreeMap<AccountId, String>) {
+        for in_use in self.state().in_use.values_mut() {
+            in_use.broken = broken.get(&in_use.account).cloned();
+        }
+    }
+
+    fn take_used(&self) -> Vec<(AccountId, Millis)> {
+        std::mem::take(&mut self.state().used).into_iter().collect()
+    }
+
+    /// Puts back uses a report didn't deliver.
+    fn restore_used(&self, used: Vec<(AccountId, Millis)>) {
+        let mut state = self.state();
+        for (account, at) in used {
+            let last = state.used.entry(account).or_insert(at);
+            *last = (*last).max(at);
+        }
+    }
+}
+
 /// The accounts on this machine.
 pub struct Credentials {
     machine: std::sync::RwLock<MachineId>,
@@ -139,6 +276,7 @@ pub struct Credentials {
     up: Arc<dyn Up>,
     known: tokio::sync::Mutex<Known>,
     attempts: Mutex<HashMap<String, Attempt>>,
+    logins: Arc<Logins>,
 }
 
 fn managed(id: &str) -> bool {
@@ -151,8 +289,9 @@ impl Credentials {
         store: Arc<dyn Store>,
         applier: Option<Arc<crate::loadout::Applier>>,
         uplink: crate::mcp::UplinkSlot,
+        logins: Arc<Logins>,
     ) -> Arc<Self> {
-        Self::with_up(machine, store, applier, Arc::new(uplink))
+        Self::with_up(machine, store, applier, Arc::new(uplink), logins)
     }
 
     /// As [`Self::new`], sending uplinks through `up`.
@@ -161,6 +300,7 @@ impl Credentials {
         store: Arc<dyn Store>,
         applier: Option<Arc<crate::loadout::Applier>>,
         up: Arc<dyn Up>,
+        logins: Arc<Logins>,
     ) -> Arc<Self> {
         Arc::new(Self {
             machine: std::sync::RwLock::new(machine),
@@ -169,6 +309,7 @@ impl Credentials {
             up,
             known: tokio::sync::Mutex::new(Known::default()),
             attempts: Mutex::new(HashMap::new()),
+            logins,
         })
     }
 
@@ -424,6 +565,21 @@ impl Credentials {
         }
         next.reported
             .retain(|(account, version)| next.copies.get(account).is_some_and(|c| c.version == *version));
+        self.logins.set_in_use(
+            accounts
+                .iter()
+                .filter(|wanted| wanted.active && next.copies.contains_key(&wanted.id))
+                .map(|wanted| {
+                    let in_use = InUse {
+                        account: wanted.id.clone(),
+                        label: wanted.label.clone(),
+                        kind: wanted.kind,
+                        broken: None,
+                    };
+                    (wanted.integration.clone(), in_use)
+                })
+                .collect(),
+        );
         *known = next;
         Ok((results, released))
     }
@@ -468,6 +624,7 @@ impl Credentials {
 
     /// Compares every copy with OpenCode's and sends changes up. Returns how many went up.
     pub async fn scan(&self) -> usize {
+        let mut sent = self.report_used().await;
         let (rotated, broken) = {
             let known = self.known.lock().await;
             if known.copies.is_empty() {
@@ -502,18 +659,22 @@ impl Credentials {
                 Ok(CredentialAnswer::Problems(problems)) => problems,
                 _ => BTreeMap::new(),
             };
-            let broken: Vec<(AccountId, u64, String)> = known
+            let reasons: BTreeMap<AccountId, String> = known
                 .copies
                 .iter()
-                .filter_map(|(account, copy)| {
-                    let reason = problems.get(&copy.local)?;
-                    (!known.reported.contains(&(account.clone(), copy.version)))
-                        .then(|| (account.clone(), copy.version, reason.clone()))
+                .filter_map(|(account, copy)| Some((account.clone(), problems.get(&copy.local)?.clone())))
+                .collect();
+            self.logins.set_broken(&reasons);
+            let broken: Vec<(AccountId, u64, String)> = reasons
+                .into_iter()
+                .filter_map(|(account, reason)| {
+                    let version = known.copies.get(&account)?.version;
+                    (!known.reported.contains(&(account.clone(), version)))
+                        .then_some((account, version, reason))
                 })
                 .collect();
             (rotated, broken)
         };
-        let mut sent = 0;
         for (id, base_version, value) in rotated {
             let uplink = Uplink::Rotated {
                 id: id.clone(),
@@ -552,6 +713,25 @@ impl Credentials {
             }
         }
         sent
+    }
+
+    /// Sends up which accounts runs used since the last report (S5). Returns how many reports
+    /// went: none, or one.
+    async fn report_used(&self) -> usize {
+        let mut used = self.logins.take_used();
+        if used.is_empty() {
+            return 0;
+        }
+        let later = used.split_off(used.len().min(ftll_protocol::credential::MAX_USED));
+        self.logins.restore_used(later);
+        match self.up(Uplink::Used { used: used.clone() }).await {
+            Ok(_) => 1,
+            Err(error) => {
+                tracing::debug!(%error, "could not report which accounts were used");
+                self.logins.restore_used(used);
+                0
+            }
+        }
     }
 
     /// Scans every [`SCAN`] for as long as the process runs.

@@ -1,6 +1,6 @@
 //! A chart spec as a document: `ftll-chart`'s layout, its marks as SVG in the theme's colours and
-//! its labels as positioned HTML text, so they are set in Geist like the rest of FTLL (an inline
-//! SVG's own text is drawn by usvg with the machine's fonts). For the PNG a user saves and the
+//! its labels as positioned HTML text, set in Geist like the rest of FTLL (and selectable in the
+//! browser; an inline SVG's own text is set in Geist too, see [`crate::svgtext`]). For the PNG a user saves and the
 //! page the browser opens; the app draws the same layout natively.
 
 use ftll_chart::layout::{Align, FONT, Tone};

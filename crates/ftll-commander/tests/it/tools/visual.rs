@@ -187,3 +187,68 @@ async fn an_agents_visual_posts_to_its_thread_renders_once_and_opens_as_a_safe_p
         other => panic!("expected a cut render, got {other:?}"),
     }
 }
+
+/// S5: renders are a cache the commander collects. One unused for a week goes, unless an
+/// artifact's body is the same bytes (the same blob); asked for again, it renders again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_old_render_is_collected_unless_an_artifact_shares_its_blob() {
+    let Fleet {
+        commander,
+        mut app,
+        project,
+        _root: root,
+        ..
+    } = fleet().await;
+    let render = |html: &str| wire::Command::Render {
+        source: Source::Html {
+            title: "Render".into(),
+            html: html.into(),
+            height: None,
+        },
+        dark: true,
+        width: 680,
+    };
+    let (shared, _) = blob_of(visual(&mut app, render("<h1>Shared</h1>")).await.unwrap());
+    let (orphan, _) = blob_of(visual(&mut app, render("<h1>Orphan</h1>")).await.unwrap());
+    let blobs = commander.loadouts().blobs().clone();
+
+    // An agent publishes the shared render's PNG as an artifact: the same blob.
+    let enable = Command::Hub(ftll_protocol::hub::Command::Enable {
+        project: project.id.clone(),
+        goal: Some("Ship it".into()),
+        machine: Some("sat-1".into()),
+    });
+    assert_eq!(app.command(enable).await, Ok(Reply::Accepted));
+    let worker = create(&mut app, &project, "sat-2").await;
+    let checkout = root.path().join("app-2");
+    std::fs::write(
+        checkout.join("shot.png"),
+        std::fs::read(blobs.path(&shared)).unwrap(),
+    )
+    .unwrap();
+    let (published, error) = agent(
+        &mut app,
+        &commander,
+        &worker,
+        "project_artifact",
+        json!({ "action": "publish", "slug": "shot", "title": "Shot", "kind": "image", "path": "shot.png" }),
+    )
+    .await;
+    assert!(!error, "{published}");
+
+    // Within the week nothing goes; after it, the orphan does and the shared one stays.
+    let now = ftll_store::now();
+    assert_eq!(ftll_commander::visual::collect(&commander, now).await, Ok(0));
+    let week = ftll_commander::visual::RETAIN.as_millis() as i64;
+    assert_eq!(
+        ftll_commander::visual::collect(&commander, now + week + 60_000).await,
+        Ok(1)
+    );
+    assert!(blobs.path(&shared).is_file(), "the artifact's blob stays");
+    assert!(!blobs.path(&orphan).exists(), "the orphan goes");
+
+    // Asked for again, the orphan renders again rather than naming a blob that's gone.
+    let (again, _) = blob_of(visual(&mut app, render("<h1>Orphan</h1>")).await.unwrap());
+    assert_eq!(again, orphan);
+    assert!(blobs.path(&orphan).is_file());
+}

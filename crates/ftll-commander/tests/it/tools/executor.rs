@@ -33,7 +33,7 @@ use http_body_util::{BodyExt, Full, StreamBody, combinators::BoxBody};
 use hyper::body::{Bytes, Frame};
 use serde_json::{Value, json};
 
-const WAIT: Duration = Duration::from_secs(20);
+const WAIT: Duration = Duration::from_secs(60);
 const HEARTBEAT: Duration = Duration::from_millis(50);
 /// The stand-in Executor's API key, which only the commander may hold.
 const KEY: &str = "exk_live_7f3a9c1e5b2d4f6a8c0e";

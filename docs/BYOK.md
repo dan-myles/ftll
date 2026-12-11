@@ -207,9 +207,15 @@ wasn't observed: no subscription was signed in on the test machine.
 10. Revocation: a satellite refused for its credential (`RefusalCode::Auth`, which is what a
     revoked device gets when it redials) forgets every `ftll-` credential and endpoint first.
     `credentials.forget_all` is there for the commander to send.
-11. Owed: `ftll doctor` doesn't list accounts yet; threads failing on a broken login show
-    OpenCode's own error rather than the account's reason; `last_used_at` isn't reported by machines
-    yet; a real OAuth sign-in captured on one machine and used on another needs a person at a
+11. `ftll doctor` lists the commander's accounts by name and state (a login that needs a person
+    is a note, not a failure). A run that fails on its provider's FTLL account, when OpenCode says
+    that login is broken or the error reads as a refused login or key, shows the account's words
+    ("Sign in to OpenAI again", "OpenAI refused the key Work") in its error item and outcome
+    instead of the provider's raw error. Each run's end marks the account its provider uses there
+    (the thread's model, else the project's `models.text`), and the next scan reports those uses
+    (`credential.used`, protocol 46); the commander moves `last_used_at` forward only, for
+    accounts in that machine's scope. (S5, 2026-12-11.)
+12. Owed: a real OAuth sign-in captured on one machine and used on another needs a person at a
     browser.
 
 **Evidence.** `crates/ftll-commander/tests/it/tools/accounts.rs` (a key reaching two machines,

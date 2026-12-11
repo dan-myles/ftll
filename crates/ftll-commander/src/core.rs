@@ -163,6 +163,8 @@ impl Core {
                 &crate::captain::CAPTAIN,
                 // Thread transfer (H9)
                 &crate::transfer::TRANSFER,
+                // S5: collecting renders
+                &crate::visual::VISUAL,
             ],
         )?;
         let registry = Registry::load(store.conn())?;

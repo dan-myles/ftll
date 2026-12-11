@@ -182,6 +182,8 @@ pub const SCENES: &[Scene] = &[
     ("machines-approve", crate::machines::scenes::approve),
     ("machines-connect", crate::machines::scenes::connect),
     ("machines-rename", crate::machines::scenes::rename),
+    ("machines-diverged", crate::machines::scenes::diverged),
+    ("machines-remirror", crate::machines::scenes::remirror),
     ("machines-picker", crate::machines::scenes::picker),
     ("machines-offline-thread", crate::machines::scenes::offline_thread),
     // SSH bootstrap (P2)

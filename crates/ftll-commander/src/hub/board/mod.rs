@@ -130,6 +130,16 @@ pub const BOARD: Subject = Subject {
         "
     CREATE INDEX board_tasks_review_waiting ON board_tasks (project) WHERE review_waiting = 1;
     ",
+        // 3 (S5): the artifacts each task links, by slug, and the tasks linking each artifact.
+        "
+    CREATE TABLE board_task_artifacts (
+        project TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        slug TEXT NOT NULL,
+        PRIMARY KEY (project, seq, slug)
+    );
+    CREATE INDEX board_task_artifacts_by_slug ON board_task_artifacts (project, slug, seq);
+    ",
     ],
     legacy: &[],
 };
@@ -197,6 +207,8 @@ pub enum Op {
         priority: Option<u8>,
         labels: Vec<String>,
         depends_on: Vec<u64>,
+        /// Artifacts it links, by slug (S5).
+        artifacts: Vec<String>,
     },
     /// Edit what a task says or needs. `None` keeps a field.
     Update {
@@ -206,6 +218,8 @@ pub enum Op {
         priority: Option<u8>,
         labels: Option<Vec<String>>,
         depends_on: Option<Vec<u64>>,
+        /// Replaces the artifacts it links (S5).
+        artifacts: Option<Vec<String>>,
     },
     /// Cancel, reopen, or (a person, or landing a reviewed task) mark done.
     SetStatus {
@@ -393,6 +407,42 @@ pub fn deps(conn: &rusqlite::Connection, project: &ProjectId, seq: u64) -> crate
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+// S5: tasks link artifacts
+/// The artifacts task `seq` links, by slug.
+pub fn artifacts(conn: &rusqlite::Connection, project: &ProjectId, seq: u64) -> crate::Result<Vec<String>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT slug FROM board_task_artifacts WHERE project = ?1 AND seq = ?2 ORDER BY slug",
+    )?;
+    let rows = statement.query_map(params![project.as_str(), int(seq)], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The tasks that link artifact `slug`, by `#seq`.
+pub fn linking(
+    conn: &rusqlite::Connection,
+    project: &ProjectId,
+    slug: &str,
+) -> crate::Result<Vec<wire::TaskRef>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT b.seq, b.title, b.status FROM board_task_artifacts l
+           JOIN board_tasks b ON b.project = l.project AND b.seq = l.seq
+          WHERE l.project = ?1 AND l.slug = ?2 ORDER BY b.seq LIMIT 50",
+    )?;
+    let rows = statement.query_map(params![project.as_str(), slug], |r| {
+        Ok((seq_of(r.get(0)?), r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (seq, title, status) = row?;
+        out.push(wire::TaskRef {
+            seq,
+            title,
+            status: TaskStatus::parse(&status).unwrap_or(TaskStatus::Todo),
+        });
+    }
+    Ok(out)
+}
+
 /// The tasks waiting on `seq`.
 pub fn dependents(conn: &rusqlite::Connection, project: &ProjectId, seq: u64) -> crate::Result<Vec<u64>> {
     let mut statement =
@@ -433,6 +483,7 @@ pub fn task(conn: &rusqlite::Connection, project: &ProjectId, row: &Row) -> crat
             .then(|| row.review.clone()),
         created_at: row.created,
         updated_at: row.updated,
+        artifacts: artifacts(conn, project, row.seq)?,
     })
 }
 
@@ -474,6 +525,26 @@ fn check_labels(labels: &[String]) -> Result<Vec<String>, RpcError> {
         return Err(bad(format!(
             "label {long:?} is longer than {MAX_LABEL} characters"
         )));
+    }
+    Ok(out)
+}
+
+fn check_artifacts(slugs: &[String]) -> Result<Vec<String>, RpcError> {
+    let mut out: Vec<String> = slugs
+        .iter()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .collect();
+    out.sort();
+    out.dedup();
+    if out.len() > wire::MAX_TASK_ARTIFACTS {
+        return Err(bad(format!(
+            "a task links at most {} artifacts",
+            wire::MAX_TASK_ARTIFACTS
+        )));
+    }
+    for slug in &out {
+        ftll_protocol::hub::artifact::check_slug(slug).map_err(bad)?;
     }
     Ok(out)
 }
@@ -784,20 +855,22 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
         };
     }
     // The answer naming `seq` as it will be once written: read back in the answer.
-    let after = |row: Row, labels: Vec<String>, depends_on: Vec<u64>, blocked: bool| Task {
-        seq: row.seq,
-        title: row.title.clone(),
-        status: row.status,
-        priority: row.priority,
-        labels,
-        depends_on,
-        blocked,
-        lease: row.lease.clone(),
-        review: (row.review.round > 0 || row.review.waiting || row.status == TaskStatus::InReview)
-            .then(|| row.review.clone()),
-        created_at: row.created,
-        updated_at: now,
-    };
+    let after =
+        |row: Row, labels: Vec<String>, depends_on: Vec<u64>, artifacts: Vec<String>, blocked: bool| Task {
+            seq: row.seq,
+            title: row.title.clone(),
+            status: row.status,
+            priority: row.priority,
+            labels,
+            depends_on,
+            blocked,
+            lease: row.lease.clone(),
+            review: (row.review.round > 0 || row.review.waiting || row.status == TaskStatus::InReview)
+                .then(|| row.review.clone()),
+            created_at: row.created,
+            updated_at: now,
+            artifacts,
+        };
     let holder_only = |row: &Row| -> Result<(), RpcError> {
         match (&row.lease, who.thread()) {
             (Some(lease), Some(thread))
@@ -829,6 +902,7 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
             priority,
             labels,
             depends_on,
+            artifacts,
         } => {
             let title = match check_title(&title) {
                 Ok(t) => t,
@@ -847,6 +921,10 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
             };
             let depends_on = match check_deps(conn, project, None, &depends_on) {
                 Ok(d) => d,
+                Err(e) => refuse!(e),
+            };
+            let artifacts = match check_artifacts(&artifacts) {
+                Ok(a) => a,
                 Err(e) => refuse!(e),
             };
             let next: Option<i64> = conn
@@ -890,7 +968,13 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
             effects
                 .moves
                 .push(("todo".into(), seq, format!("#{seq} {title} was added")));
-            let task = after(row.clone(), labels.clone(), depends_on.clone(), blocked);
+            let task = after(
+                row.clone(),
+                labels.clone(),
+                depends_on.clone(),
+                artifacts.clone(),
+                blocked,
+            );
             Decided {
                 write: Some(Box::new(move |tx| {
                     tx.execute(
@@ -905,6 +989,7 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                     )?;
                     write_labels(tx, &p, seq, &labels)?;
                     write_deps(tx, &p, seq, &depends_on)?;
+                    write_artifacts(tx, &p, seq, &artifacts)?;
                     Ok(())
                 })),
                 effects,
@@ -921,6 +1006,7 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
             priority,
             labels,
             depends_on,
+            artifacts: linked,
         } => {
             let mut row = task_or_refuse!(seq);
             if let Some(title) = title {
@@ -967,6 +1053,14 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                 Some(d) => d.clone(),
                 None => deps(conn, project, seq)?,
             };
+            let linked = match linked.map(|a| check_artifacts(&a)).transpose() {
+                Ok(a) => a,
+                Err(e) => refuse!(e),
+            };
+            let shown_artifacts = match &linked {
+                Some(a) => a.clone(),
+                None => artifacts(conn, project, seq)?,
+            };
             let mut blocked = false;
             for on in &shown_deps {
                 if let Some(dep) = load(conn, project, *on)? {
@@ -977,6 +1071,7 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                 row.clone(),
                 shown_labels,
                 shown_deps,
+                shown_artifacts,
                 blocked && !row.status.settled(),
             );
             Decided {
@@ -991,6 +1086,9 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                     }
                     if let Some(deps) = depends_on {
                         write_deps(tx, &p, seq, &deps)?;
+                    }
+                    if let Some(linked) = linked {
+                        write_artifacts(tx, &p, seq, &linked)?;
                     }
                     Ok(())
                 })),
@@ -1098,6 +1196,7 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                 shown,
                 labels(conn, project, seq)?,
                 deps(conn, project, seq)?,
+                artifacts(conn, project, seq)?,
                 false,
             );
             Decided {
@@ -1141,6 +1240,7 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                 shown,
                 labels(conn, project, seq)?,
                 deps(conn, project, seq)?,
+                artifacts(conn, project, seq)?,
                 false,
             );
             Decided {
@@ -1306,6 +1406,7 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                         shown,
                         labels(conn, project, seq)?,
                         deps(conn, project, seq)?,
+                        artifacts(conn, project, seq)?,
                         false,
                     );
                     Decided {
@@ -1413,6 +1514,7 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                 shown,
                 labels(conn, project, seq)?,
                 deps(conn, project, seq)?,
+                artifacts(conn, project, seq)?,
                 blocked,
             );
             Decided {
@@ -1689,6 +1791,26 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
 fn short(text: &str) -> String {
     let line: String = text.trim().replace('\n', " ").chars().take(200).collect();
     line
+}
+
+// S5
+fn write_artifacts(
+    tx: &rusqlite::Connection,
+    project: &ProjectId,
+    seq: u64,
+    slugs: &[String],
+) -> crate::Result<()> {
+    tx.execute(
+        "DELETE FROM board_task_artifacts WHERE project = ?1 AND seq = ?2",
+        params![project.as_str(), int(seq)],
+    )?;
+    for slug in slugs {
+        tx.execute(
+            "INSERT INTO board_task_artifacts (project, seq, slug) VALUES (?1, ?2, ?3)",
+            params![project.as_str(), int(seq), slug],
+        )?;
+    }
+    Ok(())
 }
 
 fn write_labels(
@@ -2021,6 +2143,7 @@ pub async fn command(
             priority,
             labels,
             depends_on,
+            artifacts,
             ..
         } => Op::Create {
             title,
@@ -2028,6 +2151,7 @@ pub async fn command(
             priority,
             labels,
             depends_on,
+            artifacts,
         },
         wire::Command::TaskSetStatus { seq, status, .. } => Op::SetStatus { seq, status },
         wire::Command::ReviewGrant { seq, .. } => Op::Grant { seq },

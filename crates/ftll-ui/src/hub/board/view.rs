@@ -6,7 +6,7 @@
 
 use ftll_protocol::ProjectId;
 use ftll_protocol::hub::board::{
-    BoardPage, Post, PostKind, Sort, Tab, Task, TaskDetail, TaskRef, TaskStatus,
+    BoardPage, LinkedArtifact, Post, PostKind, Sort, Tab, Task, TaskDetail, TaskRef, TaskStatus,
 };
 use rune::{El, ScrollSpec, col, el, row};
 
@@ -409,6 +409,32 @@ fn related(th: &Theme, key: &str, tasks: &[TaskRef]) -> Vec<El> {
         .collect()
 }
 
+/// An artifact a task links: its title and slug, opening it once it is published.
+fn linked_artifact(th: &Theme, a: &LinkedArtifact) -> El {
+    let key = format!("board-artifact-{}", a.slug);
+    match &a.title {
+        Some(title) => {
+            let slug = a.slug.clone();
+            motion::hover(
+                board_row(
+                    th,
+                    &key,
+                    title,
+                    None,
+                    text::clipped(th, a.slug.clone(), text::FIGURE).color(th.ink3),
+                    None,
+                )
+                .role("button")
+                .label(format!("Open the artifact {title}"))
+                .hit(),
+                th.hover,
+            )
+            .on_press(move |s: &mut State| s.board_open_artifact(slug.clone()))
+        }
+        None => fact(th, &key, &a.slug, "Not published yet".into()),
+    }
+}
+
 fn fact(th: &Theme, key: &str, title: &str, meta: String) -> El {
     board_row(
         th,
@@ -549,6 +575,17 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
             Some(d.dependents.len()),
         ));
         sections.extend(related(th, "board-dependent", &d.dependents));
+    }
+    // S5: the artifacts it links; a published one opens in the Artifacts tab.
+    if !d.artifacts.is_empty() {
+        sections.push(heading(
+            th,
+            "board-artifacts",
+            &icon::FILE_TEXT,
+            "Artifacts",
+            Some(d.artifacts.len()),
+        ));
+        sections.extend(d.artifacts.iter().map(|a| linked_artifact(th, a)));
     }
     if let Some(result) = d.result.as_ref().filter(|r| !r.trim().is_empty()) {
         sections.push(heading(th, "board-result", &icon::BOT, "Last report", None));

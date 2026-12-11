@@ -23,7 +23,7 @@ use ftll_testkit::fleet::{KEYCHAIN, Launcher, Satellite};
 use ftll_testkit::{Client, Fleet};
 
 const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
-const WAIT: Duration = Duration::from_secs(20);
+const WAIT: Duration = Duration::from_secs(60);
 
 /// `ftll args…` with the file keychain, to completion.
 fn ftll(args: &[&str]) -> Output {

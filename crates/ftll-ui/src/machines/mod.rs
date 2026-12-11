@@ -63,6 +63,8 @@ pub struct Machines {
     pub approve: Option<DeviceId>,
     /// A device about to be revoked.
     pub revoke: Option<DeviceId>,
+    /// A machine whose history went backwards, about to be mirrored again (S5).
+    pub remirror: Option<MachineId>,
     /// A machine being renamed, and the field.
     pub rename: Option<(MachineId, TextEdit)>,
     pub connect: Option<Connect>,
@@ -115,6 +117,7 @@ pub(super) enum Asked {
     Rename(MachineId),
     // SSH bootstrap (P2)
     Ssh(String),
+    Remirror(MachineId),
 }
 
 /// The pending devices, the machines and the apps, as the screen lists them.
@@ -266,6 +269,26 @@ impl State {
         );
     }
 
+    // S5: re-mirroring a machine whose history went backwards
+
+    pub fn ask_remirror(&mut self, machine: MachineId) {
+        self.machines.remirror = Some(machine);
+    }
+
+    pub fn cancel_remirror(&mut self) {
+        self.machines.remirror = None;
+    }
+
+    pub fn remirror(&mut self) {
+        let Some(id) = self.machines.remirror.take() else {
+            return;
+        };
+        self.ask(
+            Command::Machine(machine::Command::Remirror { machine: id.clone() }),
+            Asked::Remirror(id),
+        );
+    }
+
     // Renaming
 
     pub fn start_machine_rename(&mut self, id: MachineId) {
@@ -334,7 +357,10 @@ impl State {
             // SSH bootstrap (P2): the steps come in the fleet; only a refusal comes here.
             (Asked::Ssh(_), Ok(_)) => {}
             (Asked::Ssh(target), Err(error)) => self.ssh_refused(&target, error.message.clone()),
-            (Asked::Rename(_), Ok(_)) => m.error = None,
+            (Asked::Rename(_) | Asked::Remirror(_), Ok(_)) => m.error = None,
+            (Asked::Remirror(id), Err(error)) => {
+                m.error = Some(format!("Could not mirror {id} again: {}", error.message));
+            }
             (Asked::Rename(id), Err(error)) => {
                 m.error = Some(format!("Could not rename {id}: {}", error.message));
             }

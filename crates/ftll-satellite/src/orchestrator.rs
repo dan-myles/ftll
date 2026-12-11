@@ -176,6 +176,9 @@ pub struct Orchestrator<B> {
     // Thread transfer (H9)
     /// Threads moving away, and where transfer blobs go.
     pub transfer: crate::transfer::Transfers,
+    // S5
+    /// The accounts runs use here, kept by [`crate::credentials::Credentials`].
+    pub logins: Arc<crate::credentials::Logins>,
 }
 
 type Waiters = Mutex<HashMap<RequestId, Vec<oneshot::Sender<Outcome>>>>;
@@ -365,6 +368,7 @@ impl<B: Backend> Orchestrator<B> {
             clones: crate::clone::Clones::default(),
             // Thread transfer (H9)
             transfer,
+            logins: Arc::default(),
         }))
     }
 
@@ -412,10 +416,7 @@ impl<B: Backend> Orchestrator<B> {
         }
         let inner = self.inner.clone();
         let live = self.live.clone();
-        match tokio::task::spawn_blocking(move || f(&mut lock(&inner), &live)).await {
-            Ok(value) => value,
-            Err(error) => std::panic::resume_unwind(error.into_panic()),
-        }
+        joined(tokio::task::spawn_blocking(move || f(&mut lock(&inner), &live))).await
     }
 
     pub async fn read<T: Send + 'static>(&self, f: impl FnOnce(&Store) -> T + Send + 'static) -> T {
@@ -859,9 +860,27 @@ impl<B: Backend> Orchestrator<B> {
     /// are dropped. Returns the threads whose run just completed with messages queued.
     pub async fn on_backend(&self, batch: Vec<BackendEvent>) -> Vec<ThreadId> {
         let mut drains = Vec::new();
+        // S5: a run's end or error reads the accounts and, for a thread without a model, the
+        // settings.
+        let ends = batch
+            .iter()
+            .any(|event| {
+                matches!(
+                    event.kind,
+                    BackendEventKind::RunFinished { .. }
+                        | BackendEventKind::Item {
+                            body: TurnItemBody::Error { .. },
+                            ..
+                        }
+                )
+            })
+            .then(|| Ends {
+                logins: self.logins.clone(),
+                settings: self.settings.get(),
+            });
         let (result, allowed) = self
             .with(move |inner, live| {
-                let result = apply_backend(inner, live, batch, &mut drains).map(|()| drains);
+                let result = apply_backend(inner, live, ends.as_ref(), batch, &mut drains).map(|()| drains);
                 (result, inner.allowed.take())
             })
             .await;
@@ -910,9 +929,53 @@ fn find_slot(
 /// Applies backend events. The same item can arrive more than once (read back after a dropped
 /// stream, then live), so items are found by their backend key, and a closed item neither reopens
 /// nor grows.
+/// What a run's end needs beyond the store (S5).
+struct Ends {
+    logins: Arc<crate::credentials::Logins>,
+    settings: ftll_protocol::settings::MachineSettings,
+}
+
+impl Ends {
+    /// The model `thread` runs on: its own, else the one its project's settings choose.
+    fn model(&self, store: &Store, thread: &ThreadId) -> Option<String> {
+        let found = store.thread(thread).ok().flatten()?;
+        found.model.or_else(|| {
+            let chosen = self.settings.text("models.text", Some(&found.project));
+            (!chosen.is_empty()).then_some(chosen)
+        })
+    }
+
+    /// Marks the account `thread`'s run used and, if the run failed on that account's login,
+    /// says so in the account's words instead of the provider's.
+    fn ended(&self, store: &Store, thread: &ThreadId, outcome: RunOutcome) -> RunOutcome {
+        let model = self.model(store, thread);
+        self.logins.ran(model.as_deref(), now());
+        match outcome {
+            RunOutcome::Failed { message } => RunOutcome::Failed {
+                message: self.logins.explain(model.as_deref(), &message).unwrap_or(message),
+            },
+            other => other,
+        }
+    }
+
+    /// An error item of `thread`'s, in the account's words when its login is why.
+    fn error(&self, store: &Store, thread: &ThreadId, body: TurnItemBody) -> TurnItemBody {
+        match body {
+            TurnItemBody::Error { message } => {
+                let model = self.model(store, thread);
+                TurnItemBody::Error {
+                    message: self.logins.explain(model.as_deref(), &message).unwrap_or(message),
+                }
+            }
+            other => other,
+        }
+    }
+}
+
 fn apply_backend(
     inner: &mut Inner,
     live: &Live,
+    ends: Option<&Ends>,
     batch: Vec<BackendEvent>,
     drains: &mut Vec<ThreadId>,
 ) -> Result<(), RpcError> {
@@ -937,6 +1000,12 @@ fn apply_backend(
                 parent,
             } => {
                 let open = status == ItemStatus::Running;
+                let body = match ends {
+                    Some(ends) if matches!(body, TurnItemBody::Error { .. }) => {
+                        ends.error(&inner.store, &thread, body)
+                    }
+                    _ => body,
+                };
                 // Transcript: the parent's key may land in this batch or an earlier one.
                 let parent = match parent {
                     Some(key) => find_slot(inner, &new_keys, &(thread.clone(), key))?.map(|slot| slot.id),
@@ -1105,7 +1174,10 @@ fn apply_backend(
                         reason: STOOD_IN.into(),
                     }
                 } else {
-                    outcome
+                    match ends {
+                        Some(ends) => ends.ended(&inner.store, &thread, outcome),
+                        None => outcome,
+                    }
                 };
                 let finish = finish_run(&inner.store, &thread, &run, outcome).map_err(internal)?;
                 commit_backend(inner, live, finish, &mut new_keys)?;
@@ -1237,3 +1309,38 @@ fn commit_marked(
 }
 
 pub use crate::queue::STOOD_IN;
+
+/// Awaits a blocking task, re-raising its panic. A blocking task is only cancelled when its runtime
+/// shuts down before the task starts, and then the waiter, on that same runtime, is about to be
+/// dropped too: it waits for that instead of panicking on a worker or running on with a made-up
+/// result that could be written somewhere.
+async fn joined<T>(task: tokio::task::JoinHandle<T>) -> T {
+    match task.await {
+        Ok(value) => value,
+        Err(error) => match error.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(_cancelled) => {
+                tracing::debug!("a blocking task was cancelled: the runtime is shutting down");
+                std::future::pending().await
+            }
+        },
+    }
+}
+
+#[cfg(test)]
+mod joined_tests {
+    use futures_util::FutureExt;
+
+    /// A cancelled task (the runtime shutting down; here an abort) leaves its waiter pending
+    /// instead of panicking in `JoinError::into_panic`.
+    #[tokio::test]
+    async fn a_cancelled_task_leaves_its_waiter_pending() {
+        let task = tokio::spawn(std::future::pending::<()>());
+        task.abort();
+        while !task.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        let mut waiter = std::pin::pin!(super::joined(task));
+        assert!((&mut waiter).now_or_never().is_none());
+    }
+}

@@ -2,7 +2,7 @@
 //! the project. Tasks with `#seq` ids, leases, review, channels and posts. The caller is the
 //! thread FTLL's link names, never an argument.
 
-use ftll_protocol::hub::board::{MAX_BODY, MAX_DEPS, MAX_LABELS, MAX_TITLE};
+use ftll_protocol::hub::board::{MAX_BODY, MAX_DEPS, MAX_LABELS, MAX_TASK_ARTIFACTS, MAX_TITLE};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
@@ -18,8 +18,9 @@ pub const SPEC: ToolSpec = ToolSpec {
     description: "This project's Board: its tasks and its channels of posts. A task is named by its \
 number, as `#12` or `12`. Statuses: todo, in_progress, in_review, done, cancelled.\n\
 Tasks: `list_tasks` (status, label, limit, offset), `get_task` (task), `create_task` (title, body, priority 0 \
-urgent to 3 low, labels, depends_on), `update_task` (task and any of title, body, priority, labels, \
-depends_on; status todo or cancelled).\n\
+urgent to 3 low, labels, depends_on, artifacts), `update_task` (task and any of title, body, priority, labels, \
+depends_on, artifacts; status todo or cancelled). `artifacts` are the slugs of the swarm's artifacts the task \
+links (see `project_artifact`); an update replaces the list.\n\
 Work: `claim_task` (task, or none for the most urgent ready task) holds it for you for `lease_minutes` \
 (30 by default); `renew_lease` before it runs out, or the task goes back to todo; `release_lease` gives it \
 back. `complete_task` (task, summary) with `branch`, `head` (the commit SHA) or `pr` sends it to review; \
@@ -53,6 +54,12 @@ fn schema() -> Value {
                 "type": "array",
                 "items": { "type": ["string", "integer"] },
                 "maxItems": MAX_DEPS
+            },
+            "artifacts": {
+                "type": "array",
+                "items": { "type": "string" },
+                "maxItems": MAX_TASK_ARTIFACTS,
+                "description": "Slugs of the swarm's artifacts the task links."
             },
             "status": {
                 "type": "string",
@@ -131,6 +138,8 @@ pub enum Args {
         labels: Vec<String>,
         #[serde(default)]
         depends_on: Vec<Seq>,
+        #[serde(default)]
+        artifacts: Vec<String>,
     },
     UpdateTask {
         task: Seq,
@@ -144,6 +153,8 @@ pub enum Args {
         labels: Option<Vec<String>>,
         #[serde(default)]
         depends_on: Option<Vec<Seq>>,
+        #[serde(default)]
+        artifacts: Option<Vec<String>>,
         #[serde(default)]
         status: Option<String>,
     },

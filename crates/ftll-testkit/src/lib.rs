@@ -49,6 +49,9 @@ fn scripted_words(text: &str) -> String {
     }
 }
 
+/// The provider's raw error the scripted backend fails a "refused login" run with.
+pub const REFUSED_LOGIN: &str = r#"401 Unauthorized: {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#;
+
 /// Answers every message with "pong" in two deltas, unless the message says "hang" (it starts a
 /// reply and waits for an interrupt) or "fail" (the send fails). Sessions for folders named
 /// `slow*` take 300 ms to start. "say WORDS" answers with WORDS. "drip N" answers with N deltas
@@ -57,7 +60,8 @@ fn scripted_words(text: &str) -> String {
 /// done, with no pause.
 /// "tool NAME {json}" calls FTLL's tool NAME over MCP, as OpenCode does ([`Scripted::tools`]), and
 /// answers with its result. "ask" asks approval `per_1` and "question" asks question `frm_1`, each
-/// waiting for its answer.
+/// waiting for its answer. "refused login" fails the run as a provider refusing the key does
+/// ([`REFUSED_LOGIN`]).
 pub struct Scripted {
     sink: EventSink,
     pub sent: Mutex<Vec<String>>,
@@ -794,6 +798,30 @@ impl Backend for Scripted {
         self.calls.lock().unwrap().push("send".into());
         // Hub core: what a hub sends its PM is answered plainly, whatever words it holds.
         let plain = text.starts_with("<ftll-");
+        // S5: the provider refuses the login, as OpenCode reports it: an error, then the run fails.
+        if !plain && text.contains("refused login") {
+            let message = REFUSED_LOGIN.to_owned();
+            self.emit(
+                session,
+                run,
+                BackendEventKind::Item {
+                    key: format!("error:{run}"),
+                    status: ItemStatus::Failed,
+                    body: TurnItemBody::Error {
+                        message: message.clone(),
+                    },
+                    parent: None,
+                },
+            );
+            self.emit(
+                session,
+                run,
+                BackendEventKind::RunFinished {
+                    outcome: RunOutcome::Failed { message },
+                },
+            );
+            return Ok(());
+        }
         if !plain && text.contains("fail") {
             return Err(ftll_backend::BackendError::Other(
                 "the scripted backend refused it".into(),
@@ -1282,6 +1310,7 @@ impl Daemon {
             orchestrator.clone(),
             Some(loadout.clone()),
             uplink.clone(),
+            orchestrator.logins.clone(),
         );
         Self {
             addr,

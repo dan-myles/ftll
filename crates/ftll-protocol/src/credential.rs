@@ -755,6 +755,33 @@ pub enum Uplink {
         version: u64,
         reason: String,
     },
+    // S5: machines report use
+    /// Runs on this machine used these accounts, each last at the time given, since the last
+    /// report. Answered `Accepted`. At most [`MAX_USED`] at once.
+    #[serde(rename = "credential.used")]
+    Used { used: Vec<(AccountId, Millis)> },
+}
+
+/// The most accounts one `credential.used` names.
+pub const MAX_USED: usize = 256;
+
+/// A provider's name as a person reads it: `openai` is "OpenAI".
+pub fn provider_name(integration: &str) -> String {
+    match integration {
+        "anthropic" => "Anthropic".into(),
+        "openai" => "OpenAI".into(),
+        "github-copilot" => "GitHub Copilot".into(),
+        "openrouter" => "OpenRouter".into(),
+        "opencode" => "OpenCode".into(),
+        "xai" => "xAI".into(),
+        other => {
+            let mut chars = other.chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().chain(chars).collect())
+                .unwrap_or_default()
+        }
+    }
 }
 
 /// The hash of a push: everything a machine applies except the values themselves, whose versions

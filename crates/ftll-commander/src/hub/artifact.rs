@@ -516,6 +516,13 @@ pub fn anchor(comments: &mut [Comment], kind: Kind, text: Option<&str>) {
     }
 }
 
+/// Whether any artifact version's body is `blob` (S5: a render with the same bytes stays).
+pub fn names_blob(conn: &rusqlite::Connection, blob: &BlobId) -> crate::Result<bool> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM artifact_versions WHERE blob = ?1 LIMIT 1")?
+        .exists([blob.as_str()])?)
+}
+
 /// A version's body as text, from the blob store. Blocking.
 pub fn body_text(blobs: &Blobs, version: &Version) -> Result<Option<String>, Refused> {
     if !version.kind.is_text() {

@@ -63,6 +63,8 @@ blitz-traits = { version = "=0.3.0-beta.6", default-features = false }
 anyrender = "=0.15.1"
 anyrender_vello_cpu = "=0.19.0"
 parley = { version = "=0.13.0", default-features = false, features = ["std"] }
+# Agents' visuals: inline SVG text laid out in FTLL's fonts before Blitz draws it (same usvg Blitz uses).
+usvg = { version = "=0.50.0", default-features = false, features = ["text"] }
 base64 = "0.22"
 bytes = "1"
 cap-std = "4"
