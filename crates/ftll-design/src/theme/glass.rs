@@ -297,6 +297,10 @@ pub fn float_layer(th: &Theme, key: &str, glass: Option<El>, place: impl FnOnce(
             .h_full()
             .fill(th.scrim)
             .transition(Transition::opacity())
+            // Motion (A1): the scrim leaves a little ahead of the glass, so the page under the
+            // glass never shows through still dimmed: each pixel moves straight from the glass to
+            // the page.
+            .transition_motion(motion::FLOAT_IN, motion::EXIT)
     });
     rune::el()
         .key(format!("{key}-layer"))

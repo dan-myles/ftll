@@ -1360,6 +1360,12 @@ Left as they are, each with its reason (follow-ups):
   of a plain growth row glides with it. It is the transcript's own layout; `animate_layout` on
   that row is the transcript owner's call.
 
+- **A sheet leaving** (every `float_layer`: sheets, confirms): its frosted glass blurs what is behind
+  it, the fading scrim too, so what sits under the glass dips about a tenth in value for three
+  frames on the way out. The scrim now leaves ahead of the glass (`EXIT` against `FLOAT_OUT`),
+  which made the dip smaller; it can't be seen in strips. Gone for good only if the glass stops
+  sampling the scrim while it leaves (a material change). `motion-named-swarm` allows it by name.
+
 Checked against Rune `dev` 247b3eb (2026-12-11, 1,081 commits past our rev) with a probe crate
 outside the workspace, both revs alike: an inserted virtual row moves the rows under it 48 pt in
 one frame; a fold (a 20 pt head arriving above the answer as three 40 pt rows leave) sends the

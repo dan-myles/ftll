@@ -164,6 +164,13 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
         "the same virtual-list insertion, carrying a header's rows",
     ),
     (
+        "motion-named-swarm",
+        "flash",
+        "named-swarm-",
+        "a sheet leaving: its frosted glass blurs what is behind it, the fading scrim too, so what \
+         sits under the glass dips about a tenth for three frames; invisible in strips (DESIGN §20.5)",
+    ),
+    (
         "motion-thread",
         "",
         "line-i5",

@@ -196,6 +196,7 @@ pub const SCENES: &[Scene] = &[
     ("motion-thread", motion::thread),
     ("motion-approval", motion::approval),
     ("motion-onboarding", motion::onboarding),
+    ("motion-named-swarm", motion::named_swarm),
     // Dreaming (H8): real runs through A1's parts.
     ("motion-dream", crate::hub::dreams::scenes::motion),
     ("motion-batch", motion::batch),

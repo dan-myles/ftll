@@ -222,6 +222,29 @@ pub fn onboarding(s: &mut State) {
         .play(Feed::new(vec![(0.3, Step::Act(|s| s.onboarding_continue()))]));
 }
 
+/// A named swarm made (H7): Create closes the sheet, and the commander's next swarms bring its row
+/// into the sidebar.
+pub fn named_swarm(s: &mut State) {
+    crate::captains::scenes::create(s);
+    let mut hubs = s.store.hubs.clone();
+    let mut triage = crate::captains::scenes::captain();
+    triage.id = "c-triage".into();
+    triage.name = "Triage".into();
+    triage.state = ftll_protocol::hub::HubState::Starting;
+    triage.wakes = Vec::new();
+    hubs.captains.push(triage);
+    s.motion.play(Feed::new(vec![
+        (0.3, Step::Act(|s| s.close_create())),
+        (
+            0.35,
+            Step::update(Update::Stream {
+                topic: Topic::Hub,
+                item: StreamItem::Hub(Box::new(hubs)),
+            }),
+        ),
+    ]));
+}
+
 /// A swarm's batch filling in as its agents land, then settling to a line.
 pub fn batch(s: &mut State) {
     crate::hub::scenes::page(s);
