@@ -2296,6 +2296,7 @@ dependencies = [
  "iroh",
  "iroh-mdns-address-lookup",
  "iroh-relay",
+ "nix",
  "rcgen",
  "rustls",
  "serde",

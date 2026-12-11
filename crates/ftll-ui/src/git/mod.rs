@@ -1098,6 +1098,16 @@ impl State {
     }
 }
 
+/// The git actions sheet runs on ⌘Return with no field focused; its fields run it on their own
+/// submit (`actions_view::field`).
+fn sheet_key(s: &mut State, key: &KeyEvent) -> bool {
+    if s.selected.is_none() || s.git.actions.sheet.is_none() || key.key != Key::Enter || !key.mods.cmd {
+        return false;
+    }
+    s.run_sheet();
+    true
+}
+
 /// mod+D toggles the diff panel; mod+F finds in the diff while focus is in the panel; Escape
 /// closes the picker, a menu, the worktree question or the diff's find.
 pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
@@ -1115,8 +1125,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     // Git actions: the sheet runs on ⌘Return; Escape closes the sheet, the dialog or the menu.
-    if s.git.actions.sheet.is_some() && key.key == Key::Enter && key.mods.cmd {
-        s.run_sheet();
+    if sheet_key(s, key) {
         return true;
     }
     if key.key == Key::Escape {

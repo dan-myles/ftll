@@ -163,6 +163,28 @@ impl Onboarding {
     }
 }
 
+/// The first project's fact, settled as `"<name> is the first project"`.
+fn first_project_fact(name: &str) -> String {
+    format!("{name} is the first project")
+}
+
+/// The project onboarding added: this session's, else, once the step settled with one (setup
+/// resumed after a quit), the commander's project of that name, earliest first. Without it a
+/// resumed Done would offer no first thread and tell the user to add the project they just did.
+pub fn chosen_project(s: &State) -> Option<Project> {
+    if let Some(project) = &s.onboarding.project {
+        return Some(project.clone());
+    }
+    let fact = s.onboarding.fact(Step::Project)?;
+    s.store
+        .shell
+        .projects
+        .iter()
+        .filter(|p| first_project_fact(&p.name) == fact)
+        .min_by_key(|p| p.created_at)
+        .cloned()
+}
+
 /// The machine this app is connected to, as onboarding names it.
 pub fn machine(s: &State) -> String {
     match &s.store.connection {
@@ -295,8 +317,8 @@ impl State {
                 Tools::Executor => self.install_executor(),
             },
             Step::Project => {
-                let fact = match &ob.project {
-                    Some(project) => format!("{} is the first project", project.name),
+                let fact = match chosen_project(self) {
+                    Some(project) => first_project_fact(&project.name),
                     None => "No project yet".into(),
                 };
                 self.onboarding.settle(Step::Project, fact);
@@ -362,12 +384,24 @@ impl State {
 
     /// Done: into the app, with a first thread in the first project when there is one.
     pub fn onboarding_finish(&mut self) {
-        if let Some(project) = self.onboarding.project.clone() {
+        if let Some(project) = chosen_project(self) {
             // The thread opens when its reply comes, as a new thread from the sidebar does.
             self.new_thread(project.id);
         }
         self.save_progress(true);
         self.onboarding.open = false;
+    }
+
+    /// Keeps the project step's "New threads" choice as this device's `worktrees.new_threads`,
+    /// which outlives the app: the project's own default is the session's alone, so a relaunch
+    /// before the first thread would otherwise start it in the checkout setup said it would
+    /// never touch.
+    pub(crate) fn keep_workspace_choice(&mut self, choice: &ftll_protocol::WorkspaceChoice) {
+        let value = match choice {
+            ftll_protocol::WorkspaceChoice::Local => "local",
+            _ => "worktree",
+        };
+        self.set_setting("worktrees.new_threads", Some(serde_json::Value::from(value)));
     }
 
     /// Settings: run onboarding again from the commander step, with what is settled kept.
@@ -636,10 +670,13 @@ impl State {
             if let Reply::Project { project } = reply {
                 ob.project = Some(project.clone());
                 // Threads work in a worktree beside the folder unless the user says otherwise.
-                self.git
+                let choice = self
+                    .git
                     .defaults
                     .entry(project.id.clone())
-                    .or_insert(ftll_protocol::WorkspaceChoice::NewWorktree { base: None });
+                    .or_insert(ftll_protocol::WorkspaceChoice::NewWorktree { base: None })
+                    .clone();
+                self.keep_workspace_choice(&choice);
             }
         } else if ob.machines_ask.is(request) {
             ob.machines_ask.id = None;

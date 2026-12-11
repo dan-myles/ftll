@@ -53,9 +53,7 @@ impl Config {
             listen: Listen::Loopback,
             port: DEFAULT_PORT,
             data_dir: default_data_dir()?,
-            name: std::env::var("FTLL_MACHINE")
-                .or_else(|_| std::env::var("HOSTNAME"))
-                .unwrap_or_else(|_| "commander".into()),
+            name: ftll_link::machine::local(),
             network: crate::network::Settings::default(),
         };
         let mut args = args.into_iter();

@@ -177,6 +177,28 @@ fn lead(th: &Theme, item: &TurnItem, status: Status) -> El {
     }
 }
 
+/// `text` with paths inside the thread's workspace written from it: OpenCode names files by their
+/// absolute path, so a worktree thread's lines read `~/.ftll/satellite/worktrees/<project>/<thread>/…`
+/// before the part the user knows. One map lookup; a thread whose status hasn't come yet keeps
+/// the full path.
+pub fn in_workspace(s: &State, item: &TurnItem, text: &str) -> String {
+    let Some(root) = s
+        .store
+        .git
+        .get(&item.thread)
+        .map(|status| status.workspace.trim_end_matches('/'))
+        .filter(|root| !root.is_empty())
+    else {
+        return text.to_owned();
+    };
+    if !text.contains(root) {
+        return text.to_owned();
+    }
+    let inside = text.replace(&format!("{root}/"), "");
+    // The folder itself, alone or at the end.
+    if inside == root { ".".to_owned() } else { inside }
+}
+
 /// One call's line: its pixel mark or kind, the verb, the target in mono, how long it took. `toggle` is
 /// the expansion key a press flips, when it has more to show.
 pub fn line_row(
@@ -188,6 +210,7 @@ pub fn line_row(
     toggle: Option<String>,
 ) -> El {
     let open = toggle.as_ref().is_some_and(|k| s.transcript.is_expanded(k));
+    let detail = &in_workspace(s, item, detail);
     let status = status(item);
     let active = matches!(status, Status::Running | Status::Waiting);
     let mut line = row()

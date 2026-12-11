@@ -17,9 +17,10 @@ use std::time::Duration;
 use ftll_link::pairing::Endpoint;
 use ftll_link::transport::tcp::TcpListener;
 
-/// The warning on a pairing link when nothing outside this machine can reach it.
-pub const LOOPBACK_ONLY: &str = "this commander listens only on 127.0.0.1, so only this machine can use the link; \
-     restart it with `--listen lan` or `--listen tailscale` to pair other machines";
+/// The warning on a pairing link when nothing outside this machine can reach it. A sentence, as
+/// the app shows it under the link and `ftll pair` prints it.
+pub const LOOPBACK_ONLY: &str = "Only this machine can use this link: the commander listens on 127.0.0.1 alone. \
+     To pair another machine, start it with --listen lan or --listen tailscale.";
 
 /// How long `tailscale ip` may take.
 const TAILSCALE_CLI: Duration = Duration::from_secs(5);

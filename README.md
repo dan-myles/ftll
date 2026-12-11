@@ -6,8 +6,51 @@ on any of your machines, from one fast, polished app.
 FTLL is written in Rust on [Rune](https://github.com/anomalyco/rune), Anomaly's GPU UI framework.
 [OpenCode](https://github.com/anomalyco/opencode) is the first agent backend.
 
-> Pre-alpha. You can add a project, start a thread and watch OpenCode's reply stream in; most of
-> the rest is to do. [docs/PARITY.md](docs/PARITY.md) tracks parity with T3 Code.
+> Alpha, usable for real work on one Mac. A dogfood session from a fresh install (2026-12-11)
+> went through onboarding, a custom-endpoint account, worktree threads with approvals and agent
+> questions, commit and push with model-written messages, forks, `/clear`, search, terminals, a
+> second satellite, agent charts and a swarm's Board. Not there yet: no notarized download or
+> auto-update, other machines need `--listen lan` or `--listen tailscale` by hand, project
+> scripts and file attachments on agent questions are missing. [docs/PARITY.md](docs/PARITY.md)
+> tracks parity with T3 Code row by row.
+
+## Use it
+
+FTLL builds from source on macOS (the app is ad-hoc signed, not notarized). You need Rust
+(rustup installs the pinned toolchain) and OpenCode 2.4.6 (`npm install --global
+@opencode/cli@2.4.6`; onboarding offers to install it when it's missing).
+
+```sh
+scripts/bundle-macos.sh                      # builds target/bundle/FTLL.app (release; a few minutes the first time)
+cp -R target/bundle/FTLL.app /Applications/
+/Applications/FTLL.app/Contents/MacOS/ftll service install   # this Mac's FTLL from login, restarted if it dies
+open /Applications/FTLL.app
+```
+
+Without the service, the app starts `ftll up` itself while it runs. After you update the app, run
+`ftll service install` again so the service runs the same version (the app says so when they
+differ).
+
+**Onboarding** opens on first launch and walks seven steps, each settled on the commander, so
+quitting halfway resumes where you were: the commander (this Mac, or one you already run), the
+agent check (OpenCode installed, answering, which model new threads use), an account, what to
+bring over from Claude Code, OpenCode, Codex or Cursor (a dry run first; nothing is copied until
+you say so), tools (Executor or MCP servers per machine), the first project and where its threads
+work (a worktree beside the folder by default), and other machines. Settings has "Set up again".
+
+**Accounts** live on the commander and every machine gets them. In the app: Settings, Accounts,
+Add (sign in with a subscription through OpenCode's own flow, paste an API key, add an
+OpenAI-compatible endpoint, or import a machine's own logins). From a terminal, with the key on
+stdin so it never reaches your shell history:
+
+```sh
+ftll accounts add-key anthropic                                   # typed unseen, or piped
+your-key-command | ftll accounts add-endpoint gateway --base-url https://… --models model-a,model-b
+ftll accounts list
+```
+
+Pick the account's models in the composer's model picker (⌘⇧M). FTLL never switches accounts on
+its own.
 
 ## How it fits together
 

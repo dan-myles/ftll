@@ -514,8 +514,19 @@ impl Timeline {
                 }
                 continue;
             }
+            // OpenCode's question tool asks with no run of its own (a form names no work), so a
+            // question between a run's items would split the run in two, each with its own head
+            // and footer. A request with no run stays in the turn it was asked in.
+            let request = matches!(
+                item.body,
+                TurnItemBody::UserInputRequest { .. } | TurnItemBody::ApprovalRequest { .. }
+            );
             match turns.last_mut() {
-                Some((run, items, _)) if *run == item.run => items.push(index),
+                Some((run, items, _))
+                    if *run == item.run || (request && item.run.is_none() && run.is_some()) =>
+                {
+                    items.push(index)
+                }
                 _ => turns.push((item.run.clone(), vec![index], scan)),
             }
             scan = index + 1;
@@ -825,6 +836,32 @@ mod tests {
         timeline.set_mode(mode);
         timeline.sync(Some(view), &HashSet::new());
         timeline.rows
+    }
+
+    /// OpenCode's question tool asks with no run; asked mid-run, the run stays one turn.
+    #[test]
+    fn a_question_asked_mid_run_keeps_the_run_one_turn() {
+        let mut question = item(
+            "q",
+            "r1",
+            ItemStatus::Completed,
+            TurnItemBody::UserInputRequest {
+                request: "frm_1".into(),
+                title: "Questions".into(),
+                questions: vec![],
+                answers: None,
+                subagent: None,
+            },
+        );
+        question.run = None;
+        let v = view(
+            vec![tool("a", ItemStatus::Completed), question, text("m", "r1")],
+            &[("r1", RunStatus::Completed)],
+        );
+        let rows = rows(&v, ToolVisibility::default());
+        let heads = rows.iter().filter(|r| matches!(r, Row::TurnHead { .. })).count();
+        let ends = rows.iter().filter(|r| matches!(r, Row::TurnEnd(_))).count();
+        assert_eq!((heads, ends), (1, 1), "{rows:?}");
     }
 
     #[test]

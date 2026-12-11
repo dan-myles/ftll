@@ -102,10 +102,11 @@ pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io:
 /// As [`run`], reaching the commander through `uplink` when given (an in-memory address, for
 /// `ftll up`) instead of `config.commander`.
 pub async fn run_via<D: ftll_link::Dialer + 'static>(
-    config: Config,
+    mut config: Config,
     listening: impl FnOnce(SocketAddr),
     uplink: Option<D>,
 ) -> std::io::Result<()> {
+    config.settle_machine()?;
     // Agent tools: the endpoint is bound first, so OpenCode starts configured with it.
     let (tools, endpoint) = ftll_mcp::http::bind().await?;
     // Executor: so is the tunnel, which both servers find through their environment.

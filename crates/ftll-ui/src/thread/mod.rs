@@ -437,6 +437,13 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
         Row::Item { index, .. } => crate::visual::memo_key(s, &view.items[index], th.dark),
         _ => None,
     };
+    // Paths are written from the thread's workspace once its status says where that is
+    // (`tools::in_workspace`): a row drawn before then draws again when it arrives.
+    let workspace = s
+        .store
+        .git
+        .get(&view.thread.id)
+        .map_or(0, |status| status.workspace.len());
     let version = (
         timeline.row_revision(view, row_),
         lead.to_bits(),
@@ -446,6 +453,7 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
         s.transcript.images.ready(shows),
         footer,
         visual,
+        workspace,
     );
     memo(key.clone(), version, || {
         s.transcript.row_builds.set(s.transcript.row_builds.get() + 1);

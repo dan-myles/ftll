@@ -3,6 +3,10 @@
 //!
 //! Environment: `FTLL_PORT`, `FTLL_DATA_DIR` (default `~/.ftll`), `FTLL_MACHINE` (what `--name`
 //! sets), `FTLL_AUTO_SETTLE_DAYS` (default 7; 0 never settles).
+//!
+//! Unnamed, a satellite takes the host's name the first time it starts and keeps it in its data
+//! folder ([`MACHINE`]), since its machine id is its name: renaming the Mac later must not leave
+//! its threads on a machine that never comes back ([`settled_name`]).
 
 use std::path::PathBuf;
 
@@ -19,6 +23,8 @@ pub const OPENCODE_PIDFILE: &str = "opencode.pid";
 pub const SCRATCH: &str = "scratch";
 /// Blobs (content-addressed files) in the data folder.
 pub const BLOBS: &str = "blobs";
+/// The machine's name, kept beside the database once a satellite first starts unnamed.
+pub const MACHINE: &str = "machine";
 /// Where threads' worktrees go, one folder per project.
 pub const WORKTREES: &str = "worktrees";
 const AUTO_SETTLE_DAYS: u64 = 7;
@@ -44,6 +50,8 @@ pub enum Listen {
 pub struct Config {
     pub listen: Listen,
     pub data_dir: PathBuf,
+    /// Empty until [`Config::settle_machine`] names it, when neither `--name` nor `FTLL_MACHINE`
+    /// did.
     pub machine: String,
     /// How to start `opencode serve`, or `None` to run without an agent backend.
     pub opencode: Option<ServerConfig>,
@@ -89,9 +97,7 @@ impl Config {
         let mut config = Config {
             listen: Listen::Port(port),
             data_dir: default_data_dir()?,
-            machine: std::env::var("FTLL_MACHINE")
-                .or_else(|_| std::env::var("HOSTNAME"))
-                .unwrap_or_else(|_| "this-machine".into()),
+            machine: ftll_link::machine::named().unwrap_or_default(),
             opencode: Some(ServerConfig::default()),
             settle_after: (settle_days > 0).then(|| std::time::Duration::from_secs(settle_days * 86_400)),
             commander: None,
@@ -107,7 +113,13 @@ impl Config {
                     )
                 }
                 "--stdio" => config.listen = Listen::Stdio,
-                "--name" => config.machine = args.next().ok_or_else(|| usage("--name needs a name"))?,
+                "--name" => {
+                    config.machine = args
+                        .next()
+                        .map(|name| name.trim().to_owned())
+                        .filter(|name| !name.is_empty())
+                        .ok_or_else(|| usage("--name needs a name"))?
+                }
                 "--data-dir" => {
                     config.data_dir = args
                         .next()
@@ -134,5 +146,81 @@ impl Config {
             }
         }
         Ok(config)
+    }
+}
+
+impl Config {
+    /// Names the machine when `--name` and `FTLL_MACHINE` didn't: see [`settled_name`].
+    pub fn settle_machine(&mut self) -> std::io::Result<()> {
+        if self.machine.is_empty() {
+            self.machine = settled_name(&self.data_dir)?;
+        }
+        Ok(())
+    }
+}
+
+/// The name the satellite whose data is in `dir` goes by when nobody names it: the one kept in
+/// `dir/machine`, else the host's name (`ftll_link::machine::local`), which it then keeps.
+///
+/// A data folder from before the name was kept was named by `HOSTNAME`, else `this-machine`
+/// (macOS doesn't export `HOSTNAME`, so most Macs were `this-machine`). It keeps that name:
+/// the commander knows its threads by it.
+pub fn settled_name(dir: &std::path::Path) -> std::io::Result<String> {
+    let file = dir.join(MACHINE);
+    match std::fs::read_to_string(&file) {
+        Ok(text) if !text.trim().is_empty() => return Ok(text.trim().to_owned()),
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let name = if dir.join(DATABASE).exists() {
+        std::env::var("HOSTNAME")
+            .ok()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| ftll_link::machine::FALLBACK.to_owned())
+    } else {
+        ftll_link::machine::local()
+    };
+    std::fs::create_dir_all(dir)?;
+    let staged = dir.join(format!("{MACHINE}.tmp"));
+    std::fs::write(&staged, format!("{name}\n"))?;
+    std::fs::rename(&staged, &file)?;
+    Ok(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_folder_takes_the_hosts_name_an_old_one_keeps_its_own_and_both_remember() {
+        let root = std::env::temp_dir().join(format!("ftll-machine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let fresh = root.join("fresh");
+        let name = settled_name(&fresh).unwrap();
+        assert_eq!(name, ftll_link::machine::local());
+        assert_ne!(
+            name,
+            ftll_link::machine::FALLBACK,
+            "the system names this machine"
+        );
+        std::fs::write(fresh.join(MACHINE), "renamed-by-hand\n").unwrap();
+        assert_eq!(settled_name(&fresh).unwrap(), "renamed-by-hand");
+
+        // An install from before: a database and no name kept. Unless HOSTNAME was exported,
+        // it was `this-machine`, and stays so.
+        let old = root.join("old");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join(DATABASE), b"").unwrap();
+        let expected = std::env::var("HOSTNAME")
+            .ok()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| ftll_link::machine::FALLBACK.to_owned());
+        assert_eq!(settled_name(&old).unwrap(), expected);
+        assert_eq!(
+            std::fs::read_to_string(old.join(MACHINE)).unwrap().trim(),
+            expected
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

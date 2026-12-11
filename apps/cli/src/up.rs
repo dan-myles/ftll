@@ -75,9 +75,11 @@ pub fn config(args: Vec<String>) -> std::io::Result<Up> {
 
 /// Runs the commander and the home satellite until either stops. `listening` is told the
 /// commander's address once it is bound, before the satellite starts its agents.
-pub async fn run(up: Up, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
+pub async fn run(mut up: Up, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
     std::fs::create_dir_all(&up.parent)?;
     ftll_satellite::layout::adopt(&up.parent)?;
+    // After `adopt`, so a data folder from before the commander keeps its machine's name.
+    up.satellite.settle_machine()?;
     let commander_dir = up.parent.join(ftll_commander::config::FOLDER);
     let _lock = ftll_commander::lock(&commander_dir)?;
     let home = MachineId(up.satellite.machine.clone());

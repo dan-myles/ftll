@@ -335,7 +335,7 @@ async fn run(
                 emit(
                     &sink,
                     Update::Disconnected {
-                        reason: format!("{target} refused this app: {}", refusal.reason),
+                        reason: refused_reason(&target.to_string(), &refusal),
                     },
                 );
                 tokio::select! {
@@ -344,6 +344,21 @@ async fn run(
                 }
             }
         }
+    }
+}
+
+/// Why the machine refused the link, as the app says it. Another version is what an update
+/// leaves behind (the app is new, the service that started before it is not), so it says what
+/// to do rather than echo the handshake's "this side speaks protocol 41, the dialer 39".
+fn refused_reason(target: &str, refusal: &ftll_protocol::link::Refusal) -> String {
+    match refusal.code {
+        ftll_protocol::link::RefusalCode::Version => format!(
+            "{target} runs another version of FTLL than this app, which speaks protocol {}. \
+             Restart it so both match: `ftll service install` restarts the service with this \
+             app's ftll, or quit it and the app starts its own.",
+            ftll_protocol::PROTOCOL_VERSION
+        ),
+        _ => format!("{target} refused this app: {}", refusal.reason),
     }
 }
 
@@ -1159,5 +1174,24 @@ async fn put(link: &Link, blob: BlobId, bytes: Arc<Vec<u8>>) -> Result<BlobId, L
             }
             std::future::pending::<()>().await
         } => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_version_says_what_to_do() {
+        let refusal = ftll_protocol::link::Refusal::new(
+            ftll_protocol::link::RefusalCode::Version,
+            "this side speaks protocol 41, the dialer 39",
+        );
+        let reason = refused_reason("FTLL at 127.0.0.1:7420", &refusal);
+        assert!(reason.starts_with("FTLL at 127.0.0.1:7420 runs another version of FTLL than this app"));
+        assert!(
+            reason.contains("ftll service install") && !reason.contains("dialer"),
+            "{reason}"
+        );
     }
 }

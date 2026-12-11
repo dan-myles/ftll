@@ -318,6 +318,10 @@ fn is_rate_limit(stderr: &str) -> bool {
 }
 
 fn first_line(stderr: &str) -> String {
+    // gh's own words for a repository whose remotes aren't on GitHub, as a sentence for the app.
+    if stderr.contains("point to a known GitHub host") {
+        return "This repository's remotes aren't on GitHub, so gh can't open a pull request for it".into();
+    }
     stderr
         .lines()
         .map(str::trim)
@@ -697,6 +701,16 @@ mod tests {
         assert_eq!(millis(Some("2026-12-01T10:00:00Z")), 1_796_119_200_000);
         assert_eq!(millis(Some("2026-12-01T10:00:00.250Z")), 1_796_119_200_250);
         assert_eq!(millis(Some("yesterday")), 0);
+    }
+
+    #[test]
+    fn a_remote_off_github_reads_as_a_sentence() {
+        let gh = "none of the git remotes configured for this repository point to a known GitHub host. \
+                  To tell gh about a new GitHub host, please use `gh auth login`\n";
+        assert_eq!(
+            first_line(gh),
+            "This repository's remotes aren't on GitHub, so gh can't open a pull request for it"
+        );
     }
 
     #[test]

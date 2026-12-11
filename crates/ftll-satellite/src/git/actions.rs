@@ -347,7 +347,9 @@ impl<B: Backend> Orchestrator<B> {
         let mut done = GitActionDone::default();
         let result = self.run_steps(&target, action, commit, pr, &mut done).await;
         self.git.watch.refresh(&target.dir);
-        result.map(|()| Reply::GitActionDone { done })
+        result
+            .map(|()| Reply::GitActionDone { done: done.clone() })
+            .map_err(|error| partly_done(&done, error))
     }
 
     async fn run_steps(
@@ -454,9 +456,56 @@ impl<B: Backend> Orchestrator<B> {
     }
 }
 
+/// A failed step after earlier ones ran says what did happen first: "Committed abc1234 and
+/// pushed to origin/x, but the pull request wasn't opened: …", so a retry is not a guess.
+fn partly_done(done: &GitActionDone, error: RpcError) -> RpcError {
+    let mut steps = Vec::new();
+    if let Some(commit) = &done.commit {
+        steps.push(format!("committed {commit}"));
+    }
+    if let Some(pushed) = &done.pushed {
+        steps.push(format!("pushed to {pushed}"));
+    }
+    if steps.is_empty() {
+        return error;
+    }
+    let what = steps.join(" and ");
+    let mut first = what.chars();
+    let what: String = first
+        .next()
+        .map(|c| c.to_uppercase().chain(first).collect())
+        .unwrap_or_default();
+    let reason = error.message.trim_end_matches('.');
+    let step = if done.pushed.is_some() {
+        "the pull request wasn't opened"
+    } else {
+        "the push didn't happen"
+    };
+    RpcError::new(error.code, format!("{what}, but {step}: {reason}."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failure_after_a_commit_and_a_push_says_they_happened() {
+        let done = GitActionDone {
+            commit: Some("0ce19ee".into()),
+            pushed: Some("origin/ftll/readme".into()),
+            pr: None,
+        };
+        let error = partly_done(&done, RpcError::new(ErrorCode::Conflict, "gh is unhappy."));
+        assert_eq!(
+            error.message,
+            "Committed 0ce19ee and pushed to origin/ftll/readme, but the pull request wasn't opened: gh is unhappy."
+        );
+        let untouched = partly_done(
+            &GitActionDone::default(),
+            RpcError::new(ErrorCode::Conflict, "No."),
+        );
+        assert_eq!(untouched.message, "No.");
+    }
 
     #[test]
     fn written_messages_read_as_json_or_as_lines() {

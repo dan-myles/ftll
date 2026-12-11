@@ -256,7 +256,14 @@ fn field(
         .color(th.ink)
         .w_full()
         .px(space::X3)
-        .on_edit(seat);
+        .on_edit(seat)
+        // ⌘↩ runs the sheet from its fields too: a field takes Return (and a multi-line one ⌘↩) as
+        // its submit before any key handler sees it. Plain Return in a one-line field does nothing.
+        .on_submit(|s: &mut State, tx: &mut Tx| {
+            if tx.mods().cmd {
+                s.run_sheet();
+            }
+        });
     input = match multi {
         Some((min, max)) => input.min_h(min).max_h(max).py(space::X2),
         None => input.single_line(),

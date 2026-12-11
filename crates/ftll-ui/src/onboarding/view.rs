@@ -294,7 +294,7 @@ pub fn lit_line(s: &State) -> String {
         },
         Step::Tools if executor_running(ob.executor.as_ref()) => "Executor is running".into(),
         Step::Tools => "Choosing how tools run".into(),
-        Step::Project => match &ob.project {
+        Step::Project => match super::chosen_project(s) {
             Some(project) => format!("{} is chosen", project.name),
             None => "Choosing a folder".into(),
         },
@@ -1218,7 +1218,7 @@ fn choose_folder(tx: &mut Tx) {
 
 /// Where the first project's new threads work: the segmented control's choice.
 fn pick_workspace(s: &mut State, i: usize) {
-    let Some(project) = s.onboarding.project.as_ref().map(|p| p.id.clone()) else {
+    let Some(project) = super::chosen_project(s).map(|p| p.id) else {
         return;
     };
     let choice = if i == 0 {
@@ -1226,13 +1226,15 @@ fn pick_workspace(s: &mut State, i: usize) {
     } else {
         ftll_protocol::WorkspaceChoice::Local
     };
+    s.keep_workspace_choice(&choice);
     s.git.defaults.insert(project, choice);
 }
 
 fn project(s: &State, th: &Theme) -> Page {
     let ob = &s.onboarding;
     let name = machine(s);
-    let choose = Button::new(if ob.project.is_some() {
+    let chosen = super::chosen_project(s);
+    let choose = Button::new(if chosen.is_some() {
         "Choose another"
     } else {
         "Choose a folder"
@@ -1242,7 +1244,7 @@ fn project(s: &State, th: &Theme) -> Page {
     .build(th)
     .key("project-choose")
     .on_press_tx(|_: &mut State, tx: &mut Tx| choose_folder(tx));
-    let content = match &ob.project {
+    let content = match &chosen {
         Some(p) => {
             let worktree = matches!(
                 s.new_thread_workspace(&p.id),
@@ -1285,7 +1287,7 @@ fn project(s: &State, th: &Theme) -> Page {
         }
         None => col().w_full().gap(space::X4).child(row().child(choose)),
     };
-    let primary = match &ob.project {
+    let primary = match &chosen {
         Some(p) => format!("Use {}", p.name),
         None => "Continue without one".into(),
     };
@@ -1433,14 +1435,15 @@ fn done(s: &State, th: &Theme) -> Page {
             fact.map(|f| (label.to_owned(), value(th, f.to_owned())))
         })
         .collect();
-    let primary = match &ob.project {
+    let chosen = super::chosen_project(s);
+    let primary = match &chosen {
         Some(p) => format!("Open {}", p.name),
         None => "Open FTLL".into(),
     };
     (
         "Ready",
         format!("{name} is set up"),
-        match &ob.project {
+        match &chosen {
             Some(p) => format!("A first thread in {} is waiting for its first message.", p.name),
             None => "Add a project from the sidebar whenever you're ready.".into(),
         },

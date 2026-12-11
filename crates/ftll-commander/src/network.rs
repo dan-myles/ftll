@@ -180,8 +180,8 @@ fn reachability(
         _ => String::new(),
     };
     Some(format!(
-        "machines on this network reach this commander directly. From outside it, forward UDP {port}{relay} \
-         to this machine, put it on a VPN such as Tailscale, or restart it with `--relay auto` or `--relay n0` ({})",
+        "Machines on this network reach this commander directly. From outside it, forward UDP {port}{relay} \
+         to this machine, put it on a VPN such as Tailscale, or start it with --relay auto or --relay n0 ({}).",
         quic::N0_LIMITS
     ))
 }

@@ -405,7 +405,7 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
         println!("Commander fingerprint: {}", pairing.fingerprint);
     }
     if let Some(warning) = pairing.warning {
-        println!("\nNote: {warning}.");
+        println!("\nNote: {warning}");
     }
     Ok(())
 }
@@ -610,11 +610,18 @@ pub fn join(args: Vec<String>) -> ExitCode {
     finish(run_join(args), JOIN_USAGE)
 }
 
-/// This machine's name unless `--name` says otherwise: what `ftll satellite` calls it too.
-fn default_name() -> String {
-    std::env::var("FTLL_MACHINE")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "this-machine".into())
+/// This machine's name unless `--name` says otherwise. A satellite's is the one `ftll satellite`
+/// then goes by, kept in its data folder (`ftll_satellite::config::settled_name`).
+fn default_name(role: Role, data_dir: &Path) -> Result<String, Failure> {
+    if let Some(name) = ftll_link::machine::named() {
+        return Ok(name);
+    }
+    match role {
+        Role::Satellite => {
+            ftll_satellite::config::settled_name(data_dir).map_err(|error| failed(error.to_string()))
+        }
+        _ => Ok(ftll_link::machine::local()),
+    }
 }
 
 /// Where a device in `role` keeps its data: a satellite's folder, or `<data>/client` for apps.
@@ -656,10 +663,13 @@ fn run_join(args: Vec<String>) -> Result<(), Failure> {
     let join: Join = target
         .parse()
         .map_err(|error: pairing::BadLink| failed(error.0))?;
-    let name = name.unwrap_or_else(default_name);
     let data_dir = match data_dir {
         Some(dir) => dir,
         None => default_dir(role)?,
+    };
+    let name = match name {
+        Some(name) => name,
+        None => default_name(role, &data_dir)?,
     };
     let keychain = Keychain::open(&data_dir);
     run(async {

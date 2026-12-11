@@ -129,7 +129,19 @@ fn the_quick_action_drafts_in_the_sheet_and_runs_what_the_user_kept() {
     assert_eq!(sheet.body.text, "- details");
     assert_eq!(sheet.title.text, "Deliver answers");
 
-    press(&mut rt, "git-sheet-run");
+    // ⌘↩ runs it with the caret in a message field, which would otherwise take the key.
+    press(&mut rt, "git-subject");
+    let cmd = rune::Mods {
+        cmd: true,
+        ..rune::Mods::default()
+    };
+    // As a keyboard reports it: ⌘ held, then Return.
+    rt.physical_input(rune::PhysicalInput::Modifiers(cmd));
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: cmd,
+    });
+    rt.frame(1.0 / 60.0);
     let (run, command) = sent.last(|c| matches!(c, Command::GitAction { .. }));
     let Command::GitAction {
         action, commit, pr, ..

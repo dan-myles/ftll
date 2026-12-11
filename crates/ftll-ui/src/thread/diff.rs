@@ -109,6 +109,8 @@ fn name_and_folder(path: &str) -> (&str, Option<&str>) {
 /// One file a finished run changed: every patch to it, and their counts summed.
 struct Changed<'a> {
     path: &'a str,
+    /// The first item that touched it: whose thread's workspace its path is shown from.
+    item: &'a TurnItem,
     patches: Vec<(&'a TurnItem, usize, &'a FilePatch)>,
     additions: u32,
     deletions: u32,
@@ -122,10 +124,15 @@ fn changed_in<'a>(view: &'a ftll_client::ThreadView, items: &[usize]) -> Vec<Cha
         let ftll_protocol::TurnItemBody::FileChange { path, diffs } = &item.body else {
             continue;
         };
+        // An edit that failed or was denied, with nothing to show, changed nothing.
+        if diffs.is_empty() && item.status == ItemStatus::Failed {
+            continue;
+        }
         if diffs.is_empty() {
             if !files.iter().any(|f| f.path == path) {
                 files.push(Changed {
                     path,
+                    item,
                     patches: Vec::new(),
                     additions: 0,
                     deletions: 0,
@@ -139,6 +146,7 @@ fn changed_in<'a>(view: &'a ftll_client::ThreadView, items: &[usize]) -> Vec<Cha
                 None => {
                     files.push(Changed {
                         path: &patch.path,
+                        item,
                         patches: Vec::new(),
                         additions: 0,
                         deletions: 0,
@@ -211,7 +219,8 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
         let first = file.patches.first();
         let key = first.map(|(item, index, _)| format!("file-{}-{index}", item.id));
         let open = key.as_ref().is_some_and(|k| s.transcript.is_expanded(k));
-        let (name, folder) = name_and_folder(file.path);
+        let shown = tools::in_workspace(s, file.item, file.path);
+        let (name, folder) = name_and_folder(&shown);
         let mut line = row()
             .key(
                 key.clone()

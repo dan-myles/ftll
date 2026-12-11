@@ -302,6 +302,11 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
         trust: Default::default(),
     };
     reply(&mut rt, add, Reply::Project { project });
+    assert_eq!(
+        crate::settings::device_str(&rt.state, "worktrees.new_threads"),
+        "worktree",
+        "the worktree choice outlives the app"
+    );
     enter(&mut rt);
     assert_eq!(
         rt.state.onboarding.fact(Step::Project),
@@ -357,6 +362,52 @@ fn a_restart_resumes_at_the_saved_step() {
         rec.asked()
             .contains(&Command::Executor(ftll_protocol::executor::Command::Status)),
         "the resumed step runs what it runs on arrival"
+    );
+    // Quit after the project was added: Done still knows it, says its thread waits, and opens it
+    // where the project step said, in a worktree (kept as the device's setting).
+    let (mut rt, rec) = runtime(|s| {
+        connected(s);
+        s.set_setting("worktrees.new_threads", Some(serde_json::Value::from("worktree")));
+        for (id, name, created_at) in [("p-other", "other", 5), ("p-app", "app", 1)] {
+            s.store.shell.projects.push(ftll_protocol::Project {
+                id: id.into(),
+                name: name.into(),
+                path: format!("/src/{name}"),
+                created_at,
+                sidebar: Default::default(),
+                checkouts: vec![],
+                trust: Default::default(),
+            });
+        }
+    });
+    let progress = Progress {
+        step: Step::Done,
+        finished: false,
+        facts: vec![setup::Fact {
+            step: Step::Project,
+            text: "app is the first project".into(),
+        }],
+        saved: Some(1),
+    };
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Connected {
+            machine: MachineId("forge".into()),
+            log: "log".into(),
+        })
+    });
+    reply(
+        &mut rt,
+        "r1".into(),
+        Reply::Setup(setup::Reply::Progress { progress }),
+    );
+    assert_eq!(rt.state.onboarding.step, Step::Done);
+    assert_eq!(super::primary_action(&rt.state).as_deref(), Some("Open app"));
+    enter(&mut rt);
+    assert!(
+        matches!(rec.asked().last(), Some(Command::ThreadCreate { project, workspace, .. })
+            if project.as_str() == "p-app"
+                && matches!(workspace, ftll_protocol::WorkspaceChoice::NewWorktree { .. })),
+        "the first project's thread, in a worktree, also after a resume"
     );
     // Finished elsewhere: nothing opens.
     let (mut rt, _) = runtime(connected);

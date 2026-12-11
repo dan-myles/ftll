@@ -21,6 +21,7 @@ mod handshake;
 pub mod iroh;
 pub mod lane;
 mod link;
+pub mod machine;
 pub mod pairing;
 pub mod reconnect;
 mod rng;
