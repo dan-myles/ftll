@@ -425,6 +425,10 @@ struct State {
     log: Option<LogId>,
     shell: Option<Seq>,
     watched: HashMap<ThreadId, Option<Seq>>,
+    // Thread transfer (H9)
+    /// The log each watched thread's cursor belongs to, as its snapshot named it: a thread can move
+    /// to another machine's log while this app is away.
+    thread_logs: HashMap<ThreadId, LogId>,
     /// Commands sent but not answered, in send order.
     pending: Vec<(RequestId, Command, Delivery)>,
     /// Blob transfers not finished, by key.
@@ -526,6 +530,8 @@ impl Session for Connection {
             // Another log (wiped data, another machine): cursors from the old one mean nothing.
             self.state.shell = None;
             self.state.watched.values_mut().for_each(|seq| *seq = None);
+            // Thread transfer (H9)
+            self.state.thread_logs.clear();
             self.state.log = Some(log.clone());
         }
         self.launched.store(false, Ordering::SeqCst);
@@ -690,6 +696,8 @@ impl Connection {
                 Request::SubscribeThread {
                     thread: thread.clone(),
                     after,
+                    // Thread transfer (H9)
+                    log: after.and_then(|_| self.state.thread_logs.get(thread).cloned()),
                 }
             }
             // Files panel: searches start with `start_grep`, never here.
@@ -783,6 +791,8 @@ impl Connection {
             }
             Op::Unwatch(thread) => {
                 self.state.watched.remove(&thread);
+                // Thread transfer (H9)
+                self.state.thread_logs.remove(&thread);
                 match self.live.by_thread.remove(&thread) {
                     Some(subscription) => {
                         self.live.subscriptions.remove(&subscription);
@@ -1073,6 +1083,13 @@ impl Connection {
             Topic::Thread(thread) => {
                 if let Some(cursor) = self.state.watched.get_mut(thread) {
                     *cursor = Some(seq);
+                }
+                // Thread transfer (H9): a snapshot says which log the cursor is in now.
+                if let StreamItem::Thread(snapshot) = &item {
+                    match &snapshot.log {
+                        Some(log) => self.state.thread_logs.insert(thread.clone(), log.clone()),
+                        None => self.state.thread_logs.remove(thread),
+                    };
                 }
             }
         }

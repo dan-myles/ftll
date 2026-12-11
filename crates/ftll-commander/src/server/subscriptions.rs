@@ -66,7 +66,9 @@ impl Feed {
         }
         match self {
             Feed::Thread { machine, .. } => {
-                if let Event::ThreadCreated { thread } = &mut record.event {
+                if let Event::ThreadCreated { thread } | Event::ThreadImported { thread, .. } =
+                    &mut record.event
+                {
                     thread.machine.clone_from(machine);
                 }
                 record
@@ -140,22 +142,104 @@ pub async fn thread(
     id: &RequestId,
     thread: ThreadId,
     after: Option<Seq>,
+    // Thread transfer (H9)
+    cursor_log: Option<LogId>,
 ) -> Option<AbortHandle> {
-    let wanted = thread.clone();
-    let started = commander
-        .read(move |core| core.thread_start(&wanted, after))
-        .await;
-    let feed = match started {
-        Ok(Some(feed)) => feed,
+    let started = match start_thread(commander, &thread, after, cursor_log).await {
+        Ok(Some(started)) => started,
         Ok(None) => {
             let error = RpcError::new(ErrorCode::NotFound, format!("no such thread {thread}"));
             let _ = incoming.fail(error);
             return None;
         }
         Err(error) => {
-            let _ = incoming.fail(internal(error));
+            let _ = incoming.fail(error);
             return None;
         }
+    };
+    let initial = match encode(id, started.items, link) {
+        Ok(initial) => initial,
+        Err(error) => {
+            let _ = incoming.fail(error);
+            return None;
+        }
+    };
+    incoming.reply(&Reply::Subscribed).ok()?;
+    let (commander, id, link) = (commander.clone(), id.clone(), link.clone());
+    let task = tokio::spawn(async move {
+        let (mut feed, mut live, mut initial, mut cursor) =
+            (started.feed, started.live, initial, started.cursor);
+        loop {
+            let Feed::Thread { machine, .. } = &feed else {
+                return;
+            };
+            let beside = machine.clone().map(|machine| {
+                relay_live(
+                    commander.clone(),
+                    machine,
+                    thread.clone(),
+                    id.clone(),
+                    link.clone(),
+                )
+            });
+            let follow = follow(
+                commander.clone(),
+                feed.clone(),
+                live,
+                id.clone(),
+                std::mem::take(&mut initial),
+                cursor,
+                link.clone(),
+            );
+            // The relay ends only with the link; the subscription ends with the feed.
+            let followed = match beside {
+                Some(beside) => tokio::select! { followed = follow => followed, () = beside => return },
+                None => follow.await,
+            };
+            if followed != Followed::Moved {
+                return;
+            }
+            // Thread transfer (H9): the thread runs on another machine now. Its subscriber starts
+            // over from a snapshot of that machine's log, on the same subscription.
+            let next = match start_thread(&commander, &thread, None, None).await {
+                Ok(Some(next)) => next,
+                _ => return,
+            };
+            initial = match encode(&id, next.items, &link) {
+                Ok(initial) => initial,
+                Err(error) => {
+                    tracing::error!(%error, %thread, "could not follow a thread to its new machine");
+                    return;
+                }
+            };
+            (feed, live, cursor) = (next.feed, next.live, next.cursor);
+        }
+    });
+    Some(task.abort_handle())
+}
+
+/// A thread subscription's first items, live feed and cursor, from the mirror that holds it.
+struct ThreadStarted {
+    feed: Feed,
+    live: broadcast::Receiver<EventRecord>,
+    items: Vec<StreamItem>,
+    cursor: Seq,
+}
+
+async fn start_thread(
+    commander: &Arc<Commander>,
+    thread: &ThreadId,
+    after: Option<Seq>,
+    cursor_log: Option<LogId>,
+) -> Result<Option<ThreadStarted>, RpcError> {
+    let wanted = thread.clone();
+    let started = commander
+        .read(move |core| core.thread_start(&wanted, after, cursor_log.as_ref()))
+        .await;
+    let feed = match started {
+        Ok(Some(feed)) => feed,
+        Ok(None) => return Ok(None),
+        Err(error) => return Err(internal(error)),
     };
     let machine = feed.machine.clone();
     let (items, cursor) = match feed.start {
@@ -163,7 +247,9 @@ pub async fn thread(
             let items = records
                 .into_iter()
                 .map(|mut record| {
-                    if let Event::ThreadCreated { thread } = &mut record.event {
+                    if let Event::ThreadCreated { thread } | Event::ThreadImported { thread, .. } =
+                        &mut record.event
+                    {
                         thread.machine.clone_from(&machine);
                     }
                     StreamItem::Event(record)
@@ -178,29 +264,19 @@ pub async fn thread(
                 let cursor = snapshot.seq.max(feed.cursor);
                 (vec![StreamItem::Thread(snapshot)], cursor)
             }
-            Err(error) => {
-                let _ = incoming.fail(internal(error));
-                return None;
-            }
+            Err(error) => return Err(internal(error)),
         },
     };
-    let live_items: Option<Pin<Box<dyn Future<Output = ()> + Send>>> = machine.clone().map(|machine| {
-        Box::pin(relay_live(
-            commander.clone(),
+    Ok(Some(ThreadStarted {
+        feed: Feed::Thread {
+            log: feed.log,
+            thread: thread.clone(),
             machine,
-            thread.clone(),
-            id.clone(),
-            link.clone(),
-        )) as Pin<Box<dyn Future<Output = ()> + Send>>
-    });
-    let followed = Feed::Thread {
-        log: feed.log,
-        thread,
-        machine,
-    };
-    begin(
-        commander, incoming, link, id, followed, feed.live, items, cursor, live_items,
-    )
+        },
+        live: feed.live,
+        items,
+        cursor,
+    }))
 }
 
 /// Answers the subscribe and starts following, with `beside` running alongside for as long. The
@@ -237,8 +313,10 @@ fn begin(
     let task = tokio::spawn(async move {
         match beside {
             // The relay ends only with the link; the subscription ends with the feed.
-            Some(beside) => tokio::select! { () = follow => {}, () = beside => {} },
-            None => follow.await,
+            Some(beside) => tokio::select! { _ = follow => {}, () = beside => {} },
+            None => {
+                follow.await;
+            }
         }
     });
     Some(task.abort_handle())
@@ -285,6 +363,26 @@ pub(crate) async fn send(link: &Link, payload: Payload) -> bool {
     }
 }
 
+/// How following a feed ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Followed {
+    Ended,
+    // Thread transfer (H9)
+    /// The thread followed moved to another machine's log.
+    Moved,
+}
+
+/// Thread transfer (H9): whether `feed`'s thread is held by another log now.
+async fn moved_away(commander: &Commander, feed: &Feed) -> bool {
+    let Feed::Thread { log, thread, .. } = feed else {
+        return false;
+    };
+    let (log, thread) = (log.clone(), thread.clone());
+    commander
+        .read(move |core| core.thread_log(&thread).is_some_and(|holder| *holder != log))
+        .await
+}
+
 async fn follow(
     commander: Arc<Commander>,
     feed: Feed,
@@ -293,27 +391,41 @@ async fn follow(
     initial: Vec<Payload>,
     mut cursor: Seq,
     link: Link,
-) {
+) -> Followed {
     for payload in initial {
         if !send(&link, payload).await {
-            return;
+            return Followed::Ended;
         }
     }
+    // Thread transfer (H9): told when a thread switches machines.
+    let mut moves = commander.transfers().moves();
+    if matches!(feed, Feed::Thread { .. }) && moved_away(&commander, &feed).await {
+        return Followed::Moved;
+    }
     loop {
-        let records = match live.recv().await {
+        let received = tokio::select! {
+            received = live.recv() => received,
+            changed = moves.changed(), if matches!(feed, Feed::Thread { .. }) => {
+                if changed.is_ok() && moved_away(&commander, &feed).await {
+                    return Followed::Moved;
+                }
+                continue;
+            }
+        };
+        let records = match received {
             Ok(record) => vec![record],
             Err(broadcast::error::RecvError::Lagged(_)) => match feed.replay(&commander, cursor).await {
                 Ok(records) => records,
                 Err(error) => {
                     tracing::error!(%error, "could not catch a subscriber up");
-                    return;
+                    return Followed::Ended;
                 }
             },
             // Recovery: the mirror was started over ([`crate::Core::remirror`]). The client links
             // again and resubscribes; its cursor is the old mirror's, so it gets a snapshot.
             Err(broadcast::error::RecvError::Closed) => {
                 link.close("this machine's mirror started over; subscribe again");
-                return;
+                return Followed::Ended;
             }
         };
         for record in records {
@@ -324,16 +436,21 @@ async fn follow(
             if !feed.wants(&record) {
                 continue;
             }
+            // Thread transfer (H9): the source's copy going, once the thread runs elsewhere, is
+            // the move, not a delete.
+            if matches!(record.event, Event::ThreadDeleted { .. }) && moved_away(&commander, &feed).await {
+                return Followed::Moved;
+            }
             let record = feed.decorate(&commander, record).await;
             let payload = match notification(&id, StreamItem::Event(record)) {
                 Ok(payload) => payload,
                 Err(error) => {
                     tracing::error!(%error, "could not encode an event");
-                    return;
+                    return Followed::Ended;
                 }
             };
             if !send(&link, payload).await {
-                return;
+                return Followed::Ended;
             }
         }
     }

@@ -88,6 +88,12 @@ pub enum Action {
     Hold(Hold, bool),
     /// Approvals: sets thread n's runtime mode to mode m of [`RuntimeMode::ALL`].
     Mode(usize, usize),
+    // Thread transfer (H9)
+    /// The commander freezes thread n for a move away (refused while it works or holds queued or
+    /// unconfirmed messages).
+    Freeze(usize),
+    /// The commander thaws thread n: its move rolled back.
+    Thaw(usize),
 }
 
 pub struct Report {
@@ -129,6 +135,12 @@ struct Client {
     decisions: BTreeMap<String, ApprovalDecision>,
     /// Asks answered again while settling.
     retried: BTreeSet<String>,
+    // Thread transfer (H9)
+    /// Each session's freezes since its last thaw: their move ids and requests.
+    frozen: BTreeMap<usize, Vec<(String, usize)>>,
+    /// Messages sent to a thread whose freeze was answered yes before they went, and no thaw
+    /// since, by request: the daemon must refuse them, and they must never reach OpenCode.
+    while_frozen: BTreeMap<usize, (String, usize)>,
 }
 
 pub struct Sim {
@@ -136,6 +148,10 @@ pub struct Sim {
     /// The spine's own action mix, with none of the composer's: for the spine's pinned seeds,
     /// which name histories drawn from it.
     pub spine_only: bool,
+    // Thread transfer (H9)
+    /// Freezes and thaws for a move join the mix (`random_moves`): their own histories, so the
+    /// plain mix's seeds keep theirs.
+    pub moves: bool,
     world: world::Shared,
     shared: Arc<Shared>,
     /// Where the pump hands the world's frames: the backend of the daemon alive now.
@@ -267,6 +283,7 @@ impl Sim {
         Self {
             rng: Rng::new(seed.wrapping_mul(31).wrapping_add(7)),
             spine_only: false,
+            moves: false,
             world,
             shared,
             target,
@@ -471,6 +488,19 @@ impl Sim {
                     .sent
                     .push((text.clone(), session, steer));
                 self.check.trace.push(format!("  sends {text:?} to t{session}"));
+                // Thread transfer (H9): the thread's freeze already answered yes, and no thaw since.
+                {
+                    let mut client = self.client.lock().unwrap();
+                    let frozen = client.frozen.get(&session).is_some_and(|freezes| {
+                        freezes
+                            .iter()
+                            .any(|(_, at)| matches!(client.requests[*at].answer, Some(Ok(_))))
+                    });
+                    if frozen {
+                        let next = client.requests.len();
+                        client.while_frozen.insert(next, (text.clone(), session));
+                    }
+                }
                 let delivery = if steer {
                     ftll_protocol::composer::Delivery::Steer
                 } else {
@@ -536,6 +566,58 @@ impl Sim {
             Action::Restart => {
                 self.check.faults += 1;
                 self.restart().await;
+            }
+            // Thread transfer (H9)
+            Action::Freeze(session) => {
+                let session = session % SESSIONS;
+                let thread = self.threads[session].0.clone();
+                let transfer = format!("mv_sim{}", self.counter + 1);
+                self.check
+                    .trace
+                    .push(format!("  freezes t{session} for {transfer}"));
+                {
+                    let mut client = self.client.lock().unwrap();
+                    let at = client.requests.len();
+                    client
+                        .frozen
+                        .entry(session)
+                        .or_default()
+                        .push((transfer.clone(), at));
+                }
+                self.issue(Command::Transfer(ftll_protocol::transfer::Command::Freeze {
+                    thread,
+                    transfer,
+                    to: "elsewhere".into(),
+                    interrupt: false,
+                }));
+            }
+            Action::Thaw(session) => {
+                let session = session % SESSIONS;
+                let thread = self.threads[session].0.clone();
+                let found = {
+                    let mut client = self.client.lock().unwrap();
+                    let found = client.frozen.remove(&session);
+                    // A message still on its way may meet the thaw first: it proves nothing.
+                    let unanswered: Vec<usize> = client
+                        .while_frozen
+                        .iter()
+                        .filter(|(at, (_, s))| *s == session && client.requests[**at].answer.is_none())
+                        .map(|(at, _)| *at)
+                        .collect();
+                    for at in unanswered {
+                        client.while_frozen.remove(&at);
+                    }
+                    found
+                };
+                for (transfer, _) in found.unwrap_or_default() {
+                    self.check
+                        .trace
+                        .push(format!("  thaws t{session} from {transfer}"));
+                    self.issue(Command::Transfer(ftll_protocol::transfer::Command::Thaw {
+                        thread: thread.clone(),
+                        transfer,
+                    }));
+                }
             }
             Action::Stop(thread, target) => {
                 let thread = self.threads[thread % SESSIONS].0.clone();
@@ -910,6 +992,14 @@ impl Sim {
             (w.server_up, w.stream_up)
         };
         let r = &mut self.rng;
+        // Thread transfer (H9): a freeze or a thaw now and then, in this mode only.
+        if self.moves && r.index(16) == 0 {
+            return if r.index(3) == 0 {
+                Action::Thaw(r.index(SESSIONS))
+            } else {
+                Action::Freeze(r.index(SESSIONS))
+            };
+        }
         if self.spine_only {
             let weights = [
                 12,                            // send
@@ -1182,10 +1272,17 @@ impl Sim {
     }
 
     pub async fn finish(mut self) -> Report {
+        // Thread transfer (H9): every move ends, released or rolled back; here, thawed.
+        let frozen: Vec<usize> = self.client.lock().unwrap().frozen.keys().copied().collect();
+        for session in frozen {
+            self.act(Action::Thaw(session)).await;
+        }
         let mut violations = self.settle().await;
         violations.extend(self.final_checks().await);
         violations.extend(self.approval_checks().await);
         violations.extend(self.title_checks().await);
+        // Thread transfer (H9)
+        violations.extend(self.move_checks());
         violations.extend(self.tasks_wind_down().await);
         violations.extend(lock(&self.world).violations.clone());
         violations.extend(self.check.violations.clone());
@@ -1197,6 +1294,28 @@ impl Sim {
             relaxed,
             trace,
         }
+    }
+
+    // Thread transfer (H9)
+    /// No turn starts on a frozen thread: every message sent to one after its freeze was answered
+    /// (and before a thaw) is refused, and never reaches OpenCode or the transcript. With the
+    /// commander's pins (`ftll-commander` `transfer::`), a thread is runnable on one machine only.
+    fn move_checks(&self) -> Vec<String> {
+        let client = self.client.lock().unwrap();
+        let w = lock(&self.world);
+        let mut out = Vec::new();
+        for (at, (text, session)) in &client.while_frozen {
+            match &client.requests[*at].answer {
+                Some(Err(error)) if error.code == ftll_protocol::ErrorCode::Conflict => {}
+                other => out.push(format!(
+                    "{text:?} to frozen t{session} was answered {other:?}, not refused"
+                )),
+            }
+            if w.taken.get(text).copied().unwrap_or(0) > 0 {
+                out.push(format!("{text:?} reached OpenCode while t{session} was frozen"));
+            }
+        }
+        out
     }
 
     /// Composer: every message accepted reaches OpenCode exactly once or shows as not delivered;

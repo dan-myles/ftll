@@ -52,10 +52,21 @@ pub fn random_spine(seed: u64) -> Report {
     history(seed, true)
 }
 
+// Thread transfer (H9)
+/// A random history with freezes and thaws for moves in its mix.
+pub fn random_moves(seed: u64) -> Report {
+    history_of(seed, false, true)
+}
+
 fn history(seed: u64, spine_only: bool) -> Report {
+    history_of(seed, spine_only, false)
+}
+
+fn history_of(seed: u64, spine_only: bool, moves: bool) -> Report {
     runtime().block_on(async {
         let mut sim = Sim::new(seed, true);
         sim.spine_only = spine_only;
+        sim.moves = moves;
         for _ in 0..STEPS {
             let action = sim.random_action();
             sim.act(action).await;
@@ -101,8 +112,8 @@ fn note_relaxed(seed: u64, relaxed: &[String]) {
     }
 }
 
-fn run_seed(seed: u64) -> Result<(), String> {
-    match std::panic::catch_unwind(|| random(seed)) {
+fn run_seed(seed: u64, history: fn(u64) -> Report) -> Result<(), String> {
+    match std::panic::catch_unwind(|| history(seed)) {
         Ok(report) if report.violations.is_empty() => {
             note_relaxed(seed, &report.relaxed);
             Ok(())
@@ -136,12 +147,26 @@ fn random_histories_keep_every_invariant() {
             env("FTLL_SIM_SEEDS").unwrap_or(2000),
         ),
     };
-    run_seeds(first, count, &[]);
+    run_seeds(first, count, &[], random);
 }
 
 /// Seeds of the 50k sweep that fail a strict check and are listed apart, by kind, until a unit
 /// fixes them. S4 fixed composer's 34 (PR #5; pinned in `scenarios`): keep it empty.
 const DEFERRED: &[(u64, &str)] = &[];
+
+// Thread transfer (H9)
+/// The mix with moves: 500 seeds by default, for the gate's time; `FTLL_SIM_SEEDS` runs more.
+#[test]
+fn random_histories_with_moves_keep_every_invariant() {
+    let (first, count) = match env("FTLL_SIM_SEED") {
+        Some(seed) => (seed, 1),
+        None => (
+            env("FTLL_SIM_FIRST").unwrap_or(0),
+            env("FTLL_SIM_SEEDS").unwrap_or(500),
+        ),
+    };
+    run_seeds(first, count, &[], random_moves);
+}
 
 /// The long run, for on demand and nightly: `cargo test --release -p ftll-satellite --test it simulation::
 /// -- --ignored`.
@@ -152,12 +177,13 @@ fn fifty_thousand_random_histories_keep_every_invariant() {
         env("FTLL_SIM_FIRST").unwrap_or(0),
         env("FTLL_SIM_SEEDS").unwrap_or(50_000),
         DEFERRED,
+        random,
     );
 }
 
 /// Runs seeds `first..first + count`; fails on any that breaks a check, except the `deferred` ones,
 /// which are listed apart.
-fn run_seeds(first: u64, count: u64, deferred: &[(u64, &str)]) {
+fn run_seeds(first: u64, count: u64, deferred: &[(u64, &str)], history: fn(u64) -> Report) {
     assert!(count > 0, "no seeds to run");
     let started = Instant::now();
     let next = AtomicU64::new(first);
@@ -175,7 +201,7 @@ fn run_seeds(first: u64, count: u64, deferred: &[(u64, &str)]) {
                     if seed >= first + count {
                         return;
                     }
-                    if let Err(problem) = run_seed(seed) {
+                    if let Err(problem) = run_seed(seed, history) {
                         failures.lock().unwrap().push((seed, problem));
                     }
                 }

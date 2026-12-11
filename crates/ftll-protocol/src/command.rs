@@ -354,6 +354,9 @@ pub enum Command {
     // Export, import, backup (P3)
     #[serde(untagged)]
     Backup(crate::backup::Command),
+    // Thread transfer (H9)
+    #[serde(untagged)]
+    Transfer(crate::transfer::Command),
 }
 
 impl Command {
@@ -396,6 +399,8 @@ impl Command {
                 | Command::Dream(_)
                 // Export, import, backup (P3): the commander backs itself up.
                 | Command::Backup(_)
+                // Thread transfer (H9): the commander runs a move, sending its steps itself.
+                | Command::Transfer(_)
         )
     }
 }
@@ -611,4 +616,7 @@ pub enum Reply {
     // Export, import, backup (P3)
     #[serde(untagged)]
     Backup(crate::backup::Reply),
+    // Thread transfer (H9)
+    #[serde(untagged)]
+    Transfer(crate::transfer::Reply),
 }

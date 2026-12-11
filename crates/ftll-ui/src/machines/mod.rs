@@ -15,6 +15,8 @@
 
 pub mod dialogs;
 pub mod picker;
+// Thread transfer (H9)
+pub mod transfer;
 // Dogfood follow-ups (F3)
 pub mod reach;
 pub mod scenes;
@@ -78,6 +80,11 @@ pub struct Machines {
     // SSH bootstrap (P2)
     /// The "Add a machine over SSH" sheet.
     pub ssh: Option<ssh::SshSheet>,
+    // Thread transfer (H9)
+    /// "Move to which machine?", while it asks.
+    pub mover: Option<transfer::Mover>,
+    /// Moves whose line the user dismissed, by move id.
+    pub dismissed: std::collections::HashSet<String>,
 }
 
 /// The pairing dialog: which kind of device, and the link once the commander made one.

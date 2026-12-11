@@ -1,7 +1,8 @@
 //! The open thread's machine. Its name rides the composer's toolbar when it isn't the home
 //! machine. While that machine is offline the thread stays readable (the commander serves it
 //! from its mirror), a strip above the composer says so, and a message goes to the commander to
-//! wait (`delivery: when_online`) instead of failing first. "Move" waits for thread transfer.
+//! wait (`delivery: when_online`) instead of failing first. "Move" needs the machine back: a
+//! thread moves from where it is (thread transfer, H9).
 
 use ftll_protocol::MachineId;
 use rune::{El, row};
@@ -82,13 +83,13 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
         .build(th)
         .key("send-when-online")
         .on_press(State::send_when_back_now);
-    // Thread transfer is its own unit: until it lands the action is shown, and says why not.
+    // Thread transfer (H9): a thread moves from its machine, so not while that one is away.
     let r#move = parts::Button::new("Move")
         .tone(Tone::Secondary)
         .look(Look::Disabled)
         .build(th)
         .key("move-thread")
-        .label("Move to another machine: comes with thread transfer");
+        .label(format!("Move to another machine: it can once {name} is back"));
     Some(
         glass::card(
             th,

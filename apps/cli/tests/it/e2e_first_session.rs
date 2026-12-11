@@ -201,6 +201,7 @@ async fn first_session_survives_a_restart() {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();
@@ -284,6 +285,7 @@ async fn first_session_survives_a_restart() {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

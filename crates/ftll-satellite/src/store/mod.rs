@@ -49,6 +49,9 @@ pub struct Batch {
     pub marks: Vec<(SessionId, String)>,
     /// `session` was just started, empty: nothing in it is told yet (an empty mark).
     pub fresh: bool,
+    // Thread transfer (H9)
+    /// A thread arriving from another machine: its attachment bytes and the move's record.
+    pub transfer: Option<crate::transfer::Landing>,
 }
 
 /// Where a backend item key landed: the item, its run and place, and whether it is still open.
@@ -81,13 +84,13 @@ impl std::ops::Deref for Store {
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         Ok(Self {
-            log: ftll_store::Store::open(path, &[&schema::SATELLITE])?,
+            log: ftll_store::Store::open(path, &[&schema::SATELLITE, &crate::transfer::TRANSFER])?,
         })
     }
 
     pub fn open_in_memory() -> Result<Self> {
         Ok(Self {
-            log: ftll_store::Store::open_in_memory(&[&schema::SATELLITE])?,
+            log: ftll_store::Store::open_in_memory(&[&schema::SATELLITE, &crate::transfer::TRANSFER])?,
         })
     }
 
@@ -139,6 +142,10 @@ impl Store {
         // Git actions
         for row in batch.prs {
             prs::write(tx, row)?;
+        }
+        // Thread transfer (H9)
+        if let Some(landing) = &batch.transfer {
+            crate::transfer::land(tx, landing)?;
         }
         if let Some((request, reply)) = batch.receipt {
             append.receipt(&request, reply)?;

@@ -124,6 +124,7 @@ pub fn fleet() -> Fleet {
         ],
         admin: true,
         ssh: Vec::new(),
+        ..Fleet::default()
     }
 }
 

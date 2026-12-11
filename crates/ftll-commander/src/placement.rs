@@ -239,7 +239,8 @@ impl Core {
     /// with checkouts, as of now.
     pub fn decorate(&self, event: &mut Event) -> Result<()> {
         match event {
-            Event::ThreadCreated { thread } => {
+            // Thread transfer (H9): an imported thread as a created one.
+            Event::ThreadCreated { thread } | Event::ThreadImported { thread, .. } => {
                 if let Some(log) = self.thread_log(&thread.id).cloned() {
                     self.decorate_thread(&log, thread);
                 }
@@ -258,7 +259,10 @@ impl Core {
     pub fn decorates(event: &Event) -> bool {
         matches!(
             event,
-            Event::ThreadCreated { .. } | Event::ProjectAdded { .. } | Event::ProjectUpdated { .. }
+            Event::ThreadCreated { .. }
+                | Event::ThreadImported { .. }
+                | Event::ProjectAdded { .. }
+                | Event::ProjectUpdated { .. }
         )
     }
 }

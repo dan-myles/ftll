@@ -252,6 +252,7 @@ async fn a_thread_on_a_satellite_streams_to_a_client_through_the_commander() {
             Request::SubscribeThread {
                 thread: thread.id.clone(),
                 after: None,
+                log: None,
             },
         )
         .await
@@ -370,6 +371,7 @@ async fn an_uplink_that_drops_mid_run_resumes_without_a_gap_or_a_repeat() {
         Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         },
     )
     .await
@@ -478,9 +480,16 @@ async fn a_thread_stays_readable_while_its_satellite_is_offline_and_after_a_comm
         async move {
             let mut app = Client::connect_as(addr, Some(local)).await;
             let id = app.id();
-            app.request_as(id, Request::SubscribeThread { thread, after: None })
-                .await
-                .unwrap();
+            app.request_as(
+                id,
+                Request::SubscribeThread {
+                    thread,
+                    after: None,
+                    log: None,
+                },
+            )
+            .await
+            .unwrap();
             let StreamItem::Thread(snapshot) = app.next_item().await else {
                 panic!("a snapshot")
             };
@@ -517,6 +526,7 @@ async fn a_thread_stays_readable_while_its_satellite_is_offline_and_after_a_comm
         .request(Request::SubscribeThread {
             thread: ThreadId("nope".into()),
             after: None,
+            log: None,
         })
         .await
         .unwrap_err();
@@ -640,6 +650,7 @@ async fn a_satellite_restored_from_an_old_backup_is_flagged_then_re_mirrored_on_
         Request::SubscribeThread {
             thread: first.id.clone(),
             after: Some(mirrored),
+            log: None,
         },
     )
     .await

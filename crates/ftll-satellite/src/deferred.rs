@@ -309,4 +309,16 @@ impl Backend for Deferred {
     async fn credentials(&self, op: ftll_backend::CredentialOp) -> Result<ftll_backend::CredentialAnswer> {
         self.running()?.credentials(op).await
     }
+
+    // Thread transfer (H9)
+    async fn export_session(&self, session: &SessionId) -> Result<Vec<u8>> {
+        self.running()?.export_session(session).await
+    }
+
+    async fn import_session(
+        &self,
+        request: ftll_backend::ImportSession,
+    ) -> Result<ftll_backend::ImportedSession> {
+        self.running()?.import_session(request).await
+    }
 }

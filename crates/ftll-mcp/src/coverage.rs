@@ -33,6 +33,10 @@ const ACCOUNTS: Cover = Excluded(
 them in the app",
 );
 const PRESENCE: Cover = Excluded("the person's own presence at the app, which an agent can't stand in for");
+// Thread transfer (H9)
+const TRANSFER_STEP: Cover = Excluded(
+    "a step of a move, which only the commander sends its satellites; agents move a thread with `thread move`",
+);
 
 /// Commands that are not one action each ([`crate::tools::commands::ROWS`] holds those).
 pub const COMMANDS: &[(&str, Cover)] = &[
@@ -112,6 +116,14 @@ about their machines, as pairing is; agents see the machines with `machine list`
     ("queue.seen", PRESENCE),
     ("queue.brief_dismiss", PRESENCE),
     ("tool.call", Excluded("the tool call itself")),
+    // Thread transfer (H9): the client's move, and the commander's own steps of it.
+    ("thread.move", Action("thread", "move")),
+    ("transfer.freeze", TRANSFER_STEP),
+    ("transfer.export", TRANSFER_STEP),
+    ("transfer.import", TRANSFER_STEP),
+    ("transfer.release", TRANSFER_STEP),
+    ("transfer.thaw", TRANSFER_STEP),
+    ("transfer.abandon", TRANSFER_STEP),
     // Board: a thread's own `project_board`, the caller from its link.
     ("board.task_create", Action("project_board", "create_task")),
     ("board.task_set_status", Action("project_board", "update_task")),
@@ -279,6 +291,8 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     // Thread extras (U4): Details is the app's panel; a fresh session is the thread tool's clear.
     ("thread.details", VIEW),
     ("thread.newSession", Action("thread", "clear")),
+    // Thread transfer (H9)
+    ("thread.move", Action("thread", "move")),
     ("rightPanel.nextTab", VIEW),
     ("rightPanel.previousTab", VIEW),
     ("editor.openFavorite", Action("files", "open")),

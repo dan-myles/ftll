@@ -107,10 +107,8 @@ impl AgentTool for ThreadTool {
                     };
                     self::organize(act, organize).await
                 }
-                Action::Move(Move { thread, .. }) => Done::fresh(ToolResult::error(format!(
-                    "Moving a thread to another machine isn't in FTLL yet, so {thread} stays where it is. Launch a new \
-                     thread on the other machine with what it needs instead."
-                ))),
+                // Thread transfer (H9)
+                Action::Move(movement) => self::relocate(act, movement).await,
             }
         })
     }
@@ -1304,6 +1302,58 @@ async fn interrupt(act: &Act, thread: &ThreadId) -> Done {
             ToolResult::json(&json!({ "thread": thread, "status": "it had already finished" })).into()
         }
         Err(error) => refused(error),
+    }
+}
+
+// Thread transfer (H9)
+/// How long `move` waits for the move to finish before saying it goes on.
+const MOVE_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// `move`: the thread to another machine, waiting for the move to end.
+async fn relocate(act: &Act, movement: Move) -> Done {
+    if let Err(result) = reach(act, &movement.thread, Need::Operate).await {
+        return result.into();
+    }
+    let Some(to) = movement.machine else {
+        return ToolResult::error("Name the `machine` to move it to (see the machine tool).").into();
+    };
+    let command = Command::Transfer(ftll_protocol::transfer::Command::Move {
+        thread: movement.thread.clone(),
+        to,
+        interrupt: movement.interrupt,
+    });
+    let started = match router::command(&act.commander, act.derived("move"), command, Delivery::Now).await {
+        Ok(Reply::Transfer(ftll_protocol::transfer::Reply::Moving { transfer })) => transfer,
+        Ok(other) => return failed(format!("the move was answered with {other:?}")),
+        Err(error) => return refused(error),
+    };
+    let ended = crate::transfer::wait(&act.commander, &started, MOVE_WAIT).await;
+    let current = ended.unwrap_or(started);
+    let status = match current.step {
+        ftll_protocol::transfer::Step::Done => "moved",
+        ftll_protocol::transfer::Step::Failed => "failed; it stays where it was",
+        _ => "still moving; `read` it or call `list` to see where it is",
+    };
+    let carried = match current.carried {
+        Some(ftll_protocol::transfer::Carried::Session) => Some("its agent's session came along whole"),
+        Some(ftll_protocol::transfer::Carried::Brief) => {
+            Some("its agent there starts fresh with a brief of the conversation")
+        }
+        None => None,
+    };
+    let result = json!({
+        "thread": current.thread,
+        "from": current.from,
+        "to": current.to,
+        "status": status,
+        "session": carried,
+        "note": current.note,
+        "error": current.error,
+    });
+    if current.step == ftll_protocol::transfer::Step::Failed {
+        Done::fresh(ToolResult::error(result.to_string()))
+    } else {
+        Done::kept(ToolResult::json(&result))
     }
 }
 

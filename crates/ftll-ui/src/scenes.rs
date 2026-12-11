@@ -189,6 +189,11 @@ pub const SCENES: &[Scene] = &[
     ("machines-ssh-progress", crate::machines::scenes::ssh_progress),
     ("machines-ssh-failed", crate::machines::scenes::ssh_failed),
     ("machines-ssh-joined", crate::machines::scenes::ssh_joined),
+    // Thread transfer (H9)
+    ("move-dialog", crate::machines::transfer::scenes::dialog),
+    ("move-moving", crate::machines::transfer::scenes::moving),
+    ("move-moved", crate::machines::transfer::scenes::moved),
+    ("move-failed", crate::machines::transfer::scenes::failed),
     // Hub core
     // Motion (A1): each plays a scripted feed after it opens; `motion-` scenes end at rest.
     ("motion-sidebar", motion::sidebar),

@@ -97,7 +97,7 @@ documents every field.
 
 | Tool | Actions |
 | --- | --- |
-| `thread` | `launch`, `delegate`, `list`, `search`, `read`, `wait`, `send`, `steer`, `interrupt`, `organize`, `settle`, `move` (not yet: H9), and `rename`, `retitle`, `fork`, `clear`, `compact`, `rewind`, `delete`, `resume`, `configure`, `runtime_mode`, `revoke_grant`, `slash`, `queued_*`, `retry_delivery`, `discard_delivery` |
+| `thread` | `launch`, `delegate`, `list`, `search`, `read`, `wait`, `send`, `steer`, `interrupt`, `organize`, `settle`, `move` (to `machine`, `interrupt` to stop its turn first; waits for the move), and `rename`, `retitle`, `fork`, `clear`, `compact`, `rewind`, `delete`, `resume`, `configure`, `runtime_mode`, `revoke_grant`, `slash`, `queued_*`, `retry_delivery`, `discard_delivery` |
 | `machine` | `list`, `status`, `network`, `doctor`, `fix`, `rename`, `remirror` |
 | `project` | `list`, `add`, `scratch`, `promote`, `pin`, `archive`, `trust`, `models`, `slash_commands`, `worktrees`, `resolve_pr`; `clone` and `scripts` are not in FTLL yet |
 | `swarm` | `list`, `enable`, `disable`, `configure`, `wake`, `reset`; named swarms by `captain` id: `create_named`, `promote`, `configure_named`, `archive`, `restore`, `demote`, `delete`, `add_thread`, `release_thread`, `wake_named`, `reset_named`, `drive_list`, `drive_read`, `drive_history`, `drive_write` |

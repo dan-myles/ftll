@@ -275,6 +275,7 @@ async fn clone_a_turn_on_the_gateway_a_server_script_and_a_restore_through_ftlls
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

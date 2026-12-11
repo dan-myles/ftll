@@ -208,6 +208,8 @@ pub async fn command(
         Command::Dream(command) => crate::hub::dream::tool::command(commander, id, command).await,
         // Export, import, backup (P3)
         Command::Backup(command) => crate::backup::command(commander, id, command).await,
+        // Thread transfer (H9)
+        Command::Transfer(command) => crate::transfer::command(commander, id, command).await,
         command if !command.is_machine_command() => Err(RpcError::new(
             ErrorCode::Unsupported,
             "this commander does not do that yet",

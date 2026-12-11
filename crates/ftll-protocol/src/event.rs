@@ -162,6 +162,15 @@ pub enum Event {
     /// The message for `item` was delivered after all.
     #[serde(rename = "delivery.cleared")]
     DeliveryCleared { thread: ThreadId, item: TurnItemId },
+    // Thread transfer (H9)
+    /// A thread moved here from another machine, whole: it is new to this log, under the id it
+    /// had there, with its runs (all ended) and its transcript.
+    #[serde(rename = "thread.imported")]
+    ThreadImported {
+        thread: Thread,
+        runs: Vec<Run>,
+        items: Vec<TurnItem>,
+    },
     // Commander
     // One variant per subject, as in [`crate::Command`]: untagged, last, each wrapping the
     // subject's own enum with dotted names. These live in the commander's log only.
@@ -191,6 +200,9 @@ pub enum Event {
     // Outbox and the decision queue
     #[serde(untagged)]
     Queue(crate::queue::Event),
+    // Thread transfer (H9): the commander's log; clients see moves in the fleet.
+    #[serde(untagged)]
+    Transfer(crate::transfer::Event),
 }
 
 impl Event {
@@ -235,6 +247,9 @@ impl Event {
             | Event::DeliveryCleared { thread, .. }
             | Event::DeliveryRetrying { thread, .. }
             | Event::DeliveryDiscarded { thread, .. } => Some(thread),
+            // Thread transfer (H9)
+            Event::ThreadImported { thread, .. } => Some(&thread.id),
+            Event::Transfer(crate::transfer::Event::Progress { transfer }) => Some(&transfer.thread),
             // Commander
             Event::Machine(_)
             | Event::Placement(_)
@@ -268,6 +283,8 @@ impl Event {
                 | Event::Catalog(_)
                 // Outbox and the decision queue
                 | Event::Queue(_)
+                // Thread transfer (H9)
+                | Event::Transfer(_)
         )
     }
 

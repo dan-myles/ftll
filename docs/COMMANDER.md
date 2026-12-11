@@ -354,6 +354,69 @@ Every step is a command with a receipt, so a move interrupted at any point resum
 replaying. Session export and import are experimental endpoints in OpenCode 2.4.6; the handoff-brief
 path is the guaranteed one and the import is the upgrade.
 
+**As built (unit H9).** Code: `ftll-protocol/src/transfer.rs`, `ftll-commander/src/transfer.rs`,
+`ftll-satellite/src/transfer.rs`, `ftll-opencode/src/session_transfer.rs`,
+`ftll-ui/src/machines/transfer/`. Protocol 46.
+
+- **Commands.** Clients send `thread.move { thread, to, interrupt }`, answered `transfer.moving` once
+  the move is recorded. The steps are the commander's own commands to its satellites, under
+  `<move>/freeze`, `/export`, `/import`, `/release` (and `/thaw`, `/abandon` to roll back); a
+  satellite takes them only from its commander's link, and a commander refuses them from clients.
+- **One move per thread.** `transfer_moves` (commander subject `transfer`, step 1) keeps each
+  thread's latest move. A repeated request id gets its move; another request for the same thread
+  joins the move going (same destination) or is refused (another). The destination must hold a
+  checkout of the project, and both machines must be online to start.
+- **Freeze.** Under the thread's composer gate the source refuses a running thread (unless
+  `interrupt`, which stops the run and waits for it to end), an open ask or subagent card (OpenCode
+  can ask on its own, with no run), a non-empty queue and an unconfirmed delivery, then records
+  the thread frozen (`transfer_out`, satellite subject `transfer`, step 1).
+  From then on every command that changes the thread is refused, and a message is refused where it
+  would be admitted, under the same gate.
+- **Export.** The manifest (thread, runs, items, message ids, attachment bytes, `session_from`,
+  usage, and OpenCode's `GET /api/experimental/session/{id}/export`) and a git bundle: the thread's
+  HEAD on `refs/ftll/transfer/<move>/head`, its uncommitted work (a temporary index, as checkpoints
+  take it, committed as FTLL) on `.../edits`, never on a branch. The bundle leaves out what
+  `origin`'s default branch has; the destination fetches `origin` when it lacks it, and the move
+  fails saying so when it still does. Both go into the source's blob store.
+- **Carry.** The commander fetches both blobs on blob lanes into its own store (size and SHA-256
+  checked), then puts them to the destination.
+- **Import.** A worktree on the thread's branch name (or `<name>-moved`, when taken), recorded in
+  the repository's config before `git worktree add` so a retry finds it; the edits restored with
+  `git restore --source`, unstaged. Then one transaction: `thread.imported { thread, runs, items }`
+  under the same id, its session, message ids, attachment rows and the `transfer_in` row. The
+  session: `POST /api/experimental/session/import` at the new folder (OpenCode keeps the session's
+  and messages' ids, so rewind and forks still line up; a 409 on a retry is the same session), or,
+  when there is no export (another harness) or the import fails, a fresh session whose agent gets
+  a brief of the conversation (newest turns first to fit 48 KB) as the session instruction entry
+  `ftll-handoff`; the thread then starts a new session at its next ordinal and says why
+  (`Move::note`).
+- **The thread is on one machine at every point.** A moving thread is pinned to its source log: a
+  copy in another log (the destination's import before the switch, the source's after it) never
+  enters the directory, the sidebar (one copy, from the directory's log) or the shell stream (its
+  relays are dropped). The switch moves the pin and the directory and relays the destination's
+  thread into the shell stream in one transaction; only then is the source told to release, through
+  the outbox if it is away. Release removes the worktree (the edits stay on the hidden ref there)
+  and deletes the thread and its session. A failure before the switch rolls back: `abandon` on the
+  destination, `thaw` on the source, both through the outbox.
+- **Crashes.** Each step is recorded once done; a commander that opens drives on every move not
+  done. A step sent again is answered from the satellite's receipt. The test seam that stops a
+  driver at a step (`transfer.halt` in the data folder) is compiled only with the commander's
+  `test-seams` feature, which only `ftll-cli`'s tests turn on.
+- **Simulation.** The satellite simulation's mix with moves (`random_histories_with_moves_…`)
+  freezes and thaws threads among its sends, stops and restarts, and checks that no message sent
+  to a frozen thread is admitted or reaches OpenCode; 500 seeds in the gate.
+- **Clients.** Each thread's latest move (going, or ended within a day) is in the fleet
+  (`Fleet::moves`). A thread subscription follows a moved thread: the commander sends a snapshot
+  from the new log on the same subscription, never the source's delete. `subscribe_thread` names
+  the log its cursor belongs to (`log`), so an app that was away during a move gets a snapshot
+  instead of resuming the old log's cursor in the new one.
+- **The app.** "Move to machine…" in the thread's menu and the palette (`thread.move`) asks which
+  machine (offline ones shown, not pickable; a working thread is stopped first); a line at the end
+  of the transcript follows the steps on the dithered progress track, then says it moved and how
+  its session came, or why it couldn't, with Try again. Fleet updates are A1 beats.
+- **Not built.** Cloning a checkout on the destination when it has none (refused, saying so);
+  commands queued in the outbox for the source while it moved go there and are refused.
+
 ### 2.5 Lanes and blobs
 
 A lane is a second connection to the commander, opened with a single-use ticket from `lane.open`
@@ -815,7 +878,8 @@ endpoint), `ftll-satellite/src/mcp.rs` (hosting, caller identity, forwarding),
   `tool.answered`, then returns the question's id to wait again with. Clients list waiting
   questions with `tool.questions` and answer with `tool.answer`. The thread's question card and
   `needs_input` status wait for approvals #3. H4's decision queue lists and answers them.
-- **Not yet:** `ftll_thread move` (H9). A unit adds a tool with a spec in `ftll-mcp`
+- `ftll_thread move` (H9) moves a thread as `thread.move` does and waits up to five minutes for the
+  move to end. A unit adds a tool with a spec in `ftll-mcp`
   (`Registry::add`) and a handler in its own module (`ftll_commander::tools::Handler` for thread
   agents only, `tools::agent::AgentTool` for any agent; `Tools::add`); nothing matches on tool
   names centrally.

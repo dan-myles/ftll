@@ -216,6 +216,7 @@ async fn a_fork_from_a_reply_copies_the_history_up_to_it() {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();
@@ -257,6 +258,7 @@ async fn a_fork_from_a_reply_copies_the_history_up_to_it() {
         .request(Request::SubscribeThread {
             thread: fork.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();
@@ -437,6 +439,7 @@ pub(crate) async fn transcript(daemon: &Daemon, id: &ThreadId) -> ftll_protocol:
         .request(Request::SubscribeThread {
             thread: id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

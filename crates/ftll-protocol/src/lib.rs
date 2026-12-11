@@ -29,6 +29,7 @@
 //! - [`setup`]: onboarding: its progress, the agent check, and importing agent setups.
 //! - [`tool`]: FTLL's agent tools: a call on its way from a satellite to the commander, and the
 //!   questions agents ask the user.
+//! - [`transfer`]: moving a thread to another machine.
 //! - [`visual`]: agents' visuals: what `ftll_visual` posts, and rendering it on the commander.
 //!
 //! Events carry a [`Seq`] from the daemon's log, so a client that reconnects asks for everything
@@ -70,6 +71,8 @@ pub mod sidebar;
 pub mod terminal;
 pub mod thread;
 pub mod tool;
+// Thread transfer (H9)
+pub mod transfer;
 // Agents' visuals (V1)
 pub mod visual;
 
@@ -166,7 +169,10 @@ use serde::{Deserialize, Serialize};
 /// its jobs, and `Route::Ssh`.
 /// 48: backups: `backup.*` commands and replies, the settings page `backups` and the `backups.*`
 /// settings.
-pub const PROTOCOL_VERSION: u32 = 48;
+/// 49: thread transfer: `thread.move` and the commander's `transfer.*` steps with their replies,
+/// `thread.imported` in a satellite's log, `transfer.progress` in the commander's, and
+/// `Fleet::moves`.
+pub const PROTOCOL_VERSION: u32 = 49;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

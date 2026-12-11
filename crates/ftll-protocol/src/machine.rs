@@ -847,11 +847,21 @@ pub struct Fleet {
     /// Adds over SSH, running and lately finished, newest last; only for an `admin` client.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ssh: Vec<SshJob>,
+    // Thread transfer (H9)
+    /// Each thread's latest move that is going, or ended within [`crate::transfer::SHOWN_FOR`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<crate::transfer::Move>,
 }
 
 impl Fleet {
     pub fn machine(&self, id: &MachineId) -> Option<&FleetMachine> {
         self.machines.iter().find(|m| &m.machine.id == id)
+    }
+
+    // Thread transfer (H9)
+    /// `thread`'s latest move, if one is going or ended lately.
+    pub fn move_of(&self, thread: &crate::ThreadId) -> Option<&crate::transfer::Move> {
+        self.moves.iter().find(|m| &m.thread == thread)
     }
 }
 

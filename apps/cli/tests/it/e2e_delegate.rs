@@ -149,6 +149,7 @@ pub(super) async fn finished(addr: std::net::SocketAddr, auth: &str, thread: &Th
         .request(Request::SubscribeThread {
             thread: thread.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

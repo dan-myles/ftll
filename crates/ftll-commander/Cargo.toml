@@ -51,5 +51,9 @@ tokio = { workspace = true, features = ["test-util"] }
 # BYOK (K1): the accounts test reads every log line for values.
 tracing-subscriber.workspace = true
 
+[features]
+# Seams only tests use, never in a build people run: thread transfer's halt file.
+test-seams = []
+
 [lints]
 workspace = true

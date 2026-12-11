@@ -141,6 +141,11 @@ impl Shell {
                 self.threads.retain(|t| t.id != thread.id);
                 self.threads.insert(0, thread.clone());
             }
+            // Thread transfer (H9): a thread moved here is new to this machine's sidebar.
+            Event::ThreadImported { thread, .. } => {
+                self.threads.retain(|t| t.id != thread.id);
+                self.threads.insert(0, thread.clone());
+            }
             Event::ThreadRenamed { thread, title } => self.touch(thread, record.at, |t| {
                 t.title.clone_from(title);
                 // Sidebar & thread management
@@ -327,6 +332,16 @@ impl ThreadView {
                 self.thread.sidebar.title_revision += 1;
             }
             Event::ThreadCreated { thread } => self.thread = thread.clone(),
+            // Thread transfer (H9): the whole thread as it came.
+            Event::ThreadImported { thread, runs, items } => {
+                self.thread = thread.clone();
+                self.runs.clone_from(runs);
+                self.items.clear();
+                self.index.clear();
+                for item in items {
+                    self.upsert(item.clone());
+                }
+            }
             Event::RunStarted { run } => {
                 self.runs.push(run.clone());
                 self.thread.status = ThreadStatus::Running;

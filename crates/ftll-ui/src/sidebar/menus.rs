@@ -112,6 +112,13 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
             move |s: &mut State, _: &mut Tx| s.fork_thread(id.clone(), None)
         }));
     }
+    // Thread transfer (H9): to another machine holding the project.
+    if !crate::machines::transfer::destinations(s, &id).is_empty() {
+        entries.push(keys(
+            "thread.move",
+            Entry::item("menu-move", "Move to machine…", with(State::ask_move)),
+        ));
+    }
     if let Some(project) = scratch {
         let project = project.id.clone();
         entries.push(Entry::item(

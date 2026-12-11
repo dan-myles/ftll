@@ -564,6 +564,7 @@ async fn a_thread_on_a_machine_added_over_ssh_answers_through_the_gateway() {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

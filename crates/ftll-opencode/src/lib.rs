@@ -18,6 +18,8 @@
 //!   requests and questions as items, the isolated config FTLL runs it with, and the project's
 //!   instructions on the server that reads no project config.
 //! - [`context`]: a project hub's context on a session, and the planner profile (`ftll-captain`).
+//! - [`session_transfer`]: a session exported for another machine and imported here, or a fresh
+//!   one with a handoff brief.
 //! - [`config`]: loadouts: the config file FTLL writes for `opencode serve`, and restarting it
 //!   with new secret values ([`OpenCode::restart`]).
 //!
@@ -46,6 +48,8 @@ pub mod requests;
 pub mod routes;
 pub mod server;
 pub mod session;
+// Thread transfer (H9)
+pub mod session_transfer;
 mod shell_output;
 pub mod sse;
 pub mod watchdog;
@@ -555,6 +559,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     slash_commands: true,
     // BYOK (K1)
     credentials: true,
+    // Thread transfer (H9)
+    session_transfer: true,
 };
 
 impl Backend for OpenCode {
@@ -813,6 +819,19 @@ impl Backend for OpenCode {
         let (instance, session) = self.route(session).await?;
         let shared = &instance.shared;
         context::apply(&shared.context, shared.api(), &session, context).await
+    }
+
+    // Thread transfer (H9)
+    async fn export_session(&self, session: &SessionId) -> Result<Vec<u8>> {
+        let (instance, session) = self.route(session).await?;
+        instance.running()?.export_session(&session).await
+    }
+
+    async fn import_session(
+        &self,
+        request: ftll_backend::ImportSession,
+    ) -> Result<ftll_backend::ImportedSession> {
+        self.import(request).await
     }
 }
 

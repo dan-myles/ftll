@@ -169,6 +169,39 @@ pub struct Capabilities {
     /// [`Backend::credentials`]: the harness's credential store can be read and written, so the
     /// commander's accounts can be given to it.
     pub credentials: bool,
+    // Thread transfer (H9)
+    /// [`Backend::export_session`] and [`Backend::import_session`]: a session can move to another
+    /// machine's harness.
+    pub session_transfer: bool,
+}
+
+// Thread transfer (H9)
+/// A session arriving from another machine, for [`Backend::import_session`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportSession {
+    /// Absolute path of the folder the session works in on this machine.
+    pub directory: String,
+    pub config: SessionConfig,
+    /// As [`StartSession::project_config`].
+    pub project_config: bool,
+    /// What [`Backend::export_session`] gave on the other machine, when the same harness wrote
+    /// it. `None` starts a fresh session.
+    pub export: Option<Vec<u8>>,
+    /// A brief of the conversation so far, for a fresh session's agent to go on from.
+    pub brief: String,
+}
+
+/// What [`Backend::import_session`] made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedSession {
+    pub session: SessionId,
+    /// Whether the session is the exported one or a fresh one with the brief.
+    pub carried: ftll_protocol::transfer::Carried,
+    /// Why it is a fresh one, when it is.
+    pub note: Option<String>,
+    /// The imported session's messages kept the ids they had, so the thread's message ids still
+    /// name them (rewind, forks).
+    pub kept_ids: bool,
 }
 
 // Settings and providers
@@ -597,6 +630,24 @@ pub trait Backend: Send + Sync + 'static {
     fn credentials(&self, op: CredentialOp) -> impl Future<Output = Result<CredentialAnswer>> + Send {
         let _ = op;
         async { Err(unsupported(self.id(), "credentials")) }
+    }
+
+    // Thread transfer (H9). Every harness keeps sessions a thread can take along, or at least
+    // start afresh with a brief, so these are methods; one that can't says so.
+
+    /// The session whole, in the harness's own format, for [`Backend::import_session`] on another
+    /// machine ([`Capabilities::session_transfer`]).
+    fn export_session(&self, session: &SessionId) -> impl Future<Output = Result<Vec<u8>>> + Send {
+        let _ = session;
+        async { Err(unsupported(self.id(), "exporting sessions")) }
+    }
+
+    /// A session from another machine: the exported one when it can be imported, else a fresh one
+    /// whose agent gets the brief as standing instructions. Importing the same export again gives
+    /// the same session.
+    fn import_session(&self, request: ImportSession) -> impl Future<Output = Result<ImportedSession>> + Send {
+        let _ = request;
+        async { Err(unsupported(self.id(), "importing sessions")) }
     }
 }
 

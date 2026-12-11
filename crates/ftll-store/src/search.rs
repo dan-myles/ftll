@@ -157,6 +157,23 @@ pub fn index(tx: &Transaction<'_>, event: &Event) -> Result<()> {
     }
 }
 
+// Thread transfer (H9)
+/// Indexes a thread that arrived whole, once its rows are written: searchable here as it was
+/// where it came from.
+pub(crate) fn index_imported(
+    tx: &Transaction<'_>,
+    thread: &Thread,
+    items: &[ftll_protocol::TurnItem],
+) -> Result<()> {
+    put_thread(tx, thread)?;
+    for item in items {
+        if let Some(text) = message_text(item) {
+            put_message(tx, item.thread.as_str(), item.id.as_str(), text)?;
+        }
+    }
+    Ok(())
+}
+
 /// The words of `query`, as FTS5 splits it.
 fn query_words(query: &str) -> Vec<&str> {
     query

@@ -262,6 +262,34 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         | Event::DeliveryDiscarded { .. }
         | Event::QueueReturned { .. }
         | Event::DeliveryCleared { .. } => {}
+        // Thread transfer (H9): the thread, its runs as they ended and its transcript, as written
+        // where it came from.
+        Event::ThreadImported { thread, runs, items } => {
+            tx.execute(
+                "INSERT INTO threads (id, project, updated_at, json) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    thread.id.as_str(),
+                    thread.project.as_str(),
+                    thread.updated_at,
+                    serde_json::to_string(thread)?
+                ],
+            )?;
+            for run in runs {
+                tx.execute(
+                    "INSERT INTO runs (id, thread, status, json) VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        run.id.as_str(),
+                        run.thread.as_str(),
+                        status_text(&run.status)?,
+                        serde_json::to_string(run)?
+                    ],
+                )?;
+            }
+            for item in items {
+                save_item(tx, item)?;
+            }
+            super::search::index_imported(tx, thread, items)?;
+        }
         // Commander: its subjects project into tables of their own, in the same transaction.
         Event::Machine(_)
         | Event::Placement(_)
@@ -275,7 +303,9 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         | Event::Executor(_)
         | Event::Catalog(_)
         // Outbox and the decision queue
-        | Event::Queue(_) => {}
+        | Event::Queue(_)
+        // Thread transfer (H9)
+        | Event::Transfer(_) => {}
     }
     Ok(())
 }

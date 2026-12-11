@@ -147,6 +147,11 @@ fn a_database_from_main_upgrades_in_place_and_loses_nothing() {
             (
                 "satellite".into(),
                 latest(ftll_satellite::store::schema::SATELLITE.steps.len())
+            ),
+            // Thread transfer (H9)
+            (
+                "transfer".into(),
+                latest(ftll_satellite::transfer::TRANSFER.steps.len())
             )
         ]
     );

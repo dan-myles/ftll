@@ -158,6 +158,7 @@ closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it 
 | `relay` | The commander's own iroh relay, in process: HTTPS with the commander's key, QUIC address discovery, only its own devices admitted |
 | `core` | All state and every change to it, synchronous SQLite behind one lock on the blocking pool: the commander's log (`commander.sqlite`), the mirrors, the thread directory, and which link generation may feed each mirror |
 | `registry` | Machines from the `machine.*` events: id, name, OS, build, log, online or offline with last seen; load from heartbeats, in memory |
+| `transfer` | Thread transfer (H9): `thread.move` driven step by step with receipts, the pins that keep a moving thread on one machine, blobs carried between satellites, rollback ([COMMANDER.md](COMMANDER.md) §2.4) |
 | `mirror` | One satellite log's mirror (`mirrors/<log>.sqlite`): the same events at the same seqs, folded into the same projections (`ftll_store::Append::mirror`) |
 | `server` | The listener; clients (shell and thread subscriptions served from the commander's log and the mirrors) and satellites (registration, `subscribe_log` from the mirror's cursor, batched ingest, heartbeats, going offline) |
 
@@ -196,6 +197,7 @@ closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it 
 | `queue`, `attachments` | The composer: messages held until a run completes, attachments checked and resolved on this machine; its `@` file search is `files` below |
 | `files` | Workspace files (below): the tree, reads, small saves, the one file index (Go to file and the composer's `@` both search it), content search and "Open in" |
 | `scripts` | A repository's scripts in a thread's terminals (`script-<id>`), only once its project is trusted; setup on worktree create, settle scripts as turns end, the ports a running one listens on (`scripts/ports.rs`) |
+| `transfer` | Thread transfer (H9), this machine's side: freeze, export (manifest and git bundle), import (worktree, `thread.imported`, the session or a handoff brief), release, thaw and abandon |
 | `clone` | Clones as jobs on this machine: progress read from `git clone --progress`, cancel by process group, the folder reserved first and removed on failure, jobs a restart cut short ended (`clone_jobs`) |
 
 - **Event log** (`crates/ftll-store`): every change is an event appended with a `Seq`, and the

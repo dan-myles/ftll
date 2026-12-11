@@ -60,6 +60,7 @@ async fn snapshot(daemon: &Daemon, thread: &Thread) -> ThreadSnapshot {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

@@ -130,6 +130,11 @@ pub struct Scripted {
     pub broken: Mutex<std::collections::BTreeMap<String, String>>,
     /// Removing a credential fails, as if the machine died first.
     pub refuse_deletes: std::sync::atomic::AtomicBool,
+    // Thread transfer (H9)
+    /// Every session import asked of it, in order.
+    pub imports: Mutex<Vec<ftll_backend::ImportSession>>,
+    /// Imports start a fresh session with the brief, as when OpenCode refuses the export.
+    pub refuse_imports: std::sync::atomic::AtomicBool,
 }
 
 // BYOK (K1)
@@ -261,6 +266,9 @@ impl Scripted {
             credentials: Mutex::default(),
             broken: Mutex::default(),
             refuse_deletes: Default::default(),
+            // Thread transfer (H9)
+            imports: Mutex::default(),
+            refuse_imports: Default::default(),
         })
     }
 
@@ -529,8 +537,36 @@ impl Backend for Scripted {
             slash_commands: true,
             // BYOK (K1)
             credentials: true,
+            // Thread transfer (H9)
+            session_transfer: true,
             ..Capabilities::default()
         }
+    }
+
+    // Thread transfer (H9): an export names the session; an import makes a new one, which is the
+    // exported session unless imports are refused or there is no export.
+    async fn export_session(&self, session: &SessionId) -> Result<Vec<u8>> {
+        Ok(format!("{{\"session\":\"{session}\"}}").into_bytes())
+    }
+
+    async fn import_session(
+        &self,
+        request: ftll_backend::ImportSession,
+    ) -> Result<ftll_backend::ImportedSession> {
+        let refused = self.refuse_imports.load(Ordering::SeqCst);
+        let native = request.export.is_some() && !refused;
+        self.imports.lock().unwrap().push(request);
+        let n = self.sessions_started.fetch_add(1, Ordering::SeqCst);
+        Ok(ftll_backend::ImportedSession {
+            session: SessionId(format!("ses_{n}")),
+            carried: if native {
+                ftll_protocol::transfer::Carried::Session
+            } else {
+                ftll_protocol::transfer::Carried::Brief
+            },
+            note: (!native).then(|| "the scripted backend refused the import".to_owned()),
+            kept_ids: native,
+        })
     }
 
     // BYOK (K1): a credential store with OpenCode 2.4.6's semantics, as measured: a repeated id
@@ -1154,6 +1190,9 @@ pub struct Daemon {
     // BYOK (K1)
     /// The commander's accounts on this satellite, in the scripted backend's credential store.
     pub credentials: Arc<ftll_satellite::credentials::Credentials>,
+    // Thread transfer (H9)
+    /// Its data folder: blobs go in `<data>/blobs`.
+    pub data: std::path::PathBuf,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -1254,6 +1293,7 @@ impl Daemon {
             loadout,
             restarts,
             credentials,
+            data: data.to_owned(),
             tasks: vec![follow, serve, titles, serve_tools, serve_executor],
         }
     }
@@ -1281,7 +1321,9 @@ impl Daemon {
                 .with_uplink(self.uplink.clone())
                 .with_loadout(self.loadout.clone())
                 // BYOK (K1)
-                .with_credentials(self.credentials.clone()),
+                .with_credentials(self.credentials.clone())
+                // Thread transfer (H9): the commander carries a move's blobs on this link.
+                .with_blobs(self.data.join(ftll_satellite::config::BLOBS)),
         );
         let uplink = tokio::spawn(async move {
             ftll_satellite::uplink::run_with(server, target, heartbeat, std::future::pending()).await;

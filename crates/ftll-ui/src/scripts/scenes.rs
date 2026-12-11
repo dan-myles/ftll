@@ -48,6 +48,7 @@ fn fleet(s: &mut State) {
         devices: Vec::new(),
         admin: true,
         ssh: Vec::new(),
+        ..Fleet::default()
     });
 }
 

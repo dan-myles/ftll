@@ -77,6 +77,8 @@ pub mod settings;
 // SSH bootstrap (P2)
 pub mod ssh;
 pub mod tools;
+// Thread transfer (H9)
+pub mod transfer;
 // Agents' visuals (V1)
 pub mod visual;
 

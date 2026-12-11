@@ -202,6 +202,10 @@ fn command_scope(command: &Command) -> Scope {
         // commander's own backup folder, so operating is enough.
         Command::Backup(command) if command.changes() => Scope::Operate,
         Command::Backup(_) => Scope::Read,
+        // Thread transfer (H9): moving a thread is operating; the steps are the commander's own
+        // to its satellites, so a client asking one needs the most.
+        Command::Transfer(command) if command.from_clients() => Scope::Operate,
+        Command::Transfer(_) => Scope::Admin,
     }
 }
 

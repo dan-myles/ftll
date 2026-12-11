@@ -190,6 +190,7 @@ async fn new_thread_on(client: &mut Client, project: &ftll_protocol::Project, mo
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();
@@ -443,6 +444,7 @@ async fn the_composer_against_real_opencode() {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();
@@ -529,6 +531,7 @@ async fn snapshot(client: &mut Client, thread: &ThreadId) -> ftll_protocol::Thre
         .request(Request::SubscribeThread {
             thread: thread.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

@@ -394,7 +394,8 @@ fn transcript(s: &State, th: &Theme) -> El {
 /// names only what it adds, that words are arriving. Built every frame it animates; the row
 /// above it stays memoised.
 fn live(s: &State, th: &Theme) -> Option<El> {
-    if !s.live() {
+    // Thread transfer (H9): the pacer also steps for a move's line; the strip is the agent's.
+    if !s.live() || !s.running() {
         return None;
     }
     let writing = s
@@ -587,8 +588,10 @@ fn footer(s: &State, th: &Theme) -> El {
     if any {
         footer = footer.child(notes);
     }
+    // Thread transfer (H9): the thread is moving, moved, or couldn't.
     // Fleet UI: the thread's machine is offline.
     footer
+        .children(crate::machines::transfer::line(s, th))
         .children(crate::machines::thread::strip(s, th))
         .child(composer::view(s, th))
 }

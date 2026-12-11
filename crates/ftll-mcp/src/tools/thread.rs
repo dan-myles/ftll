@@ -57,7 +57,7 @@ sees who sent it and can answer with `send` back to you. To answer an agent outs
 back, `activity` for tool calls and commands too). `list` lists threads (`scope`: `children`, the default, \
 `project` or `all`); `search` finds them by words. `interrupt` stops its turn; `organize` puts it on a \
 `shelf` (`pinned`, `settled`, `snoozed` with `until`, `archived`, `active`); `settle` is `organize` to \
-settled. One-command actions: rename, retitle, fork (from `item`), clear, compact, rewind (to `item`), delete, \
+settled. `move` moves it to `machine` (one with a checkout of its project): its transcript, its session, its branch with unpushed commits and uncommitted edits; refused while it runs unless `interrupt`, which stops its turn first. It waits for the move and says how it went. One-command actions: rename, retitle, fork (from `item`), clear, compact, rewind (to `item`), delete, \
 resume, configure (`model`, `variant`), runtime_mode, revoke_grant, slash (`name`, `arguments`), \
 queued_send_now, queued_update, queued_remove, queued_move, retry_delivery, discard_delivery.",
     schema,
@@ -76,6 +76,10 @@ fn schema() -> Value {
         "machine": {
             "type": "string",
             "description": "launch, delegate: the machine to run on (see the machine tool). Leave it out to let FTLL place it. move: where to."
+        },
+        "interrupt": {
+            "type": "boolean",
+            "description": "move: stop its turn first instead of refusing while it runs."
         },
         "model": {
             "type": "string",
@@ -331,6 +335,10 @@ pub struct Move {
     pub thread: ThreadId,
     #[serde(default)]
     pub machine: Option<MachineId>,
+    // Thread transfer (H9)
+    /// Stop its turn first instead of refusing while it runs.
+    #[serde(default)]
+    pub interrupt: bool,
 }
 
 /// What `launch` returns.

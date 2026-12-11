@@ -128,6 +128,7 @@ async fn open_thread(client: &mut Client, folder: &Path) -> Thread {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

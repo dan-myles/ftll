@@ -30,6 +30,7 @@ async fn converse(addr: std::net::SocketAddr, auth: &str, thread: &ThreadId, tex
         .request(Request::SubscribeThread {
             thread: thread.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();
@@ -74,6 +75,7 @@ async fn items(addr: std::net::SocketAddr, auth: &str, thread: &ThreadId) -> Vec
         .request(Request::SubscribeThread {
             thread: thread.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

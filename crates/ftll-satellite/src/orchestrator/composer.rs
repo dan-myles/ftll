@@ -320,6 +320,13 @@ impl<B: Backend> Orchestrator<B> {
         Ok(())
     }
 
+    // Thread transfer (H9)
+    /// Takes the thread's gate, as every composer command does, so a move's freeze and a message's
+    /// admission happen one after the other.
+    pub(crate) async fn enter_thread(&self, thread: &ThreadId) -> OwnedMutexGuard<()> {
+        self.enter(thread).await
+    }
+
     /// Takes the thread's gate, recovering its deliveries from before a restart first.
     async fn enter(&self, thread: &ThreadId) -> OwnedMutexGuard<()> {
         let gate = self.composer.gates.enter(thread).await;
@@ -731,6 +738,8 @@ impl<B: Backend> Orchestrator<B> {
         // Loadouts: a run waits while OpenCode restarts for new config, never the other way round:
         // held from before the run is recorded until the backend has it.
         let _admitted = self.gate.admit().await;
+        // Thread transfer (H9): under the thread's gate, so a freeze can't slip past a message.
+        self.transfer.refuse(thread)?;
         let (_, project) = self.thread_and_project(thread).await?;
         // Resolved now even for a message that will queue, so a bad path fails while the user is
         // still looking; resolved again when it goes, from what's on disk then.

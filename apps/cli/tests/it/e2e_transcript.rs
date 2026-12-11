@@ -164,6 +164,7 @@ async fn a_tool_using_run_produces_only_known_items() {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();
@@ -224,6 +225,7 @@ async fn a_tool_using_run_produces_only_known_items() {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

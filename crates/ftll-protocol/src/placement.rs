@@ -251,6 +251,8 @@ impl MachineCommand {
             C::Dream(_) => Target::Commander,
             // Export, import, backup (P3)
             C::Backup(_) => Target::Commander,
+            // Thread transfer (H9)
+            C::Transfer(_) => Target::Commander,
         }
     }
 }

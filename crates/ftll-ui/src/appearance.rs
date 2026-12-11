@@ -116,6 +116,8 @@ impl State {
             || crate::hub::dreams::live(self)
             // SSH bootstrap (P2): an add over SSH under way in its sheet.
             || crate::machines::ssh::live(self)
+            // Thread transfer (H9): the open thread's move, stepping.
+            || crate::machines::transfer::live(self)
     }
 
     /// The design's share of the app's poll. True when something it draws changed.

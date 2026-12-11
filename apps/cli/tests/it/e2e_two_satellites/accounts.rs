@@ -391,6 +391,7 @@ async fn an_endpoint_added_once_on_the_commander_answers_a_thread_on_another_sat
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

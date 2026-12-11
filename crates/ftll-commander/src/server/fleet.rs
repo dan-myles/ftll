@@ -47,6 +47,11 @@ pub async fn snapshot(commander: &Arc<Commander>, admin: bool) -> Result<Fleet, 
     if admin {
         fleet.ssh = commander.ssh().jobs();
     }
+    // Thread transfer (H9): each thread's latest move.
+    fleet.moves = commander
+        .read(|core| crate::transfer::shown(core, ftll_store::now()))
+        .await
+        .map_err(internal)?;
     Ok(fleet)
 }
 

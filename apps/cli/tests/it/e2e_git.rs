@@ -150,6 +150,7 @@ async fn a_worktree_thread_edits_its_worktree_and_its_turn_diff_shows_it() {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

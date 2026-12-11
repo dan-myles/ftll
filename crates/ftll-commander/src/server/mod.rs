@@ -113,6 +113,8 @@ pub struct Commander {
     ssh: crate::ssh::Ssh,
     // Export, import, backup (P3)
     backups: crate::backup::Live,
+    // Thread transfer (H9)
+    transfers: crate::transfer::Runs,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -189,6 +191,8 @@ impl Commander {
             ssh: crate::ssh::Ssh::new(&data),
             // Export, import, backup (P3)
             backups: crate::backup::Live::default(),
+            // Thread transfer (H9)
+            transfers: crate::transfer::Runs::new(&data),
         });
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
         // Hub core: the wake loop.
@@ -209,6 +213,8 @@ impl Commander {
         tokio::spawn(async move { crate::executor::Executor::start(&starting).await });
         // SSH bootstrap (P2): machines linked over SSH sessions, opened again.
         crate::ssh::start(&commander);
+        // Thread transfer (H9): moves a restart cut short go on.
+        tokio::spawn(crate::transfer::resume(commander.clone()));
         Ok(commander)
     }
 
@@ -320,6 +326,12 @@ impl Commander {
     /// The MCP catalog's live state: its gateway.
     pub fn catalog(&self) -> &crate::catalog::Catalog {
         &self.catalog
+    }
+
+    // Thread transfer (H9)
+    /// Moves going, and the signal thread subscriptions follow a moved thread by.
+    pub(crate) fn transfers(&self) -> &crate::transfer::Runs {
+        &self.transfers
     }
 
     /// Runs `f` on the state, under the lock, on the blocking pool.

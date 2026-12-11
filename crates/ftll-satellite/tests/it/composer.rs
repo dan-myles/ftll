@@ -48,6 +48,7 @@ async fn setup() -> Setup {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();
@@ -103,6 +104,7 @@ async fn snapshot(addr: std::net::SocketAddr, thread: &Thread) -> ThreadSnapshot
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

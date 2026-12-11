@@ -149,7 +149,7 @@ fn a_wiped_satellite_gets_a_fresh_mirror_and_the_old_one_stays_readable() {
     assert!(core.mirror_store(old.log()).is_some());
     // Both mirrors' threads are served; "t0" exists in both, and the newest mirror holds it now.
     assert_eq!(core.thread_log(&"t1".into()), Some(new.log()));
-    assert!(core.thread_start(&"t0".into(), None).unwrap().is_some());
+    assert!(core.thread_start(&"t0".into(), None, None).unwrap().is_some());
 }
 
 #[test]

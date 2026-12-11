@@ -80,6 +80,7 @@ async fn a_message_streams_into_the_thread_and_a_retry_does_not_send_twice() {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await;
     assert_eq!(subscribed, Ok(Reply::Subscribed));
@@ -260,6 +261,7 @@ async fn a_restart_keeps_the_thread_and_ends_the_run_it_interrupted() {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

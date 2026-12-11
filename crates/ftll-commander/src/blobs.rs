@@ -171,6 +171,13 @@ impl Blobs {
         });
     }
 
+    // Thread transfer (H9)
+    /// Takes `blob` from `lane`, which another side opened, and stores it once its size and hash
+    /// match.
+    pub(crate) async fn take(&self, lane: Lane, blob: &BlobId, size: u64) -> Result<(), RpcError> {
+        self.receive(lane, blob, size).await
+    }
+
     async fn receive(&self, lane: Lane, blob: &BlobId, size: u64) -> Result<(), RpcError> {
         let (mut tx, mut rx) = lane.split();
         // Nothing goes back to the client on this lane.
@@ -248,7 +255,7 @@ async fn write_verified(
     Ok(())
 }
 
-async fn send_file(lane: Lane, mut file: tokio::fs::File, size: u64) -> Result<(), LinkError> {
+pub(crate) async fn send_file(lane: Lane, mut file: tokio::fs::File, size: u64) -> Result<(), LinkError> {
     let (mut tx, mut rx) = lane.split();
     let mut buffer = vec![0u8; READ_CHUNK];
     let mut left = size;

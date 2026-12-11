@@ -167,8 +167,8 @@ async fn handle(
         Request::SubscribeShell { after } => {
             subscriptions::shell(commander, incoming, link, &id, after).await
         }
-        Request::SubscribeThread { thread, after } => {
-            subscriptions::thread(commander, incoming, link, &id, thread, after).await
+        Request::SubscribeThread { thread, after, log } => {
+            subscriptions::thread(commander, incoming, link, &id, thread, after, log).await
         }
         // Fleet UI
         Request::SubscribeFleet => super::fleet::subscribe(commander, identity, incoming, link, &id).await,

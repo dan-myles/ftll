@@ -154,6 +154,7 @@ async fn an_agent_on_the_gateway_posts_a_chart_with_ftll_visual() {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

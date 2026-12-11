@@ -156,6 +156,8 @@ impl Live {
             admin,
             // SSH bootstrap (P2): filled by the fleet snapshot for an admin.
             ssh: Vec::new(),
+            // Thread transfer (H9): filled by the subscription, from the commander's log.
+            moves: Vec::new(),
         }
     }
 }

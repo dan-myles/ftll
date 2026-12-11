@@ -209,6 +209,15 @@ const THREADS: &[Action] = &[
             s.close_open_tab();
         },
     ),
+    // Thread transfer (H9)
+    action(
+        "thread.move",
+        "Move thread to another machine",
+        Group::Threads,
+        &[],
+        Some("threadOpen"),
+        |s, _| on_selected(s, State::ask_move),
+    ),
     action(
         "thread.archive",
         "Archive thread",

@@ -173,6 +173,9 @@ pub struct Orchestrator<B> {
     pub scripts: crate::scripts::Scripts,
     /// Clones running on this machine.
     pub clones: crate::clone::Clones,
+    // Thread transfer (H9)
+    /// Threads moving away, and where transfer blobs go.
+    pub transfer: crate::transfer::Transfers,
 }
 
 type Waiters = Mutex<HashMap<RequestId, Vec<oneshot::Sender<Outcome>>>>;
@@ -322,6 +325,8 @@ impl<B: Backend> Orchestrator<B> {
         }
         let sessions = store.sessions()?.into_iter().map(|(t, s)| (s, t)).collect();
         let composer = composer::Parts::new(&store)?;
+        // Thread transfer (H9)
+        let transfer = crate::transfer::Transfers::load(&store)?;
         let log = store.log().clone();
         Ok(Arc::new_cyclic(|me| Self {
             inner: Arc::new(Mutex::new(Inner {
@@ -358,6 +363,8 @@ impl<B: Backend> Orchestrator<B> {
             // Projects and scripts
             scripts: crate::scripts::Scripts::default(),
             clones: crate::clone::Clones::default(),
+            // Thread transfer (H9)
+            transfer,
         }))
     }
 
@@ -517,6 +524,10 @@ impl<B: Backend> Orchestrator<B> {
     }
 
     async fn execute(&self, request: RequestId, command: Command) -> Outcome {
+        // Thread transfer (H9): a thread moving away takes no more work here.
+        if let Some(thread) = crate::transfer::changes(&command) {
+            self.transfer.refuse(thread)?;
+        }
         match command {
             Command::ProjectList => Ok(Reply::Projects {
                 projects: self.read(|store| store.projects()).await.map_err(internal)?,
@@ -779,6 +790,8 @@ impl<B: Backend> Orchestrator<B> {
             Command::Files(command) => self.files_command(command).await,
             // Projects and scripts
             Command::Repo(command) => self.repo(request, command).await,
+            // Thread transfer (H9): the commander's steps of a move.
+            Command::Transfer(command) => self.transfer_step(request, command).await,
             // Commander: its subjects' commands (machines, hubs, captains…) run there, not here.
             _ => Err(RpcError::new(
                 ErrorCode::Unsupported,

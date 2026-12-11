@@ -104,6 +104,8 @@ impl<B: Backend> Server<B> {
 
     /// Keeps blobs in `dir`.
     pub fn with_blobs(mut self, dir: PathBuf) -> Self {
+        // Thread transfer (H9): a move's manifest and bundle go in the same store.
+        self.orchestrator.transfer.set_blobs(dir.clone());
         self.blobs = Some(Blobs::new(dir));
         self
     }
@@ -200,6 +202,16 @@ impl<B: Backend> Server<B> {
                 self.apply_config(incoming, link, bundle);
                 return;
             }
+            // Thread transfer (H9): only the commander this satellite dialed runs a move's steps.
+            Request::Command(ftll_protocol::Command::Transfer(_))
+                if link.remote().role != Role::Commander =>
+            {
+                let _ = incoming.fail(RpcError::new(
+                    ErrorCode::BadRequest,
+                    "only this machine's commander moves threads",
+                ));
+                return;
+            }
             // BYOK (K1): only the commander this satellite dialed pushes accounts.
             Request::Command(ftll_protocol::Command::Credentials(push)) => {
                 self.credentials_push(incoming, link, push);
@@ -281,7 +293,7 @@ impl<B: Backend> Server<B> {
                 return;
             }
             Request::SubscribeShell { after } => (Topic::Shell, after),
-            Request::SubscribeThread { thread, after } => (Topic::Thread(thread), after),
+            Request::SubscribeThread { thread, after, .. } => (Topic::Thread(thread), after),
             // Fleet UI
             Request::SubscribeFleet => {
                 let _ = incoming.fail(RpcError::new(

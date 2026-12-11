@@ -64,6 +64,7 @@ async fn converse(addr: std::net::SocketAddr, thread: &ThreadId, text: &str) -> 
         .request(Request::SubscribeThread {
             thread: thread.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

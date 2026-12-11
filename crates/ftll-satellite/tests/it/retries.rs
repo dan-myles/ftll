@@ -152,6 +152,7 @@ async fn a_failed_send_is_accepted_ends_its_run_failed_and_replays_the_same_repl
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

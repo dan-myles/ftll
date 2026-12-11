@@ -112,6 +112,7 @@ async fn watch(client: &mut Client, thread: &Thread) {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await;
     assert_eq!(reply, Ok(Reply::Subscribed));

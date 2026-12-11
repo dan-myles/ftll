@@ -55,6 +55,11 @@ pub enum Request {
     SubscribeThread {
         thread: ThreadId,
         after: Option<Seq>,
+        // Thread transfer (H9)
+        /// The log `after` is a cursor of, as the thread's snapshot named it. A commander serves a
+        /// snapshot instead when the thread is in another log now (it moved machines).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        log: Option<crate::LogId>,
     },
     Unsubscribe {
         subscription: RequestId,

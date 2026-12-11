@@ -147,6 +147,7 @@ async fn follow(client: &mut Client, thread: &ThreadId) -> (RequestId, Vec<Strea
             Request::SubscribeThread {
                 thread: thread.clone(),
                 after: None,
+                log: None,
             },
         )
         .await;

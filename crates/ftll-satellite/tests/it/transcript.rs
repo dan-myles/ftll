@@ -33,6 +33,7 @@ async fn run(text: &str) -> Vec<TurnItem> {
         .request(Request::SubscribeThread {
             thread: thread.id.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

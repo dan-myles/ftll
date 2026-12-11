@@ -70,7 +70,12 @@ pub struct Core {
     store: ftll_store::Store,
     pub(crate) registry: Registry,
     pub(crate) mirrors: BTreeMap<LogId, Mirror>,
-    directory: HashMap<ThreadId, LogId>,
+    pub(crate) directory: HashMap<ThreadId, LogId>,
+    // Thread transfer (H9)
+    /// Threads that moved or are moving, with the log that holds them: the source's until the
+    /// switch, the destination's after. A thread held here is in the directory, the sidebar and
+    /// the shell stream only from that log, whatever copies other logs have meanwhile.
+    pub(crate) pins: HashMap<ThreadId, LogId>,
     /// Placement: the machine new things go to by default (`ftll up`'s own satellite).
     pub(crate) home: Option<MachineId>,
     /// Every event the commander's log commits, for shell subscribers.
@@ -156,6 +161,8 @@ impl Core {
                 &crate::hub::dream::DREAM,
                 // Named swarms (H7)
                 &crate::captain::CAPTAIN,
+                // Thread transfer (H9)
+                &crate::transfer::TRANSFER,
             ],
         )?;
         let registry = Registry::load(store.conn())?;
@@ -179,12 +186,26 @@ impl Core {
             }
             mirrors.insert(log, mirror);
         }
+        // Thread transfer (H9): a moved thread is wherever its move says, also while two logs hold
+        // a copy (between an import and the source's release).
+        let pins = crate::transfer::pins(store.conn())?;
+        for (thread, log) in &pins {
+            let held = mirrors
+                .get(log)
+                .is_some_and(|mirror| mirror.store.thread(thread).ok().flatten().is_some());
+            if held {
+                directory.insert(thread.clone(), log.clone());
+            } else if directory.get(thread).is_some_and(|other| other != log) {
+                directory.remove(thread);
+            }
+        }
         let mut core = Self {
             dir: dir.to_owned(),
             store,
             registry,
             mirrors,
             directory,
+            pins,
             shell_live: broadcast::channel(LIVE_BUFFER).0,
             links: HashMap::new(),
             feeds: HashMap::new(),
@@ -304,6 +325,29 @@ impl Core {
         let mut append = self.store.begin()?;
         for event in events {
             append.event(event)?;
+        }
+        more(append.tx())?;
+        let records = append.commit()?;
+        self.publish(&records);
+        Ok(records)
+    }
+
+    // Thread transfer (H9)
+    /// As [`Core::write`], with `relayed`: events of a machine's that clients see on the shell
+    /// stream, re-emitted without projecting here (the mirrors hold their state).
+    pub(crate) fn write_relaying(
+        &mut self,
+        events: Vec<Event>,
+        relayed: Vec<Event>,
+        more: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<()>,
+    ) -> Result<Vec<EventRecord>> {
+        let at = self.now();
+        let mut append = self.store.begin()?;
+        for event in events {
+            append.event(event)?;
+        }
+        for event in relayed {
+            append.relay(event, at)?;
         }
         more(append.tx())?;
         let records = append.commit()?;
@@ -586,10 +630,14 @@ impl Core {
         let mirrored = mirror.append(records)?;
         for record in &mirrored {
             match &record.event {
-                Event::ThreadCreated { thread } => {
-                    self.directory.insert(thread.id.clone(), log.clone());
+                // Thread transfer (H9): a copy of a thread pinned to another log (a move's import
+                // before the switch, or a source's copy after it) doesn't take it over.
+                Event::ThreadCreated { thread } | Event::ThreadImported { thread, .. } => {
+                    if self.pins.get(&thread.id).is_none_or(|pinned| pinned == log) {
+                        self.directory.insert(thread.id.clone(), log.clone());
+                    }
                 }
-                Event::ThreadDeleted { thread } => {
+                Event::ThreadDeleted { thread } if self.directory.get(thread) == Some(log) => {
                     self.directory.remove(thread);
                 }
                 _ => {}
@@ -643,6 +691,14 @@ impl Core {
     fn relay(&mut self, log: &LogId, records: Vec<EventRecord>, through: Seq) -> Result<Vec<EventRecord>> {
         let mut append: Append<'_> = self.store.begin()?;
         for record in records {
+            // Thread transfer (H9): a copy pinned to another log isn't the thread clients see.
+            if record
+                .event
+                .thread()
+                .is_some_and(|thread| self.pins.get(thread).is_some_and(|pinned| pinned != log))
+            {
+                continue;
+            }
             append.relay(record.event, record.at)?;
         }
         append.tx().execute(
@@ -672,6 +728,8 @@ impl Core {
         let mut threads = Vec::new();
         for (log, mirror) in &self.mirrors {
             let mut held = mirror.store.threads()?;
+            // Thread transfer (H9): one copy of a thread two logs hold, the directory's.
+            held.retain(|thread| self.directory.get(&thread.id).is_none_or(|holder| holder == log));
             for thread in &mut held {
                 self.decorate_thread(log, thread);
             }
@@ -717,10 +775,19 @@ impl Core {
     }
 
     /// A thread subscription's start from the mirror that holds it; `None` when none does.
-    pub fn thread_start(&self, thread: &ThreadId, after: Option<Seq>) -> Result<Option<ThreadFeed>> {
+    /// `cursor_log` names the log `after` is a cursor of, when the client knows it: a cursor of
+    /// another log (the thread moved machines) starts from a snapshot.
+    pub fn thread_start(
+        &self,
+        thread: &ThreadId,
+        after: Option<Seq>,
+        cursor_log: Option<&LogId>,
+    ) -> Result<Option<ThreadFeed>> {
         let Some(log) = self.directory.get(thread) else {
             return Ok(None);
         };
+        // Thread transfer (H9)
+        let after = after.filter(|_| cursor_log.is_none_or(|cursor_log| cursor_log == log));
         let mirror = &self.mirrors[log];
         let live = mirror.live.subscribe();
         let last = mirror.last;

@@ -25,6 +25,8 @@ impl State {
             || m.picker.is_some()
             // SSH bootstrap (P2)
             || m.ssh.is_some()
+            // Thread transfer (H9)
+            || m.mover.is_some()
     }
 
     /// Closes whichever dialog is open, as Escape or a press outside does.
@@ -37,6 +39,8 @@ impl State {
         m.picker = None;
         // SSH bootstrap (P2)
         m.ssh = None;
+        // Thread transfer (H9)
+        m.mover = None;
     }
 
     fn admit_machines(&mut self) {
@@ -339,6 +343,8 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
     let th = glass::admitted(th, s.appearance.machines);
     let th = &th;
     let content = super::picker::view(s, th)
+        // Thread transfer (H9)
+        .or_else(|| super::transfer::view(s, th))
         .or_else(|| pair(s, th))
         .or_else(|| approve(s, th))
         .or_else(|| revoke(s, th))
@@ -361,6 +367,10 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if super::picker::on_key(s, key, tx) {
+        return true;
+    }
+    // Thread transfer (H9)
+    if super::transfer::on_key(s, key, tx) {
         return true;
     }
     match key.key {

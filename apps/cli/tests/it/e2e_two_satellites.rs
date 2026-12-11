@@ -164,6 +164,7 @@ async fn two_satellites_answer_through_one_commander() {
             .request(Request::SubscribeThread {
                 thread: thread.clone(),
                 after: None,
+                log: None,
             })
             .await
             .unwrap();

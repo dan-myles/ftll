@@ -602,7 +602,7 @@ impl Sim {
                 follower.cursor = cursor;
                 follower.live = Some(live);
             }
-            Some(thread) => match core.thread_start(thread, after).unwrap() {
+            Some(thread) => match core.thread_start(thread, after, None).unwrap() {
                 None => follower.gone = true,
                 Some(feed) => {
                     match feed.start {
@@ -767,7 +767,7 @@ impl Sim {
             for thread in origin.store.threads().unwrap() {
                 let want = origin.store.thread_snapshot(&thread.id).unwrap();
                 let got = match core
-                    .thread_start(&thread.id, None)
+                    .thread_start(&thread.id, None, None)
                     .unwrap()
                     .map(|feed| feed.start)
                 {

@@ -61,6 +61,8 @@ pub mod settings;
 pub mod store;
 pub mod terminal;
 pub mod threads;
+// Thread transfer (H9)
+pub mod transfer;
 pub mod trust;
 pub mod uplink;
 

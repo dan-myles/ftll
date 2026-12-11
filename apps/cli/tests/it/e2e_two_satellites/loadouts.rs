@@ -344,6 +344,7 @@ async fn run(
         .request(Request::SubscribeThread {
             thread: thread.clone(),
             after: None,
+            log: None,
         })
         .await
         .unwrap();

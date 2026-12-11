@@ -19,6 +19,8 @@ mod e2e_git;
 mod e2e_hub;
 // Memory (H2)
 mod e2e_memory;
+// Thread transfer (H9)
+mod e2e_move;
 // Outbox and the decision queue
 mod e2e_outbox;
 // Projects and scripts
@@ -36,6 +38,8 @@ mod satellite;
 mod signals;
 // SSH bootstrap (P2)
 mod ssh;
+// Thread transfer (H9)
+mod transfer;
 mod trust;
 mod up;
 
