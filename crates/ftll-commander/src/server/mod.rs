@@ -101,6 +101,8 @@ pub struct Commander {
     fleet: crate::fleet::Live,
     // Hub core
     hub: crate::hub::Signal,
+    /// The hubs' last snapshot, shared by every client watching them (Q2).
+    hub_shared: crate::hub::Shared,
     // Outbox and the decision queue
     queue: crate::hub::Signal,
     // BYOK (K1)
@@ -183,6 +185,7 @@ impl Commander {
             searches: crate::search::Searches::default(),
             fleet: crate::fleet::Live::default(),
             hub,
+            hub_shared: crate::hub::Shared::default(),
             queue,
             credentials: crate::credentials::Live::default(),
             // Agents' visuals (V1): renders go to the commander's blobs, beside skill files.
@@ -376,6 +379,11 @@ impl Commander {
     /// Bumped whenever a hub may look different.
     pub fn hub_signal(&self) -> &crate::hub::Signal {
         &self.hub
+    }
+
+    /// The hubs' last snapshot, shared by every client watching them.
+    pub fn hub_shared(&self) -> &crate::hub::Shared {
+        &self.hub_shared
     }
 
     // Outbox and the decision queue

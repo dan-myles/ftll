@@ -214,3 +214,27 @@ async fn a_swarm_makes_its_pm_where_it_should_and_a_worker_finishing_elsewhere_w
     assert_eq!(back.pm, Some(pm_id));
     assert_eq!(back.settings.goal.as_deref(), Some("Ship the login page"));
 }
+
+/// Every client watching hubs reads them again after each change, under the commander's lock: one
+/// read serves them all (Q2). Three reads at once make one snapshot, so do three more while nothing
+/// changed, and a change makes one more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn clients_watching_hubs_share_one_read_per_change() {
+    let root = tempfile::tempdir().unwrap();
+    let (commander, _addr, _serve) = crate::routing::commander(&root.path().join("commander"), None).await;
+    let reads = || commander.hub_shared().reads();
+    let before = reads();
+    let (a, b, c) = tokio::join!(
+        hub::read_hubs(&commander),
+        hub::read_hubs(&commander),
+        hub::read_hubs(&commander)
+    );
+    assert_eq!(reads(), before + 1, "three clients, one read");
+    assert!(a.is_ok() && a == b && b == c, "each gets the same hubs");
+    let _ = hub::read_hubs(&commander).await;
+    assert_eq!(reads(), before + 1, "no change, no read");
+    commander.hub_signal().bump();
+    let (d, e) = tokio::join!(hub::read_hubs(&commander), hub::read_hubs(&commander));
+    assert_eq!(reads(), before + 2, "a change, one read");
+    assert!(d.is_ok() && d == e);
+}

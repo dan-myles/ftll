@@ -200,8 +200,31 @@ impl Signal {
         self.0.send_modify(|n| *n = n.wrapping_add(1));
     }
 
+    /// How many times it has been bumped.
+    pub fn value(&self) -> u64 {
+        *self.0.borrow()
+    }
+
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.0.subscribe()
+    }
+}
+
+/// The hubs as the last snapshot read them, shared by every client watching hubs (Q2): each reads
+/// them again after every change and every `RECHECK`, under the commander's lock, so one read per
+/// change serves them all instead of one each. A snapshot is kept for the signal's value it was
+/// read at, and for at most `RECHECK`, so what moves silently (an alert running out, the day's
+/// counts) is read again as often as before.
+#[derive(Default)]
+pub struct Shared {
+    last: tokio::sync::Mutex<Option<(u64, std::time::Instant, Arc<Hubs>)>>,
+    reads: std::sync::atomic::AtomicU64,
+}
+
+impl Shared {
+    /// How many snapshots it has read.
+    pub fn reads(&self) -> u64 {
+        self.reads.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -795,11 +818,25 @@ fn payload(id: &RequestId, hubs: Hubs) -> Result<Payload, RpcError> {
     .map_err(internal)
 }
 
-async fn read_hubs(commander: &Commander) -> Result<Hubs, RpcError> {
-    commander
+/// The hubs now, read once per change and shared by every client watching them ([`Shared`]).
+pub async fn read_hubs(commander: &Commander) -> Result<Hubs, RpcError> {
+    let shared = commander.hub_shared();
+    // The signal's value before the read: a snapshot is never older than its key.
+    let version = commander.hub_signal().value();
+    let mut last = shared.last.lock().await;
+    if let Some((at, read, hubs)) = last.as_ref()
+        && *at == version
+        && read.elapsed() < RECHECK
+    {
+        return Ok((**hubs).clone());
+    }
+    let hubs = commander
         .read(|core| snapshot(core, ftll_store::now()))
         .await
-        .map_err(internal)
+        .map_err(internal)?;
+    shared.reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    *last = Some((version, std::time::Instant::now(), Arc::new(hubs.clone())));
+    Ok(hubs)
 }
 
 /// `subscribe_hub`: every hub now, then again whenever they differ from what this client last
