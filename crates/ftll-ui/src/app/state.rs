@@ -70,6 +70,8 @@ pub struct State {
     pub scripts: crate::scripts::ScriptsUi,
     // Motion (A1): a scene's scripted feed.
     pub motion: crate::motion::Motion,
+    // Organize (N1): custom snooze, and what Copy copies.
+    pub organize: crate::organize::Organize,
 }
 
 impl State {

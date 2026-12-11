@@ -26,6 +26,8 @@ pub const MENUS: &[(&str, &[Option<&str>])] = &[
             Some("thread.settle"),
             Some("thread.markUnread"),
             Some("thread.copyId"),
+            // Organize (N1)
+            Some("thread.copyLink"),
             Some("thread.archive"),
             None,
             Some("thread.close"),

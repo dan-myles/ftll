@@ -52,6 +52,8 @@ pub mod motion;
 pub mod notify;
 pub mod offline;
 pub mod onboarding;
+// Organize (N1)
+pub mod organize;
 pub mod palette;
 pub mod panel;
 // Outbox and the decision queue

@@ -14,6 +14,8 @@ bytes.workspace = true
 ftll-client.workspace = true
 ftll-design.workspace = true
 ftll-protocol.workspace = true
+# Organize (N1): a snooze's wake time, read on the device's wall clock.
+jiff.workspace = true
 rune = { workspace = true, features = ["native-file-dialog"] }
 rune-kit = { workspace = true, features = ["markdown"] }
 serde.workspace = true

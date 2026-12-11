@@ -10,6 +10,8 @@ ftll-keychain.workspace = true
 ftll-link.workspace = true
 bytes.workspace = true
 ftll-protocol.workspace = true
+# Organize (N1): the device's time zone, for a snooze until a time typed in the app.
+jiff.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 tracing.workspace = true

@@ -209,6 +209,12 @@ impl Device for LocalDevice {
     }
 }
 
+// Organize (N1)
+/// This device's time zone, from the system's settings; UTC when it has none.
+pub fn local_zone() -> jiff::tz::TimeZone {
+    jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};

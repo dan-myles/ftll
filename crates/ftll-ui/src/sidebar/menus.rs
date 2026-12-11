@@ -43,7 +43,18 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
                 s.snooze(id.clone(), hours);
             }));
         }
+        // Organize (N1): a time the user types.
+        entries.push(Entry::Separator);
+        entries.push(Entry::item(
+            "snooze-custom",
+            "Custom…",
+            with(State::ask_custom_snooze),
+        ));
         return entries;
+    }
+    // Organize (N1): what the thread's Copy page copies.
+    if page == MenuPage::Copy {
+        return copy_entries(s, &id);
     }
 
     let shelf = thread.sidebar.shelf;
@@ -130,27 +141,15 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
     // Named swarms (H7): make it one, or add it to one of its project's, or release it.
     entries.extend(swarm_entries(s, &id, &thread.project));
     entries.push(Entry::Separator);
-    entries.push(keys(
-        "thread.copyId",
-        Entry::item("menu-copy-id", "Copy thread ID", {
-            let id = id.clone();
-            move |_: &mut State, tx: &mut Tx| tx.copy(id.to_string())
-        }),
-    ));
-    if let Some(path) = s
-        .store
-        .shell
-        .projects
-        .iter()
-        .find(|p| p.id == thread.project)
-        .map(|p| p.path.clone())
-    {
-        entries.push(Entry::item(
-            "menu-copy-path",
-            "Copy path",
-            move |_: &mut State, tx: &mut Tx| tx.copy(path.clone()),
-        ));
-    }
+    // Organize (N1): link, ID, folder and branch, on a page of their own.
+    entries.push(
+        Entry::item("menu-copy", "Copy…", |s: &mut State, _: &mut Tx| {
+            if let Some(menu) = &mut s.sidebar.menu {
+                menu.page = MenuPage::Copy;
+            }
+        })
+        .keep_open(),
+    );
     entries.push(Entry::Separator);
     entries.push(if shelf == Shelf::Archived {
         Entry::item("menu-unarchive", "Unarchive", {
@@ -164,6 +163,39 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
         })
     });
     entries.push(Entry::item("menu-delete", "Delete…", with(State::ask_delete)).danger());
+    entries
+}
+
+// Organize (N1)
+/// What a thread's Copy page offers: its link (which `ftll://` opens), its ID, the folder it
+/// works in, and its branch once known.
+fn copy_entries(s: &State, id: &ftll_protocol::ThreadId) -> Vec<Entry<State>> {
+    let keys = |action: &str, entry: Entry<State>| match s.keys.label(action) {
+        Some(label) => entry.hint(&label),
+        None => entry,
+    };
+    let copy = |key: &str, label: &str, value: String| {
+        Entry::item(key, label, move |_: &mut State, tx: &mut Tx| {
+            tx.copy(value.clone())
+        })
+    };
+    let mut entries = vec![
+        Entry::Heading("Copy".into()),
+        keys(
+            "thread.copyLink",
+            copy("menu-copy-link", "Link", crate::organize::thread_link(id)),
+        ),
+        keys("thread.copyId", copy("menu-copy-id", "Thread ID", id.to_string())),
+    ];
+    if let Some(folder) = s.thread_folder(id) {
+        entries.push(copy("menu-copy-path", "Path", folder));
+    }
+    if let Some(branch) = s.thread_branch(id) {
+        entries.push(keys(
+            "thread.copyBranch",
+            copy("menu-copy-branch", "Branch", branch),
+        ));
+    }
     entries
 }
 

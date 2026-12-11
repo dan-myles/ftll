@@ -367,6 +367,10 @@ pub const SCENES: &[Scene] = &[
     ("script-running", crate::scripts::scenes::running),
     ("restore-confirm", crate::scripts::scenes::restore),
     ("review-comments", crate::scripts::scenes::review),
+    // Organize (N1)
+    ("snooze-custom", crate::organize::scenes::snooze),
+    ("snooze-custom-refused", crate::organize::scenes::snooze_refused),
+    ("thread-copy-menu", crate::organize::scenes::copy_menu),
 ];
 
 /// The moment fixture activity is stamped from, in ms.

@@ -199,6 +199,39 @@ const THREADS: &[Action] = &[
             }
         },
     ),
+    // Organize (N1): the open thread's link, which `ftll://` opens, and its branch.
+    action(
+        "thread.copyLink",
+        "Copy thread link",
+        Group::Threads,
+        &["mod+alt+c"],
+        Some("threadOpen"),
+        |s, tx| {
+            if let Some(id) = &s.selected {
+                tx.copy(crate::organize::thread_link(id));
+            }
+        },
+    ),
+    action(
+        "thread.copyBranch",
+        "Copy branch name",
+        Group::Threads,
+        &[],
+        Some("threadOpen"),
+        |s, tx| {
+            if let Some(branch) = s.selected.as_ref().and_then(|id| s.thread_branch(id)) {
+                tx.copy(branch);
+            }
+        },
+    ),
+    action(
+        "thread.snoozeUntil",
+        "Snooze thread until…",
+        Group::Threads,
+        &[],
+        Some("threadOpen"),
+        |s, _| on_selected(s, State::ask_custom_snooze),
+    ),
     action(
         "thread.close",
         "Close thread tab",

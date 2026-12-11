@@ -229,6 +229,11 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("thread.stop", Action("thread", "interrupt")),
     ("thread.find", Action("thread", "search")),
     ("thread.copyId", Action("thread", "list")),
+    // Organize (N1): the link and branch are in what `thread get` returns; a snooze until a time
+    // is `thread organize` with `until`.
+    ("thread.copyLink", Action("thread", "list")),
+    ("thread.copyBranch", Action("git", "status")),
+    ("thread.snoozeUntil", Action("thread", "organize")),
     ("thread.close", VIEW),
     ("thread.archive", Action("thread", "organize")),
     ("thread.undo", Action("thread", "organize")),

@@ -77,6 +77,8 @@ pub enum MenuPage {
     #[default]
     Main,
     Snooze,
+    // Organize (N1)
+    Copy,
 }
 
 #[derive(Debug, Clone, PartialEq)]
