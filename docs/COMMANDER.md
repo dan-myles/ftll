@@ -59,9 +59,9 @@ stack.
 | Projects (logical) and which machines hold a checkout of each | Its threads' event log: runs, items, streamed text |
 | Thread directory: which machine has which thread | `opencode serve` and the OpenCode sessions |
 | Project managers, captains, swarms, crew membership | Terminals (PTYs), git, file reads and writes |
-| Hub state: inbox, Board, Outbox, memory, artifacts, dream runs | Provider logins and accounts on that machine |
+| Hub state: inbox, Board, Outbox, memory, artifacts, dream runs | Its OpenCode's copy of the accounts in its scope |
 | Automations and their scheduler | The local FTLL MCP endpoint its agents call |
-| MCP config, skills, agent profiles, secret store | A cache of the config bundle the commander pushed |
+| MCP config, skills, agent profiles, secret store, provider accounts | A cache of the config bundle the commander pushed |
 | A mirror of every satellite's thread log | |
 
 A satellite holds nothing that cannot be rebuilt or re-pushed except its checkouts and its thread log.
@@ -377,11 +377,18 @@ satellite applies and answers `config.applied { rev }`. The Machines screen show
 applied `rev` lags as "config drift". An offline satellite converges when it reconnects, and until
 then runs on its cached bundle.
 
-Provider logins are **not** config. OpenCode credentials and Claude config dirs stay on the satellite
-that signed in. The commander lists and activates them through the satellite (`credential.activate`)
-and never copies a subscription login between machines. API keys the user explicitly stores as
-secrets are the only credentials that are distributed. Account switching stays a user action; a
-captain cannot switch accounts unless the user turned rotation on for that provider.
+Provider accounts live on the commander and every machine gets them (user, 2026-12-10, reversing
+the earlier rule that logins stay on the machine that signed in; plan and as-built notes in
+[BYOK.md](BYOK.md)). The commander keeps a vault of API keys, subscription logins and
+OpenAI-compatible endpoints, sealed like secrets, and pushes each machine the accounts in its scope
+on link-up and after every change (`credentials.apply`, on the link the satellite dialed, never
+queued). Each satellite's OpenCode holds a copy FTLL owns under ids that start with `ftll-`, and
+nothing else in its store is touched. Sign-in flows still run in OpenCode on a machine; the new
+login is handed up (`credential.captured`) and then given to every machine. OpenCode refreshes
+tokens itself; a refreshed token goes up (`credential.rotated`) and is taken only against the
+version it was refreshed from, so concurrent refreshes end on one token set. Which account is in
+use is the user's choice, everywhere or per machine; a captain or swarm never switches it, and there
+is no automatic rotation. A revoked satellite forgets every account.
 
 **As built (unit C6, loadouts).** Code: `ftll-protocol/src/config.rs`, `ftll-commander/src/loadout/`
 (store, resolution, sealed secrets, push) and `blobs.rs`, `ftll-satellite/src/loadout/` (applying,

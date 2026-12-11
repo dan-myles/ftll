@@ -160,6 +160,12 @@ pub async fn command(
         Command::Provider(command) => crate::settings::provider(commander, id, command).await,
         // Memory (H2)
         Command::Memory(command) => crate::hub::memory::tool::command(commander, id, command).await,
+        // BYOK (K1)
+        Command::Account(command) => crate::credentials::command(commander, id, command, delivery).await,
+        Command::Credentials(_) => Err(RpcError::new(
+            ErrorCode::BadRequest,
+            "only a commander sends credentials.*, to its own satellites",
+        )),
         command if !command.is_machine_command() => Err(RpcError::new(
             ErrorCode::Unsupported,
             "this commander does not do that yet",

@@ -102,6 +102,10 @@ impl State {
             return;
         }
         self.load_catalog();
+        // BYOK (K1): which account each provider uses, for providers with more than one.
+        if self.settings.accounts.loading.is_none() {
+            self.list_accounts();
+        }
         let current = self.current_thread().and_then(|t| t.model.clone());
         let selected = self
             .picker_models()
@@ -468,11 +472,23 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             for (at, model) in models.iter().enumerate() {
                 if provider != Some(&model.provider_name) {
                     provider = Some(&model.provider_name);
-                    list = list.child(row().px(space::X3).pt(space::X2).child(parts::label(
-                        th,
-                        model.provider_name.clone(),
-                        th.ink3,
-                    )));
+                    // BYOK (K1): the account in use, when the provider has more than one.
+                    let account = crate::settings::accounts::active_label(s, &model.provider);
+                    list = list.child(
+                        row()
+                            .key(format!("picker-provider-{}", model.provider))
+                            .px(space::X3)
+                            .pt(space::X2)
+                            .gap(space::X2)
+                            .center_y()
+                            .child(parts::label(th, model.provider_name.clone(), th.ink3))
+                            .children(account.map(|label| {
+                                text::clipped(th, label, text::UI)
+                                    .key(format!("picker-account-{}", model.provider))
+                                    .color(th.ink2)
+                                    .shrink()
+                            })),
+                    );
                 }
                 let detail = (Some(&model.id) == thread.model.as_ref()).then(|| "current".to_owned());
                 list = list.child(option_row(

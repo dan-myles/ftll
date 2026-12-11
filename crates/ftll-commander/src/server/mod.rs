@@ -98,6 +98,8 @@ pub struct Commander {
     hub: crate::hub::Signal,
     // Outbox and the decision queue
     queue: crate::hub::Signal,
+    // BYOK (K1)
+    credentials: crate::credentials::Live,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -153,6 +155,7 @@ impl Commander {
             fleet: crate::fleet::Live::default(),
             hub,
             queue,
+            credentials: crate::credentials::Live::default(),
         });
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
         // Hub core: the wake loop.
@@ -222,6 +225,11 @@ impl Commander {
     }
 
     /// Loadouts: config pushed to satellites, and the blobs skills live in.
+    // BYOK (K1)
+    pub fn credentials(&self) -> &crate::credentials::Live {
+        &self.credentials
+    }
+
     pub fn loadouts(&self) -> &crate::loadout::Loadouts {
         &self.loadouts
     }

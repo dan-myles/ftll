@@ -1,16 +1,18 @@
-//! Providers and models on one machine: what its OpenCode knows, which providers are signed in
-//! and with which accounts, signing in and out, turning providers off, and models added by hand.
+//! Providers and models on one machine: what its OpenCode knows, turning providers off, models
+//! added by hand, and the sign-in flow the Accounts page starts ([`super::accounts`]).
 //!
-//! Everything is asked of the machine through the commander (`provider.*`). A sign-in runs
-//! OpenCode's own flow on that machine: the app shows the page and the code, opens the browser
-//! itself only when that machine is the one the app runs on, and waits for OpenCode to say the
-//! sign-in finished. Answers are bound to the request that asked, so a closed or restarted
-//! flow ignores late ones.
+//! Everything is asked of the machine through the commander (`provider.*`). A sign-in starts with
+//! `account.sign_in`, which answers with the machine running OpenCode's own flow: the app shows
+//! the page and the code, opens the browser itself only when that machine is the one the app runs
+//! on, and waits on that machine for OpenCode to say the sign-in finished. That machine hands the
+//! login to the commander, which gives it to every machine. Answers are bound to the request that
+//! asked, so a closed or restarted flow ignores late ones.
 
 use std::collections::HashMap;
 
 use ftll_client::Update;
-use ftll_protocol::provider::{self, AccountAction, Catalog, SignIn, SignInState};
+use ftll_protocol::credential;
+use ftll_protocol::provider::{self, Catalog, SignIn, SignInState};
 use ftll_protocol::settings::{CustomModel, Level};
 use ftll_protocol::{Command, MachineId, Reply, RequestId};
 use rune::{TextEdit, Tx};
@@ -50,6 +52,8 @@ pub struct Flow {
     pub code: TextEdit,
     /// The browser couldn't be opened; the page's address shows to copy.
     pub open_failed: bool,
+    /// The `account.sign_in` that started it, sent again by Try again.
+    pub start: Option<credential::Command>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -66,7 +70,6 @@ enum Asked {
     List,
     Flow,
     Cancel,
-    Account,
 }
 
 /// The machine the page shows: the screen's machine, else the home machine (`None` lets the
@@ -170,48 +173,49 @@ impl State {
         self.set_setting("models.custom", value);
     }
 
-    // Accounts
-
-    /// Makes `account` the one agents use, or signs it out: only ever on the user's word.
-    pub fn provider_account(&mut self, provider: &str, account: &str, action: AccountAction) {
-        let machine = machine(self);
-        self.ask_provider(
-            provider::Command::Account {
-                machine,
-                provider: provider.to_owned(),
-                account: account.to_owned(),
-                action,
-            },
-            Asked::Account,
-        );
-    }
-
     // Signing in
 
-    /// Starts signing in to `provider` with its method `method`, on the page's machine.
-    pub fn start_sign_in(&mut self, provider: &str, name: &str, method: &str) {
-        let machine = machine(self);
-        let request = self.ask_provider(
-            provider::Command::SignIn {
-                machine: machine.clone(),
-                provider: provider.to_owned(),
-                method: method.to_owned(),
-            },
-            Asked::Flow,
-        );
+    /// Starts the sign-in `command` (an `account.sign_in`) for `provider`, named `name`: the
+    /// sheet shows it from here.
+    pub(crate) fn start_account_flow(&mut self, command: credential::Command, provider: &str, name: &str) {
+        let request = match command.validate() {
+            Ok(()) => self.ask_flow(Command::Account(command.clone())),
+            Err(error) => {
+                self.notice = Some(super::accounts::sentence(&error));
+                None
+            }
+        };
         let step = match request {
             Some(_) => Step::Starting,
             None => Step::Failed(self.notice.take().unwrap_or_else(|| "Not connected yet.".into())),
         };
+        self.close_account_sheet();
         self.settings.providers.sign_in = Some(Flow {
             provider: provider.to_owned(),
             name: name.to_owned(),
-            machine,
+            machine: None,
             step,
             request,
             code: TextEdit::default(),
             open_failed: false,
+            start: Some(command),
         });
+    }
+
+    /// Starts the flow again the way it started.
+    pub fn retry_sign_in(&mut self) {
+        let Some(flow) = self.settings.providers.sign_in.take() else {
+            return;
+        };
+        if let Some(command) = flow.start {
+            self.start_account_flow(command, &flow.provider, &flow.name);
+        }
+    }
+
+    fn ask_flow(&mut self, command: Command) -> Option<RequestId> {
+        let id = self.send(command)?;
+        self.settings.providers.asked.insert(id.clone(), Asked::Flow);
+        Some(id)
     }
 
     /// Closes the sign-in. One still waiting is cancelled on the machine.
@@ -327,10 +331,6 @@ impl State {
                     Err(error) => self.settings.providers.error = Some(error.message.clone()),
                 }
             }
-            Asked::Account => match outcome {
-                Ok(_) => self.list_providers(),
-                Err(error) => self.settings.providers.error = Some(error.message.clone()),
-            },
             Asked::Cancel => {}
             Asked::Flow => {
                 let Some(flow) = self
@@ -345,6 +345,8 @@ impl State {
                 flow.request = None;
                 let wait = match outcome {
                     Ok(Reply::Provider(provider::Reply::SignIn { sign_in })) => {
+                        // The wait, the code and a cancel go to the machine running the flow.
+                        flow.machine = Some(sign_in.machine.clone());
                         flow.step = Step::Waiting(sign_in.clone());
                         // A flow that wants its code pasted back waits for the user, not here.
                         !sign_in.paste
@@ -354,6 +356,7 @@ impl State {
                         SignInState::Complete => {
                             flow.step = Step::Done;
                             self.list_providers();
+                            self.account_signed_in();
                             false
                         }
                         SignInState::Failed { message } => {
@@ -365,12 +368,12 @@ impl State {
                             false
                         }
                     },
-                    Ok(other) => {
-                        flow.step = Step::Failed(format!("The machine answered {other:?}."));
+                    Ok(_) => {
+                        flow.step = Step::Failed("The machine answered something FTLL doesn't know.".into());
                         false
                     }
                     Err(error) => {
-                        flow.step = Step::Failed(error.message.clone());
+                        flow.step = Step::Failed(super::accounts::sentence(&error.message));
                         false
                     }
                 };

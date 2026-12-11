@@ -1,10 +1,10 @@
 //! Providers and accounts on one machine: the model providers its agent harness knows, which
 //! are signed in and with which accounts, their models, and signing in and out.
 //!
-//! Provider logins are not config (`docs/COMMANDER.md` §2.6): credentials stay in the harness's
-//! own store on the machine that signed in, and never cross the link. A client asks its
-//! commander, which forwards each command to the machine it names (the home machine when it
-//! names none). Switching accounts is the user's choice: nothing here rotates them.
+//! Accounts the commander keeps for every machine are [`crate::credential`]'s (`docs/BYOK.md`);
+//! these commands ask one machine's harness directly. A client asks its commander, which forwards
+//! each command to the machine it names (the home machine when it names none). Switching accounts
+//! is the user's choice: nothing here rotates them.
 //!
 //! Signing in drives the harness's own flow on that machine. A browser flow answers with a URL
 //! and, for a device flow, a code to enter there; the app shows both, and opens the browser
@@ -59,6 +59,37 @@ pub struct Method {
     /// For [`MethodKind::Env`]: the variables it reads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub env: Vec<String>,
+    // BYOK (K1)
+    /// What the method asks before it starts (GitHub Copilot's deployment type). The app asks
+    /// them and sends the answers with `account.sign_in`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<MethodQuestion>,
+}
+
+// BYOK (K1)
+/// One question a sign-in method asks first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MethodQuestion {
+    pub key: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
+    /// The answers to pick from; free text when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<MethodOption>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub placeholder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// Asked only when the question `key` was answered `value`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MethodOption {
+    pub value: String,
+    pub label: String,
 }
 
 /// One account signed in to a provider. Never its secret.

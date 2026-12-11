@@ -99,14 +99,14 @@ port is taken.
   - **OpenCode free models**: "big-pickle, deepseek-v4.1-flash-free, flint-40b-free and 10 more. No
     account needed." State: "Ready". The count and names come from the harness, not from a list in
     the app.
-  - **Claude subscription**: "Signs in through Claude's own login. Each account keeps its own
-    folder, so two subscriptions never mix." Button: "Sign in". It opens Claude's login in the
-    browser with a `claude-agent` configDir made for that account; on return the row shows the
-    account's email and plan, and "Add another account" replaces the button.
-  - **API keys**: "Anthropic, OpenAI, Google, OpenRouter and the rest. Several keys per provider,
-    kept in OpenCode's credentials." Button: "Add a key". It opens a small form in place: provider,
-    a name for the key, the key (masked). Each saved key becomes a line with its name and last four
-    characters.
+  - **Subscriptions** (as built, unit K1): sign in through OpenCode's own browser or device flow
+    (ChatGPT, GitHub Copilot, xAI, OpenCode and the rest OpenCode 2.4.6 offers); the commander keeps
+    the login and gives it to every machine ([BYOK.md](BYOK.md)). OpenCode 2.4.6 has no Claude
+    subscription sign-in of its own (its `claude-agent` provider reads Claude Code's own login on
+    each machine), so none is offered here.
+  - **API keys**: "Anthropic, OpenAI, Google, OpenRouter and the rest." Several per provider, kept
+    on the commander. A small form in place: provider, a name, the key (masked, never shown again).
+  - **Custom endpoint**: an OpenAI-compatible base URL and key.
 - The button names what will happen: "Continue with free models" when nothing was added, "Continue"
   once an account exists.
 - Nothing here ever says or implies rotation. When two accounts exist for a provider, a line asks
@@ -309,8 +309,9 @@ thinking strip or the progress track on the app's 12 fps pacer and draw nothing 
 
 **Differences from sections 1 to 9, and why.**
 
-- No Providers or First-thread card: OpenCode's sign-in is its own (`opencode auth login`), and the
-  agent check says which model new threads use; Done opens a real first thread instead of sending
+- No First-thread card. Accounts are their own skippable step after the agent check (unit K1,
+  "Connect an account", the Accounts page's add sheet); the agent check says which model new
+  threads use; Done opens a real first thread instead of sending
   "pong" from inside setup.
 - "Connect to a commander you already run" is the Commander step's second option. Continue opens
   the Fleet UI's connect dialog (C5: paste the link, compare the six words); once the app links to

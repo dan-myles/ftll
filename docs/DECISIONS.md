@@ -17,8 +17,10 @@ Unit **O1 — Onboarding**. Depends on C4b (`ftll up`), P1 (app bundle) and D1 (
 - **First launch:** the app starts its embedded `ftll up` with no prompt.
 - **Steps:** the user picks "This Mac is the commander" or "Connect to a commander…", which takes a pairing link or QR. The app then checks for OpenCode and offers to install or update it, without root. Then providers:
   - the free OpenCode models work right away
-  - Claude subscriptions sign in through the `claude-agent` configDir, one per account
-  - API keys go through OpenCode credentials, which can hold several per provider
+  - subscriptions sign in through OpenCode's own flows, and API keys and custom endpoints are pasted
+    once; the commander keeps every account and gives it to every machine (BYOK, unit K1,
+    [BYOK.md](BYOK.md)). The `claude-agent` configDir approach planned here was never built:
+    OpenCode 2.4.6 offers no such option
   - switching accounts is always the user's choice
 - **Finishing:** the user adds a first project (folder picker or clone) and lands in a first thread with a real streamed reply, using `opencode/big-pickle` when no provider is set up. Optional last step: add another machine.
 - **Design:** it follows DESIGN.md exactly and is the showcase screen. One idea per screen, large type, the full content, keyboard-first, and resumable if quit halfway. Before building, consult Fable 5.2 (claude-fable-5-2) for an onboarding design pass with `/personal-taste` rules and add the result to the unit brief.
@@ -109,7 +111,7 @@ OpenCode's permission state can't be kept equal to what FTLL shows. Saved reposi
 - **Fixed backend rules.** Every OpenCode session FTLL creates, children included, gets a fixed ruleset that asks before every gated action. Those rules never change, so children always inherit "ask".
 - **The mode is FTLL state.** Approval-required, auto-accept-edits, auto and full-access exist only in FTLL. Each ask is answered by FTLL under the thread's current mode. Allowed actions get an immediate `once` reply. Everything else becomes a card. A mode change is a local atomic update and takes effect on the next ask.
 - **Thread grants are FTLL rules.** "Always allow <pattern> in this thread" is stored and matched by FTLL, using OpenCode's glob semantics, and answered with `once`. OpenCode's `always` reply is never sent.
-- **OpenCode runs with an FTLL-owned config and data directory.** No pre-existing repository grants or user-global permission config can loosen the rules. Provider logins are handled by FTLL's settings and onboarding units: free models work immediately, and `claude-agent` points at Claude Code login folders.
+- **OpenCode runs with an FTLL-owned config and data directory.** No pre-existing repository grants or user-global permission config can loosen the rules. Provider accounts are the commander's (BYOK, [BYOK.md](BYOK.md)), written into each machine's OpenCode through its credential API: free models work immediately.
 - **If FTLL is disconnected, the agent waits.** It never runs unchecked. Recovery reads pending asks and answers them by mode.
 - **Cost.** One local round trip per gated tool call in full-access mode, a few milliseconds. That is an acceptable price for "what you see is what's enforced".
 

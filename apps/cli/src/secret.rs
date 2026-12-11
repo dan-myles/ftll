@@ -115,7 +115,7 @@ fn print(reply: &config::Reply) -> Result<(), Failure> {
 }
 
 /// The value: typed without echo on a terminal, else all of stdin without its last newline.
-fn read_value(name: &str) -> Result<String, Failure> {
+pub(crate) fn read_value(name: &str) -> Result<String, Failure> {
     let stdin = std::io::stdin();
     let value = if stdin.is_terminal() {
         print!("Value for {name} (not shown): ");

@@ -127,6 +127,22 @@ pub struct Applier {
     deadbolt: std::sync::RwLock<deadbolt::Deadbolt>,
     // Settings and providers
     on_settings: std::sync::OnceLock<SettingsHook>,
+    // BYOK (K1)
+    /// The commander's custom endpoints, as providers in `opencode.json`; kept in
+    /// [`ENDPOINTS`] (no keys) so OpenCode has them from its start.
+    endpoints: std::sync::RwLock<Vec<ftll_protocol::credential::Endpoint>>,
+}
+
+// BYOK (K1)
+/// The file in the folder that keeps the custom endpoints.
+pub const ENDPOINTS: &str = "endpoints.json";
+
+/// The endpoints kept in `dir`. Blocking.
+fn load_endpoints(dir: &Path) -> Vec<ftll_protocol::credential::Endpoint> {
+    std::fs::read(dir.join(ENDPOINTS))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 /// What the satellite does with each bundle's settings and secrets.
@@ -152,6 +168,8 @@ pub fn prepare(dir: &Path, user_file: Option<&Path>) -> std::io::Result<()> {
         &BTreeMap::new(),
         &BTreeMap::new(),
         &deadbolt,
+        // BYOK (K1)
+        &load_endpoints(dir),
     );
     files::write_atomic(&dir.join(FILE), json.as_bytes(), false)
 }
@@ -175,6 +193,7 @@ fn base(user_file: Option<&Path>) -> Option<serde_json::Value> {
 
 /// `opencode.json` for `items`, with each secret available only if the running backend has the
 /// value the bundle wants.
+#[allow(clippy::too_many_arguments)]
 fn render_file(
     dir: &Path,
     user_file: Option<&Path>,
@@ -183,6 +202,8 @@ fn render_file(
     wanted: &BTreeMap<String, String>,
     running: &BTreeMap<String, String>,
     deadbolt: &str,
+    // BYOK (K1)
+    endpoints: &[ftll_protocol::credential::Endpoint],
 ) -> String {
     let available = |secret: &SecretRef| {
         let variable = secret_variable(secret);
@@ -193,6 +214,8 @@ fn render_file(
     let mut config = render(items, dir, base(user_file), available, deadbolt);
     // Settings and providers: the commander's settings, over the loadouts'.
     ftll_opencode::config::apply_settings(&mut config, settings);
+    // BYOK (K1)
+    ftll_opencode::config::apply_endpoints(&mut config, endpoints);
     serde_json::to_string_pretty(&config).unwrap_or_else(|_| "{}".into())
 }
 
@@ -211,6 +234,8 @@ impl Applier {
     ) -> std::io::Result<Arc<Self>> {
         std::fs::create_dir_all(&dir)?;
         let stored = files::load(&dir)?;
+        // BYOK (K1)
+        let endpoints = std::sync::RwLock::new(load_endpoints(&dir));
         Ok(Arc::new(Self {
             dir,
             blobs,
@@ -228,6 +253,7 @@ impl Applier {
             restarted: watch::channel((0, Ok(()))).0,
             deadbolt: std::sync::RwLock::new(deadbolt::Deadbolt::from_env()),
             on_settings: std::sync::OnceLock::new(),
+            endpoints,
         }))
     }
 
@@ -481,9 +507,77 @@ impl Applier {
                 wanted,
                 running,
                 &self.deadbolt().program(),
+                // BYOK (K1)
+                &self.endpoints(),
             )),
         );
         out
+    }
+
+    // BYOK (K1)
+    /// Whether FTLL put the provider `id` in the config, as an endpoint.
+    pub fn has_endpoint(&self, id: &str) -> bool {
+        self.endpoints
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .any(|endpoint| endpoint.id == id)
+    }
+
+    fn endpoints(&self) -> Vec<ftll_protocol::credential::Endpoint> {
+        self.endpoints
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Makes the custom endpoints in `opencode.json` exactly `endpoints`, which OpenCode reloads
+    /// live. Nothing is written when they are what it has.
+    pub async fn set_endpoints(
+        &self,
+        endpoints: Vec<ftll_protocol::credential::Endpoint>,
+    ) -> Result<(), RpcError> {
+        let state = self.state.lock().await;
+        if self.endpoints() == endpoints {
+            return Ok(());
+        }
+        *self
+            .endpoints
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = endpoints.clone();
+        let (items, settings) = state
+            .stored
+            .as_ref()
+            .map(|stored| (stored.items.clone(), stored.settings.clone()))
+            .unwrap_or_default();
+        let json = render_file(
+            &self.dir,
+            self.user_file.as_deref(),
+            &items,
+            &settings,
+            &state.wanted,
+            &state.running,
+            &self.deadbolt().program(),
+            &endpoints,
+        );
+        let dir = self.dir.clone();
+        let kept = serde_json::to_vec_pretty(&endpoints).map_err(internal)?;
+        tokio::task::spawn_blocking(move || {
+            if endpoints.is_empty() {
+                match std::fs::remove_file(dir.join(ENDPOINTS)) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+                    _ => {}
+                }
+            } else {
+                files::write_atomic(&dir.join(ENDPOINTS), &kept, false)?;
+            }
+            files::write_atomic(&dir.join(FILE), json.as_bytes(), false)
+        })
+        .await
+        .map_err(internal)?
+        .map_err(|error| internal(format!("writing the endpoints: {error}")))?;
+        drop(state);
+        Ok(())
     }
 
     /// Fetches the skill files this machine doesn't have from the commander on `link`.
@@ -582,6 +676,8 @@ impl Applier {
                     &state.wanted,
                     &state.running,
                     &self.deadbolt().program(),
+                    // BYOK (K1)
+                    &self.endpoints(),
                 );
                 let path = self.dir.join(FILE);
                 let written =

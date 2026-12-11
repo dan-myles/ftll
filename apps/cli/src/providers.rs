@@ -8,9 +8,11 @@
 //! ```
 //!
 //! `sign-in` prints the page to open and the code to enter there, then waits for the sign-in to
-//! finish only with `--wait`; without it the attempt is left for `cancel`, or to run out.
-//! Credentials stay in that machine's OpenCode. Every command takes `--port N`, `--data-dir D`
-//! and `--json`, and links to the commander the way `ftll loadout` does.
+//! finish only with `--wait`; without it the attempt is left for `cancel`, or to run out. A login
+//! made here stays in that machine's OpenCode only: `ftll accounts sign-in` keeps it on the
+//! commander for every machine, and `ftll accounts import` takes one made here. Every command
+//! takes `--port N`, `--data-dir D` and `--json`, and links to the commander the way
+//! `ftll loadout` does.
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -91,7 +93,7 @@ fn command(args: Vec<String>) -> Result<(), Failure> {
                         .and_then(|m| m.id.clone())
                         .ok_or_else(|| {
                             Failure::failed(format!(
-                                "{provider_id} has no sign-in FTLL can start; run `opencode auth login` on the machine"
+                                "{provider_id} has no sign-in FTLL can start; add a key with `ftll accounts add-key {provider_id}`"
                             ))
                         })?
                 }

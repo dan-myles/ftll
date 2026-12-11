@@ -59,7 +59,9 @@ pub async fn serve(
             | Uplink::Reach
             | Uplink::ConfigBlob { .. }
             | Uplink::ExecutorMcp(_)
-            | Uplink::HubContext { .. },
+            | Uplink::HubContext { .. }
+            // BYOK (K1)
+            | Uplink::Credential(_),
         ) => {
             let _ = request.fail(RpcError::new(ErrorCode::BadRequest, "register first"));
             link.close("register first");
@@ -104,6 +106,13 @@ pub async fn serve(
     tokio::spawn(router::deliver(commander.clone(), machine.clone()));
     // Loadouts: the machine's config, now and after every change, while this link is its newest.
     tokio::spawn(crate::loadout::push::follow(
+        commander.clone(),
+        machine.clone(),
+        link.clone(),
+        registered.generation,
+    ));
+    // BYOK (K1): the machine's accounts, now and after every change, while this link is newest.
+    tokio::spawn(crate::credentials::push::follow(
         commander.clone(),
         machine.clone(),
         link.clone(),
@@ -408,6 +417,17 @@ fn uplink(commander: &Arc<Commander>, machine: &MachineId, request: ftll_link::I
                 let _ = match answer {
                     Ok(context) => request.reply(&Reply::HubContext { context }),
                     Err(error) => request.fail(RpcError::new(ErrorCode::Internal, error.to_string())),
+                };
+            });
+        }
+        // BYOK (K1): a login this machine hands up, refreshed or broken. The machine is the link's.
+        Ok(Uplink::Credential(uplink)) => {
+            let (commander, machine) = (commander.clone(), machine.clone());
+            tokio::spawn(async move {
+                let answer = crate::credentials::uplink(&commander, &machine, uplink).await;
+                let _ = match answer {
+                    Ok(reply) => request.reply(&reply),
+                    Err(error) => request.fail(error),
                 };
             });
         }

@@ -28,6 +28,9 @@ pub const SCENES: &[Scene] = &[
     ("ob-agent-failed", crate::onboarding::scenes::agent_failed),
     ("ob-agent-missing", crate::onboarding::scenes::agent_missing),
     ("ob-agent-fixing", crate::onboarding::scenes::agent_fixing),
+    // BYOK (K1)
+    ("ob-accounts", crate::onboarding::scenes::accounts),
+    ("ob-accounts-key", crate::onboarding::scenes::accounts_key),
     ("ob-import", crate::onboarding::scenes::import),
     ("ob-import-copying", crate::onboarding::scenes::import_copying),
     ("ob-import-done", crate::onboarding::scenes::import_done),
@@ -178,6 +181,29 @@ pub const SCENES: &[Scene] = &[
     ("settings-chat", crate::settings::scenes::chat),
     ("settings-threads", crate::settings::scenes::threads),
     ("settings-providers", crate::settings::scenes::providers),
+    // BYOK (K1)
+    ("settings-accounts", crate::settings::scenes::accounts),
+    ("settings-accounts-key", crate::settings::scenes::accounts_add_key),
+    (
+        "settings-accounts-sign-in",
+        crate::settings::scenes::accounts_sign_in,
+    ),
+    (
+        "settings-accounts-signing-in",
+        crate::settings::scenes::accounts_signing_in,
+    ),
+    (
+        "settings-accounts-endpoint",
+        crate::settings::scenes::accounts_endpoint,
+    ),
+    (
+        "settings-accounts-manage",
+        crate::settings::scenes::accounts_manage,
+    ),
+    (
+        "settings-accounts-import",
+        crate::settings::scenes::accounts_import,
+    ),
     (
         "settings-sign-in-starting",
         crate::settings::scenes::sign_in_starting,

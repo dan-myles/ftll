@@ -55,6 +55,9 @@ pub struct Server<B> {
     // Onboarding
     /// Answers `setup.doctor` and `setup.fix`; `None` refuses them.
     pub doctor: Option<Arc<crate::doctor::Doctor>>,
+    // BYOK (K1)
+    /// The commander's accounts on this machine; `None` refuses them.
+    pub credentials: Option<Arc<crate::credentials::Credentials>>,
 }
 
 impl<B: Backend> Server<B> {
@@ -69,7 +72,14 @@ impl<B: Backend> Server<B> {
             uplink,
             loadout: None,
             doctor: None,
+            credentials: None,
         }
+    }
+
+    // BYOK (K1)
+    pub fn with_credentials(mut self, credentials: Arc<crate::credentials::Credentials>) -> Self {
+        self.credentials = Some(credentials);
+        self
     }
 
     // Onboarding
@@ -188,6 +198,41 @@ impl<B: Backend> Server<B> {
                 bundle,
             })) => {
                 self.apply_config(incoming, link, bundle);
+                return;
+            }
+            // BYOK (K1): only the commander this satellite dialed pushes accounts.
+            Request::Command(ftll_protocol::Command::Credentials(push)) => {
+                self.credentials_push(incoming, link, push);
+                return;
+            }
+            // BYOK (K1): a sign-in started for an account hands its login up once it completes.
+            Request::Command(ftll_protocol::Command::Provider(
+                command @ (ftll_protocol::provider::Command::SignInWait { .. }
+                | ftll_protocol::provider::Command::SignInCode { .. }),
+            )) if self.credentials.as_ref().is_some_and(|c| {
+                matches!(&command,
+                    ftll_protocol::provider::Command::SignInWait { attempt, .. }
+                    | ftll_protocol::provider::Command::SignInCode { attempt, .. } if c.captures(attempt))
+            }) =>
+            {
+                let (orchestrator, credentials) = (self.orchestrator.clone(), self.credentials.clone());
+                tokio::spawn(async move {
+                    let attempt = match &command {
+                        ftll_protocol::provider::Command::SignInWait { attempt, .. }
+                        | ftll_protocol::provider::Command::SignInCode { attempt, .. } => attempt.clone(),
+                        _ => String::new(),
+                    };
+                    let outcome = orchestrator
+                        .handle(id, ftll_protocol::Command::Provider(command))
+                        .await;
+                    let outcome = match credentials {
+                        Some(credentials) => {
+                            crate::credentials::after_sign_in(&credentials, &attempt, outcome).await
+                        }
+                        None => outcome,
+                    };
+                    let _ = answer(incoming, outcome);
+                });
                 return;
             }
             // Onboarding: the agent check and its fixes.
@@ -498,6 +543,36 @@ impl<B: Backend> Server<B> {
 impl<B: Backend> Server<B> {
     // Loadouts
     /// Applies a bundle the commander pushed, on a task of its own.
+    // BYOK (K1)
+    fn credentials_push(
+        &self,
+        incoming: IncomingRequest,
+        link: &Link,
+        push: ftll_protocol::credential::Push,
+    ) {
+        if link.remote().role != Role::Commander {
+            let _ = incoming.fail(RpcError::new(
+                ErrorCode::BadRequest,
+                "only this machine's commander gives it accounts",
+            ));
+            return;
+        }
+        let Some(credentials) = self.credentials.clone() else {
+            let _ = incoming.fail(RpcError::new(
+                ErrorCode::Unsupported,
+                "this satellite doesn't take accounts",
+            ));
+            return;
+        };
+        tokio::spawn(async move {
+            let outcome = credentials.push(push).await;
+            if let Err(error) = &outcome {
+                tracing::warn!(%error, "could not take the commander's accounts");
+            }
+            let _ = answer(incoming, outcome);
+        });
+    }
+
     fn apply_config(&self, incoming: IncomingRequest, link: &Link, bundle: ftll_protocol::config::Bundle) {
         if link.remote().role != Role::Commander {
             let error = RpcError::new(

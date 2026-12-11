@@ -155,6 +155,16 @@ pub fn mention(s: &mut State) {
 
 pub fn models(s: &mut State) {
     open(s, ThreadStatus::Idle);
+    // BYOK (K1): two OpenCode accounts, so the picker names the one in use.
+    use ftll_protocol::credential::{Account, Kind};
+    let account = crate::settings::scenes::account;
+    s.settings.accounts.list = Some(vec![
+        Account {
+            active: true,
+            ..account("acc_zen", "opencode", "Team Zen", Kind::Oauth)
+        },
+        account("acc_free", "opencode", "Personal", Kind::Oauth),
+    ]);
     s.composer.picker = Some(Picker::Model {
         search: Box::default(),
         selected: 1,

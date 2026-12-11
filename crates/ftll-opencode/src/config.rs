@@ -344,6 +344,43 @@ pub fn apply_settings(config: &mut Value, settings: &ftll_protocol::settings::Ma
     extend_list(root, "policies", disabled);
 }
 
+// BYOK (K1)
+/// The commander's custom OpenAI-compatible endpoints, as providers in OpenCode 2.4.6's config
+/// (measured live): `providers.<id>` with the AI SDK's OpenAI-compatible package, its base URL in
+/// `settings.baseURL`, and its models. The key is a credential for provider `<id>`, never here.
+pub fn apply_endpoints(config: &mut Value, endpoints: &[ftll_protocol::credential::Endpoint]) {
+    let Value::Object(root) = config else {
+        return;
+    };
+    for endpoint in endpoints {
+        let models: Map<String, Value> = endpoint
+            .models
+            .iter()
+            .map(|model| {
+                let name = if model.name.is_empty() {
+                    &model.id
+                } else {
+                    &model.name
+                };
+                (model.id.clone(), json!({ "name": name }))
+            })
+            .collect();
+        let block = json!({
+            "name": endpoint.name,
+            "package": "@ai-sdk/openai-compatible",
+            "settings": { "baseURL": endpoint.base_url },
+            "models": models,
+        });
+        let providers = root.entry("providers").or_insert_with(|| json!({}));
+        if !providers.is_object() {
+            *providers = json!({});
+        }
+        if let Value::Object(providers) = providers {
+            providers.insert(endpoint.id.clone(), block);
+        }
+    }
+}
+
 fn extend_list(root: &mut Map<String, Value>, key: &str, values: Vec<Value>) {
     if values.is_empty() {
         return;

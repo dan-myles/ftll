@@ -7,7 +7,8 @@
 //!    the user are kept in [`Waiting`], an index folded from each mirrored batch (O(batch)), so a
 //!    snapshot reads only their pending items;
 //! 3. `ask_user` questions (`questions`),
-//! 4. alerts: a swarm's breaker tripped (`hubs.alert`), a machine offline with commands waiting
+//! 4. alerts: an account every machine says needs signing in again (BYOK, K1), a swarm's breaker
+//!    tripped (`hubs.alert`), a machine offline with commands waiting
 //!    for it (`outbox`), config that didn't apply on a machine (`config_machines.error`).
 //!
 //! **Answers.** `queue.answer` claims the entry in `queue_answers` under the core's lock, in the
@@ -502,6 +503,12 @@ fn entries(core: &Core, now: Millis) -> crate::Result<(Vec<Entry>, Option<Millis
             found.push(entry);
         }
     }
+    // BYOK (K1): an account whose login every machine says is broken.
+    for alert in crate::credentials::alerts(core)? {
+        let mut entry = bare(alert.key, Kind::Alert, alert.at, alert.title);
+        entry.detail = format!("{}. Sign in again in Settings, Accounts.", alert.detail);
+        found.push(entry);
+    }
     Ok((found, next))
 }
 
@@ -714,6 +721,8 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
             let title = match rest.split(':').next() {
                 Some("breaker") => "The swarm stopped",
                 Some("offline") => "A machine is offline with messages waiting",
+                // BYOK (K1)
+                Some("account") => "An account needs signing in again",
                 _ => "Config didn't apply",
             };
             let mut hub = false;

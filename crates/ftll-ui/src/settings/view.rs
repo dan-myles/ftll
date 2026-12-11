@@ -4,11 +4,12 @@
 //! where its value comes from with the way back to the level below.
 
 use ftll_protocol::config::Transport;
-use ftll_protocol::provider::{AccountAction, MethodKind, Provider};
+use ftll_protocol::provider::Provider;
 use ftll_protocol::settings::{self, Control, Def, Level, Page, Scope};
 use rune::{El, ScrollSpec, col, el, row, text_input};
 use serde_json::Value;
 
+use super::accounts::Path;
 use super::providers::{self as prov, Step};
 use super::tools;
 use crate::app::State;
@@ -37,16 +38,17 @@ impl State {
 
     fn close_settings_sheet(&mut self) {
         self.close_sign_in();
+        self.close_account_sheet();
         self.settings.tools.form = None;
     }
 }
 
 /// The screen's title row in the L frame's top bar.
 pub fn bar_title(s: &State, th: &Theme) -> El {
-    let page = if s.settings.query.text.trim().is_empty() {
-        s.settings.page.title().to_owned()
-    } else {
+    let page = if !s.settings.query.text.trim().is_empty() {
         "Search".to_owned()
+    } else {
+        s.settings.page.title().to_owned()
     };
     row()
         .key("settings-title")
@@ -117,33 +119,39 @@ fn nav(s: &State, th: &Theme) -> El {
         .gap(2.0)
         .child(search.mb(space::X3))
         .children(Page::ALL.into_iter().map(|page| {
+            // Accounts sits before Providers: what you sign in with, then what it gives you.
             let on = !searching && s.settings.page == page;
-            let base = row()
-                .key(format!("settings-nav-{}", page.slug()))
-                .role("tab")
-                .label(page.title())
-                .checked(on)
-                .focusable(true)
-                .hit()
-                .w_full()
-                .h(size::ROW)
-                .px(space::X2)
-                .center_y()
-                .radius(theme::radius::CONTROL);
-            let base = if on {
-                base.fill(th.select)
-            } else {
-                theme::motion::hover(base, th.hover)
-            };
-            base.child(
-                text::line(th, page.title(), if on { text::UI_STRONG } else { text::UI }).color(if on {
-                    th.ink
-                } else {
-                    th.ink2
-                }),
-            )
-            .on_press(move |s: &mut State| s.settings_page(page))
+            nav_row(th, format!("settings-nav-{}", page.slug()), page.title(), on)
+                .on_press(move |s: &mut State| s.settings_page(page))
         }))
+}
+
+/// One entry of the section list.
+fn nav_row(th: &Theme, key: String, title: &'static str, on: bool) -> El {
+    let base = row()
+        .key(key)
+        .role("tab")
+        .label(title)
+        .checked(on)
+        .focusable(true)
+        .hit()
+        .w_full()
+        .h(size::ROW)
+        .px(space::X2)
+        .center_y()
+        .radius(theme::radius::CONTROL);
+    let base = if on {
+        base.fill(th.select)
+    } else {
+        theme::motion::hover(base, th.hover)
+    };
+    base.child(
+        text::line(th, title, if on { text::UI_STRONG } else { text::UI }).color(if on {
+            th.ink
+        } else {
+            th.ink2
+        }),
+    )
 }
 
 /// The page's title, its line, the last error, and its cards.
@@ -174,6 +182,11 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
     }
     if !query.is_empty() {
         out.extend(search_results(s, th, query));
+        return out;
+    }
+    // Accounts are the commander's, for every machine: no place to show them for.
+    if s.settings.page == Page::Accounts {
+        out.extend(super::accounts_view::page(s, th));
         return out;
     }
     let page = s.settings.page;
@@ -221,7 +234,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
     out
 }
 
-fn failure(th: &Theme, key: &str, message: &str) -> El {
+pub(super) fn failure(th: &Theme, key: &str, message: &str) -> El {
     row()
         .key(key.to_owned())
         .w_full()
@@ -856,7 +869,7 @@ fn providers_page(s: &State, th: &Theme) -> Vec<El> {
                 vec![action_row(
                     th,
                     "No provider yet",
-                    "Sign one in below. OpenCode's own free models need no account.",
+                    "Add an account for one below. OpenCode's own free models need no account.",
                     el(),
                 )]
             } else {
@@ -961,7 +974,7 @@ fn provider_row(s: &State, th: &Theme, p: &Provider, off: &[String]) -> El {
         .gap(space::X3)
         .center_y()
         .child(name)
-        .children(sign_in_button(th, p, "Add account"))
+        .child(add_account_button(th, p, "Add account", Tone::Quiet))
         .child({
             let id = id.clone();
             parts::switch(th, &format!("provider-on-{}", p.id), !turned_off)
@@ -969,49 +982,6 @@ fn provider_row(s: &State, th: &Theme, p: &Provider, off: &[String]) -> El {
                 .checked(!turned_off)
                 .on_press(move |s: &mut State| s.set_provider_on(&id, turned_off))
         });
-    let accounts = p.accounts.iter().map(|a| {
-        let (pid, aid) = (p.id.clone(), a.id.clone());
-        let (pid2, aid2) = (pid.clone(), aid.clone());
-        row()
-            .key(format!("account-{}", a.id))
-            .w_full()
-            .pl(space::X10)
-            .pr(space::X5)
-            .pb(space::X2)
-            .gap(space::X3)
-            .center_y()
-            .child(
-                text::line(th, &a.label, text::UI)
-                    .color(th.ink2)
-                    .grow(1.0)
-                    .shrink(),
-            )
-            .child(
-                text::line(
-                    th,
-                    match (&a.problem, a.active) {
-                        (Some(problem), _) => problem.clone(),
-                        (None, true) => "In use".into(),
-                        (None, false) => String::new(),
-                    },
-                    text::UI,
-                )
-                .color(th.ink3),
-            )
-            .children((!a.active).then(|| {
-                theme::button(
-                    th,
-                    &format!("account-use-{}", a.id),
-                    "Use this account",
-                    Tone::Quiet,
-                )
-                .on_press(move |s: &mut State| s.provider_account(&pid, &aid, AccountAction::Activate))
-            }))
-            .child(
-                theme::button(th, &format!("account-out-{}", a.id), "Sign out", Tone::Quiet)
-                    .on_press(move |s: &mut State| s.provider_account(&pid2, &aid2, AccountAction::SignOut)),
-            )
-    });
     let models = open.then(|| {
         col()
             .key(format!("provider-model-list-{}", p.id))
@@ -1032,18 +1002,21 @@ fn provider_row(s: &State, th: &Theme, p: &Provider, off: &[String]) -> El {
                     )
             }))
     });
-    col().w_full().child(head).children(accounts).children(models)
+    col().w_full().child(head).children(models)
 }
 
-/// The provider's first method FTLL can run, as a button.
-fn sign_in_button(th: &Theme, p: &Provider, label: &str) -> Option<El> {
-    let method = p.methods.iter().find(|m| m.startable)?;
-    let (id, name, method_id) = (p.id.clone(), p.name.clone(), method.id.clone()?);
-    let label = if p.accounts.is_empty() { "Sign in" } else { label };
-    Some(
-        theme::button(th, &format!("sign-in-{}", p.id), label, Tone::Secondary)
-            .on_press(move |s: &mut State| s.start_sign_in(&id, &name, &method_id)),
-    )
+/// Opens Accounts with its add sheet on `p`: a sign-in where FTLL can start one, else a key.
+fn add_account_button(th: &Theme, p: &Provider, label: &str, tone: Tone) -> El {
+    let id = p.id.clone();
+    let path = if super::accounts::sign_in_methods(p).next().is_some() {
+        Path::SignIn
+    } else {
+        Path::Key
+    };
+    theme::button(th, &format!("add-account-{}", p.id), label, tone).on_press(move |s: &mut State| {
+        s.open_accounts_page();
+        s.add_account(path, Some(&id));
+    })
 }
 
 fn add_provider(s: &State, th: &Theme, catalog: &ftll_protocol::provider::Catalog) -> El {
@@ -1071,12 +1044,9 @@ fn add_provider(s: &State, th: &Theme, catalog: &ftll_protocol::provider::Catalo
         .on_edit(|s: &mut State| &mut s.settings.providers.filter);
     let mut rows = vec![row().w_full().px(space::X5).py(space::X3).child(input)];
     rows.extend(candidates.into_iter().take(ADD_LISTED).map(|p| {
-        let how = match p.methods.iter().find(|m| m.startable) {
+        let how = match super::accounts::sign_in_methods(p).next() {
             Some(m) => m.label.clone(),
-            None => match p.methods.iter().find(|m| m.kind == MethodKind::Env) {
-                Some(env) => format!("Set {} on the machine", env.env.join(" or ")),
-                None => "Sign in with opencode auth login on the machine".into(),
-            },
+            None => "With an API key".into(),
         };
         row()
             .key(format!("add-{}", p.id))
@@ -1093,7 +1063,7 @@ fn add_provider(s: &State, th: &Theme, catalog: &ftll_protocol::provider::Catalo
                     .shrink()
                     .w(0.0),
             )
-            .children(sign_in_button(th, p, "Sign in"))
+            .child(add_account_button(th, p, "Add account", Tone::Secondary))
     }));
     if total > ADD_LISTED {
         rows.push(
@@ -1325,16 +1295,18 @@ fn tools_page(s: &State, th: &Theme) -> Vec<El> {
 /// still leaving).
 pub fn overlay(s: &State, th: &Theme) -> Option<El> {
     let leaving = s.appearance.blur.holder() == Some(SETTINGS_GLASS);
-    let open = s.settings.providers.sign_in.is_some() || s.settings.tools.form.is_some();
+    let open = s.settings.providers.sign_in.is_some()
+        || s.settings.tools.form.is_some()
+        || s.settings.accounts.sheet.is_some();
     if !open && !leaving {
         return None;
     }
     let th = glass::admitted(th, s.appearance.settings);
     let th = &th;
     let content = match (&s.settings.providers.sign_in, &s.settings.tools.form) {
-        (Some(flow), _) => Some(sign_in_sheet(s, th, flow)),
+        (Some(flow), _) => Some(sign_in_body(s, th, flow, false)),
         (None, Some(form)) => Some(tool_form(th, form)),
-        _ => None,
+        _ => super::accounts_view::sheet(s, th),
     };
     Some(widgets::sheet(
         th,
@@ -1346,22 +1318,36 @@ pub fn overlay(s: &State, th: &Theme) -> Option<El> {
     ))
 }
 
-fn sign_in_sheet(s: &State, th: &Theme, flow: &prov::Flow) -> El {
-    let machine = flow.machine.as_ref().map_or_else(
-        || "the commander's machine".to_owned(),
-        |m| crate::machines::name_of(s, m),
-    );
-    let mut body = col()
+/// A sign-in under way: in its sheet, or `inline` in onboarding's step.
+pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow, inline: bool) -> El {
+    let machine = flow
+        .machine
+        .as_ref()
+        .or_else(|| crate::machines::home(s))
+        .map_or_else(
+            || "the commander's machine".to_owned(),
+            |m| crate::machines::name_of(s, m),
+        );
+    let body = col()
         .key("sign-in")
-        .role("dialog")
+        .role(if inline { "group" } else { "dialog" })
         .label(format!("Sign in to {}", flow.name))
-        .w(size::DIALOG)
-        .gap(space::X4)
-        .child(text::line(th, format!("Sign in to {}", flow.name), text::TITLE).color(th.ink))
+        .gap(space::X4);
+    let mut body = if inline { body.w_full() } else { body.w(size::DIALOG) }
+        .child(
+            text::line(
+                th,
+                format!("Sign in to {}", flow.name),
+                if inline { text::READ_STRONG } else { text::TITLE },
+            )
+            .color(th.ink),
+        )
         .child(
             text::para(
                 th,
-                format!("OpenCode on {machine} runs the sign-in and keeps the account."),
+                format!(
+                    "OpenCode on {machine} runs the sign-in. The commander keeps the login and gives it to every machine."
+                ),
                 text::UI,
             )
             .color(th.ink3),
@@ -1468,32 +1454,25 @@ fn sign_in_sheet(s: &State, th: &Theme, flow: &prov::Flow) -> El {
                         .center_y()
                         .child(parts::mark(th, Status::Done))
                         .child(
-                            text::line(th, format!("Signed in to {} on {machine}.", flow.name), text::UI)
-                                .color(th.ink),
+                            text::line(
+                                th,
+                                format!("Signed in to {}. Every machine gets it.", flow.name),
+                                text::UI,
+                            )
+                            .color(th.ink),
                         ),
                 )
                 .child(row().child(close("Done", Tone::Primary)));
         }
         Step::Failed(message) => {
-            let (id, name) = (flow.provider.clone(), flow.name.clone());
             body = body.child(failure(th, "sign-in-failed", message)).child(
-                row().gap(space::X2).child(close("Close", Tone::Quiet)).child(
-                    theme::button(th, "sign-in-again", "Try again", Tone::Secondary).on_press(
-                        move |s: &mut State| {
-                            let method = s
-                                .settings
-                                .providers
-                                .catalog
-                                .as_ref()
-                                .and_then(|c| c.providers.iter().find(|p| p.id == id))
-                                .and_then(|p| p.methods.iter().find(|m| m.startable))
-                                .and_then(|m| m.id.clone());
-                            if let Some(method) = method {
-                                s.start_sign_in(&id, &name, &method);
-                            }
-                        },
-                    ),
-                ),
+                row()
+                    .gap(space::X2)
+                    .child(close("Close", Tone::Quiet))
+                    .children(flow.start.is_some().then(|| {
+                        theme::button(th, "sign-in-again", "Try again", Tone::Secondary)
+                            .on_press(State::retry_sign_in)
+                    })),
             );
         }
         Step::Expired => {

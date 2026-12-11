@@ -78,6 +78,9 @@ pub struct Onboarding {
     pub opened: f64,
     // Agent
     pub report: Option<Report>,
+    /// Continue was pressed with an account filled in: it is being added, and the step moves on
+    /// once the commander keeps it.
+    pub then_continue: bool,
     pub doctor: Ask,
     pub fixing: Ask,
     pub fix: Option<Fix>,
@@ -107,6 +110,11 @@ pub struct Onboarding {
 }
 
 impl Onboarding {
+    /// BYOK (K1): whether "Connect an account" shows ([`Step::Accounts`], after the agent check).
+    pub fn connect(&self) -> bool {
+        self.step == Step::Accounts
+    }
+
     pub fn fact(&self, step: Step) -> Option<&str> {
         self.facts
             .iter()
@@ -144,12 +152,14 @@ impl Onboarding {
             && !self.fact(Step::Machines).is_some_and(|f| f.ends_with(" joined"))
     }
 
-    /// Whether this step may be skipped: not the agent check, which every thread needs.
+    /// Whether this step may be skipped: not the agent check, which every thread needs, and not
+    /// the account step, whose Continue already moves on without one (one way out per screen).
     pub fn skippable(&self) -> bool {
-        matches!(
-            self.step,
-            Step::Import | Step::Tools | Step::Project | Step::Machines
-        )
+        !self.connect()
+            && matches!(
+                self.step,
+                Step::Import | Step::Tools | Step::Project | Step::Machines
+            )
     }
 }
 
@@ -199,6 +209,12 @@ impl State {
             Step::Tools if self.onboarding.executor.is_none() => {
                 self.onboarding.executor_ask = self.ob_ask(Command::Executor(executor::Command::Status));
             }
+            // BYOK (K1): the Accounts add sheet's body in the step, and the accounts the
+            // commander already keeps.
+            Step::Accounts => {
+                self.add_account(crate::settings::accounts::Path::SignIn, None);
+                self.list_accounts();
+            }
             _ => {}
         }
     }
@@ -209,9 +225,28 @@ impl State {
             return;
         }
         let name = machine(self);
+        if self.onboarding.connect() {
+            // A sign-in under way finishes or is cancelled first.
+            if self.settings.providers.sign_in.is_some() || self.settings.accounts.saving.is_some() {
+                return;
+            }
+            // What is filled in is added first, not thrown away; the step moves on once it's kept.
+            if crate::settings::accounts::filled(self) {
+                self.onboarding.then_continue = true;
+                self.submit_account_sheet();
+                if self.settings.accounts.saving.is_none() {
+                    self.onboarding.then_continue = false;
+                }
+                return;
+            }
+            self.leave_connect();
+            return;
+        }
         let ob = &self.onboarding;
         match ob.step {
             Step::Welcome => self.onboarding_go(Step::Commander),
+            // BYOK (K1): handled above, as the account step.
+            Step::Accounts => self.leave_connect(),
             // Connecting happens in the Fleet UI's dialog; once linked, that commander is set up.
             Step::Commander if ob.join => {
                 self.onboarding.joining_from = Some(name);
@@ -229,7 +264,7 @@ impl State {
                         None => "The agent check passed".into(),
                     };
                     self.onboarding.settle(Step::Agent, fact);
-                    self.onboarding_go(Step::Import);
+                    self.onboarding_connect();
                 }
                 Some(report) => match report.first_failure().and_then(|c| c.fix) {
                     Some(fix) => self.run_fix(fix),
@@ -281,7 +316,18 @@ impl State {
     /// Back: the previous step, its choices kept. Going back never undoes a settled fact.
     pub fn onboarding_back(&mut self) {
         let step = self.onboarding.step;
+        if self.onboarding.connect() {
+            self.close_sign_in();
+            self.close_account_sheet();
+            self.onboarding_go(Step::Agent);
+            return;
+        }
         if step == Step::Welcome || self.onboarding.running() {
+            return;
+        }
+        // Back from the setup step is the account step.
+        if step == Step::Import {
+            self.onboarding_connect();
             return;
         }
         self.onboarding_go(step.previous());
@@ -306,6 +352,10 @@ impl State {
 
     /// Leaves setup for now: the app opens, and Settings can run it again.
     pub fn onboarding_leave(&mut self) {
+        if self.onboarding.connect() {
+            self.close_sign_in();
+            self.close_account_sheet();
+        }
         self.save_progress(true);
         self.onboarding.open = false;
     }
@@ -325,6 +375,24 @@ impl State {
         self.onboarding.open = true;
         self.close_settings();
         self.onboarding_go(Step::Commander);
+    }
+
+    // Connect an account (BYOK, K1)
+
+    /// Opens "Connect an account": the Accounts add sheet's body in the step, and the accounts
+    /// the commander already keeps.
+    pub fn onboarding_connect(&mut self) {
+        self.onboarding_go(Step::Accounts);
+    }
+
+    /// Leaves the account step for the setup step, settling what it connected.
+    pub(crate) fn leave_connect(&mut self) {
+        self.onboarding.then_continue = false;
+        self.close_sign_in();
+        self.close_account_sheet();
+        let fact = connected_fact(self);
+        self.onboarding.settle(Step::Accounts, fact);
+        self.onboarding_go(Step::Import);
     }
 
     // Agent
@@ -642,6 +710,26 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if s.machines_dialog() {
         return crate::machines::dialogs::on_key(s, key, tx);
     }
+    // Connect an account: ↵ opens a sign-in's page here, esc leaves the sign-in first.
+    if s.onboarding.connect()
+        && let Some(flow) = &s.settings.providers.sign_in
+    {
+        match &key.key {
+            Key::Enter if !key.mods.shift && !key.mods.cmd => {
+                let page = matches!(&flow.step, crate::settings::providers::Step::Waiting(sign_in) if !sign_in.paste && !sign_in.url.is_empty())
+                    && crate::settings::providers::is_local(s, flow);
+                if page {
+                    s.open_sign_in_page(tx);
+                }
+                return true;
+            }
+            Key::Escape => {
+                s.close_sign_in();
+                return true;
+            }
+            _ => {}
+        }
+    }
     match &key.key {
         Key::Enter if !key.mods.shift && !key.mods.cmd => s.onboarding_continue(),
         Key::Escape => s.onboarding_back(),
@@ -650,6 +738,24 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         _ => return false,
     }
     true
+}
+
+/// What the account step settled: the providers with an account, or none yet.
+fn connected_fact(s: &State) -> String {
+    let list = s.settings.accounts.list.as_deref().unwrap_or_default();
+    let mut names: Vec<String> = Vec::new();
+    for a in list {
+        let name = crate::settings::accounts::provider_name(s, &a.integration);
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    match names.as_slice() {
+        [] => "No account yet".into(),
+        [one] => format!("{one} is connected"),
+        [first, second] => format!("{first} and {second} are connected"),
+        [first, rest @ ..] => format!("{first} and {} more are connected", rest.len()),
+    }
 }
 
 /// Whether Executor runs and serves.

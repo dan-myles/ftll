@@ -21,7 +21,8 @@
 //! - The commander's subjects, one module each: [`machine`] (the registry and the satellite
 //!   uplink), [`placement`], [`config`] (loadouts), [`executor`], [`catalog`] (MCP servers into Executor), [`hub`],
 //!   [`automation`], [`captain`], [`settings`] (the schema and the commander's values),
-//!   [`provider`] (providers and accounts on one machine). Each has its own
+//!   [`provider`] (providers and accounts on one machine), [`credential`] (accounts the commander
+//!   keeps for every machine). Each has its own
 //!   `Command` and `Event`, wrapped by [`Command`] and [`Event`].
 //! - [`setup`]: onboarding: its progress, the agent check, and importing agent setups.
 //! - [`tool`]: FTLL's agent tools: a call on its way from a satellite to the commander, and the
@@ -36,6 +37,8 @@ pub mod catalog;
 pub mod command;
 pub mod composer;
 pub mod config;
+// BYOK (K1)
+pub mod credential;
 pub mod event;
 pub mod executor;
 // Files panel
@@ -126,7 +129,10 @@ use serde::{Deserialize, Serialize};
 /// 35: a swarm's memory: `memory.*` commands and replies, and `Hub::memory`.
 /// 36: the decision queue: `queue.*` commands and events, `subscribe_queue` and
 /// `StreamItem::Queue`, and the `outbox_answered` inbox kind.
-pub const PROTOCOL_VERSION: u32 = 36;
+/// 37: accounts on the commander (BYOK): `account.*` commands and replies, the commander's
+/// `credentials.*` pushes, the `credential.*` uplinks, sign-in method questions, the settings page
+/// `accounts` and the onboarding step `accounts`.
+pub const PROTOCOL_VERSION: u32 = 37;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

@@ -184,6 +184,37 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
         rt.state.onboarding.fact(Step::Agent),
         Some("OpenCode 2.4.6 is ready")
     );
+    // Connect an account (BYOK, K1): the Accounts add sheet's body in the step, the commander's
+    // accounts asked for.
+    assert!(rt.state.onboarding.connect() && rt.find("account-inline").is_some());
+    assert!(
+        rec.asked()
+            .iter()
+            .any(|c| matches!(c, Command::Account(ftll_protocol::credential::Command::List)))
+    );
+    assert_eq!(
+        super::primary_action(&rt.state).as_deref(),
+        Some("Continue without one")
+    );
+    assert!(rt.find("onboarding-skip").is_none(), "one way out: Continue");
+    // A key typed and not yet added isn't thrown away: Continue adds it, and moves on only once
+    // the commander keeps it.
+    rt.state.settings.accounts.path = crate::settings::accounts::Path::Key;
+    rt.state.settings.accounts.provider = Some("openai".into());
+    rt.frame(1.0 / 60.0);
+    rt.click("account-key");
+    rt.paste("sk-onboarding-NEVERSHOWN");
+    rt.frame(1.0 / 60.0);
+    rt.click("onboarding-continue");
+    rt.frame(1.0 / 60.0);
+    let add = rec.id_of(|c| {
+        matches!(c, Command::Account(ftll_protocol::credential::Command::AddKey { key, .. }) if key.expose() == "sk-onboarding-NEVERSHOWN")
+    });
+    assert!(rt.state.settings.accounts.key.text.is_empty(), "wiped once sent");
+    assert!(rt.state.onboarding.connect(), "still here until it's kept");
+    reply(&mut rt, add, Reply::Accepted);
+    assert!(!rt.state.onboarding.connect());
+    assert_eq!(rt.state.onboarding.step, Step::Import);
     // Import: a dry run first, then only what the user kept.
     assert_eq!(rt.state.onboarding.step, Step::Import);
     let scan_id = rec.id_of(|c| matches!(c, Command::Setup(setup::Command::ImportScan { .. })));

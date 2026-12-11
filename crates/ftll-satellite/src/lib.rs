@@ -31,6 +31,8 @@ pub mod approvals;
 pub mod attachments;
 pub mod backends;
 pub mod config;
+// BYOK (K1)
+pub mod credentials;
 pub mod deferred;
 pub mod doctor;
 pub mod executor;
@@ -411,12 +413,21 @@ where
         setup.harness,
     );
     checkup.applier = Some(applier.clone());
+    // BYOK (K1): the commander's accounts in this machine's OpenCode, watched for refreshes.
+    let credentials = credentials::Credentials::new(
+        MachineId(config.machine.clone()),
+        orchestrator.clone(),
+        Some(applier.clone()),
+        uplink_slot.clone(),
+    );
+    tokio::spawn(credentials.clone().watch(credentials::SCAN));
     let server = Arc::new(
         Server::new(MachineId(config.machine), orchestrator)
             .with_blobs(config.data_dir.join(config::BLOBS))
             .with_uplink(uplink_slot)
             .with_loadout(applier)
-            .with_doctor(Arc::new(checkup)),
+            .with_doctor(Arc::new(checkup))
+            .with_credentials(credentials),
     );
     // Agent tools, for this machine's agents, forwarded up the uplink.
     let (tools, endpoint) = match tools {

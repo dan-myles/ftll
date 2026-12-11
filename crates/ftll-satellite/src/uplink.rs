@@ -377,6 +377,14 @@ async fn run_session<B: Backend, D: Dialer>(
         .await;
     if let Stopped::Refused(refusal) = &stopped {
         tracing::error!(%commander, %refusal, "the commander refused this satellite");
+        // BYOK (K1): a credential the commander no longer takes (a revoked device): this machine
+        // is no longer its, so it keeps none of its accounts.
+        if refusal.code == ftll_protocol::link::RefusalCode::Auth
+            && let Some(credentials) = &session.server.credentials
+            && let Err(error) = credentials.forget_all().await
+        {
+            tracing::error!(%error, "could not forget the commander's accounts");
+        }
     }
     stopped
 }

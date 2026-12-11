@@ -1,0 +1,819 @@
+//! The commander's accounts on this machine (`docs/BYOK.md`): its OpenCode holds a copy of each
+//! account in scope, which FTLL owns and reconciles.
+//!
+//! - **Apply** (`credentials.apply`, only from the commander this satellite dialed): every
+//!   credential whose id starts with `ftll-` is made to match the push. A copy is named
+//!   `ftll-<account>.<version>`; a new value goes in under a new id before the old one goes, since
+//!   OpenCode can't change a value in place, so the provider is never without a login. Nothing
+//!   else in OpenCode's store is touched, except local credentials the push names in `release`:
+//!   logins this machine handed up, removed once the commander holds them.
+//! - **Capture**: a sign-in the commander started here (`credentials.sign_in`) hands its new
+//!   login up when it completes (`credential.captured`). The local copy stays until the commander
+//!   releases it, so a crash between the two loses nothing and duplicates nothing.
+//! - **Watch**: OpenCode refreshes OAuth tokens itself. Every [`SCAN`], and after each apply, the
+//!   satellite compares each copy with what it last knew and sends a changed one up
+//!   (`credential.rotated`, against the version it was based on), and a login OpenCode says is
+//!   broken (`credential.broken`).
+//! - **Forget**: told by the commander, or refused by it for good (a revoked device), the
+//!   satellite deletes every `ftll-` credential and the endpoints before anything else.
+//!
+//! Values are never logged: lines name accounts, versions and byte counts.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use ftll_backend::{Backend, CredentialAnswer, CredentialOp, SignInOutcome, SignInStep, StoredCredential};
+use ftll_link::{Link, LinkError};
+use ftll_protocol::credential::{
+    AccountId, Applied, Captured, Endpoint, Kind, Local, MANAGED, Outcome, Push, Reply as CReply, Uplink,
+    Value, Wanted,
+};
+use ftll_protocol::machine::Uplink as MachineUplink;
+use ftll_protocol::provider::{self, SignIn};
+use ftll_protocol::{ErrorCode, MachineId, Reply, RpcError};
+
+use crate::loadout::BoxFuture;
+
+/// How often copies are compared with what OpenCode has, while there are any.
+pub const SCAN: Duration = Duration::from_secs(30);
+/// How long an uplink waits for the commander's answer.
+const UP_WAIT: Duration = Duration::from_secs(30);
+/// How long an uplink waits for a link when there is none.
+const LINK_WAIT: Duration = Duration::from_secs(5);
+/// The most sign-ins remembered for capture at once.
+const MAX_ATTEMPTS: usize = 32;
+
+fn rpc(code: ErrorCode, message: impl Into<String>) -> RpcError {
+    RpcError::new(code, message)
+}
+
+/// The harness's credential store, as the satellite reaches it.
+pub trait Store: Send + Sync {
+    fn op(&self, op: CredentialOp) -> BoxFuture<'_, Result<CredentialAnswer, String>>;
+    fn sign_in(&self, step: SignInStep) -> BoxFuture<'_, Result<SignInOutcome, String>>;
+}
+
+impl<B: Backend> Store for crate::orchestrator::Orchestrator<B> {
+    fn op(&self, op: CredentialOp) -> BoxFuture<'_, Result<CredentialAnswer, String>> {
+        Box::pin(async move {
+            let backend = self.backend().map_err(|error| error.message)?;
+            if !backend.capabilities().credentials {
+                return Err("this machine's agent backend can't take FTLL's accounts".into());
+            }
+            backend.credentials(op).await.map_err(|error| error.to_string())
+        })
+    }
+
+    fn sign_in(&self, step: SignInStep) -> BoxFuture<'_, Result<SignInOutcome, String>> {
+        Box::pin(async move {
+            let backend = self.backend().map_err(|error| error.message)?;
+            backend.sign_in(step).await.map_err(|error| error.to_string())
+        })
+    }
+}
+
+/// Where a satellite's `credential.*` uplinks go: its commander, on the link the uplink keeps.
+pub trait Up: Send + Sync {
+    fn up(&self, uplink: Uplink) -> BoxFuture<'_, Result<Reply, String>>;
+}
+
+impl Up for crate::mcp::UplinkSlot {
+    /// Sends `uplink` on the link the uplink keeps, waiting a little for one.
+    fn up(&self, uplink: Uplink) -> BoxFuture<'_, Result<Reply, String>> {
+        Box::pin(async move {
+            let mut links = self.watch();
+            let link: Link = loop {
+                let current = links
+                    .borrow_and_update()
+                    .clone()
+                    .filter(|(_, link)| !link.is_closed());
+                if let Some((_, link)) = current {
+                    break link;
+                }
+                if !matches!(tokio::time::timeout(LINK_WAIT, links.changed()).await, Ok(Ok(()))) {
+                    return Err("the commander is unreachable".into());
+                }
+            };
+            match link
+                .request_within::<_, Reply>(&MachineUplink::Credential(uplink), UP_WAIT)
+                .await
+            {
+                Ok(reply) => Ok(reply),
+                Err(LinkError::Remote(error)) => Err(error.message),
+                Err(error) => Err(error.to_string()),
+            }
+        })
+    }
+}
+
+/// What this machine last made of one account.
+#[derive(Debug, Clone)]
+struct Copy {
+    version: u64,
+    local: String,
+    value: Value,
+    integration: String,
+}
+
+/// A sign-in started for capture.
+#[derive(Debug, Clone)]
+struct Attempt {
+    integration: String,
+    before: BTreeSet<String>,
+    label: Option<String>,
+}
+
+#[derive(Default)]
+struct Known {
+    copies: BTreeMap<AccountId, Copy>,
+    /// Broken logins already reported, by account and version.
+    reported: BTreeSet<(AccountId, u64)>,
+}
+
+/// The accounts on this machine.
+pub struct Credentials {
+    machine: std::sync::RwLock<MachineId>,
+    store: Arc<dyn Store>,
+    applier: Option<Arc<crate::loadout::Applier>>,
+    up: Arc<dyn Up>,
+    known: tokio::sync::Mutex<Known>,
+    attempts: Mutex<HashMap<String, Attempt>>,
+}
+
+fn managed(id: &str) -> bool {
+    id.starts_with(MANAGED)
+}
+
+impl Credentials {
+    pub fn new(
+        machine: MachineId,
+        store: Arc<dyn Store>,
+        applier: Option<Arc<crate::loadout::Applier>>,
+        uplink: crate::mcp::UplinkSlot,
+    ) -> Arc<Self> {
+        Self::with_up(machine, store, applier, Arc::new(uplink))
+    }
+
+    /// As [`Self::new`], sending uplinks through `up`.
+    pub fn with_up(
+        machine: MachineId,
+        store: Arc<dyn Store>,
+        applier: Option<Arc<crate::loadout::Applier>>,
+        up: Arc<dyn Up>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            machine: std::sync::RwLock::new(machine),
+            store,
+            applier,
+            up,
+            known: tokio::sync::Mutex::new(Known::default()),
+            attempts: Mutex::new(HashMap::new()),
+        })
+    }
+
+    fn machine(&self) -> MachineId {
+        self.machine
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Names this machine as its uplink registers it.
+    pub fn set_machine(&self, machine: MachineId) {
+        *self.machine.write().unwrap_or_else(PoisonError::into_inner) = machine;
+    }
+
+    async fn list(&self) -> Result<Vec<StoredCredential>, String> {
+        match self.store.op(CredentialOp::List).await? {
+            CredentialAnswer::List(list) => Ok(list),
+            _ => Err("the backend answered a listing with something else".into()),
+        }
+    }
+
+    async fn run(&self, op: CredentialOp) -> Result<(), String> {
+        self.store.op(op).await.map(drop)
+    }
+
+    /// Answers one push from the commander.
+    pub async fn push(self: &Arc<Self>, push: Push) -> Result<Reply, RpcError> {
+        let reply = match push {
+            Push::Apply {
+                hash,
+                accounts,
+                endpoints,
+                release,
+            } => {
+                let (results, released) = self.apply(accounts, endpoints, release).await?;
+                // A copy OpenCode changed meanwhile goes up now, not at the next scan.
+                let me = self.clone();
+                tokio::spawn(async move { me.scan().await });
+                CReply::Applied {
+                    hash,
+                    results,
+                    released,
+                }
+            }
+            Push::ForgetAll => {
+                self.forget_all()
+                    .await
+                    .map_err(|error| rpc(ErrorCode::Backend, error))?;
+                return Ok(Reply::Accepted);
+            }
+            Push::Check {
+                integration,
+                value,
+                endpoint,
+            } => CReply::Checked {
+                check: self.check(integration, value, endpoint).await?,
+            },
+            Push::Local => CReply::Local {
+                machine: self.machine(),
+                credentials: self.local().await?,
+            },
+            Push::Export { ids } => CReply::Exported {
+                captured: self.export(&ids).await?,
+            },
+            Push::SignIn {
+                integration,
+                method,
+                answers,
+                label,
+            } => return self.start_sign_in(integration, method, answers, label).await,
+        };
+        Ok(Reply::Account(reply))
+    }
+
+    /// Makes this machine's FTLL credentials those in `accounts`. See the module docs.
+    async fn apply(
+        &self,
+        accounts: Vec<Wanted>,
+        endpoints: Vec<Endpoint>,
+        release: Vec<String>,
+    ) -> Result<(Vec<Outcome>, Vec<String>), RpcError> {
+        for account in &accounts {
+            account
+                .value
+                .check()
+                .map_err(|error| rpc(ErrorCode::BadRequest, format!("{}: {error}", account.id)))?;
+        }
+        let mut known = self.known.lock().await;
+        // Endpoints first: a credential for a provider OpenCode doesn't know yet sits unused.
+        if let Some(applier) = &self.applier {
+            applier.set_endpoints(endpoints).await?;
+        }
+        let stored = self
+            .list()
+            .await
+            .map_err(|error| rpc(ErrorCode::Backend, error))?;
+        let mut copies: BTreeMap<AccountId, Vec<&StoredCredential>> = BTreeMap::new();
+        for credential in stored.iter().filter(|c| managed(&c.id)) {
+            match AccountId::parse_local(&credential.id) {
+                Some((account, _)) => copies.entry(account).or_default().push(credential),
+                // Ours by name but no account's: a leftover; removed below.
+                None => copies
+                    .entry(AccountId(String::new()))
+                    .or_default()
+                    .push(credential),
+            }
+        }
+        let taken: BTreeSet<&str> = stored.iter().map(|c| c.id.as_str()).collect();
+        let mut results = Vec::new();
+        let mut next = Known {
+            reported: std::mem::take(&mut known.reported),
+            ..Known::default()
+        };
+        let mut keep: BTreeSet<String> = BTreeSet::new();
+        for wanted in &accounts {
+            let mine = copies.get(&wanted.id).cloned().unwrap_or_default();
+            let was = known.copies.get(&wanted.id);
+            // The version a copy holds: the newer of its name's and what this machine knows of it.
+            let version_of = |credential: &StoredCredential| {
+                let named = AccountId::parse_local(&credential.id).map_or(0, |(_, v)| v);
+                match was {
+                    Some(copy) if copy.local == credential.id => named.max(copy.version),
+                    _ => named,
+                }
+            };
+            let same = mine.iter().find(|c| c.value == wanted.value);
+            let newer = mine
+                .iter()
+                .filter(|c| version_of(c) >= wanted.version)
+                .max_by_key(|c| version_of(c));
+            let outcome = if let Some(copy) = same {
+                keep.insert(copy.id.clone());
+                if copy.label != wanted.label {
+                    // OpenCode's PATCH takes a label alone; nothing waits on it.
+                    let _ = self
+                        .relabel(&copy.id, &wanted.label)
+                        .await
+                        .map_err(|error| tracing::debug!(account = %wanted.id, %error, "could not relabel"));
+                }
+                next.copies.insert(
+                    wanted.id.clone(),
+                    Copy {
+                        version: wanted.version,
+                        local: copy.id.clone(),
+                        value: wanted.value.clone(),
+                        integration: wanted.integration.clone(),
+                    },
+                );
+                Applied::Applied
+            } else if let Some(copy) = newer {
+                // OpenCode refreshed it here since the version the commander has: keep ours, and
+                // the scan sends it up against that version.
+                keep.insert(copy.id.clone());
+                next.copies.insert(
+                    wanted.id.clone(),
+                    Copy {
+                        version: version_of(copy),
+                        local: copy.id.clone(),
+                        value: was
+                            .filter(|was| was.local == copy.id)
+                            .map_or_else(|| wanted.value.clone(), |was| was.value.clone()),
+                        integration: wanted.integration.clone(),
+                    },
+                );
+                Applied::Pending
+            } else {
+                let mut local = wanted.id.local(wanted.version);
+                let mut n = 1;
+                while taken.contains(local.as_str()) {
+                    local = format!("{}-{n}", wanted.id.local(wanted.version));
+                    n += 1;
+                }
+                let created = self
+                    .run(CredentialOp::Create {
+                        id: local.clone(),
+                        integration: wanted.integration.clone(),
+                        label: wanted.label.clone(),
+                        value: wanted.value.clone(),
+                        activate: wanted.active,
+                    })
+                    .await;
+                match created {
+                    Ok(()) => {
+                        tracing::info!(account = %wanted.id, version = wanted.version, bytes = wanted.value.expose().len(), "account applied");
+                        keep.insert(local.clone());
+                        next.copies.insert(
+                            wanted.id.clone(),
+                            Copy {
+                                version: wanted.version,
+                                local,
+                                value: wanted.value.clone(),
+                                integration: wanted.integration.clone(),
+                            },
+                        );
+                        Applied::Applied
+                    }
+                    Err(error) => {
+                        tracing::warn!(account = %wanted.id, %error, "could not apply an account");
+                        // The old copy, if any, stays until a new one is in.
+                        for credential in &mine {
+                            keep.insert(credential.id.clone());
+                        }
+                        Applied::Failed { reason: error }
+                    }
+                }
+            };
+            results.push(Outcome {
+                id: wanted.id.clone(),
+                version: wanted.version,
+                applied: outcome,
+            });
+        }
+        // Every other FTLL copy goes: older versions, accounts removed or out of scope.
+        for credential in stored.iter().filter(|c| managed(&c.id) && !keep.contains(&c.id)) {
+            if let Err(error) = self
+                .run(CredentialOp::Delete {
+                    id: credential.id.clone(),
+                })
+                .await
+            {
+                tracing::warn!(local = %credential.id, %error, "could not remove an old copy");
+            }
+        }
+        // The chosen account is the active one, whatever creating and removing did to the flags.
+        for wanted in accounts.iter().filter(|w| w.active) {
+            if let Some(copy) = next.copies.get(&wanted.id)
+                && let Err(error) = self
+                    .run(CredentialOp::Activate {
+                        id: copy.local.clone(),
+                    })
+                    .await
+            {
+                tracing::warn!(account = %wanted.id, %error, "could not make an account active");
+            }
+        }
+        // Logins this machine handed up, now in the vault: only once their copies are in.
+        let mut released = Vec::new();
+        for local in release {
+            if managed(&local) {
+                continue;
+            }
+            let applied = results
+                .iter()
+                .all(|r| !matches!(r.applied, Applied::Failed { .. }));
+            if !applied {
+                break;
+            }
+            match self.run(CredentialOp::Delete { id: local.clone() }).await {
+                Ok(()) => released.push(local),
+                Err(error) => tracing::warn!(%local, %error, "could not release a login"),
+            }
+        }
+        next.reported
+            .retain(|(account, version)| next.copies.get(account).is_some_and(|c| c.version == *version));
+        *known = next;
+        Ok((results, released))
+    }
+
+    async fn relabel(&self, id: &str, label: &str) -> Result<(), String> {
+        self.run(CredentialOp::Relabel {
+            id: id.to_owned(),
+            label: label.to_owned(),
+        })
+        .await
+    }
+
+    /// Deletes every FTLL credential and endpoint on this machine.
+    pub async fn forget_all(&self) -> Result<(), String> {
+        let mut known = self.known.lock().await;
+        let stored = self.list().await?;
+        let mut failed = None;
+        for credential in stored.iter().filter(|c| managed(&c.id)) {
+            if let Err(error) = self
+                .run(CredentialOp::Delete {
+                    id: credential.id.clone(),
+                })
+                .await
+            {
+                failed = Some(error);
+            }
+        }
+        if let Some(applier) = &self.applier
+            && let Err(error) = applier.set_endpoints(Vec::new()).await
+        {
+            failed = Some(error.message);
+        }
+        *known = Known::default();
+        match failed {
+            None => {
+                tracing::warn!("forgot every account FTLL gave this machine");
+                Ok(())
+            }
+            Some(error) => Err(error),
+        }
+    }
+
+    /// Compares every copy with OpenCode's and sends changes up. Returns how many went up.
+    pub async fn scan(&self) -> usize {
+        let (rotated, broken) = {
+            let known = self.known.lock().await;
+            if known.copies.is_empty() {
+                return 0;
+            }
+            let stored = match self.list().await {
+                Ok(stored) => stored,
+                Err(error) => {
+                    tracing::debug!(%error, "could not read OpenCode's credentials");
+                    return 0;
+                }
+            };
+            let by_id: HashMap<&str, &StoredCredential> = stored.iter().map(|c| (c.id.as_str(), c)).collect();
+            let mut rotated = Vec::new();
+            for (account, copy) in &known.copies {
+                if let Some(now) = by_id.get(copy.local.as_str())
+                    && now.value != copy.value
+                    && now.value.check().is_ok()
+                {
+                    rotated.push((account.clone(), copy.version, now.value.clone()));
+                }
+            }
+            let integrations: BTreeSet<String> =
+                known.copies.values().map(|c| c.integration.clone()).collect();
+            let problems = match self
+                .store
+                .op(CredentialOp::Problems {
+                    integrations: integrations.into_iter().collect(),
+                })
+                .await
+            {
+                Ok(CredentialAnswer::Problems(problems)) => problems,
+                _ => BTreeMap::new(),
+            };
+            let broken: Vec<(AccountId, u64, String)> = known
+                .copies
+                .iter()
+                .filter_map(|(account, copy)| {
+                    let reason = problems.get(&copy.local)?;
+                    (!known.reported.contains(&(account.clone(), copy.version)))
+                        .then(|| (account.clone(), copy.version, reason.clone()))
+                })
+                .collect();
+            (rotated, broken)
+        };
+        let mut sent = 0;
+        for (id, base_version, value) in rotated {
+            let uplink = Uplink::Rotated {
+                id: id.clone(),
+                base_version,
+                value: value.clone(),
+            };
+            match self.up(uplink).await {
+                Ok(Reply::Account(CReply::Rotation { taken: true, version })) => {
+                    tracing::info!(account = %id, version, "sent a refreshed login up");
+                    let mut known = self.known.lock().await;
+                    if let Some(copy) = known.copies.get_mut(&id)
+                        && copy.version == base_version
+                    {
+                        copy.version = version;
+                        copy.value = value;
+                    }
+                    sent += 1;
+                }
+                Ok(_) => {
+                    // Another machine's refresh won: the commander pushes its value here.
+                    tracing::info!(account = %id, "another machine refreshed this login first");
+                    sent += 1;
+                }
+                Err(error) => tracing::debug!(account = %id, %error, "could not send a refreshed login up"),
+            }
+        }
+        for (id, version, reason) in broken {
+            let uplink = Uplink::Broken {
+                id: id.clone(),
+                version,
+                reason,
+            };
+            if self.up(uplink).await.is_ok() {
+                self.known.lock().await.reported.insert((id, version));
+                sent += 1;
+            }
+        }
+        sent
+    }
+
+    /// Scans every [`SCAN`] for as long as the process runs.
+    pub async fn watch(self: Arc<Self>, every: Duration) {
+        let mut tick = tokio::time::interval(every);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            self.scan().await;
+        }
+    }
+
+    async fn up(&self, uplink: Uplink) -> Result<Reply, String> {
+        self.up.up(uplink).await
+    }
+
+    /// Asks the provider whether `value` works.
+    async fn check(
+        &self,
+        integration: String,
+        value: Value,
+        endpoint: Option<Endpoint>,
+    ) -> Result<ftll_protocol::credential::Check, RpcError> {
+        use ftll_protocol::credential::Check;
+        if let Some(endpoint) = &endpoint {
+            let ours = self
+                .applier
+                .as_ref()
+                .is_some_and(|applier| applier.has_endpoint(&endpoint.id));
+            let known = matches!(
+                self.store
+                    .op(CredentialOp::Known {
+                        integration: endpoint.id.clone()
+                    })
+                    .await,
+                Ok(CredentialAnswer::Known(true))
+            );
+            if known && !ours {
+                return Ok(Check::Rejected {
+                    reason: format!(
+                        "OpenCode already has a provider called {}; give the endpoint another name",
+                        endpoint.id
+                    ),
+                });
+            }
+        }
+        match self
+            .store
+            .op(CredentialOp::Check {
+                integration,
+                value,
+                endpoint,
+            })
+            .await
+        {
+            Ok(CredentialAnswer::Check(check)) => Ok(check),
+            Ok(_) => Err(rpc(
+                ErrorCode::Internal,
+                "the backend answered a check with something else",
+            )),
+            Err(error) => Ok(Check::Unchecked { reason: error }),
+        }
+    }
+
+    /// The credentials in OpenCode FTLL doesn't manage.
+    async fn local(&self) -> Result<Vec<Local>, RpcError> {
+        let stored = self
+            .list()
+            .await
+            .map_err(|error| rpc(ErrorCode::Backend, error))?;
+        Ok(stored
+            .into_iter()
+            .filter(|c| !managed(&c.id))
+            .map(|c| {
+                let info = c.value.info();
+                Local {
+                    kind: info.as_ref().map_or(Kind::Key, |info| info.kind),
+                    unsupported: info.err(),
+                    id: c.id,
+                    integration: c.integration,
+                    label: c.label,
+                    active: c.active,
+                }
+            })
+            .collect())
+    }
+
+    /// The local credentials `ids`, values included, for the commander to keep.
+    async fn export(&self, ids: &[String]) -> Result<Vec<Captured>, RpcError> {
+        let stored = self
+            .list()
+            .await
+            .map_err(|error| rpc(ErrorCode::Backend, error))?;
+        let mut out = Vec::new();
+        for id in ids {
+            let Some(credential) = stored.iter().find(|c| &c.id == id && !managed(&c.id)) else {
+                return Err(rpc(
+                    ErrorCode::NotFound,
+                    format!("this machine's OpenCode has no credential {id} of its own"),
+                ));
+            };
+            credential
+                .value
+                .check()
+                .map_err(|error| rpc(ErrorCode::BadRequest, format!("{id}: {error}")))?;
+            out.push(Captured {
+                origin: credential.id.clone(),
+                integration: credential.integration.clone(),
+                label: credential.label.clone(),
+                value: credential.value.clone(),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Starts a sign-in whose login is handed up when it completes.
+    async fn start_sign_in(
+        &self,
+        integration: String,
+        method: String,
+        answers: BTreeMap<String, String>,
+        label: Option<String>,
+    ) -> Result<Reply, RpcError> {
+        let before: BTreeSet<String> = self
+            .list()
+            .await
+            .map_err(|error| rpc(ErrorCode::Backend, error))?
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        let started = self
+            .store
+            .sign_in(SignInStep::Start {
+                provider: integration.clone(),
+                method,
+                answers,
+                label: label.clone(),
+            })
+            .await
+            .map_err(|error| rpc(ErrorCode::Backend, error))?;
+        let SignInOutcome::Started {
+            attempt,
+            url,
+            instructions,
+            paste,
+            expires_at,
+        } = started
+        else {
+            return Err(rpc(ErrorCode::Backend, "the sign-in didn't start"));
+        };
+        {
+            let mut attempts = self.attempts.lock().unwrap_or_else(PoisonError::into_inner);
+            if attempts.len() >= MAX_ATTEMPTS {
+                attempts.clear();
+            }
+            attempts.insert(
+                attempt.clone(),
+                Attempt {
+                    integration: integration.clone(),
+                    before,
+                    label,
+                },
+            );
+        }
+        Ok(Reply::Provider(provider::Reply::SignIn {
+            sign_in: SignIn {
+                machine: self.machine(),
+                provider: integration,
+                attempt,
+                url,
+                code: provider::code_in(&instructions),
+                instructions,
+                paste,
+                expires_at,
+            },
+        }))
+    }
+
+    /// Whether `attempt` is a sign-in whose login goes to the commander.
+    pub fn captures(&self, attempt: &str) -> bool {
+        self.attempts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(attempt)
+    }
+
+    /// Hands the login sign-in `attempt` made up to the commander. Returns how many it kept.
+    pub async fn capture(&self, attempt: &str) -> Result<usize, String> {
+        let Some(started) = self
+            .attempts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(attempt)
+            .cloned()
+        else {
+            return Ok(0);
+        };
+        let stored = self.list().await?;
+        let new: Vec<&StoredCredential> = stored
+            .iter()
+            .filter(|c| {
+                !managed(&c.id) && c.integration == started.integration && !started.before.contains(&c.id)
+            })
+            .collect();
+        if new.is_empty() {
+            return Err("the sign-in finished but OpenCode kept no login".into());
+        }
+        let mut kept = 0;
+        for credential in new {
+            credential.value.check()?;
+            let captured = Captured {
+                origin: credential.id.clone(),
+                integration: credential.integration.clone(),
+                label: started.label.clone().unwrap_or_else(|| credential.label.clone()),
+                value: credential.value.clone(),
+            };
+            match self
+                .up(Uplink::Captured {
+                    captured,
+                    attempt: attempt.to_owned(),
+                })
+                .await?
+            {
+                Reply::Account(CReply::Kept { id, version }) => {
+                    tracing::info!(account = %id, version, "handed a new login to the commander");
+                    kept += 1;
+                }
+                other => return Err(format!("the commander answered a capture with {other:?}")),
+            }
+        }
+        self.attempts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(attempt);
+        Ok(kept)
+    }
+}
+
+/// Answers a `provider.sign_in_wait` or `provider.sign_in_code` for a sign-in started for capture:
+/// once OpenCode says it completed, the login goes up before the answer does.
+pub async fn after_sign_in(
+    credentials: &Credentials,
+    attempt: &str,
+    answer: Result<Reply, RpcError>,
+) -> Result<Reply, RpcError> {
+    let complete = matches!(
+        &answer,
+        Ok(Reply::Provider(provider::Reply::SignInState {
+            state: provider::SignInState::Complete
+        }))
+    );
+    if !complete || !credentials.captures(attempt) {
+        return answer;
+    }
+    match credentials.capture(attempt).await {
+        Ok(_) => answer,
+        Err(error) => Ok(Reply::Provider(provider::Reply::SignInState {
+            state: provider::SignInState::Failed {
+                message: format!(
+                    "Signed in on this machine, but the login didn't reach the commander ({error}). Import it from Accounts."
+                ),
+            },
+        })),
+    }
+}

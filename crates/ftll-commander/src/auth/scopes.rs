@@ -164,6 +164,11 @@ fn command_scope(command: &Command) -> Scope {
         // Outbox and the decision queue: answering, pausing and dismissing act for the user.
         Command::Queue(command) if command.changes() => Scope::Operate,
         Command::Queue(_) => Scope::Read,
+        // BYOK (K1): listing account names needs `read`; every change needs `admin`. Only a
+        // commander sends `credentials.*`, so a client asking it needs the most.
+        Command::Account(command) if command.changes() => Scope::Admin,
+        Command::Account(_) => Scope::Read,
+        Command::Credentials(_) => Scope::Admin,
     }
 }
 

@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use ftll_client::{Outbox, Update};
 use ftll_protocol::config::{self, Catalogued, McpServer, Rev, Transport};
-use ftll_protocol::provider::{self, AccountAction, SignIn, SignInState};
+use ftll_protocol::credential;
+use ftll_protocol::provider::{self, SignIn, SignInState};
 use ftll_protocol::settings::{self, Level, Page, Values};
 use ftll_protocol::{Command, ErrorCode, Reply, RequestId, RpcError, ThreadId};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
@@ -272,13 +273,38 @@ fn an_override_shows_where_it_comes_from_and_resetting_it_falls_back() {
 }
 
 fn catalog() -> provider::Catalog {
-    use ftll_protocol::provider::{Account, Catalog, Method, MethodKind, Model, Provider, Server};
+    use ftll_protocol::provider::{
+        Account, Catalog, Method, MethodKind, MethodOption, MethodQuestion, Model, Provider, Server,
+    };
+    let question = |key: &str, options: &[(&str, &str)], when: Option<(&str, &str)>| MethodQuestion {
+        key: key.into(),
+        title: key.into(),
+        required: true,
+        options: options
+            .iter()
+            .map(|(value, label)| MethodOption {
+                value: (*value).into(),
+                label: (*label).into(),
+            })
+            .collect(),
+        placeholder: String::new(),
+        default: None,
+        when: when.map(|(k, v)| (k.into(), v.into())),
+    };
     let oauth = vec![Method {
         id: Some("device".into()),
         kind: MethodKind::Oauth,
         label: "Account".into(),
-        startable: true,
+        startable: false,
         env: Vec::new(),
+        questions: vec![
+            question(
+                "deploymentType",
+                &[("github.com", "Public"), ("enterprise", "Enterprise")],
+                None,
+            ),
+            question("enterpriseUrl", &[], Some(("deploymentType", "enterprise"))),
+        ],
     }];
     Catalog {
         machine: "this-mac".into(),
@@ -353,30 +379,11 @@ fn providers_page(rt: &mut Runtime<State>, recorder: &Recorder) {
 }
 
 #[test]
-fn providers_and_accounts_render_from_a_scripted_machine_and_change_only_on_request() {
+fn providers_turn_off_and_send_their_accounts_to_the_accounts_page() {
     let (mut rt, recorder, _) = runtime(fleet);
     providers_page(&mut rt, &recorder);
     assert!(rt.find("provider-anthropic").is_some());
-    assert!(rt.find("account-cred_work").is_some() && rt.find("account-cred_home").is_some());
-    assert!(rt.find("account-use-cred_work").is_none(), "the account in use");
     assert!(rt.find("add-acme").is_some(), "not set up yet: offered to add");
-    // Switching accounts is the user's choice, and the list is read again after.
-    press(&mut rt, "account-use-cred_home");
-    let (switched, command) = recorder.last();
-    assert_eq!(
-        command,
-        Command::Provider(provider::Command::Account {
-            machine: Some("this-mac".into()),
-            provider: "anthropic".into(),
-            account: "cred_home".into(),
-            action: AccountAction::Activate,
-        })
-    );
-    answer(&mut rt, switched, Ok(Reply::Accepted));
-    assert!(matches!(
-        recorder.last().1,
-        Command::Provider(provider::Command::List { .. })
-    ));
     // Turning a provider off adds it to what's off where the screen shows settings.
     press(&mut rt, "provider-on-anthropic");
     assert_eq!(
@@ -388,30 +395,165 @@ fn providers_and_accounts_render_from_a_scripted_machine_and_change_only_on_requ
             expect: Some(2),
         })
     );
+    // An account for a provider is added on the Accounts page, for every machine.
+    press(&mut rt, "add-account-acme");
+    assert!(rt.state.settings.accounts_page() && rt.find("account-sheet").is_some());
+    assert_eq!(rt.state.settings.accounts.provider.as_deref(), Some("acme"));
+    recorder.find(|c| matches!(c, Command::Account(credential::Command::List)));
+}
+
+/// The Accounts page, its list answered with `accounts` and the providers with [`catalog`].
+fn accounts_page(rt: &mut Runtime<State>, recorder: &Recorder, accounts: Vec<credential::Account>) {
+    rt.update(|s: &mut State, _| s.open_accounts_page());
+    step(rt);
+    assert!(rt.find("settings-nav-accounts").is_some());
+    let (list, _) = recorder.find(|c| matches!(c, Command::Account(credential::Command::List)));
+    answer(
+        rt,
+        list,
+        Ok(Reply::Account(credential::Reply::Accounts { accounts })),
+    );
+    let (providers, _) = recorder.find(|c| matches!(c, Command::Provider(provider::Command::List { .. })));
+    answer(
+        rt,
+        providers,
+        Ok(Reply::Provider(provider::Reply::Catalog { catalog: catalog() })),
+    );
+}
+
+fn account(id: &str, label: &str, kind: credential::Kind) -> credential::Account {
+    credential::Account {
+        active: false,
+        ..crate::settings::scenes::account(id, "anthropic", label, kind)
+    }
 }
 
 #[test]
-fn a_sign_in_shows_its_code_opens_the_page_here_and_completes() {
-    // Tall enough that "Add a provider" is in view without scrolling.
-    let (mut rt, recorder, _) = runtime_sized(fleet, (1180.0, 1400.0));
-    providers_page(&mut rt, &recorder);
-    press(&mut rt, "sign-in-acme");
+fn a_pasted_key_is_masked_sent_once_and_wiped() {
+    let (mut rt, recorder, _) = runtime(fleet);
+    accounts_page(&mut rt, &recorder, Vec::new());
+    press(&mut rt, "account-add");
+    press(&mut rt, "account-path-Paste a key");
+    press(&mut rt, "account-provider-anthropic");
+    rt.click("account-key");
+    rt.paste("sk-ant-NEVERSHOWN");
+    step(&mut rt);
+    // The field holds it, but draws dots, reads nothing out and prints nothing.
+    let key = &rt.state.settings.accounts.key;
+    assert_eq!(key.text, "sk-ant-NEVERSHOWN");
+    assert!(key.is_secure() && !key.is_revealed());
+    assert!(!format!("{key:?}").contains("NEVERSHOWN"));
+    let field = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("account-key"))
+        .expect("the key field");
+    assert!(field.text.as_deref().is_none_or(|t| !t.contains("NEVERSHOWN")));
+    // Return in the field sends it; the field is wiped at once, before any answer.
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    step(&mut rt);
+    let (added, command) = recorder.last();
+    let Command::Account(credential::Command::AddKey {
+        integration,
+        label,
+        key,
+        scope,
+    }) = command
+    else {
+        panic!("expected account.add_key");
+    };
+    assert_eq!(
+        (integration.as_str(), label.as_str(), key.expose(), scope),
+        (
+            "anthropic",
+            "Anthropic key",
+            "sk-ant-NEVERSHOWN",
+            credential::Scope::All
+        )
+    );
+    assert!(rt.state.settings.accounts.key.text.is_empty());
+    assert!(
+        rt.state.settings.accounts.key.is_secure(),
+        "still secure for the next one"
+    );
+    // A refusal stays on the sheet, said as a sentence; the key is pasted again.
+    answer(
+        &mut rt,
+        added.clone(),
+        Err(RpcError::new(
+            ErrorCode::BadRequest,
+            "the provider refused the key",
+        )),
+    );
+    assert_eq!(
+        rt.state.settings.accounts.sheet_error.as_deref(),
+        Some("The provider refused the key.")
+    );
+    rt.click("account-key");
+    rt.paste("sk-ant-SECOND");
+    step(&mut rt);
+    press(&mut rt, "account-submit");
+    let (again, _) = recorder.last();
+    // The answer to the first attempt is stale; the second closes the sheet and lists again.
+    answer(&mut rt, added, Ok(Reply::Accepted));
+    assert!(rt.state.settings.accounts.sheet.is_some());
+    let account = account("acc_new", "Anthropic key", credential::Kind::Key);
+    answer(
+        &mut rt,
+        again,
+        Ok(Reply::Account(credential::Reply::Account {
+            account: Box::new(account),
+        })),
+    );
+    assert!(rt.state.settings.accounts.sheet.is_none());
+    assert!(matches!(
+        recorder.last().1,
+        Command::Account(credential::Command::List)
+    ));
+}
+
+#[test]
+fn a_sign_in_asks_its_questions_then_waits_on_the_machine_that_runs_it() {
+    let (mut rt, recorder, _) = runtime(fleet);
+    accounts_page(&mut rt, &recorder, Vec::new());
+    press(&mut rt, "account-add");
+    press(&mut rt, "account-provider-acme");
+    // Acme asks where the account lives; the address is asked only for Enterprise.
+    assert!(rt.find("account-answer-deploymentType").is_some());
+    assert!(rt.find("account-answer-enterpriseUrl").is_none());
+    press(&mut rt, "account-answer-deploymentType-Enterprise");
+    rt.click("account-answer-enterpriseUrl");
+    rt.paste("acme.ghe.com");
+    step(&mut rt);
+    press(&mut rt, "account-submit");
     let (started, command) = recorder.last();
     assert_eq!(
         command,
-        Command::Provider(provider::Command::SignIn {
-            machine: Some("this-mac".into()),
-            provider: "acme".into(),
+        Command::Account(credential::Command::SignIn {
+            integration: "acme".into(),
             method: "device".into(),
+            machine: None,
+            answers: [
+                ("deploymentType".to_owned(), "enterprise".to_owned()),
+                ("enterpriseUrl".to_owned(), "acme.ghe.com".to_owned()),
+            ]
+            .into(),
+            label: None,
+            scope: credential::Scope::All,
+            account: None,
         })
     );
-    assert!(rt.find("sign-in").is_some());
+    assert!(rt.find("sign-in").is_some() && rt.state.settings.accounts.sheet.is_none());
+    // The commander picked studio: the code shows, and the wait goes there.
     answer(
         &mut rt,
         started,
         Ok(Reply::Provider(provider::Reply::SignIn {
             sign_in: SignIn {
-                machine: "this-mac".into(),
+                machine: "studio".into(),
                 provider: "acme".into(),
                 attempt: "att-1".into(),
                 url: "https://acme.test/device".into(),
@@ -423,15 +565,16 @@ fn a_sign_in_shows_its_code_opens_the_page_here_and_completes() {
         })),
     );
     assert!(rt.find("sign-in-code").is_some(), "the code shows");
-    // The machine is this one: the app opens the page itself.
-    press(&mut rt, "sign-in-open");
-    assert_eq!(rt.take_url_requests(), ["https://acme.test/device"]);
-    // It waits on the machine, again while pending; a late answer to an old wait changes nothing.
+    assert!(rt.find("sign-in-open").is_none(), "studio isn't this Mac");
     let (first, command) = recorder.last();
-    assert!(matches!(
+    assert_eq!(
         command,
-        Command::Provider(provider::Command::SignInWait { .. })
-    ));
+        Command::Provider(provider::Command::SignInWait {
+            machine: Some("studio".into()),
+            provider: "acme".into(),
+            attempt: "att-1".into(),
+        })
+    );
     let pending = Ok(Reply::Provider(provider::Reply::SignInState {
         state: SignInState::Pending,
     }));
@@ -450,10 +593,72 @@ fn a_sign_in_shows_its_code_opens_the_page_here_and_completes() {
     assert!(rt.find("sign-in-done").is_some());
     assert!(matches!(
         recorder.last().1,
-        Command::Provider(provider::Command::List { .. })
+        Command::Account(credential::Command::List)
     ));
     press(&mut rt, "sign-in-close");
     assert!(rt.state.settings.providers.sign_in.is_none());
+}
+
+#[test]
+fn make_active_sign_in_again_and_remove_go_through_the_commander() {
+    let (mut rt, recorder, _) = runtime(fleet);
+    let waiting = credential::Account {
+        state: credential::State::NeedsSignIn {
+            reason: "the refresh was refused".into(),
+        },
+        ..account("acc_max", "ChatGPT Pro", credential::Kind::Oauth)
+    };
+    let work = credential::Account {
+        active: true,
+        ..account("acc_work", "Work", credential::Kind::Key)
+    };
+    accounts_page(&mut rt, &recorder, vec![work, waiting]);
+    assert!(rt.find("account-active-acc_work").is_some());
+    assert!(rt.find("account-activate-acc_work").is_none(), "already active");
+    // Make active: everywhere, and the list is read again after.
+    press(&mut rt, "account-activate-acc_max");
+    let (activated, command) = recorder.last();
+    assert_eq!(
+        command,
+        Command::Account(credential::Command::Activate {
+            id: credential::AccountId("acc_max".into()),
+            on: credential::Where::Everywhere,
+        })
+    );
+    answer(&mut rt, activated, Ok(Reply::Accepted));
+    assert!(matches!(
+        recorder.last().1,
+        Command::Account(credential::Command::List)
+    ));
+    // A login that died signs in again into the same account.
+    press(&mut rt, "account-again-acc_max");
+    assert!(matches!(
+        recorder.last().1,
+        Command::Account(credential::Command::SignIn {
+            account: Some(ref id),
+            ref method,
+            ..
+        }) if id.as_str() == "acc_max" && method == "device"
+    ));
+    press(&mut rt, "sign-in-close");
+    // Remove asks first, and says to revoke a key at the provider too.
+    press(&mut rt, "account-manage-acc_work");
+    press(&mut rt, "account-remove-ask");
+    assert!(rt.find("account-remove").is_some());
+    press(&mut rt, "account-remove-yes");
+    let (removed, command) = recorder.last();
+    assert_eq!(
+        command,
+        Command::Account(credential::Command::Remove {
+            id: credential::AccountId("acc_work".into()),
+        })
+    );
+    answer(&mut rt, removed, Ok(Reply::Accepted));
+    assert!(rt.state.settings.accounts.sheet.is_none());
+    assert!(matches!(
+        recorder.last().1,
+        Command::Account(credential::Command::List)
+    ));
 }
 
 #[test]

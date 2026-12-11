@@ -41,6 +41,8 @@ pub mod blobs;
 pub mod catalog;
 pub mod config;
 pub mod core;
+// BYOK (K1)
+pub mod credentials;
 pub mod executor;
 pub mod fleet;
 pub mod hub;

@@ -104,9 +104,59 @@ pub struct Scripted {
     pub sent_prompts: Mutex<Vec<(MessageRef, Prompt)>>,
     pub configured: Mutex<Vec<SessionConfig>>,
     pub rewound: Mutex<Vec<MessageRef>>,
+    // BYOK (K1)
+    /// Its credential store, as OpenCode keeps one: ids, providers, labels, values, the active flag.
+    pub credentials: Mutex<Vec<ftll_backend::StoredCredential>>,
+    /// Logins it says are broken, by credential id.
+    pub broken: Mutex<std::collections::BTreeMap<String, String>>,
+    /// Removing a credential fails, as if the machine died first.
+    pub refuse_deletes: std::sync::atomic::AtomicBool,
 }
 
+// BYOK (K1)
+/// A key the scripted provider check refuses starts with this.
+pub const BAD_KEY: &str = "sk-bad";
+
 impl Scripted {
+    // BYOK (K1)
+    /// Its credentials, by id.
+    pub fn credential_ids(&self) -> Vec<String> {
+        self.credentials
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| c.id.clone())
+            .collect()
+    }
+
+    /// Changes credential `id`'s value as OpenCode's own refresh does.
+    pub fn refresh(&self, id: &str, value: ftll_protocol::credential::Value) {
+        if let Some(found) = self.credentials.lock().unwrap().iter_mut().find(|c| c.id == id) {
+            found.value = value;
+        }
+    }
+
+    fn store_credential(&self, credential: ftll_backend::StoredCredential, activate: bool) -> Result<()> {
+        let mut all = self.credentials.lock().unwrap();
+        if all.iter().any(|c| c.id == credential.id) {
+            return Err(ftll_backend::BackendError::Refused(format!(
+                "opencode credential.create returned HTTP 409 ({})",
+                credential.id
+            )));
+        }
+        let first = !all.iter().any(|c| c.integration == credential.integration);
+        if activate || first {
+            for other in all.iter_mut().filter(|c| c.integration == credential.integration) {
+                other.active = false;
+            }
+        }
+        all.push(ftll_backend::StoredCredential {
+            active: activate || first,
+            ..credential
+        });
+        Ok(())
+    }
+
     async fn pause(&self) {
         let now = self.answering.fetch_add(1, Ordering::SeqCst) + 1;
         self.most_answering.fetch_max(now, Ordering::SeqCst);
@@ -189,6 +239,9 @@ impl Scripted {
             sent_prompts: Mutex::default(),
             configured: Mutex::default(),
             rewound: Mutex::default(),
+            credentials: Mutex::default(),
+            broken: Mutex::default(),
+            refuse_deletes: Default::default(),
         })
     }
 
@@ -452,8 +505,86 @@ impl Backend for Scripted {
             compact: true,
             rewind: true,
             slash_commands: true,
+            // BYOK (K1)
+            credentials: true,
             ..Capabilities::default()
         }
+    }
+
+    // BYOK (K1): a credential store with OpenCode 2.4.6's semantics, as measured: a repeated id
+    // is refused, the first credential of a provider is active, removing the active one makes
+    // another active, and removing or activating one that isn't there succeeds.
+    async fn credentials(&self, op: ftll_backend::CredentialOp) -> Result<ftll_backend::CredentialAnswer> {
+        use ftll_backend::{CredentialAnswer, CredentialOp, StoredCredential};
+        use ftll_protocol::credential::Check;
+        Ok(match op {
+            CredentialOp::List => CredentialAnswer::List(self.credentials.lock().unwrap().clone()),
+            CredentialOp::Create {
+                id,
+                integration,
+                label,
+                value,
+                activate,
+            } => {
+                self.store_credential(
+                    StoredCredential {
+                        id,
+                        integration,
+                        label,
+                        active: false,
+                        value,
+                    },
+                    activate,
+                )?;
+                CredentialAnswer::Done
+            }
+            CredentialOp::Delete { .. } if self.refuse_deletes.load(Ordering::SeqCst) => {
+                return Err(ftll_backend::BackendError::Other("the store went away".into()));
+            }
+            CredentialOp::Delete { id } => {
+                let mut all = self.credentials.lock().unwrap();
+                if let Some(at) = all.iter().position(|c| c.id == id) {
+                    let gone = all.remove(at);
+                    if gone.active
+                        && let Some(next) = all.iter_mut().find(|c| c.integration == gone.integration)
+                    {
+                        next.active = true;
+                    }
+                }
+                CredentialAnswer::Done
+            }
+            CredentialOp::Activate { id } => {
+                let mut all = self.credentials.lock().unwrap();
+                if let Some(integration) = all.iter().find(|c| c.id == id).map(|c| c.integration.clone()) {
+                    for credential in all.iter_mut().filter(|c| c.integration == integration) {
+                        credential.active = credential.id == id;
+                    }
+                }
+                CredentialAnswer::Done
+            }
+            CredentialOp::Relabel { id, label } => {
+                if let Some(found) = self.credentials.lock().unwrap().iter_mut().find(|c| c.id == id) {
+                    found.label = label;
+                }
+                CredentialAnswer::Done
+            }
+            CredentialOp::Problems { .. } => CredentialAnswer::Problems(self.broken.lock().unwrap().clone()),
+            CredentialOp::Known { integration } => CredentialAnswer::Known(
+                ["opencode", "acme", "anthropic", "openai"].contains(&integration.as_str()),
+            ),
+            CredentialOp::Check { value, .. } => {
+                let bad = value.expose().contains(BAD_KEY);
+                CredentialAnswer::Check(if bad {
+                    Check::Rejected {
+                        reason: "the provider refused the key (HTTP 401)".into(),
+                    }
+                } else {
+                    Check::Accepted {
+                        models: vec!["m1".into()],
+                    }
+                })
+            }
+        })
     }
 
     // Settings and providers: stub providers, never a real one. OpenCode's free provider is
@@ -501,6 +632,7 @@ impl Backend for Scripted {
                         label: "Acme account".into(),
                         startable: true,
                         env: Vec::new(),
+                        questions: Vec::new(),
                     }],
                     models: Vec::new(),
                 },
@@ -521,6 +653,30 @@ impl Backend for Scripted {
             },
             SignInStep::Wait { .. } | SignInStep::Code { .. } => {
                 self.signed_in.store(true, Ordering::SeqCst);
+                // BYOK (K1): the login lands in its store, as OpenCode's does.
+                if !self
+                    .credentials
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c.id == "cred_acme")
+                {
+                    let value = serde_json::json!({
+                        "type": "oauth", "methodID": "device", "refresh": "rt-acme-1", "access": "at-acme-1", "expires": 1
+                    });
+                    let _ = self.store_credential(
+                        ftll_backend::StoredCredential {
+                            id: "cred_acme".into(),
+                            integration: "acme".into(),
+                            label: "Acme account".into(),
+                            active: true,
+                            value: ftll_protocol::credential::Value(ftll_protocol::credential::Secret::new(
+                                value.to_string(),
+                            )),
+                        },
+                        true,
+                    );
+                }
                 SignInOutcome::State(SignInState::Complete)
             }
             SignInStep::Cancel { .. } => SignInOutcome::State(SignInState::Expired),
@@ -926,6 +1082,9 @@ pub struct Daemon {
     pub loadout: Arc<ftll_satellite::loadout::Applier>,
     /// Stands in for restarting OpenCode: counts restarts and keeps the secrets of the last.
     pub restarts: Arc<FakeRestarter>,
+    // BYOK (K1)
+    /// The commander's accounts on this satellite, in the scripted backend's credential store.
+    pub credentials: Arc<ftll_satellite::credentials::Credentials>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -1009,6 +1168,13 @@ impl Daemon {
             "ftll/".into(),
             ftll_keychain::Keychain::file(data),
         ));
+        // BYOK (K1): scanned by the tests, not on a timer.
+        let credentials = ftll_satellite::credentials::Credentials::new(
+            "test".into(),
+            orchestrator.clone(),
+            Some(loadout.clone()),
+            uplink.clone(),
+        );
         Self {
             addr,
             backend,
@@ -1018,6 +1184,7 @@ impl Daemon {
             executor,
             loadout,
             restarts,
+            credentials,
             tasks: vec![follow, serve, titles, serve_tools, serve_executor],
         }
     }
@@ -1038,10 +1205,14 @@ impl Daemon {
         heartbeat: Duration,
     ) -> tokio::task::AbortHandle {
         let target = target.into();
+        // BYOK (K1)
+        self.credentials.set_machine(name.into());
         let server = Arc::new(
             ftll_satellite::Server::new(name.into(), self.orchestrator.clone())
                 .with_uplink(self.uplink.clone())
-                .with_loadout(self.loadout.clone()),
+                .with_loadout(self.loadout.clone())
+                // BYOK (K1)
+                .with_credentials(self.credentials.clone()),
         );
         let uplink = tokio::spawn(async move {
             ftll_satellite::uplink::run_with(server, target, heartbeat, std::future::pending()).await;

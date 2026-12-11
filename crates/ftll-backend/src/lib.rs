@@ -152,6 +152,10 @@ pub struct Capabilities {
     pub rewind: bool,
     /// [`Backend::commands`] and [`Backend::run_command`].
     pub slash_commands: bool,
+    // BYOK (K1)
+    /// [`Backend::credentials`]: the harness's credential store can be read and written, so the
+    /// commander's accounts can be given to it.
+    pub credentials: bool,
 }
 
 // Settings and providers
@@ -172,6 +176,11 @@ pub enum SignInStep {
     Start {
         provider: String,
         method: String,
+        // BYOK (K1)
+        /// Answers to the method's questions, by key.
+        answers: std::collections::BTreeMap<String, String>,
+        /// What to call the login it makes.
+        label: Option<String>,
     },
     /// Wait up to `wait` for the attempt to move.
     Wait {
@@ -202,6 +211,58 @@ pub enum SignInOutcome {
         expires_at: ftll_protocol::Millis,
     },
     State(ftll_protocol::provider::SignInState),
+}
+
+// BYOK (K1)
+/// One credential in the harness's store, with its value. Its `Debug` hides the value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredCredential {
+    pub id: String,
+    pub integration: String,
+    pub label: String,
+    pub active: bool,
+    pub value: ftll_protocol::credential::Value,
+}
+
+/// One thing to do in the harness's credential store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CredentialOp {
+    /// Every credential, with its value.
+    List,
+    /// Store a credential under `id`, which must be new.
+    Create {
+        id: String,
+        integration: String,
+        label: String,
+        value: ftll_protocol::credential::Value,
+        activate: bool,
+    },
+    /// Remove one; one already gone is fine.
+    Delete { id: String },
+    /// Make one the provider's active credential.
+    Activate { id: String },
+    /// Rename one.
+    Relabel { id: String, label: String },
+    /// Why the harness says logins are broken, by credential id, for these providers.
+    Problems { integrations: Vec<String> },
+    /// Whether the harness knows a provider `integration`.
+    Known { integration: String },
+    /// Ask the provider whether a value works.
+    Check {
+        integration: String,
+        value: ftll_protocol::credential::Value,
+        endpoint: Option<ftll_protocol::credential::Endpoint>,
+    },
+}
+
+/// What a [`CredentialOp`] came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CredentialAnswer {
+    List(Vec<StoredCredential>),
+    Done,
+    Problems(std::collections::BTreeMap<String, String>),
+    Known(bool),
+    Check(ftll_protocol::credential::Check),
 }
 
 /// Where a fork cuts a session, by the backend's ids for its user messages.
@@ -516,6 +577,14 @@ pub trait Backend: Send + Sync + 'static {
     ) -> impl Future<Output = Result<()>> + Send {
         let _ = (provider, account, action);
         async { Err(unsupported(self.id(), "provider accounts")) }
+    }
+
+    // BYOK (K1)
+    /// One operation on the harness's credential store ([`Capabilities::credentials`]). Values
+    /// pass through and are never logged.
+    fn credentials(&self, op: CredentialOp) -> impl Future<Output = Result<CredentialAnswer>> + Send {
+        let _ = op;
+        async { Err(unsupported(self.id(), "credentials")) }
     }
 }
 

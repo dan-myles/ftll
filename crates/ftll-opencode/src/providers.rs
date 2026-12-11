@@ -159,7 +159,69 @@ fn method(value: &Value) -> Option<Method> {
         label,
         startable,
         env,
+        // BYOK (K1)
+        questions: questions(value),
     })
+}
+
+// BYOK (K1)
+/// The questions a method's form asks a person: every field not hidden, as text or a choice.
+fn questions(method: &Value) -> Vec<ftll_protocol::provider::MethodQuestion> {
+    use ftll_protocol::provider::{MethodOption, MethodQuestion};
+    let text = |field: &Value, key: &str| {
+        field
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    method
+        .get("form")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|field| field.get("hidden").and_then(Value::as_bool) != Some(true))
+        .filter_map(|field| {
+            let key = field.get("key")?.as_str()?.to_owned();
+            let when = field
+                .get("when")
+                .and_then(Value::as_array)
+                .and_then(|when| when.first())
+                .and_then(|when| {
+                    Some((
+                        when.get("key")?.as_str()?.to_owned(),
+                        when.get("value")?.as_str()?.to_owned(),
+                    ))
+                });
+            Some(MethodQuestion {
+                title: Some(text(field, "title"))
+                    .filter(|title| !title.is_empty())
+                    .unwrap_or_else(|| key.clone()),
+                key,
+                required: field.get("required").and_then(Value::as_bool) == Some(true),
+                options: field
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|option| {
+                        let value = option.get("value")?.as_str()?.to_owned();
+                        Some(MethodOption {
+                            label: option
+                                .get("label")
+                                .and_then(Value::as_str)
+                                .unwrap_or(&value)
+                                .to_owned(),
+                            value,
+                        })
+                    })
+                    .collect(),
+                placeholder: text(field, "placeholder"),
+                default: field.get("default").and_then(Value::as_str).map(str::to_owned),
+                when,
+            })
+        })
+        .collect()
 }
 
 /// `label` as "Sign in with …".
@@ -337,7 +399,12 @@ async fn status(client: &Client, provider: &str, attempt: &str) -> Result<SignIn
 /// One step of a sign-in.
 pub async fn sign_in(client: &Client, step: SignInStep) -> Result<SignInOutcome> {
     match step {
-        SignInStep::Start { provider, method } => {
+        SignInStep::Start {
+            provider,
+            method,
+            answers,
+            label,
+        } => {
             let provider = segment("provider", &provider)?;
             let integration = client
                 .json(
@@ -357,7 +424,22 @@ pub async fn sign_in(client: &Client, step: SignInStep) -> Result<SignInOutcome>
                     "{provider} has no sign-in method {method:?}"
                 )));
             };
-            if !found.startable {
+            // BYOK (K1): a method with questions starts once each one it asks is answered.
+            let answered = |question: &ftll_protocol::provider::MethodQuestion| {
+                !question.required
+                    || question.default.is_some()
+                    || answers
+                        .get(&question.key)
+                        .is_some_and(|answer| !answer.trim().is_empty())
+                    || question
+                        .when
+                        .as_ref()
+                        .is_some_and(|(key, value)| answers.get(key) != Some(value))
+            };
+            let startable = found.id.is_some()
+                && matches!(found.kind, MethodKind::Oauth | MethodKind::Command)
+                && found.questions.iter().all(answered);
+            if !startable {
                 return Err(BackendError::Unsupported {
                     backend: "opencode",
                     feature: "that sign-in method from the app (run `opencode auth login` on the machine)",
@@ -387,9 +469,11 @@ pub async fn sign_in(client: &Client, step: SignInStep) -> Result<SignInOutcome>
                     let started = client
                         .json(
                             "integration.connect.oauth",
-                            client
-                                .request(Http::POST, &path)
-                                .json(&json!({ "methodID": method })),
+                            client.request(Http::POST, &path).json(&oauth_body(
+                                &method,
+                                &answers,
+                                label.as_deref(),
+                            )),
                         )
                         .await?;
                     Ok(SignInOutcome::Started {
@@ -455,6 +539,23 @@ pub async fn sign_in(client: &Client, step: SignInStep) -> Result<SignInOutcome>
             Ok(SignInOutcome::State(SignInState::Expired))
         }
     }
+}
+
+// BYOK (K1)
+/// `connect/oauth`'s body: the method, the answers to its questions, and the login's label.
+fn oauth_body(
+    method: &str,
+    answers: &std::collections::BTreeMap<String, String>,
+    label: Option<&str>,
+) -> Value {
+    let mut body = json!({ "methodID": method });
+    if !answers.is_empty() {
+        body["answer"] = json!(answers);
+    }
+    if let Some(label) = label {
+        body["label"] = json!(label);
+    }
+    body
 }
 
 fn method_value(value: &Value) -> Option<(Method, &Value)> {

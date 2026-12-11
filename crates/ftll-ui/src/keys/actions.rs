@@ -436,6 +436,15 @@ const SETTINGS: &[Action] = &[
         None,
         |s, _| s.open_settings_page(ftll_protocol::settings::Page::Threads),
     ),
+    // BYOK (K1)
+    action(
+        "settings.accounts",
+        "Open settings: Accounts",
+        Group::App,
+        &[],
+        None,
+        |s, _| s.open_settings_page(ftll_protocol::settings::Page::Accounts),
+    ),
     action(
         "settings.providers",
         "Open settings: Providers and models",

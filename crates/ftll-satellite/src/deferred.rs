@@ -304,4 +304,9 @@ impl Backend for Deferred {
     ) -> Result<()> {
         self.running()?.account(provider, account, action).await
     }
+
+    // BYOK (K1): the commander's accounts go into the running OpenCode's store.
+    async fn credentials(&self, op: ftll_backend::CredentialOp) -> Result<ftll_backend::CredentialAnswer> {
+        self.running()?.credentials(op).await
+    }
 }

@@ -174,6 +174,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let onboarding = s.onboarding_poll(now, tx);
     // Settings and providers: a theme chosen in Settings.
     let settings = crate::settings::poll(s, tx);
+    // BYOK (K1): the account list again while a login or a machine's copy is on its way.
+    s.accounts_poll(now, tx);
     // Files panel: the tab's loads, Go to file's query, finished highlights.
     let files = crate::files::poll(s) | crate::panel::poll(s);
     // Outbox and the decision queue: you're here, which the commander's catch-up brief needs.

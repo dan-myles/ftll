@@ -143,6 +143,8 @@ impl Core {
                 &crate::hub::memory::MEMORY,
                 // Outbox and the decision queue
                 &crate::queue::QUEUE,
+                // BYOK (K1)
+                &crate::credentials::CREDENTIALS,
             ],
         )?;
         let registry = Registry::load(store.conn())?;

@@ -31,6 +31,9 @@ pub enum Step {
     Commander,
     /// `ftll doctor`'s agent checks.
     Agent,
+    // BYOK (K1)
+    /// Connecting an account (a key, a subscription, an endpoint), optional.
+    Accounts,
     /// `ftll loadout import`.
     Import,
     /// Executor, or MCP servers per machine.
@@ -43,10 +46,12 @@ pub enum Step {
 }
 
 impl Step {
-    pub const ALL: [Step; 8] = [
+    pub const ALL: [Step; 9] = [
         Step::Welcome,
         Step::Commander,
         Step::Agent,
+        // BYOK (K1)
+        Step::Accounts,
         Step::Import,
         Step::Tools,
         Step::Project,

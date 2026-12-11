@@ -822,10 +822,13 @@ panel's last tab and dragged width are kept in the window's file.
 
 ## Accounts
 
-OpenCode stores several credentials per provider and switches with `credential.activate`. Claude
-subscriptions use Claude Code logins: one `CLAUDE_CONFIG_DIR` per account, listed in the
-`claude-agent` provider's `configDir`. FTLL lists one folder at a time so switching stays the user's
-choice. Automatic rotation across accounts to dodge limits is off by default and opt-in per provider.
+Accounts (API keys, subscription logins, OpenAI-compatible endpoints) live in the commander's vault
+and reach every machine in their scope ([BYOK.md](BYOK.md)): `ftll-commander/src/credentials/`
+keeps and pushes them, `ftll-satellite/src/credentials.rs` keeps each machine's OpenCode store in
+step through OpenCode's credential API (`ftll-opencode/src/credentials.rs`), and
+`ftll-ui/src/settings/accounts*.rs` is the Accounts page. OpenCode holds several credentials per
+provider with one active; the vault says which, everywhere or per machine, and only the user changes
+it. Automatic rotation across accounts is not built and stays opt-in if it ever is.
 
 ## Connecting machines
 

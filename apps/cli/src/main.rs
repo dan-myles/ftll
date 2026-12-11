@@ -25,6 +25,8 @@
 //! `opencode serve` (from `PATH` unless `--opencode-bin`) under `ftll --watchdog`, a mode of this
 //! same binary that only a satellite starts.
 
+// BYOK (K1)
+mod accounts;
 mod doctor;
 mod loadout;
 mod mcp;
@@ -58,6 +60,7 @@ commands:
   doctor      check that this machine can run FTLL
   loadout     agent config (MCP servers, skills, agents, rules) kept on the commander and pushed to every machine
   secret      secrets loadouts reference, kept encrypted on the commander
+  accounts    provider keys, subscription logins and endpoints, kept on the commander for every machine
   mcp         MCP servers kept on the commander, and Executor, the one MCP server every machine gets
   --version   print the version
 
@@ -74,6 +77,7 @@ ftll loadout list | show NAME | new NAME | edit NAME | add NAME KIND SPEC | rm N
 ftll secret set NAME | list | rm NAME
 ftll mcp list | show NAME | add NAME ... | test NAME | to-executor NAME | import | executor (see `ftll mcp help`)
 ftll providers [list] | sign-in PROVIDER | cancel PROVIDER ATTEMPT (see `ftll providers help`)
+ftll accounts [list] | add-key PROVIDER | add-endpoint NAME --base-url URL | sign-in PROVIDER | import --from M ID (see `ftll accounts help`)
 ftll settings [get] | set KEY VALUE [--machine M | --project P] | reset KEY (see `ftll settings help`)";
 
 fn main() -> ExitCode {
@@ -109,6 +113,14 @@ fn main() -> ExitCode {
             _ => loadout::run(rest),
         },
         "secret" | "secrets" => secret::run(rest),
+        // BYOK (K1)
+        "accounts" | "account" => match rest.first().map(String::as_str) {
+            Some("help" | "--help" | "-h") => {
+                println!("{}", accounts::USAGE);
+                ExitCode::SUCCESS
+            }
+            _ => accounts::run(rest),
+        },
         "mcp" => match rest.first().map(String::as_str) {
             Some("help" | "--help" | "-h") => {
                 println!("{}", mcp::USAGE);

@@ -219,3 +219,6 @@ async fn two_satellites_answer_through_one_commander() {
 // Loadouts (unit C6) on a real fleet.
 #[path = "e2e_two_satellites/loadouts.rs"]
 mod loadouts;
+// BYOK (K1) on a real fleet.
+#[path = "e2e_two_satellites/accounts.rs"]
+mod accounts;

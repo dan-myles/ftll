@@ -907,3 +907,6 @@ mod memory;
 // Outbox and the decision queue
 #[path = "tools/queue.rs"]
 mod queue;
+// BYOK (K1)
+#[path = "tools/accounts.rs"]
+mod accounts;

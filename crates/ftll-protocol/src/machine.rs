@@ -208,6 +208,10 @@ pub enum Uplink {
     /// none for a thread whose project has no hub on. Answered [`crate::Reply::HubContext`].
     #[serde(rename = "hub.context")]
     HubContext { thread: crate::ThreadId },
+    // BYOK (K1): logins this machine hands up, refreshed or broken. Untagged: each carries its
+    // own dotted name under `uplink`.
+    #[serde(untagged)]
+    Credential(crate::credential::Uplink),
 }
 
 /// A notification a satellite sends its commander.

@@ -22,6 +22,8 @@ pub const SCENES: &[crate::scenes::Scene] = &[
     ("ob-agent-failed", agent_failed),
     ("ob-agent-missing", agent_missing),
     ("ob-agent-fixing", agent_fixing),
+    ("ob-accounts", accounts),
+    ("ob-accounts-key", accounts_key),
     ("ob-import", import),
     ("ob-import-copying", import_copying),
     ("ob-import-done", import_done),
@@ -369,4 +371,24 @@ pub fn done(s: &mut State) {
         ],
     );
     s.onboarding.project = Some(ftll_project());
+}
+
+/// Connect an account (BYOK, K1): nothing connected yet, signing in offered first.
+pub fn accounts(s: &mut State) {
+    base(s, Step::Accounts, &[COMMANDER, AGENT]);
+    crate::machines::scenes::with_fleet(s, crate::machines::scenes::fleet());
+    s.add_account(crate::settings::accounts::Path::SignIn, None);
+    s.settings.accounts.list = Some(Vec::new());
+    s.settings.providers.catalog = Some(crate::settings::scenes::catalog());
+}
+
+/// One account connected, and a key being pasted for another provider.
+pub fn accounts_key(s: &mut State) {
+    accounts(s);
+    let mut list = crate::settings::scenes::accounts_list();
+    list.truncate(1);
+    s.settings.accounts.list = Some(list);
+    s.account_path(crate::settings::accounts::Path::Key);
+    s.pick_account_provider(Some("openai"));
+    s.settings.accounts.key = rune::TextEdit::new("sk-proj-scene-not-a-real-key".to_owned()).secure();
 }

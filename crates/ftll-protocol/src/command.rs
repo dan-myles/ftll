@@ -334,6 +334,11 @@ pub enum Command {
     // Outbox and the decision queue
     #[serde(untagged)]
     Queue(crate::queue::Command),
+    // BYOK (K1): `account.*` from apps, and the commander's `credentials.*` pushes to satellites.
+    #[serde(untagged)]
+    Account(crate::credential::Command),
+    #[serde(untagged)]
+    Credentials(crate::credential::Push),
 }
 
 impl Command {
@@ -362,6 +367,10 @@ impl Command {
                 // Outbox and the decision queue: the commander answers, routing approvals'
                 // answers to their machines itself.
                 | Command::Queue(_)
+                // BYOK (K1): the commander answers accounts; it sends `credentials.*` itself, on
+                // a satellite's own link, never through routing.
+                | Command::Account(_)
+                | Command::Credentials(_)
         )
     }
 }
@@ -556,4 +565,7 @@ pub enum Reply {
     // Memory (H2)
     #[serde(untagged)]
     Memory(crate::hub::memory::Reply),
+    // BYOK (K1)
+    #[serde(untagged)]
+    Account(crate::credential::Reply),
 }

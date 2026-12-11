@@ -42,6 +42,8 @@ pub enum Page {
     General,
     Chat,
     Threads,
+    // BYOK (K1): the commander's accounts, for every machine.
+    Accounts,
     Providers,
     Tools,
     SourceControl,
@@ -55,10 +57,12 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 12] = [
+    pub const ALL: [Page; 13] = [
         Page::General,
         Page::Chat,
         Page::Threads,
+        // BYOK (K1)
+        Page::Accounts,
         Page::Providers,
         Page::Tools,
         Page::SourceControl,
@@ -76,6 +80,8 @@ impl Page {
             Page::General => "General",
             Page::Chat => "Chat",
             Page::Threads => "Threads",
+            // BYOK (K1)
+            Page::Accounts => "Accounts",
             Page::Providers => "Providers and models",
             Page::Tools => "Tools",
             Page::SourceControl => "Source control",
@@ -95,6 +101,8 @@ impl Page {
             Page::General => "general",
             Page::Chat => "chat",
             Page::Threads => "threads",
+            // BYOK (K1)
+            Page::Accounts => "accounts",
             Page::Providers => "providers",
             Page::Tools => "tools",
             Page::SourceControl => "source-control",
@@ -118,9 +126,11 @@ impl Page {
             Page::General => "This app, the commander it talks to, and where each setting is kept.",
             Page::Chat => "How new conversations start.",
             Page::Threads => "How threads sit in the sidebar and when they settle.",
-            Page::Providers => {
-                "The model providers each machine's OpenCode can use, the accounts signed in to them, and their models."
+            // BYOK (K1)
+            Page::Accounts => {
+                "Keys, subscription logins and endpoints. The commander keeps them and gives them to every machine."
             }
+            Page::Providers => "The model providers each machine's OpenCode can use, and their models.",
             Page::Tools => {
                 "MCP servers for agents: one catalog on the commander, synced to the machines that use them."
             }

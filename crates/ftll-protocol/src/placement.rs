@@ -234,6 +234,8 @@ impl MachineCommand {
             C::Memory(_) => Target::Commander,
             // Outbox and the decision queue
             C::Queue(_) => Target::Commander,
+            // BYOK (K1)
+            C::Account(_) | C::Credentials(_) => Target::Commander,
         }
     }
 }

@@ -134,9 +134,16 @@ fn mark_over(th: &Theme, h: f32, settled: bool) -> El {
 /// lit, the rest their name alone. At the foot, how to leave and come back.
 fn ledger(s: &State, th: &Theme) -> El {
     let ob = &s.onboarding;
-    let at = LINES.iter().position(|(step, ..)| *step == ob.step);
-    let rows = LINES.iter().enumerate().map(|(i, (step, name, _))| {
-        let fact = ob.fact(*step);
+    let lines = ledger_lines();
+    let at = lines.iter().position(|(step, _)| match step {
+        None => false,
+        Some(step) => *step == ob.step,
+    });
+    let rows = lines.into_iter().enumerate().map(|(i, (step, name))| {
+        let fact = match step {
+            Some(step) => ob.fact(step),
+            None => None,
+        };
         let current = Some(i) == at;
         let (status, second) = if current {
             let status = if ob.running() {
@@ -177,7 +184,7 @@ fn ledger(s: &State, th: &Theme) -> El {
                     .grow(1.0)
                     .shrink()
                     .min_w(0.0)
-                    .child(text::line(th, *name, text::UI_STRONG).color(name_ink))
+                    .child(text::line(th, name, text::UI_STRONG).color(name_ink))
                     .children(second.map(|t| {
                         text::clipped(th, t, text::UI).color(if current { th.ink2 } else { th.ink3 })
                     })),
@@ -230,6 +237,22 @@ fn ledger(s: &State, th: &Theme) -> El {
     )
 }
 
+/// The ledger's account line, between the agent and the setup (BYOK, K1): the protocol's steps
+/// have no account step, so its line has none.
+const ACCOUNT_LINE: &str = "Accounts";
+
+/// The ledger's lines, the account line after the agent's: each line's step, if it has one.
+fn ledger_lines() -> Vec<(Option<Step>, &'static str)> {
+    let mut out = Vec::new();
+    for (step, name, _) in LINES {
+        out.push((Some(step), name));
+        if step == Step::Agent {
+            out.push((Some(Step::Accounts), ACCOUNT_LINE));
+        }
+    }
+    out
+}
+
 /// What the current ledger line says while its step runs.
 fn running_words(ob: &super::Onboarding) -> &'static str {
     match ob.step {
@@ -255,6 +278,9 @@ pub fn lit_line(s: &State) -> String {
         return error.clone();
     }
     let th = Theme::new(true);
+    if ob.connect() {
+        return connect_line(s);
+    }
     match ob.step {
         Step::Commander if ob.join => "Connecting to another commander".into(),
         Step::Commander => "Choosing the commander".into(),
@@ -360,6 +386,7 @@ fn side_pad(room: f32) -> f32 {
 fn stepped(s: &State, th: &Theme, step: Step, room: f32) -> El {
     // The ledger's lit line names the step, so the page starts at its title.
     let (_label, title, lead, content, primary) = match step {
+        Step::Accounts => connect(s, th),
         Step::Commander => commander(s, th),
         Step::Agent => agent(s, th),
         Step::Import => import(s, th),
@@ -383,7 +410,11 @@ fn stepped(s: &State, th: &Theme, step: Step, room: f32) -> El {
             )
     });
     let page = col()
-        .key(format!("step-{step:?}"))
+        .key(if s.onboarding.connect() {
+            "step-Connect".to_owned()
+        } else {
+            format!("step-{step:?}")
+        })
         .w_full()
         .max_w(COLUMN)
         .gap(space::X6)
@@ -436,6 +467,7 @@ fn stepped(s: &State, th: &Theme, step: Step, room: f32) -> El {
 pub fn primary_action(s: &State) -> Option<String> {
     let th = Theme::new(true);
     let page = match s.onboarding.step {
+        Step::Accounts => connect(s, &th),
         Step::Welcome => return Some(GET_STARTED.into()),
         Step::Commander => commander(s, &th),
         Step::Agent => agent(s, &th),
@@ -502,7 +534,7 @@ type Page = (&'static str, String, String, El, Option<(String, bool)>);
 
 /// Facts as a table: a hairline above it and under every row, the name in `ink3`, the value in
 /// `ink`.
-fn facts(th: &Theme, key: &str, rows: Vec<(&str, El)>) -> El {
+fn facts<N: AsRef<str>>(th: &Theme, key: &str, rows: Vec<(N, El)>) -> El {
     col()
         .key(key.to_owned())
         .w_full()
@@ -515,7 +547,7 @@ fn facts(th: &Theme, key: &str, rows: Vec<(&str, El)>) -> El {
                 .gap(space::X4)
                 .center_y()
                 .border_sides(glass::BOTTOM, th.line)
-                .child(text::line(th, name, text::UI).color(th.ink3).w(132.0))
+                .child(text::line(th, name.as_ref(), text::UI).color(th.ink3).w(132.0))
                 .child(value.grow(1.0).shrink().min_w(0.0))
         }))
 }
@@ -1119,6 +1151,59 @@ fn tools(s: &State, th: &Theme) -> Page {
     )
 }
 
+/// What the lit account line says: a sign-in under way, or what is connected so far.
+fn connect_line(s: &State) -> String {
+    let list = s.settings.accounts.list.as_deref().unwrap_or_default();
+    if let Some(flow) = &s.settings.providers.sign_in {
+        return format!("Signing in to {}", flow.name);
+    }
+    match list.len() {
+        0 => "Connecting one, if you want".into(),
+        n => format!("{} connected", count(n, "account")),
+    }
+}
+
+/// Connect an account: the accounts the commander keeps, then the Accounts add sheet's body, or
+/// the sign-in it started.
+fn connect(s: &State, th: &Theme) -> Page {
+    use crate::settings::accounts as acc;
+    let list = s.settings.accounts.list.as_deref().unwrap_or_default();
+    let kept = (!list.is_empty()).then(|| {
+        facts(
+            th,
+            "connect-accounts",
+            list.iter()
+                .map(|a| {
+                    let waits = matches!(a.state, ftll_protocol::credential::State::NeedsSignIn { .. });
+                    let line = row()
+                        .gap(space::X2)
+                        .center_y()
+                        .children(waits.then(|| parts::mark(th, Status::Waiting)))
+                        .child(value(th, format!("{}, {}", a.label, acc::kind_noun(a.kind))));
+                    (acc::provider_name(s, &a.integration), line)
+                })
+                .collect(),
+        )
+    });
+    let body = match &s.settings.providers.sign_in {
+        Some(flow) => crate::settings::view::sign_in_body(s, th, flow, true),
+        None => crate::settings::accounts_view::add_body(s, th, true),
+    };
+    let content = col().w_full().gap(space::X6).children(kept).child(body);
+    let primary = if list.is_empty() {
+        "Continue without one"
+    } else {
+        "Continue"
+    };
+    (
+        "Accounts",
+        "Connect an account".into(),
+        "Sign in with a subscription, paste an API key or connect your own endpoint. The commander keeps it, and every machine you add gets it. OpenCode's free models work without one.".into(),
+        content,
+        Some((primary.into(), s.settings.providers.sign_in.is_none())),
+    )
+}
+
 fn choose_folder(tx: &mut Tx) {
     let options = rune::FileDialogOptions {
         title: "Choose a project folder".into(),
@@ -1338,9 +1423,15 @@ fn wall_now() -> f64 {
 fn done(s: &State, th: &Theme) -> Page {
     let ob = &s.onboarding;
     let name = machine(s);
-    let lines = LINES
-        .iter()
-        .filter_map(|(step, label, _)| ob.fact(*step).map(|f| (*label, value(th, f.to_owned()))))
+    let lines = ledger_lines()
+        .into_iter()
+        .filter_map(|(step, label)| {
+            let fact = match step {
+                Some(step) => ob.fact(step),
+                None => None,
+            };
+            fact.map(|f| (label.to_owned(), value(th, f.to_owned())))
+        })
         .collect();
     let primary = match &ob.project {
         Some(p) => format!("Open {}", p.name),

@@ -216,6 +216,9 @@ impl<B: Backend> Orchestrator<B> {
                     .sign_in(SignInStep::Start {
                         provider: provider.clone(),
                         method,
+                        // BYOK (K1): accounts start theirs with `credentials.sign_in`.
+                        answers: Default::default(),
+                        label: None,
                     })
                     .await
                     .map_err(backend_error)?;

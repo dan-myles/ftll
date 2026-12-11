@@ -4,11 +4,15 @@
 
 use ftll_protocol::catalog::Exposed;
 use ftll_protocol::config::{Catalogued, McpServer, Rev, Transport};
-use ftll_protocol::provider::{Account, Catalog, Method, MethodKind, Model, Provider, Server, SignIn};
+use ftll_protocol::credential::{self, AccountId, Applied, Kind, OnMachine};
+use ftll_protocol::provider::{
+    Account, Catalog, Method, MethodKind, MethodOption, MethodQuestion, Model, Provider, Server, SignIn,
+};
 use ftll_protocol::settings::{Level, Page, Values};
 use rune::TextEdit;
 use serde_json::json;
 
+use super::accounts::Path;
 use super::providers::{Flow, Step};
 use crate::app::State;
 use crate::scenes::SCENE_EPOCH;
@@ -62,10 +66,47 @@ fn oauth(label: &str) -> Vec<Method> {
         label: label.into(),
         startable: true,
         env: Vec::new(),
+        questions: Vec::new(),
     }]
 }
 
-fn catalog() -> Catalog {
+/// GitHub Copilot's sign-in, which asks where the account lives first.
+fn copilot() -> Vec<Method> {
+    vec![Method {
+        questions: vec![
+            MethodQuestion {
+                key: "deploymentType".into(),
+                title: "Account".into(),
+                required: true,
+                options: vec![
+                    MethodOption {
+                        value: "github.com".into(),
+                        label: "GitHub.com".into(),
+                    },
+                    MethodOption {
+                        value: "enterprise".into(),
+                        label: "GitHub Enterprise".into(),
+                    },
+                ],
+                placeholder: String::new(),
+                default: Some("github.com".into()),
+                when: None,
+            },
+            MethodQuestion {
+                key: "enterpriseUrl".into(),
+                title: "Enterprise address".into(),
+                required: true,
+                options: Vec::new(),
+                placeholder: "company.ghe.com".into(),
+                default: None,
+                when: Some(("deploymentType".into(), "enterprise".into())),
+            },
+        ],
+        ..oauth("Sign in with GitHub")[0].clone()
+    }]
+}
+
+pub(crate) fn catalog() -> Catalog {
     let plain = |id: &str, name: &str, methods: Vec<Method>| Provider {
         id: id.into(),
         name: name.into(),
@@ -117,11 +158,7 @@ fn catalog() -> Catalog {
                 disabled: true,
                 ..plain("xai", "xAI", oauth("Sign in with SuperGrok subscription"))
             },
-            plain(
-                "github-copilot",
-                "GitHub Copilot",
-                oauth("Sign in with GitHub Copilot"),
-            ),
+            plain("github-copilot", "GitHub Copilot", copilot()),
             plain("openai", "OpenAI", oauth("Sign in with ChatGPT")),
             plain("poe", "Poe", oauth("Sign in with Poe")),
             Provider {
@@ -131,6 +168,7 @@ fn catalog() -> Catalog {
                     label: "Environment".into(),
                     startable: false,
                     env: vec!["MISTRAL_API_KEY".into()],
+                    questions: Vec::new(),
                 }],
                 ..plain("mistral", "Mistral", Vec::new())
             },
@@ -194,6 +232,15 @@ fn signing(s: &mut State, step: Step, paste: bool) {
         request: None,
         code: TextEdit::default(),
         open_failed: false,
+        start: Some(ftll_protocol::credential::Command::SignIn {
+            integration: "opencode".into(),
+            method: "device".into(),
+            machine: None,
+            answers: Default::default(),
+            label: None,
+            scope: Default::default(),
+            account: None,
+        }),
     });
 }
 
@@ -325,4 +372,195 @@ pub fn appearance(s: &mut State) {
 pub fn search(s: &mut State) {
     on(s, Page::General);
     s.settings.query = TextEdit::new("branch".to_owned());
+}
+
+// Accounts (BYOK, K1)
+
+fn on_machine(machine: &str, applied: Applied) -> OnMachine {
+    OnMachine {
+        machine: machine.into(),
+        applied,
+        active: false,
+    }
+}
+
+pub(crate) fn account(id: &str, integration: &str, label: &str, kind: Kind) -> credential::Account {
+    credential::Account {
+        id: AccountId(id.into()),
+        integration: integration.into(),
+        method: (kind == Kind::Oauth).then(|| "device".into()),
+        label: label.into(),
+        kind,
+        scope: credential::Scope::All,
+        state: credential::State::Ok,
+        version: 3,
+        created_at: SCENE_EPOCH - 9 * 86_400_000,
+        updated_at: SCENE_EPOCH - 3_600_000,
+        last_used_at: None,
+        expires_at: None,
+        active: false,
+        machines: vec![
+            on_machine("this-mac", Applied::Applied),
+            on_machine("studio", Applied::Applied),
+            on_machine("pi", Applied::Pending),
+        ],
+        endpoint: None,
+        origin: Some("this-mac".into()),
+    }
+}
+
+/// Five accounts across four providers: an Anthropic key, two ChatGPT logins (one waits on a
+/// sign-in, one a machine couldn't take), Copilot, and a company gateway on two machines.
+pub(crate) fn accounts_list() -> Vec<credential::Account> {
+    let used = |hours: i64| Some(SCENE_EPOCH + 4 * 3_600_000 - hours * 3_600_000);
+    vec![
+        credential::Account {
+            active: true,
+            last_used_at: used(1),
+            ..account("acc_work", "anthropic", "Work", Kind::Key)
+        },
+        credential::Account {
+            state: credential::State::NeedsSignIn {
+                reason: "OpenAI refused the refresh token on every machine".into(),
+            },
+            last_used_at: used(30),
+            ..account("acc_pro", "openai", "ChatGPT Pro", Kind::Oauth)
+        },
+        credential::Account {
+            active: true,
+            last_used_at: used(3),
+            machines: vec![
+                on_machine("this-mac", Applied::Applied),
+                on_machine(
+                    "studio",
+                    Applied::Failed {
+                        reason: "its OpenCode is 2.3.1, and this login needs 2.4".into(),
+                    },
+                ),
+                on_machine("pi", Applied::Pending),
+            ],
+            ..account("acc_chatgpt", "openai", "ChatGPT Plus", Kind::Oauth)
+        },
+        credential::Account {
+            active: true,
+            ..account("acc_copilot", "github-copilot", "Work", Kind::Oauth)
+        },
+        credential::Account {
+            active: true,
+            scope: credential::Scope::Machines {
+                machines: vec!["this-mac".into(), "studio".into()],
+            },
+            machines: vec![
+                on_machine("this-mac", Applied::Applied),
+                on_machine("studio", Applied::Applied),
+            ],
+            endpoint: Some(credential::Endpoint {
+                id: "company-gateway".into(),
+                name: "Company gateway".into(),
+                base_url: "https://llm.internal.example.com/v1".into(),
+                models: Vec::new(),
+            }),
+            ..account("acc_gateway", "company-gateway", "Gateway key", Kind::Endpoint)
+        },
+    ]
+}
+
+/// The Accounts page with every state: active, waiting on a sign-in, a machine that failed, one
+/// on its way to an offline machine, an endpoint limited to two machines.
+pub fn accounts(s: &mut State) {
+    on(s, Page::Providers);
+    s.show_accounts_page();
+    s.settings.providers.catalog = Some(catalog());
+    s.settings.accounts.list = Some(accounts_list());
+}
+
+/// Paste a key, for Anthropic, half filled.
+pub fn accounts_add_key(s: &mut State) {
+    accounts(s);
+    s.add_account(Path::Key, Some("anthropic"));
+    s.settings.accounts.label = TextEdit::new("Side projects".to_owned());
+    s.settings.accounts.key = TextEdit::new("sk-ant-api03-scene-not-a-real-key".to_owned()).secure();
+}
+
+/// Sign in to GitHub Copilot, whose method asks where the account lives: Enterprise, with its
+/// address to fill.
+pub fn accounts_sign_in(s: &mut State) {
+    accounts(s);
+    s.add_account(Path::SignIn, Some("github-copilot"));
+    s.pick_account_provider(Some("github-copilot"));
+    s.answer_account_question("deploymentType", "enterprise");
+    s.settings
+        .accounts
+        .answers
+        .insert("enterpriseUrl".into(), TextEdit::new("acme.ghe.com".to_owned()));
+}
+
+/// The sign-in it started, waiting on the device code.
+pub fn accounts_signing_in(s: &mut State) {
+    accounts(s);
+    s.settings.providers.sign_in = Some(Flow {
+        provider: "github-copilot".into(),
+        name: "GitHub Copilot".into(),
+        machine: Some("this-mac".into()),
+        step: Step::Waiting(SignIn {
+            machine: "this-mac".into(),
+            provider: "github-copilot".into(),
+            attempt: "att_scene".into(),
+            url: "https://github.com/login/device".into(),
+            instructions: "Enter code: 8F3C-21DA".into(),
+            code: Some("8F3C-21DA".into()),
+            paste: false,
+            expires_at: SCENE_EPOCH + 900_000,
+        }),
+        request: None,
+        code: TextEdit::default(),
+        open_failed: false,
+        start: None,
+    });
+}
+
+/// A company gateway being added.
+pub fn accounts_endpoint(s: &mut State) {
+    accounts(s);
+    s.add_account(Path::Endpoint, None);
+    let a = &mut s.settings.accounts;
+    a.endpoint_name = TextEdit::new("Team router".to_owned());
+    a.endpoint_url = TextEdit::new("https://router.example.com/v1".to_owned());
+    a.endpoint_models = TextEdit::new("qwen3-coder, glm-4.6".to_owned());
+    a.key = TextEdit::new("rk-scene-not-a-real-key".to_owned()).secure();
+}
+
+/// One account's name, machines and where it is active.
+pub fn accounts_manage(s: &mut State) {
+    accounts(s);
+    s.manage_account(&AccountId("acc_chatgpt".into()));
+}
+
+/// Importing the logins this Mac's OpenCode already has.
+pub fn accounts_import(s: &mut State) {
+    accounts(s);
+    s.add_account(Path::Import, None);
+    s.import_from("this-mac".into());
+    // A scene has no commander: the answer is set here, as it would arrive.
+    s.settings.accounts.local_ask = None;
+    s.settings.accounts.sheet_error = None;
+    s.settings.accounts.local = Some(vec![
+        credential::Local {
+            id: "cred_01".into(),
+            integration: "openrouter".into(),
+            label: "OpenRouter".into(),
+            kind: Kind::Key,
+            active: true,
+            unsupported: None,
+        },
+        credential::Local {
+            id: "cred_02".into(),
+            integration: "amazon-bedrock".into(),
+            label: "AWS profile".into(),
+            kind: Kind::Oauth,
+            active: false,
+            unsupported: Some("Kept by the AWS CLI on this Mac, outside OpenCode: it stays here.".into()),
+        },
+    ]);
+    s.settings.accounts.picked = ["cred_01".to_owned()].into();
 }

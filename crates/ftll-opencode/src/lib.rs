@@ -29,6 +29,8 @@ pub mod coalesce;
 pub mod composer;
 pub mod config;
 pub mod context;
+// BYOK (K1)
+pub mod credentials;
 pub mod held;
 pub mod http;
 pub mod ids;
@@ -532,6 +534,8 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     compact: true,
     rewind: true,
     slash_commands: true,
+    // BYOK (K1)
+    credentials: true,
 };
 
 impl Backend for OpenCode {
@@ -567,6 +571,11 @@ impl Backend for OpenCode {
         action: ftll_protocol::provider::AccountAction,
     ) -> Result<()> {
         providers::account(&self.provider_client()?, provider, account, action).await
+    }
+
+    // BYOK (K1)
+    async fn credentials(&self, op: ftll_backend::CredentialOp) -> Result<ftll_backend::CredentialAnswer> {
+        credentials::run(&self.provider_client()?, op).await
     }
 
     async fn start_session(&self, request: StartSession) -> Result<SessionId> {

@@ -438,6 +438,23 @@ fn scopes_narrow_what_a_client_may_ask_and_hand_out() {
     assert_eq!(refused.code, ErrorCode::Forbidden);
     assert!(refused.message.contains("message.send") && refused.message.contains("operate"));
     reader.allow(&Request::SubscribeShell { after: None }).unwrap();
+    // BYOK (K1): a reader lists accounts by name; adding or removing one needs `admin`, and the
+    // refusal never quotes the key.
+    use ftll_protocol::credential::{self, Secret};
+    let account = |command| Request::Command(ftll_protocol::Command::Account(command));
+    reader.allow(&account(credential::Command::List)).unwrap();
+    let add = account(credential::Command::AddKey {
+        integration: "anthropic".into(),
+        label: "Work".into(),
+        key: Secret::new("sk-scope-test-NEVERSHOWN"),
+        scope: Default::default(),
+    });
+    let remove = account(credential::Command::Remove { id: "acc_1".into() });
+    for change in [&add, &remove] {
+        let refused = reader.allow(change).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Forbidden);
+        assert!(refused.message.contains("admin") && !refused.message.contains("NEVERSHOWN"));
+    }
 
     let operator = f.pair(Role::Client, vec![], None);
     let operator = f
@@ -448,6 +465,7 @@ fn scopes_narrow_what_a_client_may_ask_and_hand_out() {
         device: "x".into(),
     }));
     assert_eq!(operator.allow(&revoke).unwrap_err().code, ErrorCode::Forbidden);
+    assert_eq!(operator.allow(&add).unwrap_err().code, ErrorCode::Forbidden);
 
     // An admin can hand out what it has, not more.
     let admin = f.pair(Role::Client, vec![Scope::Admin], None);

@@ -10,9 +10,14 @@
 //!   made against values someone else changed first is refused; the screen reads them again.
 //!   Each commander page shows them for one place ([`Settings::context`]): everywhere, one
 //!   machine or one project, with where each value comes from and a way back to the level below.
-//! - [`providers`]: providers, accounts and sign-in on one machine. [`tools`]: MCP servers.
+//! - [`accounts`]: the keys, logins and endpoints the commander gives every machine, and
+//!   [`accounts_view`] their page and sheets (`Page::Accounts`, before Providers).
+//! - [`providers`]: providers and models on one machine, and the sign-in flow. [`tools`]: MCP
+//!   servers.
 //! - [`view`]: the screen. [`scenes`]: its named states.
 
+pub mod accounts;
+pub mod accounts_view;
 pub mod providers;
 pub mod scenes;
 pub mod tools;
@@ -58,6 +63,14 @@ pub struct Settings {
     pub error: Option<String>,
     pub providers: providers::Providers,
     pub tools: tools::Tools,
+    pub accounts: accounts::Accounts,
+}
+
+impl Settings {
+    /// Whether the Accounts page is the page Settings shows.
+    pub fn accounts_page(&self) -> bool {
+        self.page == Page::Accounts
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -192,10 +205,21 @@ impl State {
 
     pub fn close_settings(&mut self) {
         self.sidebar.settings = false;
+        self.close_account_sheet();
         self.settings.fields.clear();
         // Palette, keys and notifications: a row recording keys stops.
         self.keys.page = false;
         self.keys.recording = None;
+    }
+
+    /// Opens Settings on the Accounts page.
+    pub fn open_accounts_page(&mut self) {
+        self.open_settings_page(Page::Accounts);
+    }
+
+    /// Shows the Accounts page, leaving any search.
+    pub fn show_accounts_page(&mut self) {
+        self.settings_page(Page::Accounts);
     }
 
     /// Shows `page`, leaving any search.
@@ -208,6 +232,8 @@ impl State {
         match page {
             Page::Providers => self.list_providers(),
             Page::Tools => self.list_tools(),
+            // BYOK (K1)
+            Page::Accounts => self.open_accounts(),
             _ => {}
         }
     }
@@ -365,6 +391,7 @@ impl State {
 
     pub(crate) fn settings_update(&mut self, update: &Update) {
         self.providers_update(update);
+        self.accounts_update(update);
         self.tools_update(update);
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
@@ -436,12 +463,18 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             s.save_tool();
             return true;
         }
+        if s.settings.accounts.sheet.is_some() {
+            s.submit_account_sheet();
+            return true;
+        }
     }
     if !s.sidebar.settings || key.key != rune::Key::Escape {
         return false;
     }
     if s.settings.providers.sign_in.is_some() {
         s.close_sign_in();
+    } else if s.settings.accounts.sheet.is_some() {
+        s.close_account_sheet();
     } else if s.settings.tools.form.is_some() {
         s.settings.tools.form = None;
     } else if !s.settings.query.text.is_empty() {
