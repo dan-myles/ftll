@@ -846,7 +846,9 @@ pub async fn command(
         machine::Command::List
         | machine::Command::Network
         | machine::Command::Rename { .. }
-        | machine::Command::Remirror { .. } => None,
+        | machine::Command::Remirror { .. }
+        // Dogfood follow-ups (F3)
+        | machine::Command::Reach { .. } => None,
         machine::Command::DeviceList => Some(trust.list().map(|devices| Reply::Devices { devices })),
         machine::Command::DevicePair {
             role,

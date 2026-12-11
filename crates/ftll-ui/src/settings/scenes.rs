@@ -358,6 +358,24 @@ pub fn worktrees(s: &mut State) {
 
 pub fn machines(s: &mut State) {
     on(s, Page::Machines);
+    // Dogfood follow-ups (F3): who can reach the commander, as it said.
+    s.machines.reach.network = Some(ftll_protocol::machine::Network {
+        reach: Some(ftll_protocol::machine::Reach::Lan),
+        ..Default::default()
+    });
+}
+
+/// Dogfood follow-ups (F3): started with `--listen`, so the choice shows why it can't change.
+pub fn machines_fixed(s: &mut State) {
+    on(s, Page::Machines);
+    s.machines.reach.network = Some(ftll_protocol::machine::Network {
+        reach: Some(ftll_protocol::machine::Reach::ThisMachine),
+        reach_fixed: Some(
+            "The command line chose where this commander listens (--listen loopback). Start it without --listen to choose here."
+                .into(),
+        ),
+        ..Default::default()
+    });
 }
 
 pub fn keybindings(s: &mut State) {

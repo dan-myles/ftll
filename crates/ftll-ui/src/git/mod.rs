@@ -958,6 +958,16 @@ impl State {
             return;
         };
         self.git.defaults.insert(project.clone(), choice.clone());
+        // Dogfood follow-ups (F3): kept with the window's other choices, so a relaunch starts
+        // the project's next thread where the user last put one.
+        let worktree = !matches!(choice, WorkspaceChoice::Local);
+        let kept = &mut self.keys.remembered.workspaces;
+        if kept.get(&project.0) != Some(&worktree)
+            && (kept.contains_key(&project.0) || kept.len() < crate::keys::WORKSPACES)
+        {
+            kept.insert(project.0.clone(), worktree);
+            self.save_remembered();
+        }
         if !self.workspace_movable()
             || self
                 .git

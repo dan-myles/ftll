@@ -75,6 +75,14 @@ pub const COMMANDS: &[(&str, Cover)] = &[
     ("device.pair", TRUST),
     ("device.approve", TRUST),
     ("device.revoke", TRUST),
+    // Dogfood follow-ups (F3)
+    (
+        "machine.reach",
+        Excluded(
+            "opening the commander to the LAN or the tailnet is a person's decision about their network, as \
+pairing is; agents read it with `machine network`",
+        ),
+    ),
     ("config.secret_set", SECRET),
     (
         "config.apply",

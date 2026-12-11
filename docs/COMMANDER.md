@@ -206,6 +206,13 @@ As built (unit C3):
   record (`0x16`) gets TLS 1.3 (rustls on aws-lc-rs, which prefers a post-quantum key exchange);
   anything else is a plaintext link, admitted only from loopback. `--listen lan` binds `0.0.0.0`,
   `--listen tailscale` the tailnet address and loopback, on the same port.
+- **Chosen in the app (F3).** Without `--listen`, the commander listens where the app last chose
+  (`machine.reach`: this machine only, LAN or Tailscale), kept in `reach.json` in its folder. A
+  change rebinds at once: the old listeners stop accepting (links already open stay), the new ones
+  take the same port, and the iroh endpoint and the commander's relay move with them (iroh links
+  reconnect on their own). If the new address can't be bound, the old one is bound again and the
+  change is refused with the reason. `--listen`, or a listener handed over by a parent, fixes it,
+  and `machine.network` says why (`reach_fixed`).
 - **`Hello.auth` is `<kind>:<secret>`**: `local:`, `token:`, `code:<code>:<token>` or `ask:<token>`.
 - **The device makes its token** and sends it with the code, instead of the commander answering
   with one. The commander still stores only its hash, the secret crosses the wire once, and a

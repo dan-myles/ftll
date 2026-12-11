@@ -96,6 +96,19 @@ pub async fn command(
         Command::Machine(machine::Command::Network) => Ok(Reply::Network {
             network: crate::network::status(commander),
         }),
+        // Dogfood follow-ups (F3)
+        Command::Machine(machine::Command::Reach { reach }) => {
+            let Some(listening) = commander.reach() else {
+                return Err(RpcError::new(
+                    ErrorCode::Unsupported,
+                    "This commander isn't listening on a network port.",
+                ));
+            };
+            listening.set(commander, reach).await?;
+            Ok(Reply::Network {
+                network: crate::network::status(commander),
+            })
+        }
         // Fleet UI
         Command::Machine(machine::Command::Rename { machine, name }) => {
             let label =

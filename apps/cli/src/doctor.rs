@@ -590,10 +590,13 @@ struct Services {
 fn services(label: Option<&str>) -> Services {
     let labels: Vec<String> = match label {
         Some(label) => vec![label.to_owned()],
-        None => service::Role::ALL
-            .iter()
-            .map(|role| role.default_label())
-            .collect(),
+        // Dogfood follow-ups (F3): each role's default label, and any other an install named.
+        None => service::installed_labels().unwrap_or_else(|_| {
+            service::Role::ALL
+                .iter()
+                .map(|role| role.default_label())
+                .collect()
+        }),
     };
     let mut services = Services {
         findings: Vec::new(),

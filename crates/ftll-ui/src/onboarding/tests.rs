@@ -223,6 +223,19 @@ fn keys_alone_walk_every_step_and_each_sends_its_command() {
         scan_id,
         Reply::Setup(setup::Reply::Scan { scan: scan() }),
     );
+    // F3: none, all, and a tool's group at once, before one item by hand.
+    rt.click("found-select-none");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.onboarding.kept.is_empty());
+    rt.click("found-group-claude-code");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.onboarding.kept.len(), 2, "the group's select all");
+    rt.click("found-group-claude-code");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.onboarding.kept.is_empty(), "and its select none");
+    rt.click("found-select-all");
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.onboarding.kept.len(), 2);
     rt.click("found-skill:review");
     rt.frame(1.0 / 60.0);
     enter(&mut rt);
@@ -349,6 +362,8 @@ fn a_restart_resumes_at_the_saved_step() {
             text: "forge is the commander".into(),
         }],
         saved: Some(1),
+        // F3: the commander names its folder; the copy follows it, not a fixed `~/.ftll`.
+        folder: Some("~/ftll-dogfood".into()),
     };
     reply(
         &mut rt,
@@ -358,6 +373,7 @@ fn a_restart_resumes_at_the_saved_step() {
     assert!(rt.state.onboarding.open);
     assert_eq!(rt.state.onboarding.step, Step::Tools);
     assert!(rt.find("ledger-1").is_some());
+    assert_eq!(rt.state.onboarding.folder(), "~/ftll-dogfood");
     assert!(
         rec.asked()
             .contains(&Command::Executor(ftll_protocol::executor::Command::Status)),
@@ -388,6 +404,7 @@ fn a_restart_resumes_at_the_saved_step() {
             text: "app is the first project".into(),
         }],
         saved: Some(1),
+        folder: None,
     };
     rt.update(|s: &mut State, _| {
         s.apply(Update::Connected {
@@ -479,6 +496,35 @@ fn a_failing_agent_check_offers_its_fix_and_reports_its_failure() {
 
 /// Stopping the wait drops the import's late answer: the step shows nothing was confirmed as
 /// copied, sends nothing more, and a new import can start.
+/// F3: ⌘. skips the import while its scan still reads, and the scan's late answer is dropped.
+#[test]
+fn skipping_works_while_the_scan_reads() {
+    let (mut rt, rec) = runtime(|s| {
+        connected(s);
+        s.onboarding.open = true;
+    });
+    rt.update(|s, _| s.onboarding_go(Step::Import));
+    rt.frame(1.0 / 60.0);
+    let scan_id = rec.id_of(|c| matches!(c, Command::Setup(setup::Command::ImportScan { .. })));
+    assert!(rt.state.onboarding.scanning.busy());
+    let cmd = Mods {
+        cmd: true,
+        ..Mods::default()
+    };
+    key(&mut rt, Key::Command('.'), cmd);
+    assert_eq!(rt.state.onboarding.step, Step::Tools);
+    assert_eq!(
+        rt.state.onboarding.fact(Step::Import),
+        Some("Nothing brought over")
+    );
+    reply(
+        &mut rt,
+        scan_id,
+        Reply::Setup(setup::Reply::Scan { scan: scan() }),
+    );
+    assert!(rt.state.onboarding.scan.is_none(), "the late scan is dropped");
+}
+
 #[test]
 fn a_cancelled_import_ignores_its_late_answer() {
     let (mut rt, rec) = runtime(|s| {
@@ -634,4 +680,85 @@ fn set_up_again_is_an_action() {
     rt.update(move |s: &mut State, tx| run(s, tx));
     assert!(rt.state.onboarding.open);
     assert_eq!(rt.state.onboarding.step, Step::Commander);
+}
+
+/// F3: "Add another machine" makes a link only once other machines can reach the commander.
+/// Choosing the LAN there asks the commander to listen on it; the link shows once it does. Where
+/// the command line chose, the choice shows why and takes no press.
+#[test]
+fn a_machine_can_be_added_once_the_lan_or_tailnet_reaches_the_commander() {
+    use ftll_protocol::machine::{self, Network, Reach};
+    let (mut rt, rec) = runtime(|s| {
+        connected(s);
+        s.onboarding.open = true;
+    });
+    rt.update(|s, _| s.onboarding_go(Step::Machines));
+    rt.frame(1.0 / 60.0);
+    let read = rec.id_of(|c| matches!(c, Command::Machine(machine::Command::Network)));
+    let network = |reach, fixed: Option<&str>| Network {
+        reach: Some(reach),
+        reach_fixed: fixed.map(str::to_owned),
+        ..Network::default()
+    };
+    reply(
+        &mut rt,
+        read,
+        Reply::Network {
+            network: network(Reach::ThisMachine, None),
+        },
+    );
+    assert!(
+        rt.find("machine-reach-needed").is_some(),
+        "the step says what to turn on"
+    );
+    assert!(rt.find("machine-add").is_none(), "no link that can't work");
+    // The last step: Finish and Back, no skip beside them.
+    assert!(rt.find("onboarding-continue").is_some() && rt.find("onboarding-back").is_some());
+    assert!(rt.find("onboarding-skip").is_none());
+
+    rt.click("reach-LAN");
+    rt.frame(1.0 / 60.0);
+    let set = rec.id_of(|c| matches!(c, Command::Machine(machine::Command::Reach { reach: Reach::Lan })));
+    assert!(
+        rt.find("machine-add").is_none(),
+        "not until the commander listens there"
+    );
+    reply(
+        &mut rt,
+        set,
+        Reply::Network {
+            network: network(Reach::Lan, None),
+        },
+    );
+    rt.click("machine-add");
+    rt.frame(1.0 / 60.0);
+    assert!(matches!(
+        rec.asked().last(),
+        Some(Command::Machine(machine::Command::DevicePair { .. }))
+    ));
+
+    // Started with --listen: the choice shows where, says why, and sends nothing.
+    let (mut rt, rec) = runtime(|s| {
+        connected(s);
+        s.onboarding.open = true;
+    });
+    rt.update(|s, _| s.onboarding_go(Step::Machines));
+    rt.frame(1.0 / 60.0);
+    let read = rec.id_of(|c| matches!(c, Command::Machine(machine::Command::Network)));
+    let why = "The command line chose where this commander listens (--listen loopback).";
+    reply(
+        &mut rt,
+        read,
+        Reply::Network {
+            network: network(Reach::ThisMachine, Some(why)),
+        },
+    );
+    rt.click("reach-LAN");
+    rt.frame(1.0 / 60.0);
+    assert!(
+        !rec.asked()
+            .iter()
+            .any(|c| matches!(c, Command::Machine(machine::Command::Reach { .. })))
+    );
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(why)));
 }

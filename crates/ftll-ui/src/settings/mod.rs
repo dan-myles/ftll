@@ -18,6 +18,8 @@
 
 pub mod accounts;
 pub mod accounts_view;
+// Dogfood follow-ups (F3)
+pub mod first_model;
 pub mod providers;
 pub mod scenes;
 pub mod tools;
@@ -64,6 +66,8 @@ pub struct Settings {
     pub providers: providers::Providers,
     pub tools: tools::Tools,
     pub accounts: accounts::Accounts,
+    // Dogfood follow-ups (F3)
+    pub first_model: first_model::FirstModel,
 }
 
 impl Settings {
@@ -234,6 +238,8 @@ impl State {
             Page::Tools => self.list_tools(),
             // BYOK (K1)
             Page::Accounts => self.open_accounts(),
+            // Dogfood follow-ups (F3): who can reach the commander.
+            Page::Machines => self.read_reach(),
             _ => {}
         }
     }

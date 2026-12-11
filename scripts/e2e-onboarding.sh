@@ -80,4 +80,7 @@ grep -q '"text":"Brought 3 items from o1-e2e"' <(sqlite3 "$db" "SELECT json FROM
 [ "$(sqlite3 "$sat" "SELECT count(*) FROM threads")" = 1 ]
 # The first thread works in a worktree beside the folder, the default onboarding sets.
 [ "$(sqlite3 "$sat" "SELECT json_extract(json, '$.workspace.worktree') FROM threads")" = 1 ]
+# F3: onboarding let the LAN reach the commander, live and kept for its next start.
+grep -q '"lan"' "$root/data/commander/reach.json"
+kill -0 "$up"
 echo "e2e-onboarding: ok"

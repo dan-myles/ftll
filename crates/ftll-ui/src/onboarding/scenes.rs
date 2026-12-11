@@ -334,13 +334,29 @@ pub fn project_chosen(s: &mut State) {
     s.onboarding.project = Some(p);
 }
 
+/// Dogfood follow-ups (F3): who can reach the commander, as it said.
+fn reach(s: &mut State, reach: ftll_protocol::machine::Reach) {
+    s.machines.reach.network = Some(ftll_protocol::machine::Network {
+        reach: Some(reach),
+        ..Default::default()
+    });
+}
+
+/// "Add another machine" while only this Mac reaches the commander: what to turn on, no link.
 pub fn machines(s: &mut State) {
     base(s, Step::Machines, &[COMMANDER, AGENT, IMPORT, TOOLS, PROJECT]);
     s.onboarding.project = Some(ftll_project());
+    reach(s, ftll_protocol::machine::Reach::ThisMachine);
+}
+
+/// The LAN reaches it: a link can be made.
+pub fn machines_lan(s: &mut State) {
+    machines(s);
+    reach(s, ftll_protocol::machine::Reach::Lan);
 }
 
 pub fn machines_pairing(s: &mut State) {
-    machines(s);
+    machines_lan(s);
     let expires = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -380,6 +396,32 @@ pub fn accounts(s: &mut State) {
     s.add_account(crate::settings::accounts::Path::SignIn, None);
     s.settings.accounts.list = Some(Vec::new());
     s.settings.providers.catalog = Some(crate::settings::scenes::catalog());
+}
+
+/// Dogfood follow-ups (F3): the first account, an endpoint, made its first model the default,
+/// and the step says so.
+pub fn accounts_first_model(s: &mut State) {
+    accounts(s);
+    let mut gateway = crate::settings::scenes::account(
+        "acc_gateway",
+        "gateway",
+        "gateway",
+        ftll_protocol::credential::Kind::Endpoint,
+    );
+    gateway.endpoint = Some(ftll_protocol::credential::Endpoint {
+        id: "gateway".into(),
+        name: "gateway".into(),
+        base_url: "https://gateway.example.com/v1".into(),
+        models: vec![ftll_protocol::credential::EndpointModel {
+            id: "claude-haiku-5-5".into(),
+            name: String::new(),
+        }],
+    });
+    gateway.machines.truncate(1);
+    s.settings.accounts.list = Some(vec![gateway]);
+    s.settings.first_model = crate::settings::first_model::FirstModel::Set {
+        model: "gateway/claude-haiku-5-5".into(),
+    };
 }
 
 /// One account connected, and a key being pasted for another provider.

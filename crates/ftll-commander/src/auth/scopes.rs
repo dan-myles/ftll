@@ -130,7 +130,9 @@ fn command_scope(command: &Command) -> Scope {
             // Fleet UI
             | machine::Command::Rename { .. }
             // Recovery
-            | machine::Command::Remirror { .. } => Scope::Admin,
+            | machine::Command::Remirror { .. }
+            // Dogfood follow-ups (F3)
+            | machine::Command::Reach { .. } => Scope::Admin,
         },
         // Loadouts: reading needs `read`; changing loadouts, assignments or secrets needs `admin`.
         Command::Config(command) if command.changes() => Scope::Admin,

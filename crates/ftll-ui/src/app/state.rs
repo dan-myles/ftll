@@ -84,8 +84,13 @@ impl State {
         self.offline_update(&update);
         // Fleet UI: answers to pairing, approval, revocation and renames.
         self.machines_update(&update);
+        // Dogfood follow-ups (F3): who can reach the commander.
+        self.reach_update(&update);
         // Settings and providers: the commander's values, providers and tools.
         self.settings_update(&update);
+        // Dogfood follow-ups (F3): the first account's model, once what it needs is here.
+        self.first_model_update(&update);
+        self.first_model_step();
         // Composer
         match &update {
             Update::Replied { request, reply } => self.composer_reply(request, Some(reply)),
@@ -332,6 +337,11 @@ impl State {
         }
         self.selected = Some(thread);
         self.composer.reset();
+        // Dogfood follow-ups (F3): an opened thread's composer takes the keys, as T3's does,
+        // however it was opened (a row, ⌘K, a search hit, the Inbox, a notification), so a
+        // card's ↵, ⇧↵ and esc work at once. The field's model focus wins over where the press
+        // or a closing palette leaves focus.
+        self.composer.draft.focused = true;
         composer::opened(self);
         // Transcript
         self.transcript.reset();

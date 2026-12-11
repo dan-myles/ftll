@@ -86,7 +86,20 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             .collect();
         out.push(super::view::card(th, &name, rows).key(format!("accounts-{id}")));
     }
+    // Dogfood follow-ups (F3): the first account made the default model its own.
+    out.extend(super::first_model::line(s).map(|line| first_model_line(th, line)));
     out
+}
+
+/// Dogfood follow-ups (F3): what new threads use since the first account, and where to change it.
+pub fn first_model_line(th: &Theme, line: String) -> El {
+    row()
+        .key("first-model")
+        .w_full()
+        .gap(space::X2)
+        .center_y()
+        .child(parts::mark(th, Status::Done))
+        .child(text::para(th, line, text::UI).color(th.ink2).grow(1.0).shrink())
 }
 
 /// What an account's state says, and its mark: amber only when it waits on the user.

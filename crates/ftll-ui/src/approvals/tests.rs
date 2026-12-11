@@ -684,3 +684,81 @@ fn a_request_arriving_waiting_marks_its_commit_animated() {
         "an answered one doesn't rise in"
     );
 }
+
+/// The approval thread's snapshot again, as the daemon sends it when a thread is watched anew.
+fn reload(rt: &mut Runtime<State>) {
+    rt.update(|s, _| scenes::approval_command(s));
+    rt.frame(1.0 / 60.0);
+}
+
+fn focused(rt: &Runtime<State>) -> Option<String> {
+    rt.elements()
+        .iter()
+        .find(|e| e.focused)
+        .and_then(|e| e.key.clone())
+}
+
+/// Dogfood follow-ups (F3): however a thread opens (a sidebar row, ⌘K, a search hit, an Inbox
+/// line, a notification), its composer has the keys, so the card's ↵ answers at once, without a
+/// click in the composer first. T3 does the same.
+#[test]
+fn opening_a_thread_any_way_gives_its_composer_the_keys_so_the_card_answers_at_once() {
+    let (mut rt, recorder) = runtime(scenes::approval_command);
+    // The palette ranks its rows in the app's poll.
+    rt.poll = Some(crate::app::poll);
+    let away = |rt: &mut Runtime<State>| {
+        rt.update(|s, _| s.open_thread("t-proto".into()));
+        rt.frame(1.0 / 60.0);
+        recorder.take();
+    };
+    let answers = |rt: &mut Runtime<State>, how: &str| {
+        reload(rt);
+        assert_eq!(focused(rt).as_deref(), Some("composer-input"), "{how}");
+        bare(rt, Key::Enter, false);
+        let answered: Vec<Command> = recorder
+            .take()
+            .into_iter()
+            .filter(|c| matches!(c, Command::ApprovalRespond { .. }))
+            .collect();
+        assert_eq!(answered, [approval(ApprovalDecision::Once)], "↵ after {how}");
+    };
+
+    // A row in the sidebar: the press focuses the row, the opened thread's composer wins.
+    away(&mut rt);
+    press(&mut rt, &format!("thread-{THREAD}"));
+    answers(&mut rt, "a sidebar row");
+
+    // ⌘K, the title, ↵: the palette closes and hands focus back, the composer wins.
+    away(&mut rt);
+    chord(&mut rt, Key::Command('k'), false);
+    type_text(&mut rt, "Event log in SQLite");
+    bare(&mut rt, Key::Enter, false);
+    assert_eq!(rt.state.selected.as_ref().map(|t| t.0.as_str()), Some(THREAD));
+    answers(&mut rt, "⌘K");
+
+    // A search hit, an Inbox line and a notification open it the same way.
+    away(&mut rt);
+    rt.update(|s, _| {
+        s.open_hit(&ftll_protocol::SearchHit {
+            thread: THREAD.into(),
+            project: "p-ftll".into(),
+            title: "Event log in SQLite".into(),
+            snippet: None,
+            item: None,
+            field: Default::default(),
+            title_marks: Vec::new(),
+            marks: Vec::new(),
+            machine: None,
+        })
+    });
+    answers(&mut rt, "a search hit");
+    away(&mut rt);
+    rt.update(|s, _| {
+        s.close_entry();
+        s.open_thread(THREAD.into());
+    });
+    answers(&mut rt, "an Inbox line");
+    away(&mut rt);
+    rt.update(|s, _| s.open_notified(&crate::notify::note_id(&THREAD.into())));
+    answers(&mut rt, "a notification");
+}

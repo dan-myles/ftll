@@ -26,6 +26,8 @@ mod e2e_two_satellites;
 mod e2e_visual;
 mod fleet;
 mod perf;
+// Dogfood follow-ups (F3)
+mod reach;
 mod routing;
 mod satellite;
 mod signals;

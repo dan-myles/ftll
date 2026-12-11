@@ -41,6 +41,8 @@ pub fn load(conn: &Connection) -> Result<Option<Progress>> {
 pub fn save(conn: &Connection, progress: &Progress, at: Millis) -> Result<()> {
     let mut kept = progress.clone();
     kept.saved = None;
+    // Dogfood follow-ups (F3): where the commander is, never what a client said it was.
+    kept.folder = None;
     conn.execute(
         "INSERT INTO setup_progress (id, json, at) VALUES (1, ?1, ?2)
          ON CONFLICT (id) DO UPDATE SET json = excluded.json, at = excluded.at",

@@ -579,7 +579,9 @@ fn empty(th: &Theme) -> El {
         th,
         7,
         72.0,
-        "BOARD",
+        // Dogfood follow-ups (F3): the design system's label in sentence case; it draws capitals
+        // only when the user asks for them in Settings.
+        "Board",
         "No tasks yet",
         "The orchestrator breaks the goal into tasks here as it plans, and workers claim them. Ask it for a plan \
          in the chat.",

@@ -20,7 +20,8 @@ use ftll_link::transport::tcp::TcpListener;
 /// The warning on a pairing link when nothing outside this machine can reach it. A sentence, as
 /// the app shows it under the link and `ftll pair` prints it.
 pub const LOOPBACK_ONLY: &str = "Only this machine can use this link: the commander listens on 127.0.0.1 alone. \
-     To pair another machine, start it with --listen lan or --listen tailscale.";
+     To pair another machine, let the LAN or your tailnet reach it in the app (Settings, Machines), or start it \
+     with --listen lan or --listen tailscale.";
 
 /// How long `tailscale ip` may take.
 const TAILSCALE_CLI: Duration = Duration::from_secs(5);
@@ -34,6 +35,16 @@ pub enum Listen {
 }
 
 impl Listen {
+    /// What `--listen` takes for it.
+    pub fn name(&self) -> String {
+        match self {
+            Listen::Loopback => "loopback".into(),
+            Listen::Lan => "lan".into(),
+            Listen::Tailscale => "tailscale".into(),
+            Listen::Addr(ip) => ip.to_string(),
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Self, String> {
         match text {
             "loopback" | "localhost" => Ok(Listen::Loopback),

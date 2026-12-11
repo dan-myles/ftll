@@ -33,6 +33,11 @@ pub const SCENES: &[Scene] = &[
     // BYOK (K1)
     ("ob-accounts", crate::onboarding::scenes::accounts),
     ("ob-accounts-key", crate::onboarding::scenes::accounts_key),
+    // Dogfood follow-ups (F3)
+    (
+        "ob-accounts-first-model",
+        crate::onboarding::scenes::accounts_first_model,
+    ),
     ("ob-import", crate::onboarding::scenes::import),
     ("ob-import-copying", crate::onboarding::scenes::import_copying),
     ("ob-import-done", crate::onboarding::scenes::import_done),
@@ -42,6 +47,8 @@ pub const SCENES: &[Scene] = &[
     ("ob-project", crate::onboarding::scenes::project),
     ("ob-project-chosen", crate::onboarding::scenes::project_chosen),
     ("ob-machines", crate::onboarding::scenes::machines),
+    // Dogfood follow-ups (F3)
+    ("ob-machines-lan", crate::onboarding::scenes::machines_lan),
     ("ob-machines-pairing", crate::onboarding::scenes::machines_pairing),
     ("ob-done", crate::onboarding::scenes::done),
     ("empty", empty),
@@ -256,6 +263,8 @@ pub const SCENES: &[Scene] = &[
     ("settings-diffs", crate::settings::scenes::diffs),
     ("settings-worktrees", crate::settings::scenes::worktrees),
     ("settings-machines", crate::settings::scenes::machines),
+    // Dogfood follow-ups (F3)
+    ("settings-machines-fixed", crate::settings::scenes::machines_fixed),
     ("settings-keybindings", crate::settings::scenes::keybindings),
     ("settings-appearance", crate::settings::scenes::appearance),
     ("settings-search", crate::settings::scenes::search),

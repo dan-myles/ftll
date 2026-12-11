@@ -12,6 +12,8 @@
 //!   their scopes, pairing codes, approval and revocation.
 //! - [`listen`]: where the commander listens (`--listen lan|tailscale|ADDR`).
 //! - [`network`]: iroh, its relay mode (`--relay auto|commander|n0|URL|off`), and each link's route.
+//! - [`reach`]: who can reach it (this machine, the LAN, the tailnet), chosen in the app and
+//!   changed while it runs.
 //! - [`relay`]: the commander's own iroh relay, run in this process.
 //! - [`core`]: the state and every change to it, in SQLite, synchronous.
 //! - [`registry`]: machines, their status and load.
@@ -54,6 +56,8 @@ pub mod outbox;
 pub mod placement;
 // Outbox and the decision queue
 pub mod queue;
+// Dogfood follow-ups (F3)
+pub mod reach;
 pub mod registry;
 pub mod relay;
 // Automations
@@ -143,7 +147,14 @@ pub fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
     let lock = lock(&config.data_dir)?;
     let commander = Commander::open(&config.data_dir, config.name.clone()).await?;
-    let served = listen_and_serve(commander, &config.listen, config.port, &config.network, listening).await;
+    let served = listen_and_serve(
+        commander,
+        config.listen.as_ref(),
+        config.port,
+        &config.network,
+        listening,
+    )
+    .await;
     drop(lock);
     served
 }
@@ -152,11 +163,15 @@ pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io:
 /// address, and serves until a listener fails. `ftll commander` and `ftll up` both run on it.
 pub async fn listen_and_serve(
     commander: std::sync::Arc<Commander>,
-    listen: &Listen,
+    listen: Option<&Listen>,
     port: u16,
     network: &network::Settings,
     listening: impl FnOnce(SocketAddr),
 ) -> std::io::Result<()> {
+    // Dogfood follow-ups (F3): `--listen` when given, else what the app chose last.
+    let dir = commander.read(|core| core.dir().to_path_buf()).await;
+    let (listen, fixed) = reach::at_start(&dir, listen);
+    let listen = &listen;
     let bound = listen::bind(listen, port).await?;
     commander
         .trust()
@@ -187,16 +202,13 @@ pub async fn listen_and_serve(
         log = %commander.log(),
         "ftll commander listening"
     );
-    listening(bound.local);
-    let mut serving = tokio::task::JoinSet::new();
-    for listener in bound.listeners {
-        serving.spawn(commander.clone().serve(listener));
-    }
-    match serving.join_next().await {
-        Some(Ok(served)) => served,
-        Some(Err(error)) => Err(std::io::Error::other(error)),
-        None => Ok(()),
-    }
+    let local = bound.local;
+    // Dogfood follow-ups (F3): the accept loops belong to the reach, which can move them.
+    let (reach, mut failures) = reach::Reach::serve(&commander, dir, listen.clone(), fixed, bound);
+    commander.set_reach(reach);
+    listening(local);
+    // Until a listener fails.
+    failures.recv().await.unwrap_or(Ok(()))
 }
 
 #[cfg(all(test, unix))]

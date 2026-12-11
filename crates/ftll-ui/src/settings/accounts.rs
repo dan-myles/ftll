@@ -714,8 +714,11 @@ impl State {
                 a.loading = None;
                 match outcome {
                     Ok(Reply::Account(credential::Reply::Accounts { accounts })) => {
+                        let before_empty = a.list.as_ref().is_some_and(Vec::is_empty);
                         a.list = Some(accounts.clone());
                         a.error = None;
+                        // Dogfood follow-ups (F3): the first account may set the default model.
+                        self.first_model_listed(before_empty);
                     }
                     Ok(_) => {}
                     Err(error) => a.error = Some(sentence(&error.message)),
@@ -814,6 +817,52 @@ pub fn kind_words(kind: Kind) -> &'static str {
         Kind::Key => "API key",
         Kind::Oauth => "Subscription",
         Kind::Endpoint => "Endpoint",
+    }
+}
+
+/// Dogfood follow-ups (F3): the model an account gives: an endpoint's first, else its provider's
+/// first in the machine's catalog, once listed.
+pub fn model_of(s: &State, account: &Account) -> Option<String> {
+    if let Some(endpoint) = &account.endpoint {
+        return endpoint
+            .models
+            .first()
+            .map(|m| format!("{}/{}", endpoint.id, m.id));
+    }
+    let provider = catalog_provider(s, &account.integration)?;
+    provider.models.first().map(|m| provider.model_ref(m))
+}
+
+/// Dogfood follow-ups (F3): an account's state in a few words: ready, still going to the
+/// machines, or what it waits on.
+pub fn state_words(account: &Account) -> &'static str {
+    match &account.state {
+        Standing::Ok if account.machines.iter().any(|m| m.applied == Applied::Pending) => {
+            "going to the machines"
+        }
+        Standing::Ok => "ready",
+        Standing::Expiring => "login expires soon",
+        Standing::NeedsSignIn { .. } => "needs signing in",
+        Standing::Rejected { .. } => "refused by the provider",
+    }
+}
+
+/// Dogfood follow-ups (F3): an account on one line, as the other rows of a step read: its label
+/// (when it isn't the provider's name), kind, state and the model it gives. "Work, API key,
+/// ready, anthropic/claude-haiku-5-5".
+pub fn summary(s: &State, account: &Account) -> String {
+    let mut parts = Vec::with_capacity(4);
+    if account.label != provider_name(s, &account.integration) {
+        parts.push(account.label.clone());
+    }
+    parts.push(kind_noun(account.kind).to_owned());
+    parts.push(state_words(account).to_owned());
+    parts.extend(model_of(s, account));
+    let line = parts.join(", ");
+    let mut chars = line.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => line,
     }
 }
 

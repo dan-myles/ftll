@@ -173,6 +173,11 @@ pub trait Forge: Send + Sync {
 
     /// Opens a pull request and returns its URL.
     fn create<'a>(&'a self, dir: &'a Path, new: NewPr<'a>) -> BoxFuture<'a, Result<String, ForgeError>>;
+
+    /// Dogfood follow-ups (F3): whether the repository in `dir` is on this forge, so a "Commit,
+    /// push & PR" says it can't open the pull request before it commits anything. An error says
+    /// why in a sentence.
+    fn serves<'a>(&'a self, dir: &'a Path) -> BoxFuture<'a, Result<(), ForgeError>>;
 }
 
 /// GitHub through `gh`.
@@ -309,6 +314,20 @@ impl Forge for Gh {
                 .map(str::to_owned)
                 .ok_or_else(|| ForgeError::Failed("gh made the pull request but printed no URL".into()))
         })
+    }
+
+    fn serves<'a>(&'a self, dir: &'a Path) -> BoxFuture<'a, Result<(), ForgeError>> {
+        Box::pin(self.repo(dir))
+    }
+}
+
+impl Gh {
+    /// `gh repo view` finds the repository from the remotes before it asks GitHub anything, so a
+    /// repository off GitHub fails at once, in gh's words that [`first_line`] makes a sentence of.
+    async fn repo(&self, dir: &Path) -> Result<(), ForgeError> {
+        self.run(Some(dir), &["repo", "view", "--json", "url", "--jq", ".url"])
+            .await
+            .map(drop)
     }
 }
 

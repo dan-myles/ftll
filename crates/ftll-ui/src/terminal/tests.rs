@@ -100,6 +100,9 @@ fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Machine>) {
     let mut state = State::default();
     scene(&mut state);
     state.outbox = Some(machine.clone());
+    state
+        .terminal
+        .set_waker(Arc::new(|| WOKEN.with_wake(|n| *n += 1)));
     let mut rt = Runtime::new(
         state,
         crate::view,
@@ -121,13 +124,46 @@ fn frames(rt: &mut Runtime<State>, n: usize) {
     }
 }
 
-/// Runs frames until `done`, as a parse thread may take a moment.
+/// Every parse thread's wakes, as the app's waker would see them: a count and a signal.
+struct Wakes {
+    count: Mutex<u64>,
+    signal: std::sync::Condvar,
+}
+
+impl Wakes {
+    fn with_wake(&self, f: impl FnOnce(&mut u64)) {
+        f(&mut self.count.lock().unwrap());
+        self.signal.notify_all();
+    }
+}
+
+static WOKEN: Wakes = Wakes {
+    count: Mutex::new(0),
+    signal: std::sync::Condvar::new(),
+};
+
+/// Runs frames until `done`. Between frames it waits for a parse thread to wake the app, as the
+/// app does, so a loaded machine only makes it slower: only a real hang reaches the 60 s limit.
 fn until(rt: &mut Runtime<State>, what: &str, done: impl Fn(&Runtime<State>) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !done(rt) {
-        assert!(Instant::now() < deadline, "waiting for {what}");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let seen = *WOKEN.count.lock().unwrap();
         rt.frame(1.0 / 60.0);
-        std::thread::sleep(Duration::from_millis(2));
+        if done(rt) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "waiting for {what}");
+        // A wake since the count was read ends the wait at once, so none is missed. Tests share
+        // the count, so another test's wake just means one more look; and a condition no parse
+        // thread signals (a listing answered in a frame) gets its next look within a slice.
+        let count = WOKEN.count.lock().unwrap();
+        let slice = Duration::from_millis(10);
+        drop(
+            WOKEN
+                .signal
+                .wait_timeout_while(count, slice, |n| *n == seen)
+                .unwrap(),
+        );
     }
 }
 

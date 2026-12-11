@@ -154,7 +154,9 @@ use serde::{Deserialize, Serialize};
 /// `artifact.blob` uplink request.
 /// 43: projects and scripts: `scripts.*`, `clone.*`, `git.pull`, `git.init`, `git.restore_plan`,
 /// `git.restore` and `git.restore_undo` with their replies.
-pub const PROTOCOL_VERSION: u32 = 43;
+/// 44: who can reach the commander: `machine.reach`, and `Network::reach` and `reach_fixed`;
+/// onboarding's `Progress::folder`.
+pub const PROTOCOL_VERSION: u32 = 44;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

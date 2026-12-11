@@ -747,3 +747,102 @@ fn mcp_servers_are_added_assigned_and_removed_through_the_commander() {
         })
     );
 }
+
+/// Dogfood follow-ups (F3): the first account connected while new threads still use the free
+/// fallback makes its first model the default, and the page says so. A model someone picked
+/// first stays, including one picked while the change was on its way.
+#[test]
+fn the_first_account_makes_its_first_model_the_default_but_never_replaces_a_pick() {
+    let is_set = |c: &Command| matches!(c, Command::Settings(settings::Command::Set { key, .. }) if key == "models.default");
+    // The first account arrives where there was none: anthropic's first model becomes the default.
+    let first = |rt: &mut Runtime<State>, recorder: &Recorder| {
+        accounts_page(rt, recorder, Vec::new());
+        rt.update(|s: &mut State, _| s.list_accounts());
+        step(rt);
+        let (list, _) = recorder.find(|c| matches!(c, Command::Account(credential::Command::List)));
+        answer(
+            rt,
+            list,
+            Ok(Reply::Account(credential::Reply::Accounts {
+                accounts: vec![account("acc_work", "Work", credential::Kind::Key)],
+            })),
+        );
+        // The machine's catalog again, now the account is there.
+        let (providers, _) = recorder.last();
+        assert!(matches!(
+            recorder.last().1,
+            Command::Provider(provider::Command::List { .. })
+        ));
+        answer(
+            rt,
+            providers,
+            Ok(Reply::Provider(provider::Reply::Catalog { catalog: catalog() })),
+        );
+        recorder.find(|c| matches!(c, Command::Settings(settings::Command::Get)))
+    };
+    let (mut rt, recorder, _) = runtime(fleet);
+    let (get, _) = first(&mut rt, &recorder);
+    values(
+        &mut rt,
+        get,
+        Values {
+            rev: 4,
+            ..Values::default()
+        },
+    );
+    let (set, command) = recorder.find(is_set);
+    assert_eq!(
+        command,
+        Command::Settings(settings::Command::Set {
+            key: "models.default".into(),
+            level: Level::Global,
+            value: Some(json!("anthropic/claude")),
+            expect: Some(4),
+        })
+    );
+    let mut now = Values::default();
+    now.put("models.default", Level::Global, Some(json!("anthropic/claude")));
+    now.rev = 5;
+    values(&mut rt, set, now);
+    let line = rt.find("first-model").expect("the line shows");
+    assert!(
+        rt.elements().iter().any(|e| e.text.as_deref()
+            == Some("New threads use claude. Change it in Settings, Providers and models.")),
+        "{line:?}"
+    );
+
+    // A default already picked on the commander stays.
+    let (mut rt, recorder, _) = runtime(fleet);
+    let (get, _) = first(&mut rt, &recorder);
+    let mut picked = Values::default();
+    picked.put("models.default", Level::Global, Some(json!("anthropic/opus")));
+    picked.rev = 4;
+    values(&mut rt, get, picked);
+    assert!(!recorder.0.lock().unwrap().iter().any(is_set));
+    assert!(rt.find("first-model").is_none());
+
+    // A pick made while the set was on its way refuses it; read again, the pick stays.
+    let (mut rt, recorder, _) = runtime(fleet);
+    let (get, _) = first(&mut rt, &recorder);
+    values(
+        &mut rt,
+        get,
+        Values {
+            rev: 4,
+            ..Values::default()
+        },
+    );
+    let (set, _) = recorder.find(is_set);
+    answer(
+        &mut rt,
+        set,
+        Err(RpcError::new(ErrorCode::Conflict, "the settings changed")),
+    );
+    let (again, _) = recorder.find(|c| matches!(c, Command::Settings(settings::Command::Get)));
+    let mut picked = Values::default();
+    picked.put("models.default", Level::Global, Some(json!("anthropic/opus")));
+    picked.rev = 5;
+    values(&mut rt, again, picked);
+    assert_eq!(recorder.0.lock().unwrap().iter().filter(|c| is_set(c)).count(), 1);
+    assert!(rt.find("first-model").is_none());
+}

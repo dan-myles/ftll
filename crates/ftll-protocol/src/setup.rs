@@ -90,6 +90,11 @@ pub struct Progress {
     /// When it was last saved; `None` when it never was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved: Option<crate::Millis>,
+    // Dogfood follow-ups (F3)
+    /// The commander's FTLL folder as onboarding names it (`~/.ftll`, or `FTLL_DATA_DIR`), filled
+    /// in replies; a saved progress never keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 impl Progress {
@@ -350,6 +355,7 @@ mod tests {
                     text: "stapler is the commander".into(),
                 }],
                 saved: Some(1),
+                folder: Some("~/.ftll".into()),
             },
         });
         let text = serde_json::to_string(&reply).unwrap();

@@ -893,8 +893,9 @@ mod actions {
 
     /// A fake `gh` in `dir`: it logs each call to `calls`, is signed in while `authed` exists (as
     /// the login in `login`), answers `pr view` with `view.json` (none while it's missing), fails
-    /// every call while `fail` exists and hits the rate limit while `rate` does, and on `pr create`
-    /// moves `created.json` to `view.json` and prints its URL.
+    /// every call while `fail` exists and hits the rate limit while `rate` does, finds no GitHub
+    /// remote while `offhub` does, and on `pr create` moves `created.json` to `view.json` and
+    /// prints its URL.
     struct FakeGh {
         dir: PathBuf,
     }
@@ -909,6 +910,11 @@ mod actions {
         if [ -f "$d/authed" ]; then echo "Logged in"; exit 0; fi
         echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2; exit 1 ;;
       "api user") cat "$d/login"; exit 0 ;;
+      "repo view")
+        if [ -f "$d/offhub" ]; then
+          echo "none of the git remotes configured for this repository point to a known GitHub host." >&2; exit 1
+        fi
+        echo "https://github.com/o/app"; exit 0 ;;
       "pr view")
         if [ -f "$d/view.json" ]; then cat "$d/view.json"; exit 0; fi
         echo "no pull requests found for branch \"$3\"" >&2; exit 1 ;;
@@ -1218,6 +1224,23 @@ mod actions {
             matches!(again, Ok(Reply::GitActionDone { ref done }) if done.commit.is_none() && done.pushed.is_none() && done.pr.is_some())
         );
         assert_eq!(gh.count("pr create"), 1);
+
+        // F3: a repository whose remotes aren't on GitHub says so before anything is committed.
+        gh.set("offhub", true);
+        write(&work, "src/d.rs", "fn d() {}\n");
+        let commits = sh(&work, &["rev-list", "--count", "HEAD"]);
+        let refused = act(
+            &mut client,
+            &thread,
+            GitAction::CommitPushPr,
+            commit("Add d"),
+            pr_text(),
+        )
+        .await
+        .unwrap_err();
+        assert!(refused.message.contains("aren't on GitHub"), "{refused:?}");
+        assert!(!refused.message.contains("Committed"), "{refused:?}");
+        assert_eq!(sh(&work, &["rev-list", "--count", "HEAD"]), commits);
         daemon.stop();
     }
 

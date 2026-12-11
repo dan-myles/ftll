@@ -92,10 +92,15 @@ pub struct Remembered {
     /// The right panel's last tab and dragged width.
     pub panel_tab: Option<String>,
     pub panel_width: Option<u32>,
+    // Dogfood follow-ups (F3)
+    /// Where each project's new threads start, as last chosen there: `true` in a worktree.
+    pub workspaces: std::collections::BTreeMap<String, bool>,
 }
 
 /// At most this many recent picks are kept.
 pub const RECENTS: usize = 12;
+/// At most this many projects' workspace choices are kept (F3).
+pub const WORKSPACES: usize = 512;
 
 impl Remembered {
     pub fn parse(text: &str) -> Self {
@@ -137,12 +142,24 @@ impl Remembered {
             .and_then(|p| p.get("width"))
             .and_then(Value::as_u64)
             .and_then(|w| u32::try_from(w).ok());
+        // Dogfood follow-ups (F3)
+        let workspaces = v
+            .get("workspaces")
+            .and_then(Value::as_object)
+            .map(|m| {
+                m.iter()
+                    .filter_map(|(project, v)| Some((project.clone(), v.as_str()? == "worktree")))
+                    .take(WORKSPACES)
+                    .collect()
+            })
+            .unwrap_or_default();
         Self {
             placement,
             recents,
             scheme,
             panel_tab,
             panel_width,
+            workspaces,
         }
     }
 
@@ -166,6 +183,20 @@ impl Remembered {
                 "panel".into(),
                 json!({ "tab": self.panel_tab, "width": self.panel_width }),
             );
+        }
+        // Dogfood follow-ups (F3)
+        if !self.workspaces.is_empty() {
+            let workspaces: Map<String, Value> = self
+                .workspaces
+                .iter()
+                .map(|(project, worktree)| {
+                    (
+                        project.clone(),
+                        json!(if *worktree { "worktree" } else { "local" }),
+                    )
+                })
+                .collect();
+            m.insert("workspaces".into(), Value::Object(workspaces));
         }
         serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default() + "\n"
     }
@@ -261,6 +292,17 @@ impl State {
             self.git.tab = tab;
         }
         self.panel.width = remembered.panel_width.map(|w| w as f32);
+        // Dogfood follow-ups (F3): each project's workspace choice outlives the app.
+        for (project, worktree) in &remembered.workspaces {
+            let choice = if *worktree {
+                ftll_protocol::WorkspaceChoice::NewWorktree { base: None }
+            } else {
+                ftll_protocol::WorkspaceChoice::Local
+            };
+            self.git
+                .defaults
+                .insert(ftll_protocol::ProjectId(project.clone()), choice);
+        }
         self.keys.remembered = remembered;
     }
 

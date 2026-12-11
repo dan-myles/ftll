@@ -87,6 +87,9 @@ pub struct Commander {
     trust: Arc<Trust>,
     /// The iroh endpoint and relay, once `listen_and_serve` starts them.
     network: std::sync::OnceLock<Arc<crate::network::Network>>,
+    // Dogfood follow-ups (F3)
+    /// Where it listens, and changes to it, once `listen_and_serve` binds.
+    reach: std::sync::OnceLock<Arc<crate::reach::Reach>>,
     // Agent tools
     tools: crate::tools::Tools,
     // Loadouts
@@ -160,6 +163,7 @@ impl Commander {
             home_seen: AtomicBool::new(false),
             name: name.into(),
             network: std::sync::OnceLock::new(),
+            reach: std::sync::OnceLock::new(),
             tools: crate::tools::Tools::default(),
             loadouts: crate::loadout::Loadouts::new(&data, core_log),
             executor: Arc::new(crate::executor::Executor::new(&data)),
@@ -209,6 +213,16 @@ impl Commander {
 
     pub(crate) fn set_network(&self, network: Arc<crate::network::Network>) {
         let _ = self.network.set(network);
+    }
+
+    // Dogfood follow-ups (F3)
+    /// Where it listens and who can reach it, once it listens.
+    pub fn reach(&self) -> Option<Arc<crate::reach::Reach>> {
+        self.reach.get().cloned()
+    }
+
+    pub(crate) fn set_reach(&self, reach: Arc<crate::reach::Reach>) {
+        let _ = self.reach.set(reach);
     }
 
     /// Every live link: satellites', and paired apps'.

@@ -211,7 +211,17 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         Page::Machines => out.push(card(
             th,
             "Machines",
-            vec![action_row(
+            vec![
+                // Dogfood follow-ups (F3): who can reach the commander, changed here.
+                col()
+                    .key("settings-reach")
+                    .w_full()
+                    .px(space::X5)
+                    .py(space::X4)
+                    .gap(space::X3)
+                    .child(text::line(th, "Who can reach this commander", text::UI_STRONG).color(th.ink))
+                    .child(crate::machines::reach::control(s, th)),
+                action_row(
                 th,
                 "Open Machines",
                 "Pair machines, see their load and backend, approve devices and connect to another commander.",
@@ -221,7 +231,8 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
                         s.open_machines();
                     },
                 ),
-            )],
+            ),
+            ],
         )),
         // Palette, keys and notifications: their page, as the keys module draws it.
         Page::Keybindings => out.push(crate::keys::settings::page(s, th)),

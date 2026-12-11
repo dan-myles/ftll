@@ -103,7 +103,8 @@ pub fn target_in(config: &Config, keychain: &ftll_keychain::Keychain) -> io::Res
             }))
         }
         (Some(addr), None) if is_loopback(&addr) => {
-            let candidates = pairing::local_token_near(&config.data_dir);
+            let root = crate::config::default_data_dir().ok();
+            let candidates = local_candidates(&config.data_dir, root.as_deref());
             for path in &candidates {
                 if let Some(token) = pairing::read_local_token(path)? {
                     return Ok(Some(Target {
@@ -129,6 +130,19 @@ pub fn target_in(config: &Config, keychain: &ftll_keychain::Keychain) -> io::Res
              `ftll join <link>` here"
         ))),
     }
+}
+
+/// Where the local token of the commander at a loopback address may be: beside or inside the
+/// data folder, then in this machine's FTLL folder `root` (`FTLL_DATA_DIR`, else `~/.ftll`), so
+/// a satellite given a `--data-dir` elsewhere still finds it (dogfood follow-ups, F3).
+fn local_candidates(data_dir: &std::path::Path, root: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
+    let mut candidates = pairing::local_token_near(data_dir);
+    if let Some(path) = root.map(|root| root.join(pairing::COMMANDER_FOLDER).join(pairing::LOCAL_TOKEN))
+        && !candidates.contains(&path)
+    {
+        candidates.push(path);
+    }
+    candidates
 }
 
 #[cfg(test)]
@@ -171,6 +185,14 @@ mod tests {
         let found = target(&config(&dir, Some("127.0.0.1:7420"))).unwrap().unwrap();
         assert_eq!(found.auth, Some(format!("local:{token}")));
         assert_eq!(found.pin, None);
+        // A data folder elsewhere looks in this machine's FTLL folder too, after its own places.
+        let elsewhere = tempfile::tempdir().unwrap();
+        let looked = local_candidates(&elsewhere.path().join("sat2"), Some(root.path()));
+        assert_eq!(
+            looked.last(),
+            Some(&root.path().join("commander").join(pairing::LOCAL_TOKEN))
+        );
+        assert_eq!(looked.len(), 3, "{looked:?}");
     }
 
     #[test]

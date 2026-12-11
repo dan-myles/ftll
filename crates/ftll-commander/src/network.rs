@@ -189,7 +189,14 @@ fn reachability(
 /// The commander's iroh endpoint and relay, while they run.
 pub struct Network {
     endpoint: watch::Sender<Endpoint>,
-    pub relay: Option<Relay>,
+    /// The commander's relay; it moves with the commander's address (dogfood follow-ups, F3).
+    relay: Mutex<Option<Arc<Relay>>>,
+    /// Where it listens and what links name: `auto`'s checks and a rebind read it here.
+    place: Mutex<(Listen, Place)>,
+    /// What `--transport` and `--relay` said, for a rebind.
+    settings: Settings,
+    /// One endpoint change at a time: `auto`'s switch, or a rebind.
+    changing: tokio::sync::Mutex<()>,
     /// What `--relay` asked for.
     pub choice: RelayChoice,
     /// What it means now: never `auto`.
@@ -223,6 +230,60 @@ impl Network {
         self.endpoint.borrow().clone()
     }
 
+    /// The commander's relay, while it runs one.
+    pub fn relay(&self) -> Option<Arc<Relay>> {
+        lock(&self.relay).clone()
+    }
+
+    /// Dogfood follow-ups (F3): moves the endpoint, and the relay with it, to `place` for
+    /// `listen`, on the same UDP port. Links on the old endpoint reconnect to the new one on
+    /// their own, as after `auto` switches relays.
+    pub async fn rebind(
+        self: &Arc<Self>,
+        commander: &Arc<Commander>,
+        listen: Listen,
+        place: Place,
+    ) -> io::Result<()> {
+        let _one = self.changing.lock().await;
+        let settings = &self.settings;
+        if let Some(old) = self.relay() {
+            let port = old.https_addr().map(|a| a.port()).unwrap_or(0);
+            // Its port is free again once it's gone.
+            *lock(&self.relay) = None;
+            drop(old);
+            let relay = match Relay::start(commander.trust().clone(), place.bind, port, place.advertise).await
+            {
+                Ok(relay) => relay,
+                Err(error) if port != 0 => {
+                    tracing::warn!(%error, port, "the relay's port is taken; it takes another");
+                    Relay::start(commander.trust().clone(), place.bind, 0, place.advertise).await?
+                }
+                Err(error) => return Err(error),
+            };
+            *lock(&self.relay) = Some(Arc::new(relay));
+        }
+        let mode = effective(&settings.relay, place.advertise, settings.reachable);
+        let old = self.endpoint();
+        let port = old
+            .bound_sockets()
+            .first()
+            .map(|addr| addr.port())
+            .unwrap_or(place.port);
+        old.close().await;
+        let relay = self.relay();
+        let endpoint = match bind_endpoint(commander, place, &mode, relay.as_deref(), settings, port).await {
+            Ok(endpoint) => endpoint,
+            Err(error) => {
+                tracing::warn!(%error, port, "UDP port taken; the iroh endpoint takes another");
+                bind_endpoint(commander, place, &mode, relay.as_deref(), settings, 0).await?
+            }
+        };
+        self.endpoint.send_replace(endpoint);
+        *lock(&self.place) = (listen, place);
+        announce(commander, self, place, &mode);
+        Ok(())
+    }
+
     /// The relay mode in force now: `commander`, `n0`, a URL or `off`.
     pub fn current(&self) -> RelayChoice {
         lock(&self.current).clone()
@@ -242,7 +303,7 @@ impl Network {
 
     /// What a relay URL a link rides is: the commander's own relay, n0's, or another.
     pub fn relay_kind(&self, url: &str) -> machine::Route {
-        let own = self.relay.as_ref().map(|relay| relay.url().to_string());
+        let own = self.relay().map(|relay| relay.url().to_string());
         let standin = self.n0_standin.as_ref().map(|url| url.to_string());
         let host = url
             .split("://")
@@ -318,14 +379,14 @@ fn announce(commander: &Commander, network: &Network, place: Place, mode: &Relay
         .next()
         .unwrap_or(place.port);
     let addrs = vec![SocketAddr::new(place.advertise, udp)];
-    let hint = match (mode, &network.relay) {
+    let relay = network.relay();
+    let hint = match (mode, &relay) {
         (RelayChoice::Commander, Some(relay)) => RelayHint::Commander(relay.url().clone()),
         (RelayChoice::N0, _) => RelayHint::N0,
         (RelayChoice::Url(url), _) => RelayHint::Public(url.clone()),
         _ => RelayHint::Off,
     };
-    let relay_port = network
-        .relay
+    let relay_port = relay
         .as_ref()
         .and_then(|relay| relay.https_addr())
         .map(|addr| addr.port());
@@ -383,7 +444,10 @@ pub async fn start(
     };
     let network = Arc::new(Network {
         endpoint: watch::channel(endpoint).0,
-        relay,
+        relay: Mutex::new(relay.map(Arc::new)),
+        place: Mutex::new((listen, place)),
+        settings: settings.clone(),
+        changing: tokio::sync::Mutex::new(()),
         choice: settings.relay.clone(),
         current: Mutex::new(mode.clone()),
         relay_url: Mutex::new(None),
@@ -404,13 +468,7 @@ pub async fn start(
     );
     tokio::spawn(accept_loop(commander.clone(), network.endpoint.subscribe()));
     if settings.relay == RelayChoice::Auto {
-        tokio::spawn(recheck(
-            Arc::downgrade(commander),
-            network.clone(),
-            listen,
-            place,
-            settings.clone(),
-        ));
+        tokio::spawn(recheck(Arc::downgrade(commander), network.clone()));
     }
     Ok(network)
 }
@@ -460,13 +518,8 @@ fn advertised_now(listen: &Listen, place: Place) -> IpAddr {
 
 /// `auto`: checks every [`RECHECK`] whether the commander is reachable, and switches the
 /// endpoint's relay when the answer changes.
-async fn recheck(
-    commander: std::sync::Weak<Commander>,
-    network: Arc<Network>,
-    listen: Listen,
-    mut place: Place,
-    settings: Settings,
-) {
+async fn recheck(commander: std::sync::Weak<Commander>, network: Arc<Network>) {
+    let settings = network.settings.clone();
     let mut tick = tokio::time::interval(RECHECK);
     tick.tick().await;
     loop {
@@ -474,6 +527,9 @@ async fn recheck(
         let Some(commander) = commander.upgrade() else {
             return;
         };
+        // Dogfood follow-ups (F3): where it listens now, which a rebind may have moved.
+        let _one = network.changing.lock().await;
+        let (listen, mut place) = lock(&network.place).clone();
         let advertise = advertised_now(&listen, place);
         let mode = effective(&RelayChoice::Auto, advertise, settings.reachable);
         let current = network.current();
@@ -488,6 +544,7 @@ async fn recheck(
             if mode == RelayChoice::Commander { "can" } else { "can't" }
         );
         place.advertise = advertise;
+        *lock(&network.place) = (listen.clone(), place);
         let old = network.endpoint();
         let port = old
             .bound_sockets()
@@ -495,7 +552,8 @@ async fn recheck(
             .map(|addr| addr.port())
             .unwrap_or(place.port);
         old.close().await;
-        match bind_endpoint(&commander, place, &mode, network.relay.as_ref(), &settings, port).await {
+        let relay = network.relay();
+        match bind_endpoint(&commander, place, &mode, relay.as_deref(), &settings, port).await {
             Ok(endpoint) => {
                 network.endpoint.send_replace(endpoint);
                 announce(&commander, &network, place, &mode);
@@ -503,7 +561,7 @@ async fn recheck(
             Err(error) => {
                 tracing::error!(%error, "relay auto: rebinding the endpoint failed; trying the old mode");
                 if let Ok(endpoint) =
-                    bind_endpoint(&commander, place, &current, network.relay.as_ref(), &settings, 0).await
+                    bind_endpoint(&commander, place, &current, relay.as_deref(), &settings, 0).await
                 {
                     network.endpoint.send_replace(endpoint);
                     announce(&commander, &network, place, &current);
@@ -548,6 +606,22 @@ pub fn transport_of(link: &Link) -> &'static str {
 
 /// The commander's network as `machine.network` answers it.
 pub fn status(commander: &Commander) -> machine::Network {
+    // Dogfood follow-ups (F3): who can reach it, and whether the app may change that.
+    let (reach, reach_fixed) = match commander.reach() {
+        Some(reach) => (
+            crate::reach::choice_of(&reach.listen()),
+            reach.fixed().map(str::to_owned),
+        ),
+        None => (None, None),
+    };
+    machine::Network {
+        reach,
+        reach_fixed,
+        ..status_of_links(commander)
+    }
+}
+
+fn status_of_links(commander: &Commander) -> machine::Network {
     let network = commander.network();
     let links = commander
         .live_links()
@@ -600,6 +674,7 @@ pub fn status(commander: &Commander) -> machine::Network {
         addrs: network.addrs().iter().map(SocketAddr::to_string).collect(),
         links,
         warning: network.warning(),
+        ..Default::default()
     }
 }
 

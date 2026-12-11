@@ -427,6 +427,18 @@ fn a_new_thread_moves_to_a_new_worktree_keeping_its_draft() {
         rt.state.new_thread_workspace(&project),
         WorkspaceChoice::NewWorktree { base: None }
     );
+    // F3: and after a relaunch, from what the window kept; other projects keep the device's.
+    let kept = crate::keys::Remembered::parse(&rt.state.keys.remembered.write());
+    let mut relaunched = crate::app::State::default();
+    relaunched.remember(kept);
+    assert_eq!(
+        relaunched.new_thread_workspace(&project),
+        WorkspaceChoice::NewWorktree { base: None }
+    );
+    assert_eq!(
+        relaunched.new_thread_workspace(&"p-other".into()),
+        WorkspaceChoice::Local
+    );
 }
 
 #[test]

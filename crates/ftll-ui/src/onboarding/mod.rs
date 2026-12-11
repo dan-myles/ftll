@@ -107,6 +107,17 @@ pub struct Onboarding {
     /// one not known before is the one that joined.
     pub known_machines: Option<Vec<ftll_protocol::MachineId>>,
     pub machines_ask: Ask,
+    // Dogfood follow-ups (F3)
+    /// The commander's FTLL folder as it names it (`~/.ftll`), once it said.
+    pub folder: Option<String>,
+}
+
+impl Onboarding {
+    /// Dogfood follow-ups (F3): the commander's FTLL folder, as the commander named it; the
+    /// default until it answered.
+    pub fn folder(&self) -> &str {
+        self.folder.as_deref().unwrap_or("~/.ftll")
+    }
 }
 
 impl Onboarding {
@@ -155,11 +166,9 @@ impl Onboarding {
     /// Whether this step may be skipped: not the agent check, which every thread needs, and not
     /// the account step, whose Continue already moves on without one (one way out per screen).
     pub fn skippable(&self) -> bool {
-        !self.connect()
-            && matches!(
-                self.step,
-                Step::Import | Step::Tools | Step::Project | Step::Machines
-            )
+        // Dogfood follow-ups (F3): the last step has Finish, which finishes whether or not a
+        // machine was added, and Back; no skip beside them.
+        !self.connect() && matches!(self.step, Step::Import | Step::Tools | Step::Project)
     }
 }
 
@@ -212,6 +221,7 @@ impl State {
             finished,
             facts: self.onboarding.facts.clone(),
             saved: None,
+            folder: None,
         };
         if let Some(outbox) = &self.outbox {
             outbox.send(Command::Setup(setup::Command::Save { progress }));
@@ -237,6 +247,8 @@ impl State {
                 self.add_account(crate::settings::accounts::Path::SignIn, None);
                 self.list_accounts();
             }
+            // Dogfood follow-ups (F3): who can reach the commander decides whether a link works.
+            Step::Machines => self.read_reach(),
             _ => {}
         }
     }
@@ -357,6 +369,11 @@ impl State {
 
     /// Skip, where it is safe: the step settles as not done and the next opens.
     pub fn onboarding_skip(&mut self) {
+        // Dogfood follow-ups (F3): ⌘. skips the import while its scan is still reading; the
+        // scan's answer is dropped. (Copying, once asked, is waited on or stopped by hand.)
+        if self.onboarding.step == Step::Import && self.onboarding.scanning.busy() {
+            self.onboarding.scanning = Ask::default();
+        }
         if !self.onboarding.skippable() || self.onboarding.running() {
             return;
         }
@@ -462,6 +479,39 @@ impl State {
         }
         if !self.onboarding.kept.remove(item) {
             self.onboarding.kept.insert(item.to_owned());
+        }
+    }
+
+    /// Dogfood follow-ups (F3): keeps every found item, or none.
+    pub fn keep_all(&mut self, keep: bool) {
+        if self.onboarding.applying.busy() || self.onboarding.imported.is_some() {
+            return;
+        }
+        self.onboarding.kept = match (&self.onboarding.scan, keep) {
+            (Some(scan), true) => scan.found.iter().map(|f| f.item.clone()).collect(),
+            _ => BTreeSet::new(),
+        };
+    }
+
+    /// Dogfood follow-ups (F3): keeps every item found in the tool named `source`, or none of
+    /// them; the other tools' stay as they are.
+    pub fn keep_group(&mut self, source: &str, keep: bool) {
+        if self.onboarding.applying.busy() || self.onboarding.imported.is_some() {
+            return;
+        }
+        let Some(scan) = &self.onboarding.scan else { return };
+        let items: Vec<String> = scan
+            .found
+            .iter()
+            .filter(|f| f.source.name() == source)
+            .map(|f| f.item.clone())
+            .collect();
+        for item in items {
+            if keep {
+                self.onboarding.kept.insert(item);
+            } else {
+                self.onboarding.kept.remove(&item);
+            }
         }
     }
 
@@ -611,6 +661,10 @@ impl State {
         let ob = &mut self.onboarding;
         if ob.state.is(request) {
             ob.state = Ask::default();
+            // Dogfood follow-ups (F3): the commander's folder, for the steps that name it.
+            if let Reply::Setup(setup::Reply::Progress { progress }) = reply {
+                ob.folder.clone_from(&progress.folder);
+            }
             if let Reply::Setup(setup::Reply::Progress { progress }) = reply
                 && !progress.finished
             {

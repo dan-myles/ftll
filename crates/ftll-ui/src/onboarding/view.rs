@@ -588,7 +588,10 @@ fn commander(s: &State, th: &Theme) -> Page {
                 "commander-this",
                 !join,
                 &format!("{name} is the commander"),
-                "Everything stays in ~/.ftll on this Mac. Other machines you add run threads for it.",
+                &format!(
+                    "Everything stays in {} on this Mac. Other machines you add run threads for it.",
+                    s.onboarding.folder()
+                ),
             )
             .on_press(|s: &mut State| s.onboarding.join = false),
         )
@@ -613,7 +616,7 @@ fn commander(s: &State, th: &Theme) -> Page {
                     "Keeps",
                     value(th, "Projects, threads, loadouts and the keys to your tools"),
                 ),
-                ("Stored in", mono(th, "~/.ftll")),
+                ("Stored in", mono(th, s.onboarding.folder())),
                 ("Listens on", value(th, "This Mac only, until you add a machine")),
             ],
         ))
@@ -940,17 +943,59 @@ fn import(s: &State, th: &Theme) -> Page {
         }
         seen
     };
-    let mut list = col().key("found").w_full().gap(space::X1);
+    let locked = ob.applying.busy() || ob.imported.is_some();
+    // Dogfood follow-ups (F3): all or none at once, and each tool's group on its own.
+    let everything = (!locked).then(|| {
+        row()
+            .key("found-all")
+            .w_full()
+            .px(space::X2)
+            .gap(space::X2)
+            .center_y()
+            .child(
+                text::line(
+                    th,
+                    format!("{} of {} chosen", ob.kept.len(), scan.found.len()),
+                    text::UI,
+                )
+                .color(th.ink3),
+            )
+            .child(el().grow(1.0))
+            .child(
+                theme::button(th, "found-select-all", "Select all", Tone::Quiet)
+                    .on_press(|s: &mut State| s.keep_all(true)),
+            )
+            .child(
+                theme::button(th, "found-select-none", "Select none", Tone::Quiet)
+                    .on_press(|s: &mut State| s.keep_all(false)),
+            )
+    });
+    let mut list = col().key("found").w_full().gap(space::X1).children(everything);
     for source in &sources {
         let group: Vec<&Found> = scan.found.iter().filter(|f| f.source.name() == *source).collect();
+        let kept = group.iter().filter(|f| ob.kept.contains(&f.item)).count();
+        let toggle = (!locked).then(|| {
+            let (words, on) = if kept == group.len() {
+                ("Select none", false)
+            } else {
+                ("Select all", true)
+            };
+            let name = source.to_string();
+            theme::button(th, &format!("found-group-{}", slug(source)), words, Tone::Quiet)
+                .label(format!("{words} from {source}"))
+                .on_press(move |s: &mut State| s.keep_group(&name, on))
+        });
         list = list.child(
             row()
                 .px(space::X2)
                 .pt(space::X3)
                 .pb(space::X1)
                 .gap(space::X2)
+                .center_y()
                 .child(text::line(th, *source, text::UI_STRONG).color(th.ink))
-                .child(text::line(th, group.len().to_string(), text::FIGURE).color(th.ink3)),
+                .child(text::line(th, format!("{kept} of {}", group.len()), text::FIGURE).color(th.ink3))
+                .child(el().grow(1.0))
+                .children(toggle),
         );
         for f in group {
             list = list.child(found_row(s, th, f));
@@ -984,6 +1029,11 @@ fn import(s: &State, th: &Theme) -> Page {
         format!("Copy {}", count(ob.kept.len(), "item"))
     };
     (label, title, lead, content, Some((action, true)))
+}
+
+/// A tool's name as a key: "Claude Code" is `claude-code`.
+fn slug(name: &str) -> String {
+    name.to_lowercase().replace(' ', "-")
 }
 
 /// An option row: a title, a line under it, and the check on the chosen one.
@@ -1126,7 +1176,10 @@ fn tools(s: &State, th: &Theme) -> Page {
                     .child(
                         text::para(
                             th,
-                            "Into ~/.ftll/commander/executor: about 480 MB on disk, nothing outside FTLL's folder.",
+                            format!(
+                                "Into {}/commander/executor: about 480 MB on disk, nothing outside FTLL's folder.",
+                                s.onboarding.folder()
+                            ),
                             text::UI,
                         )
                         .color(th.ink3),
@@ -1179,7 +1232,8 @@ fn connect(s: &State, th: &Theme) -> Page {
                         .gap(space::X2)
                         .center_y()
                         .children(waits.then(|| parts::mark(th, Status::Waiting)))
-                        .child(value(th, format!("{}, {}", a.label, acc::kind_noun(a.kind))));
+                        // Dogfood follow-ups (F3): label, kind, state and the model it gives.
+                        .child(value(th, acc::summary(s, a)));
                     (acc::provider_name(s, &a.integration), line)
                 })
                 .collect(),
@@ -1189,7 +1243,15 @@ fn connect(s: &State, th: &Theme) -> Page {
         Some(flow) => crate::settings::view::sign_in_body(s, th, flow, true),
         None => crate::settings::accounts_view::add_body(s, th, true),
     };
-    let content = col().w_full().gap(space::X6).children(kept).child(body);
+    // Dogfood follow-ups (F3): the first account made the default model its own.
+    let first_model = crate::settings::first_model::line(s)
+        .map(|line| crate::settings::accounts_view::first_model_line(th, line));
+    let content = col()
+        .w_full()
+        .gap(space::X6)
+        .children(kept)
+        .children(first_model)
+        .child(body);
     let primary = if list.is_empty() {
         "Continue without one"
     } else {
@@ -1304,6 +1366,9 @@ fn machines(s: &State, th: &Theme) -> Page {
     let ob = &s.onboarding;
     let name = machine(s);
     let joined = ob.fact(Step::Machines).filter(|f| f.ends_with(" joined"));
+    // Dogfood follow-ups (F3): a link works only where other machines can reach the commander,
+    // so who can reach it comes first, and the link only once they can.
+    let outside = s.machines.reach.outside();
     let content = match (&ob.pairing, joined) {
         (_, Some(joined)) => row()
             .key("machine-joined")
@@ -1311,6 +1376,28 @@ fn machines(s: &State, th: &Theme) -> Page {
             .center_y()
             .child(parts::mark(th, Status::Done))
             .child(text::line(th, joined.to_owned(), text::READ).color(th.ink)),
+        (_, None) if !outside => col()
+            .key("machine-reach")
+            .w_full()
+            .gap(space::X4)
+            .child(crate::machines::reach::control(s, th))
+            .children(
+                // Where the command line chose, the control already says how to change it.
+                s.machines
+                    .reach
+                    .network
+                    .as_ref()
+                    .is_some_and(|n| n.reach_fixed.is_none())
+                    .then(|| {
+                        text::para(
+                            th,
+                            format!("To add a machine, let the LAN or your tailnet reach {name} above."),
+                            text::READ,
+                        )
+                        .key("machine-reach-needed")
+                        .color(th.ink)
+                    }),
+            ),
         (Some(pairing), None) => {
             let left = ((pairing.expires as f64 / 1000.0) - wall_now()).max(0.0) as u64;
             let link = pairing.link.clone();
@@ -1344,33 +1431,45 @@ fn machines(s: &State, th: &Theme) -> Page {
                         .as_ref()
                         .map(|w| text::para(th, w.clone(), text::UI).color(th.ink3)),
                 );
-            row()
-                .key("pairing")
+            col()
                 .w_full()
                 .gap(space::X6)
-                .children(parts::qr(th, &pairing.link, parts::QR_MODULE))
+                .child(crate::machines::reach::control(s, th))
                 .child(
-                    col()
-                        .grow(1.0)
-                        .shrink()
-                        .min_w(0.0)
-                        .gap(space::X4)
-                        .child(join_command(th, &pairing.link))
-                        .child(under),
+                    row()
+                        .key("pairing")
+                        .w_full()
+                        .gap(space::X6)
+                        .children(parts::qr(th, &pairing.link, parts::QR_MODULE))
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .shrink()
+                                .min_w(0.0)
+                                .gap(space::X4)
+                                .child(join_command(th, &pairing.link))
+                                .child(under),
+                        ),
                 )
         }
-        (None, None) => row().child(
-            Button::new("Add a machine")
-                .tone(Tone::Secondary)
-                .look(if ob.pairing_ask.busy() {
-                    Look::Busy
-                } else {
-                    Look::Rest
-                })
-                .build(th)
-                .key("machine-add")
-                .on_press(|s: &mut State| s.add_machine()),
-        ),
+        (None, None) => col()
+            .w_full()
+            .gap(space::X6)
+            .child(crate::machines::reach::control(s, th))
+            .child(
+                row().child(
+                    Button::new("Add a machine")
+                        .tone(Tone::Secondary)
+                        .look(if ob.pairing_ask.busy() {
+                            Look::Busy
+                        } else {
+                            Look::Rest
+                        })
+                        .build(th)
+                        .key("machine-add")
+                        .on_press(|s: &mut State| s.add_machine()),
+                ),
+            ),
     };
     (
         "Other machines",

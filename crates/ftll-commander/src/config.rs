@@ -18,9 +18,10 @@ pub const USAGE: &str = "ftll commander [--listen lan|tailscale|ADDR] [--port N]
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// Where to listen besides loopback; loopback only by default. Other machines link over TLS
-    /// and must pair first.
-    pub listen: Listen,
+    /// Where to listen besides loopback, when `--listen` said: then the app can't change it.
+    /// `None` takes what the app chose last ([`crate::reach`]), loopback only at first. Other
+    /// machines link over TLS or iroh and must pair first.
+    pub listen: Option<Listen>,
     /// 0 picks a free port.
     pub port: u16,
     pub data_dir: PathBuf,
@@ -50,7 +51,7 @@ pub fn default_data_dir() -> std::io::Result<PathBuf> {
 impl Config {
     pub fn from_args(args: impl IntoIterator<Item = String>) -> std::io::Result<Self> {
         let mut config = Config {
-            listen: Listen::Loopback,
+            listen: None,
             port: DEFAULT_PORT,
             data_dir: default_data_dir()?,
             name: ftll_link::machine::local(),
@@ -63,7 +64,7 @@ impl Config {
                     let listen = args
                         .next()
                         .ok_or_else(|| usage("--listen needs lan, tailscale or an address"))?;
-                    config.listen = Listen::parse(&listen).map_err(|error| usage(&error))?
+                    config.listen = Some(Listen::parse(&listen).map_err(|error| usage(&error))?)
                 }
                 "--port" => {
                     config.port = args
@@ -108,7 +109,7 @@ mod tests {
         assert_eq!(
             (config.listen, config.port, config.data_dir, config.name.as_str()),
             (
-                Listen::Addr("0.0.0.0".parse().unwrap()),
+                Some(Listen::Addr("0.0.0.0".parse().unwrap())),
                 0,
                 PathBuf::from("/tmp/c"),
                 "hq"

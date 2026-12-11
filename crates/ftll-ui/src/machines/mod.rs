@@ -14,6 +14,8 @@
 
 pub mod dialogs;
 pub mod picker;
+// Dogfood follow-ups (F3)
+pub mod reach;
 pub mod scenes;
 pub mod thread;
 pub mod view;
@@ -67,6 +69,9 @@ pub struct Machines {
     /// The last thing that went wrong, said on the screen.
     pub error: Option<String>,
     pub connector: Option<Arc<dyn Connector + Send + Sync>>,
+    // Dogfood follow-ups (F3)
+    /// Who can reach the commander.
+    pub reach: reach::Reach,
 }
 
 /// The pairing dialog: which kind of device, and the link once the commander made one.

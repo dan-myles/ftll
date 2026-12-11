@@ -128,6 +128,45 @@ pub struct Network {
     /// What stops other machines from reaching this commander, in a sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+    // Dogfood follow-ups (F3)
+    /// Who can reach the commander now; `None` when it listens on one address of its own
+    /// (`--listen ADDR`), or the reply is from before this was known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<Reach>,
+    /// Why [`Command::Reach`] can't change it, in a sentence: the command line chose
+    /// (`--listen lan`), or the listener was handed over. `None` when the app may.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach_fixed: Option<String>,
+}
+
+// Dogfood follow-ups (F3)
+/// Who can reach the commander: this machine alone (loopback), the local network (every
+/// interface, over TLS or iroh), or the tailnet (its Tailscale address, and loopback).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reach {
+    #[default]
+    ThisMachine,
+    Lan,
+    Tailnet,
+}
+
+impl Reach {
+    pub const ALL: [Reach; 3] = [Reach::ThisMachine, Reach::Lan, Reach::Tailnet];
+
+    /// The name `--listen` takes for it.
+    pub fn listen_name(self) -> &'static str {
+        match self {
+            Reach::ThisMachine => "loopback",
+            Reach::Lan => "lan",
+            Reach::Tailnet => "tailscale",
+        }
+    }
+
+    /// Whether another machine can reach the commander this way.
+    pub fn outside(self) -> bool {
+        self != Reach::ThisMachine
+    }
 }
 
 /// One live link and how it travels.
@@ -301,6 +340,13 @@ pub enum Command {
     /// [`crate::Reply::Accepted`]. Needs `admin`.
     #[serde(rename = "machine.remirror")]
     Remirror { machine: MachineId },
+    // Dogfood follow-ups (F3)
+    /// Let `reach` reach the commander from now on: it listens again at once, keeps the links it
+    /// has where it can (iroh links reconnect on their own), and keeps the choice for its next
+    /// start. Refused when the command line chose (`--listen`). Replies
+    /// [`crate::Reply::Network`] as it is after the change. Needs `admin`.
+    #[serde(rename = "machine.reach")]
+    Reach { reach: Reach },
 }
 
 /// What happened to the registry, in the commander's log.

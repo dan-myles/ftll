@@ -64,7 +64,7 @@ pub async fn command(
             crate::server::router::forward(commander, &machine, id, command, delivery).await
         }
         Command::ImportScan { sources } => Ok(wrap(Reply::Scan {
-            scan: scan(commander, sources).await?.0,
+            scan: scan_shown(commander, sources).await?,
         })),
         Command::ImportApply { sources, items } => import_apply(commander, id, sources, items).await,
     }
@@ -75,16 +75,32 @@ pub async fn command(
 async fn progress(commander: &Arc<Commander>) -> Result<Progress, RpcError> {
     commander
         .read(|core| {
+            let folder = Some(folder_shown(core.dir(), std::env::var_os("HOME").as_deref()));
             if let Some(progress) = store::load(core.conn())? {
-                return Ok(progress);
+                return Ok(Progress { folder, ..progress });
             }
             Ok(Progress {
                 finished: !core.projects()?.is_empty(),
+                folder,
                 ..Progress::default()
             })
         })
         .await
         .map_err(|error: crate::Error| internal(error))
+}
+
+/// Dogfood follow-ups (F3): the FTLL folder holding the commander's own (`dir`), with the home
+/// folder written `~`, as onboarding names it: `~/.ftll`, or wherever `FTLL_DATA_DIR` put it.
+fn folder_shown(dir: &std::path::Path, home: Option<&std::ffi::OsStr>) -> String {
+    let root = dir.parent().unwrap_or(dir);
+    match home
+        .map(std::path::Path::new)
+        .and_then(|home| root.strip_prefix(home).ok())
+    {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => root.display().to_string(),
+    }
 }
 
 /// The commander machine's home folder.
@@ -159,6 +175,117 @@ async fn scan(
     })
     .await
     .map_err(internal)
+}
+
+// Dogfood follow-ups (F3): a relaunch doesn't read every setup again when none changed.
+
+/// A file or folder a scan reads, as it looked: its modification time and size, or `None` when
+/// it isn't there.
+type Stamp = (PathBuf, Option<(std::time::SystemTime, u64)>);
+
+/// The last scan shown for a home folder, its sources and this commander's name, with the
+/// stamps of what it read then. Only what the app is shown: no secret's value is kept.
+type Shown = std::collections::HashMap<(PathBuf, Vec<setup::Source>, String), (Vec<Stamp>, setup::Scan)>;
+
+static SHOWN: LazyLock<std::sync::Mutex<Shown>> = LazyLock::new(Default::default);
+
+/// At most this many scans are kept (one per home folder and choice of sources, in practice).
+const SHOWN_KEPT: usize = 16;
+
+/// What `sources` read under `home`: their config files, and each skill or agent folder with the
+/// entries in it, so adding, removing or editing one shows as a change.
+fn stamps(home: &std::path::Path, sources: &[setup::Source]) -> Vec<Stamp> {
+    let stamp = |path: PathBuf| {
+        let seen = std::fs::metadata(&path)
+            .ok()
+            .and_then(|m| Some((m.modified().ok()?, m.len())));
+        (path, seen)
+    };
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for source in sources {
+        match source {
+            setup::Source::Claude => {
+                paths.extend(
+                    [
+                        ".claude.json",
+                        ".claude/settings.json",
+                        ".claude/settings.local.json",
+                        ".mcp.json",
+                        ".claude/CLAUDE.md",
+                    ]
+                    .map(|p| home.join(p)),
+                );
+                folders.extend([".claude/skills", ".claude/agents"].map(|p| home.join(p)));
+            }
+            setup::Source::OpenCode => {
+                let dir = home.join(".config/opencode");
+                paths.extend(
+                    ["opencode.json", "opencode.jsonc", "config.json", "AGENTS.md"].map(|p| dir.join(p)),
+                );
+                folders.extend(["agent", "agents", "skill", "skills"].map(|p| dir.join(p)));
+            }
+            setup::Source::Codex => {
+                paths.extend([".codex/config.toml", ".codex/AGENTS.md"].map(|p| home.join(p)));
+                folders.push(home.join(".codex/skills"));
+            }
+            setup::Source::Cursor => paths.push(home.join(".cursor/mcp.json")),
+        }
+    }
+    let mut out: Vec<Stamp> = paths.into_iter().map(stamp).collect();
+    for folder in folders {
+        let mut inside: Vec<PathBuf> = std::fs::read_dir(&folder)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|e| e.path())
+                    .take(1024)
+                    .collect()
+            })
+            .unwrap_or_default();
+        inside.sort();
+        out.push(stamp(folder));
+        for entry in inside {
+            out.push(stamp(entry.join("SKILL.md")));
+            out.push(stamp(entry));
+        }
+    }
+    out
+}
+
+/// `setup.import_scan`: the scan shown last time when nothing it read has changed since, else
+/// a new one, which is kept for next time.
+async fn scan_shown(
+    commander: &Arc<Commander>,
+    sources: Vec<setup::Source>,
+) -> Result<setup::Scan, RpcError> {
+    let home = home()?;
+    let mut sources = if sources.is_empty() {
+        setup::Source::ALL.to_vec()
+    } else {
+        sources
+    };
+    sources.sort_by_key(|s| s.name());
+    sources.dedup();
+    let key = (home.clone(), sources.clone(), commander.name().to_owned());
+    let now = {
+        let (home, sources) = (home.clone(), sources.clone());
+        tokio::task::spawn_blocking(move || stamps(&home, &sources))
+            .await
+            .map_err(internal)?
+    };
+    if let Some((then, shown)) = SHOWN.lock().unwrap_or_else(|e| e.into_inner()).get(&key)
+        && *then == now
+    {
+        return Ok(shown.clone());
+    }
+    let shown = scan(commander, sources).await?.0;
+    let mut kept = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.len() >= SHOWN_KEPT && !kept.contains_key(&key) {
+        kept.clear();
+    }
+    kept.insert(key, (now, shown.clone()));
+    Ok(shown)
 }
 
 /// Writes in process, each step under an id derived from the import's, so a resent import
@@ -241,4 +368,43 @@ async fn import_apply(
             unset: applied.unset,
         },
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    /// F3: onboarding names the folder the commander really uses, `~` for the home folder.
+    #[test]
+    fn the_folder_is_named_from_the_commanders_own() {
+        let home = std::ffi::OsStr::new("/Users/me");
+        let shown = |dir: &str| super::folder_shown(std::path::Path::new(dir), Some(home));
+        assert_eq!(shown("/Users/me/.ftll/commander"), "~/.ftll");
+        assert_eq!(shown("/Users/me/ftll-dogfood/commander"), "~/ftll-dogfood");
+        assert_eq!(shown("/srv/ftll/commander"), "/srv/ftll");
+    }
+
+    /// F3: a scan is shown again only when nothing it reads changed: a new skill, an edited
+    /// one or a new config file each count; a file of a tool not asked for doesn't.
+    #[test]
+    fn what_a_scan_reads_is_stamped_so_an_unchanged_setup_is_not_read_again() {
+        use ftll_protocol::setup::Source;
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let skill = home.join(".claude/skills/review");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "one").unwrap();
+        let claude = [Source::Claude];
+        let first = super::stamps(home, &claude);
+        assert_eq!(super::stamps(home, &claude), first, "nothing changed");
+        std::fs::write(skill.join("SKILL.md"), "one, edited").unwrap();
+        let edited = super::stamps(home, &claude);
+        assert_ne!(edited, first);
+        std::fs::create_dir_all(home.join(".claude/skills/notes")).unwrap();
+        let added = super::stamps(home, &claude);
+        assert_ne!(added, edited);
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        std::fs::write(home.join(".codex/config.toml"), "[mcp_servers]").unwrap();
+        assert_eq!(super::stamps(home, &claude), added, "another tool's file");
+        std::fs::write(home.join(".claude.json"), "{}").unwrap();
+        assert_ne!(super::stamps(home, &claude), added);
+    }
 }

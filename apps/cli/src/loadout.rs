@@ -97,13 +97,16 @@ pub struct Args {
 }
 
 /// Flags that take no value.
-const SWITCHES: [&str; 6] = [
+const SWITCHES: [&str; 8] = [
     "--global",
     "--json",
     "--dry-run",
     "--yes",
     "--no-secrets",
     "--stdin",
+    // Dogfood follow-ups (F3): `ftll providers --all` and `sign-in --wait` took the next word.
+    "--all",
+    "--wait",
 ];
 
 impl Args {
@@ -1429,6 +1432,10 @@ mod tests {
         assert_eq!(parsed.target.port, 7999);
         assert!(parsed.only(&["--global"]).is_ok());
         assert!(parsed.only(&[]).is_err());
+        let parsed = args("list --all --machine studio");
+        assert!(parsed.has("--all"));
+        assert_eq!(parsed.flag("--machine"), Some("studio"));
+        assert_eq!(parsed.words, ["list"]);
     }
 
     #[test]

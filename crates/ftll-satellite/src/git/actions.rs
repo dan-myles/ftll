@@ -337,10 +337,14 @@ impl<B: Backend> Orchestrator<B> {
         // Before committing anything: a pull request that can't be opened shouldn't leave a
         // commit and a push behind.
         if pr.is_some() {
-            let state = self.git.forge().status().await;
+            let forge = self.git.forge();
+            let state = forge.status().await;
             if let Some(why) = state.why() {
                 return Err(RpcError::new(ErrorCode::Unsupported, why));
             }
+            // Dogfood follow-ups (F3): a repository off the forge is said before anything runs,
+            // not after a commit and a push.
+            forge.serves(&target.dir).await.map_err(super::pr::forge_error)?;
         }
         let repo = self.git.repo_lock(&target.common);
         let _held = repo.lock().await;

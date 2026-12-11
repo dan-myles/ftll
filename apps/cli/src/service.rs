@@ -233,6 +233,59 @@ impl Manager for Unsupported {
     }
 }
 
+/// Every FTLL service installed for this user, by label: each role's default label, and any
+/// other label whose file runs an FTLL role with a data folder, as `ftll service install
+/// --label` writes it (dogfood follow-ups, F3: `ftll doctor` found only the default labels).
+pub fn installed_labels() -> Result<Vec<String>, String> {
+    let manager = manager()?;
+    let dir = manager
+        .file("dev.ftll.up")
+        .map_err(|error| error.to_string())?
+        .parent()
+        .map(Path::to_path_buf);
+    let mut labels: Vec<String> = Role::ALL.iter().map(|role| role.default_label()).collect();
+    if let Some(dir) = dir {
+        for label in ftll_labels_in(&manager, &dir) {
+            if !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+    }
+    Ok(labels)
+}
+
+/// The labels of the FTLL services among the files in `dir`, sorted. A file counts when it
+/// parses, runs `<binary> up|commander|satellite` and sets `FTLL_DATA_DIR`.
+fn ftll_labels_in(manager: &impl Manager, dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut labels: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let label = name.rsplit_once('.').map(|(label, _)| label.to_owned())?;
+            check_label(&label).ok()?;
+            // Only this manager's own file for that label (a `.plist`, a `.service`).
+            if manager.file(&label).ok()?.file_name()? != entry.file_name().as_os_str() {
+                return None;
+            }
+            // Bounded: a service file is small, and this folder holds other programs' too.
+            if entry.metadata().ok()?.len() > 64 * 1024 {
+                return None;
+            }
+            let installed = manager.parse(&std::fs::read_to_string(entry.path()).ok()?)?;
+            let runs_a_role = installed
+                .argv
+                .get(1)
+                .is_some_and(|role| Role::parse(role).is_ok());
+            (runs_a_role && installed.data_dir.is_some()).then_some(label)
+        })
+        .collect();
+    labels.sort();
+    labels
+}
+
 /// The status of the service `label`, for `ftll service status` and `ftll doctor`.
 pub fn status(label: &str) -> Result<Status, String> {
     check_label(label)?;
@@ -673,6 +726,48 @@ fn copy_from(file: &mut std::fs::File, start: u64, out: &mut impl Write) -> std:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// F3: a service installed under its own `--label` is found by what its file runs; other
+    /// programs' files in the same folder are not.
+    #[test]
+    fn ftll_services_under_any_label_are_found_by_what_they_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = HomeLaunchd(dir.path().to_path_buf());
+        let mut spec = files::tests::spec();
+        spec.label = "dev.ftll.dogfood".into();
+        std::fs::write(dir.path().join("dev.ftll.dogfood.plist"), files::plist(&spec)).unwrap();
+        spec.args.clear();
+        spec.binary = "/usr/bin/true".into();
+        let mut other = files::plist(&spec).replace("FTLL_DATA_DIR", "OTHER_DIR");
+        std::fs::write(dir.path().join("com.example.agent.plist"), &other).unwrap();
+        other = files::plist(&spec);
+        std::fs::write(dir.path().join("notes.txt"), &other).unwrap();
+        assert_eq!(ftll_labels_in(&manager, dir.path()), ["dev.ftll.dogfood"]);
+    }
+
+    /// launchd's files, in a folder of the test's.
+    struct HomeLaunchd(PathBuf);
+
+    impl Manager for HomeLaunchd {
+        fn file(&self, label: &str) -> std::io::Result<PathBuf> {
+            Ok(self.0.join(format!("{label}.plist")))
+        }
+        fn render(&self, spec: &Spec) -> String {
+            files::plist(spec)
+        }
+        fn parse(&self, text: &str) -> Option<files::Installed> {
+            files::parse_plist(text)
+        }
+        fn load(&self, _: &str, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn unload(&self, _: &str, _: &Path) -> Result<(), String> {
+            Ok(())
+        }
+        fn query(&self, _: &str, _: &mut Status) -> Result<(), String> {
+            Ok(())
+        }
+    }
 
     #[test]
     fn labels_are_names_a_file_and_a_unit_can_take() {
