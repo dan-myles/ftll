@@ -6,9 +6,13 @@
 //! The groups are read from the shell's threads and placements the app already holds, so the tab
 //! asks the commander for nothing.
 
+use std::borrow::Cow;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+
 use ftll_protocol::sidebar::Shelf;
 use ftll_protocol::{ProjectId, Thread, ThreadStatus};
-use rune::{El, ScrollSpec, col, row};
+use rune::{El, GrowthSpec, ScrollSpec, col, row};
 
 use super::overview::{ago, quiet};
 use crate::app::State;
@@ -110,21 +114,25 @@ impl State {
         }
     }
 
-    /// `project`'s threads in their groups, newest activity first in each; its orchestrator's
-    /// threads are left out.
-    pub fn swarm_threads(&self, project: &ProjectId) -> [Vec<&Thread>; 5] {
+    /// `project`'s threads in their groups, newest activity first in each, as their places in the
+    /// shell's threads; its orchestrator's threads are left out.
+    pub fn swarm_threads(&self, project: &ProjectId) -> [Vec<usize>; 5] {
         let hub = self.hub_of(project);
-        let mut groups: [Vec<&Thread>; 5] = Default::default();
-        for thread in self.store.shell.threads.iter().filter(|t| &t.project == project) {
-            if hub.is_some_and(|hub| hub.is_pm(&thread.id)) {
+        let threads = &self.store.shell.threads;
+        let mut groups: [Vec<usize>; 5] = Default::default();
+        for (at, thread) in threads.iter().enumerate() {
+            if &thread.project != project || hub.is_some_and(|hub| hub.is_pm(&thread.id)) {
                 continue;
             }
             if let Some(group) = Group::of(thread) {
-                groups[group as usize].push(thread);
+                groups[group as usize].push(at);
             }
         }
         for group in &mut groups {
-            group.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.id.cmp(&b.id)));
+            group.sort_by(|&a, &b| {
+                let (a, b) = (&threads[a], &threads[b]);
+                b.updated_at.cmp(&a.updated_at).then_with(|| a.id.cmp(&b.id))
+            });
         }
         groups
     }
@@ -171,26 +179,76 @@ fn meta(s: &State, project: &ProjectId, thread: &Thread, group: Group) -> String
     parts.join(" · ")
 }
 
-/// The Threads tab of `project`'s swarm.
-pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
+/// One row of the tab's list.
+#[derive(Debug, Clone, Copy)]
+enum Entry {
+    /// A group's heading, with how many threads it holds.
+    Heading(Group, usize),
+    /// A thread, by its place in the shell's threads.
+    Thread(Group, usize),
+    /// The rest of a group past its first rows, counted.
+    More(Group, usize),
+    None,
+}
+
+/// The tab's rows in order: each group's heading, then its threads (Settled once opened, the
+/// others up to [`LISTED`] until opened), then how many more.
+fn entries(s: &State, project: &ProjectId) -> Vec<Entry> {
     let groups = s.swarm_threads(project);
-    let now = s.sidebar.now();
-    let mut rows: Vec<El> = Vec::new();
+    let mut out = Vec::new();
     for group in Group::ALL {
         let threads = &groups[group as usize];
         if threads.is_empty() {
             continue;
         }
+        out.push(Entry::Heading(group, threads.len()));
         let open = s.hub.threads.open.contains(&group);
-        let heading = parts::pane_heading(
-            th,
-            &format!("hub-threads-{}", group.key()),
-            group.glyph(),
-            group.name(),
-            Some(threads.len()),
-        );
-        if group.folded() {
+        if group.folded() && !open {
+            continue;
+        }
+        let shown = if open || group.folded() {
+            threads.len()
+        } else {
+            LISTED.min(threads.len())
+        };
+        out.extend(threads[..shown].iter().map(|&at| Entry::Thread(group, at)));
+        if threads.len() > shown {
+            out.push(Entry::More(group, threads.len() - shown));
+        }
+    }
+    if out.is_empty() {
+        out.push(Entry::None);
+    }
+    out
+}
+
+fn entry_key(s: &State, entry: Entry) -> String {
+    match entry {
+        Entry::Heading(group, _) => format!("row-hub-threads-{}", group.key()),
+        Entry::Thread(_, at) => format!(
+            "row-hub-thread-{}",
+            s.store.shell.threads.get(at).map_or("", |t| t.id.as_str())
+        ),
+        Entry::More(group, _) => format!("row-hub-threads-more-{}", group.key()),
+        Entry::None => "row-hub-threads-none".into(),
+    }
+}
+
+fn entry_view(s: &State, th: &Theme, project: &ProjectId, entry: Entry) -> El {
+    match entry {
+        Entry::Heading(group, count) => {
+            let heading = parts::pane_heading(
+                th,
+                &format!("hub-threads-{}", group.key()),
+                group.glyph(),
+                group.name(),
+                Some(count),
+            );
+            if !group.folded() {
+                return heading;
+            }
             // A folded group says so: a chevron after its count, as the sidebar's Settled has.
+            let open = s.hub.threads.open.contains(&group);
             let heading = heading.child(rune::el().grow(1.0)).child(
                 rune::el()
                     .size(icon::SIZE, icon::SIZE)
@@ -198,95 +256,109 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                     .center()
                     .child(crate::sidebar::projects::chevron(th, open)),
             );
-            rows.push(
-                motion::hover(
-                    heading
-                        .role("button")
-                        .label(format!(
-                            "{}, {} threads, {}",
-                            group.name(),
-                            threads.len(),
-                            if open { "hide them" } else { "show them" }
-                        ))
-                        .focusable(true)
-                        .hit()
-                        .expanded(open),
-                    th.hover,
-                )
-                .on_press(move |s: &mut State| toggle(s, group)),
-            );
-            if !open {
-                continue;
-            }
-        } else {
-            rows.push(heading);
+            motion::hover(
+                heading
+                    .role("button")
+                    .label(format!(
+                        "{}, {count} threads, {}",
+                        group.name(),
+                        if open { "hide them" } else { "show them" }
+                    ))
+                    .focusable(true)
+                    .hit()
+                    .expanded(open),
+                th.hover,
+            )
+            .on_press(move |s: &mut State| toggle(s, group))
         }
-        let shown = if open || group.folded() {
-            threads.len()
-        } else {
-            LISTED
-        };
-        for thread in threads.iter().take(shown) {
-            let id = thread.id.clone();
-            let title = if thread.title.trim().is_empty() {
-                "New thread"
-            } else {
-                thread.title.as_str()
-            };
-            let words = meta(s, project, thread, group);
-            let row = parts::two_line_row(
-                th,
-                &format!("hub-thread-{}", thread.id),
-                title,
-                mark(group, thread),
-                text::clipped(th, words.clone(), text::FIGURE).color(if group == Group::Waiting {
-                    th.ink2
-                } else {
-                    th.ink3
-                }),
-                Some(ago(now, thread.updated_at)),
-            );
-            // A row of a list in the chat column, aligned with its own kind, as the Board's are.
-            let row = row.trace_name(ftll_design::audit::render::BOARD_ROW_TRACE);
-            rows.push(
-                motion::hover(
-                    motion::enter(row)
-                        .role("button")
-                        .label(format!("{title}, {}, {words}", group.name()))
-                        .focusable(true)
-                        .hit(),
-                    th.hover,
-                )
-                .on_press(move |s: &mut State| s.select(id.clone())),
-            );
-        }
-        if threads.len() > shown {
-            let more = threads.len() - shown;
-            rows.push(
-                motion::hover(
-                    row()
-                        .key(format!("hub-threads-more-{}", group.key()))
-                        .role("button")
-                        .label(format!("Show {more} more"))
-                        .focusable(true)
-                        .hit()
-                        .w_full()
-                        .min_h(size::ROW)
-                        .px(space::X2)
-                        .center_y()
-                        .child(text::line(th, format!("{more} more"), text::UI).color(th.ink3)),
-                    th.hover,
-                )
-                .on_press(move |s: &mut State| toggle(s, group)),
-            );
-        }
-    }
-    if rows.is_empty() {
-        rows.push(quiet(
+        Entry::Thread(group, at) => match s.store.shell.threads.get(at) {
+            Some(thread) => thread_row(s, th, project, group, thread),
+            None => col(),
+        },
+        Entry::More(group, more) => motion::hover(
+            row()
+                .key(format!("hub-threads-more-{}", group.key()))
+                .role("button")
+                .label(format!("Show {more} more"))
+                .focusable(true)
+                .hit()
+                .w_full()
+                .min_h(size::ROW)
+                .px(space::X2)
+                .center_y()
+                .child(text::line(th, format!("{more} more"), text::UI).color(th.ink3)),
+            th.hover,
+        )
+        .on_press(move |s: &mut State| toggle(s, group)),
+        Entry::None => quiet(
             th,
             "No threads yet. The orchestrator's agents and your own threads in this project show here.",
-        ));
+        ),
     }
+}
+
+fn thread_row(s: &State, th: &Theme, project: &ProjectId, group: Group, thread: &Thread) -> El {
+    let id = thread.id.clone();
+    let title = if thread.title.trim().is_empty() {
+        "New thread"
+    } else {
+        thread.title.as_str()
+    };
+    let words = meta(s, project, thread, group);
+    let row = parts::two_line_row(
+        th,
+        &format!("hub-thread-{}", thread.id),
+        title,
+        mark(group, thread),
+        text::clipped(th, words.clone(), text::FIGURE).color(if group == Group::Waiting {
+            th.ink2
+        } else {
+            th.ink3
+        }),
+        Some(ago(s.sidebar.now(), thread.updated_at)),
+    );
+    // A row of a list in the chat column, aligned with its own kind, as the Board's are.
+    let row = row.trace_name(ftll_design::audit::render::BOARD_ROW_TRACE);
+    motion::hover(
+        motion::enter(row)
+            .role("button")
+            .label(format!("{title}, {}, {words}", group.name()))
+            .focusable(true)
+            .hit(),
+        th.hover,
+    )
+    .on_press(move |s: &mut State| s.select(id.clone()))
+}
+
+/// The Threads tab of `project`'s swarm. A long-lived swarm's Settled group holds thousands of
+/// threads: the rows are virtual, so a rebuild of the tab costs the rows in view (Q2).
+pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
+    let entries = Rc::new(entries(s, project));
+    // The rows' keys change when the groups, their threads or their order do.
+    let version = {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for &entry in entries.iter() {
+            entry_key(s, entry).hash(&mut h);
+        }
+        h.finish()
+    };
+    let (theme, project) = (*th, project.clone());
+    let (keys, rows) = (Rc::clone(&entries), Rc::clone(&entries));
+    let list = col()
+        .key("hub-threads-rows")
+        .w_full()
+        .max_w(720.0)
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            entries.len(),
+            size::THREAD_TWO,
+            move |s: &State, i| Cow::Owned(keys.get(i).map_or_else(String::new, |&e| entry_key(s, e))),
+            move |s: &State, i| match rows.get(i) {
+                Some(&entry) => col().w_full().child(entry_view(s, &theme, &project, entry)),
+                None => col(),
+            },
+        )
+        .virtual_rows_version(version);
     col()
         .key("hub-threads")
         .role("region")
@@ -305,7 +377,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                 .px(space::X4)
                 .pb(space::X5)
                 .scroll(ScrollSpec { stick_bottom: false })
-                .child(col().w_full().max_w(720.0).children(rows)),
+                .child(list),
         )
 }
 

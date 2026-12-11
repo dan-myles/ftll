@@ -435,6 +435,20 @@ fn report() {
         let mut rt = artifacts(n);
         emit_spread("artifacts.rebuild", n, &mut hover(&mut rt));
     }
+    // A thread's status changing over 50,000 threads, on a thread's page.
+    let mut rt = opened(50_000, 10);
+    emit_spread("thread.event", 50_000, &mut events(&mut rt));
+    // A swarm's page over 50,000 threads, 5,000 of them its own: the overview, its Threads tab,
+    // and the tab with Settled open.
+    for (metric, tab, settled) in [
+        ("swarm.overview", false, false),
+        ("swarm.threads", true, false),
+        ("swarm.threads_settled", true, true),
+    ] {
+        let mut rt = swarm(50_000, tab, settled);
+        emit_spread(metric, 50_000, &mut hover(&mut rt));
+        emit_spread(&format!("{metric}.event"), 50_000, &mut events(&mut rt));
+    }
 }
 
 /// A tool call starting and finishing in a 5,000-turn thread costs its turn, not the thread
@@ -569,6 +583,77 @@ fn artifacts(n: usize) -> Runtime<State> {
     rt
 }
 
+/// A swarm's page among `threads` threads, a tenth of them its project's and most of those settled
+/// (a long-lived swarm's history), showing its Threads tab when `tab`, its Settled group open when
+/// `settled`.
+fn swarm(threads: usize, tab: bool, settled: bool) -> Runtime<State> {
+    use ftll_protocol::sidebar::Shelf;
+    let mut state = State::default();
+    ftll_ui::hub::scenes::threads(&mut state);
+    let project = state.hub.open.clone().unwrap();
+    let mut all = state.store.shell.threads.clone();
+    for n in 0..threads {
+        let mut t = thread_meta(n);
+        if n.is_multiple_of(10) {
+            t.project = project.clone();
+            if !n.is_multiple_of(100) {
+                t.sidebar.shelf = Shelf::Settled;
+            }
+        }
+        all.push(t);
+    }
+    let snapshot = ShellSnapshot {
+        seq: Seq(2),
+        default_runtime_mode: Default::default(),
+        projects: state.store.shell.projects.clone(),
+        threads: all,
+    };
+    state.apply(Update::Stream {
+        topic: Topic::Shell,
+        item: StreamItem::Shell(snapshot),
+    });
+    state.show_threads(tab);
+    if settled {
+        state
+            .hub
+            .threads
+            .open
+            .insert(ftll_ui::hub::threads::Group::Settled);
+    }
+    let mut rt = runtime(state);
+    for _ in 0..5 {
+        rt.frame(FRAME);
+    }
+    rt
+}
+
+/// Frames after a shell event: a thread's status changing, each from its arrival to its frame.
+fn events(rt: &mut Runtime<State>) -> Vec<Duration> {
+    (0..60u64)
+        .map(|i| {
+            let change = Update::Stream {
+                topic: Topic::Shell,
+                item: StreamItem::Event(ftll_protocol::EventRecord {
+                    seq: Seq(100 + i),
+                    at: 0,
+                    event: ftll_protocol::Event::ThreadStatusChanged {
+                        thread: format!("t{}", 10 + i * 10).as_str().into(),
+                        status: if i % 2 == 0 {
+                            ThreadStatus::Running
+                        } else {
+                            ThreadStatus::Idle
+                        },
+                    },
+                }),
+            };
+            let started = Instant::now();
+            rt.update(move |s, _| s.apply(change));
+            rt.frame(FRAME);
+            started.elapsed()
+        })
+        .collect()
+}
+
 /// Frames that rebuild the page: the pointer moving over the index.
 fn hover(rt: &mut Runtime<State>) -> Vec<Duration> {
     (0..60)
@@ -618,4 +703,24 @@ fn the_artifacts_tab_rebuilds_within_1_ms_at_a_thousand_artifacts() {
         .min()
         .unwrap();
     assert!(p99 < Duration::from_millis(1), "best p99 {p99:?}");
+}
+
+/// A long-lived swarm's Threads tab with Settled open, 4,500 settled threads among 50,000: the rows
+/// are virtual, so a frame costs the rows in view, p99 under 2 ms (0.2 ms quiet). Every row built,
+/// it was 4.0 to 4.5 ms a frame, and 76 ms for a frame after a shell event (main c591b44).
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::"
+)]
+fn a_swarm_with_thousands_of_settled_threads_shows_them_within_2_ms() {
+    let _alone = budget_alone();
+    let mut rt = swarm(50_000, true, true);
+    let settled = ftll_ui::hub::threads::Group::Settled;
+    assert!(rt.state.hub.threads.open.contains(&settled), "Settled is open");
+    let p99 = (0..3)
+        .map(|_| emit_spread("swarm.threads_settled", 50_000, &mut hover(&mut rt)).1)
+        .min()
+        .unwrap();
+    assert!(p99 < Duration::from_millis(2), "best p99 {p99:?}");
 }
