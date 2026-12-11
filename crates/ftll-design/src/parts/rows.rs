@@ -488,6 +488,12 @@ pub fn pane_heading(
         .children(count.map(|n| line(th, n.to_string(), text::FIGURE).color(th.ink3)))
 }
 
+/// The mark a row shows for `s` in its trailing slot. Not started (`Idle`) shows none: in a row its
+/// one pixel reads as a stray dot, and the row's words already say it, as a thread's row does.
+fn row_mark(th: &Theme, s: Status) -> Option<El> {
+    (s != Status::Idle).then(|| mark(th, s))
+}
+
 /// A two-line row on the sidebar's rhythm (48 pt): the title with its state mark in the trailing
 /// slot, then a quiet line of meta with a figure (a time, a machine) at its right end. For lists
 /// beside the sidebar that should read as its rows do: a swarm's agents and wakes.
@@ -523,7 +529,9 @@ pub fn two_line_row(
                         .center_y()
                         .child(clipped(th, title, text::UI).color(th.ink).shrink())
                         .child(el().grow(1.0))
-                        .children(mark_of.map(|s| el().size(icon::SIZE, 24.0).center().child(mark(th, s)))),
+                        .children(
+                            mark_of.map(|s| el().size(icon::SIZE, 24.0).center().children(row_mark(th, s))),
+                        ),
                 )
                 .child(
                     row()
@@ -595,7 +603,11 @@ pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
                         .center_y()
                         .child(clipped(th, r.name, text::UI).color(th.ink).shrink())
                         .child(el().grow(1.0))
-                        .child(el().size(icon::SIZE, 24.0).center().child(mark(th, r.status))),
+                        .child(
+                            el().size(icon::SIZE, 24.0)
+                                .center()
+                                .children(row_mark(th, r.status)),
+                        ),
                 )
                 .child(
                     row().w_full().h(16.0).center_y().child(

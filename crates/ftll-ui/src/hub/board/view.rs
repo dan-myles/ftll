@@ -471,7 +471,8 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
             .key("board-detail-facts")
             .gap(space::X2)
             .center_y()
-            .child(parts::mark(th, status))
+            // Not started draws no mark, as in the rows (`parts::two_line_row`).
+            .children((status != Status::Idle).then(|| parts::mark(th, status)))
             .child(
                 text::clipped(th, facts.join(" · "), text::FIGURE)
                     .color(th.ink2)
@@ -513,9 +514,16 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
             .key("board-detail-body")
             .color(th.ink3)
     } else {
-        text::para(th, d.body.clone(), text::READ)
-            .key("board-detail-body")
-            .color(th.ink2)
+        // Agents write Markdown: the transcript's renderer, memoized on the text and the theme.
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (theme::key(th), seq, &d.body).hash(&mut hasher);
+        let (theme, src) = (*th, d.body.clone());
+        col().key("board-detail-body").w_full().child(rune::memo(
+            "board-detail-md",
+            hasher.finish(),
+            move || crate::thread::markdown::view(&theme, &src, false, None),
+        ))
     });
     let mut sections: Vec<El> = Vec::new();
     sections.push(heading(th, "board-holder", &icon::BOT, "Lease", None));
