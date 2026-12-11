@@ -25,6 +25,7 @@ mod e2e_two_satellites;
 // Agents' visuals (V1)
 mod e2e_visual;
 mod fleet;
+mod perf;
 mod routing;
 mod satellite;
 mod signals;

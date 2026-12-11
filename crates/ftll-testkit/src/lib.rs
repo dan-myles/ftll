@@ -52,7 +52,9 @@ fn scripted_words(text: &str) -> String {
 /// Answers every message with "pong" in two deltas, unless the message says "hang" (it starts a
 /// reply and waits for an interrupt) or "fail" (the send fails). Sessions for folders named
 /// `slow*` take 300 ms to start. "say WORDS" answers with WORDS. "drip N" answers with N deltas
-/// `0 1 2 …`, one every [`DRIP`], and then finishes, so a run can be caught mid-stream.
+/// `0 1 2 …`, one every [`DRIP`], and then finishes, so a run can be caught mid-stream; "flood N"
+/// does the same with no pause, for throughput; "items N" makes N tool calls, each running then
+/// done, with no pause.
 /// "tool NAME {json}" calls FTLL's tool NAME over MCP, as OpenCode does ([`Scripted::tools`]), and
 /// answers with its result. "ask" asks approval `per_1` and "question" asks question `frm_1`, each
 /// waiting for its answer.
@@ -321,7 +323,8 @@ impl Scripted {
 
     // Commander
     /// A reply of `count` deltas, one every [`DRIP`], then the run's end. Runs on its own task.
-    fn drip(&self, session: &SessionId, run: &RunId, key: String, count: usize) {
+    /// `count` deltas `0 1 2 …`, one every `pace` (none: as fast as they go), then the run ends.
+    fn drip(&self, session: &SessionId, run: &RunId, key: String, count: usize, pace: Option<Duration>) {
         let (sink, session, run) = (self.sink.clone(), session.clone(), run.clone());
         tokio::spawn(async move {
             let emit = |kind| {
@@ -333,7 +336,9 @@ impl Scripted {
             };
             let mut text = String::new();
             for index in 0..count {
-                tokio::time::sleep(DRIP).await;
+                if let Some(pace) = pace {
+                    tokio::time::sleep(pace).await;
+                }
                 let delta = format!("{index} ");
                 text.push_str(&delta);
                 emit(BackendEventKind::TextDelta {
@@ -811,7 +816,51 @@ impl Backend for Scripted {
             .strip_prefix("drip ")
             .and_then(|count| count.trim().parse().ok())
         {
-            self.drip(session, run, key, count);
+            self.drip(session, run, key, count, Some(DRIP));
+            return Ok(());
+        }
+        // Runtime benchmarks (Q2): `count` tool calls, each running then done, unpaced: events
+        // the satellite can't join, for the log's and the mirror's own throughput.
+        if let Some(count) = text
+            .strip_prefix("items ")
+            .and_then(|count| count.trim().parse::<usize>().ok())
+        {
+            for n in 0..count {
+                for status in [ItemStatus::Running, ItemStatus::Completed] {
+                    self.emit(
+                        session,
+                        run,
+                        BackendEventKind::Item {
+                            key: format!("tool:{run}:{n}"),
+                            status,
+                            body: TurnItemBody::Tool {
+                                name: "read".into(),
+                                input: serde_json::json!({"path": format!("src/{n}.rs")}),
+                                output: (status == ItemStatus::Completed)
+                                    .then(|| format!("{n}: fn f() {{}}")),
+                                images: Vec::new(),
+                                metadata: serde_json::Value::Null,
+                            },
+                            parent: None,
+                        },
+                    );
+                }
+            }
+            self.emit(
+                session,
+                run,
+                BackendEventKind::RunFinished {
+                    outcome: RunOutcome::Completed,
+                },
+            );
+            return Ok(());
+        }
+        // Runtime benchmarks (Q2): a burst of `count` deltas, unpaced.
+        if let Some(count) = text
+            .strip_prefix("flood ")
+            .and_then(|count| count.trim().parse().ok())
+        {
+            self.drip(session, run, key, count, None);
             return Ok(());
         }
         for delta in ["po", "ng"] {

@@ -552,6 +552,21 @@ Release, headless, 1440×900@2x, Apple M5 Max shared with other builds (load ave
 | The top thread's status changes, to painted | 10,000 / 50,000 threads | 97 ms / 4,103 ms (main 10156ed) | 1.4 to 2.8 / 3.6 to 4.8 ms |
 | A thread moves to the top of its project, to painted | 10,000 / 50,000 threads | 97 ms / 4,103 ms | 3.2 to 4.9 / 18.5 to 19.9 ms (over budget: a move rebuilds the list) |
 
+The daemons (`apps/cli/tests/it/perf.rs`): the real `ftll` binary and a scripted satellite as child
+processes in throwaway data folders, the app's `ftll-client` linked to the commander, one JSON line
+per metric. `cargo test --release -p ftll-cli --test it perf:: -- --nocapture`. Its asserts are
+regression guards about ten times past what it measures. Release, load 13 to 44:
+
+| Metric | Measured | Guard |
+| --- | --- | --- |
+| `ftll up` (no OpenCode), exec to listening / to its satellite online | 62 / 77 ms | under 500 ms |
+| Send to first token, app linked to the commander | p50 1.8 to 2.6 ms, max 3.7 to 6.2 ms | p50 under 50 ms |
+| 20,000 streamed deltas, send to the app seeing the run end | 27 to 37 ms (joined into 84 log events) | |
+| 2,000 tool calls (4,005 log events), send to the app seeing the run end | 106 ms, about 38,000 events/s | over 5,000 events/s |
+| The commander's mirror catching up on those 4,005 events after a restart | 172 ms | under 3 s |
+| Memory at rest: `ftll up` / commander / satellite | 40 / 36 / 20 MiB | |
+| Memory under that load: commander / satellite | 46 / 41 MiB | under 200 MiB each |
+
 ## 9. Migration from v2 for the D1 crate
 
 D1 (`crates/ftll-design`, branch `feat/design-foundation`, PR #7, head `adc4c34`) keeps all of its
