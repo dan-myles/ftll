@@ -343,3 +343,119 @@ fn every_board_page_reads_what_the_plain_queries_read() {
         assert_eq!(labels, facets, "label counts of {view:?}");
     }
 }
+
+/// A commander with 20 projects, each a swarm with a long history: 5,000 runs' usage, 5,000 wakes
+/// and 10,000 inbox events, the wakes each holding two of them. Returns it and the clock.
+fn swarms() -> (tempfile::TempDir, Core, i64) {
+    use ftll_commander::hub;
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = Core::open(dir.path()).unwrap();
+    let mut origin = ftll_store::Store::open_in_memory(&[]).unwrap();
+    let registered = core
+        .register(
+            Registration {
+                machine: "sat-1".into(),
+                log: origin.log().clone(),
+                os: "bench".into(),
+                arch: "bench".into(),
+                software: "ftll bench".into(),
+                load: Load::default(),
+                backend: None,
+            },
+            "sat-1".into(),
+            1,
+        )
+        .unwrap();
+    let projects: Vec<String> = (0..20).map(|p| format!("p-{p}")).collect();
+    origin
+        .append_events(
+            projects
+                .iter()
+                .map(|id| Event::ProjectAdded {
+                    project: Project {
+                        id: id.as_str().into(),
+                        name: id.clone(),
+                        path: format!("/{id}"),
+                        created_at: 1,
+                        sidebar: Default::default(),
+                        checkouts: Vec::new(),
+                        trust: Default::default(),
+                    },
+                })
+                .collect(),
+        )
+        .unwrap();
+    let records = origin.log_after(Seq(0), usize::MAX).unwrap();
+    match core.ingest(origin.log(), registered.generation, records) {
+        Ok(_) | Err(Error::Crashed) => {}
+        Err(error) => panic!("ingest failed: {error}"),
+    }
+    let now = 1_800_000_000_000i64;
+    for id in &projects {
+        let enable = ftll_protocol::hub::Command::Enable {
+            project: id.as_str().into(),
+            goal: Some("Ship".into()),
+            machine: None,
+        };
+        hub::apply(&mut core, &RequestId(format!("enable-{id}")), enable, now).unwrap();
+    }
+    {
+        let conn = rusqlite::Connection::open(dir.path().join("commander.sqlite")).unwrap();
+        conn.execute_batch("BEGIN").unwrap();
+        for id in &projects {
+            for n in 0..5_000i64 {
+                let at = now - n * 60_000;
+                conn.execute(
+                    "INSERT INTO hub_usage (run, project, role, input, output, cost, at) VALUES (?1, ?2, ?3, 1000, 200, 0.01, ?4)",
+                    rusqlite::params![format!("{id}-r{n}"), id, ["pm", "worker", "dream"][(n % 3) as usize], at],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO hub_wakes (project, at, sources, events, churn, text, state) VALUES (?1, ?2, '[]', 2, 0, 'wake', 'done')",
+                    rusqlite::params![id, at],
+                )
+                .unwrap();
+                let wake = conn.last_insert_rowid();
+                for k in 0..2 {
+                    conn.execute(
+                        "INSERT INTO hub_inbox (project, kind, summary, at, wake) VALUES (?1, ?2, 'done', ?3, ?4)",
+                        rusqlite::params![id, ["thread_completed", "thread_failed"][k], at, wake],
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        conn.execute_batch("COMMIT").unwrap();
+    }
+    (dir, core, now)
+}
+
+/// Every hub as a client's `subscribe_hub` reads it again after a change, under the commander's
+/// lock, over 20 swarms with a long history each: best of five under 150 ms. It was 2.2 s (main
+/// 23846ab): the summaries of each shown wake read the whole inbox, every project's.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-commander --test it perf:: -- --nocapture"
+)]
+fn a_hub_snapshot_over_twenty_long_lived_swarms_reads_in_under_150_ms() {
+    let (_dir, core, now) = swarms();
+    let mut hubs = None;
+    let best = (0..5)
+        .map(|_| {
+            let started = Instant::now();
+            hubs = Some(ftll_commander::hub::snapshot(&core, now).unwrap());
+            started.elapsed()
+        })
+        .min()
+        .unwrap();
+    let hubs = hubs.unwrap();
+    assert_eq!(hubs.hubs.len(), 20, "every swarm is in the snapshot");
+    println!(
+        "{}",
+        serde_json::json!({
+            "bench": "commander", "metric": "hub.snapshot", "swarms": 20, "ms": ms(best), "load": load(),
+        })
+    );
+    assert!(best < Duration::from_millis(150), "a hub snapshot took {best:?}");
+}

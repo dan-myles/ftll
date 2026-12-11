@@ -454,9 +454,14 @@ pub fn wakes(conn: &rusqlite::Connection, project: &ProjectId, limit: usize) -> 
         })
     })?;
     let mut wakes: Vec<Wake> = rows.collect::<rusqlite::Result<_>>()?;
-    let mut statement = conn.prepare("SELECT summary FROM hub_inbox WHERE wake = ?1 ORDER BY id LIMIT 5")?;
+    // A wake takes only its own project's events (`pending`), so naming the project lets the
+    // inbox's (project, wake, id) index find them: by `wake` alone, every shown wake of every swarm
+    // read the whole inbox (Q2: 2.2 s a snapshot over 20 swarms of 10,000 events each).
+    let mut statement = conn.prepare_cached(
+        "SELECT summary FROM hub_inbox WHERE project = ?1 AND wake = ?2 ORDER BY id LIMIT 5",
+    )?;
     for wake in &mut wakes {
-        let rows = statement.query_map([wake.id as i64], |r| r.get(0))?;
+        let rows = statement.query_map(params![project.as_str(), wake.id as i64], |r| r.get(0))?;
         wake.summaries = rows.collect::<rusqlite::Result<_>>()?;
     }
     Ok(wakes)
