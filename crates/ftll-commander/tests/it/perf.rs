@@ -431,14 +431,15 @@ fn swarms() -> (tempfile::TempDir, Core, i64) {
 }
 
 /// Every hub as a client's `subscribe_hub` reads it again after a change, under the commander's
-/// lock, over 20 swarms with a long history each: best of five under 150 ms. It was 2.2 s (main
-/// 23846ab): the summaries of each shown wake read the whole inbox, every project's.
+/// lock, over 20 swarms with a long history each: best of five under 50 ms. It was 2.2 to 3.5 s
+/// (main 23846ab): the summaries of each shown wake read the whole inbox, every project's (#88);
+/// then 53 ms, the overview's usage, day and dream counts reading history (hub step 3: 16 ms).
 #[test]
 #[cfg_attr(
     debug_assertions,
     ignore = "wall-clock budget, release only: cargo test --release -p ftll-commander --test it perf:: -- --nocapture"
 )]
-fn a_hub_snapshot_over_twenty_long_lived_swarms_reads_in_under_150_ms() {
+fn a_hub_snapshot_over_twenty_long_lived_swarms_reads_in_under_50_ms() {
     let (_dir, core, now) = swarms();
     let mut hubs = None;
     let best = (0..5)
@@ -457,5 +458,5 @@ fn a_hub_snapshot_over_twenty_long_lived_swarms_reads_in_under_150_ms() {
             "bench": "commander", "metric": "hub.snapshot", "swarms": 20, "ms": ms(best), "load": load(),
         })
     );
-    assert!(best < Duration::from_millis(150), "a hub snapshot took {best:?}");
+    assert!(best < Duration::from_millis(50), "a hub snapshot took {best:?}");
 }

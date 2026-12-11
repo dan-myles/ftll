@@ -169,6 +169,34 @@ pub const HUB: Subject = Subject {
     CREATE INDEX hub_usage_by_project ON hub_usage (project, role);
     CREATE INDEX hub_inbox_by_time ON hub_inbox (project, at);
     ",
+        // 3 (Q2): every client's hub snapshot reads each hub's overview, so its numbers are found
+        // without reading history: usage totals by project and role, kept by a trigger as runs are
+        // recorded (a run is recorded once and never removed); wakes by time, for the day's; the
+        // inbox by time with its kind, so the day's finished and failed are counted from the index;
+        // and the inbox by id with its kind and time, for the events since a dream's cursor.
+        "
+    CREATE TABLE hub_usage_totals (
+        project TEXT NOT NULL,
+        role TEXT NOT NULL,
+        runs INTEGER NOT NULL,
+        input INTEGER NOT NULL,
+        output INTEGER NOT NULL,
+        cost REAL NOT NULL,
+        PRIMARY KEY (project, role)
+    );
+    INSERT INTO hub_usage_totals (project, role, runs, input, output, cost)
+        SELECT project, role, count(*), sum(input), sum(output), sum(cost) FROM hub_usage GROUP BY project, role;
+    CREATE TRIGGER hub_usage_totals_add AFTER INSERT ON hub_usage BEGIN
+        INSERT INTO hub_usage_totals (project, role, runs, input, output, cost)
+            VALUES (NEW.project, NEW.role, 1, NEW.input, NEW.output, NEW.cost)
+        ON CONFLICT (project, role) DO UPDATE SET
+            runs = runs + 1, input = input + NEW.input, output = output + NEW.output, cost = cost + NEW.cost;
+    END;
+    CREATE INDEX hub_wakes_by_time ON hub_wakes (project, at);
+    DROP INDEX hub_inbox_by_time;
+    CREATE INDEX hub_inbox_by_time ON hub_inbox (project, at, kind);
+    CREATE INDEX hub_inbox_by_project ON hub_inbox (project, id, kind, at);
+    ",
     ],
     legacy: &[],
 };

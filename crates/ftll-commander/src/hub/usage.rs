@@ -96,7 +96,9 @@ pub fn record(tx: &rusqlite::Connection, spent: &Spent, at: Millis) -> crate::Re
 }
 
 fn count(conn: &rusqlite::Connection, sql: &str, project: &ProjectId, since: Millis) -> crate::Result<u32> {
-    let n: i64 = conn.query_row(sql, params![project.as_str(), since], |r| r.get(0))?;
+    let n: i64 = conn
+        .prepare_cached(sql)?
+        .query_row(params![project.as_str(), since], |r| r.get(0))?;
     Ok(u32::try_from(n).unwrap_or_default())
 }
 
@@ -104,9 +106,9 @@ fn count(conn: &rusqlite::Connection, sql: &str, project: &ProjectId, since: Mil
 pub fn metrics(conn: &rusqlite::Connection, project: &ProjectId, now: Millis) -> crate::Result<Metrics> {
     let since = now - DAY;
     let mut usage = Vec::new();
-    let mut statement = conn.prepare(
-        "SELECT role, count(*), sum(input), sum(output), sum(cost) FROM hub_usage WHERE project = ?1 GROUP BY role",
-    )?;
+    // Kept by a trigger as runs are recorded (hub migration step 3): a few rows, not every run.
+    let mut statement = conn
+        .prepare_cached("SELECT role, runs, input, output, cost FROM hub_usage_totals WHERE project = ?1")?;
     let rows = statement.query_map([project.as_str()], |r| {
         Ok(RoleUsage {
             role: UsageRole::parse(&r.get::<_, String>(0)?),
