@@ -112,6 +112,20 @@ async fn two_threads_on_two_machines_talk_and_a_runaway_conversation_is_stopped(
         "{answer}"
     );
 
+    // The peer's own run (the one that called `send`) can still be ending its turn: a message to a
+    // busy thread queues, by design. Wait until its satellite says every run there has ended, so
+    // the next message starts a run of its own (S5).
+    until("the peer's runs to end", async || {
+        let id = peer.id.clone();
+        let snapshot = two
+            .orchestrator
+            .read(move |store| store.thread_snapshot(&id))
+            .await
+            .ok()??;
+        (!snapshot.runs.is_empty() && snapshot.runs.iter().all(|run| run.ended_at.is_some())).then_some(())
+    })
+    .await;
+
     // A conversation that already went the most hops is stopped where it would go on.
     let runaway = format!(
         "[FTLL: the agent in thread \"x\" ({}) sent this, not the user.]\n[To answer, use the thread tool: action send, thread {}. Hop 8 of 8.]\n\n{}",
