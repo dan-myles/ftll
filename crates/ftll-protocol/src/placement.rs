@@ -249,6 +249,8 @@ impl MachineCommand {
             C::Repo(command) => command.target(),
             // Dreaming (H8)
             C::Dream(_) => Target::Commander,
+            // Export, import, backup (P3)
+            C::Backup(_) => Target::Commander,
         }
     }
 }

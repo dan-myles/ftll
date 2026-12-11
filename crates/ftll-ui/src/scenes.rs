@@ -279,6 +279,13 @@ pub const SCENES: &[Scene] = &[
     ("settings-diffs", crate::settings::scenes::diffs),
     ("settings-worktrees", crate::settings::scenes::worktrees),
     ("settings-machines", crate::settings::scenes::machines),
+    // Export, import, backup (P3)
+    ("settings-backups", crate::settings::scenes::backups),
+    (
+        "settings-backups-running",
+        crate::settings::scenes::backups_running,
+    ),
+    ("settings-backups-first", crate::settings::scenes::backups_first),
     // Dogfood follow-ups (F3)
     ("settings-machines-fixed", crate::settings::scenes::machines_fixed),
     ("settings-keybindings", crate::settings::scenes::keybindings),

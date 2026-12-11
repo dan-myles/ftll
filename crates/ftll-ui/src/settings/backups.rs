@@ -1,0 +1,300 @@
+//! Settings, Backups (unit P3): the commander's backups as it reports them (`backup.list`): the
+//! last one, "Back up now", the schedule (the `backups.*` settings, drawn by the schema), where
+//! they live on the commander's machine, and how to restore one or move the commander, which
+//! happen in a terminal with the commander stopped.
+//!
+//! A backup is the commander's to take: the page shows "Backing up" only while the commander says
+//! one runs or our own `backup.now` is unanswered, and the list is what the commander answered
+//! last. An answer to an older request never replaces a newer one.
+
+use std::collections::HashMap;
+
+use ftll_client::Update;
+use ftll_protocol::backup::{self as wire, Backup, Reason, Status};
+use ftll_protocol::{Command, Reply, RequestId};
+use rune::{El, col, row};
+
+use super::view::{action_row, card};
+use crate::app::State;
+use crate::theme::parts::Tone;
+use crate::theme::{self, Status as Mark, Theme, motion, parts, space, text};
+
+/// The backups the page lists at most; the CLI lists them all.
+const LISTED: usize = 12;
+
+/// What the Backups page holds.
+#[derive(Default)]
+pub struct Backups {
+    /// The commander's answer, newest request first; `None` until it answered.
+    pub status: Option<Status>,
+    /// Requests in flight, and the order they were sent in.
+    asked: HashMap<RequestId, Asked>,
+    /// The order of the newest answer applied, so an older one never replaces it.
+    shown: u64,
+    sent: u64,
+    /// The last thing that went wrong.
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Asked {
+    order: u64,
+    now: bool,
+}
+
+impl Backups {
+    /// A "Back up now" of ours waits on the commander.
+    pub fn taking(&self) -> bool {
+        self.asked.values().any(|asked| asked.now)
+    }
+
+    /// A backup is being taken, as far as the page knows.
+    pub fn running(&self) -> bool {
+        self.taking() || self.status.as_ref().is_some_and(|status| status.running)
+    }
+}
+
+impl State {
+    fn ask_backups(&mut self, command: wire::Command) {
+        let now = command == wire::Command::Now;
+        if let Some(id) = self.send(Command::Backup(command)) {
+            let backups = &mut self.settings.backups;
+            backups.sent += 1;
+            let order = backups.sent;
+            backups.asked.insert(id, Asked { order, now });
+        } else if now {
+            // Only an action the user took says it couldn't; a read waits for the connection.
+            self.settings.backups.error = self.notice.take();
+        }
+    }
+
+    /// Asks the commander for its backups again.
+    pub fn read_backups(&mut self) {
+        if self.outbox.is_none() {
+            return;
+        }
+        self.ask_backups(wire::Command::List);
+    }
+
+    /// "Back up now". While one of ours is unanswered, another press does nothing: the commander
+    /// would only wait for the same backup.
+    pub fn back_up_now(&mut self) {
+        if self.settings.backups.taking() {
+            return;
+        }
+        self.settings.backups.error = None;
+        self.ask_backups(wire::Command::Now);
+    }
+
+    pub(crate) fn backups_update(&mut self, update: &Update) {
+        let (request, outcome) = match update {
+            Update::Replied { request, reply } => (request, Ok(reply)),
+            Update::Failed { request, error, .. } => (request, Err(error)),
+            _ => return,
+        };
+        let backups = &mut self.settings.backups;
+        let Some(asked) = backups.asked.remove(request) else {
+            return;
+        };
+        match outcome {
+            Ok(Reply::Backup(wire::Reply::Status { status })) => {
+                if asked.order >= backups.shown {
+                    backups.shown = asked.order;
+                    backups.status = Some(status.clone());
+                }
+                if asked.now {
+                    backups.error = None;
+                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                backups.error = Some(if asked.now {
+                    format!("The backup didn't finish: {}.", error.message)
+                } else {
+                    format!("Could not read the commander's backups: {}", error.message)
+                });
+                // A failed backup changes what the commander says (its error): read it again.
+                if asked.now {
+                    self.read_backups();
+                }
+            }
+        }
+    }
+}
+
+/// How long ago a backup was taken: "Just now", "9 h ago". Without a clock, nothing.
+pub fn when(now: Option<i64>, at: i64) -> String {
+    match now {
+        Some(now) if now - at < 60_000 => "Just now".into(),
+        Some(now) => format!("{} ago", crate::machines::ago(now, at)),
+        None => String::new(),
+    }
+}
+
+/// A backup's size, short.
+pub fn size(bytes: u64) -> String {
+    match bytes {
+        b if b >= 1 << 30 => format!("{:.1} GB", b as f64 / f64::from(1u32 << 30)),
+        b if b >= 1 << 20 => format!("{:.1} MB", b as f64 / f64::from(1u32 << 20)),
+        b if b >= 1 << 10 => format!("{} KB", b / 1024),
+        b => format!("{b} bytes"),
+    }
+}
+
+fn reason(reason: Reason) -> &'static str {
+    match reason {
+        Reason::Nightly => "Nightly",
+        Reason::Manual => "Taken by hand",
+        Reason::BeforeRestore => "Before a restore",
+    }
+}
+
+/// The "Back up now" control, or what replaced it while a backup runs.
+fn control(s: &State, th: &Theme) -> El {
+    let running = s.settings.backups.running();
+    let form = if running { "running" } else { "rest" };
+    let child = if running {
+        row()
+            .h(32.0)
+            .center_y()
+            .child(parts::state(th, Mark::Running, "Backing up"))
+    } else {
+        theme::button(th, "backup-now", "Back up now", Tone::Secondary)
+            .on_press(|s: &mut State| s.back_up_now())
+    };
+    // Wrapped: `swap` keys what it is given, and the button keeps its own key.
+    motion::swap("backup-control", form, row().child(child))
+}
+
+/// The last backup's title and line: when, then how big and why.
+fn last_line(s: &State, status: Option<&Status>) -> (String, String) {
+    match status.and_then(Status::last) {
+        Some(last) => (
+            when(s.sidebar.clock, last.at),
+            format!("{}. {}.", size(last.bytes), reason(last.reason)),
+        ),
+        None if status.is_some() => ("None yet".into(), "The first is taken tonight, or now.".into()),
+        None => ("Asking the commander".into(), String::new()),
+    }
+}
+
+fn backup_row(s: &State, th: &Theme, backup: &Backup) -> El {
+    motion::enter(
+        row()
+            .key(format!("backup-{}", backup.name))
+            .w_full()
+            .px(space::X5)
+            .py(space::X3)
+            .gap(space::X3)
+            .center_y()
+            .child(
+                col()
+                    .grow(1.0)
+                    .shrink()
+                    .gap(2.0)
+                    .child(text::line(th, when(s.sidebar.clock, backup.at), text::UI_STRONG).color(th.ink))
+                    .child(text::line(th, &backup.name, text::CODE).color(th.ink3)),
+            )
+            .child(text::line(th, reason(backup.reason), text::UI).color(th.ink2))
+            .child(
+                row()
+                    .min_w(64.0)
+                    .justify_end()
+                    .child(text::line(th, size(backup.bytes), text::FIGURE).color(th.ink2)),
+            ),
+    )
+}
+
+/// The page's cards, before and after the schedule the schema draws.
+pub fn page(s: &State, th: &Theme, schedule: Vec<El>) -> Vec<El> {
+    let backups = &s.settings.backups;
+    let status = backups.status.as_ref();
+    let mut out = Vec::new();
+    if let Some(error) = &backups.error {
+        out.push(super::view::failure(th, "backups-error", error));
+    }
+    if let Some(error) = status.and_then(|status| status.error.as_ref())
+        && backups.error.is_none()
+    {
+        out.push(super::view::failure(
+            th,
+            "backups-failed",
+            &format!("The last backup failed: {error}."),
+        ));
+    }
+    out.push(card(
+        th,
+        "Last backup",
+        vec![{
+            let (title, line) = last_line(s, status);
+            action_row(th, &title, &line, control(s, th)).key("backup-last")
+        }],
+    ));
+    out.extend(schedule);
+    if let Some(status) = status {
+        let mut rows = vec![
+            col()
+                .key("backup-folder")
+                .w_full()
+                .px(space::X5)
+                .py(space::X4)
+                .gap(space::X1)
+                .child(text::line(th, "Where they live", text::UI_STRONG).color(th.ink))
+                .child(text::para(th, &status.folder, text::CODE).color(th.ink2))
+                .child(
+                    text::para(
+                        th,
+                        format!("On the commander's machine. The newest {} stay.", status.keep),
+                        text::UI,
+                    )
+                    .color(th.ink3),
+                ),
+        ];
+        rows.extend(
+            status
+                .backups
+                .iter()
+                .take(LISTED)
+                .map(|backup| backup_row(s, th, backup)),
+        );
+        out.push(card(th, "Kept", rows));
+    }
+    out.push(card(
+        th,
+        "Restore or move",
+        vec![
+            command_row(
+                th,
+                "backup-restore",
+                "Restore a backup",
+                "Quit FTLL first. The state before is kept as a backup, so a restore can be undone.",
+                &["ftll backup restore NAME"],
+            ),
+            command_row(
+                th,
+                "backup-move",
+                "Move the commander",
+                "The first writes everything to one file, its secrets sealed with a passphrase. Run the second on the new machine.",
+                &["ftll export FILE --move", "ftll import FILE"],
+            ),
+        ],
+    ));
+    out
+}
+
+/// A row that says what terminal commands do, each command on its own line under it.
+fn command_row(th: &Theme, key: &str, name: &str, about: &str, commands: &[&str]) -> El {
+    col()
+        .key(key.to_owned())
+        .w_full()
+        .px(space::X5)
+        .py(space::X3)
+        .gap(2.0)
+        .child(text::line(th, name, text::UI_STRONG).color(th.ink))
+        .child(text::para(th, about, text::UI).color(th.ink3))
+        .children(
+            commands
+                .iter()
+                .map(|command| text::line(th, *command, text::CODE).color(th.ink2)),
+        )
+}

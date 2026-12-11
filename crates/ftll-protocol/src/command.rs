@@ -351,6 +351,9 @@ pub enum Command {
     // Dreaming (H8)
     #[serde(untagged)]
     Dream(crate::hub::dream::Command),
+    // Export, import, backup (P3)
+    #[serde(untagged)]
+    Backup(crate::backup::Command),
 }
 
 impl Command {
@@ -391,6 +394,8 @@ impl Command {
                 | Command::Artifact(_)
                 // Dreaming (H8)
                 | Command::Dream(_)
+                // Export, import, backup (P3): the commander backs itself up.
+                | Command::Backup(_)
         )
     }
 }
@@ -603,4 +608,7 @@ pub enum Reply {
     // Named swarms (H7): a captain's Drive.
     #[serde(untagged)]
     Captain(crate::captain::Reply),
+    // Export, import, backup (P3)
+    #[serde(untagged)]
+    Backup(crate::backup::Reply),
 }

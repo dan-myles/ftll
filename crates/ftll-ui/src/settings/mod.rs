@@ -18,6 +18,8 @@
 
 pub mod accounts;
 pub mod accounts_view;
+// Export, import, backup (P3)
+pub mod backups;
 // Dogfood follow-ups (F3)
 pub mod first_model;
 pub mod providers;
@@ -68,6 +70,8 @@ pub struct Settings {
     pub accounts: accounts::Accounts,
     // Dogfood follow-ups (F3)
     pub first_model: first_model::FirstModel,
+    // Export, import, backup (P3)
+    pub backups: backups::Backups,
 }
 
 impl Settings {
@@ -240,6 +244,8 @@ impl State {
             Page::Accounts => self.open_accounts(),
             // Dogfood follow-ups (F3): who can reach the commander.
             Page::Machines => self.read_reach(),
+            // Export, import, backup (P3)
+            Page::Backups => self.read_backups(),
             _ => {}
         }
     }
@@ -399,6 +405,8 @@ impl State {
         self.providers_update(update);
         self.accounts_update(update);
         self.tools_update(update);
+        // Export, import, backup (P3)
+        self.backups_update(update);
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error)),

@@ -198,6 +198,10 @@ fn command_scope(command: &Command) -> Scope {
         // Dreaming (H8): the list is reading; starting, configuring and reverting are the user's.
         Command::Dream(command) if command.changes() => Scope::Operate,
         Command::Dream(_) => Scope::Read,
+        // Export, import, backup (P3): the list is reading; a backup writes only into the
+        // commander's own backup folder, so operating is enough.
+        Command::Backup(command) if command.changes() => Scope::Operate,
+        Command::Backup(_) => Scope::Read,
     }
 }
 

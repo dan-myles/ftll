@@ -234,6 +234,8 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
             ),
             ],
         )),
+        // Export, import, backup (P3): the last backup, the schedule, the list.
+        Page::Backups => out.extend(super::backups::page(s, th, schema_cards(s, th, page))),
         // Palette, keys and notifications: their page, as the keys module draws it.
         Page::Keybindings => out.push(crate::keys::settings::page(s, th)),
         // Outbox and the decision queue: the attention policy, then do-not-disturb.

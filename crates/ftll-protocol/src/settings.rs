@@ -50,6 +50,8 @@ pub enum Page {
     Diffs,
     Worktrees,
     Machines,
+    // Export, import, backup (P3)
+    Backups,
     // Outbox and the decision queue
     Notifications,
     Keybindings,
@@ -57,7 +59,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 13] = [
+    pub const ALL: [Page; 14] = [
         Page::General,
         Page::Chat,
         Page::Threads,
@@ -69,6 +71,8 @@ impl Page {
         Page::Diffs,
         Page::Worktrees,
         Page::Machines,
+        // Export, import, backup (P3)
+        Page::Backups,
         // Outbox and the decision queue
         Page::Notifications,
         Page::Keybindings,
@@ -88,6 +92,8 @@ impl Page {
             Page::Diffs => "Diffs",
             Page::Worktrees => "Worktrees",
             Page::Machines => "Machines",
+            // Export, import, backup (P3)
+            Page::Backups => "Backups",
             // Outbox and the decision queue
             Page::Notifications => "Notifications",
             Page::Keybindings => "Keybindings",
@@ -109,6 +115,8 @@ impl Page {
             Page::Diffs => "diffs",
             Page::Worktrees => "worktrees",
             Page::Machines => "machines",
+            // Export, import, backup (P3)
+            Page::Backups => "backups",
             // Outbox and the decision queue
             Page::Notifications => "notifications",
             Page::Keybindings => "keybindings",
@@ -138,6 +146,10 @@ impl Page {
             Page::Diffs => "How the diff panel lays changes out.",
             Page::Worktrees => "Where new threads work.",
             Page::Machines => "Every machine in the fleet has its own screen.",
+            // Export, import, backup (P3)
+            Page::Backups => {
+                "Copies of the commander's projects, threads, memory, Board and settings, kept on its machine."
+            }
             // Outbox and the decision queue
             Page::Notifications => {
                 "When FTLL tells you about what waits on you. The Inbox always keeps everything."
@@ -506,6 +518,37 @@ pub static DEFS: &[Def] = &[
         levels: Levels::NONE,
         reach: Reach::App,
         words: "workspace branch",
+    },
+    // Export, import, backup (P3): read by the commander's nightly backup.
+    Def {
+        key: "backups.nightly",
+        page: Page::Backups,
+        section: "Schedule",
+        title: "Back up every night",
+        about: "The commander copies its databases at about 3:00 each night, while it keeps running.",
+        control: Control::Toggle,
+        default: Default::Bool(true),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "backup nightly schedule restore copy",
+    },
+    Def {
+        key: "backups.keep",
+        page: Page::Backups,
+        section: "Schedule",
+        title: "Keep",
+        about: "How many backups stay. After each new one, the oldest beyond this are removed.",
+        control: Control::Number {
+            min: 1,
+            max: crate::backup::MAX_KEEP as i64,
+            unit: "backups",
+        },
+        default: Default::Int(crate::backup::KEEP as i64),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "backup rotation retention keep",
     },
     // Outbox and the decision queue: the attention policy (`hub::outbox::Policy`).
     Def {

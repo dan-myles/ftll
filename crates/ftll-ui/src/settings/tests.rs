@@ -846,3 +846,78 @@ fn the_first_account_makes_its_first_model_the_default_but_never_replaces_a_pick
     assert_eq!(recorder.0.lock().unwrap().iter().filter(|c| is_set(c)).count(), 1);
     assert!(rt.find("first-model").is_none());
 }
+
+// Export, import, backup (P3)
+
+fn backups(names: &[&str], running: bool) -> ftll_protocol::backup::Status {
+    use ftll_protocol::backup::{Backup, Reason, Status};
+    Status {
+        folder: "/data/commander/backups".into(),
+        backups: names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| Backup {
+                name: (*name).into(),
+                at: 1_000_000 - i as i64,
+                reason: Reason::Nightly,
+                bytes: 4096,
+            })
+            .collect(),
+        keep: 7,
+        nightly: true,
+        running,
+        error: None,
+    }
+}
+
+fn status_reply(status: ftll_protocol::backup::Status) -> Result<Reply, RpcError> {
+    Ok(Reply::Backup(ftll_protocol::backup::Reply::Status { status }))
+}
+
+#[test]
+fn back_up_now_waits_on_the_commander_once_and_a_late_list_never_hides_it() {
+    use ftll_protocol::backup::Command as Backup;
+    let (mut rt, recorder, _) = runtime_sized(fleet, (1180.0, 1400.0));
+    rt.update(|s: &mut State, _| s.open_settings_page(Page::Backups));
+    step(&mut rt);
+    let (listed, _) = recorder.find(|c| matches!(c, Command::Backup(Backup::List)));
+    // Until the commander answers, the page says it asks and offers the button.
+    assert!(rt.find("backup-now").is_some());
+
+    press(&mut rt, "backup-now");
+    let (taking, command) = recorder.last();
+    assert_eq!(command, Command::Backup(Backup::Now));
+    // While ours is unanswered the button gives way to "Backing up", and asking again sends
+    // nothing: the commander would only wait for the same backup.
+    assert!(rt.find("backup-now").is_none(), "the button gave way");
+    let sent = recorder.count();
+    rt.update(|s: &mut State, _| s.back_up_now());
+    step(&mut rt);
+    assert_eq!(recorder.count(), sent);
+
+    // The backup's answer lists it; the list asked before it, answered late, doesn't hide it.
+    answer(&mut rt, taking, status_reply(backups(&["new", "old"], false)));
+    assert!(rt.find("backup-new").is_some());
+    assert!(rt.find("backup-now").is_some(), "the button is back");
+    answer(&mut rt, listed, status_reply(backups(&["old"], false)));
+    assert!(
+        rt.find("backup-new").is_some(),
+        "a late, older answer never replaces a newer one"
+    );
+
+    // A failed backup says why and reads the list again.
+    press(&mut rt, "backup-now");
+    let (failed, _) = recorder.last();
+    let before = recorder.count();
+    answer(
+        &mut rt,
+        failed,
+        Err(RpcError::new(
+            ErrorCode::Internal,
+            "the disk is full. Free some space, then back up again",
+        )),
+    );
+    assert!(rt.find("backups-error").is_some());
+    assert_eq!(recorder.count(), before + 1);
+    assert_eq!(recorder.last().1, Command::Backup(Backup::List));
+}

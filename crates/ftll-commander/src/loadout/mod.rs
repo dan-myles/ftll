@@ -56,6 +56,11 @@ pub struct Loadouts {
     forced: Mutex<HashSet<MachineId>>,
 }
 
+/// The keychain account the commander whose log is `log` files its secrets key under.
+pub fn secrets_account(log: &ftll_protocol::LogId) -> String {
+    format!("config-secrets:{log}")
+}
+
 impl Loadouts {
     /// For the commander whose data is in `dir` and whose log is `log`: its key is filed under an
     /// account naming the log, so two commanders on one machine keep theirs apart.
@@ -63,7 +68,7 @@ impl Loadouts {
         Self {
             blobs: Blobs::new(dir.join(crate::blobs::FOLDER)),
             keychain: Mutex::new(ftll_keychain::Keychain::open(dir)),
-            account: format!("config-secrets:{log}"),
+            account: secrets_account(log),
             sealer: OnceCell::new(),
             changes: watch::channel(0).0,
             forced: Mutex::default(),

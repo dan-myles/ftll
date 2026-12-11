@@ -149,7 +149,8 @@ results }`. All of these ride the existing commander-satellite link only.
 - PARITY: the "Providers, models, accounts" rows marked with evidence; COMMANDER §2.6 rewritten.
 
 ## 6. Not in this unit
-- Exporting the vault's seal key or a passphrase backup (P3, export and import).
+- Exporting the vault's seal key or a passphrase backup (P3, export and import): built there; the key
+  travels sealed under the export's passphrase (`docs/COMMANDER.md` §7.2, P3).
 - Automatic account rotation on rate limits (opt-in, later).
 - A secrets backend other than the keychain (Deadbolt stays MCP-only for now).
 - Per-thread account choice (NICE; projects and machines cover the need now).

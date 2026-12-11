@@ -35,6 +35,8 @@
 //! after the last one it saw instead of starting over.
 
 pub mod automation;
+// Export, import, backup (P3)
+pub mod backup;
 pub mod captain;
 pub mod catalog;
 pub mod command;
@@ -162,7 +164,9 @@ use serde::{Deserialize, Serialize};
 /// the `captain` and `crew` context roles, and the `thread_waiting` inbox kind.
 /// 47: adding a machine over SSH: `machine.ssh_add` and `machine.ssh_remove`, `Fleet::ssh` with
 /// its jobs, and `Route::Ssh`.
-pub const PROTOCOL_VERSION: u32 = 47;
+/// 48: backups: `backup.*` commands and replies, the settings page `backups` and the `backups.*`
+/// settings.
+pub const PROTOCOL_VERSION: u32 = 48;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

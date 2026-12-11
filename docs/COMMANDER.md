@@ -1683,6 +1683,15 @@ Owns: `apps/cli/src/transfer.rs`, `ftll-commander/src/backup.rs`.
 Evidence: export from one data dir, import into another, start it: projects, memory revisions,
 artifacts and Board are equal; the source refuses to start as a commander without an override;
 a corrupted bundle is refused by checksum.
+As built: `ftll-commander/src/backup.rs` (`snapshot`, `bundle`), `apps/cli/src/transfer.rs`,
+`ftll-ui/src/settings/backups.rs`, protocol `backup.*` (48). The bundle carries the databases,
+blobs and reach choice, and sealed under a passphrase the secrets key and the commander's identity
+(certificate, iroh key), so paired machines keep trusting it and iroh links find it at its new
+address; TCP-linked machines need its new address. It leaves out the local token (made again),
+Executor's own install (`executor/`) and memory's and Drives' files on disk (written again from
+the database).
+Backups live in `<data>/backups/<name>/` with blobs hard-linked; `backups.nightly` and
+`backups.keep` (7) are commander settings.
 
 **H11 — Hub finish.** Depends: H2–H7.
 Scope: Threads tab with the five groups, PM view filter and folded inbox cards, cross-project

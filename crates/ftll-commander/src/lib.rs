@@ -40,6 +40,8 @@
 //! The commander never depends on an agent backend: it runs no model (`tests/it/dependencies.rs`).
 
 pub mod auth;
+// Export, import, backup (P3)
+pub mod backup;
 pub mod blobs;
 // Named swarms (H7)
 pub mod captain;
@@ -122,6 +124,8 @@ pub fn lock(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
     let lock = std::fs::File::create(dir.join(config::LOCK))?;
     lock.try_lock()
         .map_err(|_| std::io::Error::other(format!("another ftll commander is using {}", dir.display())))?;
+    // Export, import, backup (P3): a restore a crash cut short is finished before anything opens.
+    backup::finish_pending(dir)?;
     Ok(lock)
 }
 
@@ -151,6 +155,8 @@ pub fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 /// address once everything is bound, after the commander's data is open and recovered.
 pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
     let lock = lock(&config.data_dir)?;
+    // Export, import, backup (P3): a commander moved away stays stopped.
+    backup::check_start(&config.data_dir, config.override_moved)?;
     let commander = Commander::open(&config.data_dir, config.name.clone()).await?;
     let served = listen_and_serve(
         commander,

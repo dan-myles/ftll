@@ -95,7 +95,7 @@ nucleo-matcher = "0.3"
 # `rustls` gives reqwest its own aws-lc provider: iroh turns on reqwest's TLS without one, and with
 # ring and aws-lc both in rustls there is no process default, so a client would panic when built.
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "stream", "rustls"] }
-rusqlite = { version = "0.37", features = ["blob", "bundled", "hooks"] }
+rusqlite = { version = "0.37", features = ["backup", "blob", "bundled", "hooks"] }
 serde = { version = "1", features = ["derive"] }
 # The sidebar backdrop photographs (ftll-design), the same version Rune decodes with.
 png = "0.18.1"

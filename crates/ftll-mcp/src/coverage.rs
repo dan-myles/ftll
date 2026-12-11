@@ -247,6 +247,8 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("settings.source_control", Action("settings", "get")),
     ("settings.diffs", Action("settings", "get")),
     ("settings.worktrees", Action("settings", "get")),
+    // Export, import, backup (P3)
+    ("settings.backups", Action("settings", "backups")),
     ("settings.appearance", LOOK),
     ("machines.show", Action("machine", "list")),
     ("machines.pair", TRUST),

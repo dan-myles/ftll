@@ -25,6 +25,9 @@ pub struct Up {
     pub listen: Option<ftll_commander::Listen>,
     /// iroh and its relay.
     pub network: ftll_commander::NetworkSettings,
+    // Export, import, backup (P3)
+    /// `--override`: start although this commander was moved away.
+    pub override_moved: bool,
 }
 
 /// Reads `ftll up`'s flags: a satellite's without `--stdio` and `--commander`, and the
@@ -32,12 +35,16 @@ pub struct Up {
 pub fn config(args: Vec<String>) -> std::io::Result<Up> {
     let invalid = |message: &str| std::io::Error::new(std::io::ErrorKind::InvalidInput, message.to_owned());
     let mut listen = None;
+    let mut override_moved = false;
     let mut network = ftll_commander::NetworkSettings::default();
     let mut rest = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if let Some(taken) = network.take(&arg, &mut args) {
             taken.map_err(|error| invalid(&error))?;
+        } else if arg == "--override" {
+            // Export, import, backup (P3)
+            override_moved = true;
         } else if arg == "--listen" {
             let value = args
                 .next()
@@ -71,6 +78,7 @@ pub fn config(args: Vec<String>) -> std::io::Result<Up> {
         parent,
         listen,
         network,
+        override_moved,
     })
 }
 
@@ -83,6 +91,13 @@ pub async fn run(mut up: Up, listening: impl FnOnce(SocketAddr)) -> std::io::Res
     up.satellite.settle_machine()?;
     let commander_dir = up.parent.join(ftll_commander::config::FOLDER);
     let _lock = ftll_commander::lock(&commander_dir)?;
+    // Export, import, backup (P3): a commander moved away stays stopped, and so does this
+    // machine's satellite beside it: it belongs to the new commander now.
+    ftll_commander::backup::check_start(&commander_dir, up.override_moved).map_err(|error| {
+        std::io::Error::other(format!(
+            "{error}. This machine can still run threads for the new commander: `ftll join` its pairing link"
+        ))
+    })?;
     let home = MachineId(up.satellite.machine.clone());
     let commander =
         ftll_commander::Commander::open_with(&commander_dir, up.satellite.machine.clone(), Some(home))

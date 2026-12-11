@@ -17,6 +17,7 @@ ftll-mcp.workspace = true
 ftll-opencode.workspace = true
 ftll-protocol.workspace = true
 ftll-satellite.workspace = true
+jiff.workspace = true
 qrcode.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -26,6 +27,7 @@ tokio = { workspace = true, features = ["fs"] }
 toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 ftll-chart.workspace = true

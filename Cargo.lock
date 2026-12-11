@@ -2190,6 +2190,7 @@ dependencies = [
  "ftll-satellite",
  "ftll-store",
  "ftll-testkit",
+ "jiff",
  "qrcode",
  "reqwest",
  "serde",
@@ -2201,6 +2202,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]
@@ -2255,6 +2257,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]

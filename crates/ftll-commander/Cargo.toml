@@ -34,6 +34,7 @@ thiserror.workspace = true
 toml.workspace = true
 tokio = { workspace = true, features = ["fs"] }
 tracing.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 ftll-backend.workspace = true

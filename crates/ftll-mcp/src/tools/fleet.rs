@@ -308,7 +308,8 @@ pub const SETTINGS_SPEC: ToolSpec = spec(
     SETTINGS,
     "FTLL's settings, as Settings shows them. `get` reads every value with where it is set; `set` \
 changes one (`key`, `value`, `level`) and needs an admin device; `default_runtime_mode` is the mode new \
-threads start in; `mcp_assignments` and `mcp_assign` place MCP servers.",
+threads start in; `mcp_assignments` and `mcp_assign` place MCP servers; `backups` lists the commander's \
+backups and where they live, and `backup_now` takes one.",
     settings_schema,
 );
 

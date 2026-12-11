@@ -192,6 +192,9 @@ pub const ROWS: &[Row] = &[
         "settings.mcp_assign",
         r#"{"level":{"on":"global"}}"#,
     ),
+    // Export, import, backup (P3)
+    row("settings", "backups", "backup.list"),
+    row("settings", "backup_now", "backup.now"),
     // account: names and states only (`list`, typed); the vault's names and states
     row("account", "vault", "account.list"),
     row("account", "local", "account.local"),

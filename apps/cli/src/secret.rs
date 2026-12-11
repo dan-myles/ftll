@@ -146,7 +146,7 @@ pub(crate) fn read_value(name: &str) -> Result<String, Failure> {
 }
 
 /// Turns the terminal's echo on or off with `stty`; returns whether it could.
-fn echo(on: bool) -> bool {
+pub(crate) fn echo(on: bool) -> bool {
     std::process::Command::new("stty")
         .arg(if on { "echo" } else { "-echo" })
         .stdin(std::process::Stdio::inherit())

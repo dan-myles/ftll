@@ -14,7 +14,7 @@ pub const FOLDER: &str = "commander";
 pub const LOCK: &str = "commander.lock";
 
 pub const USAGE: &str = "ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] \
-     [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]";
+     [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N] [--override]";
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -28,6 +28,9 @@ pub struct Config {
     pub name: String,
     /// iroh and its relay.
     pub network: crate::network::Settings,
+    // Export, import, backup (P3)
+    /// `--override`: start although this commander was moved away ([`crate::backup::check_start`]).
+    pub override_moved: bool,
 }
 
 fn usage(message: &str) -> std::io::Error {
@@ -56,6 +59,7 @@ impl Config {
             data_dir: default_data_dir()?,
             name: ftll_link::machine::local(),
             network: crate::network::Settings::default(),
+            override_moved: false,
         };
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -79,6 +83,8 @@ impl Config {
                         .into()
                 }
                 "--name" => config.name = args.next().ok_or_else(|| usage("--name needs a name"))?,
+                // Export, import, backup (P3)
+                "--override" => config.override_moved = true,
                 other => match config.network.take(other, &mut args) {
                     Some(taken) => taken.map_err(|error| usage(&error))?,
                     None => return Err(usage(&format!("unknown argument {other}"))),

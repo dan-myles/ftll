@@ -111,6 +111,8 @@ pub struct Commander {
     visuals: crate::visual::Visuals,
     // SSH bootstrap (P2)
     ssh: crate::ssh::Ssh,
+    // Export, import, backup (P3)
+    backups: crate::backup::Live,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -118,6 +120,11 @@ fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Commander {
+    // Export, import, backup (P3)
+    pub fn backups(&self) -> &crate::backup::Live {
+        &self.backups
+    }
+
     // Thread extras (U4)
     /// The newest search on each client's channel.
     pub fn searches(&self) -> &crate::search::Searches {
@@ -180,6 +187,8 @@ impl Commander {
             visuals: crate::visual::Visuals::new(crate::blobs::Blobs::new(data.join(crate::blobs::FOLDER))),
             // SSH bootstrap (P2)
             ssh: crate::ssh::Ssh::new(&data),
+            // Export, import, backup (P3)
+            backups: crate::backup::Live::default(),
         });
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
         // Hub core: the wake loop.
@@ -192,6 +201,8 @@ impl Commander {
         tokio::spawn(crate::queue::run(Arc::downgrade(&commander)));
         // Board: lease expiry and mention notices.
         tokio::spawn(crate::hub::board::run(Arc::downgrade(&commander)));
+        // Export, import, backup (P3): the nightly backup.
+        tokio::spawn(crate::backup::run(Arc::downgrade(&commander)));
         // Executor: its gateway first, so entries registered with it answer once it runs.
         crate::catalog::start(&commander).await;
         let starting = commander.clone();

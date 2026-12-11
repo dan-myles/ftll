@@ -378,6 +378,76 @@ pub fn machines_fixed(s: &mut State) {
     });
 }
 
+// Export, import, backup (P3)
+
+fn backups_status(running: bool, error: Option<&str>) -> ftll_protocol::backup::Status {
+    use ftll_protocol::backup::{Backup, Reason, Status};
+    // The scene clock is SCENE_EPOCH + 4 h: 2025-12-06 09:46:40 UTC. Each name is its time in UTC.
+    let now = SCENE_EPOCH + 4 * 3_600_000;
+    let backup = |name: &str, seconds_ago: i64, reason: Reason, bytes: u64| Backup {
+        name: name.into(),
+        at: now - seconds_ago * 1000,
+        reason,
+        bytes,
+    };
+    let day = 86_400;
+    // 03:00:00 UTC is 6 h 46 min 40 s before the clock.
+    let three = 6 * 3600 + 46 * 60 + 40;
+    Status {
+        folder: "/Users/you/.ftll/commander/backups".into(),
+        backups: vec![
+            backup("20251206-084640-manual", 3600, Reason::Manual, 48_920_576),
+            backup("20251206-030000-nightly", three, Reason::Nightly, 48_234_496),
+            backup(
+                "20251205-030000-nightly",
+                three + day,
+                Reason::Nightly,
+                46_137_344,
+            ),
+            // 15:31:12 on the 4th is 1 d 18 h 15 min 28 s before the clock.
+            backup(
+                "20251204-153112-before-restore",
+                day + 18 * 3600 + 15 * 60 + 28,
+                Reason::BeforeRestore,
+                45_088_768,
+            ),
+            backup(
+                "20251204-030000-nightly",
+                three + 2 * day,
+                Reason::Nightly,
+                44_040_192,
+            ),
+        ],
+        keep: 7,
+        nightly: true,
+        running,
+        error: error.map(str::to_owned),
+    }
+}
+
+/// Backups: the last one, the schedule, where they live and the list.
+pub fn backups(s: &mut State) {
+    on(s, Page::Backups);
+    s.settings.backups.status = Some(backups_status(false, None));
+}
+
+/// A backup the commander is taking now.
+pub fn backups_running(s: &mut State) {
+    on(s, Page::Backups);
+    s.settings.backups.status = Some(backups_status(true, None));
+}
+
+/// A commander with no backup yet, whose last try failed.
+pub fn backups_first(s: &mut State) {
+    on(s, Page::Backups);
+    let mut status = backups_status(
+        false,
+        Some("the disk is full. Free some space, then back up again"),
+    );
+    status.backups.clear();
+    s.settings.backups.status = Some(status);
+}
+
 pub fn keybindings(s: &mut State) {
     on(s, Page::Keybindings);
 }

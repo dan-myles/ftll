@@ -485,6 +485,15 @@ const SETTINGS: &[Action] = &[
         None,
         |s, _| s.open_settings_page(ftll_protocol::settings::Page::Worktrees),
     ),
+    // Export, import, backup (P3)
+    action(
+        "settings.backups",
+        "Open settings: Backups",
+        Group::App,
+        &[],
+        None,
+        |s, _| s.open_settings_page(ftll_protocol::settings::Page::Backups),
+    ),
     action(
         "settings.appearance",
         "Open settings: Appearance",

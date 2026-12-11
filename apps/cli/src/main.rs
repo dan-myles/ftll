@@ -18,6 +18,7 @@
 //! ftll tools [--json]
 //! ftll providers [list] | sign-in PROVIDER | cancel PROVIDER ATTEMPT
 //! ftll settings [get] | set KEY VALUE | reset KEY
+//! ftll export FILE [--move] | import FILE | backup [list | now | restore NAME]
 //! ftll --version
 //! ```
 //!
@@ -41,6 +42,8 @@ mod settings;
 mod shell_path;
 // SSH bootstrap (P2)
 mod ssh;
+// Export, import, backup (P3)
+mod transfer;
 mod trust;
 mod up;
 
@@ -71,6 +74,9 @@ commands:
               `ftll mcp serve --agent NAME` is FTLL's own tools as an MCP server, for Claude Code or Codex
   call        run one of FTLL's tools (`ftll call thread '{\"action\":\"list\"}'`), printing JSON
   tools       list FTLL's tools and their actions
+  export      write the whole commander to one file, its secrets sealed with a passphrase (--move to move it)
+  import      make a commander from a file `ftll export` wrote
+  backup      the commander's backups: list them, take one now, or restore one
   --version   print the version
 
 ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--commander ADDR]
@@ -90,7 +96,10 @@ ftll call TOOL ['{json arguments}'] [--agent NAME] [--port N] [--data-dir PATH]
 ftll tools [--json]
 ftll providers [list] | sign-in PROVIDER | cancel PROVIDER ATTEMPT (see `ftll providers help`)
 ftll accounts [list] | add-key PROVIDER | add-endpoint NAME --base-url URL | sign-in PROVIDER | import --from M ID (see `ftll accounts help`)
-ftll settings [get] | set KEY VALUE [--machine M | --project P] | reset KEY (see `ftll settings help`)";
+ftll settings [get] | set KEY VALUE [--machine M | --project P] | reset KEY (see `ftll settings help`)
+ftll export FILE [--move] [--data-dir PATH] | ftll import FILE [--data-dir PATH]
+ftll backup [list] | now | restore NAME [--port N] [--data-dir PATH] [--json]
+ftll up | commander … --override    start a commander that was exported with --move";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -160,6 +169,16 @@ fn main() -> ExitCode {
             _ => settings::run(rest),
         },
         "service" => service::run(rest),
+        // Export, import, backup (P3)
+        "export" => transfer::export(rest),
+        "import" => transfer::import(rest),
+        "backup" | "backups" => match rest.first().map(String::as_str) {
+            Some("help" | "--help" | "-h") => {
+                println!("{}", transfer::BACKUP_USAGE);
+                ExitCode::SUCCESS
+            }
+            _ => transfer::backup(rest),
+        },
         other => {
             eprintln!("ftll: unknown command {other}\n{USAGE}");
             ExitCode::from(2)
