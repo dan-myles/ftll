@@ -391,7 +391,24 @@ pub fn line(s: &State, th: &Theme) -> Option<El> {
                 ))
         }
     };
-    Some(glass::card(th, content).w_full().max_w(size::MEASURE))
+    // Motion (A1): the card rises in when a move starts. Moving, moved and couldn't are its forms:
+    // each its own screen (the new one rises in, the old one goes at once), so "Moving to studio"
+    // never cross-fades into "Moved here from this-mac". The progress steps inside as the
+    // commander reports them.
+    let form = match m.step {
+        Step::Done => "moved",
+        Step::Failed => "failed",
+        _ => "moving",
+    };
+    Some(
+        motion::enter(col())
+            .key(format!("move-card-{form}"))
+            .w_full()
+            .max_w(size::MEASURE)
+            .transition_motion(motion::ENTER, rune::Anim::INSTANT)
+            .motion_intent(rune::MotionIntent::CUT)
+            .child(glass::card(th, content).w_full()),
+    )
 }
 
 pub mod scenes;

@@ -205,6 +205,7 @@ pub const SCENES: &[Scene] = &[
     // Export, import, backup (P3)
     ("motion-backup", motion::backup),
     ("motion-ssh", motion::ssh),
+    ("motion-move", motion::moving),
     // Dreaming (H8): real runs through A1's parts.
     ("motion-dream", crate::hub::dreams::scenes::motion),
     ("motion-batch", motion::batch),

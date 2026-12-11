@@ -331,6 +331,43 @@ pub fn ssh(s: &mut State) {
     ]));
 }
 
+/// A thread moving to another machine (H9): the move starts, steps through, and lands; each as the
+/// fleet reports it.
+pub fn moving(s: &mut State) {
+    use ftll_protocol::transfer::{Carried, Move, Step as Stage};
+    crate::machines::transfer::scenes::base(s);
+    let Some(base) = s.store.fleet.clone() else {
+        return;
+    };
+    let at = |stage: Stage| {
+        let mut fleet = base.clone();
+        fleet.moves = vec![Move {
+            id: "mv_1".into(),
+            thread: "t-sqlite".into(),
+            from: "this-mac".into(),
+            to: "studio".into(),
+            step: stage,
+            started_at: 0,
+            updated_at: 0,
+            error: None,
+            carried: (stage == Stage::Done).then_some(Carried::Session),
+            note: None,
+        }];
+        Step::update(Update::Stream {
+            topic: Topic::Fleet,
+            item: StreamItem::Fleet(Box::new(fleet)),
+        })
+    };
+    s.motion.play(Feed::new(vec![
+        (0.2, at(Stage::Freezing)),
+        (0.5, at(Stage::Exporting)),
+        (0.8, at(Stage::Carrying)),
+        (1.1, at(Stage::Importing)),
+        (1.4, at(Stage::Switching)),
+        (1.7, at(Stage::Done)),
+    ]));
+}
+
 /// A swarm's batch filling in as its agents land, then settling to a line.
 pub fn batch(s: &mut State) {
     crate::hub::scenes::page(s);
