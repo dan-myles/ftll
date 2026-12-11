@@ -215,6 +215,17 @@ pub fn screen(e: El) -> El {
         .motion_intent(rune::MotionIntent::CUT)
 }
 
+/// The next of a kind replacing one in the same place (the next decision after the one you
+/// answered): it lands at once. A fade would blink what both share (a button where a button was);
+/// a cross-fade would show two cards through each other. Motion checks read it as a cut.
+pub fn replace(e: El) -> El {
+    // Whole, children too: a card inside that would rise on its own lands with it.
+    e.transition(Transition::opacity())
+        .transition_motion(Anim::INSTANT, Anim::INSTANT)
+        .instant_entrances()
+        .motion_intent(rune::MotionIntent::CUT)
+}
+
 /// Emphasise: a count that rolls to its new number, only the digits that changed, the way it
 /// moved (up as it grows). `key` must be unique in the window and stable between builds; it
 /// remembers the number it last drew. Under reduced motion the number changes in place.

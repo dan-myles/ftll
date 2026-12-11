@@ -1232,8 +1232,12 @@ Two compound forms cover most of the app:
   thread row's second line as its state changes, send becoming queue or steer, writing becoming
   thinking, an approval becoming "Allowed once".
 - **Screen** (`motion::screen`): one region replacing another wholesale (Settings, a swarm, the
-  Inbox, a thread; a swarm's tabs; each Settings page). The new one fades in on `ENTER` and the old
-  one goes at once, so two pages of text never show through each other.
+  Inbox, a thread; a swarm's tabs; each Settings page; the Board's list and a task's detail). The
+  new one fades in on `ENTER` and the old one goes at once, so two pages of text never show
+  through each other.
+- **Replace** (`motion::replace`): the next of a kind in the same place (the Inbox's next decision
+  after the one you answered). It lands at once, children too: a fade would blink what both share
+  (a button where a button was), a cross-fade would show two cards through each other.
 
 ### 20.2 Four rules
 
@@ -1310,13 +1314,14 @@ fake runs with their state and keep calling the parts.
 | Screen | What moves now | How |
 | --- | --- | --- |
 | Sidebar rows | status words cross-fade, new rows rise in, settled and snoozed rows fade as the rest close up, reorders slide, the section counts and the rail's Inbox count roll | `sidebar::list::row` (enter), `threads::row_for` (swap), `motion::count` |
-| Inbox | decisions arrive and leave, the count rolls; the next decision replaces the answered one as a screen | beats on `Queue`, the same rows |
+| Inbox | decisions arrive and leave, the count rolls; the next decision replaces the answered one in place, at once | beats on `Queue`, the same rows, `queue::view::decision` (replace) |
 | Transcript | tool calls and replies arrive (growth rows open), writing and thinking cross-fade | beats on `ItemUpserted`, `thread::live` (swap) |
 | Approvals | the card rises into place; answered, it fades where it stood as its one line fades in | `motion::rise`, `approvals::card::settled` (swap) |
 | Composer | send, queue and steer cross-fade their glyph; stop arrives beside send with a run and leaves with it | `parts::send_disc`, `composer::pickers` |
 | Main column | Settings, Machines, a swarm, the Inbox and a thread replace each other as screens; each Settings page too | `app::view`, `settings::view` |
 | Swarm page | its tabs' lit pill slides between Chat, Memory and Board; the overview and the Memory index replace each other as screens; agents rise in | `parts::panel_tabs`, `hub::view`, `hub::overview` |
-| Board | tasks and posts rise in, move when they change place, fade when they leave the view | `hub::board::view` (enter) |
+| Board | tasks and posts rise in, move when they change place, fade when they leave the view; a task's words cross-fade when its status changes (a grant landing, a lease taken); the list and a task's detail replace each other as screens | `hub::board::view` (enter, swap, screen) |
+| Segmented controls | the selection is one pill that slides to the segment picked (every one of them: the Board's view and sort, Settings' pickers) | `parts::segmented_on`, `parts::segmented_with` |
 | Right panel | its tabs' pill slides as the swarm's does | `parts::panel_tabs` |
 | Palette, menus, sheets | unchanged: `FLOAT_IN` and `FLOAT_OUT` already speak the language | |
 | Onboarding | a step is a screen: the new one rises 16 pt on `GLIDE`, the old one goes at once (a fade let two pages of text show through each other); the ledger's lit row is one shape that slides down to the next step (`matched`); a step's second line cross-fades from what it is doing to what it found | `motion::stage_in`, `onboarding::view::ledger` |

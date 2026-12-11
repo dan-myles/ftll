@@ -349,8 +349,19 @@ fn segments(th: &Theme, key: &str, names: &[&str], on: usize, decorate: impl Fn(
                 .px(space::X3)
                 .center()
                 .radius(radius::pill(inner));
+            // Motion (A1): the selection is one pill that slides to the segment you pick.
             let s = if sel {
-                s.fill(th.select)
+                s.child(
+                    el().key(format!("{key}-lit"))
+                        .absolute(0.0, 0.0)
+                        .w_full()
+                        .h_full()
+                        .radius(radius::pill(inner))
+                        .fill(th.select)
+                        .matched(format!("{key}-lit"))
+                        .matched_in_place()
+                        .matched_motion(motion::SNAP),
+                )
             } else {
                 motion::hover(s, th.hover)
             };

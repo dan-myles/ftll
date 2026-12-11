@@ -253,7 +253,9 @@ fn decision(s: &State, th: &Theme, e: &Entry) -> El {
     };
     let detail = (e.kind == Kind::Notice && !e.detail.is_empty())
         .then(|| crate::thread::markdown::view(th, &e.detail, false, None));
-    let mut column = col()
+    // Motion (A1): the next decision replaces the answered one in place, at once: no blink of
+    // the buttons both share, no two cards through each other.
+    let mut column = motion::replace(col())
         .key(format!("queue-decision-{key}"))
         .w_full()
         .gap(space::X3)

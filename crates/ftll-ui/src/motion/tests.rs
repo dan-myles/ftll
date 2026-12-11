@@ -164,18 +164,6 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
         "the same virtual-list insertion, carrying a header's rows",
     ),
     (
-        "motion-inbox",
-        "",
-        "approval-",
-        "the next decision replaces the answered one in place: a new card, its ticks re-landing",
-    ),
-    (
-        "motion-inbox",
-        "remount",
-        "",
-        "the next decision replaces the answered one in place",
-    ),
-    (
         "motion-thread",
         "",
         "line-i5",

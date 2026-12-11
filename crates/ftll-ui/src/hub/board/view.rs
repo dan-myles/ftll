@@ -284,11 +284,17 @@ fn task_row(th: &Theme, task: &Task, now: i64) -> El {
             &format!("board-task-{seq}"),
             &title,
             Some(status),
-            text::clipped(th, meta.join(" · "), text::FIGURE).color(if status == Status::Waiting {
-                th.ink2
-            } else {
-                th.ink3
-            }),
+            // Motion (A1): a task changing status (a grant landing, a lease taken) cross-fades its
+            // words; the mark swaps.
+            motion::swap(
+                &format!("board-task-{seq}-meta"),
+                word,
+                text::clipped(th, meta.join(" · "), text::FIGURE).color(if status == Status::Waiting {
+                    th.ink2
+                } else {
+                    th.ink3
+                }),
+            ),
             Some(ago(now, task.updated_at)),
         )
         .role("button")
@@ -593,6 +599,11 @@ fn empty(th: &Theme) -> El {
 /// The Board tab of `project`'s swarm.
 pub fn view(s: &State, th: &Theme, _project: &ProjectId) -> El {
     let now = s.sidebar.now();
+    // Motion (A1): the list and a task's detail replace each other as screens.
+    let page_key = match (s.board_page().and_then(|p| p.detail.as_ref()), s.hub.board.open) {
+        (Some(d), Some(open)) if d.task.seq == open => format!("board-column-task-{open}"),
+        _ => "board-column".to_owned(),
+    };
     let content: Vec<El> = match s.board_page() {
         None => vec![quiet(th, "Opening the Board.")],
         Some(page) if page.counts.is_empty() && page.view.tab == Tab::Tasks => vec![empty(th)],
@@ -647,8 +658,8 @@ pub fn view(s: &State, th: &Theme, _project: &ProjectId) -> El {
         .h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .child(
-            col()
-                .key("board-column")
+            motion::screen(col())
+                .key(page_key)
                 .w_full()
                 .max_w(WIDTH)
                 .px(space::X5)
