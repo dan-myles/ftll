@@ -86,13 +86,13 @@ async fn a_named_swarm_runs_its_threads_where_it_says_hears_them_and_hands_them_
         captain: parity.clone(),
         project: project.id.clone(),
         name: "Parity".into(),
-        settings: Settings {
+        settings: Box::new(Settings {
             goal: Some("Close the parity gaps".into()),
             machine: Some("sat-1".into()),
             // Long enough that all three threads finish before the first wake.
             coalesce_ms: Some(600_000),
             ..Settings::default()
-        },
+        }),
         runs_on: RunsOn::Machines {
             machines: vec!["sat-2".into()],
         },
@@ -105,7 +105,7 @@ async fn a_named_swarm_runs_its_threads_where_it_says_hears_them_and_hands_them_
             captain: parity.clone(),
             project: project.id.clone(),
             name: "Something else".into(),
-            settings: Settings::default(),
+            settings: Default::default(),
             runs_on: RunsOn::Any,
         }))
         .await;
@@ -182,10 +182,10 @@ async fn a_named_swarm_runs_its_threads_where_it_says_hears_them_and_hands_them_
         app.command(captain(wire::Command::Configure {
             captain: parity.clone(),
             name: None,
-            settings: Settings {
+            settings: Box::new(Settings {
                 coalesce_ms: Some(0),
                 ..Settings::default()
-            },
+            }),
             runs_on: None,
         }))
         .await,
@@ -354,7 +354,7 @@ async fn a_named_swarm_runs_its_threads_where_it_says_hears_them_and_hands_them_
             captain: triage.clone(),
             thread: veteran.id.clone(),
             name: "Triage".into(),
-            settings: Settings::default(),
+            settings: Default::default(),
             runs_on: RunsOn::Any,
         }))
         .await,

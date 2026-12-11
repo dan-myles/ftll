@@ -274,9 +274,30 @@ async fn launch(act: &Act, launch: Launch) -> Result<Launched, Done> {
     } else {
         WorkspaceChoice::Local
     };
+    // Hub finish (H11): a swarm's orchestrator's workers run on the swarm's preferred model for
+    // their purpose when the launch names none.
+    let preferred = match act.agent.thread() {
+        Some(caller) if launch.model.is_none() => {
+            let (thread, purpose) = (caller.id().clone(), launch.purpose.unwrap_or_default());
+            act.commander
+                .read(move |core| -> crate::Result<Option<String>> {
+                    let conn = core.conn();
+                    let Some(project) = crate::hub::pm_project(conn, &thread)? else {
+                        return Ok(None);
+                    };
+                    Ok(crate::hub::load(conn, &project)?
+                        .filter(|row| row.enabled)
+                        .and_then(|row| row.settings.worker_model(purpose).map(str::to_owned)))
+                })
+                .await
+                .unwrap_or_default()
+        }
+        _ => None,
+    };
     let model = launch
         .model
         .clone()
+        .or(preferred)
         .or_else(|| act.agent.thread().and_then(|caller| caller.thread.model.clone()));
     let create = Command::Placement(placement::Command::ThreadCreate {
         project: project.clone(),

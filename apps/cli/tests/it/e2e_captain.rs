@@ -343,11 +343,11 @@ async fn a_real_named_swarm_starts_a_thread_and_reports_what_it_said() {
         captain: id.clone(),
         project: project.id.clone(),
         name: "Pong check".into(),
-        settings: Settings {
+        settings: Box::new(Settings {
             goal: Some("Check that agents answer.".into()),
             model: Some(model.clone()),
             ..Settings::default()
-        },
+        }),
         runs_on: RunsOn::Machines {
             machines: vec!["sat-1".into()],
         },

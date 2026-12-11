@@ -133,10 +133,10 @@ impl World {
             captain: id(),
             project: PROJECT.into(),
             name: "Parity".into(),
-            settings: Settings {
+            settings: Box::new(Settings {
                 coalesce_ms: Some(coalesce_ms),
                 ..Settings::default()
-            },
+            }),
             runs_on: RunsOn::Any,
         };
         let now = world.now;

@@ -11,7 +11,8 @@
 //!   the second is refused with a conflict.
 //! - **A request id changes memory once.** A change's request id is kept with what it did
 //!   (`memory_receipts`), in the transaction that made it; the same id again gets that outcome.
-//! - **Who may write what.** `INSTRUCTIONS.md` only by the user. `MEMORY.md`'s open requests
+//! - **Who may write what.** `INSTRUCTIONS.md` only by the user (and, while it has never been
+//!   written, by a swarm's bootstrap: [`super::bootstrap`]). `MEMORY.md`'s open requests
 //!   only by the commander ([`Actor::System`]): any other edit that drops an open request's line
 //!   is refused. Habits are proposed by anyone, kept or dismissed by the orchestrator or the user,
 //!   and promoted only by the user, into `INSTRUCTIONS.md`, as the user's revision.
@@ -1032,7 +1033,12 @@ fn file_for(
     expected: Option<u64>,
 ) -> Result<(u64, String), Refused> {
     let section = wire::check_path(path).map_err(Refused::bad)?;
-    if section == wire::Section::Rules && signed.actor != Actor::User {
+    // Hub finish (H11): a bootstrap (the commander) seeds the rules of a project that has none
+    // yet, at revision 1; from then on they are the user's alone.
+    let seeding = signed.actor == Actor::System
+        && expected == Some(0)
+        && current(core.conn(), signed.project, path)?.is_none();
+    if section == wire::Section::Rules && signed.actor != Actor::User && !seeding {
         return Err(Refused::new(
             ErrorCode::Forbidden,
             format!(

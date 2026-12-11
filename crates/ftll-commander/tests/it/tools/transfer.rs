@@ -157,11 +157,11 @@ async fn a_running_commander_exports_imports_equal_and_a_moved_one_stays_stopped
         captain: parity.clone(),
         project: project.id.clone(),
         name: "Parity".into(),
-        settings: ftll_protocol::hub::Settings {
+        settings: Box::new(ftll_protocol::hub::Settings {
             machine: Some("sat-1".into()),
             coalesce_ms: Some(600_000),
             ..Default::default()
-        },
+        }),
         runs_on: Default::default(),
     });
     assert_eq!(app.command(make).await, Ok(Reply::Accepted));

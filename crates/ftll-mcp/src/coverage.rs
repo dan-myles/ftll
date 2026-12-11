@@ -69,6 +69,11 @@ pub const COMMANDS: &[(&str, Cover)] = &[
         "thread.reorder",
         Excluded("the sidebar's drag order, the person's own arrangement"),
     ),
+    // Hub finish (H11)
+    (
+        "hub.reorder",
+        Excluded("the sidebar's drag order of swarms, the person's own arrangement"),
+    ),
     ("thread.mark_read", Excluded("the person's own unread marks")),
     ("thread.mark_unread", Excluded("the person's own unread marks")),
     (

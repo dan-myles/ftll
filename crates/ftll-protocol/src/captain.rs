@@ -238,7 +238,7 @@ pub enum Command {
         project: ProjectId,
         name: String,
         #[serde(default)]
-        settings: Settings,
+        settings: Box<Settings>,
         #[serde(default)]
         runs_on: RunsOn,
     },
@@ -250,7 +250,7 @@ pub enum Command {
         thread: ThreadId,
         name: String,
         #[serde(default)]
-        settings: Settings,
+        settings: Box<Settings>,
         #[serde(default)]
         runs_on: RunsOn,
     },
@@ -261,7 +261,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         #[serde(default)]
-        settings: Settings,
+        settings: Box<Settings>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         runs_on: Option<RunsOn>,
     },
@@ -442,7 +442,7 @@ mod tests {
             captain: "c1".into(),
             project: "p1".into(),
             name: "Parity".into(),
-            settings: Settings::default(),
+            settings: Default::default(),
             runs_on: RunsOn::Machines {
                 machines: vec!["sat-2".into()],
             },

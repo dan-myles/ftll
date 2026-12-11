@@ -28,7 +28,10 @@ pub mod project;
 use serde::{Deserialize, Serialize};
 
 pub use inbox::{InboxEvent, InboxKind, Wake, WakeMessage, WakeState, parse_wake};
-pub use project::{Alert, AlertKind, Context, Hub, HubState, Hubs, Role, Settings, Worker};
+pub use project::{
+    Alert, AlertKind, Context, Hub, HubState, Hubs, Metrics, Purpose, Role, RoleUsage, Settings, UsageRole,
+    Worker, WorkerPreferences,
+};
 
 use crate::ids::{MachineId, ProjectId, ThreadId};
 
@@ -61,16 +64,26 @@ pub enum Command {
     /// Clear a tripped circuit breaker: the PM may be woken again at once.
     #[serde(rename = "hub.reset")]
     Reset { project: ProjectId },
+    // Hub finish (H11)
+    /// Put the sidebar's swarms in this order: each named project's hub takes its place in the
+    /// list, and hubs left out keep theirs after them.
+    #[serde(rename = "hub.reorder")]
+    Reorder { projects: Vec<ProjectId> },
 }
 
+/// The most projects one `hub.reorder` names.
+pub const MAX_REORDER: usize = 500;
+
 impl Command {
-    pub fn project(&self) -> &ProjectId {
+    /// The project the command is about; `None` for `hub.reorder`, which names several.
+    pub fn project(&self) -> Option<&ProjectId> {
         match self {
             Command::Enable { project, .. }
             | Command::Disable { project }
             | Command::Configure { project, .. }
             | Command::Wake { project }
-            | Command::Reset { project } => project,
+            | Command::Reset { project } => Some(project),
+            Command::Reorder { .. } => None,
         }
     }
 }
@@ -99,6 +112,9 @@ pub enum Event {
     Tripped { project: ProjectId, alert: Alert },
     #[serde(rename = "hub.reset")]
     Reset { project: ProjectId },
+    // Hub finish (H11)
+    #[serde(rename = "hub.reordered")]
+    Reordered { projects: Vec<ProjectId> },
 }
 
 #[cfg(test)]

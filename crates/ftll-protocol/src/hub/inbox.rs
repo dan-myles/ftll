@@ -51,6 +51,9 @@ pub enum InboxKind {
     // Named swarms (H7)
     /// A crew thread is waiting on the user: an approval, or an answer to a question.
     ThreadWaiting,
+    // Hub finish (H11)
+    /// Another project's orchestrator sent this one a message (`message_project`).
+    ProjectMessage,
 }
 
 impl InboxKind {
@@ -91,6 +94,8 @@ impl InboxKind {
             InboxKind::DreamCompleted => "dream_completed",
             // Named swarms (H7)
             InboxKind::ThreadWaiting => "thread_waiting",
+            // Hub finish (H11)
+            InboxKind::ProjectMessage => "project_message",
         }
     }
 
@@ -116,6 +121,8 @@ impl InboxKind {
             InboxKind::DreamCompleted,
             // Named swarms (H7)
             InboxKind::ThreadWaiting,
+            // Hub finish (H11)
+            InboxKind::ProjectMessage,
         ]
         .into_iter()
         .find(|kind| kind.name() == text)

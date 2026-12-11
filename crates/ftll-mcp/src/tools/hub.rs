@@ -7,7 +7,7 @@ use ftll_protocol::hub::outbox::{Ask, Level, MAX_BODY, MAX_OPTIONS, MAX_TITLE, M
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{parse, timers};
+use super::{federation, parse, timers};
 use crate::ToolResult;
 use crate::registry::ToolSpec;
 
@@ -31,7 +31,14 @@ happens first: `thread_finished:<thread>`, `thread_completed:<thread>`, `thread_
 `pr_changed:<thread>`. `list_timers` lists yours; `cancel_timer` drops one. Use these, never cron, `sleep` \
 or the OS, to come back to something later.\n\n\
 `trigger_dream` starts a dream now: a read-only worker that folds the journal and recent activity into the \
-project's memory and proposes tasks and habits for the user. One runs at a time.",
+project's memory and proposes tasks and habits for the user. One runs at a time.\n\n\
+`list_hubs` lists every project with a swarm on. `message_project` (orchestrators only) writes to another \
+project's orchestrator: it arrives in its inbox as a `project_message` event, and it may answer once with \
+`reply_to`; a reply to that answer is refused, as is a project that turned messages off. Give a `dedupe` key \
+so a retry delivers once. `bootstrap_project` sets up a project's swarm in one call (goal, rules, notes, \
+artifacts, Board tasks, models) when it has never been configured; with a `dedupe` key a retry returns the \
+same result and creates nothing twice. `groom_board` suggests what to tidy on the Board: stale tasks, labels \
+that are the same label spelled twice, and urgent tasks nobody has touched.",
     schema,
 };
 
@@ -47,6 +54,9 @@ fn schema() -> Value {
     actions.extend(timers::ACTIONS);
     // Dreaming (H8)
     actions.push(TRIGGER_DREAM);
+    // Hub finish (H11)
+    actions.extend(federation::ACTIONS);
+    properties.extend(federation::properties());
     properties.insert("action".into(), json!({ "type": "string", "enum": actions }));
     let notify = json!({
         "level": {
@@ -143,6 +153,8 @@ pub enum Args {
     Timer(timers::TimerArgs),
     // Dreaming (H8)
     TriggerDream,
+    // Hub finish (H11)
+    Federation(federation::FederationArgs),
 }
 
 impl Args {
@@ -154,10 +166,16 @@ impl Args {
                 parse(arguments, timers::USAGE).map(Args::Timer)
             }
             Some(TRIGGER_DREAM) => Ok(Args::TriggerDream),
+            // Hub finish (H11)
+            Some(action) if federation::ACTIONS.contains(&action) => {
+                parse(arguments, federation::USAGE).map(Args::Federation)
+            }
             _ => Err(ToolResult::error(format!(
-                "`action` is one of {NOTIFY}, {}, {TRIGGER_DREAM}. {USAGE} {}",
+                "`action` is one of {NOTIFY}, {}, {TRIGGER_DREAM}, {}. {USAGE} {} {}",
                 timers::ACTIONS.join(", "),
-                timers::USAGE
+                federation::ACTIONS.join(", "),
+                timers::USAGE,
+                federation::USAGE
             ))),
         }
     }
@@ -197,7 +215,11 @@ mod tests {
         );
         let listed = (SPEC.schema)();
         let actions = &listed["properties"]["action"]["enum"];
-        assert_eq!(actions.as_array().map(Vec::len), Some(5), "{actions}");
+        assert_eq!(actions.as_array().map(Vec::len), Some(9), "{actions}");
+        assert_eq!(
+            Args::parse(&json!({ "action": "list_hubs" })).unwrap(),
+            Args::Federation(federation::FederationArgs::ListHubs)
+        );
         assert_eq!(
             Args::parse(&json!({ "action": "trigger_dream" })).unwrap(),
             Args::TriggerDream

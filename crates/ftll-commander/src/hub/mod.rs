@@ -17,6 +17,8 @@
 //!   satellite before every turn (`hub.context`).
 //! - [`memory`]: the swarm's memory files, their revisions, requests and habits (H2).
 //! - [`dream`]: dreams, the runs that consolidate that memory while the user is away (H8).
+//! - H11: [`federation`] (`list_hubs`, `message_project`), [`bootstrap`] (`bootstrap_project`),
+//!   [`grooming`] (`groom_board`) and [`usage`] (spending by role, the overview's numbers).
 //!
 //! The loop runs on the commander only ([`run`]): [`wake::plan`] decides under the core's lock
 //! what to do now, and the driver does it through the router, recording each outcome. Every
@@ -39,6 +41,11 @@ pub mod artifact;
 pub mod outbox;
 pub mod rotation;
 pub mod wake;
+// Hub finish (H11)
+pub mod bootstrap;
+pub mod federation;
+pub mod grooming;
+pub mod usage;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -126,6 +133,42 @@ pub const HUB: Subject = Subject {
     CREATE INDEX hub_wakes_open ON hub_wakes (state, project);
     CREATE TABLE hub_feeds (log TEXT PRIMARY KEY, fed INTEGER NOT NULL);
     ",
+        // 2 (H11): each hub's place in the sidebar; messages between projects' orchestrators,
+        // once per sender, target and key, with their hop; bootstraps, claimed under their key
+        // before any seed, with the result once finished; what each run of a swarm's threads
+        // spent, by role; and the inbox by time, for the overview's day.
+        "
+    ALTER TABLE hubs ADD COLUMN rank INTEGER;
+    CREATE TABLE hub_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sender TEXT NOT NULL,
+        target TEXT NOT NULL,
+        key TEXT NOT NULL,
+        hop INTEGER NOT NULL,
+        inbox INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        UNIQUE (sender, target, key)
+    );
+    CREATE INDEX hub_messages_by_inbox ON hub_messages (inbox);
+    CREATE TABLE hub_bootstraps (
+        project TEXT PRIMARY KEY,
+        key TEXT NOT NULL,
+        caller TEXT NOT NULL,
+        result TEXT,
+        at INTEGER NOT NULL
+    );
+    CREATE TABLE hub_usage (
+        run TEXT PRIMARY KEY,
+        project TEXT NOT NULL,
+        role TEXT NOT NULL,
+        input INTEGER NOT NULL,
+        output INTEGER NOT NULL,
+        cost REAL NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX hub_usage_by_project ON hub_usage (project, role);
+    CREATE INDEX hub_inbox_by_time ON hub_inbox (project, at);
+    ",
     ],
     legacy: &[],
 };
@@ -187,6 +230,8 @@ pub struct Row {
     pub failures: u32,
     pub pm_failures: u32,
     pub alert: Option<Alert>,
+    // Hub finish (H11)
+    pub rank: Option<u32>,
 }
 
 fn json_col<T: serde::de::DeserializeOwned>(text: Option<String>) -> Option<T> {
@@ -198,7 +243,7 @@ fn count(value: i64) -> u32 {
 }
 
 const ROW: &str = "SELECT project, enabled, settings, pm, machine, model, session_started, sessions, placing, \
-                   failures, pm_failures, alert FROM hubs";
+                   failures, pm_failures, alert, rank FROM hubs";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     Ok(Row {
@@ -214,6 +259,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         failures: count(r.get(9)?),
         pm_failures: count(r.get(10)?),
         alert: json_col(r.get(11)?),
+        rank: r.get::<_, Option<i64>>(12)?.and_then(|n| u32::try_from(n).ok()),
     })
 }
 
@@ -472,6 +518,9 @@ pub fn snapshot_one(core: &Core, row: &Row, now: Millis) -> crate::Result<Hub> {
         artifacts: artifact::summary(conn, &row.project)?,
         // Dreaming (H8)
         dream: dream::summary(conn, &row.project)?,
+        // Hub finish (H11)
+        rank: row.rank,
+        metrics: usage::metrics(conn, &row.project, now)?,
     })
 }
 
@@ -502,7 +551,16 @@ pub fn apply(
     command: hub::Command,
     now: Millis,
 ) -> Result<(), RpcError> {
-    let project = command.project().clone();
+    // Hub finish (H11): one order over several hubs.
+    let project = match command.project() {
+        Some(project) => project.clone(),
+        None => {
+            let hub::Command::Reorder { projects } = command else {
+                return Ok(());
+            };
+            return reorder(core, projects, now);
+        }
+    };
     if core.project(&project).map_err(internal)?.is_none() {
         return Err(RpcError::new(
             ErrorCode::NotFound,
@@ -630,6 +688,7 @@ pub fn apply(
                 Ok(())
             })
         }
+        hub::Command::Reorder { .. } => return Ok(()),
         hub::Command::Reset { .. } => {
             let Some(row) = held else {
                 return Err(RpcError::new(
@@ -655,6 +714,50 @@ pub fn apply(
     };
     let events = events.into_iter().map(ftll_protocol::Event::Hub).collect();
     core.write(events, write).map_err(internal)?;
+    core.hub_signal().bump();
+    Ok(())
+}
+
+// Hub finish (H11)
+/// `hub.reorder`: the named hubs take places 0, 1, 2… in that order, and hubs left out follow
+/// them, keeping their order among themselves.
+fn reorder(core: &mut Core, projects: Vec<ProjectId>, now: Millis) -> Result<(), RpcError> {
+    if projects.len() > hub::MAX_REORDER {
+        return Err(RpcError::new(
+            ErrorCode::BadRequest,
+            format!("at most {} swarms at once", hub::MAX_REORDER),
+        ));
+    }
+    let held = rows(core.conn()).map_err(internal)?;
+    let mut order: Vec<ProjectId> = Vec::new();
+    for project in &projects {
+        if held.iter().any(|row| &row.project == project) && !order.contains(project) {
+            order.push(project.clone());
+        }
+    }
+    let mut rest: Vec<&Row> = held.iter().filter(|row| !order.contains(&row.project)).collect();
+    rest.sort_by_key(|row| (row.rank.is_none(), row.rank));
+    order.extend(rest.into_iter().map(|row| row.project.clone()));
+    let unchanged = order.iter().enumerate().all(|(i, project)| {
+        held.iter()
+            .any(|row| &row.project == project && row.rank == u32::try_from(i).ok())
+    });
+    if unchanged {
+        return Ok(());
+    }
+    let events = vec![ftll_protocol::Event::Hub(hub::Event::Reordered {
+        projects: order.clone(),
+    })];
+    core.write(events, move |tx| {
+        for (i, project) in order.iter().enumerate() {
+            tx.execute(
+                "UPDATE hubs SET rank = ?2, updated = ?3 WHERE project = ?1",
+                params![project.as_str(), i as i64, now],
+            )?;
+        }
+        Ok(())
+    })
+    .map_err(internal)?;
     core.hub_signal().bump();
     Ok(())
 }

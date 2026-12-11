@@ -43,6 +43,8 @@ impl Handler for HubTool {
                 Ok(Args::Timer(timer)) => return crate::scheduler::tool::run(ctx, timer).await,
                 // Dreaming (H8)
                 Ok(Args::TriggerDream) => return crate::hub::dream::tool::trigger(ctx).await,
+                // Hub finish (H11)
+                Ok(Args::Federation(federation)) => return federation_run(ctx, federation).await,
                 Err(result) => return result.into(),
             };
             let (thread, machine, project) = (
@@ -86,6 +88,32 @@ impl Handler for HubTool {
                 Err(error) => Done::fresh(ToolResult::error(error.message)),
             }
         })
+    }
+}
+
+// Hub finish (H11)
+/// `list_hubs`, `message_project`, `bootstrap_project` and `groom_board`.
+async fn federation_run(ctx: &Ctx, args: ftll_mcp::tools::federation::FederationArgs) -> Done {
+    use ftll_mcp::tools::federation::FederationArgs;
+    match args {
+        FederationArgs::ListHubs => crate::hub::federation::list_hubs(ctx).await,
+        FederationArgs::MessageProject(message) => crate::hub::federation::message(ctx, message).await,
+        FederationArgs::BootstrapProject(boot) => crate::hub::bootstrap::bootstrap(ctx, boot).await,
+        FederationArgs::GroomBoard => {
+            let project = ctx.caller.project().clone();
+            let groomed = ctx
+                .commander
+                .read(move |core| crate::hub::grooming::groom(core.conn(), &project, ftll_store::now()))
+                .await;
+            match groomed {
+                Ok(suggestions) => Done::fresh(ToolResult::json(&serde_json::json!({
+                    "suggestions": suggestions,
+                    "note": "Nothing changed. Apply what you agree with through project_board (update: labels, \
+                             priority; cancel), and leave the rest.",
+                }))),
+                Err(error) => Done::fresh(ToolResult::error(error.to_string())),
+            }
+        }
     }
 }
 

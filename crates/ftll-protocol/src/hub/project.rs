@@ -60,6 +60,15 @@ pub struct Settings {
     /// Models the PM should prefer for the workers it launches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_models: Option<Vec<String>>,
+    // Hub finish (H11)
+    /// The models workers the orchestrator launches run on, by purpose, when a launch names none.
+    /// Boxed: most swarms set none, and the settings ride inside commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_preferences: Option<Box<WorkerPreferences>>,
+    /// Whether other projects' orchestrators may message this one (`message_project`) and
+    /// bootstrap it. On when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept_messages: Option<bool>,
 }
 
 impl Settings {
@@ -81,6 +90,15 @@ impl Settings {
                 .worker_models
                 .clone()
                 .or_else(|| self.worker_models.clone()),
+            // Hub finish (H11)
+            worker_preferences: match (&self.worker_preferences, &change.worker_preferences) {
+                (Some(kept), Some(new)) => Some(Box::new(WorkerPreferences {
+                    implementation: new.implementation.clone().or_else(|| kept.implementation.clone()),
+                    review: new.review.clone().or_else(|| kept.review.clone()),
+                })),
+                (kept, new) => new.clone().or_else(|| kept.clone()),
+            },
+            accept_messages: change.accept_messages.or(self.accept_messages),
         }
     }
 
@@ -106,6 +124,20 @@ impl Settings {
         {
             return Err("at most 8 worker models".into());
         }
+        // Hub finish (H11)
+        let preferred = self.worker_preferences.as_deref();
+        if [
+            self.model.as_ref(),
+            self.fallback_model.as_ref(),
+            preferred.and_then(|p| p.implementation.as_ref()),
+            preferred.and_then(|p| p.review.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|m| m.is_empty() || m.len() > 200)
+        {
+            return Err("a model is `provider/model`, at most 200 characters".into());
+        }
         Ok(())
     }
 
@@ -128,6 +160,100 @@ impl Settings {
     pub fn fallback_model(&self) -> &str {
         self.fallback_model.as_deref().unwrap_or(FALLBACK_MODEL)
     }
+
+    // Hub finish (H11)
+    pub fn accepts_messages(&self) -> bool {
+        self.accept_messages.unwrap_or(true)
+    }
+
+    /// The model a worker launched for `purpose` runs on when its launch names none.
+    pub fn worker_model(&self, purpose: Purpose) -> Option<&str> {
+        let preferred = self.worker_preferences.as_deref()?;
+        match purpose {
+            Purpose::Implementation => preferred.implementation.as_deref(),
+            Purpose::Review => preferred.review.as_deref(),
+        }
+    }
+}
+
+// Hub finish (H11)
+/// The models a swarm's workers run on, by what they are launched for.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct WorkerPreferences {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implementation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<String>,
+}
+
+/// What the orchestrator launches a worker for, which picks its preferred model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Purpose {
+    #[default]
+    Implementation,
+    Review,
+}
+
+/// Who spent tokens in a swarm: its orchestrator, a worker it launched, a thread a worker launched
+/// in turn (a delegate), or a dream's worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageRole {
+    Orchestrator,
+    Worker,
+    Delegate,
+    Dream,
+}
+
+impl UsageRole {
+    pub const ALL: [UsageRole; 4] = [
+        UsageRole::Orchestrator,
+        UsageRole::Worker,
+        UsageRole::Delegate,
+        UsageRole::Dream,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            UsageRole::Orchestrator => "orchestrator",
+            UsageRole::Worker => "worker",
+            UsageRole::Delegate => "delegate",
+            UsageRole::Dream => "dream",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<UsageRole> {
+        UsageRole::ALL.into_iter().find(|role| role.name() == text)
+    }
+}
+
+/// Tokens and cost one role spent in a swarm, over the runs that finished since it started.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct RoleUsage {
+    pub role: Option<UsageRole>,
+    pub runs: u32,
+    pub input: u64,
+    pub output: u64,
+    /// US dollars, when the providers charge.
+    pub cost: f64,
+}
+
+/// A swarm's numbers for its overview: the last day's wakes and turns, its Board, and what each
+/// role spent.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Metrics {
+    /// Wakes in the last 24 hours.
+    pub wakes_day: u32,
+    /// Workers' runs that finished in the last 24 hours, and how many of them failed.
+    pub finished_day: u32,
+    pub failed_day: u32,
+    /// Board tasks open (to do, in progress or in review) and done.
+    pub tasks_open: u32,
+    pub tasks_done: u32,
+    /// Spending by role, in [`UsageRole::ALL`]'s order; roles that spent nothing are left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub usage: Vec<RoleUsage>,
 }
 
 /// Where a hub stands, for its row and page.
@@ -235,6 +361,13 @@ pub struct Hub {
     /// Its dreams: the config and the latest runs.
     #[serde(default)]
     pub dream: super::dream::Dreams,
+    // Hub finish (H11)
+    /// Its place in the sidebar's Swarms section, set by dragging (`hub.reorder`), lowest first.
+    /// Swarms without one follow, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rank: Option<u32>,
+    #[serde(default)]
+    pub metrics: Metrics,
 }
 
 impl Hub {

@@ -172,7 +172,10 @@ use serde::{Deserialize, Serialize};
 /// 49: thread transfer: `thread.move` and the commander's `transfer.*` steps with their replies,
 /// `thread.imported` in a satellite's log, `transfer.progress` in the commander's, and
 /// `Fleet::moves`.
-pub const PROTOCOL_VERSION: u32 = 49;
+/// 50: a swarm's finish: `hub.reorder` and `hub.reordered`, `Hub::rank` and `Hub::metrics` (with
+/// usage by role), the settings `worker_preferences` and `accept_messages`, the captain commands'
+/// settings boxed (same wire), and the `project_message` inbox kind.
+pub const PROTOCOL_VERSION: u32 = 50;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

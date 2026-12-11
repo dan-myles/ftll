@@ -106,6 +106,9 @@ pub(crate) fn hub() -> Hub {
         artifacts: Default::default(),
         // Dreaming (H8)
         dream: Default::default(),
+        // Hub finish (H11)
+        rank: None,
+        metrics: Default::default(),
     }
 }
 

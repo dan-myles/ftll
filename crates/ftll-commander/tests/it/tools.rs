@@ -942,3 +942,6 @@ mod captain;
 // Export, import, backup (P3)
 #[path = "tools/transfer.rs"]
 mod transfer;
+// Hub finish (H11)
+#[path = "tools/federation.rs"]
+mod federation;

@@ -82,6 +82,9 @@ enum Found {
         run: String,
         outcome: RunOutcome,
     },
+    // Hub finish (H11)
+    /// What a run of one of a swarm's threads spent.
+    Spent(super::usage::Spent),
 }
 
 /// Feeds the hubs what `log`'s mirror holds past its cursor. Returns whether any hub may look
@@ -122,6 +125,17 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
     for record in records {
         let thread = match &record.event {
             Event::RunFinished { thread, run, outcome } => {
+                // Hub finish (H11): its spending, by the thread's role in its swarm.
+                if let Some((project, role)) = super::usage::role_of(conn, &mirror.store, thread)?
+                    && let Some(usage) = super::usage::of_run(&mirror.store, thread, run.as_str())?
+                {
+                    found.push(Found::Spent(super::usage::Spent {
+                        run: run.as_str().to_owned(),
+                        project,
+                        role,
+                        usage,
+                    }));
+                }
                 if let Some(project) = pm_project(conn, thread)? {
                     found.push(Found::PmTurn {
                         project,
@@ -213,6 +227,11 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
     let log = log.clone();
     core.write(events, move |tx| {
         for item in found {
+            // Hub finish (H11)
+            if let Found::Spent(spent) = &item {
+                super::usage::record(tx, spent, now)?;
+                continue;
+            }
             if let Found::Inbox {
                 project,
                 kind,

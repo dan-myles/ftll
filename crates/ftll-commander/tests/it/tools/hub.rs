@@ -176,6 +176,12 @@ async fn a_swarm_makes_its_pm_where_it_should_and_a_worker_finishing_elsewhere_w
     let pm_context = contexts_of(&one, &pm_session).last().cloned().flatten().unwrap();
     assert_eq!(pm_context.role, Role::Pm);
     assert!(pm_context.text.contains(PLANNER_LINE) && pm_context.text.contains("Ship the login page"));
+    // Hub finish (H11): the delegation charter, Board first and workers in worktrees.
+    assert!(
+        pm_context.text.contains(hub::context::CHARTER),
+        "{}",
+        pm_context.text
+    );
     let worker_session = session_of(&two, &worker).await;
     let worker_context = contexts_of(&two, &worker_session)
         .last()

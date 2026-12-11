@@ -7,11 +7,18 @@
 //! [`CONTEXT_CAP`]: ftll_protocol::hub::project::CONTEXT_CAP
 
 use ftll_protocol::hub::project::{CONTEXT_CAP, PLANNER_LINE};
-use ftll_protocol::hub::{Context, Role};
+use ftll_protocol::hub::{Context, Purpose, Role};
 use ftll_protocol::{MachineId, ThreadId};
 
 use super::{load, mirrored, pm_project, status_word, worker_project, workers};
 use crate::core::Core;
+
+// Hub finish (H11)
+/// How the orchestrator delegates: the Board first, each worker in its own worktree.
+pub const CHARTER: &str = "Delegation charter: 1. Put each piece of work on the Board first (project_board create), \
+small enough for one worker. 2. Launch one worker per task with ftll_thread launch, worktree: true, its brief naming \
+the task (#seq); it claims the task and completes it with its branch and head. 3. Review with a worker launched with \
+purpose: review, then land or reopen the task. Never edit files yourself.\n";
 
 /// Workers listed before the rest are summed up.
 const LISTED: usize = 20;
@@ -67,6 +74,8 @@ fn project_context(core: &Core, machine: &MachineId, thread: &ThreadId) -> crate
                 "\nYou plan and delegate: launch workers with ftll_thread (launch), follow them with wait and read. \
                  Each worker that finishes wakes you with a batch naming it.\n",
             );
+            // Hub finish (H11): the delegation charter.
+            head.push_str(CHARTER);
         }
         Role::Worker => head.push_str(&format!(
             "Role: worker, launched by this project's orchestrator ({pm}). Do the task in your brief; your last \
@@ -94,6 +103,18 @@ fn project_context(core: &Core, machine: &MachineId, thread: &ThreadId) -> crate
     let mut tail = String::new();
     if let Some(models) = row.settings.worker_models.as_ref().filter(|m| !m.is_empty()) {
         tail.push_str(&format!("Preferred worker models: {}\n", models.join(", ")));
+    }
+    // Hub finish (H11): what a launch without a model runs on.
+    for purpose in [Purpose::Implementation, Purpose::Review] {
+        if let Some(model) = row.settings.worker_model(purpose) {
+            let word = match purpose {
+                Purpose::Implementation => "implementation",
+                Purpose::Review => "review",
+            };
+            tail.push_str(&format!(
+                "Workers launched for {word} run on {model} unless you name a model.\n"
+            ));
+        }
     }
     let siblings: Vec<_> = workers(core, &row.project, 200)?
         .into_iter()

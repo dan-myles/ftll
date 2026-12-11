@@ -174,18 +174,18 @@ impl State {
                 captain: id.clone(),
                 project: project.clone(),
                 name,
-                settings,
+                settings: Box::new(settings),
                 runs_on,
             },
             Making::Promote { thread, .. } => wire::Command::Promote {
                 captain: id.clone(),
                 thread: thread.clone(),
                 name,
-                settings: Settings {
+                settings: Box::new(Settings {
                     machine: None,
                     model: None,
                     ..settings
-                },
+                }),
                 runs_on,
             },
         };

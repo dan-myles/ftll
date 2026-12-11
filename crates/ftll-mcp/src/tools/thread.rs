@@ -83,7 +83,12 @@ fn schema() -> Value {
         },
         "model": {
             "type": "string",
-            "description": "launch, delegate: `provider/model` for the new thread. Leave it out to use your own model."
+            "description": "launch, delegate: `provider/model` for the new thread. Leave it out to use the swarm's preferred worker model for its `purpose`, else your own model."
+        },
+        "purpose": {
+            "type": "string",
+            "enum": ["implementation", "review"],
+            "description": "launch, delegate: what the thread is for, which picks the swarm's preferred worker model when `model` is left out. `implementation` when left out."
         },
         "title": {
             "type": "string",
@@ -211,6 +216,9 @@ pub struct Launch {
     pub machine: Option<MachineId>,
     #[serde(default)]
     pub model: Option<String>,
+    // Hub finish (H11)
+    #[serde(default)]
+    pub purpose: Option<ftll_protocol::hub::Purpose>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]

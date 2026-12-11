@@ -12,6 +12,8 @@ pub mod captain;
 // MCP for everything: actions that are one protocol command each, and the rest of FTLL's tools.
 pub mod commands;
 pub mod fleet;
+// Hub finish (H11)
+pub mod federation;
 // Board: `project_board`.
 pub mod board;
 // Automations: `project_hub` and its follow-up timers.
