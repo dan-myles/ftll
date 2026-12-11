@@ -455,3 +455,83 @@ fn a_thread_moving_between_home_sections_keeps_one_identity() {
         "no duplicate keys at rest"
     );
 }
+
+/// The moments people make most (the palette, the right panel, the sidebar folding, Settings,
+/// the Inbox and Threads views, opening a thread, the model picker, a row's menu), each done and
+/// undone under Rune's motion gate: nothing snaps, blinks or pops. Opening another thread names it
+/// at once by design (its title carries `MotionIntent::CUT`).
+#[test]
+fn the_common_moments_spring_without_snapping() {
+    type Act = fn(&mut State, &mut rune::Tx);
+    let acts: &[(&str, &str, Act)] = &[
+        ("hill", "palette", |s, tx| s.toggle_palette(tx)),
+        ("hill", "panel", |s, _| s.toggle_panel(crate::git::Tab::Diff)),
+        ("hill", "sidebar", |s, _| s.toggle_sidebar()),
+        ("hill", "settings", |s, _| s.toggle_settings()),
+        ("streaming", "panel", |s, _| s.toggle_panel(crate::git::Tab::Diff)),
+        ("hill", "inbox-view", |s, tx| {
+            s.show_view(crate::sidebar::View::Inbox, tx)
+        }),
+        ("hill", "threads-view", |s, tx| {
+            s.show_view(crate::sidebar::View::Threads, tx)
+        }),
+        ("hill", "open-thread", |s, _| {
+            let id = s
+                .store
+                .shell
+                .threads
+                .iter()
+                .find(|t| Some(&t.id) != s.selected.as_ref())
+                .map(|t| t.id.clone());
+            if let Some(id) = id {
+                s.open_thread(id)
+            }
+        }),
+        ("streaming", "model-picker", |s, _| s.open_model_picker()),
+        ("sidebar", "menu", |s, _| {
+            let id = s.store.shell.threads[1].id.clone();
+            s.sidebar.menu = Some(crate::sidebar::MenuState::new(
+                crate::sidebar::Target::Thread(id.clone()),
+                crate::widgets::MenuAt::Below(format!("thread-menu-{id}")),
+            ));
+        }),
+        ("home", "open-thread", |s, _| {
+            let id = s.store.shell.threads[0].id.clone();
+            s.open_thread(id)
+        }),
+    ];
+    let mut wrong = Vec::new();
+    for (scene, what, act) in acts {
+        let setter = SCENES
+            .iter()
+            .find(|(n, _)| n == scene)
+            .unwrap_or_else(|| panic!("no scene {scene}"))
+            .1;
+        let mut run = Run::new(open(setter, false), 60.0);
+        run.idle(1.0);
+        run.step();
+        let act = *act;
+        run.act(what, move |rt| {
+            rt.update(move |s, tx| {
+                act(s, tx);
+                tx.animated();
+            })
+        });
+        run.play(1.0);
+        run.act("again", move |rt| {
+            rt.update(move |s, tx| {
+                act(s, tx);
+                tx.animated();
+            })
+        });
+        run.play(1.0);
+        run.quiet();
+        run.play(0.5);
+        for f in run.finish() {
+            if SNAPS.contains(&f.kind) {
+                wrong.push(format!("{scene}/{what}: {f}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

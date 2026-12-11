@@ -210,6 +210,8 @@ fn bar(th: &Theme, b: Bar) -> El {
         .children(has_title.then(|| {
             text::clipped(th, b.title, text::UI_STRONG)
                 .key("thread-title")
+                // Motion (A1): opening another thread names it at once; a fade would only delay it.
+                .motion_intent(rune::MotionIntent::CUT)
                 .color(th.ink)
                 .shrink()
                 .min_w(natural.min(parts::TITLE_MIN * th.text_scale))
