@@ -14,7 +14,7 @@ use rusqlite::params;
 use rusqlite::types::Value;
 use tokio::task::AbortHandle;
 
-use super::{ROW, load, row, seq_of, task};
+use super::{load, seq_of, task};
 use crate::core::Core;
 use crate::server::Commander;
 
@@ -53,10 +53,11 @@ fn filters(view: &BoardView, labels: &[String]) -> (String, Vec<Value>) {
         values.push(Value::Text(status.name().into()));
         sql.push_str(&format!(" AND t.status = ?{}", values.len()));
     }
+    // Each label's tasks from the labels' own index, not a lookup for every task of the project.
     for label in labels {
         values.push(Value::Text(label.clone()));
         sql.push_str(&format!(
-            " AND EXISTS (SELECT 1 FROM board_labels l WHERE l.project = t.project AND l.seq = t.seq AND l.label = ?{})",
+            " AND t.seq IN (SELECT l.seq FROM board_labels l WHERE l.project = ?1 AND l.label = ?{})",
             values.len()
         ));
     }
@@ -139,6 +140,77 @@ pub fn posts(
     ))
 }
 
+/// Each label's count among the tasks `view`'s filters keep, most first, at most [`FACETS`].
+///
+/// Read the cheapest exact way: with no filter, every label row is a task's (tasks are never
+/// deleted), so the labels' index counts them alone. With labels, from the few tasks they keep
+/// to their labels. With a status that holds most tasks, as the counts by status say, the labels
+/// of every other status are taken from all of them: few tasks to read instead of most.
+fn facets(
+    conn: &rusqlite::Connection,
+    view: &BoardView,
+    labels: &[String],
+    counts: &[(TaskStatus, u32)],
+) -> crate::Result<Vec<LabelCount>> {
+    let count = |r: &rusqlite::Row<'_>| -> rusqlite::Result<(String, u32)> {
+        Ok((r.get(0)?, u32::try_from(r.get::<_, i64>(1)?).unwrap_or(u32::MAX)))
+    };
+    let project = view.project.as_str();
+    let all = |conn: &rusqlite::Connection, limit: i64| -> crate::Result<Vec<(String, u32)>> {
+        let mut statement = conn.prepare_cached(
+            "SELECT f.label, count(*) FROM board_labels f WHERE f.project = ?1
+              GROUP BY f.label ORDER BY count(*) DESC, f.label LIMIT ?2",
+        )?;
+        let rows = statement.query_map(params![project, limit], count)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    };
+    let tasks: u32 = counts.iter().map(|(_, n)| *n).fold(0, u32::saturating_add);
+    let rows: Vec<(String, u32)> = match view.status {
+        None if labels.is_empty() => all(conn, FACETS as i64)?,
+        Some(status)
+            if labels.is_empty()
+                && counts.iter().find(|(s, _)| *s == status).map_or(0, |(_, n)| *n) * 2 > tasks =>
+        {
+            let mut statement = conn.prepare_cached(
+                "SELECT f.label, count(*) FROM (SELECT t.seq FROM board_tasks t WHERE t.project = ?1 AND t.status != ?2) other
+                  CROSS JOIN board_labels f ON f.project = ?1 AND f.seq = other.seq GROUP BY f.label",
+            )?;
+            let others: std::collections::HashMap<String, u32> = statement
+                .query_map(params![project, status.name()], count)?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut kept: Vec<(String, u32)> = all(conn, -1)?
+                .into_iter()
+                .map(|(label, n)| {
+                    let other = others.get(&label).copied().unwrap_or(0);
+                    (label, n.saturating_sub(other))
+                })
+                .filter(|(_, n)| *n > 0)
+                .collect();
+            kept.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            kept.truncate(FACETS);
+            kept
+        }
+        _ => {
+            // From the tasks the filters keep to their labels, not from every label to its task.
+            let (filter, mut values) = filters(view, labels);
+            values.push(Value::Integer(FACETS as i64));
+            let sql = format!(
+                "SELECT f.label, count(*) FROM (SELECT t.seq FROM board_tasks t WHERE {filter}) kept
+                  CROSS JOIN board_labels f ON f.project = ?1 AND f.seq = kept.seq
+                  GROUP BY f.label ORDER BY count(*) DESC, f.label LIMIT ?{}",
+                values.len()
+            );
+            let mut statement = conn.prepare(&sql)?;
+            let rows = statement.query_map(rusqlite::params_from_iter(values.iter()), count)?;
+            rows.collect::<rusqlite::Result<_>>()?
+        }
+    };
+    Ok(rows
+        .into_iter()
+        .map(|(label, count)| LabelCount { label, count })
+        .collect())
+}
+
 /// The page `view` asks for, as the Board stands.
 pub fn page(core: &Core, view: &BoardView) -> crate::Result<BoardPage> {
     let conn = core.conn();
@@ -163,12 +235,21 @@ pub fn page(core: &Core, view: &BoardView) -> crate::Result<BoardPage> {
     match view.tab {
         Tab::Tasks => {
             let (filter, values) = filters(&view, &labels);
-            let total: i64 = conn.query_row(
-                &format!("SELECT count(*) FROM board_tasks t WHERE {filter}"),
-                rusqlite::params_from_iter(values.iter()),
-                |r| r.get(0),
-            )?;
-            out.total = u32::try_from(total).unwrap_or(u32::MAX);
+            // Without labels, the total is in the counts by status already read.
+            out.total = if labels.is_empty() {
+                out.counts
+                    .iter()
+                    .filter(|(status, _)| view.status.is_none_or(|s| s == *status))
+                    .map(|(_, n)| *n)
+                    .fold(0u32, u32::saturating_add)
+            } else {
+                let total: i64 = conn.query_row(
+                    &format!("SELECT count(*) FROM board_tasks t WHERE {filter}"),
+                    rusqlite::params_from_iter(values.iter()),
+                    |r| r.get(0),
+                )?;
+                u32::try_from(total).unwrap_or(u32::MAX)
+            };
             let order = match view.sort {
                 Sort::Priority => "(t.status IN ('done', 'cancelled')), t.priority, t.seq",
                 Sort::Newest => "t.seq DESC",
@@ -178,34 +259,25 @@ pub fn page(core: &Core, view: &BoardView) -> crate::Result<BoardPage> {
             values.push(Value::Integer(i64::from(view.limit)));
             values.push(Value::Integer(i64::from(view.offset)));
             let n = values.len();
+            // The page's tasks are picked from what the order and filters read (an index holds
+            // status, priority and `#seq`), and only those are read whole: sorting every task's
+            // whole row to keep 50 read the Board.
             let sql = format!(
-                "{ROW} t WHERE {filter} ORDER BY {order} LIMIT ?{} OFFSET ?{n}",
+                "SELECT t.seq FROM board_tasks t WHERE {filter} ORDER BY {order} LIMIT ?{} OFFSET ?{n}",
                 n - 1
             );
-            let rows: Vec<super::Row> = {
+            let seqs: Vec<i64> = {
                 let mut statement = conn.prepare(&sql)?;
-                let rows = statement.query_map(rusqlite::params_from_iter(values.iter()), row)?;
+                let rows = statement.query_map(rusqlite::params_from_iter(values.iter()), |r| r.get(0))?;
                 rows.collect::<rusqlite::Result<_>>()?
             };
-            for r in &rows {
-                out.tasks.push(task(conn, project, r)?);
+            for seq in seqs {
+                if let Some(r) = load(conn, project, seq_of(seq))? {
+                    out.tasks.push(task(conn, project, &r)?);
+                }
             }
             // Facets: each label's count under the other filters, so picking one narrows.
-            let (filter, mut values) = filters(&view, &labels);
-            values.push(Value::Integer(FACETS as i64));
-            let sql = format!(
-                "SELECT f.label, count(*) FROM board_labels f JOIN board_tasks t ON t.project = f.project AND t.seq = f.seq
-                  WHERE {filter} GROUP BY f.label ORDER BY count(*) DESC, f.label LIMIT ?{}",
-                values.len()
-            );
-            let mut statement = conn.prepare(&sql)?;
-            let facets = statement.query_map(rusqlite::params_from_iter(values.iter()), |r| {
-                Ok(LabelCount {
-                    label: r.get(0)?,
-                    count: u32::try_from(r.get::<_, i64>(1)?).unwrap_or(u32::MAX),
-                })
-            })?;
-            out.labels = facets.collect::<rusqlite::Result<_>>()?;
+            out.labels = facets(conn, &view, &labels, &out.counts)?;
             // A chosen label with no task under the other filters still shows, at zero.
             for label in &labels {
                 if !out.labels.iter().any(|f| &f.label == label) {

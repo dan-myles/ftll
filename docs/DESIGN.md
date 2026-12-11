@@ -576,6 +576,23 @@ regression guards about ten times past what it measures. Release, load 13 to 44:
 | Memory at rest: `ftll up` / commander / satellite | 40 / 36 / 20 MiB | |
 | Memory under that load: commander / satellite | 46 / 41 MiB | under 200 MiB each |
 
+The commander's Board (`crates/ftll-commander/tests/it/perf.rs`): every page the Board tab asks
+for, read as each change reads it again for every watcher, over 10,000 tasks and 2,000 posts, best
+of five. `cargo test --release -p ftll-commander --test it perf:: -- --nocapture`. Budget: every
+page under 5 ms. A page picks its 50 tasks from index columns and reads only those whole, counts
+labels from the labels' index (or from the few tasks a filter keeps, or, when a status holds most
+tasks, by taking the other statuses' labels away), and finds waiting reviews by a partial index.
+
+| Page, 10,000 tasks | Before (main ca582b7) | After |
+| --- | --- | --- |
+| Tasks by priority (the default) | 7.5 ms | 2.0 ms |
+| Newest / updated | 6.5 / 6.3 ms | 1.3 to 1.6 ms |
+| To do (8,000 of them) | 10 ms | 3.6 ms |
+| One label / two labels | 17.5 / 17.4 ms | 1.7 / 1.4 to 1.9 ms |
+| The last page | 11.5 ms | 3.5 to 3.9 ms |
+| A task open | 8.2 ms | 1.9 to 2.3 ms |
+| Posts | 1.0 ms | 0.5 ms |
+
 ## 9. Migration from v2 for the D1 crate
 
 D1 (`crates/ftll-design`, branch `feat/design-foundation`, PR #7, head `adc4c34`) keeps all of its

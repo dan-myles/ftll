@@ -13,6 +13,7 @@ mod memory;
 mod mirror;
 mod mirror_simulation;
 mod outbox_simulation;
+mod perf;
 mod recovery;
 mod routing;
 mod scheduler_simulation;

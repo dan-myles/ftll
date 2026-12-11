@@ -125,6 +125,11 @@ pub const BOARD: Subject = Subject {
     CREATE INDEX board_notices_pending ON board_notices (state, id);
     CREATE INDEX board_notices_by_sender ON board_notices (sender, at);
     ",
+        // 2 (Q2): the tasks whose review waits on a person, found without reading every task:
+        // every Board page counts them.
+        "
+    CREATE INDEX board_tasks_review_waiting ON board_tasks (project) WHERE review_waiting = 1;
+    ",
     ],
     legacy: &[],
 };
@@ -366,12 +371,11 @@ fn int(seq: u64) -> i64 {
 }
 
 pub fn load(conn: &rusqlite::Connection, project: &ProjectId, seq: u64) -> crate::Result<Option<Row>> {
+    // Prepared once per connection: a page loads 50 tasks, and preparing each read cost more
+    // than the read.
     Ok(conn
-        .query_row(
-            &format!("{ROW} WHERE project = ?1 AND seq = ?2"),
-            params![project.as_str(), int(seq)],
-            row,
-        )
+        .prepare_cached(&format!("{ROW} WHERE project = ?1 AND seq = ?2"))?
+        .query_row(params![project.as_str(), int(seq)], row)
         .optional()?)
 }
 
@@ -404,12 +408,12 @@ pub fn open_blockers(
     seq: u64,
     except: Option<u64>,
 ) -> crate::Result<u32> {
-    let n: i64 = conn.query_row(
-        "SELECT count(*) FROM board_deps d JOIN board_tasks b ON b.project = d.project AND b.seq = d.on_seq
-          WHERE d.project = ?1 AND d.seq = ?2 AND b.status NOT IN ('done', 'cancelled') AND d.on_seq != ?3",
-        params![project.as_str(), int(seq), except.map_or(-1, int)],
-        |r| r.get(0),
-    )?;
+    let n: i64 = conn
+        .prepare_cached(
+            "SELECT count(*) FROM board_deps d JOIN board_tasks b ON b.project = d.project AND b.seq = d.on_seq
+              WHERE d.project = ?1 AND d.seq = ?2 AND b.status NOT IN ('done', 'cancelled') AND d.on_seq != ?3",
+        )?
+        .query_row(params![project.as_str(), int(seq), except.map_or(-1, int)], |r| r.get(0))?;
     Ok(u32::try_from(n).unwrap_or_default())
 }
 
