@@ -4,7 +4,9 @@ use std::hash::{Hash, Hasher};
 
 use ftll_protocol::hub::artifact::{Anchor, Artifact, Comment, Kind};
 use ftll_protocol::hub::memory::Actor;
-use rune::{El, ScrollSpec, SurfaceFit, col, el, row, text_input};
+use std::borrow::Cow;
+
+use rune::{El, GrowthSpec, ScrollSpec, SurfaceFit, col, el, row, text_input};
 
 use super::json::{self, Leaf};
 use super::{Opened, PicKey, Picture};
@@ -81,58 +83,157 @@ fn row_for(s: &State, th: &Theme, artifact: &Artifact) -> El {
     })
 }
 
-/// The index, in the swarm page's left column while the Artifacts tab is open.
-pub fn list(s: &State, th: &Theme) -> El {
+/// One row of the index.
+#[derive(Debug, Clone, Copy)]
+enum Entry {
+    Heading(Group),
+    /// "Nothing published yet."
+    None,
+    /// An artifact, by its place in the listing, or in the archived ones.
+    Artifact {
+        archived: bool,
+        at: usize,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Group {
+    Pinned,
+    All,
+    Archived,
+}
+
+/// The index's rows in order: pinned, then the rest, then the archived when shown.
+fn entries(s: &State) -> Vec<Entry> {
     let artifacts = &s.hub.artifacts;
     let all = artifacts
         .listing
         .as_ref()
         .map(|l| l.artifacts.as_slice())
         .unwrap_or_default();
-    let pinned: Vec<&Artifact> = all.iter().filter(|a| a.pinned).collect();
-    let rest: Vec<&Artifact> = all.iter().filter(|a| !a.pinned).collect();
-    let mut rows: Vec<El> = Vec::new();
-    if !pinned.is_empty() {
-        rows.push(parts::pane_heading(
-            th,
-            "artifacts-pinned",
-            &icon::PIN,
-            "Pinned",
-            Some(pinned.len()),
-        ));
-        rows.extend(pinned.iter().map(|a| row_for(s, th, a)));
+    let mut out = Vec::with_capacity(all.len() + 4);
+    let pinned = |pinned: bool| {
+        all.iter()
+            .enumerate()
+            .filter(move |(_, a)| a.pinned == pinned)
+            .map(|(at, _)| Entry::Artifact { archived: false, at })
+    };
+    if all.iter().any(|a| a.pinned) {
+        out.push(Entry::Heading(Group::Pinned));
+        out.extend(pinned(true));
     }
-    rows.push(parts::pane_heading(
-        th,
-        "artifacts-all",
-        &icon::FILE_TEXT,
-        if pinned.is_empty() { "Artifacts" } else { "Others" },
-        Some(rest.len()),
-    ));
+    out.push(Entry::Heading(Group::All));
     if artifacts.listing.is_some() && all.is_empty() {
-        rows.push(
-            text::para(
-                th,
-                "Nothing published yet. Agents publish plans, reports and screenshots here for you to review.",
-                text::UI,
-            )
-            .key("artifacts-none")
-            .color(th.ink3)
-            .px(space::X2),
-        );
+        out.push(Entry::None);
     }
-    rows.extend(rest.iter().map(|a| row_for(s, th, a)));
+    out.extend(pinned(false));
     if artifacts.show_archived {
+        out.push(Entry::Heading(Group::Archived));
         let archived = artifacts.archived.as_deref().unwrap_or_default();
-        rows.push(parts::pane_heading(
+        out.extend((0..archived.len()).map(|at| Entry::Artifact { archived: true, at }));
+    }
+    out
+}
+
+/// The artifact an entry names.
+fn artifact_of(s: &State, entry: Entry) -> Option<&Artifact> {
+    let Entry::Artifact { archived, at } = entry else {
+        return None;
+    };
+    if archived {
+        s.hub.artifacts.archived.as_ref()?.get(at)
+    } else {
+        s.hub.artifacts.listing.as_ref()?.artifacts.get(at)
+    }
+}
+
+fn entry_key(s: &State, entry: Entry) -> String {
+    match entry {
+        Entry::Heading(Group::Pinned) => "row-artifacts-pinned".into(),
+        Entry::Heading(Group::All) => "row-artifacts-all".into(),
+        Entry::Heading(Group::Archived) => "row-artifacts-archived".into(),
+        Entry::None => "row-artifacts-none".into(),
+        Entry::Artifact { .. } => {
+            format!(
+                "row-artifact-{}",
+                artifact_of(s, entry).map_or("", |a| a.slug.as_str())
+            )
+        }
+    }
+}
+
+fn entry_view(s: &State, th: &Theme, entry: Entry) -> El {
+    let artifacts = &s.hub.artifacts;
+    let all = artifacts
+        .listing
+        .as_ref()
+        .map(|l| l.artifacts.as_slice())
+        .unwrap_or_default();
+    let count = |pinned: bool| all.iter().filter(|a| a.pinned == pinned).count();
+    match entry {
+        Entry::Heading(Group::Pinned) => {
+            parts::pane_heading(th, "artifacts-pinned", &icon::PIN, "Pinned", Some(count(true)))
+        }
+        Entry::Heading(Group::All) => parts::pane_heading(
+            th,
+            "artifacts-all",
+            &icon::FILE_TEXT,
+            if count(true) == 0 { "Artifacts" } else { "Others" },
+            Some(count(false)),
+        ),
+        Entry::Heading(Group::Archived) => parts::pane_heading(
             th,
             "artifacts-archived",
             &icon::ARCHIVE,
             "Archived",
-            Some(archived.len()),
-        ));
-        rows.extend(archived.iter().map(|a| row_for(s, th, a)));
+            Some(artifacts.archived.as_deref().map_or(0, <[Artifact]>::len)),
+        ),
+        Entry::None => text::para(
+            th,
+            "Nothing published yet. Agents publish plans, reports and screenshots here for you to review.",
+            text::UI,
+        )
+        .key("artifacts-none")
+        .color(th.ink3)
+        .px(space::X2),
+        Entry::Artifact { .. } => match artifact_of(s, entry) {
+            Some(a) => row_for(s, th, a),
+            None => col(),
+        },
     }
+}
+
+/// The index, in the swarm page's left column while the Artifacts tab is open. A swarm keeps up
+/// to 1,000 artifacts: the rows are virtual, so a rebuild of the page costs the rows in view, not
+/// every one (Q2).
+pub fn list(s: &State, th: &Theme) -> El {
+    let artifacts = &s.hub.artifacts;
+    let entries = std::rc::Rc::new(entries(s));
+    // The rows' keys change when the listing, the archived ones or their order do.
+    let version = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for &entry in entries.iter() {
+            entry_key(s, entry).hash(&mut h);
+        }
+        h.finish()
+    };
+    let theme = *th;
+    let (keys, rows) = (std::rc::Rc::clone(&entries), std::rc::Rc::clone(&entries));
+    let index = col()
+        .key("artifacts-index-list")
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            entries.len(),
+            size::THREAD_TWO,
+            move |s: &State, i| Cow::Owned(keys.get(i).map_or_else(String::new, |&e| entry_key(s, e))),
+            move |s: &State, i| match rows.get(i) {
+                Some(&entry) => col().w_full().child(entry_view(s, &theme, entry)),
+                None => col(),
+            },
+        )
+        .virtual_rows_version(version);
     let toggle = theme::button(
         th,
         "artifacts-archived-toggle",
@@ -160,7 +261,7 @@ pub fn list(s: &State, th: &Theme) -> El {
                 .h(0.0)
                 .px(space::X2)
                 .scroll(ScrollSpec { stick_bottom: false })
-                .children(rows),
+                .child(index),
         )
         .child(row().w_full().px(space::X3).py(space::X2).child(toggle))
 }

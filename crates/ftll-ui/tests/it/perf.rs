@@ -602,19 +602,20 @@ fn a_long_transcript_with_pictures_and_visuals_scrolls_within_a_frame() {
     assert!(p99 < Duration::from_micros(8_333), "best p99 {p99:?}");
 }
 
-/// A swarm's Artifacts tab at the most artifacts a swarm keeps (1,000): every rebuild of its
-/// page lays out the whole index, p99 under 2 ms (1.0 to 1.2 ms when measured).
+/// A swarm's Artifacts tab at the most artifacts a swarm keeps (1,000): the index is virtual, so a
+/// rebuild of its page costs the rows in view, p99 under 1 ms (0.22 to 0.28 ms; it was 0.7 to
+/// 1.2 ms when every row was built, main 696e181).
 #[test]
 #[cfg_attr(
     debug_assertions,
     ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::"
 )]
-fn the_artifacts_tab_rebuilds_within_2_ms_at_a_thousand_artifacts() {
+fn the_artifacts_tab_rebuilds_within_1_ms_at_a_thousand_artifacts() {
     let _alone = budget_alone();
     let mut rt = artifacts(1_000);
     let p99 = (0..3)
         .map(|_| emit_spread("artifacts.rebuild", 1_000, &mut hover(&mut rt)).1)
         .min()
         .unwrap();
-    assert!(p99 < Duration::from_millis(2), "best p99 {p99:?}");
+    assert!(p99 < Duration::from_millis(1), "best p99 {p99:?}");
 }
