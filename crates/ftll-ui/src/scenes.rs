@@ -184,6 +184,15 @@ pub const SCENES: &[Scene] = &[
     ("hub-memory-history", crate::hub::memory::scenes::history),
     ("hub-memory-habits", crate::hub::memory::scenes::habits),
     ("hub-memory-edit", crate::hub::memory::scenes::edit),
+    // Artifacts (H5)
+    ("hub-artifacts", crate::hub::artifacts::scenes::markdown),
+    ("hub-artifacts-expanded", crate::hub::artifacts::scenes::expanded),
+    ("hub-artifacts-picker", crate::hub::artifacts::scenes::picker),
+    ("hub-artifacts-json", crate::hub::artifacts::scenes::json),
+    ("hub-artifacts-image", crate::hub::artifacts::scenes::image),
+    ("hub-artifacts-html", crate::hub::artifacts::scenes::html),
+    ("hub-artifacts-code", crate::hub::artifacts::scenes::code),
+    ("hub-artifacts-empty", crate::hub::artifacts::scenes::empty),
     ("swarms", crate::hub::scenes::sidebar),
     // Automations
     ("automations", crate::hub::automation::scenes::list),

@@ -94,6 +94,8 @@ impl State {
         self.memory_update(&update);
         // Agents' visuals (V1): renders and browser links.
         self.visual_update(&update);
+        // Artifacts (H5): answers to the Artifacts tab's reads and changes.
+        self.artifacts_update(&update);
         if let Update::Replied {
             request,
             reply: Reply::Thread { thread },

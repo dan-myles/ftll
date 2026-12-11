@@ -508,23 +508,44 @@ pub fn tabs(s: &State, th: &Theme) -> El {
             name: "Board",
             icon: &icon::LIST_TREE,
         },
+        // Artifacts (H5)
+        PanelTab {
+            key: "swarm-artifacts",
+            name: "Artifacts",
+            icon: &icon::FILES,
+        },
     ];
-    let on = if s.hub.board.shown {
+    // Artifacts (H5)
+    let on = if s.artifacts_hide_chat() {
+        3
+    } else if s.hub.board.shown {
         2
     } else {
         usize::from(s.hub.memory.open)
     };
-    let strip = parts::panel_tabs(th, &specs, on, false, |tab, n| match n {
+    // Artifacts (H5): four tabs beside a docked right panel name only the open one.
+    let compact = s.git.open;
+    let strip = parts::panel_tabs(th, &specs, on, compact, |tab, n| match n {
         0 => tab.on_press(|s: &mut State| {
+            s.close_artifacts();
             s.show_board(false);
             s.open_chat();
         }),
         1 => tab.on_press(|s: &mut State| {
+            s.close_artifacts();
             s.show_board(false);
             s.open_memory();
         }),
         // Board
-        _ => tab.on_press(|s: &mut State| s.show_board(true)),
+        2 => tab.on_press(|s: &mut State| {
+            s.close_artifacts();
+            s.show_board(true);
+        }),
+        // Artifacts (H5)
+        _ => tab.on_press(|s: &mut State| {
+            s.show_board(false);
+            s.open_artifacts();
+        }),
     })
     .key("hub-tabs");
     row()

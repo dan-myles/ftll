@@ -197,6 +197,15 @@ pub const ROWS: &[Row] = &[
     renamed("memory", "habit", "memory.habit", "habit_action"),
     row("memory", "request_open", "memory.request_open"),
     row("memory", "request_set", "memory.request_set"),
+    // Artifacts (H5): for outside agents (threads use `project_artifact`)
+    row("artifact", "list", "artifact.list"),
+    row("artifact", "read", "artifact.read"),
+    row("artifact", "history", "artifact.history"),
+    row("artifact", "pin", "artifact.pin"),
+    row("artifact", "archive", "artifact.archive"),
+    row("artifact", "tag", "artifact.tag"),
+    row("artifact", "comment", "artifact.comment"),
+    row("artifact", "resolve", "artifact.resolve"),
 ];
 
 /// The row for `tool`'s `action`, if it is one command.

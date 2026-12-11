@@ -1444,6 +1444,23 @@ Evidence: an agent on satellite 2 publishes a 5 MB image by upload and the app o
 renders it; publishing the same slug makes version 2 and version 1 stays readable; a comment
 anchored to a text range survives a new version when the text is still there; an expired preview
 URL returns 403. Snaps per kind.
+- **As built.** SQLite holds artifacts, versions and comments (subject `artifact`); bodies are
+  blobs in the commander's store, put there before the row (an orphaned blob, never a row naming a
+  missing one). Changes run under the core's lock with a receipt per request id; publishing the
+  newest version's body, kind and title again makes no version. `project_artifact` publishes
+  `content` inline (56 KB) or `path`: the satellite reads it inside the caller's checkout through
+  the folder's capability, uploads it on a blob lane (`artifact.blob`, 32 MB) and names it on the
+  call (`ToolCall::upload`, set by the satellite, never from arguments). Anchors are quotes, found
+  again in each version as drawn (Markdown's markers and line breaks don't matter) or marked
+  outdated. An agent's comment `for_user` is a decision-queue entry (`artifact:<project>:<id>`);
+  the user's words reply, a dismissal resolves. A version another thread publishes and the user's
+  comments are inbox events (`artifact_published`, `artifact_comment`) for the lead thread. HTML
+  reuses V1: the sanitizer (so 60 KB at most), the Blitz preview (`artifact.preview`, cached by
+  content), and the browser page under its CSP at `/artifact/...`, a link HMAC-signed with a key
+  made per commander process, 10 minutes, 403 when forged or expired. Outside agents review through
+  the `artifact` tool's one-command actions. Evidence: `ftll-commander` `tests/it/tools/artifact.rs`;
+  `ftll-ui` `hub::artifacts::tests`; scenes `hub-artifacts*`; `scripts/e2e/artifact.sh` (a real
+  agent on the gateway publishes version 1 inline and version 2 by upload).
 
 **H6 — Automations.** Depends: H1, C7.
 Scope: the scheduler, schedules, triggers, actions, pause and resume, missed-fire rule, the webhook

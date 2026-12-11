@@ -208,6 +208,16 @@ pub enum Uplink {
     /// none for a thread whose project has no hub on. Answered [`crate::Reply::HubContext`].
     #[serde(rename = "hub.context")]
     HubContext { thread: crate::ThreadId },
+    // Artifacts (H5)
+    /// A file an agent here publishes as an artifact: the commander takes it on the ticket's lane
+    /// as `blob.put` takes a client's, up to the artifact upload limit. Answered
+    /// [`crate::Reply::Accepted`] once stored.
+    #[serde(rename = "artifact.blob")]
+    ArtifactBlob {
+        blob: crate::lane::BlobId,
+        size: u64,
+        ticket: crate::lane::LaneTicket,
+    },
     // BYOK (K1): logins this machine hands up, refreshed or broken. Untagged: each carries its
     // own dotted name under `uplink`.
     #[serde(untagged)]

@@ -61,7 +61,9 @@ pub async fn serve(
             | Uplink::ExecutorMcp(_)
             | Uplink::HubContext { .. }
             // BYOK (K1)
-            | Uplink::Credential(_),
+            | Uplink::Credential(_)
+            // Artifacts (H5)
+            | Uplink::ArtifactBlob { .. },
         ) => {
             let _ = request.fail(RpcError::new(ErrorCode::BadRequest, "register first"));
             link.close("register first");
@@ -430,6 +432,24 @@ fn uplink(commander: &Arc<Commander>, machine: &MachineId, request: ftll_link::I
                     Err(error) => request.fail(error),
                 };
             });
+        }
+        // Artifacts (H5): a file an agent here publishes, up to the upload limit.
+        Ok(Uplink::ArtifactBlob { blob, size, ticket }) => {
+            if size > ftll_protocol::hub::artifact::MAX_UPLOAD {
+                let _ = request.fail(RpcError::new(
+                    ErrorCode::BadRequest,
+                    format!(
+                        "an artifact upload is at most {} bytes",
+                        ftll_protocol::hub::artifact::MAX_UPLOAD
+                    ),
+                ));
+                return;
+            }
+            let link = request.link().clone();
+            commander
+                .loadouts()
+                .blobs()
+                .put(request, link, blob, size, ticket);
         }
         Err(error) => {
             let _ = request.fail(RpcError::new(ErrorCode::BadRequest, error.to_string()));

@@ -240,6 +240,8 @@ impl MachineCommand {
             C::Account(_) | C::Credentials(_) => Target::Commander,
             // Agents' visuals (V1)
             C::Visual(_) => Target::Commander,
+            // Artifacts (H5)
+            C::Artifact(_) => Target::Commander,
         }
     }
 }

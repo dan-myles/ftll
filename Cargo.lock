@@ -2242,6 +2242,7 @@ dependencies = [
  "if-addrs",
  "iroh-relay",
  "jiff",
+ "png",
  "reqwest",
  "rusqlite",
  "serde",

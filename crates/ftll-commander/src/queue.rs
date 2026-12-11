@@ -503,6 +503,8 @@ fn entries(core: &Core, now: Millis) -> crate::Result<(Vec<Entry>, Option<Millis
             found.push(entry);
         }
     }
+    // Artifacts (H5): agents' comments asking the user.
+    found.extend(crate::hub::artifact::queue_entries(core)?);
     // BYOK (K1): an account whose login every machine says is broken.
     for alert in crate::credentials::alerts(core)? {
         let mut entry = bare(alert.key, Kind::Alert, alert.at, alert.title);
@@ -718,6 +720,15 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
             let route = Route { thread, command };
             record(core, key, &title, &answer, attempt, "sending", Some(&route), now).map_err(internal)?;
             Ok(Answered::Routed)
+        }
+        // Artifacts (H5): words reply to the comment, a dismissal resolves it.
+        "artifact" => {
+            let title = crate::hub::artifact::queue_answer(core, key, rest, &answer, now)?;
+            record(core, key, &title, &answer, 0, "done", None, now).map_err(internal)?;
+            Ok(Answered::Here {
+                question: false,
+                hub: true,
+            })
         }
         "alert" => {
             let title = match rest.split(':').next() {

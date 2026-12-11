@@ -1,0 +1,896 @@
+//! The Artifacts tab drawn: the index in the overview's column, the reader, and the comment rail.
+
+use std::hash::{Hash, Hasher};
+
+use ftll_protocol::hub::artifact::{Anchor, Artifact, Comment, Kind};
+use ftll_protocol::hub::memory::Actor;
+use rune::{El, ScrollSpec, SurfaceFit, col, el, row, text_input};
+
+use super::json::{self, Leaf};
+use super::{Opened, PicKey, Picture};
+use crate::app::State;
+use crate::hub::overview::ago;
+use crate::theme::parts::{self, Tone};
+use crate::theme::{self, Status, Theme, glass, icon, motion, radius, size, space, text};
+
+/// The reader's measure, as the transcript's.
+const MEASURE: f32 = 680.0;
+/// The comment rail's width.
+pub const RAIL: f32 = 300.0;
+/// The index's width, beside the sidebar, while it shows.
+pub const INDEX: f32 = 240.0;
+/// Windows narrower than this keep the document wide: the index folds into a picker.
+pub const WIDE: f32 = 1360.0;
+
+/// Whether the index shows in the page's left column in a window `width` points wide; when it
+/// doesn't, the reader's title is a picker.
+pub fn index_shown(s: &State, width: f32) -> bool {
+    !s.hub.artifacts.expanded && width >= WIDE
+}
+
+/// A kind as the user reads it.
+pub fn kind_word(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Markdown => "Markdown",
+        Kind::Html => "HTML",
+        Kind::Json => "JSON",
+        Kind::Image => "Image",
+        Kind::CodeRef => "Code",
+        Kind::FileRef => "File",
+    }
+}
+
+/// Who wrote something, as the user reads it.
+fn by(actor: Actor) -> &'static str {
+    match actor {
+        Actor::User => "you",
+        Actor::Pm => "the orchestrator",
+        Actor::Captain => "a captain",
+        Actor::Worker => "an agent",
+        Actor::Dream => "a dream",
+        Actor::System => "FTLL",
+    }
+}
+
+fn row_for(s: &State, th: &Theme, artifact: &Artifact) -> El {
+    let picked = s.hub.artifacts.pick.as_deref() == Some(artifact.slug.as_str());
+    let mut meta = format!("{} · v{}", kind_word(artifact.kind), artifact.version);
+    match artifact.open_comments {
+        0 => {}
+        1 => meta.push_str(" · 1 comment"),
+        n => meta.push_str(&format!(" · {n} comments")),
+    }
+    let slug = artifact.slug.clone();
+    let r = parts::two_line_row(
+        th,
+        &format!("artifact-row-{}", artifact.slug),
+        &artifact.title,
+        None,
+        text::clipped(th, meta, text::FIGURE).color(th.ink3),
+        Some(ago(s.sidebar.now(), artifact.updated)),
+    )
+    .role("button")
+    .focusable(true)
+    .hit()
+    .on_press(move |s: &mut State| s.artifact_pick(slug.clone()));
+    if picked {
+        glass::lit(th, r)
+    } else {
+        motion::hover(r, th.hover)
+    }
+}
+
+/// The index, in the swarm page's left column while the Artifacts tab is open.
+pub fn list(s: &State, th: &Theme) -> El {
+    let artifacts = &s.hub.artifacts;
+    let all = artifacts
+        .listing
+        .as_ref()
+        .map(|l| l.artifacts.as_slice())
+        .unwrap_or_default();
+    let pinned: Vec<&Artifact> = all.iter().filter(|a| a.pinned).collect();
+    let rest: Vec<&Artifact> = all.iter().filter(|a| !a.pinned).collect();
+    let mut rows: Vec<El> = Vec::new();
+    if !pinned.is_empty() {
+        rows.push(parts::pane_heading(
+            th,
+            "artifacts-pinned",
+            &icon::PIN,
+            "Pinned",
+            Some(pinned.len()),
+        ));
+        rows.extend(pinned.iter().map(|a| row_for(s, th, a)));
+    }
+    rows.push(parts::pane_heading(
+        th,
+        "artifacts-all",
+        &icon::FILE_TEXT,
+        if pinned.is_empty() { "Artifacts" } else { "Others" },
+        Some(rest.len()),
+    ));
+    if artifacts.listing.is_some() && all.is_empty() {
+        rows.push(
+            text::para(
+                th,
+                "Nothing published yet. Agents publish plans, reports and screenshots here for you to review.",
+                text::UI,
+            )
+            .key("artifacts-none")
+            .color(th.ink3)
+            .px(space::X2),
+        );
+    }
+    rows.extend(rest.iter().map(|a| row_for(s, th, a)));
+    if artifacts.show_archived {
+        let archived = artifacts.archived.as_deref().unwrap_or_default();
+        rows.push(parts::pane_heading(
+            th,
+            "artifacts-archived",
+            &icon::ARCHIVE,
+            "Archived",
+            Some(archived.len()),
+        ));
+        rows.extend(archived.iter().map(|a| row_for(s, th, a)));
+    }
+    let toggle = theme::button(
+        th,
+        "artifacts-archived-toggle",
+        if artifacts.show_archived {
+            "Hide archived"
+        } else {
+            "Show archived"
+        },
+        Tone::Quiet,
+    )
+    .on_press({
+        let on = !artifacts.show_archived;
+        move |s: &mut State| s.artifact_show_archived(on)
+    });
+    col()
+        .key("artifacts-index")
+        .role("navigation")
+        .label("Artifacts")
+        .h_full()
+        .child(
+            col()
+                .key("artifacts-index-rows")
+                .grow(1.0)
+                .w_full()
+                .h(0.0)
+                .px(space::X2)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .children(rows),
+        )
+        .child(row().w_full().px(space::X3).py(space::X2).child(toggle))
+}
+
+fn quiet(th: &Theme, key: &str, words: &str) -> El {
+    text::para(th, words, text::READ)
+        .key(key.to_owned())
+        .color(th.ink3)
+}
+
+/// The reader's head: the title, where this version stands, and what to do with it.
+fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
+    let artifact = &open.artifact;
+    let shown = &open.version;
+    let now = s.sidebar.now();
+    let mut meta = format!(
+        "{} · {} · {}",
+        kind_word(shown.kind),
+        by(shown.actor),
+        ago(now, shown.at)
+    );
+    if !shown.note.is_empty() {
+        meta.push_str(" · ");
+        meta.push_str(&shown.note);
+    }
+    let (n, newest) = (shown.version, artifact.version);
+    let older = (n > 1).then(|| {
+        parts::icon_button_at(th, &icon::CHEVRON_LEFT, "Older version", size::ICON_BUTTON)
+            .key("artifact-older")
+            .on_press(move |s: &mut State| s.artifact_version(n - 1))
+    });
+    let newer = (n < newest).then(|| {
+        parts::icon_button_at(th, &icon::CHEVRON_RIGHT, "Newer version", size::ICON_BUTTON)
+            .key("artifact-newer")
+            .on_press(move |s: &mut State| s.artifact_version(n + 1))
+    });
+    let versions = row()
+        .key("artifact-versions")
+        .gap(space::X1)
+        .center_y()
+        .children(older)
+        .child(
+            text::line(th, format!("Version {n} of {newest}"), text::FIGURE)
+                .key("artifact-version")
+                .color(if n == newest { th.ink3 } else { th.ink })
+                .px(space::X1),
+        )
+        .children(newer);
+    let dark = th.dark;
+    let open_with = match shown.kind {
+        Kind::Html => Some(
+            parts::icon_button(th, &icon::EXTERNAL_LINK, "Open in browser")
+                .key("artifact-browser")
+                .on_press(move |s: &mut State| s.artifact_open_browser(dark)),
+        ),
+        Kind::CodeRef | Kind::FileRef => Some(
+            parts::icon_button(th, &icon::FILE_SEARCH, "Open file")
+                .key("artifact-open-file")
+                .on_press(|s: &mut State| s.artifact_open_file()),
+        ),
+        _ => None,
+    };
+    let (pinned, archived, expanded) = (artifact.pinned, artifact.archived, s.hub.artifacts.expanded);
+    let tools = row()
+        .key("artifact-tools")
+        .gap(space::X1)
+        .center_y()
+        .children(open_with)
+        .child(
+            parts::icon_button(th, &icon::PIN, if pinned { "Unpin" } else { "Pin" })
+                .key("artifact-pin")
+                .on_press(move |s: &mut State| s.artifact_pin(!pinned)),
+        )
+        .child(
+            parts::icon_button(th, &icon::ARCHIVE, if archived { "Restore" } else { "Archive" })
+                .key("artifact-archive")
+                .on_press(move |s: &mut State| s.artifact_archive(!archived)),
+        )
+        // A tight window keeps the list folded already: nothing to expand.
+        .children(wide.then(|| {
+            parts::icon_button(
+                th,
+                if expanded {
+                    &icon::PANEL_LEFT
+                } else {
+                    &icon::MAXIMIZE_2
+                },
+                if expanded { "Show the list" } else { "Expand" },
+            )
+            .key("artifact-expand")
+            .on_press(move |s: &mut State| s.artifact_expand(!expanded))
+        }));
+    // With the list folded, the title picks another artifact.
+    let title = text::clipped(th, shown.title.clone(), text::TITLE)
+        .color(th.ink)
+        .shrink();
+    let title = if picker {
+        let picking = s.hub.artifacts.picking;
+        motion::hover(
+            row()
+                .key("artifact-picker")
+                .role("button")
+                .label("Pick an artifact")
+                .focusable(true)
+                .hit()
+                .gap(space::X1)
+                .center_y()
+                .radius(radius::CONTROL)
+                .min_w(0.0)
+                .child(title)
+                .child(icon::small(
+                    if picking {
+                        &icon::CHEVRON_DOWN
+                    } else {
+                        &icon::CHEVRON_RIGHT
+                    },
+                    th.ink3,
+                ))
+                .on_press(move |s: &mut State| s.artifact_picking(!picking)),
+            th.hover,
+        )
+    } else {
+        title
+    };
+    let state = match (pinned, archived) {
+        (_, true) => Some("Archived"),
+        (true, false) => Some("Pinned"),
+        _ => None,
+    };
+    col()
+        .key("artifact-head")
+        .w_full()
+        .pt(space::X5)
+        .pb(space::X4)
+        .gap(space::X2)
+        .child(
+            row()
+                .w_full()
+                .gap(space::X3)
+                .items_start()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .gap(space::X1)
+                        .child(title)
+                        .child(
+                            text::clipped(th, meta, text::FIGURE)
+                                .key("artifact-meta")
+                                .color(th.ink3),
+                        ),
+                )
+                .child(tools),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(space::X3)
+                .center_y()
+                .child(versions)
+                .children(state.map(|w| {
+                    text::line(th, w, text::FIGURE)
+                        .key("artifact-state")
+                        .color(th.ink3)
+                })),
+        )
+}
+
+/// The passages of open, unresolved threads, in order, and which of them is the focused one.
+fn lit(open: &Opened, focus: Option<u64>) -> (Vec<std::ops::Range<usize>>, Option<usize>) {
+    let mut ranges = Vec::new();
+    let mut lit_focus = None;
+    for comment in &open.comments {
+        if comment.parent.is_some() || comment.resolved {
+            continue;
+        }
+        if let Some((start, end)) = comment.range {
+            if focus == Some(comment.id) {
+                lit_focus = Some(ranges.len());
+            }
+            ranges.push(start as usize..end as usize);
+        }
+    }
+    (ranges, lit_focus)
+}
+
+fn markdown(s: &State, th: &Theme, open: &Opened, text_of: &str) -> El {
+    let (ranges, focus) = lit(open, s.hub.artifacts.focus);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (
+        theme::key(th),
+        &s.hub.artifacts.project,
+        &open.artifact.slug,
+        open.version.version,
+        text_of.len(),
+        &ranges,
+        focus,
+    )
+        .hash(&mut hasher);
+    let (theme, src) = (*th, text_of.to_owned());
+    let kind = open.version.kind;
+    col()
+        .key("artifact-text")
+        .w_full()
+        .on_selection_change(move |s: &mut State, change, _tx| {
+            if change.dragging() {
+                return;
+            }
+            let text = change.selection().map(|sel| sel.text().to_owned());
+            s.artifact_select(text.as_deref(), None);
+            let _ = kind;
+        })
+        .child(rune::memo("artifact-md", hasher.finish(), move || {
+            crate::thread::markdown::view_lit(&theme, &src, &ranges, focus)
+        }))
+}
+
+fn json_tree(s: &State, th: &Theme) -> El {
+    let Some(doc) = s.hub.artifacts.json.as_ref() else {
+        return quiet(th, "artifact-loading", "Reading…");
+    };
+    let root = match &doc.root {
+        Ok(root) => root,
+        Err(why) => {
+            return quiet(
+                th,
+                "artifact-json-bad",
+                &format!("This isn't JSON FTLL can read: {why}"),
+            );
+        }
+    };
+    let (rows, left) = json::rows(root, &s.hub.artifacts.toggled);
+    let mut out = col()
+        .key("artifact-json")
+        .w_full()
+        .py(space::X2)
+        .radius(radius::CONTROL)
+        .fill(th.well)
+        .border(1.0, th.line);
+    for r in rows {
+        let indent = space::X3 + f32::from(r.depth) * space::X4;
+        let glyph = match r.open {
+            Some(true) => Some(icon::small(&icon::CHEVRON_DOWN, th.ink3)),
+            Some(false) => Some(icon::small(&icon::CHEVRON_RIGHT, th.ink3)),
+            None => None,
+        };
+        let value_color = match r.kind {
+            Leaf::Container | Leaf::Null => th.ink3,
+            Leaf::String => th.ink,
+            Leaf::Number | Leaf::Bool => th.live,
+        };
+        let mut line = row()
+            .key(format!("artifact-json-{}", r.path))
+            .w_full()
+            .h(size::ROW)
+            .pl(indent)
+            .pr(space::X3)
+            .gap(space::X1)
+            .center_y()
+            .child(el().size(icon::SMALL, icon::SMALL).center().children(glyph))
+            .children(
+                (!r.name.is_empty())
+                    .then(|| text::line(th, format!("{}:", r.name), text::CODE).color(th.ink2)),
+            )
+            .child(
+                text::clipped(th, r.value.clone(), text::CODE)
+                    .color(value_color)
+                    .shrink(),
+            );
+        if r.open.is_some() {
+            let path = r.path.clone();
+            line = motion::hover(
+                line.role("button")
+                    .label(format!(
+                        "{} {}",
+                        if r.open == Some(true) { "Close" } else { "Open" },
+                        r.path
+                    ))
+                    .focusable(true)
+                    .hit()
+                    .on_press(move |s: &mut State| s.artifact_toggle(path.clone())),
+                th.hover,
+            );
+        }
+        out = out.child(line);
+    }
+    if left > 0 {
+        out = out.child(
+            text::line(th, format!("{left} more not shown"), text::FIGURE)
+                .color(th.ink3)
+                .px(space::X3)
+                .py(space::X1),
+        );
+    }
+    out
+}
+
+/// A picture at the reader's measure: an image's pixels, or an HTML preview at its points.
+fn picture(s: &State, th: &Theme, key: Option<PicKey>) -> El {
+    let Some(key) = key else {
+        return el();
+    };
+    s.hub.artifacts.want(&key);
+    match s.hub.artifacts.picture(&key) {
+        Some(Picture::Shown {
+            image,
+            width,
+            height,
+            scale,
+        }) if image.is_ready() && image.error().is_none() => {
+            let [w, h] = if *width > 0 {
+                [*width, *height]
+            } else {
+                image.size().unwrap_or([1, 1])
+            };
+            // Its own size in points at most, the reader's width at least as narrow as that.
+            let points = w as f32 / scale.max(1.0);
+            el().key("artifact-picture")
+                .role("img")
+                .label(
+                    s.hub
+                        .artifacts
+                        .open
+                        .as_ref()
+                        .map_or(String::new(), |o| o.version.title.clone()),
+                )
+                .w_full()
+                // An image at most its own size; an HTML preview the document's whole width.
+                .max_w(if key.dark.is_none() {
+                    points.min(MEASURE)
+                } else {
+                    MEASURE
+                })
+                .aspect_ratio(w as f32 / h.max(1) as f32)
+                .radius(radius::CONTROL)
+                .border(1.0, th.line)
+                .pixels_fit(image.pixels(), SurfaceFit::Fit) // design: an artifact's own picture, not texture
+        }
+        Some(Picture::Failed(why)) => quiet(
+            th,
+            "artifact-picture-failed",
+            &format!("It can't be shown: {why}"),
+        ),
+        Some(Picture::Shown { image, .. }) if image.error().is_some() => {
+            quiet(th, "artifact-picture-failed", "The picture couldn't be decoded.")
+        }
+        _ => el()
+            .key("artifact-picture-wait")
+            .w_full()
+            .h(240.0)
+            .radius(radius::CONTROL)
+            .fill(th.well)
+            .border(1.0, th.line),
+    }
+}
+
+fn reference(th: &Theme, open: &Opened) -> El {
+    let Some(reference) = open.version.reference.as_ref() else {
+        return quiet(th, "artifact-ref-missing", "This reference names nothing.");
+    };
+    let place = match (reference.line, reference.end_line) {
+        (Some(a), Some(b)) if b > a => format!("{}:{a}-{b}", reference.path),
+        (Some(a), _) => format!("{}:{a}", reference.path),
+        _ => reference.path.clone(),
+    };
+    let mut card = col().key("artifact-ref").w_full().gap(space::X2).child(
+        row()
+            .gap(space::X2)
+            .center_y()
+            .child(icon::small(&icon::FILE_TEXT, th.ink3))
+            .child(text::clipped(th, place, text::CODE).color(th.ink))
+            .child(text::line(th, format!("on {}", reference.machine), text::FIGURE).color(th.ink3)),
+    );
+    if !reference.snippet.is_empty() {
+        // The fence names the file's extension, which the code card highlights by.
+        let language = reference.path.rsplit_once('.').map_or("", |(_, ext)| ext);
+        let fenced = format!("```{language}\n{}\n```\n", reference.snippet.trim_end());
+        card = card.child(crate::thread::markdown::view(th, &fenced, false, None));
+    }
+    card
+}
+
+/// The reader: the head, then the version's body as its kind draws.
+fn reader(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> Vec<El> {
+    let mut out = vec![head(s, th, open, wide, picker)];
+    if picker && s.hub.artifacts.picking {
+        out.push(picker_list(s, th));
+    }
+    if let Some(error) = &s.hub.artifacts.error {
+        out.push(
+            text::para(th, error.clone(), text::UI)
+                .key("artifact-error")
+                .color(th.ink2)
+                .pb(space::X3),
+        );
+    }
+    out.push(match (open.version.kind, &open.text) {
+        (Kind::Markdown, Some(body)) => markdown(s, th, open, body),
+        (Kind::Json, _) => json_tree(s, th),
+        (Kind::Image, _) => picture(s, th, s.hub.artifacts.picture_key(th.dark)),
+        (Kind::Html, _) => picture(s, th, s.hub.artifacts.picture_key(th.dark)),
+        (Kind::CodeRef | Kind::FileRef, _) => reference(th, open),
+        (_, None) => quiet(th, "artifact-loading", "Reading…"),
+    });
+    out
+}
+
+fn comment_card(s: &State, th: &Theme, root: &Comment, replies: &[&Comment]) -> El {
+    let now = s.sidebar.now();
+    let id = root.id;
+    let focused = s.hub.artifacts.focus == Some(id);
+    let asks = root.for_user && !root.resolved && !replies.iter().any(|r| r.actor == Actor::User);
+    let mut card = col()
+        .key(format!("artifact-comment-{id}"))
+        .w_full()
+        .padding(space::X3)
+        .gap(space::X2)
+        .radius(radius::CONTROL)
+        .border(1.0, if focused { th.line_strong } else { th.line })
+        .fill(th.raised)
+        .hit()
+        .on_press(move |s: &mut State| s.artifact_focus(if focused { None } else { Some(id) }));
+    if let Anchor::Text { quote, .. } = &root.anchor {
+        // The passage wears the wash it has in the document while it is there; outdated, none.
+        let passage = text::para(th, quote.clone(), text::UI)
+            .color(if root.outdated { th.ink3 } else { th.ink2 })
+            .grow(1.0)
+            .shrink();
+        let passage = if root.outdated {
+            passage
+        } else {
+            passage.fill(th.select).radius(radius::CHIP).px(space::X1)
+        };
+        let mut q = row().w_full().gap(space::X2).items_start().child(passage);
+        if root.outdated {
+            q = q.child(
+                text::line(th, "Outdated", text::FIGURE)
+                    .key(format!("artifact-comment-{id}-outdated"))
+                    .color(th.ink3),
+            );
+        }
+        card = card.child(q);
+    }
+    let who = |c: &Comment| {
+        let mut words = format!("{} · {}", by(c.actor), ago(now, c.at));
+        if c.version != s.hub.artifacts.open.as_ref().map_or(0, |o| o.version.version) {
+            words.push_str(&format!(" · on version {}", c.version));
+        }
+        words
+    };
+    card = card
+        .child(
+            row()
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .children(asks.then(|| parts::mark(th, Status::Waiting)))
+                .child(
+                    text::clipped(
+                        th,
+                        if asks {
+                            format!("Asks you · {}", who(root))
+                        } else {
+                            who(root)
+                        },
+                        text::FIGURE,
+                    )
+                    .color(if asks { th.signal } else { th.ink3 }),
+                ),
+        )
+        .child(text::para(th, root.text.clone(), text::READ).color(th.ink));
+    for reply in replies {
+        card = card.child(
+            col()
+                .key(format!("artifact-comment-{}", reply.id))
+                .w_full()
+                .pl(space::X4)
+                .pt(space::X1)
+                .gap(space::X1)
+                .child(text::clipped(th, who(reply), text::FIGURE).color(th.ink3))
+                .child(text::para(th, reply.text.clone(), text::UI).color(th.ink)),
+        );
+    }
+    let replying = s.hub.artifacts.replying == Some(id);
+    if replying {
+        card = card.child(
+            text_input(&s.hub.artifacts.reply, th.text(text::UI))
+                .key(format!("artifact-reply-{id}"))
+                .label("Reply")
+                .placeholder("Reply", th.ink3)
+                .color(th.ink)
+                .single_line()
+                .h(size::CONTROL)
+                .px(space::X2)
+                .radius(radius::CONTROL)
+                .fill(th.well)
+                .border(1.0, th.line)
+                .on_edit(|s: &mut State| &mut s.hub.artifacts.reply)
+                .on_submit(|s: &mut State, _| s.artifact_reply()),
+        );
+    }
+    let resolved = root.resolved;
+    card.child(
+        row()
+            .gap(space::X2)
+            .child(if replying {
+                theme::button(th, &format!("artifact-send-reply-{id}"), "Send", Tone::Secondary)
+                    .on_press(|s: &mut State| s.artifact_reply())
+            } else {
+                theme::button(th, &format!("artifact-reply-open-{id}"), "Reply", Tone::Quiet)
+                    .on_press(move |s: &mut State| s.artifact_replying(Some(id)))
+            })
+            .child(
+                theme::button(
+                    th,
+                    &format!("artifact-resolve-{id}"),
+                    if resolved { "Reopen" } else { "Resolve" },
+                    Tone::Quiet,
+                )
+                .on_press(move |s: &mut State| s.artifact_resolve(id, !resolved)),
+            ),
+    )
+}
+
+/// The comment rail: a new comment on the selection or the document, then each thread.
+fn rail(s: &State, th: &Theme, open: &Opened) -> El {
+    let artifacts = &s.hub.artifacts;
+    let roots: Vec<&Comment> = open.comments.iter().filter(|c| c.parent.is_none()).collect();
+    let open_count = roots.iter().filter(|c| !c.resolved).count();
+    let mut out = col()
+        .key("artifact-rail")
+        .role("complementary")
+        .label("Comments")
+        .w(RAIL)
+        .h_full()
+        .border_sides(glass::LEFT, th.line);
+    let mut body: Vec<El> = vec![parts::pane_heading(
+        th,
+        "artifact-comments",
+        &icon::MESSAGES_SQUARE,
+        "Comments",
+        Some(open_count),
+    )];
+    let target = match &artifacts.quote {
+        Some(quote) => row()
+            .key("artifact-quote")
+            .w_full()
+            .gap(space::X2)
+            .items_start()
+            .child(
+                text::para(th, quote.clone(), text::UI)
+                    .color(th.ink2)
+                    .grow(1.0)
+                    .shrink()
+                    .fill(th.select)
+                    .radius(radius::CHIP)
+                    .px(space::X1),
+            )
+            .child(
+                parts::icon_button_at(th, &icon::X, "Comment on the whole document", 22.0)
+                    .key("artifact-quote-clear")
+                    .on_press(|s: &mut State| s.artifact_clear_quote()),
+            ),
+        None => text::para(
+            th,
+            if open.version.kind == Kind::Markdown {
+                "On the whole document. Select a passage to comment on it."
+            } else {
+                "On the whole document."
+            },
+            text::FIGURE,
+        )
+        .key("artifact-quote-none")
+        .color(th.ink3),
+    };
+    body.push(
+        col()
+            .key("artifact-new-comment")
+            .w_full()
+            .px(space::X2)
+            .gap(space::X2)
+            .child(target)
+            .child(
+                text_input(&artifacts.draft, th.text(text::UI))
+                    .key("artifact-draft")
+                    .label("New comment")
+                    .placeholder("Add a comment", th.ink3)
+                    .color(th.ink)
+                    .w_full()
+                    .min_h(size::CONTROL)
+                    .px(space::X2)
+                    .py(space::X1)
+                    .radius(radius::CONTROL)
+                    .fill(th.well)
+                    .border(1.0, th.line)
+                    .on_edit(|s: &mut State| &mut s.hub.artifacts.draft)
+                    .on_submit(|s: &mut State, _| s.artifact_comment()),
+            )
+            .child(
+                row().child(
+                    theme::button(th, "artifact-send-comment", "Comment", Tone::Secondary)
+                        .on_press(|s: &mut State| s.artifact_comment()),
+                ),
+            ),
+    );
+    let replies_of =
+        |id: u64| -> Vec<&Comment> { open.comments.iter().filter(|c| c.parent == Some(id)).collect() };
+    let mut threads = col().w_full().px(space::X2).pt(space::X4).gap(space::X3);
+    for root in roots.iter().filter(|c| !c.resolved) {
+        threads = threads.child(comment_card(s, th, root, &replies_of(root.id)));
+    }
+    let resolved: Vec<&&Comment> = roots.iter().filter(|c| c.resolved).collect();
+    if !resolved.is_empty() {
+        let showing = artifacts.show_resolved;
+        threads = threads.child(
+            theme::button(
+                th,
+                "artifact-resolved-toggle",
+                &if showing {
+                    "Hide resolved".to_owned()
+                } else {
+                    format!("{} resolved", resolved.len())
+                },
+                Tone::Quiet,
+            )
+            .on_press(move |s: &mut State| s.hub.artifacts.show_resolved = !showing),
+        );
+        if showing {
+            for root in resolved {
+                threads = threads.child(comment_card(s, th, root, &replies_of(root.id)));
+            }
+        }
+    }
+    body.push(threads);
+    out = out.child(
+        col()
+            .w_full()
+            .grow(1.0)
+            .h(0.0)
+            .pb(space::X6)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .children(body),
+    );
+    out
+}
+
+/// The folded list, under the title that opened it: every artifact, pinned first, then the
+/// archived when shown.
+fn picker_list(s: &State, th: &Theme) -> El {
+    let artifacts = &s.hub.artifacts;
+    let all = artifacts
+        .listing
+        .as_ref()
+        .map(|l| l.artifacts.as_slice())
+        .unwrap_or_default();
+    let archived = if artifacts.show_archived {
+        artifacts.archived.as_deref().unwrap_or_default()
+    } else {
+        &[]
+    };
+    col()
+        .key("artifact-picker-list")
+        .role("listbox")
+        .label("Artifacts")
+        .w_full()
+        .mb(space::X4)
+        .padding(space::X1)
+        .radius(radius::CONTROL)
+        .border(1.0, th.line)
+        .fill(th.raised)
+        .children(all.iter().chain(archived).map(|a| row_for(s, th, a)))
+}
+
+/// The Artifacts tab's body in a window `width` points wide: the reader of what the index (or
+/// its picker) picked, and its comment rail.
+pub fn view(s: &State, th: &Theme, width: f32) -> El {
+    let artifacts = &s.hub.artifacts;
+    let (wide, picker) = (width >= WIDE, !index_shown(s, width));
+    let reader_body: Vec<El> = match (&artifacts.open, &artifacts.listing) {
+        (Some(open), _) => reader(s, th, open, wide, picker),
+        (None, Some(listing)) if listing.artifacts.is_empty() => vec![
+            text::line(th, "No artifacts yet", text::TITLE)
+                .color(th.ink)
+                .pt(space::X5)
+                .pb(space::X2),
+            quiet(
+                th,
+                "artifacts-empty",
+                "When an agent publishes a plan, a report, a screenshot or a reference to code, it shows here, \
+                 with every version kept and a place for your comments.",
+            ),
+        ],
+        (None, _) => {
+            let mut out = vec![quiet(th, "artifact-loading", "Reading…").pt(space::X5)];
+            if let Some(error) = &artifacts.error {
+                out.push(
+                    text::para(th, error.clone(), text::UI)
+                        .key("artifact-error")
+                        .color(th.ink2),
+                );
+            }
+            out
+        }
+    };
+    let mut page = row()
+        .key("artifacts")
+        .role("region")
+        .label("Artifacts")
+        .grow(1.0)
+        .w_full()
+        .h(0.0)
+        .child(
+            col()
+                .key("artifact-reader")
+                .grow(1.0)
+                .shrink()
+                .w(0.0)
+                .h_full()
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(
+                    col()
+                        .w_full()
+                        .max_w(MEASURE + 2.0 * space::X6)
+                        .px(space::X6)
+                        .pb(space::X6)
+                        .children(reader_body),
+                ),
+        );
+    if let Some(open) = &artifacts.open {
+        page = page.child(rail(s, th, open));
+    }
+    page
+}

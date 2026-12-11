@@ -342,6 +342,9 @@ pub enum Command {
     // Agents' visuals (V1)
     #[serde(untagged)]
     Visual(crate::visual::Command),
+    // Artifacts (H5)
+    #[serde(untagged)]
+    Artifact(crate::hub::artifact::Command),
 }
 
 impl Command {
@@ -378,6 +381,8 @@ impl Command {
                 | Command::Credentials(_)
                 // Agents' visuals (V1): the commander renders them.
                 | Command::Visual(_)
+                // Artifacts (H5)
+                | Command::Artifact(_)
         )
     }
 }
@@ -578,4 +583,7 @@ pub enum Reply {
     // Agents' visuals (V1)
     #[serde(untagged)]
     Visual(crate::visual::Reply),
+    // Artifacts (H5)
+    #[serde(untagged)]
+    Artifact(crate::hub::artifact::Reply),
 }

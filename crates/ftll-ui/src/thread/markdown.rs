@@ -227,6 +227,42 @@ pub fn view(th: &Theme, src: &str, streaming: bool, marks: Option<Marks<'_>>) ->
     md.build(&kit)
 }
 
+// Artifacts (H5)
+/// `src` as Markdown with the passages `ranges` (UTF-8 byte ranges of `src`) lit, `focus` the one
+/// lit strongest: the comments on an artifact. A source whose long lines had to be cut for
+/// drawing is shown unlit, since the ranges no longer line up.
+pub fn view_lit(th: &Theme, src: &str, ranges: &[std::ops::Range<usize>], focus: Option<usize>) -> El {
+    let (shown, originals) = cut_long_lines(src, None);
+    let whole = matches!(shown, Cow::Borrowed(_));
+    let src = shown.as_ref();
+    let frames_key = (theme::key(th), originals.clone());
+    let originals = Rc::new(originals);
+    let (kit, style) = styles(th);
+    let theme = *th;
+    let mut md = Markdown::new(src)
+        .style(style)
+        .selectable(true)
+        .code_frame(move |card, frame| code_card(&theme, card, frame, &originals))
+        .code_frame_key(frames_key)
+        .code_link(th.ink, |code| links::file_ref(code).map(|file| file.url()))
+        .on_link_tx(|s: &mut State, url: &str, tx: &mut Tx| s.open_link(url, tx));
+    if whole {
+        md = md.highlights(ranges.iter().enumerate().map(|(n, range)| {
+            // Never the find bar's current match: its ring is the signal colour.
+            let mark = match focus == Some(n) {
+                true => Highlight::new().bg(theme.line_strong),
+                false => Highlight::new().bg(theme.select),
+            }
+            .key(format!("artifact-mark-{n}"))
+            // No side padding: a passage that runs the line's full width stays inside it.
+            .pad(0.0)
+            .radius(radius::CHIP);
+            (vec![range.clone()], mark)
+        }));
+    }
+    md.build(&kit)
+}
+
 /// A piece of a reply: Markdown, or a closed `<details>` block drawn as a disclosure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Segment<'a> {

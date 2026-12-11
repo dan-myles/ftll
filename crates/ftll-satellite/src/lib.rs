@@ -28,6 +28,8 @@
 //!   settings in a folder `opencode serve` reads, and secrets in its environment.
 
 pub mod approvals;
+// Artifacts (H5)
+pub mod artifacts;
 pub mod attachments;
 pub mod backends;
 pub mod config;

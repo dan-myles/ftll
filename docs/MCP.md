@@ -110,8 +110,9 @@ documents every field.
 | `account` | names and states only: `list` (a machine's providers and accounts), `vault` (the commander's accounts), `local` (what a machine's OpenCode holds outside FTLL) |
 | `loadout` | loadouts, the MCP catalog and Executor (`list`, `get`, `put`, `assign`, `status`, `sync`, `secret_names`, `mcp_*`, `executor_*`, `catalog_*`, …) |
 | `memory` | outside agents only: a swarm's memory as you edit it (`list`, `read`, `history`, `diff`, `write`, `revert`, `habit`, `request_open`, `request_set`) |
+| `artifact` | outside agents only: a swarm's artifacts as you review them (`list`, `read`, `history`, `pin`, `archive`, `tag`, `comment`, `resolve`) |
 | `inbox` | outside agents only: your mailbox (`read`, `wait`) |
-| `ask_user`, `project_hub`, `project_memory` | agents in threads only |
+| `ask_user`, `project_hub`, `project_memory`, `project_artifact` | agents in threads only |
 
 Values never travel through tools: adding keys, signing in, setting a secret and a webhook's secret
 are left out by construction, and accounts are only listed (managing them is yours, in the app); and any secret field in a reply is blanked.

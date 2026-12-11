@@ -4,6 +4,8 @@
 //!
 //! Each tool takes an `action`, as B3's tools do, which keeps the tool list short.
 
+// Artifacts (H5)
+pub mod artifact;
 pub mod ask;
 // MCP for everything: actions that are one protocol command each, and the rest of FTLL's tools.
 pub mod commands;
@@ -39,6 +41,8 @@ pub fn defaults() -> Vec<ToolSpec> {
         board::SPEC,
         // Agents' visuals (V1)
         visual::SPEC,
+        // Artifacts (H5)
+        artifact::SPEC,
     ];
     tools.extend(
         fleet::specs()
@@ -49,9 +53,18 @@ pub fn defaults() -> Vec<ToolSpec> {
 }
 
 /// Tools only an agent outside FTLL gets: its mailbox, and a swarm's memory as the user edits it.
-pub const OUTSIDE_ONLY: &[&str] = &[fleet::MEMORY, fleet::INBOX];
+// Artifacts (H5): and its artifacts, as the user reviews them.
+pub const OUTSIDE_ONLY: &[&str] = &[fleet::MEMORY, fleet::INBOX, fleet::ARTIFACT];
 /// Tools only an agent in a thread gets: they act for that thread.
-pub const THREADS_ONLY: &[&str] = &[ask::NAME, hub::NAME, memory::NAME, board::NAME, visual::NAME];
+pub const THREADS_ONLY: &[&str] = &[
+    ask::NAME,
+    hub::NAME,
+    memory::NAME,
+    board::NAME,
+    visual::NAME,
+    // Artifacts (H5)
+    artifact::NAME,
+];
 
 /// Every tool an agent outside FTLL gets (`ftll mcp`, the commander's `/mcp`, `ftll call`).
 pub fn outside() -> Vec<ToolSpec> {

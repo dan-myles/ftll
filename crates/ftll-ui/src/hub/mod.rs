@@ -10,6 +10,8 @@
 //!
 //! Every change is a `hub.*` command; what changed comes back on the stream.
 
+// Artifacts (H5)
+pub mod artifacts;
 // Automations
 pub mod automation;
 // Board
@@ -60,6 +62,8 @@ pub struct HubUi {
     // Board
     /// The Board tab and what it asks the commander for ([`board`]).
     pub board: board::BoardUi,
+    // Artifacts (H5)
+    pub artifacts: artifacts::ArtifactsUi,
 }
 
 impl State {
@@ -73,6 +77,8 @@ impl State {
     pub(crate) fn hub_sync(&mut self) {
         // Memory (H2)
         self.memory_sync();
+        // Artifacts (H5)
+        self.artifacts_sync();
         let hubs = &self.store.hubs;
         self.orchestrators = hubs
             .hubs
@@ -108,6 +114,10 @@ impl State {
         // Memory (H2): another swarm's page starts on its chat.
         if self.hub.memory.project.as_ref() != Some(&project) {
             self.hub.memory = memory::MemoryUi::default();
+        }
+        // Artifacts (H5): and not on its artifacts.
+        if self.hub.artifacts.project.as_ref() != Some(&project) {
+            self.hub.artifacts.shown = false;
         }
         if let Some(pm) = self.hub_of(&project).and_then(|hub| hub.pm.clone()) {
             self.select(pm);
@@ -246,16 +256,20 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .shrink()
         .w_full()
         .h(0.0)
-        .child(
-            // Memory (H2): while its tab is open, the memory's index takes the overview's place.
-            if memory_open(s, project) {
-                memory::list(s, th)
-            } else {
-                overview::view(s, th, project)
-            }
-            .w(overview_width(window.0))
-            .h_full()
-            .border_sides(glass::RIGHT, th.line),
+        // Artifacts (H5): the index, narrower than the overview, while the window is wide and
+        // the review view is off; otherwise the reader's title picks.
+        .children(
+            (!artifacts_open(s, project) || artifacts::view::index_shown(s, window.0)).then(|| {
+                // Memory (H2): while its tab is open, the memory's index takes the overview's place.
+                let (column, width) = if artifacts_open(s, project) {
+                    (artifacts::view::list(s, th), artifacts::view::INDEX)
+                } else if memory_open(s, project) {
+                    (memory::list(s, th), overview_width(window.0))
+                } else {
+                    (overview::view(s, th, project), overview_width(window.0))
+                };
+                column.w(width).h_full().border_sides(glass::RIGHT, th.line)
+            }),
         )
         .child(
             rune::col()
@@ -274,6 +288,9 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     start(th, project)
                 } else if s.hub.board.shown {
                     board::view::view(s, th, project)
+                } else if artifacts_open(s, project) {
+                    // Artifacts (H5)
+                    artifacts::view::view(s, th, window.0)
                 } else if memory_open(s, project) {
                     memory::view(s, th)
                 } else if s.selected.is_some() {
@@ -294,6 +311,14 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                         )
                 }),
         )
+}
+
+// Artifacts (H5)
+/// Whether `project`'s page shows its Artifacts tab.
+fn artifacts_open(s: &State, project: &ProjectId) -> bool {
+    s.hub.artifacts.shown
+        && s.hub.artifacts.project.as_ref() == Some(project)
+        && s.hub_of(project).is_some_and(|h| h.enabled)
 }
 
 /// Whether `project`'s page shows its Memory tab (H2).

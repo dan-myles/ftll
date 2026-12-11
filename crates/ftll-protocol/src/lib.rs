@@ -145,7 +145,10 @@ use serde::{Deserialize, Serialize};
 /// 40: the Board: `board.*` commands and events, `subscribe_board` and `StreamItem::Board`, its
 /// inbox kinds, `Hub::board` (what on it waits on the user, also in the decision queue), and Board task triggers.
 /// 41: agents' visuals: `visual.render` and `visual.open` commands and their replies.
-pub const PROTOCOL_VERSION: u32 = 41;
+/// 42: a swarm's artifacts: `artifact.*` commands and replies, `Hub::artifacts`, the
+/// `artifact_published` and `artifact_comment` inbox kinds, `ToolCall::upload` and the
+/// `artifact.blob` uplink request.
+pub const PROTOCOL_VERSION: u32 = 42;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

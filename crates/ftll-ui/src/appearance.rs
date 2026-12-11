@@ -102,11 +102,13 @@ impl State {
         // Settings and providers: a screen in the main column hides the transcript.
         // Memory (H2): the swarm's Memory tab hides its chat too.
         // Board: and so does its Board.
+        // Artifacts (H5): and so does its Artifacts tab.
         (self.running()
             && !self.sidebar.settings
             && !self.machines.open
             && !self.memory_hides_chat()
-            && !self.board_hides_chat())
+            && !self.board_hides_chat()
+            && !self.artifacts_hide_chat())
             || self.onboarding.open && self.onboarding.live()
     }
 

@@ -1,0 +1,304 @@
+//! Artifacts scenes: the live swarm's page on its Artifacts tab, one per kind. A plan in
+//! Markdown under review (a passage lit, one outdated, one asking you), JSON folded, an image,
+//! an HTML report's preview, a code reference, the review view, and a swarm with none yet.
+
+use ftll_protocol::hub::artifact::{Anchor, Artifact, Comment, Kind, Reference, Summary, Version};
+use ftll_protocol::hub::memory::Actor;
+use ftll_protocol::lane::BlobId;
+
+use super::{ArtifactsUi, Listing, Opened, PicKey};
+use crate::app::State;
+use crate::scenes::SCENE_EPOCH;
+
+const PROJECT: &str = "p-ftll";
+const MINUTE: i64 = 60_000;
+
+const FLOW_DARK: &[u8] = include_bytes!("../../../assets/visual/flow-dark.png");
+const TABLE_DARK: &[u8] = include_bytes!("../../../assets/visual/table-dark.png");
+const TABLE_LIGHT: &[u8] = include_bytes!("../../../assets/visual/table-light.png");
+
+fn artifact(
+    slug: &str,
+    title: &str,
+    kind: Kind,
+    version: u64,
+    minutes: i64,
+    comments: u32,
+    pinned: bool,
+) -> Artifact {
+    Artifact {
+        slug: slug.into(),
+        title: title.into(),
+        kind,
+        tags: Vec::new(),
+        pinned,
+        archived: false,
+        version,
+        size: 2_000,
+        actor: Actor::Worker,
+        thread: Some("t-worker".into()),
+        created: SCENE_EPOCH - 300 * MINUTE,
+        updated: SCENE_EPOCH - minutes * MINUTE,
+        open_comments: comments,
+    }
+}
+
+fn listing() -> Listing {
+    let artifacts = vec![
+        artifact("login-plan", "Login page plan", Kind::Markdown, 3, 4, 3, true),
+        artifact("release-report", "Release checks", Kind::Html, 2, 18, 0, true),
+        artifact("login-shot", "Login page, dark", Kind::Image, 1, 9, 0, false),
+        artifact("bench", "Frame time by scene", Kind::Json, 4, 35, 0, false),
+        artifact(
+            "session-ref",
+            "Where sessions rotate",
+            Kind::CodeRef,
+            1,
+            70,
+            0,
+            false,
+        ),
+    ];
+    Listing {
+        summary: Summary {
+            revision: 1,
+            artifacts: artifacts.len() as u32,
+            open_comments: 2,
+        },
+        artifacts,
+    }
+}
+
+fn version(a: &Artifact, kind: Kind, note: &str) -> Version {
+    Version {
+        version: a.version,
+        title: a.title.clone(),
+        kind,
+        blob: BlobId::parse(&"a".repeat(64)).expect("a blob id"),
+        size: a.size,
+        mime: String::new(),
+        note: note.into(),
+        actor: Actor::Worker,
+        thread: a.thread.clone(),
+        machine: Some("studio".into()),
+        at: a.updated,
+        reference: None,
+    }
+}
+
+const PLAN: &str = "# Login page plan\n\n\
+We ship the login page first, then the session API. The page posts to `/api/session` and keeps the \
+old `/signin` URL working.\n\n\
+## Steps\n\n\
+- Build the form with the design tokens; no new components.\n\
+- Rate-limit failed sign-ins: five a minute for each address.\n\
+- Keep the remember-me box off by default.\n\n\
+## Open questions\n\n\
+Passkeys can wait for the second version. Magic links stay out: they need an email provider.\n";
+
+fn comment(id: u64, quote: Option<&str>, text: &str, actor: Actor, minutes: i64) -> Comment {
+    Comment {
+        id,
+        parent: None,
+        version: 2,
+        anchor: match quote {
+            Some(quote) => Anchor::Text {
+                quote: quote.into(),
+                occurrence: 0,
+            },
+            None => Anchor::Document,
+        },
+        text: text.into(),
+        actor,
+        thread: None,
+        at: SCENE_EPOCH - minutes * MINUTE,
+        resolved: false,
+        for_user: false,
+        range: None,
+        outdated: false,
+    }
+}
+
+fn plan_comments() -> Vec<Comment> {
+    let mut lit = comment(
+        1,
+        Some("Rate-limit failed sign-ins: five a minute for each address"),
+        "Five feels tight for shared offices. Per address and account?",
+        Actor::User,
+        12,
+    );
+    let at = PLAN.find("Rate-limit failed").unwrap_or_default();
+    let end = at + "Rate-limit failed sign-ins: five a minute for each address".len();
+    lit.range = Some((at as u32, end as u32));
+    let mut reply = comment(
+        2,
+        None,
+        "Per account too: ten a minute. Updated in version 3.",
+        Actor::Worker,
+        5,
+    );
+    reply.parent = Some(1);
+    reply.version = 3;
+    let mut asks = comment(
+        3,
+        Some("Passkeys can wait for the second version"),
+        "Should passkeys ship in this version after all? The library is ready.",
+        Actor::Worker,
+        3,
+    );
+    asks.for_user = true;
+    asks.version = 3;
+    let at = PLAN.find("Passkeys can wait").unwrap_or_default();
+    asks.range = Some((
+        at as u32,
+        (at + "Passkeys can wait for the second version".len()) as u32,
+    ));
+    let mut outdated = comment(
+        4,
+        Some("a separate signup page"),
+        "Is signup in scope?",
+        Actor::User,
+        40,
+    );
+    outdated.outdated = true;
+    outdated.version = 1;
+    let mut resolved = comment(5, None, "Looks right overall.", Actor::User, 60);
+    resolved.resolved = true;
+    vec![lit, reply, asks, outdated, resolved]
+}
+
+/// The tab open on `slug`, as the commander would answer.
+fn open(s: &mut State, slug: &str, kind: Kind, text: Option<&str>, note: &str, comments: Vec<Comment>) {
+    crate::hub::scenes::page(s);
+    let listing = listing();
+    let picked = listing
+        .artifacts
+        .iter()
+        .find(|a| a.slug == slug)
+        .cloned()
+        .expect("a scene artifact");
+    let mut shown = version(&picked, kind, note);
+    if kind == Kind::CodeRef {
+        shown.reference = Some(Reference {
+            path: "crates/ftll-commander/src/hub/rotation.rs".into(),
+            line: Some(42),
+            end_line: Some(51),
+            snippet:
+                "pub fn due(turns: u32, started: Millis, now: Millis, policy: &Rotation) -> bool {\n    \
+                      turns >= policy.max_turns\n        || now - started >= policy.max_age_ms\n}"
+                    .into(),
+            thread: "t-worker".into(),
+            machine: "studio".into(),
+        });
+    }
+    let json =
+        (kind == Kind::Json).then(|| super::json::Doc::parse(slug, picked.version, text.unwrap_or("{}")));
+    s.hub.memory.open = false;
+    s.hub.artifacts = ArtifactsUi {
+        shown: true,
+        project: Some(PROJECT.into()),
+        listing: Some(listing),
+        seen: Some(1),
+        pick: Some(slug.into()),
+        open: Some(Opened {
+            artifact: picked,
+            version: shown,
+            text: text.map(str::to_owned),
+            comments,
+        }),
+        json,
+        ..ArtifactsUi::default()
+    };
+}
+
+fn picture(s: &mut State, slug: &str, version: u64, dark: Option<bool>, bytes: &[u8], scale: f32) {
+    let cache = rune::ImageCache::new(std::sync::Arc::new(|| {}));
+    let key = PicKey {
+        project: PROJECT.into(),
+        slug: slug.into(),
+        version,
+        dark,
+    };
+    s.hub.artifacts.preload(&cache, key, bytes.to_vec(), scale);
+}
+
+/// A plan under review: a passage lit, an agent asking you, one comment outdated.
+pub fn markdown(s: &mut State) {
+    open(
+        s,
+        "login-plan",
+        Kind::Markdown,
+        Some(PLAN),
+        "rate limits per account",
+        plan_comments(),
+    );
+    s.hub.artifacts.focus = Some(1);
+}
+
+/// The same plan in the review view, the index hidden, a passage selected to comment on.
+pub fn expanded(s: &mut State) {
+    markdown(s);
+    s.hub.artifacts.expanded = true;
+    s.hub.artifacts.quote = Some("keeps the old /signin URL working".into());
+    s.hub.artifacts.draft = rune::TextEdit::new("Add a redirect test for this.".to_owned());
+}
+
+/// The plan in a tight window, the folded list open under its title.
+pub fn picker(s: &mut State) {
+    markdown(s);
+    s.hub.artifacts.picking = true;
+}
+
+/// Benchmark results as JSON, two levels open.
+pub fn json(s: &mut State) {
+    let text = r#"{
+  "machine": "studio",
+  "commit": "03ef1189",
+  "scenes": {
+    "transcript-2000": { "p50_ms": 1.2, "p99_ms": 3.1, "frames": 3600 },
+    "hub": { "p50_ms": 0.9, "p99_ms": 2.4, "frames": 3600 },
+    "artifacts": { "p50_ms": 1.0, "p99_ms": 2.7, "frames": 3600 }
+  },
+  "regressions": [],
+  "notes": ["release build", "wgpu metal backend", "1180x760 window"]
+}"#;
+    open(s, "bench", Kind::Json, Some(text), "", Vec::new());
+}
+
+/// A screenshot an agent uploaded.
+pub fn image(s: &mut State) {
+    open(s, "login-shot", Kind::Image, None, "", Vec::new());
+    picture(s, "login-shot", 1, None, FLOW_DARK, 2.0);
+}
+
+/// An HTML report, as the commander's preview, with Open in browser.
+pub fn html(s: &mut State) {
+    open(
+        s,
+        "release-report",
+        Kind::Html,
+        Some("<h1>Release checks</h1>"),
+        "ftll-visual fixed",
+        Vec::new(),
+    );
+    picture(s, "release-report", 2, Some(true), TABLE_DARK, 2.0);
+    picture(s, "release-report", 2, Some(false), TABLE_LIGHT, 2.0);
+}
+
+/// A reference to code in the publisher's checkout.
+pub fn code(s: &mut State) {
+    open(s, "session-ref", Kind::CodeRef, None, "", Vec::new());
+}
+
+/// A swarm that has published nothing yet.
+pub fn empty(s: &mut State) {
+    crate::hub::scenes::page(s);
+    s.hub.memory.open = false;
+    s.hub.artifacts = ArtifactsUi {
+        shown: true,
+        project: Some(PROJECT.into()),
+        listing: Some(Listing::default()),
+        seen: Some(0),
+        ..ArtifactsUi::default()
+    };
+}

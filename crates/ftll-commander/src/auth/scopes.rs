@@ -181,6 +181,9 @@ fn command_scope(command: &Command) -> Scope {
         Command::Credentials(_) => Scope::Admin,
         // Agents' visuals (V1): rendering and a page link read what is already in a thread.
         Command::Visual(_) => Scope::Read,
+        // Artifacts (H5): reading, previews and links are reading; every change is the user's.
+        Command::Artifact(command) if command.changes() => Scope::Operate,
+        Command::Artifact(_) => Scope::Read,
     }
 }
 

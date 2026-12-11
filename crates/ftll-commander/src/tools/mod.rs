@@ -164,6 +164,9 @@ pub struct Ctx {
     pub caller: Caller,
     /// The call's request id; commands a tool routes go under ids derived from it ([`Ctx::derived`]).
     pub request: RequestId,
+    // Artifacts (H5)
+    /// The file the caller's satellite uploaded for this call, if it did.
+    pub upload: Option<ftll_protocol::tool::Upload>,
 }
 
 impl Ctx {
@@ -242,7 +245,9 @@ impl Registry {
             // Board: `project_board`.
             .add(Arc::new(crate::hub::board::tool::BoardTool))
             // Agents' visuals (V1)
-            .add(Arc::new(crate::visual::VisualTool));
+            .add(Arc::new(crate::visual::VisualTool))
+            // Artifacts (H5)
+            .add(Arc::new(crate::hub::artifact::tool::ArtifactTool));
         registry
     }
 
@@ -498,6 +503,8 @@ impl Tools {
             commander: commander.clone(),
             caller,
             request: call.request,
+            // Artifacts (H5)
+            upload: call.upload,
         };
         handler.run(&ctx, call.arguments).await
     }

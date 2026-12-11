@@ -98,11 +98,12 @@ mod tests {
             assert!(schema["properties"]["action"].is_object(), "{}", spec.name);
         }
         registry.add(ToolSpec {
-            name: "project_artifact",
-            description: "The project's artifacts.",
+            // Artifacts (H5) took `project_artifact`; a tool no unit has yet.
+            name: "project_dream",
+            description: "The project's dreams.",
             schema: || json!({ "type": "object" }),
         });
-        assert!(registry.get("project_artifact").is_some());
+        assert!(registry.get("project_dream").is_some());
         let listed = registry.get("thread").unwrap().listing();
         assert_eq!(listed["inputSchema"]["type"], "object");
         assert_eq!(listed["inputSchema"]["required"], json!(["action"]));

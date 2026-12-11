@@ -39,6 +39,22 @@ pub struct ToolCall {
     pub tool: String,
     /// A JSON object, as the agent wrote it.
     pub arguments: serde_json::Value,
+    // Artifacts (H5)
+    /// A file the satellite read from the caller's checkout and put on the commander as a blob
+    /// before sending the call: what an agent's `path` argument became. Set by the satellite,
+    /// never from arguments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<Upload>,
+}
+
+// Artifacts (H5)
+/// A file an agent named, uploaded by its satellite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Upload {
+    pub blob: crate::lane::BlobId,
+    pub size: u64,
+    /// The path the agent gave, relative to its checkout.
+    pub path: String,
 }
 
 /// What a tool gives the agent back.
@@ -159,6 +175,7 @@ mod tests {
             caller: "t1".into(),
             tool: "thread".into(),
             arguments: serde_json::json!({ "action": "list" }),
+            upload: None,
         });
         let json = serde_json::to_string(&call).unwrap();
         assert!(

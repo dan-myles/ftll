@@ -144,6 +144,8 @@ impl Core {
                 &crate::scheduler::SCHEDULER,
                 // Memory (H2)
                 &crate::hub::memory::MEMORY,
+                // Artifacts (H5)
+                &crate::hub::artifact::ARTIFACT,
                 // Outbox and the decision queue
                 &crate::queue::QUEUE,
                 // BYOK (K1)

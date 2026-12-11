@@ -112,6 +112,15 @@ answers in the Inbox",
         "visual.open",
         Excluded("opening a visual in the person's own browser"),
     ),
+    // Artifacts (H5): agents read an HTML artifact's source with `read`; these show it to the person.
+    (
+        "artifact.preview",
+        Excluded("the app drawing an HTML artifact's preview; agents read its source with `read`"),
+    ),
+    (
+        "artifact.open",
+        Excluded("opening an HTML artifact in the person's own browser"),
+    ),
 ];
 
 /// Request kinds other than `command`.

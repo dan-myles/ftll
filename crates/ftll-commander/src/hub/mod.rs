@@ -30,6 +30,8 @@ pub mod context;
 pub mod inbox;
 // Memory (H2)
 pub mod memory;
+// Artifacts (H5)
+pub mod artifact;
 // Outbox and the decision queue
 pub mod outbox;
 pub mod rotation;
@@ -463,6 +465,8 @@ pub fn snapshot_one(core: &Core, row: &Row, now: Millis) -> crate::Result<Hub> {
         memory: memory::summary(conn, &row.project)?,
         // Board
         board: board::waiting(conn, &row.project)?,
+        // Artifacts (H5)
+        artifacts: artifact::summary(conn, &row.project)?,
     })
 }
 

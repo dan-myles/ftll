@@ -102,6 +102,8 @@ fn hub() -> Hub {
         memory: Default::default(),
         // Board
         board: Default::default(),
+        // Artifacts (H5)
+        artifacts: Default::default(),
     }
 }
 

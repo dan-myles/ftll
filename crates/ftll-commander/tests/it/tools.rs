@@ -547,6 +547,7 @@ async fn a_session_no_thread_owns_and_a_satellite_speaking_for_another_are_refus
         caller: theirs.id.clone(),
         tool: "machines".into(),
         arguments: json!({}),
+        upload: None,
     };
     let result = ftll_satellite::mcp::forward(&one.uplink, call, WAIT, WAIT).await;
     assert!(
@@ -785,6 +786,7 @@ async fn a_tool_call_runs_once_across_uplink_drops() {
             caller: thread.id.clone(),
             tool: "count".into(),
             arguments: json!({}),
+            upload: None,
         };
         let slot = daemon.uplink.clone();
         let calling =
@@ -831,6 +833,7 @@ async fn a_tool_call_runs_once_across_uplink_drops() {
                 caller: thread.id.clone(),
                 tool: "count".into(),
                 arguments: json!({}),
+                upload: None,
             };
             online(&commander, "sat-1").await;
             until("the uplink back", async || uplinked(&daemon).then_some(())).await;
@@ -862,6 +865,7 @@ async fn concurrent_resends_of_a_call_join_it() {
                 caller: lead.id.clone(),
                 tool: "count".into(),
                 arguments: json!({}),
+                upload: None,
             };
             let slot = one.uplink.clone();
             tokio::spawn(async move { ftll_satellite::mcp::forward(&slot, call, WAIT, WAIT).await })
@@ -926,3 +930,6 @@ mod board;
 // Agents' visuals (V1)
 #[path = "tools/visual.rs"]
 mod visual;
+// Artifacts (H5)
+#[path = "tools/artifact.rs"]
+mod artifact;

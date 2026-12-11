@@ -227,6 +227,10 @@ pub struct Hub {
     /// What on its Board waits on the user. Part of the one count of what waits on you.
     #[serde(default)]
     pub board: super::board::Summary,
+    // Artifacts (H5)
+    /// Its artifacts in brief: a client reads them again when `revision` moves.
+    #[serde(default)]
+    pub artifacts: super::artifact::Summary,
 }
 
 impl Hub {

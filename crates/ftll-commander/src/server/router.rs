@@ -171,6 +171,8 @@ pub async fn command(
         )),
         // Agents' visuals (V1)
         Command::Visual(command) => crate::visual::command(commander, command).await,
+        // Artifacts (H5)
+        Command::Artifact(command) => crate::hub::artifact::tool::command(commander, id, command).await,
         command if !command.is_machine_command() => Err(RpcError::new(
             ErrorCode::Unsupported,
             "this commander does not do that yet",

@@ -366,6 +366,30 @@ fn memory_schema() -> Value {
     )
 }
 
+// Artifacts (H5): a swarm's artifacts, for outside agents
+
+pub const ARTIFACT: &str = "artifact";
+pub const ARTIFACT_SPEC: ToolSpec = spec(
+    ARTIFACT,
+    "A swarm's artifacts, for agents outside FTLL (threads publish with project_artifact). `list` \
+(`archived`), `read` (`slug`, `version`), `history`, and as the user: `pin` (`pinned`), `archive` (`archived`; \
+false restores), `tag` (`tags`), `comment` (`version`, `anchor`, `text`, `parent`), `resolve` (`comment`, \
+`resolved`). Every action takes `project` and, but `list`, `slug`.",
+    artifact_schema,
+);
+
+fn artifact_schema() -> Value {
+    commands::schema(
+        ARTIFACT,
+        &[],
+        json!({}),
+        &[
+            "project", "slug", "version", "archived", "pinned", "tags", "anchor", "text", "parent",
+            "comment", "resolved",
+        ],
+    )
+}
+
 // inbox: an outside agent's mailbox
 
 pub const INBOX: &str = "inbox";
@@ -425,8 +449,8 @@ pub struct Mail {
     pub at: i64,
 }
 
-/// Every tool here, in listing order. `memory` and `inbox` are for outside agents only.
-pub fn specs() -> [ToolSpec; 12] {
+/// Every tool here, in listing order. `memory`, `inbox` and `artifact` are for outside agents only.
+pub fn specs() -> [ToolSpec; 13] {
     [
         PROJECT_SPEC,
         SWARM_SPEC,
@@ -440,5 +464,7 @@ pub fn specs() -> [ToolSpec; 12] {
         LOADOUT_SPEC,
         MEMORY_SPEC,
         INBOX_SPEC,
+        // Artifacts (H5)
+        ARTIFACT_SPEC,
     ]
 }

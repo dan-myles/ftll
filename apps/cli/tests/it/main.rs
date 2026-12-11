@@ -4,7 +4,9 @@
 // MCP for everything
 mod agent;
 mod commander;
+// Artifacts (H5)
 mod e2e_approvals;
+mod e2e_artifact;
 mod e2e_automation;
 mod e2e_board;
 mod e2e_composer;

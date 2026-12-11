@@ -188,7 +188,10 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let search = crate::search::poll(s, tx);
     // Agents' visuals (V1): renders to ask for, blobs to decode, saves and opens.
     let visuals = crate::visual::poll(s, tx);
+    // Artifacts (H5): pictures to ask for and decode, and a browser link to open.
+    let artifacts = crate::hub::artifacts::poll(s, tx);
     visuals
+        || artifacts
         || sidebar
         || thread
         || motion

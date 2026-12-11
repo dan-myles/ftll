@@ -213,6 +213,14 @@ async fn answer(
     if request.uri().path().starts_with(crate::visual::PAGE_PREFIX) {
         return visual_page(commander, &request);
     }
+    // Artifacts (H5): an HTML artifact a browser opens, by its signed link.
+    if request
+        .uri()
+        .path()
+        .starts_with(crate::hub::artifact::page::PREFIX)
+    {
+        return crate::hub::artifact::page::serve(commander, request.method(), request.uri().path()).await;
+    }
     let Some(id) = request
         .uri()
         .path()

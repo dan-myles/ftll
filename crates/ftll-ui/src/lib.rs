@@ -147,6 +147,10 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
             // Agents' visuals (V1): rendered visuals decode off the UI thread and wake it.
             s.visuals
                 .set_cache(rune::ImageCache::new(waker.clone()), waker.clone());
+            // Artifacts (H5): images and HTML previews decode off the UI thread too.
+            s.hub
+                .artifacts
+                .set_cache(rune::ImageCache::new(waker.clone()), waker.clone());
             // terminal: wakes the app when a terminal has something new to draw.
             s.terminal.set_waker(waker.clone());
             // Files panel: wakes the app when a highlight or an image decode finishes.

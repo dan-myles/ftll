@@ -40,15 +40,24 @@ pub enum InboxKind {
     BoardMention,
     /// A person granted a task another review round, or answered on the Board.
     BoardAnswer,
+    // Artifacts (H5)
+    /// A thread other than the PM published an artifact version.
+    ArtifactPublished,
+    /// The user commented on an artifact, or answered an agent's comment.
+    ArtifactComment,
 }
 
 impl InboxKind {
     /// Whether a person caused it: those wake at once and never count as churn.
     pub fn human(self) -> bool {
         // Outbox and the decision queue: an answer is a person's too. Board: so is a grant.
+        // Artifacts (H5): and so is a comment.
         matches!(
             self,
-            InboxKind::ManualWake | InboxKind::OutboxAnswered | InboxKind::BoardAnswer
+            InboxKind::ManualWake
+                | InboxKind::OutboxAnswered
+                | InboxKind::BoardAnswer
+                | InboxKind::ArtifactComment
         )
     }
 
@@ -69,6 +78,9 @@ impl InboxKind {
             InboxKind::LeaseExpired => "lease_expired",
             InboxKind::BoardMention => "board_mention",
             InboxKind::BoardAnswer => "board_answer",
+            // Artifacts (H5)
+            InboxKind::ArtifactPublished => "artifact_published",
+            InboxKind::ArtifactComment => "artifact_comment",
         }
     }
 
@@ -87,6 +99,9 @@ impl InboxKind {
             InboxKind::LeaseExpired,
             InboxKind::BoardMention,
             InboxKind::BoardAnswer,
+            // Artifacts (H5)
+            InboxKind::ArtifactPublished,
+            InboxKind::ArtifactComment,
         ]
         .into_iter()
         .find(|kind| kind.name() == text)

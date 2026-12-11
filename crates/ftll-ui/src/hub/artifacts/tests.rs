@@ -1,0 +1,353 @@
+//! The Artifacts tab driven as a person would: open it, read the newest version, step to an
+//! older one (a late answer for the newest is dropped), comment on a selected passage, reply,
+//! resolve, fold JSON, and expand the review view.
+
+use std::sync::{Arc, Mutex};
+
+use ftll_client::{Outbox, Update};
+use ftll_protocol::hub::artifact::{self as wire, Anchor, Artifact, Comment, Kind, Summary, Version};
+use ftll_protocol::hub::memory::Actor;
+use ftll_protocol::lane::BlobId;
+use ftll_protocol::{Command, Delivery, Reply, RequestId, ThreadId};
+use rune::{Env, Runtime};
+
+use crate::app::{self, State};
+use crate::view;
+
+#[derive(Default)]
+struct Recorder(Mutex<Vec<Command>>);
+
+impl Outbox for Recorder {
+    fn send(&self, command: Command) -> RequestId {
+        let mut sent = self.0.lock().unwrap();
+        sent.push(command);
+        RequestId(format!("r{}", sent.len()))
+    }
+
+    fn resend(&self, _: RequestId, _: Command, _: Delivery) {}
+
+    fn watch(&self, _: ThreadId) {}
+
+    fn unwatch(&self, _: ThreadId) {}
+}
+
+fn runtime() -> (Runtime<State>, Arc<Recorder>) {
+    let recorder = Arc::new(Recorder::default());
+    let mut state = State::default();
+    crate::hub::scenes::page(&mut state);
+    state.outbox = Some(recorder.clone());
+    let mut rt = Runtime::new(
+        state,
+        view,
+        (1440.0, 900.0),
+        Env {
+            system_dark: true,
+            scale: 2.0,
+        },
+    );
+    rt.on_key = Some(app::on_key);
+    rt.frame(0.0);
+    (rt, recorder)
+}
+
+fn press(rt: &mut Runtime<State>, key: &str) {
+    assert!(rt.find(key).is_some(), "{key} is on screen");
+    rt.click(key);
+    rt.frame(1.0 / 60.0);
+}
+
+fn sent(recorder: &Recorder) -> Vec<(RequestId, wire::Command)> {
+    recorder
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter_map(|(n, command)| match command {
+            Command::Artifact(command) => Some((RequestId(format!("r{}", n + 1)), command.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn id_of(recorder: &Recorder, which: impl Fn(&wire::Command) -> bool) -> RequestId {
+    sent(recorder)
+        .into_iter()
+        .rev()
+        .find(|(_, c)| which(c))
+        .map(|(id, _)| id)
+        .expect("that command was sent")
+}
+
+fn reply(rt: &mut Runtime<State>, request: RequestId, reply: wire::Reply) {
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Replied {
+            request,
+            reply: Reply::Artifact(reply),
+        })
+    });
+    rt.frame(1.0 / 60.0);
+}
+
+fn artifact(slug: &str, kind: Kind, version: u64) -> Artifact {
+    Artifact {
+        slug: slug.into(),
+        title: format!("The {slug}"),
+        kind,
+        tags: Vec::new(),
+        pinned: false,
+        archived: false,
+        version,
+        size: 100,
+        actor: Actor::Worker,
+        thread: None,
+        created: 0,
+        updated: 0,
+        open_comments: 0,
+    }
+}
+
+fn read(
+    slug: &str,
+    kind: Kind,
+    newest: u64,
+    version: u64,
+    text: &str,
+    comments: Vec<Comment>,
+) -> wire::Reply {
+    let artifact = artifact(slug, kind, newest);
+    wire::Reply::Artifact {
+        project: "p-ftll".into(),
+        version: Version {
+            version,
+            title: artifact.title.clone(),
+            kind,
+            blob: BlobId::parse(&"b".repeat(64)).unwrap(),
+            size: text.len() as u64,
+            mime: String::new(),
+            note: String::new(),
+            actor: Actor::Worker,
+            thread: None,
+            machine: None,
+            at: 0,
+            reference: None,
+        },
+        artifact,
+        text: Some(text.into()),
+        comments,
+    }
+}
+
+const PLAN: &str = "# Plan\n\nWe ship the login page first.\n";
+
+#[test]
+fn the_artifacts_tab_reads_switches_versions_and_reviews() {
+    let (mut rt, recorder) = runtime();
+    press(&mut rt, "panel-tab-swarm-artifacts");
+    assert!(rt.find("artifacts-index").is_some() && rt.find("hub-overview").is_none());
+    let list = id_of(&recorder, |c| {
+        matches!(c, wire::Command::List { archived: false, .. })
+    });
+    reply(
+        &mut rt,
+        list,
+        wire::Reply::Listing {
+            project: "p-ftll".into(),
+            summary: Summary::default(),
+            artifacts: vec![
+                artifact("plan", Kind::Markdown, 2),
+                artifact("bench", Kind::Json, 1),
+            ],
+        },
+    );
+    // The first opens at its newest version.
+    let newest = id_of(
+        &recorder,
+        |c| matches!(c, wire::Command::Read { slug, version: None, .. } if slug == "plan"),
+    );
+    let comment = Comment {
+        id: 1,
+        parent: None,
+        version: 1,
+        anchor: Anchor::Text {
+            quote: "login page".into(),
+            occurrence: 0,
+        },
+        text: "Why first?".into(),
+        actor: Actor::User,
+        thread: None,
+        at: 0,
+        resolved: false,
+        for_user: false,
+        range: Some((20, 30)),
+        outdated: false,
+    };
+    reply(
+        &mut rt,
+        newest.clone(),
+        read("plan", Kind::Markdown, 2, 2, PLAN, vec![comment.clone()]),
+    );
+    assert!(rt.find("artifact-text").is_some() && rt.find("artifact-comment-1").is_some());
+
+    // An older version; the newest's answer arriving again late is not shown over it.
+    press(&mut rt, "artifact-older");
+    let older = id_of(&recorder, |c| {
+        matches!(c, wire::Command::Read { version: Some(1), .. })
+    });
+    reply(
+        &mut rt,
+        newest,
+        read("plan", Kind::Markdown, 2, 2, PLAN, Vec::new()),
+    );
+    assert!(rt.state.hub.artifacts.open.is_none(), "a stale answer is dropped");
+    reply(
+        &mut rt,
+        older,
+        read("plan", Kind::Markdown, 2, 1, PLAN, vec![comment]),
+    );
+    assert_eq!(
+        rt.state.hub.artifacts.open.as_ref().map(|o| o.version.version),
+        Some(1)
+    );
+
+    // A selected passage becomes the next comment's quote.
+    rt.update(|s: &mut State, _| s.artifact_select(Some("  the login\n page "), None));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("artifact-quote").is_some());
+    press(&mut rt, "artifact-draft");
+    rt.paste("Say why.");
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, "artifact-send-comment");
+    let (commented, command) = sent(&recorder).last().cloned().unwrap();
+    assert!(
+        matches!(&command, wire::Command::Comment { version: 1, parent: None, anchor: Anchor::Text { quote, .. }, text, .. }
+            if quote == "the login page" && text == "Say why."),
+        "{command:?}"
+    );
+    reply(
+        &mut rt,
+        commented,
+        wire::Reply::Commented {
+            project: "p-ftll".into(),
+            slug: "plan".into(),
+            comment: 2,
+        },
+    );
+    assert!(rt.state.hub.artifacts.quote.is_none() && rt.state.hub.artifacts.draft.text.is_empty());
+
+    // A reply, then resolve.
+    press(&mut rt, "artifact-reply-open-1");
+    press(&mut rt, "artifact-reply-1");
+    rt.paste("Because the API waits on it.");
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, "artifact-send-reply-1");
+    assert!(matches!(
+        sent(&recorder).last(),
+        Some((
+            _,
+            wire::Command::Comment {
+                parent: Some(1),
+                anchor: Anchor::Document,
+                ..
+            }
+        ))
+    ));
+    press(&mut rt, "artifact-resolve-1");
+    assert!(matches!(
+        sent(&recorder).last(),
+        Some((
+            _,
+            wire::Command::Resolve {
+                comment: 1,
+                resolved: true,
+                ..
+            }
+        ))
+    ));
+
+    // JSON folds; the review view hides the index.
+    press(&mut rt, "artifact-row-bench");
+    let json = id_of(
+        &recorder,
+        |c| matches!(c, wire::Command::Read { slug, .. } if slug == "bench"),
+    );
+    reply(
+        &mut rt,
+        json,
+        read("bench", Kind::Json, 1, 1, r#"{"a":{"b":{"c":1}}}"#, Vec::new()),
+    );
+    assert!(rt.find("artifact-json-$.a.b").is_some() && rt.find("artifact-json-$.a.b.c").is_none());
+    press(&mut rt, "artifact-json-$.a.b");
+    assert!(rt.find("artifact-json-$.a.b.c").is_some(), "a press opens a node");
+    press(&mut rt, "artifact-expand");
+    assert!(rt.find("artifacts-index").is_none() && rt.find("artifact-reader").is_some());
+    // A tight window folds the list into the title's picker.
+    press(&mut rt, "artifact-expand");
+    rt.set_viewport((1180.0, 760.0), 2.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("artifacts-index").is_none() && rt.find("artifact-expand").is_none());
+    press(&mut rt, "artifact-picker");
+    assert!(rt.find("artifact-picker-list").is_some());
+    press(&mut rt, "artifact-row-plan");
+    assert!(
+        rt.find("artifact-picker-list").is_none(),
+        "picking closes the list"
+    );
+    assert!(matches!(
+        sent(&recorder).last(),
+        Some((_, wire::Command::Read { slug, .. })) if slug == "plan"
+    ));
+    press(&mut rt, "panel-tab-swarm-chat");
+    assert!(rt.find("artifacts").is_none() && rt.find("hub-overview").is_some());
+}
+
+/// The design audit runs every scene at 1180; the tab's layout changes at [`super::view::WIDE`],
+/// so its scenes are held at 1440 too: nothing clipped, and the document's title whole.
+#[test]
+fn the_artifact_scenes_hold_their_layout_at_1440() {
+    use crate::hub::artifacts::scenes;
+    let window = (1440.0, 904.0);
+    let mut problems = Vec::new();
+    for (name, setter) in [
+        ("hub-artifacts", scenes::markdown as fn(&mut State)),
+        ("hub-artifacts-html", scenes::html),
+        ("hub-artifacts-json", scenes::json),
+        ("hub-artifacts-code", scenes::code),
+        ("hub-artifacts-image", scenes::image),
+    ] {
+        let mut state = State::default();
+        setter(&mut state);
+        let title = state
+            .hub
+            .artifacts
+            .open
+            .as_ref()
+            .map(|o| o.version.title.clone())
+            .unwrap();
+        let mut rt = Runtime::new(
+            state,
+            view,
+            window,
+            Env {
+                system_dark: true,
+                scale: 2.0,
+            },
+        );
+        rt.frame(0.0);
+        rt.settle_all();
+        let els = rt.elements();
+        assert!(
+            rt.find("artifacts-index").is_some(),
+            "{name}: the list shows at 1440"
+        );
+        for p in ftll_design::audit::render::layout(&els, window) {
+            problems.push(format!("{name}: {p}"));
+        }
+        let shown = els
+            .iter()
+            .find(|e| e.text.as_deref() == Some(title.as_str()) && e.path.contains("artifact-head"))
+            .unwrap_or_else(|| panic!("{name}: the title draws"));
+        assert!(!shown.text_cut, "{name}: the title {title:?} is cut at 1440");
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

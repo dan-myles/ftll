@@ -192,11 +192,22 @@ impl<B: Backend> Host<B> {
                 "FTLL's tools work only in FTLL threads, and this session is none of them.",
             );
         };
+        // Artifacts (H5): a file to publish goes up first, and the call names its blob.
+        let upload = match ftll_mcp::tools::artifact::upload_path(&call.tool, &call.arguments) {
+            Some(path) => {
+                match crate::artifacts::upload(&self.orchestrator, &self.uplink, &caller, &path).await {
+                    Ok(upload) => Some(upload),
+                    Err(why) => return ToolResult::error(why),
+                }
+            }
+            None => None,
+        };
         let call = ToolCall {
             request: self.request(),
             caller,
             tool: call.tool,
             arguments: call.arguments,
+            upload,
         };
         forward(&self.uplink, call, CALL_TIMEOUT, RELINK).await
     }
