@@ -85,6 +85,8 @@ fn command_scope(command: &Command) -> Scope {
         | Command::ThreadMarkRead { .. }
         | Command::ThreadMarkUnread { .. }
         | Command::ThreadResume { .. }
+        // Resume at reset (U6)
+        | Command::ThreadResumeAt { .. }
         | Command::ThreadDelete { .. }
         | Command::ThreadFork { .. }
         | Command::ScratchCreate { .. }

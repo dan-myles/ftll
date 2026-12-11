@@ -109,6 +109,21 @@ pub struct Thread {
     /// The thread and response this one was forked from. Boxed: most threads have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forked_from: Option<Box<ForkOrigin>>,
+    // Resume at reset (U6)
+    /// When its machine resumes it: a run stopped on a used-up usage limit, set to go on when the
+    /// limit resets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_at: Option<ResumeAt>,
+}
+
+// Resume at reset (U6)
+/// A thread's resume, waiting on its machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumeAt {
+    /// The thread's finished-run count when it was set, as `thread.resume` takes it: a thread
+    /// the user went on with meanwhile isn't resumed.
+    pub after: u64,
+    pub at: Millis,
 }
 
 // Thread extras (U4)

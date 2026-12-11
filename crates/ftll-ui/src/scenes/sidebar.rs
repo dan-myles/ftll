@@ -60,6 +60,7 @@ fn thread(
             ..ThreadSidebar::default()
         },
         machine: None,
+        resume_at: None,
         forked_from: None,
     }
 }

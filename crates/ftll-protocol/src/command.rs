@@ -86,6 +86,14 @@ pub enum Command {
     /// a click on a run that has since stopped again, is refused.
     #[serde(rename = "thread.resume")]
     ThreadResume { thread: ThreadId, after: u64 },
+    // Resume at reset (U6)
+    /// Has the thread's machine send `thread.resume` at `resume`'s time, also with no app open;
+    /// `None` takes it back. A thread that ran again meanwhile isn't resumed.
+    #[serde(rename = "thread.resume_at")]
+    ThreadResumeAt {
+        thread: ThreadId,
+        resume: Option<crate::model::ResumeAt>,
+    },
     /// Delete the thread and its backend session. Its events stay in the log.
     #[serde(rename = "thread.delete")]
     ThreadDelete { thread: ThreadId },

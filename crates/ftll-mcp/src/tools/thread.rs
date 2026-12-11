@@ -58,7 +58,7 @@ back, `activity` for tool calls and commands too). `list` lists threads (`scope`
 `project` or `all`); `search` finds them by words. `interrupt` stops its turn; `organize` puts it on a \
 `shelf` (`pinned`, `settled`, `snoozed` with `until`, `archived`, `active`); `settle` is `organize` to \
 settled. `move` moves it to `machine` (one with a checkout of its project): its transcript, its session, its branch with unpushed commits and uncommitted edits; refused while it runs unless `interrupt`, which stops its turn first. It waits for the move and says how it went. One-command actions: rename, retitle, fork (from `item`), clear, compact, rewind (to `item`), delete, \
-resume, configure (`model`, `variant`), runtime_mode, revoke_grant, slash (`name`, `arguments`), \
+resume, resume_at (`resume`: `after`, its finished-run count, and `at`, ms since the epoch, or null to take it back), configure (`model`, `variant`), runtime_mode, revoke_grant, slash (`name`, `arguments`), \
 queued_send_now, queued_update, queued_remove, queued_move, retry_delivery, discard_delivery.",
     schema,
 };

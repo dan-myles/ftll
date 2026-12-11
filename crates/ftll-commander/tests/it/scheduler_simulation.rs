@@ -82,6 +82,7 @@ fn thread(id: &ThreadId, title: &str) -> Thread {
         runtime_mode: Default::default(),
         grants: Vec::new(),
         project_config: true,
+        resume_at: None,
         forked_from: None,
     }
 }

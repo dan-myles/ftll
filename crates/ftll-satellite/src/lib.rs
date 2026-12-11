@@ -391,6 +391,12 @@ where
     let orchestrator = Orchestrator::with_options(store, backend, options).map_err(std::io::Error::other)?;
     tokio::spawn(orchestrator.clone().follow_backend(events));
     tokio::spawn(orchestrator.clone().keep_shelves(SHELF_TICK));
+    // Resume at reset (U6): threads set to go on when their usage limit resets.
+    tokio::spawn(
+        orchestrator
+            .clone()
+            .keep_resumes(std::time::Duration::from_secs(15)),
+    );
     tokio::spawn(orchestrator.clone().keep_titles());
     // git
     let default_prefix =

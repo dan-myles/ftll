@@ -100,8 +100,6 @@ pub struct Composer {
     // Usage limits (U6)
     /// Each project's allowance, as last asked.
     pub limits: HashMap<ProjectId, limits::Known>,
-    /// A stopped thread set to resume when its limit resets.
-    pub resume_at: Option<limits::ResumeAt>,
     /// Paths picked from the `@` popover. Each still written in the draft when it's sent goes with
     /// it as a file.
     pub mentions: Vec<String>,

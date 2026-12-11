@@ -690,3 +690,249 @@ async fn a_killed_ftll_up_reads_on_from_its_checkpoints() {
     );
     drop(again);
 }
+
+// U6: the composer and app gaps, on the gateway.
+
+/// A 1×1 PNG, for an image the user sends.
+const PIXEL: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00,
+    0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00,
+    0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0, 0x1F, 0x00, 0x05,
+    0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42,
+    0x60, 0x82,
+];
+
+/// How a question is answered: its words, then the files that go with them.
+type Answer<'a> = &'a dyn Fn(&ftll_protocol::Question) -> (Vec<String>, Vec<Attachment>);
+
+/// Sends `text` and plays the run out: approves what the agent asks once, answers a question
+/// with `answer`'s words and files. Returns the agent's last reply and how many questions came.
+async fn play(
+    client: &mut Client,
+    thread: &ThreadId,
+    text: &str,
+    answer: Answer<'_>,
+) -> (String, usize, Option<RunOutcome>) {
+    command(client, send(thread, text, Delivery::Queue, Vec::new())).await;
+    println!("> {text}");
+    let (mut reply, mut asked, mut outcome) = (String::new(), 0, None);
+    while outcome.is_none() {
+        let item = client.next_item_within(Duration::from_secs(240)).await;
+        let StreamItem::Event(record) = item else { continue };
+        match record.event {
+            Event::ItemUpserted { item } if item.status == ftll_protocol::ItemStatus::Running => {
+                match &item.body {
+                    TurnItemBody::ApprovalRequest {
+                        approval,
+                        action,
+                        resources,
+                        ..
+                    } => {
+                        println!("  approval: {action} {resources:?} -> once");
+                        command(
+                            client,
+                            Command::ApprovalRespond {
+                                thread: thread.clone(),
+                                approval: approval.clone(),
+                                decision: ftll_protocol::ApprovalDecision::Once,
+                            },
+                        )
+                        .await;
+                    }
+                    TurnItemBody::UserInputRequest {
+                        request, questions, ..
+                    } => {
+                        asked += 1;
+                        let mut answers = ftll_protocol::Answers::new();
+                        let mut files = std::collections::BTreeMap::new();
+                        for question in questions {
+                            let (words, attached) = answer(question);
+                            println!(
+                                "  question {:?} (custom: {}) -> {words:?}, {} files",
+                                question.question,
+                                question.custom,
+                                attached.len()
+                            );
+                            answers.insert(question.key.clone(), words);
+                            if !attached.is_empty() {
+                                files.insert(question.key.clone(), attached);
+                            }
+                        }
+                        let reply = command(
+                            client,
+                            Command::QuestionRespond {
+                                thread: thread.clone(),
+                                request: request.clone(),
+                                answers: Some(answers),
+                                files,
+                            },
+                        )
+                        .await;
+                        assert_eq!(reply, Reply::Accepted);
+                    }
+                    _ => {}
+                }
+            }
+            Event::ItemUpserted { item } => {
+                if let TurnItemBody::AssistantMessage {
+                    text,
+                    streaming: false,
+                } = item.body
+                {
+                    reply = text;
+                }
+            }
+            Event::RunFinished { outcome: ended, .. } => outcome = Some(ended),
+            _ => {}
+        }
+    }
+    println!(
+        "  ended {outcome:?}; reply {:?}",
+        reply.chars().take(160).collect::<String>()
+    );
+    (reply, asked, outcome)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs opencode 2.x on PATH and the e2e gateway"]
+async fn the_composer_gaps_on_the_gateway() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut client) = start(data.path()).await;
+    let Some(model) = add_gateway(&up) else {
+        println!("no gateway file: the gateway run is owed");
+        return;
+    };
+    let Reply::Project { project } = command(
+        &mut client,
+        Command::ProjectAdd {
+            path: folder.path().to_str().unwrap().into(),
+        },
+    )
+    .await
+    else {
+        panic!("expected a project")
+    };
+    // The account reaches the satellite's OpenCode shortly after it's added.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let Reply::Models { models, .. } = command(
+            &mut client,
+            Command::ModelList {
+                project: project.id.clone(),
+            },
+        )
+        .await
+        else {
+            panic!("models")
+        };
+        if models.iter().any(|m| m.id == model) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the gateway's model never showed");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let thread = new_thread_on(&mut client, &project, &model).await;
+
+    println!("--- 1. an image the user sends, read back for its thumbnail");
+    command(
+        &mut client,
+        send(
+            &thread.id,
+            "Reply with the single word ok.",
+            Delivery::Queue,
+            vec![Attachment::Inline {
+                name: "pixel.png".into(),
+                mime: "image/png".into(),
+                data: PIXEL.to_vec().into(),
+            }],
+        ),
+    )
+    .await;
+    let seen = watch(&mut client, 1).await.expect("a run");
+    seen.print("image");
+    let sent = snapshot(&mut client, &thread.id)
+        .await
+        .items
+        .into_iter()
+        .find(|i| matches!(&i.body, TurnItemBody::UserMessage { attachments, .. } if !attachments.is_empty()))
+        .expect("the message with its image");
+    let Reply::Attachment { attachment } = command(
+        &mut client,
+        Command::AttachmentRead {
+            thread: thread.id.clone(),
+            item: sent.id.clone(),
+            position: 0,
+        },
+    )
+    .await
+    else {
+        panic!("the image's bytes")
+    };
+    assert_eq!(
+        (attachment.mime.as_str(), attachment.data.as_ref()),
+        ("image/png", PIXEL)
+    );
+
+    println!("--- 2. a question answered with a file");
+    let attach = |q: &ftll_protocol::Question| {
+        let file = Attachment::Inline {
+            name: "secret.txt".into(),
+            mime: "text/plain".into(),
+            data: b"The secret word is PELICAN-77.\n".to_vec().into(),
+        };
+        let files = if q.custom { vec![file] } else { Vec::new() };
+        let words = match q.options.first() {
+            Some(option) if !q.custom => vec![option.value.clone()],
+            _ => vec!["Here is the file.".to_owned()],
+        };
+        (words, files)
+    };
+    let ask = "Use the question tool to ask me for a file, letting me type my own answer. My answer will \
+name a file path. Then use the read tool to read that file and reply with exactly the secret word in it.";
+    let (reply, asked, _) = play(&mut client, &thread.id, ask, &attach).await;
+    assert!(asked >= 1, "the agent asked");
+    assert!(
+        reply.contains("PELICAN-77"),
+        "the agent read the attached file: {reply:?}"
+    );
+
+    println!("--- 3. a switch of model mid-thread says so");
+    let other = "opencode/big-pickle";
+    command(
+        &mut client,
+        Command::ThreadConfigure {
+            thread: thread.id.clone(),
+            model: Some(other.into()),
+            variant: None,
+        },
+    )
+    .await;
+    let notes: Vec<String> = snapshot(&mut client, &thread.id)
+        .await
+        .items
+        .into_iter()
+        .filter_map(|i| match i.body {
+            TurnItemBody::SystemNotice { message } => Some(message),
+            _ => None,
+        })
+        .collect();
+    println!("  notices: {notes:?}");
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with(&format!("Switched from {model} to {other}")))
+    );
+
+    println!("--- 4. usage limits, as OpenCode reports them");
+    let limits = command(
+        &mut client,
+        Command::UsageLimits {
+            project: project.id.clone(),
+        },
+    )
+    .await;
+    println!("  {limits:?}");
+    assert!(matches!(limits, Reply::UsageLimits { .. }));
+    drop(up);
+}

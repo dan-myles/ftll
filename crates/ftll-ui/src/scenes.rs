@@ -445,6 +445,7 @@ pub(crate) fn thread(id: &str, project: &str, title: &str, status: ThreadStatus)
         runtime_mode: Default::default(),
         grants: Vec::new(),
         project_config: true,
+        resume_at: None,
         forked_from: None,
     }
 }

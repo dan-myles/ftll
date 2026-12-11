@@ -401,6 +401,7 @@ mod tests {
             machine: None,
             workspace: None,
             pr: None,
+            resume_at: None,
             forked_from: None,
         }
     }

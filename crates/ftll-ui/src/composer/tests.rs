@@ -422,31 +422,42 @@ fn a_thread_stopped_on_a_used_up_limit_resumes_when_it_resets() {
             }),
         "asked on opening"
     );
-    let (mut rt2, recorder) = runtime(scenes::limits);
-    std::mem::swap(&mut rt, &mut rt2);
-    rt.poll = Some(crate::app::poll);
+    // Resume at reset (U6): the machine holds the time; the app sets it and shows it.
+    let (mut rt, recorder) = runtime(scenes::limits);
     assert!(rt.find("usage-limit").is_some());
     rt.click("resume-at-reset");
     rt.frame(2.0 / 60.0);
-    rt.frame(3.0 / 60.0);
-    let resumes = |r: &Recorder| {
-        r.sent
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(_, c)| matches!(c, Command::ThreadResume { .. }))
-            .count()
+    let Command::ThreadResumeAt { thread, resume } = recorder.last().1 else {
+        panic!("thread.resume_at")
     };
-    assert_eq!(resumes(&recorder), 0, "not before the reset");
-    rt.update(|s: &mut State, _| s.sidebar.clock = s.sidebar.clock.map(|t| t + 3 * 3_600_000));
-    rt.frame(4.0 / 60.0);
-    rt.frame(5.0 / 60.0);
-    assert_eq!(resumes(&recorder), 1, "once");
-    assert!(recorder.sent.lock().unwrap().iter().any(|(_, c)| *c
-        == Command::ThreadResume {
-            thread: "t-sqlite".into(),
-            after: 1
-        }));
+    let resume = resume.expect("set");
+    assert_eq!((thread.as_str(), resume.after), ("t-sqlite", 1));
+    assert!(resume.at > rt.state.sidebar.now(), "at the reset");
+    // Once the machine says so, the bar and the row say when, not Failed.
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Stream {
+            topic: ftll_client::Topic::Shell,
+            item: ftll_protocol::StreamItem::Event(ftll_protocol::EventRecord {
+                seq: ftll_protocol::Seq(10_000),
+                at: 0,
+                event: ftll_protocol::Event::ThreadResumeSet {
+                    thread,
+                    resume: Some(resume),
+                },
+            }),
+        })
+    });
+    rt.frame(3.0 / 60.0);
+    let words = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.key.as_deref() == Some(key))
+            .flat_map(|e| e.label.or(e.text))
+            .collect::<Vec<_>>()
+    };
+    assert!(rt.find("thread-state").is_some());
+    let row = words(&rt, "thread-t-sqlite");
+    assert!(row.iter().any(|l| l.contains("resumes at")), "{row:?}");
 }
 
 // Rewind with files (U6)

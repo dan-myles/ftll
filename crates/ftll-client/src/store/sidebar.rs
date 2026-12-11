@@ -73,6 +73,7 @@ mod tests {
             workspace: None,
             pr: None,
             machine: None,
+            resume_at: None,
             forked_from: None,
         }
     }

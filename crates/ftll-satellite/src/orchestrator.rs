@@ -9,6 +9,8 @@
 //! - In-memory maps change only after the commit that makes them true.
 
 mod composer;
+// Resume at reset (U6)
+pub mod resume;
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -717,6 +719,8 @@ impl<B: Backend> Orchestrator<B> {
                 self.send_checked(request, thread, text, crate::manage::Admit::Resume { after })
                     .await
             }
+            // Resume at reset (U6)
+            Command::ThreadResumeAt { thread, resume } => self.set_resume_at(request, thread, resume).await,
             command @ (Command::ThreadRename { .. }
             | Command::ThreadRegenerateTitle { .. }
             | Command::ThreadShelve { .. }

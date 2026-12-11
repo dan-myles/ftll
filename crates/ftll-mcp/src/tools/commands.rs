@@ -76,6 +76,8 @@ pub const ROWS: &[Row] = &[
     row("thread", "rewind", "thread.rewind"),
     row("thread", "delete", "thread.delete"),
     row("thread", "resume", "thread.resume"),
+    // Resume at reset (U6)
+    row("thread", "resume_at", "thread.resume_at"),
     row("thread", "configure", "thread.configure"),
     row("thread", "runtime_mode", "thread.runtime_mode.set"),
     row("thread", "revoke_grant", "thread.grant.revoke"),

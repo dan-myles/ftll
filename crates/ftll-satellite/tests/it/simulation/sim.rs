@@ -221,6 +221,7 @@ fn store(path: &std::path::Path, threads: &[(ThreadId, SessionId)]) -> Store {
             runtime_mode: Default::default(),
             grants: Vec::new(),
             project_config: true,
+            resume_at: None,
             forked_from: None,
         };
         store

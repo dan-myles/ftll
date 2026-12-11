@@ -125,6 +125,7 @@ fn thread_meta(n: usize) -> Thread {
         pr: None,
         sidebar: Default::default(),
         machine: None,
+        resume_at: None,
         forked_from: None,
     }
 }

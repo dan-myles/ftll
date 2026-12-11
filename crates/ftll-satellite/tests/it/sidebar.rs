@@ -904,6 +904,80 @@ async fn a_resume_names_the_stop_it_saw_and_a_later_stop_needs_a_new_one() {
     );
 }
 
+// Resume at reset (U6)
+/// A thread stopped on a usage limit resumes when its time comes, from the machine alone: once,
+/// also when the resume's request comes again (a crash before its time was cleared), and not at
+/// all once the thread stopped again since.
+#[tokio::test]
+async fn the_machine_resumes_a_thread_at_its_time_once() {
+    use ftll_protocol::ResumeAt;
+    use ftll_satellite::orchestrator::resume;
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(data.path()).await;
+    let mut client = Client::connect(daemon.addr).await;
+    let project = add_project(&mut client, folder.path()).await;
+    let thread = create_thread(&mut client, &project).await;
+    converse(&mut client, &daemon, &thread.id, "fail once").await;
+    let after = shell_thread(&daemon, &thread.id).await.unwrap().sidebar.finished;
+    let set = |at| Command::ThreadResumeAt {
+        thread: thread.id.clone(),
+        resume: Some(ResumeAt { after, at }),
+    };
+    let later = ftll_satellite::store::now() + 3_600_000;
+    assert_eq!(client.command(set(later)).await, Ok(Reply::Accepted));
+    assert_eq!(daemon.orchestrator.resume_due().await, 0, "not yet");
+    let stored = shell_thread(&daemon, &thread.id).await.unwrap();
+    assert_eq!(
+        stored.resume_at,
+        Some(ResumeAt { after, at: later }),
+        "kept on the thread"
+    );
+
+    let due = ResumeAt { after, at: 0 };
+    client.command(set(0)).await.unwrap();
+    let sent = || daemon.backend.sent_prompts.lock().unwrap().len();
+    let before = sent();
+    assert_eq!(daemon.orchestrator.resume_due().await, 1);
+    assert_eq!(sent(), before + 1, "continued");
+    assert_eq!(
+        shell_thread(&daemon, &thread.id).await.unwrap().resume_at,
+        None,
+        "cleared"
+    );
+    let again = daemon
+        .orchestrator
+        .handle(
+            resume::request(&thread.id, &due),
+            Command::ThreadResume {
+                thread: thread.id.clone(),
+                after,
+            },
+        )
+        .await;
+    assert!(again.is_ok(), "the same resume again replays its outcome");
+    assert_eq!(sent(), before + 1, "and doesn't continue twice");
+
+    // Stopped again since: a resume for the old stop is refused, and cleared.
+    for _ in 0..200 {
+        if !shell_thread(&daemon, &thread.id)
+            .await
+            .unwrap()
+            .status
+            .is_running()
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    converse(&mut client, &daemon, &thread.id, "fail twice").await;
+    let before = sent();
+    client.command(set(0)).await.unwrap();
+    daemon.orchestrator.resume_due().await;
+    assert_eq!(sent(), before, "nothing continues a stop it wasn't set for");
+    assert_eq!(shell_thread(&daemon, &thread.id).await.unwrap().resume_at, None);
+}
+
 fn renamed(title: &str) -> ftll_backend::BackendEventKind {
     ftll_backend::BackendEventKind::Renamed { title: title.into() }
 }

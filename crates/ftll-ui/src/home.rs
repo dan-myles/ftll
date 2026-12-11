@@ -340,7 +340,7 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
         .map_or_else(|| "Scratch".to_owned(), |p| p.name.clone());
     let mut meta = vec![project];
     if let Some(words) = glance.and_then(Glance::words) {
-        meta.push(words.to_owned());
+        meta.push(words.into_owned());
     } else if thread.status == ThreadStatus::Running {
         meta.push(match machine_of(s, thread) {
             Some(m) => format!("working on {m}"),

@@ -1,8 +1,8 @@
 //! Usage limits (U6): the account's allowance where the project runs, when its agent harness
 //! reports one (OpenCode 2.4.6: its own Console's meters and budgets). The toolbar shows the
-//! fullest meter, above the field, once it passes [`SHOWN_FROM`]; used up, it says when it resets, and a thread
-//! whose run failed on it can be set to resume then. The resume waits in the app, so it goes only
-//! while FTLL is open, and the toolbar says so.
+//! fullest meter, above the field, once it passes [`SHOWN_FROM`]; used up, it says when it
+//! resets, and a thread whose run failed on it can be set to resume then: its machine keeps the
+//! time and resumes it, also with no app open (`thread.resume_at`).
 
 use ftll_client::Update;
 use ftll_protocol::composer::UsageLimits;
@@ -23,15 +23,6 @@ const FRESH_FOR: Millis = 60_000;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Known {
     pub limits: Option<UsageLimits>,
-    pub at: Millis,
-}
-
-/// A stopped thread set to resume when the limit resets.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ResumeAt {
-    pub thread: ThreadId,
-    /// Its finished-run count when the user chose, as `thread.resume` takes it.
-    pub after: u64,
     pub at: Millis,
 }
 
@@ -94,16 +85,25 @@ impl State {
     /// Sets the selected thread, stopped on a used-up limit, to resume when it resets; again
     /// takes that back.
     pub fn toggle_resume_at_reset(&mut self) {
-        if self.composer.resume_at.take().is_some() {
-            return;
-        }
         let Some(thread) = self.selected.clone() else {
             return;
         };
-        let (Some(at), Some(after)) = (self.reset_at(), self.stopped_after(&thread)) else {
-            return;
+        // The machine holds the time: set, or taken back.
+        let set = self
+            .store
+            .shell
+            .thread(&thread)
+            .and_then(crate::sidebar::threads::resumes_at)
+            .is_some();
+        let resume = if set {
+            None
+        } else {
+            let (Some(at), Some(after)) = (self.reset_at(), self.stopped_after(&thread)) else {
+                return;
+            };
+            Some(ftll_protocol::ResumeAt { after, at })
         };
-        self.composer.resume_at = Some(ResumeAt { thread, after, at });
+        self.send(Command::ThreadResumeAt { thread, resume });
     }
 
     /// When the used-up meter resets.
@@ -119,28 +119,6 @@ impl State {
             .thread(thread)
             .filter(|t| matches!(t.status, ThreadStatus::Failed | ThreadStatus::Interrupted))
             .map(|t| t.sidebar.finished)
-    }
-
-    /// From the app's poll: resumes the thread once its limit has reset. The machine refuses a
-    /// resume of a run that isn't the one that stopped, so a thread the user went on with
-    /// meanwhile is left alone.
-    pub(crate) fn poll_resume(&mut self) -> bool {
-        let due = self
-            .composer
-            .resume_at
-            .as_ref()
-            .is_some_and(|r| self.sidebar.now() >= r.at);
-        if !due {
-            return false;
-        }
-        let Some(resume) = self.composer.resume_at.take() else {
-            return false;
-        };
-        self.send(Command::ThreadResume {
-            thread: resume.thread,
-            after: resume.after,
-        });
-        true
     }
 }
 
@@ -182,17 +160,16 @@ pub fn meter(s: &State, th: &Theme) -> Option<El> {
     let stopped = s.selected.as_ref().and_then(|t| s.stopped_after(t)).is_some();
     if meter.limited && meter.resets_at.is_some() && stopped {
         let armed = s
-            .composer
-            .resume_at
+            .selected
             .as_ref()
-            .is_some_and(|r| s.selected.as_ref() == Some(&r.thread));
-        let label = if armed {
-            "Resumes then, while FTLL is open"
-        } else {
-            "Resume when it resets"
+            .and_then(|t| s.store.shell.thread(t))
+            .and_then(crate::sidebar::threads::resumes_at);
+        let label = match armed {
+            Some(at) => format!("Resumes at {}", crate::sidebar::threads::clock(at)),
+            None => "Resume when it resets".to_owned(),
         };
         out = out.child(
-            super::chip(th, "resume-at-reset", label).on_press(|s: &mut State| s.toggle_resume_at_reset()),
+            super::chip(th, "resume-at-reset", &label).on_press(|s: &mut State| s.toggle_resume_at_reset()),
         );
     }
     Some(out)

@@ -101,16 +101,8 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
     let label = if waiting.is_some() { None } else { s.state_label() };
     // Usage limits (U6): a thread set to resume when its limit resets isn't failed, and isn't
     // waiting on you either.
-    let resuming = s
-        .composer
-        .resume_at
-        .as_ref()
-        .is_some_and(|r| s.selected.as_ref() == Some(&r.thread));
-    let label = if resuming {
-        Some((theme::Status::Idle, "Resumes at reset"))
-    } else {
-        label
-    };
+    let resuming = shell_thread.and_then(crate::sidebar::threads::resumes_at);
+    let label = if resuming.is_some() { None } else { label };
     let bar_of = Bar {
         title: if s.sidebar.closed { String::new() } else { title },
         project,
@@ -126,6 +118,8 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
         }),
         // Approvals
         waiting,
+        // Resume at reset (U6)
+        resumes: resuming.map(|at| format!("Resumes at {}", crate::sidebar::threads::clock(at))),
         // Git actions
         actions: s.actions_bar().map(|mut a| {
             a.compact = !wide;
@@ -143,9 +137,7 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
 pub fn poll(s: &mut State, _: f64, _: &mut Tx) -> bool {
     // Images in messages (U6): sent images rows drew are asked for here, outside the view.
     s.ask_sent_images();
-    // Usage limits (U6): a thread set to resume when its limit resets.
-    let resumed = s.poll_resume();
-    s.transcript.images.poll() || resumed
+    s.transcript.images.poll()
 }
 
 /// mod+F finds in the thread; Escape closes the find bar or the zoomed image.
@@ -201,6 +193,9 @@ struct Bar {
     git: Option<crate::git::workspace::BarInfo>,
     /// Approvals: what waits on the user, drawn instead of the thread's state.
     waiting: Option<String>,
+    // Resume at reset (U6)
+    /// Its machine resumes it then: said instead of Failed, neither failed nor waiting on you.
+    resumes: Option<String>,
     // Git actions
     actions: Option<crate::git::actions_view::ActionsInfo>,
     // Projects and scripts: the repository's scripts, and what of them runs.
@@ -261,6 +256,16 @@ fn bar(th: &Theme, b: Bar) -> El {
                     theme::Status::Waiting => th.signal,
                     _ => th.ink2,
                 }))
+        }))
+        // Resume at reset (U6): neutral, a dotted ring.
+        .children(b.resumes.map(|words| {
+            row()
+                .key("thread-state")
+                .ml(space::X3)
+                .gap(space::X2)
+                .center_y()
+                .child(parts::mark(th, theme::Status::Offline))
+                .child(text::line(th, words, text::UI).color(th.ink2))
         }))
         // Approvals: what waits on the user, unless the state already says it waits.
         .children(

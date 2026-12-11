@@ -82,6 +82,7 @@ mod tests {
             project_config: Default::default(),
             runtime_mode: Default::default(),
             pr: Default::default(),
+            resume_at: None,
             forked_from: None,
         };
         let item = |id: &str, ordinal| TurnItem {

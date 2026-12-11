@@ -197,7 +197,45 @@ fn push_target(status: &GitStatus) -> Result<(String, String, bool), RpcError> {
     }
 }
 
+// Text model (U6)
+/// Words in a model's id that mark a provider's small, cheap model. OpenCode 2.4.6 lists no
+/// prices per account, so the name is what there is.
+const SMALL: [&str; 4] = ["haiku", "mini", "flash", "small"];
+
+/// A small model of `provider` from `models`, in the list's order: `provider/model` ids.
+pub fn small_model(models: &[ftll_protocol::ModelInfo], provider: &str) -> Option<String> {
+    models
+        .iter()
+        .filter(|m| m.provider == provider)
+        .find(|m| {
+            let name = m.id.rsplit('/').next().unwrap_or(&m.id).to_lowercase();
+            SMALL.iter().any(|word| name.contains(word))
+        })
+        .map(|m| m.id.clone())
+}
+
 impl<B: Backend> Orchestrator<B> {
+    // Text model (U6)
+    /// With no text model set: a small model of the provider the thread's model is from (or the
+    /// backend's default), `None` when it lists none or the list can't be read.
+    async fn small_model(&self, thread: &ThreadId, dir: &std::path::Path) -> Option<String> {
+        let id = thread.clone();
+        let chosen = self
+            .read(move |store| store.thread(&id))
+            .await
+            .ok()
+            .flatten()?
+            .model;
+        let backend = self.backend().ok()?;
+        let listed = tokio::time::timeout(WRITING, backend.models(&dir.to_string_lossy()))
+            .await
+            .ok()?
+            .ok()?;
+        let model = chosen.or(listed.default)?;
+        let provider = model.split_once('/')?.0;
+        small_model(&listed.models, provider)
+    }
+
     /// `git.message`: drafts what `action` needs.
     pub(crate) async fn git_message(&self, thread: ThreadId, action: GitAction) -> Outcome {
         let target = self.git_target(&thread).await?;
@@ -211,8 +249,12 @@ impl<B: Backend> Orchestrator<B> {
             message.unwritten = Some(CANT_WRITE.into());
             return Ok(Reply::GitMessage { message });
         }
-        // Text model (U6): the machine's text model writes it when one is set.
-        let model = self.settings.text_model();
+        // Text model (U6): the machine's text model writes it when one is set; else a small model
+        // of the thread's provider, when it lists one; else the thread's own.
+        let model = match self.settings.text_model() {
+            Some(model) => Some(model),
+            None => self.small_model(&thread, &target.dir).await,
+        };
         let write = |prompt: String| {
             let (session, model) = (session.clone(), model.clone());
             async move {
@@ -493,6 +535,39 @@ fn partly_done(done: &GitActionDone, error: RpcError) -> RpcError {
 
 #[cfg(test)]
 mod tests {
+    // Text model (U6)
+    #[test]
+    fn a_small_model_is_one_of_the_providers_named_small() {
+        let model = |id: &str| ftll_protocol::ModelInfo {
+            id: id.into(),
+            name: id.into(),
+            provider: id.split('/').next().unwrap().into(),
+            provider_name: String::new(),
+            variants: Vec::new(),
+            context: None,
+            images: false,
+        };
+        let models = [
+            model("anthropic/claude-opus-4"),
+            model("openai/gpt-5-mini"),
+            model("anthropic/claude-haiku-4-5"),
+            model("google/gemini-2.5-flash"),
+        ];
+        assert_eq!(
+            small_model(&models, "anthropic").as_deref(),
+            Some("anthropic/claude-haiku-4-5")
+        );
+        assert_eq!(
+            small_model(&models, "openai").as_deref(),
+            Some("openai/gpt-5-mini")
+        );
+        assert_eq!(
+            small_model(&models, "gateway"),
+            None,
+            "none listed: unset, as before"
+        );
+    }
+
     use super::*;
 
     #[test]

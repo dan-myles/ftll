@@ -407,7 +407,7 @@ pub static DEFS: &[Def] = &[
         page: Page::Providers,
         section: "Models",
         title: "Text model",
-        about: "Writes thread titles, conversation summaries, commit messages and pull requests. Unset, titles and summaries use OpenCode's choice and commit and pull request text the thread's model.",
+        about: "Writes thread titles, conversation summaries, commit messages and pull requests. Unset, titles and summaries use OpenCode's choice, and commit and pull request text a small model of the thread's provider (one named haiku, mini, flash or small), else the thread's own model.",
         control: Control::Model,
         default: Default::Unset,
         scope: Scope::Commander,

@@ -88,6 +88,7 @@ fn shell(threads: usize) -> State {
                     pr: None,
                     sidebar: Default::default(),
                     machine: None,
+                    resume_at: None,
                     forked_from: None,
                 })
                 .collect(),

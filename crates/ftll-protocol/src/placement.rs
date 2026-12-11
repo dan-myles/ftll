@@ -172,6 +172,8 @@ impl MachineCommand {
             | C::ThreadMarkRead { thread, .. }
             | C::ThreadMarkUnread { thread }
             | C::ThreadResume { thread, .. }
+            // Resume at reset (U6)
+            | C::ThreadResumeAt { thread, .. }
             | C::ThreadDelete { thread }
             | C::ThreadFork { thread, .. }
             | C::GitRefresh { thread }

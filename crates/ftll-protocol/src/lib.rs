@@ -95,6 +95,8 @@ pub use model::{
 };
 // Thread extras (U4)
 pub use model::ForkOrigin;
+// Resume at reset (U6)
+pub use model::ResumeAt;
 pub use placement::{Checkout, Delivery};
 pub use rpc::{ClientRequest, ErrorCode, Notification, Request, RpcError, StreamItem};
 pub use shell::ShellSnapshot;
@@ -190,7 +192,9 @@ use serde::{Deserialize, Serialize};
 /// `files`); `$` skills (`Attachment::Skill`, `AttachmentKind::Skill`, `SlashCommand::skill`);
 /// usage limits (`usage.limits` and `Reply::UsageLimits`).
 /// 55: Settings › Swarms: the settings page `swarms` (`Page::Swarms`).
-pub const PROTOCOL_VERSION: u32 = 55;
+/// 56: resume at reset on the machine: `thread.resume_at`, `thread.resume_set` and
+/// `Thread::resume_at`.
+pub const PROTOCOL_VERSION: u32 = 56;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

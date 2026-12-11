@@ -209,6 +209,10 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         Event::ThreadPrUnlinked { thread } => {
             place_thread(tx, thread.as_str(), |t| t.pr = None)?;
         }
+        // Resume at reset (U6): not activity.
+        Event::ThreadResumeSet { thread, resume } => {
+            place_thread(tx, thread.as_str(), |t| t.resume_at = *resume)?;
+        }
         // Composer: the thread's model and variant; not activity.
         Event::ThreadConfigured {
             thread,

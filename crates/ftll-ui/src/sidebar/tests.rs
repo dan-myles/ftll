@@ -556,6 +556,7 @@ pub(crate) fn big_shell(threads: usize) -> State {
                 ..ftll_protocol::ThreadSidebar::default()
             },
             machine: None,
+            resume_at: None,
             forked_from: None,
         })
         .collect();

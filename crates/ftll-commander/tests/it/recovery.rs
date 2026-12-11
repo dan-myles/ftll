@@ -51,6 +51,7 @@ fn origin(threads: usize) -> ftll_store::Store {
                 runtime_mode: Default::default(),
                 grants: Vec::new(),
                 project_config: true,
+                resume_at: None,
                 forked_from: None,
             },
         });

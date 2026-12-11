@@ -44,10 +44,38 @@ pub enum Glance {
     Running,
     Interrupted,
     Unread,
+    // Resume at reset (U6)
+    /// Stopped on a usage limit, and its machine resumes it at `at`: neither failed nor waiting.
+    Resuming {
+        at: ftll_protocol::Millis,
+    },
+}
+
+// Resume at reset (U6)
+/// `at` as the local clock reads it: "15:20".
+pub fn clock(at: ftll_protocol::Millis) -> String {
+    jiff::Timestamp::from_millisecond(at)
+        .map(|t| {
+            t.to_zoned(jiff::tz::TimeZone::system())
+                .strftime("%H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// When the thread's machine resumes it: set, and for the run that stopped.
+pub fn resumes_at(thread: &Thread) -> Option<ftll_protocol::Millis> {
+    let resume = thread.resume_at?;
+    let stopped = matches!(thread.status, ThreadStatus::Failed | ThreadStatus::Interrupted);
+    (stopped && resume.after == thread.sidebar.finished).then_some(resume.at)
 }
 
 impl Glance {
     pub fn of(thread: &Thread) -> Option<Self> {
+        // Resume at reset (U6)
+        if let Some(at) = resumes_at(thread) {
+            return Some(Glance::Resuming { at });
+        }
         match thread.status {
             ThreadStatus::NeedsApproval => Some(Glance::NeedsApproval),
             ThreadStatus::NeedsInput => Some(Glance::NeedsInput),
@@ -61,11 +89,13 @@ impl Glance {
 
     /// The state in words on a row's second line, for the states that need you: waiting and
     /// failed. Working and stopped have only their mark; unread, its brighter title.
-    pub fn words(self) -> Option<&'static str> {
+    pub fn words(self) -> Option<std::borrow::Cow<'static, str>> {
         match self {
-            Glance::NeedsApproval => Some("Waits for approval"),
-            Glance::NeedsInput => Some("Waits for an answer"),
-            Glance::Failed => Some("Failed"),
+            Glance::NeedsApproval => Some("Waits for approval".into()),
+            Glance::NeedsInput => Some("Waits for an answer".into()),
+            Glance::Failed => Some("Failed".into()),
+            // Resume at reset (U6)
+            Glance::Resuming { at } => Some(format!("Resumes at {}", clock(at)).into()),
             // The mark says these well enough; the line keeps its room for what isn't drawn.
             Glance::Running | Glance::Interrupted => None,
             Glance::Unread => None,
@@ -80,6 +110,7 @@ impl Glance {
             Glance::Running => "running",
             Glance::Interrupted => "interrupted",
             Glance::Unread => "unread",
+            Glance::Resuming { .. } => "resumes at its limit's reset",
         }
     }
 
@@ -104,7 +135,7 @@ impl Glance {
             Glance::NeedsApproval | Glance::NeedsInput => parts::mark(th, Status::Waiting),
             Glance::Failed => parts::mark(th, Status::Failed),
             Glance::Running => parts::mark(th, Status::Running),
-            Glance::Interrupted => parts::mark(th, Status::Offline),
+            Glance::Interrupted | Glance::Resuming { .. } => parts::mark(th, Status::Offline),
             // Something new to read: the title is brighter; no mark, since unread is not a state
             // of the agent.
             Glance::Unread => el().size(size::MARK, size::MARK),

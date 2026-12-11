@@ -188,7 +188,16 @@ pub fn limits(s: &mut State) {
 /// The same, set to resume when the limit resets.
 pub fn limits_resuming(s: &mut State) {
     limits(s);
-    s.toggle_resume_at_reset();
+    // Resume at reset (U6): as the machine reports it.
+    let resume = ftll_protocol::ResumeAt {
+        after: 1,
+        at: s.sidebar.now() + 3 * 3_600_000,
+    };
+    for thread in &mut s.store.shell.threads {
+        if thread.id.as_str() == "t-sqlite" {
+            thread.resume_at = Some(resume);
+        }
+    }
 }
 
 // Context chips (U6)
