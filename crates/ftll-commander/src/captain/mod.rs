@@ -371,7 +371,19 @@ pub fn place_crew(
     let Some(captain) = captain_of(core.conn(), caller).map_err(internal)? else {
         return Ok(None);
     };
-    let Some(row) = load(core.conn(), &captain).map_err(internal)? else {
+    place_for(core, &captain, project)
+}
+
+/// Where a thread of named swarm `captain` goes when nothing names a machine: the least busy
+/// online one of the machines its agents run on holding a checkout, else the first of them
+/// holding one. `None` when its agents run anywhere (placement decides as usual).
+pub fn place_for(
+    core: &Core,
+    captain: &CaptainId,
+    project: &ProjectId,
+) -> Result<Option<MachineId>, RpcError> {
+    let internal = |e: crate::Error| RpcError::new(ErrorCode::Internal, e.to_string());
+    let Some(row) = load(core.conn(), captain).map_err(internal)? else {
         return Ok(None);
     };
     let RunsOn::Machines { machines } = &row.runs_on else {

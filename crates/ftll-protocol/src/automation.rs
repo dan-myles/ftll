@@ -18,7 +18,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Millis;
+use crate::captain::CaptainId;
 use crate::ids::{MachineId, ProjectId, ThreadId, id};
+use crate::swarm::{self, Collect, ItemSpec, Owner, Placement, Retry};
 
 id!(
     /// One automation, on the commander.
@@ -221,16 +223,187 @@ pub struct Template {
     /// Where it runs; placement picks an online machine with the project when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<MachineId>,
+    // Batches (H10)
+    /// The named swarm it joins, placed where that swarm's agents run; none: an ordinary thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captain: Option<CaptainId>,
+}
+
+/// The batch an automation launches (H10): what `swarm.launch` takes, with its items fixed here or
+/// read from what fired it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchAction {
+    /// The template each item's brief is made from (`{key}`, `{input}`).
+    #[serde(default)]
+    pub brief: String,
+    /// The batch's title; the automation's name when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// The named swarm it belongs to; none: the project's own swarm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captain: Option<CaptainId>,
+    /// A fixed list of items.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<ItemSpec>,
+    /// Or the items in a webhook's JSON body: a JSON pointer (`/repos`, or `""` for the whole
+    /// body) to an array of keys, or of `{key, input, brief}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
+    #[serde(default = "four")]
+    pub max_parallel: u32,
+    #[serde(default)]
+    pub retry: Retry,
+    #[serde(default)]
+    pub collect: Collect,
+}
+
+fn four() -> u32 {
+    4
+}
+
+impl Default for BatchAction {
+    fn default() -> Self {
+        BatchAction {
+            brief: String::new(),
+            title: String::new(),
+            captain: None,
+            items: Vec::new(),
+            items_from: None,
+            models: Vec::new(),
+            max_parallel: four(),
+            retry: Retry::default(),
+            collect: Collect::default(),
+        }
+    }
+}
+
+/// The most bytes of a webhook body's items, as JSON, kept with a fire.
+pub const MAX_PAYLOAD_ITEMS: usize = 64 * 1024;
+
+impl BatchAction {
+    /// The launch it makes under `batch` in `project`, `name` its title when it has none.
+    pub fn launch(&self, batch: swarm::BatchId, project: ProjectId, name: &str) -> swarm::Launch {
+        swarm::Launch {
+            batch,
+            project,
+            owner: match &self.captain {
+                Some(captain) => Owner::Named {
+                    captain: captain.clone(),
+                },
+                None => Owner::Project,
+            },
+            title: if self.title.trim().is_empty() {
+                name.trim().to_owned()
+            } else {
+                self.title.trim().to_owned()
+            },
+            brief: self.brief.clone(),
+            items: self.items.clone(),
+            models: self.models.clone(),
+            placement: Placement::Any,
+            max_parallel: self.max_parallel,
+            retry: self.retry,
+            collect: self.collect,
+            worktree: false,
+        }
+    }
+
+    /// This action with its items read from a webhook's `body`, at `items_from`, checked against
+    /// `swarm.launch`'s bounds. Unchanged when its items are fixed.
+    pub fn with_payload(&self, body: &str) -> Result<BatchAction, String> {
+        let Some(pointer) = &self.items_from else {
+            return Ok(self.clone());
+        };
+        let value: serde_json::Value =
+            serde_json::from_str(body).map_err(|e| format!("the body is not JSON: {e}"))?;
+        let Some(found) = value.pointer(pointer) else {
+            return Err(format!("the body has nothing at {pointer:?}"));
+        };
+        let Some(list) = found.as_array() else {
+            return Err(format!("{pointer:?} in the body is not a list"));
+        };
+        if list.len() > swarm::MAX_ITEMS {
+            return Err(format!(
+                "{} items; a batch runs at most {}",
+                list.len(),
+                swarm::MAX_ITEMS
+            ));
+        }
+        let items = list
+            .iter()
+            .map(|item| match item {
+                serde_json::Value::String(key) => Ok(ItemSpec {
+                    key: key.clone(),
+                    input: None,
+                    brief: None,
+                }),
+                serde_json::Value::Number(n) => Ok(ItemSpec {
+                    key: n.to_string(),
+                    input: None,
+                    brief: None,
+                }),
+                serde_json::Value::Object(_) => serde_json::from_value(item.clone())
+                    .map_err(|e| format!("an item doesn't read as {{key, input, brief}}: {e}")),
+                other => Err(format!("an item is a key or an object, not {other}")),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(BatchAction {
+            items,
+            items_from: None,
+            ..self.clone()
+        })
+    }
+
+    /// What is wrong with it, before any payload: one source of items, and `swarm.launch`'s
+    /// bounds on the rest.
+    pub fn check(&self, trigger: &Trigger) -> Result<(), String> {
+        text_ok("brief", &self.brief, swarm::MAX_BRIEF)?;
+        match (&self.items_from, self.items.is_empty()) {
+            (Some(_), false) => return Err("give the items, or items_from, not both".into()),
+            (None, true) => {
+                return Err("give the batch its items, or items_from with a webhook trigger".into());
+            }
+            (Some(pointer), true) => {
+                if !matches!(trigger, Trigger::Webhook) {
+                    return Err(
+                        "items_from reads a webhook's body: give the automation a webhook trigger".into(),
+                    );
+                }
+                if !(pointer.is_empty() || pointer.starts_with('/')) {
+                    return Err(format!("{pointer:?} is not a JSON pointer like /items"));
+                }
+            }
+            (None, false) => {}
+        }
+        // The rest of swarm.launch's bounds, on a stand-in for items that come with a payload.
+        let mut probe = self.clone();
+        if probe.items.is_empty() {
+            probe.items = vec![ItemSpec {
+                key: "item".into(),
+                input: None,
+                brief: probe.brief.trim().is_empty().then(|| "brief".into()),
+            }];
+        }
+        probe
+            .launch("probe".into(), "project".into(), "Batch")
+            .planned()
+            .map(|_| ())
+    }
 }
 
 /// What an automation does when it fires.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Action {
-    /// Wake the project's swarm, with `hint` in its wake.
+    /// Wake the project's swarm (or the named swarm `captain`), with `hint` in its wake.
     WakeSwarm {
         #[serde(default)]
         hint: String,
+        // Batches (H10)
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        captain: Option<CaptainId>,
     },
     StartThread {
         template: Template,
@@ -240,12 +413,8 @@ pub enum Action {
         thread: ThreadId,
         message: String,
     },
-    /// Launch a batch. Refused: it names a brief and no items (batches came with H10; an
-    /// automation wakes the swarm instead, which launches one with `ftll_swarm`).
-    LaunchSwarm {
-        #[serde(default)]
-        brief: String,
-    },
+    /// Launch a batch (H10), its items fixed or read from a webhook's body.
+    LaunchSwarm(Box<BatchAction>),
 }
 
 /// What a person or an agent asks for: everything but the project.
@@ -279,7 +448,7 @@ impl Draft {
             schedule.check()?;
         }
         match &self.action {
-            Action::WakeSwarm { hint } => text_ok("hint", hint, MAX_TEXT),
+            Action::WakeSwarm { hint, .. } => text_ok("hint", hint, MAX_TEXT),
             Action::StartThread { template } => {
                 if template.brief.trim().is_empty() {
                     return Err("write the brief the new thread starts from".into());
@@ -293,7 +462,7 @@ impl Draft {
                 }
                 text_ok("message", message, MAX_TEXT)
             }
-            Action::LaunchSwarm { brief } => text_ok("brief", brief, MAX_TEXT),
+            Action::LaunchSwarm(batch) => batch.check(&self.trigger),
         }
     }
 }
@@ -491,6 +660,7 @@ mod tests {
                     },
                 },
                 action: Action::WakeSwarm {
+                    captain: None,
                     hint: "Plan the day".into(),
                 },
             },
@@ -518,9 +688,67 @@ mod tests {
             trigger: Trigger::Schedule {
                 schedule: Schedule::Interval { every_ms },
             },
-            action: Action::WakeSwarm { hint: String::new() },
+            action: Action::WakeSwarm {
+                hint: String::new(),
+                captain: None,
+            },
         };
         assert!(every(MIN_INTERVAL_MS).check().is_ok());
         assert!(every(1_000).check().unwrap_err().contains("minute"));
+    }
+
+    // Batches (H10)
+    #[test]
+    fn a_batch_action_takes_fixed_items_or_a_webhooks_and_keeps_launchs_bounds() {
+        // An action written before batches still reads, and is refused for having no items.
+        let old: Action = serde_json::from_str(r#"{"kind":"launch_swarm","brief":"Say {key}"}"#).unwrap();
+        let Action::LaunchSwarm(old) = old else {
+            panic!("a batch");
+        };
+        assert!(old.check(&Trigger::Webhook).unwrap_err().contains("items"));
+        let from_hook = BatchAction {
+            brief: "Review {key}: {input}".into(),
+            items_from: Some("/repos".into()),
+            ..BatchAction::default()
+        };
+        assert!(from_hook.check(&Trigger::Webhook).is_ok());
+        let on_schedule = Trigger::Schedule {
+            schedule: Schedule::Interval {
+                every_ms: MIN_INTERVAL_MS,
+            },
+        };
+        assert!(from_hook.check(&on_schedule).unwrap_err().contains("webhook"));
+        let body = r#"{"repos": ["api", {"key": "web", "input": "main only"}, 7]}"#;
+        let resolved = from_hook.with_payload(body).unwrap();
+        assert_eq!(resolved.items_from, None);
+        let planned = resolved
+            .launch("b".into(), "p".into(), "Nightly")
+            .planned()
+            .unwrap();
+        assert_eq!(planned.len(), 3);
+        assert_eq!(planned[1].brief, "Review web: main only");
+        assert!(
+            from_hook
+                .with_payload(r#"{"repos": 3}"#)
+                .unwrap_err()
+                .contains("not a list")
+        );
+        assert!(from_hook.with_payload("nope").unwrap_err().contains("JSON"));
+        let too_wide = BatchAction {
+            items: vec![ItemSpec {
+                key: "a".into(),
+                input: None,
+                brief: None,
+            }],
+            brief: "x".into(),
+            max_parallel: 99,
+            ..BatchAction::default()
+        };
+        assert!(
+            too_wide
+                .check(&Trigger::Webhook)
+                .unwrap_err()
+                .contains("max_parallel")
+        );
     }
 }

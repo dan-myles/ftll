@@ -1610,8 +1610,12 @@ secret is refused; a "thread finished" trigger starts a templated thread on the 
   only; iroh links never reach it. The secret is 32 random bytes, sealed under the loadouts' key
   as `automation:<id>`, shown once (again on a resent create), compared in constant time, never
   logged; an unknown automation and a wrong secret get the same 401. Bodies are capped at 64 KB.
-- **Not yet:** an automation launching a batch is typed and refused as unsupported (it names no
-  items; H10's batches start from a swarm, ⌘K or `ftll_swarm`). Board task triggers
+- **Batches (H10).** An automation launches a batch (`Action::LaunchSwarm`): its items fixed, or
+  read from a webhook's JSON body at `items_from` (a JSON pointer) when the call comes in, so a
+  body without them is refused to its caller (422) and the fire carries the items it launches.
+  The batch's id is made from the fire's key: a fire carried out again launches it once. Waking
+  and starting threads work for named swarms too (`captain` on `WakeSwarm` and `Template`: the
+  wake lands in that swarm's inbox; the thread joins its agents, placed where they run). Board task triggers
   came with H3. `project_hub` holds only the timers until H4's `notify_user` joins it.
 
 > **Milestone B — project managers.** After H1–H6: a per-project manager with memory, a Board, a
@@ -1783,9 +1787,8 @@ commands, the driver; `plan.rs` the plan and records; `tool.rs` `ftll_swarm`'s t
   `batch-view`, `batch-view-settled`, `batch-start`; `scripts/e2e/swarm.sh` (real `opencode serve`,
   the user's gateway through BYOK: four agents each reply with their key, the report holds all
   four).
-- **Not yet:** `collect: review`; an automation launching a batch (its action names no items; it
-  wakes the swarm, which launches one); picking models or machines in the start sheet (the
-  protocol and `ftll_swarm` take them).
+- **Not yet:** `collect: review`; picking models or machines in the start sheet (the protocol and
+  `ftll_swarm` take them). Automations launch batches (see Automations, "Batches (H10)").
 
 **P2 — SSH bootstrap.** Depends: C3, P1. Parallel with H7–H9.
 Scope: `ftll machines add --ssh` (push binary, stdio link, `--install`), `--listen tailscale`,

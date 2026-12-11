@@ -244,13 +244,14 @@ impl Editor {
                 e.model = edit(template.model.clone().unwrap_or_default());
                 e.machine = template.machine.clone();
             }
-            Action::WakeSwarm { hint } => {
+            Action::WakeSwarm { hint, .. } => {
                 e.then = Then::WakeSwarm;
                 e.hint = edit(hint.clone());
             }
             // Kinds the editor doesn't make keep their action unless it is changed here.
             Action::ContinueThread { message, .. } => e.brief = edit(message.clone()),
-            Action::LaunchSwarm { .. } => {}
+            // Batches (H10): its brief is edited here; the rest of the batch is kept.
+            Action::LaunchSwarm(batch) => e.brief = edit(batch.brief.clone()),
         }
         e
     }
@@ -308,16 +309,32 @@ impl Editor {
                 thread: thread.clone(),
                 message: self.brief.text.trim().to_owned(),
             },
-            (Then::StartThread, _) => Action::StartThread {
+            // Batches (H10): a batch keeps everything but its brief, as edited.
+            (_, Some(Action::LaunchSwarm(batch))) => {
+                Action::LaunchSwarm(Box::new(ftll_protocol::automation::BatchAction {
+                    brief: self.brief.text.trim().to_owned(),
+                    ..(**batch).clone()
+                }))
+            }
+            (Then::StartThread, kept) => Action::StartThread {
                 template: Template {
                     title: None,
                     brief: self.brief.text.trim().to_owned(),
                     model: Some(self.model.text.trim().to_owned()).filter(|m| !m.is_empty()),
                     machine: self.machine.clone(),
+                    // The named swarm it joins stays as it was.
+                    captain: match kept {
+                        Some(Action::StartThread { template }) => template.captain.clone(),
+                        _ => None,
+                    },
                 },
             },
-            (Then::WakeSwarm, _) => Action::WakeSwarm {
+            (Then::WakeSwarm, kept) => Action::WakeSwarm {
                 hint: self.hint.text.trim().to_owned(),
+                captain: match kept {
+                    Some(Action::WakeSwarm { captain, .. }) => captain.clone(),
+                    _ => None,
+                },
             },
         };
         let draft = Draft {
@@ -624,7 +641,14 @@ pub fn action_words(s: &State, action: &Action) -> String {
             Some(machine) => format!("starts a thread on {machine}"),
             None => "starts a thread".into(),
         },
-        Action::WakeSwarm { .. } => "wakes the swarm".into(),
+        Action::WakeSwarm { captain: None, .. } => "wakes the swarm".into(),
+        Action::WakeSwarm {
+            captain: Some(captain),
+            ..
+        } => match s.captain(captain) {
+            Some(found) => format!("wakes {}", found.name),
+            None => "wakes a named swarm".into(),
+        },
         Action::ContinueThread { thread, .. } => {
             let title = s
                 .store
@@ -635,7 +659,12 @@ pub fn action_words(s: &State, action: &Action) -> String {
                 .unwrap_or_else(|| "its thread".into());
             format!("continues {title}")
         }
-        Action::LaunchSwarm { .. } => "launches a swarm".into(),
+        // Batches (H10)
+        Action::LaunchSwarm(batch) => match (&batch.items_from, batch.items.len()) {
+            (Some(_), _) => "starts a batch from the webhook's items".into(),
+            (None, 1) => "starts a batch of 1".into(),
+            (None, n) => format!("starts a batch of {n}"),
+        },
     }
 }
 

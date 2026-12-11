@@ -151,14 +151,21 @@ fn schedule_timer(
     {
         return refused(error);
     }
-    // A swarm's orchestrator is woken with its note; any other thread gets it as a message.
+    // A swarm's orchestrator is woken with its note (a named swarm's too); any other thread gets
+    // it as a message.
     let orchestrator = match crate::hub::pm_project(core.conn(), caller.id()) {
         Ok(project) => project.is_some(),
         Err(error) => return failed(error),
     };
-    let action = if orchestrator {
+    // Batches (H10): a named swarm's chat is woken as its swarm, not sent a message.
+    let named = match crate::captain::captain_of(core.conn(), caller.id()) {
+        Ok(captain) => captain,
+        Err(error) => return failed(error),
+    };
+    let action = if orchestrator || named.is_some() {
         Action::WakeSwarm {
             hint: asked.note.clone(),
+            captain: named,
         }
     } else {
         Action::ContinueThread {

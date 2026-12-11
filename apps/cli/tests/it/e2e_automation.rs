@@ -112,6 +112,7 @@ async fn an_interval_automation_starts_a_thread_that_answers() {
                         brief: "Reply with exactly: pong".into(),
                         model: Some(model.clone()),
                         machine: Some("sat-1".into()),
+                        captain: None,
                     },
                 },
             },

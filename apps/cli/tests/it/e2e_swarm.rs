@@ -6,7 +6,10 @@
 //! settles once, and its collected report holds all four answers. The model is the user's
 //! gateway through BYOK when `~/.ftll-coord/secrets/e2e-gateway.env` is there (key on stdin,
 //! never printed or stored), else `FTLL_E2E_MODEL` or `opencode/big-pickle`.
-//! `scripts/e2e/swarm.sh` runs it.
+//! [`a_real_webhook_launches_a_batch_from_its_body`]: the same fleet; an automation's webhook is
+//! called with three keys in its body and launches a batch of them for a named swarm, which
+//! settles once with each agent replying with its key.
+//! `scripts/e2e/swarm.sh` runs both.
 
 #![cfg(unix)]
 
@@ -210,4 +213,162 @@ async fn a_real_batch_runs_four_agents_that_each_reply_with_their_key() {
             .collect::<Vec<_>>()
     );
     println!("swarm: ok");
+}
+
+/// The fleet both e2e tests run on: a commander, one satellite with its own `opencode serve`, the
+/// model, a project, and a client following `subscribe_hub`.
+struct Real {
+    _root: tempfile::TempDir,
+    _commander: Stopping,
+    _satellite: Stopping,
+    addr: std::net::SocketAddr,
+    client: Client,
+    model: String,
+    project: ftll_protocol::Project,
+}
+
+async fn real() -> Real {
+    let explicit = std::env::var("FTLL_E2E_MODEL").ok();
+    let gateway = if explicit.is_none() {
+        super::e2e_board::gateway()
+    } else {
+        None
+    };
+    let root = tempfile::tempdir().unwrap();
+    let mut commander = std::process::Command::new(FTLL);
+    commander
+        .args(["commander", "--port", "0", "--name", "commander", "--data-dir"])
+        .arg(root.path().join("commander"))
+        .env("RUST_LOG", "warn")
+        .env(KEYCHAIN.0, KEYCHAIN.1);
+    let (commander, addr) = spawn(commander, COMMANDER_LISTENING, "ftll commander").unwrap();
+    let record = root.path().join("opencode-serve.txt");
+    let binary = wrapper(root.path(), &record);
+    let mut satellite = std::process::Command::new(FTLL);
+    satellite
+        .args(["satellite", "--port", "0", "--name", "sat-1", "--commander"])
+        .arg(addr.to_string())
+        .arg("--data-dir")
+        .arg(root.path().join("sat-1"))
+        .arg("--opencode-bin")
+        .arg(&binary)
+        .env("RUST_LOG", "warn")
+        .env(KEYCHAIN.0, KEYCHAIN.1);
+    let (satellite, _) = spawn(satellite, LISTENING, "sat-1").expect("the satellite starts");
+    let auth = local_auth(&root.path().join("commander"));
+    let mut client = Client::connect_as(addr, Some(auth)).await;
+    online(&mut client).await;
+    let model = match (&explicit, gateway) {
+        (Some(model), _) => model.clone(),
+        (None, Some(gateway)) => {
+            let model = add_gateway(&mut client, addr, &root.path().join("commander"), gateway).await;
+            println!("model: the user's gateway through BYOK ({model})");
+            model
+        }
+        (None, None) => MODEL.to_owned(),
+    };
+    let project = project(&mut client, &root.path().join("app")).await;
+    Real {
+        _root: root,
+        _commander: Stopping(commander),
+        _satellite: Stopping(satellite),
+        addr,
+        client,
+        model,
+        project,
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs opencode 2.x on PATH, and network access for a hosted model"]
+async fn a_real_webhook_launches_a_batch_from_its_body() {
+    use ftll_protocol::automation::{self as auto, Action, BatchAction, Draft, Trigger};
+
+    let Real {
+        addr,
+        mut client,
+        model,
+        project,
+        ..
+    } = real().await;
+    let follow = RequestId("batches".into());
+    assert_eq!(
+        client.request_as(follow.clone(), Request::SubscribeHub).await,
+        Ok(Reply::Subscribed)
+    );
+    let swarm = CaptainId("hooks".into());
+    let create = Command::Captain(named::Command::Create {
+        captain: swarm.clone(),
+        project: project.id.clone(),
+        name: "Hooks".into(),
+        settings: Box::new(Settings {
+            model: Some(model.clone()),
+            ..Settings::default()
+        }),
+        runs_on: RunsOn::Any,
+    });
+    assert_eq!(command(&mut client, create).await, Reply::Accepted);
+    let Reply::Automation(auto::Reply::Created { automation, secret }) = command(
+        &mut client,
+        Command::Automation(auto::Command::Create {
+            project: project.id.clone(),
+            draft: Draft {
+                name: "Keys arrived".into(),
+                trigger: Trigger::Webhook,
+                action: Action::LaunchSwarm(Box::new(BatchAction {
+                    brief: "Reply with exactly: {key}".into(),
+                    captain: Some(swarm.clone()),
+                    items_from: Some("/keys".into()),
+                    models: vec![model.clone()],
+                    ..BatchAction::default()
+                })),
+            },
+        }),
+    )
+    .await
+    else {
+        panic!("an automation");
+    };
+    let secret = secret.expect("a webhook's secret");
+    let started = Instant::now();
+    let fired = reqwest::Client::new()
+        .post(format!("http://{addr}/hooks/{automation}"))
+        .header("authorization", format!("Bearer {secret}"))
+        .header("idempotency-key", "e2e-1")
+        .body(r#"{"keys": ["echo", "foxtrot", "golf"]}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(fired.status(), reqwest::StatusCode::ACCEPTED);
+    let key = fired.json::<serde_json::Value>().await.unwrap()["fire"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let batch = ftll_commander::scheduler::fire::batch_of(&key);
+    println!("commander {addr}: webhook fire {key} launches batch {batch} on {model}");
+    let settled: Batch = loop {
+        let hubs = next_hubs(&mut client, &follow).await;
+        if let Some(found) = hubs.batches.iter().find(|b| b.id == batch && b.settled()) {
+            break found.clone();
+        }
+        assert!(started.elapsed() < SETTLES, "the batch never settled");
+    };
+    println!(
+        "batch settled after {}ms: {}",
+        started.elapsed().as_millis(),
+        settled.rollup().words()
+    );
+    for item in &settled.items {
+        println!("  {} · {:?}: {:?}", item.key, item.state, item.answer);
+        assert_eq!(item.state, ItemState::Done, "{item:?}");
+        let said = item.answer.clone().unwrap_or_default();
+        assert_eq!(said.trim().trim_end_matches('.').to_lowercase(), item.key);
+    }
+    assert_eq!(
+        settled.owner,
+        Owner::Named {
+            captain: swarm.clone()
+        }
+    );
+    println!("webhook batch: ok");
 }

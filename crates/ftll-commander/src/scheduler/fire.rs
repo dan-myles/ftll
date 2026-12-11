@@ -558,6 +558,19 @@ fn insert_fire(
     context: &str,
     now: Millis,
 ) -> crate::Result<bool> {
+    insert_fire_with(tx, row, key, reason, context, &row.action, now)
+}
+
+/// [`insert_fire`] carrying `action` (a webhook's batch with the items its call brought).
+fn insert_fire_with(
+    tx: &rusqlite::Connection,
+    row: &Row,
+    key: &str,
+    reason: &str,
+    context: &str,
+    action: &Action,
+    now: Millis,
+) -> crate::Result<bool> {
     let added = tx.execute(
         "INSERT OR IGNORE INTO automation_fires (key, automation, project, at, reason, context, action, state)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending')",
@@ -568,7 +581,7 @@ fn insert_fire(
             now,
             reason,
             context,
-            serde_json::to_string(&row.action)?
+            serde_json::to_string(action)?
         ],
     )?;
     Ok(added > 0)
@@ -582,6 +595,20 @@ pub fn claim(
     key: &str,
     reason: &str,
     context: &str,
+    now: Millis,
+) -> crate::Result<bool> {
+    claim_with(core, row, key, reason, context, &row.action, now)
+}
+
+/// [`claim`] carrying `action` instead of the automation's own: a webhook's batch with the items
+/// its call brought (H10).
+pub fn claim_with(
+    core: &mut Core,
+    row: &Row,
+    key: &str,
+    reason: &str,
+    context: &str,
+    action: &Action,
     now: Millis,
 ) -> crate::Result<bool> {
     let held: Option<i64> = core
@@ -600,7 +627,7 @@ pub fn claim(
     });
     let mut added = false;
     core.write(vec![event], |tx| {
-        added = insert_fire(tx, row, key, reason, context, now)?;
+        added = insert_fire_with(tx, row, key, reason, context, action, now)?;
         Ok(())
     })?;
     core.scheduler_signal().bump();
@@ -732,18 +759,17 @@ fn step(core: &mut Core, fire: Pending, now: Millis, plan: &mut Plan) -> crate::
     // may have made the thread, so it is sent again (under its id) until it answers.
     let expired = now - fire.at > FIRE_TTL && !fire.sent && fire.thread.is_none();
     match &fire.action {
-        Action::WakeSwarm { hint } => {
-            wake(core, &fire, hint, now)?;
+        Action::WakeSwarm { hint, captain } => {
+            match captain {
+                // Batches (H10): a named swarm is woken through its own inbox.
+                Some(captain) => wake_named(core, &fire, hint, captain, now)?,
+                None => wake(core, &fire, hint, now)?,
+            }
             plan.changed = true;
         }
-        Action::LaunchSwarm { .. } => {
-            settle(
-                core,
-                &fire.key,
-                false,
-                "an automation can't launch a batch yet: its action names a brief and no items. Wake the swarm instead, and it launches the batch with ftll_swarm",
-                now,
-            )?;
+        // Batches (H10)
+        Action::LaunchSwarm(batch) => {
+            launch_batch(core, &fire, batch, now)?;
             plan.changed = true;
         }
         _ if expired => {
@@ -774,7 +800,20 @@ fn step(core: &mut Core, fire: Pending, now: Millis, plan: &mut Plan) -> crate::
                         Some(machine) => Place::Machine {
                             machine: machine.clone(),
                         },
-                        None => Place::Auto,
+                        // Batches (H10): a thread joining a named swarm goes where its agents run.
+                        None => match template
+                            .captain
+                            .as_ref()
+                            .map(|captain| crate::captain::place_for(core, captain, &fire.project))
+                        {
+                            Some(Ok(Some(machine))) => Place::Machine { machine },
+                            Some(Err(error)) if error.code == ErrorCode::BadRequest => {
+                                settle(core, &fire.key, false, &error.message, now)?;
+                                plan.changed = true;
+                                return Ok(());
+                            }
+                            _ => Place::Auto,
+                        },
                     };
                     match core.place(&fire.project, &on) {
                         Ok(machine) => {
@@ -894,6 +933,99 @@ fn wake(core: &mut Core, fire: &Pending, hint: &str, now: Millis) -> crate::Resu
     Ok(())
 }
 
+// Batches (H10)
+/// Wakes named swarm `captain` for `fire`: an inbox event in its own inbox, written with the
+/// fire's end in one transaction. A swarm gone or archived fails the fire, saying so.
+fn wake_named(
+    core: &mut Core,
+    fire: &Pending,
+    hint: &str,
+    captain: &ftll_protocol::captain::CaptainId,
+    now: Millis,
+) -> crate::Result<()> {
+    let live = crate::captain::load(core.conn(), captain)?
+        .filter(|row| row.project == fire.project)
+        .is_some_and(|row| !row.archived);
+    if !live {
+        return settle(
+            core,
+            &fire.key,
+            false,
+            &format!("the swarm {captain} is gone or archived"),
+            now,
+        );
+    }
+    let name = load(core.conn(), &fire.automation)?
+        .map(|row| row.name)
+        .unwrap_or_else(|| "An automation".into());
+    let summary = format!("{name} fired: {}", fire.reason);
+    let detail = [hint.trim(), fire.context.as_str()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("; ");
+    let (captain, key) = (captain.clone(), fire.key.clone());
+    let event = Event::Automation(auto::Event::Settled {
+        key: key.clone(),
+        state: auto::FireState::Done,
+    });
+    core.write(vec![event], move |tx| {
+        crate::captain::inbox::insert(
+            tx,
+            &captain,
+            InboxKind::AutomationFired,
+            None,
+            None,
+            &summary,
+            &detail,
+            &format!("auto:{key}"),
+            now,
+        )?;
+        tx.execute(
+            "UPDATE automation_fires SET state = 'done', done_at = ?2 WHERE key = ?1 AND state = 'pending'",
+            params![key, now],
+        )?;
+        Ok(())
+    })?;
+    core.hub_signal().bump();
+    Ok(())
+}
+
+/// The batch a fire launches: its id is made from the fire's key, so a fire carried out again
+/// (a restart between the launch and the fire's end) launches the same batch once.
+pub fn batch_of(key: &str) -> ftll_protocol::swarm::BatchId {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in key.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    ftll_protocol::swarm::BatchId(format!("auto-{hash:016x}"))
+}
+
+/// Launches `fire`'s batch and ends the fire: done with the batch's id, or failed saying why.
+fn launch_batch(
+    core: &mut Core,
+    fire: &Pending,
+    batch: &auto::BatchAction,
+    now: Millis,
+) -> crate::Result<()> {
+    let name = load(core.conn(), &fire.automation)?
+        .map(|row| row.name)
+        .unwrap_or_else(|| "Automation".into());
+    let id = batch_of(&fire.key);
+    let launch = batch.launch(id.clone(), fire.project.clone(), &name);
+    let by = format!("automation:{}", fire.automation);
+    match crate::swarm::launch(core, launch, &by, now) {
+        Ok(()) => settle(core, &fire.key, true, &format!("launched batch {id}"), now),
+        // The commander's own failure: the fire stays pending and the next plan tries again.
+        Err(error) if matches!(error.code, ErrorCode::Internal) => {
+            tracing::error!(key = %fire.key, %error, "an automation's batch couldn't be launched yet");
+            Ok(())
+        }
+        Err(error) => settle(core, &fire.key, false, &error.message, now),
+    }
+}
+
 /// Ends fire `key` as done or failed, with `message`.
 fn settle(core: &mut Core, key: &str, done: bool, message: &str, now: Millis) -> crate::Result<()> {
     let state = if done {
@@ -976,11 +1108,22 @@ pub fn record(
         Job::Create { .. } => match outcome {
             Ok(Reply::Thread { thread }) => {
                 let id = thread.id.clone();
+                // Batches (H10): a thread for a named swarm joins its agents.
+                let joins = match serde_json::from_str::<Action>(&action) {
+                    Ok(Action::StartThread { template }) => template.captain,
+                    _ => None,
+                };
                 core.write(Vec::new(), move |tx| {
                     tx.execute(
                         "UPDATE automation_fires SET thread = ?2 WHERE key = ?1 AND thread IS NULL",
                         params![key, id.as_str()],
                     )?;
+                    if let Some(captain) = &joins {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO captain_crew (thread, captain, member, at) VALUES (?1, ?2, 1, ?3)",
+                            params![id.as_str(), captain.as_str(), now],
+                        )?;
+                    }
                     Ok(())
                 })?;
                 core.scheduler_signal().bump();

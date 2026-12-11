@@ -50,6 +50,7 @@ fn all() -> Vec<Automation> {
             },
             action: Action::WakeSwarm {
                 hint: "Plan the day from the open pull requests.".into(),
+                captain: None,
             },
             paused: false,
             owner: None,
@@ -156,7 +157,10 @@ fn all() -> Vec<Automation> {
             project: "p-site".into(),
             name: "Deploy finished".into(),
             trigger: Trigger::Webhook,
-            action: Action::WakeSwarm { hint: String::new() },
+            action: Action::WakeSwarm {
+                hint: String::new(),
+                captain: None,
+            },
             paused: false,
             owner: None,
             cancel_on: None,

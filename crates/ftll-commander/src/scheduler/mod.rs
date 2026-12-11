@@ -346,6 +346,22 @@ pub fn check(core: &Core, project: &ProjectId, draft: &Draft) -> Result<(), RpcE
         }
         _ => {}
     }
+    // Batches (H10): a named swarm an action names is one of this project's.
+    let named = match &draft.action {
+        Action::WakeSwarm { captain, .. } => captain.as_ref(),
+        Action::StartThread { template } => template.captain.as_ref(),
+        Action::LaunchSwarm(batch) => batch.captain.as_ref(),
+        Action::ContinueThread { .. } => None,
+    };
+    if let Some(captain) = named {
+        let found = crate::captain::load(core.conn(), captain).map_err(internal)?;
+        if found.is_none_or(|row| &row.project != project) {
+            return Err(RpcError::new(
+                ErrorCode::NotFound,
+                format!("no swarm {captain} in this project"),
+            ));
+        }
+    }
     match &draft.action {
         Action::StartThread { template } => {
             if let Some(machine) = &template.machine {
@@ -359,12 +375,6 @@ pub fn check(core: &Core, project: &ProjectId, draft: &Draft) -> Result<(), RpcE
         }
         Action::ContinueThread { thread, .. } if !in_project(core, thread, project) => {
             return Err(bad(format!("{thread} is not a thread of this project")));
-        }
-        Action::LaunchSwarm { .. } => {
-            return Err(RpcError::new(
-                ErrorCode::Unsupported,
-                "an automation can't launch a batch yet: its action names a brief and no items. Wake the swarm instead, and it launches the batch with ftll_swarm",
-            ));
         }
         _ => {}
     }

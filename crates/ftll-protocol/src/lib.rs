@@ -183,7 +183,10 @@ use serde::{Deserialize, Serialize};
 /// `Request`'s own `kind` tag, so a post never read back).
 /// 52: batches: `swarm.launch`, `swarm.cancel` and `swarm.report` with their events and reply,
 /// `Hubs::batches`, and the `batch_settled` inbox kind.
-pub const PROTOCOL_VERSION: u32 = 52;
+/// 53: automations launch batches (`Action::LaunchSwarm` carries its items, fixed or from a
+/// webhook's body), and wake or start threads for a named swarm (`captain` on `WakeSwarm` and
+/// `Template`).
+pub const PROTOCOL_VERSION: u32 = 53;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

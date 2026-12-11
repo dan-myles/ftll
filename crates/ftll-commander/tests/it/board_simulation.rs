@@ -189,7 +189,10 @@ fn run_seed(seed: u64) -> Result<(), String> {
         trigger: Trigger::TaskChanged {
             state: Some("done".into()),
         },
-        action: Action::WakeSwarm { hint: "look".into() },
+        action: Action::WakeSwarm {
+            hint: "look".into(),
+            captain: None,
+        },
     };
     let created = scheduler::apply(
         world.core(),

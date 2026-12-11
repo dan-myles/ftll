@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use ftll_link::Stream;
 use ftll_link::transport::{BoxRead, BoxWrite};
-use ftll_protocol::automation::{AutomationId, HOOK_PREFIX, MAX_HOOK_BODY, Trigger};
+use ftll_protocol::automation::{Action, AutomationId, HOOK_PREFIX, MAX_HOOK_BODY, Trigger};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::server::conn::http1;
@@ -299,17 +299,35 @@ async fn answer(
     } else {
         format!("Its webhook was called with: {}", fire::quote(&text))
     };
+    // Batches (H10): a batch whose items come with the call reads them now, so a body without
+    // them is refused to its caller and the fire carries the items it launches.
+    let action = match &row.action {
+        Action::LaunchSwarm(batch) if batch.items_from.is_some() => {
+            let resolved = batch.with_payload(&text).and_then(|resolved| {
+                resolved
+                    .launch("check".into(), row.project.clone(), &row.name)
+                    .planned()
+                    .map(|_| resolved)
+            });
+            match resolved {
+                Ok(resolved) => Action::LaunchSwarm(Box::new(resolved)),
+                Err(error) => return refused(StatusCode::UNPROCESSABLE_ENTITY, &error),
+            }
+        }
+        action => action.clone(),
+    };
     let key = format!("{id}/hook/{}", delivery.unwrap_or_else(random_key));
     let claimed = key.clone();
     let made = commander
         .with(move |inner| {
             let now = inner.core.now();
-            fire::claim(
+            fire::claim_with(
                 &mut inner.core,
                 &row,
                 &claimed,
                 "its webhook was called",
                 &context,
+                &action,
                 now,
             )
         })

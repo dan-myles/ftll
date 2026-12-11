@@ -141,7 +141,10 @@ pub const AUTOMATION_SPEC: ToolSpec = spec(
     AUTOMATION,
     "Automations: schedules, triggers and webhooks that start or wake threads. `list` shows them with \
 their next and last fires. `create` (`project`, `draft`), `update`, `pause`, `resume`, `delete` and `run` \
-(fire it now) change one; `preview` puts a `schedule` in words. Webhook secrets never travel through tools.",
+(fire it now) change one; `preview` puts a `schedule` in words. A draft's `action` wakes a swarm (`captain` for a \
+named one), starts a thread from a `template` (its `captain` makes it one of that swarm's agents), continues a \
+thread, or launches a batch (`kind: launch_swarm`, with `brief`, `items` or, for a webhook, `items_from`: a JSON \
+pointer into the call's body). Webhook secrets never travel through tools.",
     automation_schema,
 );
 

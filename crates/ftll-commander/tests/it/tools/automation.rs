@@ -187,6 +187,7 @@ async fn a_thread_finishing_starts_a_templated_thread_on_the_chosen_satellite() 
                     brief: "Review the work".into(),
                     model: None,
                     machine: Some("sat-2".into()),
+                    captain: None,
                 },
             },
         },
@@ -339,4 +340,203 @@ async fn an_agents_follow_up_fires_on_the_clock_and_one_waiting_on_an_event_is_c
     })
     .await;
     scheduler::set_clock(&commander, None).await;
+}
+
+// Batches (H10)
+/// A webhook launches a batch for a named swarm from its body's items: three agents, one batch
+/// settling once, its one event in that swarm's inbox; a call whose body has no items is refused
+/// to its caller; a delivery sent again launches nothing more. The same swarm is woken by an
+/// automation, and a thread an automation starts for it joins its agents.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_webhook_launches_a_named_swarms_batch_from_its_body_and_automations_wake_and_feed_that_swarm() {
+    use ftll_protocol::automation::BatchAction;
+    use ftll_protocol::captain as named;
+    use ftll_protocol::swarm::Owner;
+
+    let Fleet {
+        commander,
+        addr,
+        mut app,
+        project,
+        _root: root,
+        ..
+    } = fleet().await;
+    commander
+        .loadouts()
+        .set_keychain(ftll_keychain::Keychain::file(&root.path().join("keys")));
+    let follow = follow(&mut app).await;
+    let triage: named::CaptainId = "triage".into();
+    let made = app
+        .command(Command::Captain(named::Command::Create {
+            captain: triage.clone(),
+            project: project.id.clone(),
+            name: "Triage".into(),
+            settings: Box::new(ftll_protocol::hub::Settings {
+                machine: Some("sat-1".into()),
+                ..Default::default()
+            }),
+            runs_on: named::RunsOn::Machines {
+                machines: vec!["sat-2".into()],
+            },
+        }))
+        .await;
+    assert_eq!(made, Ok(Reply::Accepted));
+
+    let (hook, secret) = create(
+        &mut app,
+        &project,
+        Draft {
+            name: "Repos changed".into(),
+            trigger: Trigger::Webhook,
+            action: Action::LaunchSwarm(Box::new(BatchAction {
+                brief: "say done-{key}".into(),
+                captain: Some(triage.clone()),
+                items_from: Some("/repos".into()),
+                max_parallel: 2,
+                ..BatchAction::default()
+            })),
+        },
+    )
+    .await;
+    let secret = secret.expect("a webhook's secret");
+    let url = format!("http://{addr}/hooks/{hook}");
+    let http = reqwest::Client::new();
+    let post = |key: &str, body: &'static str| {
+        http.post(&url)
+            .header("authorization", format!("Bearer {secret}"))
+            .header("idempotency-key", key)
+            .body(body)
+            .send()
+    };
+    let refused = post("d-0", r#"{"repos": 3}"#).await.unwrap();
+    assert_eq!(refused.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+    let fired = post("d-1", r#"{"repos": ["api", "web", {"key": "cli"}]}"#)
+        .await
+        .unwrap();
+    assert_eq!(fired.status(), reqwest::StatusCode::ACCEPTED);
+    let key = fired.json::<serde_json::Value>().await.unwrap()["fire"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let again = post("d-1", r#"{"repos": ["api", "web", {"key": "cli"}]}"#)
+        .await
+        .unwrap();
+    assert_eq!(
+        again.status(),
+        reqwest::StatusCode::OK,
+        "the same delivery fires once"
+    );
+    let batch = scheduler::fire::batch_of(&key);
+    let wanted = batch.clone();
+    let settled = until("the batch settles", async || {
+        let wanted = wanted.clone();
+        commander
+            .read(move |core| ftll_commander::swarm::snapshot(core, core.now()))
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|b| b.id == wanted && b.settled())
+    })
+    .await;
+    assert_eq!(
+        settled.owner,
+        Owner::Named {
+            captain: triage.clone()
+        }
+    );
+    assert_eq!(settled.rollup().done, 3, "{settled:#?}");
+    let keys: Vec<_> = settled.items.iter().map(|i| i.key.as_str()).collect();
+    assert_eq!(keys, ["api", "web", "cli"]);
+    // Its agents ran where the swarm's agents run.
+    assert!(
+        settled
+            .items
+            .iter()
+            .all(|i| i.machine.as_ref().map(MachineId::as_str) == Some("sat-2"))
+    );
+    let audit = commander.read(ftll_commander::swarm::audit).await.unwrap();
+    assert_eq!(audit.batches.len(), 1, "one batch for the delivery");
+    assert_eq!(audit.inbox, vec![format!("batch:{batch}")]);
+    assert_eq!(audit.settled_events, vec![batch.to_string()]);
+    let fire = automation_until(&mut app, &follow, &hook, |a| {
+        a.fires.iter().any(|f| f.key == key && f.state == FireState::Done)
+    })
+    .await;
+    assert_eq!(fire.fires.iter().filter(|f| f.key == key).count(), 1);
+
+    // An automation wakes the named swarm, through its own inbox.
+    let (wake, _) = create(
+        &mut app,
+        &project,
+        Draft {
+            name: "Morning".into(),
+            trigger: Trigger::Schedule {
+                schedule: auto::Schedule::Interval { every_ms: 3_600_000 },
+            },
+            action: Action::WakeSwarm {
+                hint: "Look at the night's failures".into(),
+                captain: Some(triage.clone()),
+            },
+        },
+    )
+    .await;
+    // And starts a thread that joins its agents, on the machine they run on.
+    let (start, _) = create(
+        &mut app,
+        &project,
+        Draft {
+            name: "Triage one".into(),
+            trigger: Trigger::Schedule {
+                schedule: auto::Schedule::Interval { every_ms: 3_600_000 },
+            },
+            action: Action::StartThread {
+                template: Template {
+                    title: Some("Triage one".into()),
+                    brief: "say triaged".into(),
+                    captain: Some(triage.clone()),
+                    ..Template::default()
+                },
+            },
+        },
+    )
+    .await;
+    for id in [&wake, &start] {
+        assert_eq!(
+            app.command(Command::Automation(auto::Command::Run {
+                automation: id.clone()
+            }))
+            .await,
+            Ok(Reply::Accepted)
+        );
+    }
+    let started = automation_until(&mut app, &follow, &start, |a| {
+        a.fires.iter().any(|f| f.thread.is_some())
+    })
+    .await;
+    let thread = started.fires.iter().find_map(|f| f.thread.clone()).unwrap();
+    let named = triage.clone();
+    let wanted = thread.clone();
+    let swarm = until("the swarm woken, with the thread among its agents", async || {
+        let (named, wanted) = (named.clone(), wanted.clone());
+        commander
+            .read(move |core| ftll_commander::hub::snapshot(core, core.now()))
+            .await
+            .unwrap()
+            .captain(&named)
+            .filter(|swarm| {
+                let woke = swarm
+                    .pending
+                    .iter()
+                    .any(|e| e.kind == ftll_protocol::hub::InboxKind::AutomationFired)
+                    || swarm
+                        .wakes
+                        .iter()
+                        .any(|w| w.summaries.iter().any(|s| s.contains("Morning")));
+                woke && swarm.crew.iter().any(|w| w.thread == wanted)
+            })
+            .cloned()
+    })
+    .await;
+    let joined = swarm.crew.iter().find(|w| w.thread == thread).unwrap();
+    assert_eq!(joined.machine.as_ref().map(MachineId::as_str), Some("sat-2"));
 }
