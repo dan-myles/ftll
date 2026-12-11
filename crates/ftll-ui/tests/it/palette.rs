@@ -1,5 +1,5 @@
-//! The palette's budgets, release only: it opens in one frame over 10,000 threads, and a
-//! keystroke filters them in under a millisecond.
+//! The palette's budgets, release only: it opens in one frame over 10,000 threads, and over
+//! 50,000 after the shell changed, and a keystroke filters them in under a millisecond.
 
 use std::time::{Duration, Instant};
 
@@ -53,6 +53,49 @@ fn title(n: usize) -> String {
         .join(" ")
 }
 
+/// A state holding `threads` threads in one project.
+fn shell(threads: usize) -> State {
+    let mut state = State::default();
+    state.apply(Update::Stream {
+        topic: Topic::Shell,
+        item: StreamItem::Shell(ShellSnapshot {
+            seq: Seq(1),
+            default_runtime_mode: Default::default(),
+            projects: vec![Project {
+                trust: Default::default(),
+                id: "p".into(),
+                name: "ftll".into(),
+                path: "/src/ftll".into(),
+                created_at: 0,
+                sidebar: Default::default(),
+                checkouts: Vec::new(),
+            }],
+            threads: (0..threads)
+                .map(|n| Thread {
+                    runtime_mode: Default::default(),
+                    grants: Vec::new(),
+                    project_config: true,
+                    id: format!("t{n}").as_str().into(),
+                    project: "p".into(),
+                    title: title(n),
+                    backend: "opencode".into(),
+                    model: None,
+                    variant: None,
+                    status: Default::default(),
+                    created_at: 0,
+                    updated_at: n as i64,
+                    workspace: None,
+                    pr: None,
+                    sidebar: Default::default(),
+                    machine: None,
+                    forked_from: None,
+                })
+                .collect(),
+        }),
+    });
+    state
+}
+
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -87,44 +130,7 @@ fn a_keystroke_filters_ten_thousand_items_in_under_a_millisecond() {
     ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it palette::"
 )]
 fn the_palette_opens_in_one_frame_over_ten_thousand_threads() {
-    let mut state = State::default();
-    state.apply(Update::Stream {
-        topic: Topic::Shell,
-        item: StreamItem::Shell(ShellSnapshot {
-            seq: Seq(1),
-            default_runtime_mode: Default::default(),
-            projects: vec![Project {
-                trust: Default::default(),
-                id: "p".into(),
-                name: "ftll".into(),
-                path: "/src/ftll".into(),
-                created_at: 0,
-                sidebar: Default::default(),
-                checkouts: Vec::new(),
-            }],
-            threads: (0..ITEMS)
-                .map(|n| Thread {
-                    runtime_mode: Default::default(),
-                    grants: Vec::new(),
-                    project_config: true,
-                    id: format!("t{n}").as_str().into(),
-                    project: "p".into(),
-                    title: title(n),
-                    backend: "opencode".into(),
-                    model: None,
-                    variant: None,
-                    status: Default::default(),
-                    created_at: 0,
-                    updated_at: n as i64,
-                    workspace: None,
-                    pr: None,
-                    sidebar: Default::default(),
-                    machine: None,
-                    forked_from: None,
-                })
-                .collect(),
-        }),
-    });
+    let state = shell(ITEMS);
     let env = Env {
         system_dark: true,
         scale: 2.0,
@@ -161,4 +167,58 @@ fn the_palette_opens_in_one_frame_over_ten_thousand_threads() {
     assert!(!rt.state.palette.shown.is_empty());
     assert!(typed < Duration::from_millis(1), "a keystroke took {typed:?}");
     eprintln!("open {open:?}, keystroke {typed:?}");
+}
+
+/// Opening the palette over 50,000 threads after the shell changed, which builds its items and
+/// index again: from the key to the frame that draws it, under one 120 Hz frame. It was 10.5 to
+/// 17 ms (main b96795b): a scan of the projects twice per thread, a key made per item to check
+/// the recents, every project name copied per thread, and folding case a character at a time.
+/// The best of three opens, each after a thread's status changed.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it palette::"
+)]
+fn the_palette_opens_in_one_frame_over_fifty_thousand_threads_after_a_change() {
+    const THREADS: usize = 50_000;
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(shell(THREADS), ftll_ui::view, (1440.0, 900.0), env);
+    rt.on_key = Some(app::on_key);
+    rt.poll = Some(app::poll);
+    rt.frame(0.0);
+    let best = (0..3u64)
+        .map(|n| {
+            let change = Update::Stream {
+                topic: Topic::Shell,
+                item: StreamItem::Event(ftll_protocol::EventRecord {
+                    seq: Seq(2 + n),
+                    at: 0,
+                    event: ftll_protocol::Event::ThreadStatusChanged {
+                        thread: format!("t{}", n * 997).as_str().into(),
+                        status: ftll_protocol::ThreadStatus::Running,
+                    },
+                }),
+            };
+            rt.update(move |s, _| s.apply(change));
+            rt.frame(1.0 / 60.0);
+            let started = Instant::now();
+            rt.update(|s, tx| s.open_palette(tx));
+            rt.frame(1.0 / 60.0);
+            let took = started.elapsed();
+            assert!(
+                rt.find("palette-query").is_some(),
+                "drawn in the frame that opened it"
+            );
+            assert!(rt.state.palette.items.len() >= THREADS, "every thread is an item");
+            rt.update(|s, _| s.close_palette());
+            rt.frame(1.0 / 60.0);
+            took
+        })
+        .min()
+        .unwrap();
+    eprintln!("open over {THREADS} threads after a change: {best:?}");
+    assert!(best < Duration::from_micros(8_333), "opening took {best:?}");
 }

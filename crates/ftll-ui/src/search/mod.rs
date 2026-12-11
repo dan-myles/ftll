@@ -281,7 +281,7 @@ pub fn palette_items(s: &State) -> Vec<crate::palette::Item> {
         .map(|(n, hit)| crate::palette::Item {
             pick: crate::palette::Pick::Message(n),
             label: hit.snippet.clone().unwrap_or_else(|| hit.title.clone()),
-            kind: hit.title.clone(),
+            kind: hit.title.as_str().into(),
             status: None,
             section: crate::palette::Section::Messages,
         })

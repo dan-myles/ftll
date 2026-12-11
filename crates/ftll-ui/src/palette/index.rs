@@ -91,6 +91,11 @@ impl Index {
 
 /// Appends `text` lowercased, for matching without case.
 pub fn fold_into(out: &mut Vec<u8>, text: &str) {
+    // Most names are ASCII: lowercase them a byte at a time, without decoding.
+    if text.is_ascii() {
+        out.extend(text.bytes().map(|b| b.to_ascii_lowercase()));
+        return;
+    }
     for c in text.chars() {
         if c.is_ascii() {
             out.push(c.to_ascii_lowercase() as u8);

@@ -51,6 +51,22 @@ impl Pick {
             Pick::Message(n) => format!("message:{n}"),
         }
     }
+
+    /// Whether [`Self::key`] is `key`, without making the key: every item is checked against the
+    /// recents each time the items are built.
+    pub fn is(&self, key: &str) -> bool {
+        let Some((kind, rest)) = key.split_once(':') else {
+            return false;
+        };
+        match self {
+            Pick::Thread(id) => kind == "thread" && rest == id.as_str(),
+            Pick::Project(id) => kind == "project" && rest == id.as_str(),
+            Pick::Action(i) => kind == "action" && rest == registry()[*i].id,
+            Pick::Machine(id) => kind == "machine" && rest == id.as_str(),
+            Pick::Swarm(id) => kind == "swarm" && rest == id.as_str(),
+            Pick::Message(n) => kind == "message" && rest == n.to_string(),
+        }
+    }
 }
 
 /// The headings items sit under.
@@ -88,7 +104,8 @@ pub struct Item {
     pub pick: Pick,
     pub label: String,
     /// What it is, to the right of its name: a thread's project, an action's group.
-    pub kind: String,
+    /// Shared: every thread of a project names the same project.
+    pub kind: std::rc::Rc<str>,
     pub status: Option<Status>,
     pub section: Section,
 }
@@ -160,7 +177,16 @@ fn status(thread: &ftll_protocol::Thread) -> Option<Status> {
 /// Every item the palette can show now, in its natural order.
 pub fn items(s: &State) -> Vec<Item> {
     let shell = &s.store.shell;
-    let project = |id: &ProjectId| shell.projects.iter().find(|p| &p.id == id);
+    // Each project found once, not twice per thread by a scan, with its name shared by its threads.
+    let mut projects: std::collections::HashMap<&ProjectId, (&ftll_protocol::Project, std::rc::Rc<str>)> =
+        std::collections::HashMap::with_capacity(shell.projects.len());
+    for p in &shell.projects {
+        projects
+            .entry(&p.id)
+            .or_insert_with(|| (p, p.name.as_str().into()));
+    }
+    let project = |id: &ProjectId| projects.get(id).map(|(p, _)| *p);
+    let no_project: std::rc::Rc<str> = "".into();
     let mut out = Vec::with_capacity(shell.threads.len() + shell.projects.len() + registry().len());
     for t in &shell.threads {
         if t.sidebar.shelf == ftll_protocol::Shelf::Archived
@@ -172,7 +198,9 @@ pub fn items(s: &State) -> Vec<Item> {
         out.push(Item {
             pick: Pick::Thread(t.id.clone()),
             label: t.title.clone(),
-            kind: project(&t.project).map_or_else(String::new, |p| p.name.clone()),
+            kind: projects
+                .get(&t.project)
+                .map_or_else(|| no_project.clone(), |(_, name)| name.clone()),
             status: status(t),
             section: if waits { Section::Waiting } else { Section::Threads },
         });
@@ -235,8 +263,7 @@ impl Palette {
     fn rebuild(&mut self, items: Vec<Item>) {
         self.index.clear();
         for item in &items {
-            let key = item.pick.key();
-            let recent = self.recents.iter().position(|r| *r == key);
+            let recent = self.recents.iter().position(|r| item.pick.is(r));
             let lift = recent.map_or(0, |at| ((RECENTS - at) * 15) as u32)
                 + if item.section == Section::Waiting { 40 } else { 0 };
             self.index.push(&item.label, &item.kind, lift);

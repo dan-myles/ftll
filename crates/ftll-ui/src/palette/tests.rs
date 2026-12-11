@@ -144,3 +144,31 @@ fn the_palette_opens_in_a_frame_filters_runs_and_remembers() {
     command_k(&mut rt);
     assert!(!rt.state.palette.open);
 }
+
+/// Recents are matched without making each item's key (Q2): a pick is its own key and no other.
+#[test]
+fn a_pick_is_its_key_and_no_other() {
+    use super::Pick;
+    let picks = [
+        Pick::Thread("t:1".into()),
+        Pick::Thread("t".into()),
+        Pick::Project("t:1".into()),
+        Pick::Action(0),
+        Pick::Action(1),
+        Pick::Machine("m".into()),
+        Pick::Swarm("t:1".into()),
+        Pick::Message(3),
+    ];
+    for (i, a) in picks.iter().enumerate() {
+        for (j, b) in picks.iter().enumerate() {
+            assert_eq!(
+                a.is(&b.key()),
+                i == j,
+                "{:?} against the key of {:?}",
+                a.key(),
+                b.key()
+            );
+        }
+    }
+    assert!(!Pick::Thread("t".into()).is("thread"));
+}
