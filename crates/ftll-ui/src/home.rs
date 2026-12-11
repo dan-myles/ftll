@@ -106,18 +106,9 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 /// Where things stand, the one action, and the three lists.
 fn overview(s: &State, th: &Theme) -> El {
     let shell = &s.store.shell;
-    // Each list keeps its threads' places in the shell: a place is the tie-break a stable sort by
-    // time would keep, and tells in O(1) whether a thread is in another list. With 50,000 threads,
-    // asking each list whether it held a thread cost seconds a redraw.
-    let listed: Vec<(usize, &Thread)> = shell
-        .threads
-        .iter()
-        .enumerate()
-        .filter(|(_, t)| {
-            t.sidebar.shelf != ftll_protocol::Shelf::Archived && !s.sidebar.hidden.contains(&t.id)
-        })
-        .collect();
-    // What waits on you, from the one source the rail's and the dock's badges read.
+    // One pass over the threads. Every list keeps only its newest few and a count, as that is all
+    // it shows. A thread's place in the shell breaks ties in time, as the stable sort that came
+    // before did, and tells in O(1) whether a thread waits; waiting's ties keep the Inbox's order.
     let index = crate::sidebar::list::index(s);
     let mut waits_at = vec![false; shell.threads.len()];
     for &at in &index.waiting {
@@ -125,57 +116,67 @@ fn overview(s: &State, th: &Theme) -> El {
             *w = true;
         }
     }
-    let mut waiting: Vec<(usize, &Thread)> = index
+    let mut waiting = Newest::default();
+    for (i, t) in index
         .waiting
         .iter()
-        .filter_map(|&at| Some((at, shell.threads.get(at)?)))
-        .collect();
+        .filter_map(|&at| shell.threads.get(at))
+        .enumerate()
+    {
+        waiting.push(i, t);
+    }
     let swarms: Vec<&crate::sidebar::orchestrators::Orchestrator> =
         s.orchestrators.iter().filter(|o| o.waits()).collect();
     let waits = crate::sidebar::list::waiting_on_you(s);
-    // A failed thread isn't waiting on you: its own group, outside the headline's count.
-    let failed_ = |t: &Thread| Glance::of(t) == Some(Glance::Failed);
-    let running_ = |t: &Thread| t.status == ThreadStatus::Running;
-    let mut failed: Vec<(usize, &Thread)> = listed.iter().copied().filter(|(_, t)| failed_(t)).collect();
-    let mut running: Vec<(usize, &Thread)> = listed.iter().copied().filter(|(_, t)| running_(t)).collect();
-    let mut recent: Vec<(usize, &Thread)> = listed
-        .iter()
-        .copied()
-        .filter(|&(at, t)| !waits_at[at] && !running_(t) && !failed_(t))
-        .collect();
-    // Newest first. Running is sorted whole (its machines are named in its order); the others
-    // show their first few and a count, so only those few are put in order.
-    let newest = |&(at, t): &(usize, &Thread)| (std::cmp::Reverse(t.updated_at), at);
-    // Waiting keeps the Inbox's order between threads of the same time, as a stable sort does.
-    waiting.sort_by_key(|(_, t)| std::cmp::Reverse(t.updated_at));
-    running.sort_by_key(newest);
-    for threads in [&mut failed, &mut recent] {
-        if threads.len() > LISTED {
-            threads.select_nth_unstable_by_key(LISTED - 1, newest);
+    let (mut listed, mut running) = (0, Newest::default());
+    // Each machine a thread runs on, at its newest running thread: the order the sorted list of
+    // running threads would name them in.
+    let mut on: std::collections::HashMap<&ftll_protocol::MachineId, (std::cmp::Reverse<i64>, usize)> =
+        std::collections::HashMap::new();
+    let (mut failed, mut recent) = (Newest::default(), Newest::default());
+    for (at, t) in shell.threads.iter().enumerate() {
+        if t.sidebar.shelf == ftll_protocol::Shelf::Archived || s.sidebar.hidden.contains(&t.id) {
+            continue;
         }
-        let shown = threads.len().min(LISTED);
-        threads[..shown].sort_by_key(newest);
+        listed += 1;
+        // A failed thread isn't waiting on you: its own group, outside the headline's count.
+        let failing = Glance::of(t) == Some(Glance::Failed);
+        if failing {
+            failed.push(at, t);
+        }
+        if t.status == ThreadStatus::Running {
+            running.push(at, t);
+            if let Some(machine) = &t.machine {
+                let key = (std::cmp::Reverse(t.updated_at), at);
+                on.entry(machine)
+                    .and_modify(|k| *k = (*k).min(key))
+                    .or_insert(key);
+            }
+        } else if !failing && !waits_at[at] {
+            recent.push(at, t);
+        }
     }
-    let [waiting, running, failed, recent] =
-        [waiting, running, failed, recent].map(|l| l.into_iter().map(|(_, t)| t).collect::<Vec<&Thread>>());
-    // The machines the running threads are on, home first.
-    // The other machines the running threads are on; this one goes without saying.
+    // The other machines the running threads are on, newest first; this one goes without saying.
+    let mut on: Vec<_> = on.into_iter().collect();
+    on.sort_unstable_by_key(|&(_, key)| key);
     let mut machines: Vec<String> = Vec::new();
-    for t in &running {
-        if let Some(name) = machine_of(s, t)
+    for (machine, _) in on {
+        if let Some(name) = machine_name(s, machine)
             && !machines.contains(&name)
         {
             machines.push(name);
         }
     }
-    let headline = match (waits, running.len()) {
+    let (waiting_count, running_count) = (waiting.count, running.count);
+    let (waiting, running) = (waiting.threads(), running.threads());
+    let headline = match (waits, running_count) {
         (0, 0) => "All quiet".to_owned(),
         (0, n) => format!("{} working", plural(n, "agent", "agents")),
         (n, _) => format!("{n} waiting on you"),
     };
     let mut standing = Vec::new();
-    if !running.is_empty() && !waiting.is_empty() {
-        standing.push(format!("{} working", plural(running.len(), "agent", "agents")));
+    if running_count > 0 && waiting_count > 0 {
+        standing.push(format!("{} working", plural(running_count, "agent", "agents")));
     }
     if !machines.is_empty() {
         standing.push(format!("on {}", machines.join(" and ")));
@@ -183,7 +184,7 @@ fn overview(s: &State, th: &Theme) -> El {
     if standing.is_empty() {
         standing.push(format!(
             "{} in {}",
-            plural(listed.len(), "thread", "threads"),
+            plural(listed, "thread", "threads"),
             plural(
                 shell.projects.iter().filter(|p| !p.sidebar.archived).count(),
                 "project",
@@ -217,45 +218,78 @@ fn overview(s: &State, th: &Theme) -> El {
         );
     let now = s.sidebar.now();
     let mut list = col().key("empty").w_full().max_w(size::MEASURE).child(head);
-    let sections: [(&str, &'static rune::Icon, &str, &[&Thread]); 4] = [
-        ("home-waiting", &icon::INBOX, "Waiting on you", &waiting),
-        ("home-running", &icon::SERVER, "Running", &running),
-        ("home-failed", &icon::X, "Failed", &failed),
-        ("home-recent", &icon::CLOCK, "Recent", &recent),
+    let (failed_count, recent_count) = (failed.count, recent.count);
+    let (failed, recent) = (failed.threads(), recent.threads());
+    // Each section: what it shows first, and how many it holds.
+    let sections: [(&str, &'static rune::Icon, &str, &[&Thread], usize); 4] = [
+        (
+            "home-waiting",
+            &icon::INBOX,
+            "Waiting on you",
+            &waiting,
+            waiting_count,
+        ),
+        ("home-running", &icon::SERVER, "Running", &running, running_count),
+        ("home-failed", &icon::X, "Failed", &failed, failed_count),
+        ("home-recent", &icon::CLOCK, "Recent", &recent, recent_count),
     ];
-    for (key, glyph, name, threads) in sections {
+    for (key, glyph, name, threads, count) in sections {
         // Swarms that wait lead Waiting on you; its count is the badges' count.
         let swarm_rows = if key == "home-waiting" {
             swarms.as_slice()
         } else {
             &[]
         };
-        if threads.is_empty() && swarm_rows.is_empty() {
+        if count == 0 && swarm_rows.is_empty() {
             continue;
         }
-        list = list.child(
-            parts::pane_heading(th, key, glyph, name, Some(threads.len() + swarm_rows.len())).mt(space::X8),
-        );
+        list = list
+            .child(parts::pane_heading(th, key, glyph, name, Some(count + swarm_rows.len())).mt(space::X8));
         for swarm in swarm_rows {
             list = list.child(swarm_row(th, swarm));
         }
         for thread in threads.iter().take(LISTED) {
             list = list.child(row_for(s, th, thread, now));
         }
-        if threads.len() > LISTED {
-            list = list.child(
-                row().w_full().min_h(size::ROW).px(space::X2).center_y().child(
-                    text::line(
-                        th,
-                        format!("{} more in the sidebar", threads.len() - LISTED),
-                        text::UI,
-                    )
-                    .color(th.ink3),
-                ),
-            );
+        if count > LISTED {
+            list = list.child(row().w_full().min_h(size::ROW).px(space::X2).center_y().child(
+                text::line(th, format!("{} more in the sidebar", count - LISTED), text::UI).color(th.ink3),
+            ));
         }
     }
     list
+}
+
+/// The newest [`LISTED`] threads of a list, newest first (a tie goes to the earlier place in the
+/// shell), and how many the list holds.
+#[derive(Default)]
+struct Newest<'a> {
+    shown: Vec<(std::cmp::Reverse<i64>, usize, &'a Thread)>,
+    count: usize,
+}
+
+impl<'a> Newest<'a> {
+    fn push(&mut self, at: usize, thread: &'a Thread) {
+        self.count += 1;
+        let key = (std::cmp::Reverse(thread.updated_at), at);
+        if self.shown.len() == LISTED
+            && self
+                .shown
+                .last()
+                .is_some_and(|&(time, place, _)| key >= (time, place))
+        {
+            return;
+        }
+        let i = self
+            .shown
+            .partition_point(|&(time, place, _)| (time, place) < key);
+        self.shown.insert(i, (key.0, key.1, thread));
+        self.shown.truncate(LISTED);
+    }
+
+    fn threads(&self) -> Vec<&'a Thread> {
+        self.shown.iter().map(|&(.., t)| t).collect()
+    }
 }
 
 /// A swarm that waits on you: its name with the waiting mark, then why. Opens its page.
@@ -331,9 +365,52 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64) -> El {
 
 /// The machine a thread runs on, when it isn't this one.
 fn machine_of(s: &State, thread: &Thread) -> Option<String> {
-    let machine = thread.machine.as_ref()?;
+    machine_name(s, thread.machine.as_ref()?)
+}
+
+/// A machine's name, unless it is this one.
+fn machine_name(s: &State, machine: &ftll_protocol::MachineId) -> Option<String> {
     match crate::machines::home(s) {
         Some(home) if home == machine => None,
         _ => Some(crate::machines::name_of(s, machine)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LISTED, Newest};
+    use ftll_protocol::Thread;
+
+    /// The few a list shows are the newest a stable sort by time would show first, ties to the
+    /// earlier place, for lists shorter and longer than what it shows, with many ties.
+    #[test]
+    fn newest_keeps_what_a_sort_shows() {
+        let mut rng = 0x9E37_79B9_7F4A_7C15u64;
+        for len in [0, 1, LISTED - 1, LISTED, LISTED + 1, 40, 300] {
+            let threads: Vec<Thread> = (0..len)
+                .map(|n| {
+                    rng ^= rng << 13;
+                    rng ^= rng >> 7;
+                    rng ^= rng << 17;
+                    let mut t: Thread = serde_json::from_value(serde_json::json!({
+                        "id": format!("t{n}"), "project": "p", "title": "", "backend": "opencode",
+                        "created_at": 0, "updated_at": (rng % 7) as i64, "status": "idle",
+                    }))
+                    .unwrap();
+                    t.title = format!("{n}");
+                    t
+                })
+                .collect();
+            let mut newest = Newest::default();
+            for (at, t) in threads.iter().enumerate() {
+                newest.push(at, t);
+            }
+            let mut sorted: Vec<&Thread> = threads.iter().collect();
+            sorted.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
+            sorted.truncate(LISTED);
+            let ids = |l: &[&Thread]| l.iter().map(|t| t.id.to_string()).collect::<Vec<_>>();
+            assert_eq!(ids(&newest.threads()), ids(&sorted), "{len} threads");
+            assert_eq!(newest.count, len);
+        }
     }
 }

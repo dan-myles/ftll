@@ -574,6 +574,7 @@ fn big_shell(threads: usize) -> State {
     ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --lib a_sidebar_of_500_threads"
 )]
 fn a_sidebar_of_500_threads_builds_in_under_2_ms() {
+    let _alone = budget_alone();
     let s = big_shell(500);
     let th = theme::Theme::new(true);
     for _ in 0..3 {
@@ -590,6 +591,13 @@ fn a_sidebar_of_500_threads_builds_in_under_2_ms() {
         .unwrap();
     println!("sidebar with 500 threads builds in {each:?}");
     assert!(each.as_secs_f64() < 0.002, "took {each:?}");
+}
+
+/// Wall-clock budgets in this module run one at a time: run side by side in one test process,
+/// they measure each other.
+fn budget_alone() -> std::sync::MutexGuard<'static, ()> {
+    static BUDGET: Mutex<()> = Mutex::new(());
+    BUDGET.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The median of `n` frames, each after `step` changes the state or input: the CPU work of one
@@ -616,6 +624,7 @@ fn median_frame(rt: &mut Runtime<State>, n: usize, mut step: impl FnMut(&mut Run
     ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --lib frames_over_a_huge_sidebar -- --nocapture"
 )]
 fn frames_over_a_huge_sidebar_stay_under_2_ms() {
+    let _alone = budget_alone();
     for n in [10_000, 50_000] {
         let env = Env {
             system_dark: true,
@@ -673,24 +682,140 @@ fn frames_over_a_huge_sidebar_stay_under_2_ms() {
 }
 
 /// Shell events over a huge sidebar, from the event arriving to the frame that paints it, median
-/// of 21:
+/// of 21, at 10,000 and 50,000 threads:
 ///
 /// - the thread on top changing status, as the thread at work does all the time: its row redraws
-///   and the list keeps its index (no re-sort, no new keys for the virtual rows). Under one 120 Hz
-///   frame at 10,000 and 50,000 threads.
-/// - a thread far down starting a run, which moves its row to the top of its project and rebuilds
-///   the list. Under one frame at 10,000; at 50,000 it is about 20 ms, and the guard here is two
-///   60 Hz frames until the list moves a row without a rebuild.
+///   and the list keeps its index (no re-sort, no new keys for the virtual rows);
+/// - an idle thread far down starting a run: its row moves to the top of its project inside the
+///   list, which isn't built again;
+/// - a thread that needs you starting a run, which takes it out of the Inbox: the list is built
+///   again.
 ///
-/// Both were 97 ms at 10,000 threads and 4.1 s at 50,000 (main 10156ed): every event rebuilt the
-/// list, and the home's Recent list asked every waiting, running and failed thread whether it was
-/// each listed thread.
+/// At 10,000 threads all three are under one 120 Hz frame. At 50,000 the first is; the second is
+/// 8 to 10 ms, about half of it Rune giving all 50,000 virtual rows their keys again (owned strings,
+/// whatever the list hands it) and A1's motion, so its budget is one 60 Hz frame until Rune can
+/// re-key a moved row alone; the third rebuilds the list, about 20 ms, under two 60 Hz frames. All
+/// were 97 ms at 10,000 threads and 4.1 s at 50,000 (main 10156ed); the second was 19 ms at 50,000
+/// (main 40e69e8).
 #[test]
 #[cfg_attr(
     debug_assertions,
     ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --lib shell_events_over -- --nocapture"
 )]
 fn shell_events_over_a_huge_sidebar_paint_within_a_frame() {
+    let _alone = budget_alone();
+    #[derive(Clone, Copy, PartialEq)]
+    enum Case {
+        TopStatus,
+        IdleStarts,
+        WaitingStarts,
+    }
+    let mut over = Vec::new();
+    for n in [10_000, 50_000] {
+        for case in [Case::TopStatus, Case::IdleStarts, Case::WaitingStarts] {
+            // The median of three runs' medians: one stall on a loaded machine moves one run.
+            let run = || {
+                let env = Env {
+                    system_dark: true,
+                    scale: 2.0,
+                };
+                let mut rt = Runtime::new(big_shell(n), view, (1440.0, 904.0), env);
+                rt.frame(0.0);
+                rt.settle_all();
+                rt.frame(1.0 / 60.0);
+                let (changes, moves) = (rt.state.sidebar.list.changes(), rt.state.sidebar.list.moves());
+                // `big_shell` gives thread i the status i % 4: idle, running, waiting, failed.
+                let far = |i: u64, status: usize| format!("t{}", n - 4 + status - (i as usize) * 36);
+                let mut took: Vec<f64> = (0..21u64)
+                    .map(|i| {
+                        let event = match case {
+                            Case::TopStatus => Event::ThreadStatusChanged {
+                                thread: rt.state.store.shell.threads[0].id.clone(),
+                                status: if i % 2 == 0 {
+                                    ThreadStatus::Running
+                                } else {
+                                    ThreadStatus::Idle
+                                },
+                            },
+                            Case::IdleStarts | Case::WaitingStarts => Event::RunStarted {
+                                run: ftll_protocol::Run {
+                                    id: format!("r{i}").as_str().into(),
+                                    thread: far(i, if case == Case::IdleStarts { 0 } else { 2 })
+                                        .as_str()
+                                        .into(),
+                                    status: ftll_protocol::RunStatus::Running,
+                                    started_at: 0,
+                                    ended_at: None,
+                                },
+                            },
+                        };
+                        let update = Update::Stream {
+                            topic: Topic::Shell,
+                            item: StreamItem::Event(EventRecord {
+                                seq: Seq(10 + i),
+                                at: 1_000_000 + i as i64,
+                                event,
+                            }),
+                        };
+                        let started = Instant::now();
+                        rt.update(move |s, _| s.apply(update));
+                        rt.frame(1.0 / 60.0);
+                        started.elapsed().as_secs_f64() * 1000.0
+                    })
+                    .collect();
+                let list = &rt.state.sidebar.list;
+                match case {
+                    // The first event moved the top thread's time on, from its place on top.
+                    Case::TopStatus => assert!(
+                        list.changes() <= changes + 1,
+                        "{n} threads: the top thread's status changes rebuilt the list"
+                    ),
+                    Case::IdleStarts => {
+                        assert_eq!(rt.state.store.shell.threads[0].id.to_string(), far(20, 0));
+                        assert_eq!(
+                            list.moves() - moves,
+                            21,
+                            "{n} threads: every idle start moved a row"
+                        );
+                    }
+                    Case::WaitingStarts => assert_eq!(list.moves(), moves, "leaving the Inbox rebuilds"),
+                }
+                took.sort_by(f64::total_cmp);
+                took[took.len() / 2]
+            };
+            let mut medians = [run(), run(), run()];
+            medians.sort_by(f64::total_cmp);
+            let median = medians[1];
+            let what = match case {
+                Case::TopStatus => "the top row's status",
+                Case::IdleStarts => "an idle thread starting a run",
+                Case::WaitingStarts => "a waiting thread starting a run",
+            };
+            println!("{n} threads, {what}: {median:.2} ms (median of three runs of 21)");
+            let budget = match (case, n) {
+                (Case::WaitingStarts, 50_000) => 33.3,
+                (Case::IdleStarts, 50_000) => 16.7,
+                _ => 8.33,
+            };
+            if median >= budget {
+                over.push(format!("{n} threads, {what}: {median:.2} ms"));
+            }
+        }
+    }
+    assert!(over.is_empty(), "{}", over.join("; "));
+}
+
+/// A1's motion over a huge sidebar: after a shell event (the top thread starting to wait, or a
+/// thread far down starting a run), the frames that draw its rows rising in, its words
+/// cross-fading and its counts rolling, until the window rests. Each is under DESIGN §7.1's 2 ms
+/// CPU p99 at 10,000 and 50,000 threads (0.6 ms at p99 when A1 landed, 7a941a0).
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --lib motion_after_shell_events -- --nocapture"
+)]
+fn motion_after_shell_events_over_a_huge_sidebar_stays_under_2_ms() {
+    let _alone = budget_alone();
     let mut over = Vec::new();
     for n in [10_000, 50_000] {
         for moves in [false, true] {
@@ -701,78 +826,76 @@ fn shell_events_over_a_huge_sidebar_paint_within_a_frame() {
             let mut rt = Runtime::new(big_shell(n), view, (1440.0, 904.0), env);
             rt.frame(0.0);
             rt.settle_all();
-            rt.frame(1.0 / 60.0);
-            let changes = rt.state.sidebar.list.changes();
-            let mut took: Vec<f64> = (0..21u64)
-                .map(|i| {
-                    let event = if moves {
-                        // Threads far down the list, each moving to the top of its project.
-                        Event::RunStarted {
-                            run: ftll_protocol::Run {
-                                id: format!("r{i}").as_str().into(),
-                                thread: format!("t{}", n - 1 - (i as usize) * 37).as_str().into(),
-                                status: ftll_protocol::RunStatus::Running,
-                                started_at: 0,
-                                ended_at: None,
-                            },
-                        }
-                    } else {
-                        let top = rt.state.store.shell.threads[0].id.clone();
-                        Event::ThreadStatusChanged {
-                            thread: top,
-                            status: if i % 2 == 0 {
-                                ThreadStatus::Running
-                            } else {
-                                ThreadStatus::Idle
-                            },
-                        }
-                    };
-                    let update = Update::Stream {
-                        topic: Topic::Shell,
-                        item: StreamItem::Event(EventRecord {
-                            seq: Seq(10 + i),
-                            at: 1_000_000 + i as i64,
-                            event,
-                        }),
-                    };
+            rt.frame(1.0 / 120.0);
+            let mut frames = Vec::new();
+            for i in 0..6u64 {
+                let event = if moves {
+                    Event::RunStarted {
+                        run: ftll_protocol::Run {
+                            id: format!("r{i}").as_str().into(),
+                            thread: format!("t{}", n - 4 - (i as usize) * 36).as_str().into(),
+                            status: ftll_protocol::RunStatus::Running,
+                            started_at: 0,
+                            ended_at: None,
+                        },
+                    }
+                } else {
+                    Event::ThreadStatusChanged {
+                        thread: rt.state.store.shell.threads[0].id.clone(),
+                        status: if i % 2 == 0 {
+                            ThreadStatus::NeedsApproval
+                        } else {
+                            ThreadStatus::Running
+                        },
+                    }
+                };
+                let update = Update::Stream {
+                    topic: Topic::Shell,
+                    item: StreamItem::Event(EventRecord {
+                        seq: Seq(10 + i),
+                        at: 1_000_000 + i as i64,
+                        event,
+                    }),
+                };
+                rt.update(move |s, _| s.apply(update));
+                rt.frame(1.0 / 120.0);
+                // Every frame the event's motion draws, at 120 Hz, until the window rests.
+                for _ in 0..240 {
                     let started = Instant::now();
-                    rt.update(move |s, _| s.apply(update));
-                    rt.frame(1.0 / 60.0);
-                    started.elapsed().as_secs_f64() * 1000.0
-                })
-                .collect();
-            if moves {
-                let top = rt.state.store.shell.threads[0].id.to_string();
-                assert_eq!(
-                    top,
-                    format!("t{}", n - 1 - 20 * 37),
-                    "the last thread moved to the top"
-                );
-            } else {
-                // The first event moved the top thread's time on, from its place on top.
-                assert!(
-                    rt.state.sidebar.list.changes() <= changes + 1,
-                    "{n} threads: the top thread's status changes rebuilt the list"
-                );
+                    let animating = rt.frame(1.0 / 120.0);
+                    frames.push(started.elapsed().as_secs_f64() * 1000.0);
+                    if !animating && rt.next_wake().is_none() {
+                        break;
+                    }
+                }
             }
-            took.sort_by(f64::total_cmp);
-            let median = took[took.len() / 2];
+            assert!(
+                frames.len() > 30,
+                "{n} threads: the events drew motion ({} frames)",
+                frames.len()
+            );
+            frames.sort_by(f64::total_cmp);
+            let p99 = frames[(frames.len() - 1) * 99 / 100];
             let what = if moves {
-                "a row moving to the top"
+                "a row moving"
             } else {
-                "the top row's status"
+                "a row changing state"
             };
-            println!("{n} threads, {what}: {median:.2} ms (median of 21)");
-            let budget = if moves && n == 50_000 { 33.3 } else { 8.33 };
-            if median >= budget {
-                over.push(format!("{n} threads, {what}: {median:.2} ms"));
+            println!(
+                "{n} threads, {what}: {} motion frames, p50 {:.2} ms, p99 {p99:.2} ms",
+                frames.len(),
+                frames[frames.len() / 2]
+            );
+            if p99 >= 2.0 {
+                over.push(format!("{n} threads, {what}: p99 {p99:.2} ms"));
             }
         }
     }
     assert!(over.is_empty(), "{}", over.join("; "));
 }
 
-/// A shell event that leaves its thread where the list has it keeps the list's index (Q2): random
+/// A shell event that leaves its thread where the list has it keeps the list's index, and one that
+/// lifts it to the top of its section moves its row in the list (Q2): random
 /// runs, statuses, titles and unread marks on threads at the top, at the top of a group and
 /// anywhere, with clocks that sometimes run back, over both views and both groupings with the
 /// folds open. After every event the list must be the one a build from scratch makes, and a third
@@ -794,7 +917,8 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
                 &a.order,
                 &a.waiting,
                 &a.snoozed,
-                &a.settled
+                &a.settled,
+                &a.heights
             )
         ) == format!(
             "{:?}",
@@ -806,11 +930,12 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
                 &b.order,
                 &b.waiting,
                 &b.snoozed,
-                &b.settled
+                &b.settled,
+                &b.heights
             )
         )
     };
-    let (mut kept, mut events) = (0, 0);
+    let (mut kept, mut events, mut moved, mut moves) = (0, 0, 0, 0);
     for seed in 0..24u64 {
         let mut rng = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut next = move |n: usize| {
@@ -828,6 +953,10 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
             Grouping::Time
         };
         s.sidebar.open_folds.extend([Fold::Snoozed, Fold::Settled]);
+        // One-line rows, where a thread that waits or failed is taller: rows of different heights.
+        if seed % 4 >= 2 {
+            s.sidebar.bare = crate::sidebar::threads::Bare::Single;
+        }
         let mut at = 400_000i64;
         for step in 0..300u64 {
             let shell = &s.store.shell.threads;
@@ -868,6 +997,7 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
                 },
             };
             let before = s.sidebar.list.changes();
+            let moves_before = s.sidebar.list.moves();
             let top = s.store.shell.threads[0].id == thread;
             drop(list::index(&s));
             s.apply(Update::Stream {
@@ -881,6 +1011,9 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
             if top {
                 events += 1;
                 kept += usize::from(s.sidebar.list.changes() == before);
+            } else {
+                moves += 1;
+                moved += usize::from(s.sidebar.list.moves() > moves_before);
             }
             let current = list::index(&s);
             let fresh = list::built_fresh(&s);
@@ -891,6 +1024,11 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
         }
     }
     println!("{kept} of {events} events on the top thread kept the list");
+    println!("{moved} of {moves} events on other threads moved a row in the list");
+    assert!(
+        moved * 8 > moves,
+        "{moved} of {moves} events on other threads moved a row in the list"
+    );
     assert!(
         kept * 3 > events,
         "{kept} of {events} events on the top thread kept the list"

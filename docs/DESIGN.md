@@ -540,7 +540,8 @@ Rule: nothing per frame, per delta or per item may cost the whole transcript or 
 thread list. The transcript's timeline rebuilds from the turn a change reached
 (`thread::timeline`, a full build from scratch checks every partial one in debug builds). A
 shell event that leaves its thread where the sidebar has it keeps the list's index, and only the
-thread's row redraws (`sidebar::list::Keep`, held to a rebuild by a seeded simulation). The sidebar
+thread's row redraws; one that lifts it to the top of its section moves its row inside the list
+(`sidebar::list::Keep`, both held to a rebuild by a seeded simulation). The sidebar
 budgets: `cargo test --release -p ftll-ui --lib sidebar::`. The palette's: `cargo test --release -p ftll-ui --test it
 palette::`.
 
@@ -555,8 +556,10 @@ Release, headless, 1440×900@2x, Apple M5 Max shared with other builds (load ave
 | Scroll frame | 5,000 turns | p99 1.5 ms | same |
 | Palette open / keystroke | 50,000 threads | 12.5 / 4.3 ms | same |
 | Palette open after a shell change, key to painted | 50,000 threads | 10.5 to 17 ms (main b96795b) | 5.2 to 7.4 ms |
-| The top thread's status changes, to painted | 10,000 / 50,000 threads | 97 ms / 4,103 ms (main 10156ed) | 1.4 to 2.8 / 3.6 to 4.8 ms |
-| A thread moves to the top of its project, to painted | 10,000 / 50,000 threads | 97 ms / 4,103 ms | 3.2 to 4.9 / 18.5 to 19.9 ms (over budget: a move rebuilds the list) |
+| The top thread's status changes, to painted | 10,000 / 50,000 threads | 97 ms / 4,103 ms (main 10156ed) | 1.3 to 2.3 / 2.5 to 3.9 ms |
+| An idle thread starts a run and moves to the top of its project | 10,000 / 50,000 threads | 97 ms / 4,103 ms; 19 ms at 50k (main 40e69e8) | 2.0 to 3.6 / 6.9 to 10 ms (half of it Rune re-keying every virtual row; budget at 50k: one 60 Hz frame) |
+| A waiting thread starts a run and leaves the Inbox (the list is built again) | 10,000 / 50,000 threads | 97 ms / 4,103 ms | 2.9 to 5.3 / 13.8 to 21 ms (guard: 33.3 ms) |
+| A1's motion after those events (rows rising, words cross-fading, counts rolling), each frame | 10,000 / 50,000 threads | (A1, 7a941a0) | p50 0.13 to 0.15 ms, p99 about 0.6 ms |
 
 The daemons (`apps/cli/tests/it/perf.rs`): the real `ftll` binary and a scripted satellite as child
 processes in throwaway data folders, the app's `ftll-client` linked to the commander, one JSON line

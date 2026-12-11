@@ -114,10 +114,12 @@ impl Shell {
 
     fn touch(&mut self, id: &ThreadId, at: i64, change: impl FnOnce(&mut Thread)) {
         if let Some(index) = self.threads.iter().position(|t| &t.id == id) {
-            let mut thread = self.threads.remove(index);
-            change(&mut thread);
+            let thread = &mut self.threads[index];
+            change(thread);
             thread.updated_at = at;
-            self.threads.insert(0, thread);
+            // To the top, in one pass over the threads above it (a remove and an insert at 0
+            // each moved all of them).
+            self.threads[..=index].rotate_right(1);
         }
     }
 

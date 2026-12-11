@@ -79,17 +79,41 @@ pub struct Index {
     pub settled: Vec<usize>,
     /// What it was built from ([`structure`]).
     pub version: u64,
+    /// Each thread row's height without a drag's drop line, found once when the list is built:
+    /// Rune asks every row's height whenever the rows change, and a moved row keeps its own.
+    pub heights: Vec<f32>,
+}
+
+/// Each row's height as [`Index::heights`] keeps it: a thread row's, 0 for the others.
+fn heights(s: &State, items: &[Item]) -> Vec<f32> {
+    items
+        .iter()
+        .map(|item| match *item {
+            Item::Thread { at, .. } => s
+                .store
+                .shell
+                .threads
+                .get(at)
+                .map_or(0.0, |t| threads::row_height(s, t)),
+            _ => 0.0,
+        })
+        .collect()
 }
 
 /// The cached index and the structure it was built for, and a count of the shell's changes that
 /// may move the list's rows ([`Keep`]).
 #[derive(Debug, Default)]
-pub struct Cache(RefCell<Option<Rc<Index>>>, Cell<u64>);
+pub struct Cache(RefCell<Option<Rc<Index>>>, Cell<u64>, Cell<u64>);
 
 impl Cache {
     /// How many shell changes have moved the list's structure so far.
     pub fn changes(&self) -> u64 {
         self.1.get()
+    }
+
+    /// How many of those changes moved a thread's row in the list instead of building it again.
+    pub fn moves(&self) -> u64 {
+        self.2.get()
     }
 }
 
@@ -97,7 +121,9 @@ impl Cache {
 /// index to a rebuild.
 #[cfg(test)]
 pub(crate) fn built_fresh(s: &State) -> Index {
-    build(s, 0, None)
+    let mut built = build(s, 0, None);
+    built.heights = heights(s, &built.items);
+    built
 }
 
 /// What decides the list's rows: everything but selection, hover, drags and overlays. O(1) in the
@@ -119,6 +145,8 @@ pub fn structure(s: &State) -> u64 {
         sidebar.grouping,
         sidebar.view,
         sidebar.section_style,
+        // Rows' heights are kept in the list.
+        sidebar.bare,
     )
         .hash(&mut h);
     // By time, the groups move as the clock does: a minute is fine enough.
@@ -255,12 +283,148 @@ impl Keep {
         first_row && first_in(&index.snoozed) && first_in(&index.settled) && first_waiting
     }
 
+    /// The list after the event moved the thread to the top of the shell, from the list before:
+    /// its row rises to the top of its section (it is the newest there), its place and every
+    /// place it passed shift by one, and nothing else moves, so the threads aren't sorted again
+    /// and only that section's ids are copied. `None` when the move isn't one this can vouch for
+    /// (a ranked thread, a thread in a fold, the queue's Inbox), and the list is built again.
+    fn moved(self, s: &State) -> Option<Index> {
+        let shell = &s.store.shell;
+        let t = shell.threads.first().filter(|t| t.id == self.thread)?;
+        let p = self.at;
+        if p == 0
+            || shell.threads.len() != self.threads
+            || shape(s, t) != self.shape
+            || t.updated_at < self.updated_at
+            || (s.sidebar.view == View::Inbox && s.store.queue.is_some())
+            || self.index.snoozed.contains(&p)
+            || self.index.settled.contains(&p)
+        {
+            return None;
+        }
+        // A place before the event, as it is after: the thread went to the top, and every thread
+        // above it went down one.
+        let place = |q: usize| match q.cmp(&p) {
+            std::cmp::Ordering::Less => q + 1,
+            std::cmp::Ordering::Equal => 0,
+            std::cmp::Ordering::Greater => q,
+        };
+        let by_project = s.sidebar.view != View::Inbox && s.sidebar.grouping == Grouping::Project;
+        if by_project && t.sidebar.rank.is_some() {
+            return None;
+        }
+        // The thread's row and the first row of its section (or, in the Inbox, of its project's
+        // run): it rises there only if it sorts first.
+        let row = self
+            .index
+            .items
+            .iter()
+            .position(|item| matches!(*item, Item::Thread { at, .. } if at == p));
+        // With no row (its group collapsed, the section folded) it may still be in `order`.
+        let row = row?;
+        let Item::Thread { index: n, .. } = self.index.items[row] else {
+            unreachable!("a thread's row")
+        };
+        let top = row - n;
+        if top != row {
+            let Item::Thread { at: first, .. } = self.index.items[top] else {
+                return None;
+            };
+            let first = shell.threads.get(place(first))?;
+            let rises = if by_project {
+                first.sidebar.rank.is_some() || t.updated_at >= first.updated_at
+            } else {
+                t.updated_at >= first.updated_at
+            };
+            if !rises {
+                return None;
+            }
+        }
+        // Waiting is by project, then newest: the thread rises to the top of its project's run.
+        let waiting = match self.index.waiting.iter().position(|&w| w == p) {
+            Some(i) => {
+                let mut top = i;
+                while top > 0
+                    && shell
+                        .threads
+                        .get(place(self.index.waiting[top - 1]))
+                        .is_some_and(|above| above.project == t.project)
+                {
+                    top -= 1;
+                }
+                Some((i, top))
+            }
+            None => None,
+        };
+        // The list is changed in place when nothing else holds it.
+        let cached = s.sidebar.list.0.borrow_mut().take();
+        drop(cached);
+        let mut index = Rc::try_unwrap(self.index).ok()?;
+        for item in &mut index.items {
+            if let Item::Thread { at, .. } = item {
+                *at = place(*at);
+            }
+        }
+        for places in [&mut index.waiting, &mut index.snoozed, &mut index.settled] {
+            for q in places.iter_mut() {
+                *q = place(*q);
+            }
+        }
+        if let Some((i, top)) = waiting {
+            index.waiting[top..=i].rotate_right(1);
+        }
+        {
+            let threads_before = |end: usize| {
+                index.items[..end]
+                    .iter()
+                    .filter(|item| matches!(item, Item::Thread { .. }))
+                    .count()
+            };
+            let (from, to) = (threads_before(top), threads_before(row));
+            index.order[from..=to].rotate_right(1);
+            index.items[top..=row].rotate_right(1);
+            index.keys[top..=row].rotate_right(1);
+            index.heights[top..=row].rotate_right(1);
+            let mut section = None;
+            for (n, item) in index.items[top..=row].iter_mut().enumerate() {
+                if let Item::Thread {
+                    section: s, index: i, ..
+                } = item
+                {
+                    *i = if n == 0 { 0 } else { *i + 1 };
+                    section = Some(*s);
+                }
+            }
+            if let Some(section) = section
+                && let Some(ids) = index.sections.get_mut(section)
+                && !ids.is_empty()
+            {
+                let n = row - top;
+                let mut moved: Vec<ThreadId> = ids.to_vec();
+                moved[..=n].rotate_right(1);
+                *ids = moved.into();
+            }
+        }
+        Some(index)
+    }
+
     /// After the store applied `update`: a shell that changed in a way [`Keep`] can't vouch for
-    /// moves the list's structure, so the index is built again when next asked for.
+    /// moves the list's structure. A thread that moved to the top of its section is moved in the
+    /// list ([`Self::moved`]); otherwise the list is built again when next asked for.
     pub fn after(s: &State, keep: Option<Keep>, changed: bool) {
-        if changed && !keep.is_some_and(|k| k.holds(s)) {
-            let count = &s.sidebar.list.1;
-            count.set(count.get() + 1);
+        if !changed {
+            return;
+        }
+        let keep = match keep {
+            Some(keep) if keep.holds(s) => return,
+            keep => keep,
+        };
+        let count = &s.sidebar.list.1;
+        count.set(count.get() + 1);
+        if let Some(mut index) = keep.and_then(|k| k.moved(s)) {
+            index.version = structure(s);
+            s.sidebar.list.2.set(s.sidebar.list.2.get() + 1);
+            *s.sidebar.list.0.borrow_mut() = Some(Rc::new(index));
         }
     }
 }
@@ -298,7 +462,9 @@ pub fn index(s: &State) -> Rc<Index> {
         return Rc::clone(index);
     }
     let previous = cache.0.borrow().clone();
-    let index = Rc::new(build(s, version, previous.as_deref()));
+    let mut built = build(s, version, previous.as_deref());
+    built.heights = heights(s, &built.items);
+    let index = Rc::new(built);
     *cache.0.borrow_mut() = Some(Rc::clone(&index));
     index
 }
@@ -531,13 +697,15 @@ impl Index {
                     _ => projects::HEADER,
                 }
             }
-            Item::Thread { at, section, index } => {
-                let thread = s.store.shell.threads.get(*at)?;
+            Item::Thread { section, index, .. } => {
+                let base = self.heights.get(i).copied()?;
+                if s.sidebar.drag.is_none() {
+                    return Some(base);
+                }
                 let drop =
                     |at: usize| threads::drop_line_at(s, &self.sections[*section], at).then_some(size::PIXEL);
                 let last = *index + 1 == self.sections[*section].len();
-                threads::row_height(s, thread)
-                    + drop(*index).unwrap_or(0.0)
+                base + drop(*index).unwrap_or(0.0)
                     + if last {
                         drop(*index + 1).unwrap_or(0.0)
                     } else {
