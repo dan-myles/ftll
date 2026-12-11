@@ -139,8 +139,15 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             ),
         );
     }
-    // Motion (A1): a batch's rollup over the agents it fans out to (H10 builds on it).
-    sections.extend(crate::motion::prototype::batch(s, th).map(|b| b.mt(space::X3)));
+    // Batches (H10): its batches as A1's cards, and the way to start one.
+    if hub.enabled {
+        sections.extend(crate::captains::swarm::section(
+            s,
+            th,
+            project,
+            &ftll_protocol::swarm::Owner::Project,
+        ));
+    }
     // Agents: a thread's row each, the state mark at the right, the machine under the title.
     sections.push(parts::pane_heading(
         th,

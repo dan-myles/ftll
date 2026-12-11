@@ -363,7 +363,7 @@ pub fn check(core: &Core, project: &ProjectId, draft: &Draft) -> Result<(), RpcE
         Action::LaunchSwarm { .. } => {
             return Err(RpcError::new(
                 ErrorCode::Unsupported,
-                "launching a swarm from an automation comes with swarm launches, which this commander doesn't have yet",
+                "an automation can't launch a batch yet: its action names a brief and no items. Wake the swarm instead, and it launches the batch with ftll_swarm",
             ));
         }
         _ => {}

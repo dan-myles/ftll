@@ -1,0 +1,721 @@
+//! Deterministic simulation of batches (H10): a 12-item batch with `max_parallel: 4`, owned by a
+//! named swarm, over two satellites, driving the commander's core directly with a clock of its
+//! own. The driver's steps run against stand-in satellites that keep receipts by request id;
+//! agents finish (or fail) their turns at random, and each satellite's feed reaches its mirror in
+//! random batches.
+//!
+//! Faults: a satellite goes away (killed, its runs gone, or a dropped link, its runs going on) and
+//! comes back; the commander restarts and crashes between a mirror's commit and the feed; replies
+//! are lost on the way back; a person cancels.
+//!
+//! Invariants: never more than 4 items at work, by the commander's rows or by the runs going on
+//! the satellites for items' current threads; both machines used; a try's thread is briefed at
+//! most once; tries stay within the policy; once quiet, every item settled, exactly one
+//! `swarm.settled` in the log and one `batch_settled` in the swarm's inbox (and nothing else from
+//! the batch's threads), and no run left behind still going.
+//!
+//! Runs `FTLL_SIM_SEEDS` seeds (150 by default) from `FTLL_SIM_FIRST`, or one `FTLL_SIM_SEED`,
+//! `FTLL_SIM_THREADS` at a time.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use ftll_commander::swarm::{self, Job};
+use ftll_commander::{Core, Error, Generation, captain};
+use ftll_protocol::captain::{self as named, RunsOn};
+use ftll_protocol::machine::{Load, Registration};
+use ftll_protocol::swarm::{self as wire, BatchId, Collect, ItemSpec, ItemState, Owner, Placement, Retry};
+use ftll_protocol::{
+    ErrorCode, Event, MachineId, Millis, Project, Reply, RequestId, RpcError, Run, RunId, RunOutcome,
+    RunStatus, Seq, Thread, ThreadId, ThreadStatus, TurnItemId,
+};
+
+const PROJECT: &str = "p-app";
+const ITEMS: usize = 12;
+const PARALLEL: u32 = 4;
+const ATTEMPTS: u32 = 2;
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+
+    fn percent(&mut self, p: usize) -> bool {
+        self.below(100) < p
+    }
+}
+
+fn thread(id: &ThreadId, title: &str) -> Thread {
+    Thread {
+        id: id.clone(),
+        project: PROJECT.into(),
+        title: title.into(),
+        backend: "scripted".into(),
+        model: None,
+        variant: None,
+        status: ThreadStatus::Idle,
+        created_at: 1,
+        updated_at: 1,
+        sidebar: Default::default(),
+        workspace: None,
+        pr: None,
+        machine: None,
+        runtime_mode: Default::default(),
+        grants: Vec::new(),
+        project_config: true,
+        forked_from: None,
+    }
+}
+
+/// A stand-in satellite: its log, its link, its receipts, its runs going.
+struct Sat {
+    id: MachineId,
+    origin: ftll_store::Store,
+    generation: Generation,
+    online: bool,
+    receipts: HashMap<RequestId, Result<Reply, RpcError>>,
+    running: Vec<(ThreadId, RunId)>,
+}
+
+struct World {
+    dir: tempfile::TempDir,
+    core: Option<Core>,
+    sats: Vec<Sat>,
+    now: Millis,
+    next: u64,
+    batch: BatchId,
+    /// Each thread an item's create made, and where.
+    made: HashMap<ThreadId, usize>,
+    /// Briefs that started a run, by thread.
+    briefs: BTreeMap<ThreadId, usize>,
+    machines_used: HashSet<MachineId>,
+    peak: u32,
+    /// Notes the batch's items carried: tries again and placements again, seen across seeds.
+    notes: HashSet<String>,
+    trace: Vec<String>,
+}
+
+impl World {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(dir.path()).unwrap();
+        let sats = ["sat-1", "sat-2"]
+            .into_iter()
+            .map(|id| Sat {
+                id: id.into(),
+                origin: ftll_store::Store::open_in_memory(&[]).unwrap(),
+                generation: Generation(0),
+                online: false,
+                receipts: HashMap::new(),
+                running: Vec::new(),
+            })
+            .collect();
+        let mut world = Self {
+            dir,
+            core: Some(core),
+            sats,
+            now: ftll_store::now(),
+            next: 0,
+            batch: "batch-1".into(),
+            made: HashMap::new(),
+            briefs: BTreeMap::new(),
+            machines_used: HashSet::new(),
+            peak: 0,
+            notes: HashSet::new(),
+            trace: Vec::new(),
+        };
+        for at in 0..2 {
+            world.connect(at);
+            world.append(
+                at,
+                vec![Event::ProjectAdded {
+                    project: Project {
+                        id: PROJECT.into(),
+                        name: "app".into(),
+                        path: format!("/app{at}"),
+                        created_at: 1 + at as i64,
+                        sidebar: Default::default(),
+                        checkouts: Vec::new(),
+                        trust: Default::default(),
+                    },
+                }],
+            );
+            world.deliver(at, usize::MAX);
+        }
+        let now = world.now;
+        let create = named::Command::Create {
+            captain: "fanout".into(),
+            project: PROJECT.into(),
+            name: "Fan-out".into(),
+            settings: Box::default(),
+            runs_on: RunsOn::Any,
+        };
+        captain::apply(world.core(), &"create".into(), create, now).unwrap();
+        let launch = wire::Launch {
+            batch: world.batch.clone(),
+            project: PROJECT.into(),
+            owner: Owner::Named {
+                captain: "fanout".into(),
+            },
+            title: "Reply with your key".into(),
+            brief: "Reply with exactly: {key}".into(),
+            items: (0..ITEMS)
+                .map(|i| ItemSpec {
+                    key: format!("k{i}"),
+                    input: None,
+                    brief: None,
+                })
+                .collect(),
+            models: Vec::new(),
+            placement: Placement::Any,
+            max_parallel: PARALLEL,
+            retry: Retry {
+                attempts: ATTEMPTS,
+                failed: true,
+                ..Retry::default()
+            },
+            collect: Collect::Report,
+            worktree: false,
+        };
+        swarm::launch(world.core(), launch.clone(), "user", now).unwrap();
+        // The same launch again changes nothing.
+        swarm::launch(world.core(), launch, "user", now).unwrap();
+        world
+    }
+
+    fn core(&mut self) -> &mut Core {
+        self.core.as_mut().expect("a running commander")
+    }
+
+    fn id(&mut self, kind: &str) -> String {
+        self.next += 1;
+        format!("{kind}{}", self.next)
+    }
+
+    fn connect(&mut self, at: usize) {
+        let registration = Registration {
+            machine: self.sats[at].id.clone(),
+            log: self.sats[at].origin.log().clone(),
+            os: "sim".into(),
+            arch: "sim".into(),
+            software: "ftll sim".into(),
+            load: Load::default(),
+            backend: None,
+        };
+        let (now, name) = (self.now, self.sats[at].id.to_string());
+        let registered = self.core().register(registration, name, now).unwrap();
+        self.sats[at].generation = registered.generation;
+        self.sats[at].online = true;
+    }
+
+    fn append(&mut self, at: usize, events: Vec<Event>) {
+        self.sats[at].origin.append_events(events).unwrap();
+    }
+
+    fn deliver(&mut self, at: usize, count: usize) {
+        if !self.sats[at].online {
+            return;
+        }
+        let log = self.sats[at].origin.log().clone();
+        let cursor = self.core().mirror_cursor(&log).unwrap_or(Seq(0));
+        let records = self.sats[at].origin.log_after(cursor, count.max(1)).unwrap();
+        if records.is_empty() {
+            return;
+        }
+        let (generation, now) = (self.sats[at].generation, self.now);
+        self.core().set_clock(Some(now));
+        match self.core().ingest(&log, generation, records) {
+            Ok(_) | Err(Error::Crashed) => {}
+            Err(error) => panic!("ingest failed: {error}"),
+        }
+    }
+
+    fn deliver_all(&mut self) {
+        for at in 0..self.sats.len() {
+            self.deliver(at, usize::MAX);
+        }
+    }
+
+    fn restart(&mut self) {
+        self.trace.push("restart".into());
+        self.core = None;
+        self.core = Some(Core::open(self.dir.path()).unwrap());
+        for at in 0..self.sats.len() {
+            if self.sats[at].online {
+                self.connect(at);
+            }
+        }
+    }
+
+    fn crash_mid_mirror(&mut self, at: usize) {
+        self.trace.push(format!(
+            "crash between {}'s mirror and the feed",
+            self.sats[at].id
+        ));
+        self.core().crash_after_next_mirror();
+        self.deliver(at, usize::MAX);
+        self.restart();
+    }
+
+    /// A satellite goes away: killed (its runs die with it, and fail when it is back) or its
+    /// link dropped (its runs go on).
+    fn go_away(&mut self, at: usize, killed: bool) {
+        if !self.sats[at].online {
+            return;
+        }
+        let (machine, log, generation, now) = (
+            self.sats[at].id.clone(),
+            self.sats[at].origin.log().clone(),
+            self.sats[at].generation,
+            self.now,
+        );
+        self.core().disconnect(&machine, &log, generation, now).unwrap();
+        self.sats[at].online = false;
+        if killed {
+            let gone: Vec<(ThreadId, RunId)> = std::mem::take(&mut self.sats[at].running);
+            for (thread, run) in gone {
+                self.append(
+                    at,
+                    vec![Event::RunFinished {
+                        thread,
+                        run,
+                        outcome: RunOutcome::Failed {
+                            message: "the satellite restarted".into(),
+                        },
+                    }],
+                );
+            }
+        }
+        self.trace.push(format!(
+            "{machine} went away{}",
+            if killed { ", killed" } else { "" }
+        ));
+    }
+
+    fn come_back(&mut self, at: usize) {
+        if self.sats[at].online {
+            return;
+        }
+        self.connect(at);
+        self.deliver(at, usize::MAX);
+        self.trace.push(format!("{} came back", self.sats[at].id));
+    }
+
+    fn sat_of(&self, machine: &MachineId) -> usize {
+        self.sats.iter().position(|s| &s.id == machine).unwrap()
+    }
+
+    /// The items at work by the commander's rows, and checks the bound.
+    fn check_bound(&mut self) -> Result<(), String> {
+        let now = self.now;
+        let batches = swarm::snapshot(self.core(), now).unwrap();
+        let Some(batch) = batches.into_iter().find(|b| b.id == self.batch) else {
+            return Ok(());
+        };
+        let at_work = batch.items.iter().filter(|i| i.state.at_work()).count() as u32;
+        // Runs going on satellites for items' current threads.
+        let current: HashSet<ThreadId> = batch
+            .items
+            .iter()
+            .filter(|i| !i.state.settled())
+            .filter_map(|i| i.thread.clone())
+            .collect();
+        let live = self
+            .sats
+            .iter()
+            .flat_map(|s| s.running.iter())
+            .filter(|(t, _)| current.contains(t))
+            .count() as u32;
+        self.peak = self.peak.max(at_work).max(live);
+        if at_work > PARALLEL || live > PARALLEL {
+            return Err(format!(
+                "{at_work} items at work, {live} runs going (max {PARALLEL})"
+            ));
+        }
+        for item in &batch.items {
+            if let Some(note) = &item.note {
+                if note.contains("went offline while it worked") {
+                    self.notes.insert("lost".into());
+                } else if note.contains("placed again") {
+                    self.notes.insert("placed again".into());
+                } else if note.contains("trying again") {
+                    self.notes.insert("retried".into());
+                }
+            }
+            if item.attempt > ATTEMPTS {
+                return Err(format!("{} is on try {}", item.key, item.attempt));
+            }
+        }
+        Ok(())
+    }
+
+    fn step(&mut self, lose: bool) -> Result<usize, String> {
+        let now = self.now;
+        let plan = swarm::plan::plan(self.core(), now).unwrap();
+        self.check_bound()?;
+        let count = plan.jobs.len();
+        for job in plan.jobs {
+            self.act(job, lose);
+        }
+        self.check_bound()?;
+        Ok(count)
+    }
+
+    fn act(&mut self, job: Job, lose: bool) {
+        let (request, ..) = job.command();
+        let (outcome, online) = match &job {
+            Job::Create { machine, .. } => {
+                let at = self.sat_of(machine);
+                if !self.sats[at].online {
+                    (Err(RpcError::new(ErrorCode::Unreachable, "offline")), false)
+                } else {
+                    let outcome = match self.sats[at].receipts.get(&request) {
+                        Some(outcome) => outcome.clone(),
+                        None => {
+                            let id = ThreadId(self.id("w"));
+                            let made = thread(&id, "item");
+                            self.append(at, vec![Event::ThreadCreated { thread: made.clone() }]);
+                            self.made.insert(id.clone(), at);
+                            self.machines_used.insert(machine.clone());
+                            let outcome = Ok(Reply::Thread { thread: made });
+                            self.sats[at].receipts.insert(request.clone(), outcome.clone());
+                            self.trace.push(format!("{request} made {id} on {machine}"));
+                            outcome
+                        }
+                    };
+                    (outcome, true)
+                }
+            }
+            Job::Brief { thread, .. } => {
+                let at = self.made[thread];
+                if !self.sats[at].online {
+                    (Err(RpcError::new(ErrorCode::Unreachable, "offline")), true)
+                } else {
+                    let outcome = match self.sats[at].receipts.get(&request) {
+                        Some(outcome) => outcome.clone(),
+                        None => {
+                            let run = RunId(self.id("r"));
+                            self.append(
+                                at,
+                                vec![Event::RunStarted {
+                                    run: Run {
+                                        id: run.clone(),
+                                        thread: thread.clone(),
+                                        status: RunStatus::Running,
+                                        started_at: self.now,
+                                        ended_at: None,
+                                    },
+                                }],
+                            );
+                            self.sats[at].running.push((thread.clone(), run.clone()));
+                            *self.briefs.entry(thread.clone()).or_default() += 1;
+                            let outcome = Ok(Reply::MessageSent {
+                                run,
+                                item: TurnItemId("i".into()),
+                            });
+                            self.sats[at].receipts.insert(request.clone(), outcome.clone());
+                            self.trace.push(format!("{request} started a run"));
+                            outcome
+                        }
+                    };
+                    (outcome, true)
+                }
+            }
+            Job::Stop { thread, run } => {
+                let at = self.made[thread];
+                if !self.sats[at].online {
+                    (Err(RpcError::new(ErrorCode::Unreachable, "offline")), true)
+                } else {
+                    let going = self.sats[at]
+                        .running
+                        .iter()
+                        .position(|(t, r)| t == thread && r == run);
+                    if let Some(i) = going {
+                        self.sats[at].running.remove(i);
+                        self.append(
+                            at,
+                            vec![Event::RunFinished {
+                                thread: thread.clone(),
+                                run: run.clone(),
+                                outcome: RunOutcome::Interrupted {
+                                    reason: "stopped".into(),
+                                },
+                            }],
+                        );
+                        self.trace.push(format!("stopped {thread}"));
+                    }
+                    (Ok(Reply::Accepted), true)
+                }
+            }
+        };
+        if lose {
+            self.trace.push(format!("lost {request}'s reply"));
+            return;
+        }
+        let now = self.now;
+        swarm::plan::record(self.core(), &job, outcome, online, now).unwrap();
+    }
+
+    /// An agent on an online satellite ends its turn.
+    fn finish_one(&mut self, rng: &mut Rng) {
+        let online: Vec<usize> = (0..self.sats.len())
+            .filter(|at| self.sats[*at].online && !self.sats[*at].running.is_empty())
+            .collect();
+        if online.is_empty() {
+            return;
+        }
+        let at = online[rng.below(online.len())];
+        let i = rng.below(self.sats[at].running.len());
+        let (thread, run) = self.sats[at].running.remove(i);
+        let outcome = if rng.percent(20) {
+            RunOutcome::Failed {
+                message: "provider".into(),
+            }
+        } else {
+            RunOutcome::Completed
+        };
+        self.trace.push(format!("{thread} ended {outcome:?}"));
+        self.append(at, vec![Event::RunFinished { thread, run, outcome }]);
+    }
+
+    fn settled(&mut self) -> bool {
+        let now = self.now;
+        swarm::snapshot(self.core(), now)
+            .unwrap()
+            .iter()
+            .any(|b| b.id == self.batch && b.settled())
+    }
+}
+
+/// What a seed went through, so the run can show its faults were reached.
+#[derive(Default)]
+struct Seen {
+    peak: u32,
+    notes: HashSet<String>,
+}
+
+fn run_seed(seed: u64) -> Result<Seen, String> {
+    let mut rng = Rng(seed);
+    let mut world = World::new();
+    // Both machines online for the first placements.
+    world
+        .step(false)
+        .map_err(|e| format!("{e}\n{}", world.trace.join("\n")))?;
+    let mut canceled = false;
+    for _ in 0..120 {
+        let at = rng.below(2);
+        let result = match rng.below(100) {
+            0..30 => world.step(rng.percent(12)).map(|_| ()),
+            30..50 => {
+                world.finish_one(&mut rng);
+                let count = 1 + rng.below(4);
+                world.deliver(at, count);
+                Ok(())
+            }
+            50..60 => {
+                world.deliver_all();
+                Ok(())
+            }
+            60..68 => {
+                world.now += [1_000, 10_000, 40_000][rng.below(3)];
+                Ok(())
+            }
+            68..74 => {
+                let killed = rng.percent(60);
+                world.go_away(at, killed);
+                Ok(())
+            }
+            74..82 => {
+                world.come_back(at);
+                Ok(())
+            }
+            82..88 => {
+                world.restart();
+                Ok(())
+            }
+            88..92 => {
+                world.crash_mid_mirror(at);
+                Ok(())
+            }
+            92..93 if !canceled && rng.percent(30) => {
+                canceled = true;
+                world.trace.push("canceled".into());
+                let (batch, now) = (world.batch.clone(), world.now);
+                swarm::cancel(world.core(), &batch, now).unwrap();
+                Ok(())
+            }
+            _ => {
+                world.now += 2_000;
+                Ok(())
+            }
+        };
+        result.map_err(|e| format!("{e}\nhistory:\n{}", world.trace.join("\n")))?;
+    }
+    // Quiet: every machine back, every turn ends, until the batch settles and nothing is left
+    // to do.
+    for at in 0..2 {
+        world.come_back(at);
+    }
+    let mut quiet = 0;
+    for _ in 0..400 {
+        world.deliver_all();
+        let acted = world
+            .step(false)
+            .map_err(|e| format!("{e}\nhistory:\n{}", world.trace.join("\n")))?;
+        world.deliver_all();
+        let going = world.sats.iter().any(|s| !s.running.is_empty());
+        if going {
+            world.finish_one(&mut rng);
+            continue;
+        }
+        if acted == 0 && world.settled() {
+            quiet += 1;
+            if quiet > 2 {
+                break;
+            }
+        }
+        world.now += 5_000;
+    }
+    let mut problems = Vec::new();
+    if !world.settled() {
+        problems.push("the batch never settled".to_owned());
+    }
+    let audit = swarm::audit(world.core()).unwrap();
+    let id = world.batch.to_string();
+    let settled = audit.settled_events.iter().filter(|b| **b == id).count();
+    if settled != 1 {
+        problems.push(format!("{settled} swarm.settled events"));
+    }
+    let origin = format!("batch:{id}");
+    let inbox = audit.inbox.iter().filter(|o| **o == origin).count();
+    if inbox != 1 {
+        problems.push(format!("{inbox} batch_settled inbox events"));
+    }
+    // Nothing else from the batch's threads reached the swarm's inbox.
+    let named = captain::audit(world.core()).unwrap();
+    let others: Vec<_> = named
+        .inbox
+        .iter()
+        .filter(|(origin, _)| origin.as_deref().is_some_and(|o| !o.starts_with("batch:")))
+        .collect();
+    if !others.is_empty() {
+        problems.push(format!(
+            "the swarm's inbox got the batch's threads one by one: {others:?}"
+        ));
+    }
+    let now = world.now;
+    let batch = swarm::snapshot(world.core(), now)
+        .unwrap()
+        .into_iter()
+        .find(|b| b.id == world.batch);
+    match batch {
+        Some(batch) => {
+            if let Some(open) = batch.items.iter().find(|i| !i.state.settled()) {
+                problems.push(format!("{} is still {:?}", open.key, open.state));
+            }
+            if !canceled && batch.items.iter().any(|i| i.state == ItemState::Canceled) {
+                problems.push("an item was canceled with no cancel".into());
+            }
+        }
+        None => problems.push("the batch left the stream".into()),
+    }
+    if world.machines_used.len() != 2 {
+        problems.push(format!("only {:?} were used", world.machines_used));
+    }
+    if let Some((thread, n)) = world.briefs.iter().find(|(_, n)| **n > 1) {
+        problems.push(format!("{thread} was briefed {n} times"));
+    }
+    let left: Vec<_> = world
+        .sats
+        .iter()
+        .flat_map(|s| s.running.iter())
+        .map(|(t, _)| t.clone())
+        .collect();
+    if !left.is_empty() {
+        problems.push(format!("runs still going: {left:?}"));
+    }
+    if problems.is_empty() {
+        Ok(Seen {
+            peak: world.peak,
+            notes: world.notes,
+        })
+    } else {
+        Err(format!(
+            "{}\nhistory:\n{}",
+            problems.join("\n"),
+            world.trace.join("\n")
+        ))
+    }
+}
+
+fn env(name: &str) -> Option<u64> {
+    std::env::var(name).ok().and_then(|v| v.parse().ok())
+}
+
+#[test]
+fn a_batch_over_two_satellites_holds_its_bound_and_settles_once_under_kills_restarts_and_lost_replies() {
+    if let Some(seed) = env("FTLL_SIM_SEED") {
+        if let Err(error) = run_seed(seed) {
+            panic!("{error}");
+        }
+        return;
+    }
+    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(150);
+    let first = env("FTLL_SIM_FIRST").unwrap_or(0);
+    let cores = std::thread::available_parallelism().map_or(1, usize::from) as u64;
+    let threads = env("FTLL_SIM_THREADS").unwrap_or((cores / 3).max(1)).max(1);
+    let next = AtomicU64::new(first);
+    let failures = Mutex::new(Vec::new());
+    let seen = Mutex::new((0u64, HashSet::<String>::new()));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, Ordering::Relaxed);
+                    if seed >= first + seeds {
+                        return;
+                    }
+                    match run_seed(seed) {
+                        Ok(got) => {
+                            let mut seen = seen.lock().unwrap();
+                            seen.0 += u64::from(got.peak == PARALLEL);
+                            seen.1.extend(got.notes);
+                        }
+                        Err(error) => failures.lock().unwrap().push(format!("seed {seed}: {error}")),
+                    }
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
+    assert!(
+        failures.is_empty(),
+        "{} of {seeds} seeds failed (rerun one with FTLL_SIM_SEED):\n{}",
+        failures.len(),
+        failures.iter().take(3).cloned().collect::<Vec<_>>().join("\n\n")
+    );
+    // The faults were reached: batches filled to their bound, a machine lost mid-run tried its
+    // items again, an item placed on a machine that went away was placed again, and a failed
+    // turn was tried again.
+    let (full, notes) = seen.into_inner().unwrap();
+    if seeds >= 50 {
+        assert!(
+            full * 2 >= seeds,
+            "only {full} of {seeds} seeds reached {PARALLEL} at work"
+        );
+        for note in ["lost", "placed again", "retried"] {
+            assert!(notes.contains(note), "no seed saw an item {note}: {notes:?}");
+        }
+    }
+}

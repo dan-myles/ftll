@@ -299,6 +299,8 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         // Board
         | Event::Board(_)
         | Event::Captain(_)
+        // Batches (H10)
+        | Event::Swarm(_)
         | Event::Tool(_)
         | Event::Executor(_)
         | Event::Catalog(_)

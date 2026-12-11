@@ -17,6 +17,8 @@ pub const RESUME: &str = "swarm.resume";
 pub const STOP: &str = "swarm.stop";
 // Dreaming (H8)
 pub const DREAM: &str = "swarm.dream";
+// Batches (H10)
+pub const BATCH: &str = "swarm.batch";
 
 fn on_project(s: &mut State, f: fn(&mut State, ProjectId)) {
     if let Some(project) = s.swarm_project() {
@@ -80,6 +82,16 @@ pub const SWARMS: &[Action] = &[
         when: Some("swarmOpen && swarmOn"),
         palette: true,
         run: |s, _| on_project(s, State::dream_now),
+    },
+    // Batches (H10): the sheet, on the open swarm's, else the first there is.
+    Action {
+        id: BATCH,
+        title: "Start a batch",
+        group: Group::Swarms,
+        keys: &[],
+        when: Some("connected && batchStartable"),
+        palette: true,
+        run: |s, _| s.start_batch(None),
     },
 ];
 

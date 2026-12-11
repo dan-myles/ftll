@@ -1,0 +1,213 @@
+//! Batches end to end (`docs/COMMANDER.md` §7.2, H10 evidence).
+//!
+//! [`a_real_batch_runs_four_agents_that_each_reply_with_their_key`]: `ftll commander` and one
+//! `ftll satellite --commander` with its own `opencode serve`. A named swarm launches a batch of
+//! four items, "Reply with exactly: {key}"; each agent replies with its own key, the batch
+//! settles once, and its collected report holds all four answers. The model is the user's
+//! gateway through BYOK when `~/.ftll-coord/secrets/e2e-gateway.env` is there (key on stdin,
+//! never printed or stored), else `FTLL_E2E_MODEL` or `opencode/big-pickle`.
+//! `scripts/e2e/swarm.sh` runs it.
+
+#![cfg(unix)]
+
+use std::time::{Duration, Instant};
+
+use ftll_protocol::captain::{self as named, CaptainId, RunsOn};
+use ftll_protocol::hub::{Hubs, Settings};
+use ftll_protocol::swarm::{self as wire, Batch, Collect, ItemSpec, ItemState, Owner, Placement, Retry};
+use ftll_protocol::{Command, Reply, Request, RequestId, StreamItem};
+use ftll_testkit::Client;
+use ftll_testkit::fleet::{COMMANDER_LISTENING, KEYCHAIN, LISTENING, spawn};
+
+use super::e2e_captain::{add_gateway, online, project, wrapper};
+use super::e2e_delegate::{MODEL, Stopping, command, local_auth};
+
+const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
+/// A real model answering four short asks: generous, so only a hang reaches it.
+const SETTLES: Duration = Duration::from_secs(300);
+const KEYS: [&str; 4] = ["alpha", "bravo", "charlie", "delta"];
+
+async fn next_hubs(client: &mut Client, id: &RequestId) -> Hubs {
+    loop {
+        let (subscription, item) = client.next_stream_within(SETTLES).await;
+        if &subscription == id
+            && let StreamItem::Hub(hubs) = item
+        {
+            return *hubs;
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs opencode 2.x on PATH, and network access for a hosted model"]
+async fn a_real_batch_runs_four_agents_that_each_reply_with_their_key() {
+    let explicit = std::env::var("FTLL_E2E_MODEL").ok();
+    let gateway = if explicit.is_none() {
+        super::e2e_board::gateway()
+    } else {
+        None
+    };
+    let root = tempfile::tempdir().unwrap();
+    let mut commander = std::process::Command::new(FTLL);
+    commander
+        .args(["commander", "--port", "0", "--name", "commander", "--data-dir"])
+        .arg(root.path().join("commander"))
+        .env("RUST_LOG", "warn")
+        .env(KEYCHAIN.0, KEYCHAIN.1);
+    let (commander, addr) = spawn(commander, COMMANDER_LISTENING, "ftll commander").unwrap();
+    let _commander = Stopping(commander);
+    let record = root.path().join("opencode-serve.txt");
+    let binary = wrapper(root.path(), &record);
+    let mut satellite = std::process::Command::new(FTLL);
+    satellite
+        .args(["satellite", "--port", "0", "--name", "sat-1", "--commander"])
+        .arg(addr.to_string())
+        .arg("--data-dir")
+        .arg(root.path().join("sat-1"))
+        .arg("--opencode-bin")
+        .arg(&binary)
+        .env("RUST_LOG", "warn")
+        .env(KEYCHAIN.0, KEYCHAIN.1);
+    let (satellite, _) = spawn(satellite, LISTENING, "sat-1").expect("the satellite starts");
+    let _satellite = Stopping(satellite);
+    let auth = local_auth(&root.path().join("commander"));
+    let mut client = Client::connect_as(addr, Some(auth.clone())).await;
+    online(&mut client).await;
+    let model = match (&explicit, gateway) {
+        (Some(model), _) => model.clone(),
+        (None, Some(gateway)) => {
+            let model = add_gateway(&mut client, addr, &root.path().join("commander"), gateway).await;
+            println!("model: the user's gateway through BYOK ({model})");
+            model
+        }
+        (None, None) => MODEL.to_owned(),
+    };
+    let project = project(&mut client, &root.path().join("app")).await;
+    let follow = RequestId("batches".into());
+    assert_eq!(
+        client.request_as(follow.clone(), Request::SubscribeHub).await,
+        Ok(Reply::Subscribed)
+    );
+    let swarm = CaptainId("keys".into());
+    let create = Command::Captain(named::Command::Create {
+        captain: swarm.clone(),
+        project: project.id.clone(),
+        name: "Keys".into(),
+        settings: Box::new(Settings {
+            goal: Some("Check that a batch's agents answer.".into()),
+            model: Some(model.clone()),
+            ..Settings::default()
+        }),
+        runs_on: RunsOn::Any,
+    });
+    assert_eq!(command(&mut client, create).await, Reply::Accepted);
+    let launch = wire::Launch {
+        batch: "keys-4".into(),
+        project: project.id.clone(),
+        owner: Owner::Named {
+            captain: swarm.clone(),
+        },
+        title: "Reply with your key".into(),
+        brief: "Reply with exactly: {key}".into(),
+        items: KEYS
+            .iter()
+            .map(|key| ItemSpec {
+                key: (*key).into(),
+                input: None,
+                brief: None,
+            })
+            .collect(),
+        models: vec![model.clone()],
+        placement: Placement::Any,
+        max_parallel: 4,
+        retry: Retry::default(),
+        collect: Collect::Report,
+        worktree: false,
+    };
+    let started = Instant::now();
+    assert_eq!(
+        command(&mut client, Command::Swarm(wire::Command::Launch(launch))).await,
+        Reply::Accepted
+    );
+    println!("commander {addr}: batch keys-4 of named swarm {swarm}, 4 items on {model}");
+    let batch: Batch = loop {
+        let hubs = next_hubs(&mut client, &follow).await;
+        if let Some(found) = hubs.batches.iter().find(|b| b.id.as_str() == "keys-4") {
+            let at_work = found.items.iter().filter(|i| i.state.at_work()).count();
+            assert!(at_work <= 4, "{at_work} at work");
+            if found.settled() {
+                break found.clone();
+            }
+        }
+        assert!(started.elapsed() < SETTLES, "the batch never settled");
+    };
+    println!(
+        "batch settled after {}ms: {}",
+        started.elapsed().as_millis(),
+        batch.rollup().words()
+    );
+    for item in &batch.items {
+        println!(
+            "  {} · {:?} on {:?}, try {}: {:?}{}",
+            item.key,
+            item.state,
+            item.machine.as_ref().map(|m| m.as_str()),
+            item.attempt,
+            item.answer,
+            item.note.as_ref().map(|n| format!(" ({n})")).unwrap_or_default()
+        );
+    }
+    if model == MODEL
+        && batch
+            .items
+            .iter()
+            .any(|i| i.note.as_deref().is_some_and(|n| n.contains("limit")))
+    {
+        println!("skipped: free tier limit");
+        return;
+    }
+    for item in &batch.items {
+        assert_eq!(item.state, ItemState::Done, "{item:?}");
+        let said = item.answer.clone().unwrap_or_default();
+        assert_eq!(
+            said.trim().trim_end_matches('.').to_lowercase(),
+            item.key,
+            "{} replied with its own key",
+            item.key
+        );
+    }
+    let Reply::Swarm(wire::Reply::Report { text, .. }) = command(
+        &mut client,
+        Command::Swarm(wire::Command::Report {
+            batch: "keys-4".into(),
+        }),
+    )
+    .await
+    else {
+        panic!("a report");
+    };
+    println!("the collected report:\n{text}");
+    for key in KEYS {
+        assert!(text.contains(&format!("## {key} ")), "{key} in the report");
+        assert!(
+            text.lines()
+                .any(|line| line.trim().trim_end_matches('.').eq_ignore_ascii_case(key)),
+            "{key}'s answer in the report"
+        );
+    }
+    // The swarm heard once, and its threads are its agents.
+    let hubs = next_hubs(&mut client, &follow).await;
+    let named = hubs.captain(&swarm).unwrap();
+    println!(
+        "named swarm {}: {} agents; inbox and wakes: {:?}",
+        named.name,
+        named.crew.len(),
+        named
+            .pending
+            .iter()
+            .map(|e| e.summary.clone())
+            .chain(named.wakes.iter().flat_map(|w| w.summaries.clone()))
+            .collect::<Vec<_>>()
+    );
+    println!("swarm: ok");
+}

@@ -68,6 +68,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.extend(crate::scripts::view::overlays(s, &th));
     // Named swarms (H7): the create sheet.
     overlays.extend(crate::captains::create::overlays(s, &th));
+    // Batches (H10): the start sheet.
+    overlays.extend(crate::captains::swarm::start::overlays(s, &th));
     // Palette, keys and notifications: quit-hold's hint, and the palette over everything.
     overlays.extend(crate::keys::quit::hint(s, &th));
     // Files panel: the Open in menu and Go to file.
@@ -148,6 +150,8 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         || crate::scripts::view::on_key(s, key, tx)
         // Named swarms (H7): Escape closes the create sheet.
         || crate::captains::create::on_key(s, key, tx)
+        // Batches (H10): Escape closes the start sheet.
+        || crate::captains::swarm::start::on_key(s, key, tx)
         // Fleet UI: the open dialog's keys.
         || crate::machines::dialogs::on_key(s, key, tx)
         || crate::git::on_key(s, key, tx)
@@ -172,7 +176,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let sidebar = sidebar::poll(s, now, tx);
     // Transcript: finished image decodes.
     let thread = thread::poll(s, now, tx);
-    // Motion (A1): a scene's feed and the prototypes, before the pacer reads whether they live.
+    // Motion (A1): a scene's feed, before the pacer reads whether it lives.
     let scripted = crate::motion::poll(s, now, tx);
     // Restyle: the live dither's 12 fps step, the bar's state label, and the transient blur.
     let motion = s.poll_motion(now, tx);

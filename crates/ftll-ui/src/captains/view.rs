@@ -77,7 +77,13 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     };
     let project = captain.project.clone();
     let tab = s.hub.captains.tab;
+    let owner = ftll_protocol::swarm::Owner::Named {
+        captain: captain.id.clone(),
+    };
+    // Batches (H10): an open batch takes the column over any tab.
+    let shown = s.batch_shown(&project, &owner);
     let body = match tab {
+        _ if shown.is_some() => crate::captains::swarm::view(s, th, shown.expect("checked")),
         Tab::Issues => crate::hub::board::view::view(s, th, &project),
         Tab::Drive => super::drive::view(s, th),
         Tab::Chat if s.selected.is_some() => crate::thread::view(s, th, window),
@@ -134,7 +140,15 @@ fn tabs(s: &State, th: &Theme) -> El {
             icon: &icon::FILE_TEXT,
         },
     ];
+    // Batches (H10): the batch's view is no tab's.
+    let batch = s.open_captain_page().is_some_and(|c| {
+        let owner = ftll_protocol::swarm::Owner::Named {
+            captain: c.id.clone(),
+        };
+        s.batch_shown(&c.project, &owner).is_some()
+    });
     let on = match s.hub.captains.tab {
+        _ if batch => usize::MAX,
         Tab::Chat => 0,
         Tab::Issues => 1,
         Tab::Drive => 2,
@@ -221,6 +235,15 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
             ),
         );
     }
+    // Batches (H10): its batches as cards, and the way to start one.
+    sections.extend(crate::captains::swarm::section(
+        s,
+        th,
+        &captain.project,
+        &ftll_protocol::swarm::Owner::Named {
+            captain: captain.id.clone(),
+        },
+    ));
     // Its agents: a thread's row each, the machine under the title.
     sections.push(parts::pane_heading(
         th,

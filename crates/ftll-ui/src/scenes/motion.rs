@@ -1,7 +1,7 @@
 //! Motion scenes (A1): a screen, then a scripted feed of what a commander would send, so a
 //! strip or a test sees each beat move (`cargo desktop -- --scene motion-sidebar --strip ...`).
-//! Every feed ends, and the window rests after its last beat. The batch runs its prototype on a
-//! fake timeline (docs/DESIGN.md §20.4); the dream (H8) plays real runs, in `hub::dreams::scenes`.
+//! Every feed ends, and the window rests after its last beat. The dream (H8) and the batch (H10)
+//! play real runs, in `hub::dreams::scenes` and `captains::swarm::scenes`.
 
 use ftll_client::{Topic, Update};
 use ftll_protocol::{
@@ -9,7 +9,6 @@ use ftll_protocol::{
 };
 
 use crate::app::State;
-use crate::motion::prototype::BatchRun;
 use crate::motion::{Feed, Step, event};
 
 fn status(seq: u64, thread: &str, status: ThreadStatus) -> Step {
@@ -366,18 +365,6 @@ pub fn moving(s: &mut State) {
         (1.4, at(Stage::Switching)),
         (1.7, at(Stage::Done)),
     ]));
-}
-
-/// A swarm's batch filling in as its agents land, then settling to a line.
-pub fn batch(s: &mut State) {
-    crate::hub::scenes::page(s);
-    s.motion.batch = Some(BatchRun::at(0.0));
-}
-
-/// The batch once every agent has landed.
-pub fn batch_settled(s: &mut State) {
-    crate::hub::scenes::page(s);
-    s.motion.batch = Some(BatchRun::at(60.0));
 }
 
 /// Export, import, backup (P3): "Back up now" gives way to "Backing up" in place, then the

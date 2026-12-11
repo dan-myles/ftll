@@ -286,7 +286,7 @@ pub const FIELDS: &[(&str, &str)] = &[
     ("thread", "A thread's id."),
     ("project", "A project's id (see the project tool's `list`)."),
     ("machine", "A machine's id (see the machine tool's `list`)."),
-    ("title", "rename: the new title."),
+    ("title", "rename: the new title; launch: the batch's title."),
     (
         "item",
         "fork, rewind, retry_delivery, discard_delivery: a transcript item's id.",
@@ -296,6 +296,34 @@ pub const FIELDS: &[(&str, &str)] = &[
         "resume: how many runs had finished when you saw it stop.",
     ),
     ("model", "`provider/model`."),
+    // Batches (H10)
+    ("batch", "A batch's id (see `status`)."),
+    (
+        "brief",
+        "launch: what each agent is asked; `{key}` and `{input}` are filled in per item.",
+    ),
+    (
+        "items",
+        "launch: the items, as keys or {key, input, brief}; one agent each (per model).",
+    ),
+    ("models", "launch: run each item once per model here."),
+    (
+        "max_parallel",
+        "launch: at most this many agents at work at once (1 to 32, 4 by default).",
+    ),
+    (
+        "retry",
+        "launch: {attempts, failed}: tries per item, and whether a failed turn is tried again.",
+    ),
+    (
+        "collect",
+        "launch: `report` (default) gathers every final answer into one report; `none`.",
+    ),
+    (
+        "placement",
+        "launch: {on: any} or {on: machines, machines: [...]}.",
+    ),
+    ("worktree", "launch: each agent in a new worktree of its own."),
     ("variant", "configure: the model's variant (reasoning effort)."),
     (
         "mode",

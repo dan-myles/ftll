@@ -76,6 +76,8 @@ pub mod setup;
 pub mod settings;
 // SSH bootstrap (P2)
 pub mod ssh;
+// Batches (H10)
+pub mod swarm;
 pub mod tools;
 // Thread transfer (H9)
 pub mod transfer;

@@ -21,6 +21,8 @@ mod routing;
 mod scheduler_simulation;
 // Thread extras (U4)
 mod search;
+// Batches (H10)
+mod swarm_simulation;
 mod terminals;
 mod tools;
 // Thread transfer (H9)

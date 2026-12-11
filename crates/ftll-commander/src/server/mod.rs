@@ -199,6 +199,8 @@ impl Commander {
         tokio::spawn(crate::hub::run(Arc::downgrade(&commander)));
         // Named swarms (H7): the captains' wake loop.
         tokio::spawn(crate::captain::run(Arc::downgrade(&commander)));
+        // Batches (H10): their placement, retries and settling.
+        tokio::spawn(crate::swarm::run(Arc::downgrade(&commander)));
         // Automations: the scheduler.
         tokio::spawn(crate::scheduler::run(Arc::downgrade(&commander)));
         // Outbox and the decision queue: answers on their way to their machines.

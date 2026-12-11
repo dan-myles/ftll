@@ -110,7 +110,9 @@ impl State {
             && !self.board_hides_chat()
             && !self.artifacts_hide_chat()
             // Named swarms (H7): and so does a named swarm's Drive.
-            && !self.drive_hides_chat())
+            && !self.drive_hides_chat()
+            // Batches (H10): and so does an open batch.
+            && !self.batch_hides_chat())
             || self.onboarding.open && self.onboarding.live()
             // Dreaming (H8): a dream drifting over the Memory tab (A1 drew it).
             || crate::hub::dreams::live(self)

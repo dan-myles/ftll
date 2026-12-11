@@ -1,0 +1,519 @@
+//! Batches (COMMANDER's swarm launches, unit H10), as the app shows them: one ask fanned out to
+//! many agents. The user's word for the orchestrator is swarm; a fan-out is a **batch**.
+//!
+//! - **The card** (A1's `parts::batch`, docs/DESIGN.md §20.4) in its swarm's overview: a pixel
+//!   mark per agent, the count landing, the last to land; settled, the summary in place. Pressing
+//!   it opens the batch.
+//! - **The batch view** takes the page's right column: every item with its state, machine and
+//!   result, and once it settles its collected report. Opening an item opens its thread.
+//! - **The start sheet** ([`start`]) launches one, from a swarm's overview or ⌘K.
+//!
+//! Batches ride `subscribe_hub` ([`ftll_protocol::hub::Hubs::batches`]); a launch is
+//! `swarm.launch`, a cancel `swarm.cancel`, and the report `swarm.report`.
+
+pub mod scenes;
+pub mod start;
+
+#[cfg(test)]
+mod tests;
+
+use std::hash::{Hash, Hasher};
+
+use ftll_client::Update;
+use ftll_protocol::swarm::{self as wire, Batch, BatchId, BatchState, ItemState, Owner};
+use ftll_protocol::{Command, ProjectId, Reply, RequestId};
+use rune::{El, ScrollSpec, col, el, row};
+
+use crate::app::State;
+use crate::hub::overview::quiet;
+use crate::theme::parts::{self, BatchAgent, Tone};
+use crate::theme::{self, Status, Theme, glass, icon, motion, size, space, text};
+
+/// Settled batches a swarm's overview keeps as cards under its running ones.
+const SETTLED_CARDS: usize = 1;
+
+/// What batches hold between frames.
+#[derive(Debug, Default)]
+pub struct BatchUi {
+    /// The batch whose view takes the swarm page's right column.
+    pub open: Option<BatchId>,
+    /// The start sheet, while it shows.
+    pub start: Option<start::Start>,
+    pub admission: crate::theme::glass::Admission,
+    /// A batch just launched, whose view opens once the stream has it.
+    pub pending: Option<BatchId>,
+    /// The report asked for, and the batch it is for.
+    pub asked: Option<(RequestId, BatchId)>,
+    /// The open batch's report, once read.
+    pub report: Option<(BatchId, String)>,
+    /// Cancel was pressed once: the next press cancels.
+    pub confirm_cancel: bool,
+}
+
+/// An item's mark and its state in words.
+pub fn status_of(state: ItemState) -> (Status, &'static str) {
+    match state {
+        ItemState::Queued => (Status::Idle, "queued"),
+        ItemState::Starting => (Status::Running, "starting"),
+        ItemState::Running => (Status::Running, "working"),
+        ItemState::Waiting => (Status::Waiting, "waiting on you"),
+        ItemState::Done => (Status::Done, "done"),
+        ItemState::Failed => (Status::Failed, "failed"),
+        // Ended without finishing: a dotted ring, not a failure's X.
+        ItemState::Canceled => (Status::Offline, "canceled"),
+    }
+}
+
+/// "4m 12s".
+pub fn elapsed(ms: i64) -> String {
+    let s = (ms.max(0) + 500) / 1000;
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m {}s", s / 60, s % 60),
+        _ => format!("{}h {}m", s / 3600, (s % 3600) / 60),
+    }
+}
+
+/// How long `batch` has run, or ran.
+fn took(batch: &Batch, now: i64) -> String {
+    elapsed(batch.ended_at.unwrap_or(now) - batch.created_at)
+}
+
+/// An item's name: its key, with its model when the batch fans over several.
+fn item_title(batch: &Batch, item: &wire::Item) -> String {
+    match &item.model {
+        Some(model) if batch.models.len() > 1 => {
+            format!("{} · {}", item.key, model.rsplit('/').next().unwrap_or(model))
+        }
+        _ => item.key.clone(),
+    }
+}
+
+impl State {
+    /// The batch `id`, as the commander last said.
+    pub fn batch(&self, id: &BatchId) -> Option<&Batch> {
+        self.store.hubs.batches.iter().find(|b| &b.id == id)
+    }
+
+    /// `owner`'s batches in `project`, newest first.
+    pub fn batches_of<'a>(
+        &'a self,
+        project: &'a ProjectId,
+        owner: &'a Owner,
+    ) -> impl Iterator<Item = &'a Batch> {
+        self.store
+            .hubs
+            .batches
+            .iter()
+            .filter(move |b| b.of(project, owner))
+    }
+
+    /// Opens batch `id`'s view on its swarm's page.
+    pub fn open_batch(&mut self, id: BatchId) {
+        let Some(batch) = self.batch(&id).cloned() else {
+            return;
+        };
+        match &batch.owner {
+            Owner::Named { captain } => {
+                if self.hub.captains.open.as_ref() != Some(captain) {
+                    self.open_captain(captain.clone());
+                }
+            }
+            Owner::Project => {
+                if self.hub.open.as_ref() != Some(&batch.project) || self.hub.captains.open.is_some() {
+                    self.open_hub(batch.project.clone());
+                }
+            }
+        }
+        self.hub.batches.confirm_cancel = false;
+        self.hub.batches.open = Some(id);
+        self.batches_sync();
+    }
+
+    pub fn close_batch(&mut self) {
+        self.hub.batches.open = None;
+        self.hub.batches.confirm_cancel = false;
+    }
+
+    /// Cancels batch `id`; the first press asks, the second cancels.
+    pub fn cancel_batch(&mut self, id: BatchId) {
+        if !self.hub.batches.confirm_cancel {
+            self.hub.batches.confirm_cancel = true;
+            return;
+        }
+        self.hub.batches.confirm_cancel = false;
+        self.send(Command::Swarm(wire::Command::Cancel { batch: id }));
+    }
+
+    /// Keeps the batch view on what the stream says: asks for a settled batch's report once, and
+    /// opens a batch just launched when it arrives.
+    pub(crate) fn batches_sync(&mut self) {
+        if let Some(id) = self.hub.batches.pending.clone()
+            && self.batch(&id).is_some()
+        {
+            self.hub.batches.pending = None;
+            self.open_batch(id);
+            return;
+        }
+        let Some(open) = self.hub.batches.open.clone() else {
+            return;
+        };
+        let Some(batch) = self.batch(&open) else {
+            // Gone from the stream: an old one, or removed.
+            self.close_batch();
+            return;
+        };
+        let wanted = batch.report
+            && self.outbox.is_some()
+            && self.hub.batches.report.as_ref().is_none_or(|(b, _)| b != &open)
+            && self.hub.batches.asked.as_ref().is_none_or(|(_, b)| b != &open);
+        if wanted
+            && let Some(request) = self.send(Command::Swarm(wire::Command::Report { batch: open.clone() }))
+        {
+            self.hub.batches.asked = Some((request, open));
+        }
+    }
+
+    /// Replies to what batches asked: the report, and a launch's answer.
+    pub(crate) fn batches_update(&mut self, update: &Update) {
+        self.start_update(update);
+        let Some((request, batch)) = self.hub.batches.asked.clone() else {
+            return;
+        };
+        match update {
+            Update::Replied { request: r, reply } if *r == request => {
+                self.hub.batches.asked = None;
+                if let Reply::Swarm(wire::Reply::Report { batch: b, text }) = reply
+                    && *b == batch
+                {
+                    self.hub.batches.report = Some((batch, text.clone()));
+                }
+            }
+            Update::Failed { request: r, .. } if *r == request => {
+                self.hub.batches.asked = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a batch's view covers the open swarm page's chat (its dither then rests).
+    pub(crate) fn batch_hides_chat(&self) -> bool {
+        if let Some(captain) = self.open_captain_page() {
+            let owner = Owner::Named {
+                captain: captain.id.clone(),
+            };
+            return self.batch_shown(&captain.project, &owner).is_some();
+        }
+        self.hub
+            .open
+            .as_ref()
+            .is_some_and(|project| self.batch_shown(project, &Owner::Project).is_some())
+    }
+
+    /// Whether `project`'s page for `owner` shows a batch view, and which batch.
+    pub fn batch_shown(&self, project: &ProjectId, owner: &Owner) -> Option<&Batch> {
+        let open = self.hub.batches.open.as_ref()?;
+        self.batch(open).filter(|b| b.of(project, owner))
+    }
+}
+
+/// The card of `batch`: A1's part, fed by its items. Pressing it opens the batch.
+pub fn card(th: &Theme, batch: &Batch, now: i64) -> El {
+    let metas: Vec<String> = batch
+        .items
+        .iter()
+        .map(|item| {
+            let place = item.machine.as_ref().map_or("", |m| m.as_str());
+            // Canceled says so, as its dotted ring in the grid does.
+            if item.state == ItemState::Canceled {
+                return if place.is_empty() {
+                    "canceled".to_owned()
+                } else {
+                    format!("{place} · canceled")
+                };
+            }
+            match (item.started_at, item.ended_at) {
+                (Some(start), Some(end)) if !place.is_empty() => {
+                    format!("{place} · {}", elapsed(end - start))
+                }
+                _ if !place.is_empty() => place.to_owned(),
+                _ => status_of(item.state).1.to_owned(),
+            }
+        })
+        .collect();
+    let titles: Vec<String> = batch.items.iter().map(|i| item_title(batch, i)).collect();
+    let agents: Vec<BatchAgent> = batch
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| BatchAgent {
+            key: &item.key,
+            status: status_of(item.state).0,
+            title: &titles[i],
+            meta: &metas[i],
+        })
+        .collect();
+    // The last to land, newest first.
+    let mut landed: Vec<usize> = (0..batch.items.len())
+        .filter(|i| batch.items[*i].state.settled())
+        .collect();
+    landed.sort_by_key(|i| std::cmp::Reverse((batch.items[*i].ended_at.unwrap_or(0), *i)));
+    let took = took(batch, now);
+    let id = batch.id.clone();
+    motion::hover(
+        parts::batch(
+            th,
+            parts::Batch {
+                title: &batch.title,
+                agents: &agents,
+                landed: &landed,
+                elapsed: &took,
+            },
+        )
+        .key(format!("batch-card-{}", batch.id))
+        .role("button")
+        .hit(),
+        th.hover,
+    )
+    .on_press(move |s: &mut State| s.open_batch(id.clone()))
+}
+
+/// The Batches section of a swarm's overview: its running batches and its latest settled one as
+/// cards, and the way to start another.
+pub fn section(s: &State, th: &Theme, project: &ProjectId, owner: &Owner) -> Vec<El> {
+    let now = s.sidebar.now();
+    let mut running: Vec<&Batch> = s.batches_of(project, owner).filter(|b| !b.settled()).collect();
+    running.reverse();
+    let settled = s
+        .batches_of(project, owner)
+        .filter(|b| b.settled())
+        .take(SETTLED_CARDS);
+    let mut out = vec![parts::pane_heading(
+        th,
+        "swarm-batches",
+        &icon::LIST_TREE,
+        "Batches",
+        None,
+    )];
+    let mut any = false;
+    for batch in running.into_iter().chain(settled) {
+        any = true;
+        // Inset as the Agents rows' text is: a wrapper, since a full-width card with a margin
+        // overflows its column.
+        out.push(
+            row()
+                .w_full()
+                .px(space::X2)
+                .pb(space::X2)
+                .child(card(th, batch, now)),
+        );
+    }
+    let (project, owner) = (project.clone(), owner.clone());
+    if !any {
+        out.push(quiet(th, "None yet. A batch runs one ask across many agents."));
+    }
+    out.push(
+        row().px(space::X2).pb(space::X2).child(
+            theme::button(th, "swarm-batch-start", "Start a batch", Tone::Secondary)
+                .on_press(move |s: &mut State| s.start_batch(Some((project.clone(), owner.clone())))),
+        ),
+    );
+    out
+}
+
+/// The batch's view, in its swarm page's right column.
+pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
+    let now = s.sidebar.now();
+    let rollup = batch.rollup();
+    let state = match batch.state {
+        BatchState::Running => Status::Running,
+        BatchState::Done | BatchState::Canceled => Status::Done,
+    };
+    let mut head = row()
+        .key("batch-view-head")
+        .w_full()
+        .h(size::BAR)
+        .px(space::X5)
+        .gap(space::X3)
+        .center_y()
+        .border_sides(glass::BOTTOM, th.line)
+        .child(parts::mark(th, state))
+        .child(
+            text::clipped(th, batch.title.clone(), text::UI_STRONG)
+                .color(th.ink)
+                .shrink(),
+        )
+        .child(el().grow(1.0));
+    if !batch.settled() {
+        let id = batch.id.clone();
+        let confirm = s.hub.batches.confirm_cancel;
+        head = head.child(
+            theme::button(
+                th,
+                "batch-cancel",
+                if confirm { "Cancel the batch" } else { "Cancel…" },
+                if confirm { Tone::Primary } else { Tone::Quiet },
+            )
+            .on_press(move |s: &mut State| s.cancel_batch(id.clone())),
+        );
+    }
+    head = head
+        .child(theme::button(th, "batch-close", "Back to chat", Tone::Quiet).on_press(State::close_batch));
+    // Where it stands, in one line.
+    let standing = if batch.settled() {
+        let mut words = rollup.words();
+        if batch.state == BatchState::Canceled {
+            words.push_str(" · canceled");
+        }
+        format!("{words} · {}", took(batch, now))
+    } else {
+        let mut parts = vec![format!("{} of {} landed", rollup.landed(), rollup.total())];
+        if rollup.running > 0 {
+            parts.push(format!("{} at work", rollup.running));
+        }
+        if rollup.waiting > 0 {
+            parts.push(format!("{} waiting on you", rollup.waiting));
+        }
+        if rollup.queued > 0 {
+            parts.push(format!("{} queued", rollup.queued));
+        }
+        parts.push(took(batch, now));
+        parts.join(" · ")
+    };
+    let mut policy = vec![format!("{} at a time", batch.max_parallel)];
+    policy.push(match batch.retry.attempts {
+        1 => "no retries".into(),
+        n => format!("up to {n} tries"),
+    });
+    let lead = col()
+        .key("batch-view-lead")
+        .w_full()
+        .px(space::X5)
+        .pt(space::X4)
+        .pb(space::X2)
+        .gap(space::X1)
+        .child(
+            text::line(th, standing, text::UI)
+                .key("batch-standing")
+                .color(th.ink2),
+        )
+        .child(text::line(th, policy.join(" · "), text::FIGURE).color(th.ink3));
+    let mut rows: Vec<El> = Vec::with_capacity(batch.items.len() + 4);
+    rows.push(parts::pane_heading(
+        th,
+        "batch-agents",
+        &icon::BOT,
+        "Agents",
+        Some(batch.items.len()),
+    ));
+    for item in &batch.items {
+        let (mark, word) = status_of(item.state);
+        let mut meta = vec![word.to_owned()];
+        if let Some(machine) = &item.machine {
+            meta.push(machine.to_string());
+        }
+        // One reason, said once: how many tries a settled item took, which try a working one
+        // is on; a note only where it says why (failed, placed again).
+        if item.attempt > 1 {
+            meta.push(if item.state.settled() {
+                format!("{} tries", item.attempt)
+            } else {
+                format!("try {}", item.attempt)
+            });
+        }
+        match (&item.answer, &item.note) {
+            (Some(answer), _) if item.state == ItemState::Done => {
+                meta.push(format!("\u{201c}{answer}\u{201d}"))
+            }
+            (_, Some(note)) if matches!(item.state, ItemState::Failed | ItemState::Queued) => {
+                meta.push(note.clone())
+            }
+            _ => {}
+        }
+        let tail = match (item.started_at, item.ended_at) {
+            (Some(start), Some(end)) => Some(elapsed(end - start)),
+            (Some(start), None) if item.state.at_work() => Some(elapsed(now - start)),
+            _ => None,
+        };
+        let title = item_title(batch, item);
+        // Motion (A1): an item's words cross-fade when its state changes.
+        let meta = motion::swap(
+            &format!("batch-item-meta-{}", item.key),
+            word,
+            text::clipped(th, meta.join(" · "), text::FIGURE).color(if mark == Status::Waiting {
+                th.ink2
+            } else {
+                th.ink3
+            }),
+        );
+        // The pane's row, in a family of its own: these line up with each other at the batch
+        // view's edge, not with the overview's rows.
+        let row = parts::two_line_row(
+            th,
+            &format!("batch-item-{}", item.key),
+            &title,
+            Some(mark),
+            meta,
+            tail,
+        )
+        .trace_name(ftll_design::audit::render::BATCH_ROW_TRACE);
+        rows.push(match &item.thread {
+            Some(thread) => {
+                let thread = thread.clone();
+                motion::hover(
+                    row.role("button").label(format!("{title}, {word}")).hit(),
+                    th.hover,
+                )
+                .on_press(move |s: &mut State| s.select(thread.clone()))
+            }
+            None => row,
+        });
+    }
+    if batch.settled() && batch.report {
+        rows.push(parts::pane_heading(
+            th,
+            "batch-report",
+            &icon::FILE_TEXT,
+            "Report",
+            None,
+        ));
+        match s.hub.batches.report.as_ref().filter(|(b, _)| b == &batch.id) {
+            Some((_, text)) => {
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                (theme::key(th), &batch.id, text.len()).hash(&mut hasher);
+                let (theme, src) = (*th, text.clone());
+                rows.push(
+                    col()
+                        .key("batch-report-text")
+                        .w_full()
+                        .px(space::X3)
+                        .child(rune::memo("batch-report-md", hasher.finish(), move || {
+                            crate::thread::markdown::view(&theme, &src, false, None)
+                        })),
+                );
+            }
+            None => rows.push(quiet(th, "Reading the report…")),
+        }
+    }
+    col()
+        .key("batch-view")
+        .role("region")
+        .label(format!("Batch {}", batch.title))
+        .grow(1.0)
+        .w_full()
+        .h_full()
+        .child(head)
+        .child(lead)
+        .child(
+            col()
+                .key("batch-view-items")
+                .w_full()
+                .grow(1.0)
+                .shrink()
+                .h(0.0)
+                .px(space::X3)
+                .pb(space::X5)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .children(rows),
+        )
+}

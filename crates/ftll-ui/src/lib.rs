@@ -47,7 +47,7 @@ pub mod captains;
 pub mod keys;
 // Fleet UI
 pub mod machines;
-// Motion (A1): what moves when the machine changes something, and the dream and batch prototypes.
+// Motion (A1): what moves when the machine changes something.
 pub mod motion;
 pub mod notify;
 pub mod offline;

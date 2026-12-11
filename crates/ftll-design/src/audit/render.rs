@@ -551,6 +551,10 @@ pub const PANE_ROW_TRACE: &str = "pane-row";
 /// task's facts), for [`rows_aligned`]: a family of its own, at the Board's edge.
 pub const BOARD_ROW_TRACE: &str = "board-row";
 
+/// The trace name of a batch's item rows in its view (H10), for [`rows_aligned`]: a family of
+/// its own, at the batch view's edge.
+pub const BATCH_ROW_TRACE: &str = "batch-row";
+
 /// Rows that don't line up. Each trace ([`ROW_TRACE`], [`TOP_ROW_TRACE`], [`PANE_ROW_TRACE`]) is
 /// one family: within
 /// it, any row whose height is neither of the sidebar's rhythms (`size::THREAD`, one line;
@@ -558,12 +562,18 @@ pub const BOARD_ROW_TRACE: &str = "board-row";
 /// x, or (among the top rows, which have a trailing column) whose last text ends at another x,
 /// by more than half a point.
 pub fn rows_aligned(elements: &[ElementInfo]) -> Vec<Problem> {
-    [ROW_TRACE, TOP_ROW_TRACE, PANE_ROW_TRACE, BOARD_ROW_TRACE]
-        .into_iter()
-        // Thread rows have no trailing column (the time leads their second line); the top rows'
-        // counts and figures end on one x.
-        .flat_map(|trace| family_aligned(elements, trace, trace == TOP_ROW_TRACE))
-        .collect()
+    [
+        ROW_TRACE,
+        TOP_ROW_TRACE,
+        PANE_ROW_TRACE,
+        BOARD_ROW_TRACE,
+        BATCH_ROW_TRACE,
+    ]
+    .into_iter()
+    // Thread rows have no trailing column (the time leads their second line); the top rows'
+    // counts and figures end on one x.
+    .flat_map(|trace| family_aligned(elements, trace, trace == TOP_ROW_TRACE))
+    .collect()
 }
 
 fn family_aligned(elements: &[ElementInfo], trace: &str, trailing: bool) -> Vec<Problem> {

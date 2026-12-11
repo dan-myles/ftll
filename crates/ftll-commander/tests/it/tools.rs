@@ -945,3 +945,6 @@ mod transfer;
 // Hub finish (H11)
 #[path = "tools/federation.rs"]
 mod federation;
+// Batches (H10)
+#[path = "tools/swarm.rs"]
+mod swarm;

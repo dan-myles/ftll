@@ -171,6 +171,7 @@ fn base(s: &mut State) {
         item: StreamItem::Hub(Box::new(Hubs {
             hubs: vec![crate::hub::scenes::hub()],
             captains: vec![captain()],
+            ..Hubs::default()
         })),
     });
 }
@@ -186,6 +187,7 @@ pub fn sidebar(s: &mut State) {
         item: StreamItem::Hub(Box::new(Hubs {
             hubs: vec![crate::hub::scenes::hub()],
             captains: vec![captain()],
+            ..Hubs::default()
         })),
     });
 }

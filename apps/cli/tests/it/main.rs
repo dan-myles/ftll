@@ -25,6 +25,8 @@ mod e2e_move;
 mod e2e_outbox;
 // Projects and scripts
 mod e2e_repo;
+// Batches (H10)
+mod e2e_swarm;
 mod e2e_transcript;
 mod e2e_two_satellites;
 // Agents' visuals (V1)

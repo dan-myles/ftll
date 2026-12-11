@@ -75,6 +75,11 @@ impl AgentTool for FleetTool {
             }
             match (self.name, action) {
                 (SWARM, "list") => swarms(act).await,
+                // Batches (H10)
+                (SWARM, "launch") => crate::swarm::tool::launch(act, &arguments).await,
+                (SWARM, "status") => crate::swarm::tool::status(act, &arguments).await,
+                (SWARM, "cancel") => crate::swarm::tool::cancel(act, &arguments).await,
+                (SWARM, "report") => crate::swarm::tool::report(act, &arguments).await,
                 (QUEUE, "list") => queue(act).await,
                 (AUTOMATION, "list") => automations(act).await,
                 (GIT, "status") => git_status(act, &arguments).await,

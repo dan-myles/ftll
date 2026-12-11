@@ -532,7 +532,13 @@ pub fn snapshot(core: &Core, now: Millis) -> crate::Result<Hubs> {
         .collect::<crate::Result<_>>()?;
     // Named swarms (H7): captains ride the same stream.
     let captains = crate::captain::snapshot(core, now)?;
-    Ok(Hubs { hubs, captains })
+    // Batches (H10): ride the same stream.
+    let batches = crate::swarm::snapshot(core, now)?;
+    Ok(Hubs {
+        hubs,
+        captains,
+        batches,
+    })
 }
 
 // Commands

@@ -1292,9 +1292,9 @@ and a run finishing (§20.5). Scenes play beats from a scripted `motion::Feed` (
 
 ### 20.4 Dreaming and batches (for H8 and H10)
 
-Both are drawn now as parts with fake timelines (`motion::prototype`, scenes `motion-dream`,
-`dream-settled`, `motion-batch`, `batch-settled`), so they arrive designed. H8 and H10 replace the
-fake runs with their state and keep calling the parts.
+Both were drawn first as parts with fake timelines, so they arrived designed; H8 and H10 replaced
+the fake runs with their state and keep calling the parts (scenes `motion-dream`, `dream-settled`,
+`motion-batch`, `batch-settled`).
 
 **A dream** (`parts::dream`), at the top of a swarm's Memory tab while it consolidates:
 
@@ -1328,6 +1328,12 @@ fake runs with their state and keep calling the parts.
   "12 agents · 11 done · 1 failed · 4m 12s", and the last three to land stay as the record. (A first cut collapsed the card to one line; the rows below it moved up faster than
   the card's frame shrank, so they slid under it. Keeping the shape keeps the layout still.) A failure shows as its X in the grid and in the
   words; the card's own mark is done, since the batch finished.
+- As built (H10): the card is the real batch (`captains::swarm::card`), fed by the swarm's hub
+  stream, in a Batches section of the swarm's overview (its running batches and its latest settled
+  one, then Start a batch); pressing it opens the batch view in the page's right column. A queued
+  agent is the idle pixel; a canceled one lands as the dotted ring (`Status::Offline`), counted in
+  the summary's words ("2 canceled"), never as a failure's X. The scenes play real batches through
+  the hub stream; the prototype is gone.
 
 ### 20.5 Audit, screen by screen
 

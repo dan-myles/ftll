@@ -14,6 +14,8 @@
 pub mod create;
 pub mod drive;
 pub mod scenes;
+// Batches (H10)
+pub mod swarm;
 pub mod view;
 
 #[cfg(test)]
@@ -241,6 +243,8 @@ impl State {
     pub(crate) fn captains_update(&mut self, update: &Update) {
         self.drive_update(update);
         self.create_update(update);
+        // Batches (H10)
+        self.batches_update(update);
     }
 }
 

@@ -1610,7 +1610,8 @@ secret is refused; a "thread finished" trigger starts a templated thread on the 
   only; iroh links never reach it. The secret is 32 random bytes, sealed under the loadouts' key
   as `automation:<id>`, shown once (again on a resent create), compared in constant time, never
   logged; an unknown automation and a wrong secret get the same 401. Bodies are capped at 64 KB.
-- **Not yet:** launching a swarm (H10) is typed and refused as unsupported. Board task triggers
+- **Not yet:** an automation launching a batch is typed and refused as unsupported (it names no
+  items; H10's batches start from a swarm, ⌘K or `ftll_swarm`). Board task triggers
   came with H3. `project_hub` holds only the timers until H4's `notify_user` joins it.
 
 > **Milestone B — project managers.** After H1–H6: a per-project manager with memory, a Board, a
@@ -1736,6 +1737,55 @@ Evidence: a 12-item swarm with `max_parallel: 4` over two satellites never has m
 uses both machines, and emits exactly one settled event; killing one satellite mid-swarm
 re-places its queued items and retries its running ones per policy. `scripts/e2e/swarm.sh`: 4 items
 on big-pickle, each replying with its own key.
+
+**As built (H10).** Code: `ftll-protocol/src/swarm.rs`, `ftll-commander/src/swarm/` (`mod.rs` tables,
+commands, the driver; `plan.rs` the plan and records; `tool.rs` `ftll_swarm`'s typed actions),
+`ftll-ui/src/captains/swarm.rs` (+ `swarm/start.rs` the sheet). Tables in their own subject, `swarm`.
+
+- **Names.** The user's word for the orchestrator is swarm; one ask fanned out is a **batch** in the
+  app ("Start a batch", "4 at a time"). Wire and code keep COMMANDER's: `swarm.launch`,
+  `swarm.cancel`, `swarm.report`, `ftll_swarm`, `swarm.rs`.
+- **Ownership.** A batch belongs to a swarm: a named one (its threads join that swarm's agents) or
+  a project's own, which must be on. The app starts one from a swarm's overview or ⌘K
+  (`swarm.batch`); an agent with `ftll_swarm launch`, whose batch belongs to the caller's swarm
+  (its chat or one of its agents, the PM for the project's own), resolved from the link; a thread
+  in no swarm is refused. A launch's id is the client's (the agent's is made from its call's
+  request id), so a resend launches once and another launch under that id is refused.
+- **Items.** One thread per item and model, each brief its own or the template with `{key}` and
+  `{input}` filled in; at most 100 agents, 32 at once, 5 tries.
+- **The plan** (`swarm::plan`, run on the hub's signal by its own driver) is a function of the core
+  and a clock, under the core's lock: queued items take the room under `max_parallel`, placed on
+  the least busy online machine holding a checkout (the most of its own runs going there and this
+  commander's batch items at work there; a named swarm's "runs on" or the batch's machines hold it
+  to a set). The machine is written down before the create; the steps go under
+  `swarm/<batch>/<item>/<try>/create` and `…/brief`, so a restart resends the same ids and the
+  satellites' receipts make each land once. A working item is read from its thread's mirror: its
+  turn ended completed is done with its final answer; failed is tried again on a fresh thread
+  while tries remain (`retry.failed`); stopped by a person ends it failed.
+- **A machine that goes away.** An item placed there and not yet briefed is placed again at once
+  on the same try (nothing ran). One working there is tried again once the machine has been gone
+  `retry.lost_after_s` (30 s): its old thread is kept as left behind, and if its run shows again
+  (the machine came back) it is stopped, as a canceled item's run is.
+- **Settling, once.** When every item has settled, one transaction moves the batch to done (or
+  canceled), writes the collected report (`collect: report`: every item's final answer and the
+  artifacts its thread published), appends `swarm.settled`, and puts one `batch_settled` event
+  (origin `batch:<id>`, unique) in its swarm's inbox, which wakes it. A batch's threads reach the
+  swarm only that way: the named swarm's feeder skips their turns.
+- **Rollup** rides `subscribe_hub` (`Hubs::batches`: every running batch and each swarm's latest
+  three settled in the last week). The app draws A1's `parts::batch` card in the swarm's overview
+  and a batch view (each item's state, machine, tries and answer; the report once it settles;
+  an item opens its thread; Cancel asks once).
+- **Evidence.** `ftll-commander` `tests/it/swarm_simulation.rs` (seeded: two satellites, kills,
+  dropped links, restarts, mirror gaps, lost replies, cancels; ≤ 4 at work, both machines used,
+  one settled event and one inbox event), `tests/it/tools/swarm.rs` (real links: 12 items four at
+  a time, sat-2 killed mid-run, its items retried on sat-1; an agent's launch belongs to its own
+  swarm); `ftll-ui` `captains::swarm::tests`; scenes `motion-batch`, `batch-settled`,
+  `batch-view`, `batch-view-settled`, `batch-start`; `scripts/e2e/swarm.sh` (real `opencode serve`,
+  the user's gateway through BYOK: four agents each reply with their key, the report holds all
+  four).
+- **Not yet:** `collect: review`; an automation launching a batch (its action names no items; it
+  wakes the swarm, which launches one); picking models or machines in the start sheet (the
+  protocol and `ftll_swarm` take them).
 
 **P2 — SSH bootstrap.** Depends: C3, P1. Parallel with H7–H9.
 Scope: `ftll machines add --ssh` (push binary, stdio link, `--install`), `--listen tailscale`,

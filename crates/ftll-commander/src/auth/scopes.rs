@@ -142,12 +142,16 @@ fn command_scope(command: &Command) -> Scope {
         Command::Config(_) => Scope::Read,
         // Named swarms (H7): reading a Drive needs `read`.
         Command::Captain(command) if !command.changes() => Scope::Read,
+        // Batches (H10): reading a report needs `read`.
+        Command::Swarm(command) if !command.changes() => Scope::Read,
         Command::Placement(_)
         | Command::Hub(_)
         | Command::Automation(_)
         // Board
         | Command::Board(_)
-        | Command::Captain(_) => {
+        | Command::Captain(_)
+        // Batches (H10)
+        | Command::Swarm(_) => {
             Scope::Operate
         }
         // Agent tools: reading the questions agents asked, and answering them.

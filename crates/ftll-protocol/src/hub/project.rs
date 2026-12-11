@@ -386,6 +386,10 @@ pub struct Hubs {
     /// Every captain (named swarm), archived ones too, by project and name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub captains: Vec<crate::captain::Captain>,
+    // Batches (H10)
+    /// Batches still running, and each swarm's latest settled ones, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub batches: Vec<crate::swarm::Batch>,
 }
 
 impl Hubs {

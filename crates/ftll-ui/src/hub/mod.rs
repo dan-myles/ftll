@@ -71,6 +71,9 @@ pub struct HubUi {
     // Named swarms (H7)
     /// The named swarm whose page shows on this frame instead, and its sheet and tabs.
     pub captains: crate::captains::CaptainsUi,
+    // Batches (H10)
+    /// The open batch's view, the start sheet, and the report read.
+    pub batches: crate::captains::swarm::BatchUi,
 }
 
 impl State {
@@ -102,6 +105,8 @@ impl State {
             .collect();
         // Named swarms (H7): their rows and chats too, and their page follows its own chat.
         self.captains_sync();
+        // Batches (H10): the open batch's report, and a batch just launched.
+        self.batches_sync();
         if self.hub.captains.open.is_some() {
             return;
         }
@@ -317,6 +322,9 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 // Motion (A1): a tab's page replacing another is a screen too.
                 .child(motion::screen(if s.hub_of(project).is_some_and(|h| !h.enabled) {
                     start(th, project)
+                } else if let Some(batch) = s.batch_shown(project, &ftll_protocol::swarm::Owner::Project) {
+                    // Batches (H10)
+                    crate::captains::swarm::view(s, th, batch)
                 } else if s.hub.board.shown {
                     board::view::view(s, th, project)
                 } else if artifacts_open(s, project) {

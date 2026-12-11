@@ -54,7 +54,10 @@ fn project_schema() -> Value {
 // swarm
 
 pub const SWARM: &str = "swarm";
-pub const SWARM_TYPED: &[&str] = &["list"];
+pub const SWARM_TYPED: &[&str] = &[
+    "list", // Batches (H10)
+    "launch", "status", "cancel", "report",
+];
 pub const SWARM_SPEC: ToolSpec = spec(
     SWARM,
     "Swarms: a project's standing orchestrator, its inbox and wake loop. `list` shows every project's \
@@ -64,7 +67,13 @@ that may operate. Named swarms are a project's other standing orchestrators, eac
 Drive, by `captain` id: `create_named` (`captain`, `project`, `name`, optional `settings`, `runs_on`), \
 `promote` (`captain`, `thread`, `name`), `configure_named`, `archive`, `restore`, `demote` (back to a plain \
 thread), `delete`, `add_thread` and `release_thread` (`thread`), `wake_named`, `reset_named`, and its Drive: \
-`drive_list`, `drive_read`, `drive_history` (`path`), `drive_write` (`path`, `text`, `expected_revision`).",
+`drive_list`, `drive_read`, `drive_history` (`path`), `drive_write` (`path`, `text`, `expected_revision`). \
+Batches fan one ask out to many agents: `launch` (`title`, `brief` with `{key}` and `{input}`, `items`: keys or \
+{key, input, brief}; optional `models`, `max_parallel` (4), `retry` ({attempts: 2, failed: true}), `collect` \
+(report or none), `placement`, `worktree`). From a thread it belongs to your swarm; outside FTLL give `project` and \
+optional `captain`. It settles once, with one batch_settled event for the swarm. `status` (optional `batch`) shows \
+each item's state, machine and answer; `cancel` (`batch`) stops it; `report` (`batch`) reads every item's final \
+answer once it settles.",
     swarm_schema,
 );
 
@@ -87,6 +96,17 @@ fn swarm_schema() -> Value {
             "text",
             "revision",
             "expected_revision",
+            // Batches (H10)
+            "batch",
+            "title",
+            "brief",
+            "items",
+            "models",
+            "max_parallel",
+            "retry",
+            "collect",
+            "placement",
+            "worktree",
         ],
     )
 }

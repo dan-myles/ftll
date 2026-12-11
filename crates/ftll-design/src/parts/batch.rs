@@ -40,8 +40,9 @@ pub struct Batch<'a> {
     pub elapsed: &'a str,
 }
 
+/// Landed: done, failed, or canceled before it finished (H10 marks those `Offline`, a dotted ring).
 fn landed(s: Status) -> bool {
-    matches!(s, Status::Done | Status::Failed)
+    matches!(s, Status::Done | Status::Failed | Status::Offline)
 }
 
 /// Whether every agent of `b` has landed.
@@ -54,6 +55,7 @@ pub fn batch(th: &Theme, b: Batch) -> El {
     let n = b.agents.len();
     let done = b.agents.iter().filter(|a| a.status == Status::Done).count();
     let failed = b.agents.iter().filter(|a| a.status == Status::Failed).count();
+    let canceled = b.agents.iter().filter(|a| a.status == Status::Offline).count();
     let settled = batch_settled(&b);
     // Finished is done: a failed agent shows as its own X in the grid and in the summary's words.
     let state = if settled { Status::Done } else { Status::Running };
@@ -70,7 +72,7 @@ pub fn batch(th: &Theme, b: Batch) -> El {
         .role("img")
         .label(format!(
             "{done} done, {failed} failed, {} working",
-            n - done - failed
+            n - done - failed - canceled
         ))
         .w_full()
         .flex_wrap()
@@ -103,9 +105,14 @@ pub fn batch(th: &Theme, b: Batch) -> El {
     // Settling keeps the card's shape: the tally becomes the summary in place, so the layout
     // around it doesn't move.
     let foot = if settled {
-        let words = match failed {
-            0 => format!("{n} agents · all done · {}", b.elapsed),
-            f => format!("{n} agents · {done} done · {f} failed · {}", b.elapsed),
+        let words = match (failed, canceled) {
+            (0, 0) => format!("{n} agents · all done · {}", b.elapsed),
+            (f, 0) => format!("{n} agents · {done} done · {f} failed · {}", b.elapsed),
+            (0, c) => format!("{n} agents · {done} done · {c} canceled · {}", b.elapsed),
+            (f, c) => format!(
+                "{n} agents · {done} done · {f} failed · {c} canceled · {}",
+                b.elapsed
+            ),
         };
         motion::swap(
             "batch-foot",
@@ -126,7 +133,7 @@ pub fn batch(th: &Theme, b: Batch) -> El {
                 .child(motion::count(
                     th,
                     "batch-count",
-                    done + failed,
+                    done + failed + canceled,
                     text::FIGURE,
                     th.ink2,
                 ))

@@ -47,7 +47,7 @@ async fn next_hubs(client: &mut Client, id: &RequestId) -> Hubs {
     }
 }
 
-async fn online(client: &mut Client) {
+pub(super) async fn online(client: &mut Client) {
     let deadline = Instant::now() + WAIT;
     loop {
         let Ok(Reply::Machines { machines }) = client.command(Command::Machine(machine::Command::List)).await
@@ -62,7 +62,7 @@ async fn online(client: &mut Client) {
     }
 }
 
-async fn project(client: &mut Client, folder: &Path) -> ftll_protocol::Project {
+pub(super) async fn project(client: &mut Client, folder: &Path) -> ftll_protocol::Project {
     std::fs::create_dir_all(folder).unwrap();
     let Reply::Project { project } = command(
         client,
@@ -204,7 +204,7 @@ fn the_app_creates_a_named_swarm_from_its_projects_menu() {
 }
 
 /// A wrapper around `opencode` that appends its password and arguments to `record` first.
-fn wrapper(dir: &Path, record: &Path) -> std::path::PathBuf {
+pub(super) fn wrapper(dir: &Path, record: &Path) -> std::path::PathBuf {
     let path = dir.join("opencode-recorded");
     let script = format!(
         "#!/bin/sh\necho \"$OPENCODE_PASSWORD $*\" >> '{}'\nexec opencode \"$@\"\n",
@@ -235,7 +235,7 @@ fn served(record: &Path) -> (u16, String) {
 }
 
 /// Adds the user's gateway on the commander, key on stdin, and waits until the satellite took it.
-async fn add_gateway(
+pub(super) async fn add_gateway(
     client: &mut Client,
     addr: std::net::SocketAddr,
     data: &Path,

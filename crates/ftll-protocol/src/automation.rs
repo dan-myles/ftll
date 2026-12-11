@@ -240,7 +240,8 @@ pub enum Action {
         thread: ThreadId,
         message: String,
     },
-    /// Launch a swarm. Comes with swarm launches; refused until then.
+    /// Launch a batch. Refused: it names a brief and no items (batches came with H10; an
+    /// automation wakes the swarm instead, which launches one with `ftll_swarm`).
     LaunchSwarm {
         #[serde(default)]
         brief: String,

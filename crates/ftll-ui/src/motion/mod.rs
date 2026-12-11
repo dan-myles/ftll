@@ -9,9 +9,8 @@
 //!
 //! Headless scenes have no commander, so a scene that shows a beat plays a scripted [`Feed`]:
 //! updates at times after the scene opens, applied through the same path the connection uses.
-//! The batch (H10) isn't built yet; [`prototype`] runs it on fake data. The dream (H8) is real.
+//! The dream (H8) and the batch (H10) are real, fed in their scenes by scripted feeds.
 
-pub mod prototype;
 #[cfg(test)]
 mod tests;
 
@@ -107,11 +106,10 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     }
 }
 
-/// What the app keeps for motion: a scene's scripted feed, and the prototypes.
+/// What the app keeps for motion: a scene's scripted feed.
 #[derive(Default)]
 pub struct Motion {
     feed: Option<Feed>,
-    pub batch: Option<prototype::BatchRun>,
 }
 
 /// One step of a scripted feed.
@@ -153,14 +151,14 @@ impl Motion {
 
     /// Whether anything scripted is still to come.
     pub fn scripted(&self) -> bool {
-        self.feed.as_ref().is_some_and(|f| !f.steps.is_empty()) || self.batch.is_some_and(|b| b.live())
+        self.feed.as_ref().is_some_and(|f| !f.steps.is_empty())
     }
 }
 
-/// The app's poll, for motion: due steps of a scene's feed and the prototypes' timelines. Asks for
-/// a wake at the next step, and none once the script has run out, so the window rests.
+/// The app's poll, for motion: due steps of a scene's feed. Asks for a wake at the next step, and
+/// none once the script has run out, so the window rests.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let mut changed = prototype::poll(s, now, tx);
+    let mut changed = false;
     let Some(feed) = s.motion.feed.as_mut() else {
         return changed;
     };

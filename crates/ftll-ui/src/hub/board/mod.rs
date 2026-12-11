@@ -112,6 +112,8 @@ impl State {
     /// Shows the Board in the page's right column (`false`: back to what was there).
     pub fn show_board(&mut self, on: bool) {
         self.hub.board.shown = on;
+        // Batches (H10): a tab pressed leaves the batch's view.
+        self.hub.batches.open = None;
         if on {
             self.hub.memory.open = false;
         }

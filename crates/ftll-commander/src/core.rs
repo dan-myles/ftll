@@ -165,6 +165,8 @@ impl Core {
                 &crate::transfer::TRANSFER,
                 // S5: collecting renders
                 &crate::visual::VISUAL,
+                // Batches (H10)
+                &crate::swarm::SWARM,
             ],
         )?;
         let registry = Registry::load(store.conn())?;
@@ -453,6 +455,8 @@ impl Core {
         if !diverged {
             self.feeds.insert(log, generation);
         }
+        // Batches (H10): a machine back may take queued items.
+        self.hub.bump();
         Ok(Registered {
             generation,
             cursor,
@@ -567,6 +571,8 @@ impl Core {
         }
         self.links.remove(machine);
         self.offline(machine, now)?;
+        // Batches (H10): items placed there go elsewhere.
+        self.hub.bump();
         Ok(true)
     }
 

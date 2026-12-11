@@ -210,12 +210,16 @@ pub const SCENES: &[Scene] = &[
     ("motion-move", motion::moving),
     // Dreaming (H8): real runs through A1's parts.
     ("motion-dream", crate::hub::dreams::scenes::motion),
-    ("motion-batch", motion::batch),
+    // Batches (H10): real batches through A1's card.
+    ("motion-batch", crate::captains::swarm::scenes::motion),
     ("dream-settled", crate::hub::dreams::scenes::settled),
     ("dreaming", crate::hub::dreams::scenes::dreaming),
     ("dream-partial", crate::hub::dreams::scenes::partial),
     ("dream-reverted", crate::hub::dreams::scenes::reverted),
-    ("batch-settled", motion::batch_settled),
+    ("batch-settled", crate::captains::swarm::scenes::settled),
+    ("batch-view", crate::captains::swarm::scenes::view),
+    ("batch-view-settled", crate::captains::swarm::scenes::view_settled),
+    ("batch-start", crate::captains::swarm::scenes::start),
     ("hub", crate::hub::scenes::page),
     ("hub-waiting", crate::hub::scenes::waiting),
     ("hub-empty", crate::hub::scenes::empty),

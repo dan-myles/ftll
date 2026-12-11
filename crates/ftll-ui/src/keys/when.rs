@@ -30,10 +30,13 @@ pub enum Flag {
     SwarmPaused,
     /// It has no swarm on, and the app talks to a commander that could start one.
     SwarmStartable,
+    // Batches (H10)
+    /// Some swarm (a project's, or a named one) could take a batch.
+    BatchStartable,
 }
 
 impl Flag {
-    pub const ALL: [Flag; 13] = [
+    pub const ALL: [Flag; 14] = [
         Flag::ThreadOpen,
         Flag::ThreadRunning,
         Flag::ThreadWaiting,
@@ -47,6 +50,8 @@ impl Flag {
         Flag::SwarmOn,
         Flag::SwarmPaused,
         Flag::SwarmStartable,
+        // Batches (H10)
+        Flag::BatchStartable,
     ];
 
     pub fn name(self) -> &'static str {
@@ -64,6 +69,8 @@ impl Flag {
             Flag::SwarmOn => "swarmOn",
             Flag::SwarmPaused => "swarmPaused",
             Flag::SwarmStartable => "swarmStartable",
+            // Batches (H10)
+            Flag::BatchStartable => "batchStartable",
         }
     }
 
@@ -114,6 +121,11 @@ impl Context {
         set(Flag::SwarmOn, swarm.on);
         set(Flag::SwarmPaused, swarm.paused);
         set(Flag::SwarmStartable, swarm.startable);
+        // Batches (H10)
+        set(
+            Flag::BatchStartable,
+            !crate::captains::swarm::start::owners(s).is_empty(),
+        );
         c
     }
 

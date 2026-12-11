@@ -54,6 +54,9 @@ pub enum InboxKind {
     // Hub finish (H11)
     /// Another project's orchestrator sent this one a message (`message_project`).
     ProjectMessage,
+    // Batches (H10)
+    /// A batch settled: every item done, failed or canceled. Once per batch, with its rollup.
+    BatchSettled,
 }
 
 impl InboxKind {
@@ -96,6 +99,8 @@ impl InboxKind {
             InboxKind::ThreadWaiting => "thread_waiting",
             // Hub finish (H11)
             InboxKind::ProjectMessage => "project_message",
+            // Batches (H10)
+            InboxKind::BatchSettled => "batch_settled",
         }
     }
 
@@ -123,6 +128,8 @@ impl InboxKind {
             InboxKind::ThreadWaiting,
             // Hub finish (H11)
             InboxKind::ProjectMessage,
+            // Batches (H10)
+            InboxKind::BatchSettled,
         ]
         .into_iter()
         .find(|kind| kind.name() == text)

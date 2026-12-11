@@ -309,6 +309,9 @@ pub enum Command {
     Board(crate::hub::board::Command),
     #[serde(untagged)]
     Captain(crate::captain::Command),
+    // Batches (H10)
+    #[serde(untagged)]
+    Swarm(crate::swarm::Command),
     // Agent tools
     #[serde(untagged)]
     Tool(crate::tool::Command),
@@ -373,6 +376,8 @@ impl Command {
                 // Board
                 | Command::Board(_)
                 | Command::Captain(_)
+                // Batches (H10)
+                | Command::Swarm(_)
                 | Command::Tool(_)
                 | Command::Executor(_)
                 | Command::Catalog(_)
@@ -619,4 +624,7 @@ pub enum Reply {
     // Thread transfer (H9)
     #[serde(untagged)]
     Transfer(crate::transfer::Reply),
+    // Batches (H10)
+    #[serde(untagged)]
+    Swarm(crate::swarm::Reply),
 }

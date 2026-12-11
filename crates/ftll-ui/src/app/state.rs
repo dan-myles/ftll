@@ -68,7 +68,7 @@ pub struct State {
     pub visuals: crate::visual::VisualUi,
     // Projects and scripts
     pub scripts: crate::scripts::ScriptsUi,
-    // Motion (A1): a scene's scripted feed, and the dream and batch prototypes.
+    // Motion (A1): a scene's scripted feed.
     pub motion: crate::motion::Motion,
 }
 

@@ -741,7 +741,7 @@ fn step(core: &mut Core, fire: Pending, now: Millis, plan: &mut Plan) -> crate::
                 core,
                 &fire.key,
                 false,
-                "launching a swarm comes with swarm launches, which this commander doesn't have yet",
+                "an automation can't launch a batch yet: its action names a brief and no items. Wake the swarm instead, and it launches the batch with ftll_swarm",
                 now,
             )?;
             plan.changed = true;

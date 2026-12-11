@@ -41,6 +41,10 @@ const TRANSFER_STEP: Cover = Excluded(
 /// Commands that are not one action each ([`crate::tools::commands::ROWS`] holds those).
 pub const COMMANDS: &[(&str, Cover)] = &[
     ("project.add", Action("project", "add")),
+    // Batches (H10): typed, so a thread's batch belongs to its own swarm.
+    ("swarm.launch", Action("swarm", "launch")),
+    ("swarm.cancel", Action("swarm", "cancel")),
+    ("swarm.report", Action("swarm", "report")),
     ("project.attach", Action("project", "add")),
     ("thread.create", Action("thread", "launch")),
     ("placement.thread_create", Action("thread", "launch")),
@@ -283,6 +287,8 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("swarm.stop", Action("swarm", "disable")),
     // Dreaming (H8)
     ("swarm.dream", Action("memory", "dream")),
+    // Batches (H10)
+    ("swarm.batch", Action("swarm", "launch")),
     ("automations.show", Action("automation", "list")),
     ("automations.new", Action("automation", "create")),
     ("composer.pickModel", Action("thread", "configure")),

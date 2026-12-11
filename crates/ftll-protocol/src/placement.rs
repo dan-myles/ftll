@@ -217,6 +217,9 @@ impl MachineCommand {
             // Named swarms (H7): making one acts on its project, so a swarm's agent may ask for
             // another in its own project.
             C::Captain(crate::captain::Command::Create { project, .. }) => Target::Project(project),
+            // Batches (H10): launching one acts on its project.
+            C::Swarm(crate::swarm::Command::Launch(launch)) => Target::Project(&launch.project),
+            C::Swarm(_) => Target::Commander,
             C::Machine(_)
             | C::Placement(_)
             | C::Config(_)

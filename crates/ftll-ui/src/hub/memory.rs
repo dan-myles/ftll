@@ -520,7 +520,14 @@ pub fn tabs(s: &State, th: &Theme) -> El {
         },
     ];
     // Artifacts (H5)
-    let on = if s.artifacts_hide_chat() {
+    let batch = s.hub.open.as_ref().is_some_and(|project| {
+        s.batch_shown(project, &ftll_protocol::swarm::Owner::Project)
+            .is_some()
+    });
+    let on = if batch {
+        // Batches (H10): the batch's view is no tab's.
+        usize::MAX
+    } else if s.artifacts_hide_chat() {
         3
     } else if s.hub.board.shown {
         2

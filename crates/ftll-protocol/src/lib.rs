@@ -68,6 +68,8 @@ pub mod settings;
 pub mod setup;
 pub mod shell;
 pub mod sidebar;
+// Batches (H10)
+pub mod swarm;
 pub mod terminal;
 pub mod thread;
 pub mod tool;
@@ -179,7 +181,9 @@ use serde::{Deserialize, Serialize};
 /// artifacts (`Task::artifacts`, `TaskDetail::artifacts`, `board.task_create`'s `artifacts`, and
 /// the tasks on an artifact's read); `board.post`'s `kind` goes out as `post_kind` (it clashed with
 /// `Request`'s own `kind` tag, so a post never read back).
-pub const PROTOCOL_VERSION: u32 = 51;
+/// 52: batches: `swarm.launch`, `swarm.cancel` and `swarm.report` with their events and reply,
+/// `Hubs::batches`, and the `batch_settled` inbox kind.
+pub const PROTOCOL_VERSION: u32 = 52;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

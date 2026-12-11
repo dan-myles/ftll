@@ -152,8 +152,10 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
             Event::RunFinished { thread, run, outcome } => {
                 if let Some(captain) = captain_of(conn, thread)? {
                     turns.push((captain, run.as_str().to_owned(), outcome.clone()));
-                } else if let Some(captain) =
-                    crew_of(conn, thread)?.filter(|c| active(conn, c).unwrap_or(false))
+                } else if let Some(captain) = crew_of(conn, thread)?
+                    .filter(|c| active(conn, c).unwrap_or(false))
+                    // Batches (H10): a batch's threads reach their swarm once, when it settles.
+                    .filter(|_| !crate::swarm::is_item(conn, thread).unwrap_or(false))
                 {
                     let title = title(&mirror.store, thread)?;
                     let said = crate::tools::thread::last_message(&mirror.store, thread)?;
@@ -186,7 +188,11 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
             Event::ThreadStatusChanged { thread, status }
                 if matches!(status, ThreadStatus::NeedsApproval | ThreadStatus::NeedsInput) =>
             {
-                if let Some(captain) = crew_of(conn, thread)?.filter(|c| active(conn, c).unwrap_or(false)) {
+                if let Some(captain) = crew_of(conn, thread)?
+                    .filter(|c| active(conn, c).unwrap_or(false))
+                    // Batches (H10): the batch's card says it waits; the user's Inbox has it.
+                    .filter(|_| !crate::swarm::is_item(conn, thread).unwrap_or(false))
+                {
                     let title = title(&mirror.store, thread)?;
                     let what = if *status == ThreadStatus::NeedsApproval {
                         "an approval"
