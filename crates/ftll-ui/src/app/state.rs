@@ -109,6 +109,8 @@ impl State {
         self.artifacts_update(&update);
         // Projects and scripts: scripts, clones and restores.
         self.scripts_update(&update);
+        // Named swarms (H7): the Drive's reads and saves, and the create sheet's answer.
+        self.captains_update(&update);
         if let Update::Replied {
             request,
             reply: Reply::Thread { thread },

@@ -158,7 +158,9 @@ use serde::{Deserialize, Serialize};
 /// onboarding's `Progress::folder`.
 /// 45: dreaming: `dream.*` commands and replies, `Hub::dream`, and the dream worker's context role
 /// (`Role::Dream`).
-pub const PROTOCOL_VERSION: u32 = 45;
+/// 46: named swarms (captains): `captain.*` commands, events and Drive replies, `Hubs::captains`,
+/// the `captain` and `crew` context roles, and the `thread_waiting` inbox kind.
+pub const PROTOCOL_VERSION: u32 = 46;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

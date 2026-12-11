@@ -505,6 +505,8 @@ fn version(s: &State, th: &Theme) -> u64 {
     let mut hidden: Vec<&ThreadId> = sidebar.hidden.iter().collect();
     hidden.sort();
     (hidden, &s.hub.open).hash(&mut h);
+    // Named swarms (H7): which one's page is open.
+    s.hub.captains.open.hash(&mut h);
     // Outbox and the decision queue: its rows, the open one, and the held line.
     crate::queue::view::version(s).hash(&mut h);
     let mut folded: Vec<String> = sidebar.folded.iter().map(|f| format!("{f:?}")).collect();

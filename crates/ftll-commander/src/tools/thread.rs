@@ -258,7 +258,9 @@ async fn launch(act: &Act, launch: Launch) -> Result<Launched, Done> {
         .into());
     }
     let hop = talk::next_hop(act).await.map_err(Done::from)?;
-    let machine = placed(act, &project, launch.machine.clone())
+    // Named swarms (H7): a captain's threads go where its crew runs, unless it names a machine.
+    let caller = act.agent.thread().map(|caller| caller.id().clone());
+    let machine = placed(act, &project, launch.machine.clone(), caller)
         .await
         .map_err(refused)?;
     let title = launch
@@ -455,7 +457,12 @@ fn note(core: &Core, waiter: &str, thread: &ThreadId, noted: Noted<'_>) -> crate
 
 /// The machine this call's launch goes to: chosen on its first run and kept, so a rerun after a
 /// crash creates the thread where the first run may already have.
-async fn placed(act: &Act, project: &ProjectId, asked: Option<MachineId>) -> Result<MachineId, RpcError> {
+async fn placed(
+    act: &Act,
+    project: &ProjectId,
+    asked: Option<MachineId>,
+    caller: Option<ThreadId>,
+) -> Result<MachineId, RpcError> {
     let (request, project) = (act.request.clone(), project.clone());
     act.commander
         .with(move |inner| {
@@ -473,7 +480,11 @@ async fn placed(act: &Act, project: &ProjectId, asked: Option<MachineId>) -> Res
             if let Some(machine) = chosen {
                 return Ok(MachineId(machine));
             }
-            let on = match asked {
+            let crew = match (&asked, &caller) {
+                (None, Some(caller)) => crate::captain::place_crew(core, caller, &project)?,
+                _ => None,
+            };
+            let on = match asked.or(crew) {
                 Some(machine) => Place::Machine { machine },
                 None => Place::Auto,
             };

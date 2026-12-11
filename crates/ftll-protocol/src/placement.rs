@@ -214,6 +214,9 @@ impl MachineCommand {
             C::ThreadSearch { .. } => Target::Fleet,
             // Commander
             C::ProjectAttach { project, .. } => Target::Project(project),
+            // Named swarms (H7): making one acts on its project, so a swarm's agent may ask for
+            // another in its own project.
+            C::Captain(crate::captain::Command::Create { project, .. }) => Target::Project(project),
             C::Machine(_)
             | C::Placement(_)
             | C::Config(_)

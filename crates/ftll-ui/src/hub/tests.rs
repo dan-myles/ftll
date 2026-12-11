@@ -71,7 +71,10 @@ fn hubs_now(rt: &mut Runtime<State>, change: impl FnOnce(&mut hub::Hub)) {
     rt.update(move |s: &mut State, _| {
         s.apply(Update::Stream {
             topic: Topic::Hub,
-            item: StreamItem::Hub(Box::new(Hubs { hubs: hubs.hubs })),
+            item: StreamItem::Hub(Box::new(Hubs {
+                hubs: hubs.hubs,
+                ..Hubs::default()
+            })),
         })
     });
     rt.frame(1.0 / 60.0);

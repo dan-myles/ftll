@@ -159,6 +159,8 @@ pub async fn command(
         Command::Tool(command) => crate::tools::ask::command(commander, command).await,
         // Hub core
         Command::Hub(command) => crate::hub::command(commander, id, command).await,
+        // Named swarms (H7)
+        Command::Captain(command) => crate::captain::command(commander, id, command).await,
         // Automations
         Command::Automation(command) => crate::scheduler::command(commander, id, command).await,
         // Outbox and the decision queue

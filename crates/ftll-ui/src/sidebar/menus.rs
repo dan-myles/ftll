@@ -120,6 +120,8 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
             move |s: &mut State, _: &mut Tx| s.promote_scratch(project.clone()),
         ));
     }
+    // Named swarms (H7): make it one, or add it to one of its project's, or release it.
+    entries.extend(swarm_entries(s, &id, &thread.project));
     entries.push(Entry::Separator);
     entries.push(keys(
         "thread.copyId",
@@ -186,7 +188,30 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
             ),
         }
     });
-    let mut entries: Vec<Entry<State>> = swarm.into_iter().chain([Entry::Separator]).collect();
+    // Named swarms (H7): a new one in this project, and any archived to restore.
+    let named = s.store.fleet.is_some().then(|| {
+        let project = id.clone();
+        Entry::item(
+            "menu-project-named",
+            "New swarm…",
+            move |s: &mut State, _: &mut Tx| s.new_named_swarm(project.clone()),
+        )
+    });
+    let restore = crate::captains::archived(s, id)
+        .into_iter()
+        .map(|(captain, name)| {
+            Entry::item(
+                format!("menu-project-restore-{captain}"),
+                format!("Restore {name}"),
+                move |s: &mut State, _: &mut Tx| s.restore_captain(captain.clone()),
+            )
+        });
+    let mut entries: Vec<Entry<State>> = swarm
+        .into_iter()
+        .chain(named)
+        .chain(restore)
+        .chain([Entry::Separator])
+        .collect();
     if entries.len() == 1 {
         entries.clear();
     }
@@ -214,6 +239,43 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
             move |s: &mut State, _: &mut Tx| s.archive_project(archive.clone(), !archived),
         ),
     ]);
+    entries
+}
+
+// Named swarms (H7)
+/// A thread's swarm entries: make it a swarm, or join or leave one of its project's.
+fn swarm_entries(
+    s: &State,
+    id: &ftll_protocol::ThreadId,
+    project: &ftll_protocol::ProjectId,
+) -> Vec<Entry<State>> {
+    if s.store.fleet.is_none() || s.captain_of_thread(id).is_some() || s.store.hubs.is_pm(id) {
+        return Vec::new();
+    }
+    let mut entries = vec![Entry::item("menu-make-swarm", "Make this thread a swarm…", {
+        let id = id.clone();
+        move |s: &mut State, _: &mut Tx| s.promote_to_swarm(id.clone())
+    })];
+    let member = s.captain_with(id).map(|c| c.id.clone());
+    for captain in s
+        .store
+        .hubs
+        .captains
+        .iter()
+        .filter(|c| !c.archived && &c.project == project)
+    {
+        let (captain_id, thread) = (captain.id.clone(), id.clone());
+        let joined = member.as_ref() == Some(&captain.id);
+        entries.push(Entry::item(
+            format!("menu-swarm-{}", captain.id),
+            &if joined {
+                format!("Release from {}", captain.name)
+            } else {
+                format!("Add to {}", captain.name)
+            },
+            move |s: &mut State, _: &mut Tx| s.captain_thread(captain_id.clone(), thread.clone(), !joined),
+        ));
+    }
     entries
 }
 

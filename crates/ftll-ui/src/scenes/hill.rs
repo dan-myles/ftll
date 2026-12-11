@@ -420,6 +420,7 @@ pub fn hill(s: &mut State) {
             waiting: 1,
             paused: false,
             running: true,
+            captain: None,
         },
         crate::sidebar::orchestrators::Orchestrator {
             id: "perf".into(),
@@ -429,6 +430,7 @@ pub fn hill(s: &mut State) {
             waiting: 0,
             paused: false,
             running: true,
+            captain: None,
         },
     ];
     let Some(thread) = selected else { return };

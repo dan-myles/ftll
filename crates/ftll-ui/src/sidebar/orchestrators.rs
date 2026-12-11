@@ -22,6 +22,30 @@ pub struct Orchestrator {
     /// Its brake tripped: it waits for you to resume it.
     pub paused: bool,
     pub running: bool,
+    // Named swarms (H7)
+    /// A named swarm's id; `None` for a project's own swarm (whose `id` is the project's).
+    pub captain: Option<ftll_protocol::captain::CaptainId>,
+}
+
+impl Orchestrator {
+    /// Whether its page is the one showing.
+    pub fn is_open(&self, s: &State) -> bool {
+        match &self.captain {
+            Some(captain) => s.hub.open.is_some() && s.hub.captains.open.as_ref() == Some(captain),
+            None => {
+                s.hub.captains.open.is_none()
+                    && s.hub.open.as_ref().map(|p| p.as_str()) == Some(self.id.as_str())
+            }
+        }
+    }
+
+    /// Opens its page.
+    pub fn open(&self, s: &mut State) {
+        match &self.captain {
+            Some(captain) => s.open_captain(captain.clone()),
+            None => s.open_hub(ftll_protocol::ProjectId(self.id.clone())),
+        }
+    }
 }
 
 impl Orchestrator {
@@ -34,9 +58,9 @@ impl Orchestrator {
 
 /// One swarm's row: it opens the swarm's page, and reads as selected while that page is open.
 pub fn row(s: &State, th: &Theme, o: &Orchestrator) -> El {
-    // Hub core: a swarm's row opens its page.
-    let project = ftll_protocol::ProjectId(o.id.clone());
-    let open = s.hub.open.as_ref() == Some(&project);
+    // Hub core: a swarm's row opens its page. Named swarms (H7): a named one's too.
+    let open = o.is_open(s);
+    let opens = o.clone();
     let status = if o.waits() {
         Status::Waiting
     } else if o.running {
@@ -65,7 +89,7 @@ pub fn row(s: &State, th: &Theme, o: &Orchestrator) -> El {
     } else {
         crate::theme::motion::hover(row, th.hover)
     };
-    row.on_press(move |s: &mut State| s.open_hub(project.clone()))
+    row.on_press(move |s: &mut State| opens.open(s))
 }
 
 /// A quiet section heading in the sidebar.

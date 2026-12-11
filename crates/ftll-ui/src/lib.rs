@@ -41,6 +41,8 @@ pub mod git;
 // Hub core: swarms.
 pub mod home;
 pub mod hub;
+// Named swarms (H7)
+pub mod captains;
 // Palette, keys and notifications
 pub mod keys;
 // Fleet UI

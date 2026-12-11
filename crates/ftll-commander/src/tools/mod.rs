@@ -247,7 +247,9 @@ impl Registry {
             // Agents' visuals (V1)
             .add(Arc::new(crate::visual::VisualTool))
             // Artifacts (H5)
-            .add(Arc::new(crate::hub::artifact::tool::ArtifactTool));
+            .add(Arc::new(crate::hub::artifact::tool::ArtifactTool))
+            // Named swarms (H7): `captain_drive`.
+            .add(Arc::new(crate::captain::drive::tool::DriveTool));
         registry
     }
 

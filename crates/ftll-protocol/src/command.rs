@@ -600,4 +600,7 @@ pub enum Reply {
     // Dreaming (H8)
     #[serde(untagged)]
     Dream(crate::hub::dream::Reply),
+    // Named swarms (H7): a captain's Drive.
+    #[serde(untagged)]
+    Captain(crate::captain::Reply),
 }

@@ -48,6 +48,9 @@ pub enum InboxKind {
     // Dreaming (H8)
     /// A dream ended, finished or partial: what it changed in memory and what it proposed.
     DreamCompleted,
+    // Named swarms (H7)
+    /// A crew thread is waiting on the user: an approval, or an answer to a question.
+    ThreadWaiting,
 }
 
 impl InboxKind {
@@ -86,6 +89,8 @@ impl InboxKind {
             InboxKind::ArtifactComment => "artifact_comment",
             // Dreaming (H8)
             InboxKind::DreamCompleted => "dream_completed",
+            // Named swarms (H7)
+            InboxKind::ThreadWaiting => "thread_waiting",
         }
     }
 
@@ -109,6 +114,8 @@ impl InboxKind {
             InboxKind::ArtifactComment,
             // Dreaming (H8)
             InboxKind::DreamCompleted,
+            // Named swarms (H7)
+            InboxKind::ThreadWaiting,
         ]
         .into_iter()
         .find(|kind| kind.name() == text)

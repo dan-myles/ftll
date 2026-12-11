@@ -17,8 +17,16 @@ use crate::core::Core;
 const LISTED: usize = 20;
 
 /// What `thread`'s session carries, asked for by `machine`, the satellite it runs on: `None` for
-/// a thread of a project with no hub on, or one that isn't that machine's.
+/// a thread in no swarm, or one that isn't that machine's.
 pub fn context(core: &Core, machine: &MachineId, thread: &ThreadId) -> crate::Result<Option<Context>> {
+    let hub = project_context(core, machine, thread)?;
+    // Named swarms (H7): a captain's or crew thread's block goes first.
+    crate::captain::context::merge(core, machine, thread, hub)
+}
+
+/// The project hub's block for `thread`: `None` for a thread of a project with no hub on, or one
+/// that isn't `machine`'s.
+fn project_context(core: &Core, machine: &MachineId, thread: &ThreadId) -> crate::Result<Option<Context>> {
     let Some(found) = mirrored(core, thread) else {
         return Ok(None);
     };
@@ -64,7 +72,8 @@ pub fn context(core: &Core, machine: &MachineId, thread: &ThreadId) -> crate::Re
             "Role: worker, launched by this project's orchestrator ({pm}). Do the task in your brief; your last \
              message is your report.\n"
         )),
-        Role::Member => head.push_str(&format!(
+        // Named swarms (H7): never decided here; a captain's or crew block goes ahead of this one.
+        Role::Member | Role::Captain | Role::Crew => head.push_str(&format!(
             "Role: a thread in this project. Its orchestrator is thread {pm}.\n"
         )),
         // Dreaming (H8)

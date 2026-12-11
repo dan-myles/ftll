@@ -936,3 +936,6 @@ mod artifact;
 // Dreaming (H8)
 #[path = "tools/dream.rs"]
 mod dream;
+// Named swarms (H7)
+#[path = "tools/captain.rs"]
+mod captain;

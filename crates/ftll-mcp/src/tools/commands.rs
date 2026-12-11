@@ -114,6 +114,22 @@ pub const ROWS: &[Row] = &[
     row("machine", "doctor", "setup.doctor"),
     row("machine", "fix", "setup.fix"),
     // swarm
+    // Named swarms (H7): a project's other standing orchestrators, by `captain` id.
+    row("swarm", "create_named", "captain.create"),
+    row("swarm", "promote", "captain.promote"),
+    row("swarm", "configure_named", "captain.configure"),
+    row("swarm", "archive", "captain.archive"),
+    row("swarm", "restore", "captain.restore"),
+    row("swarm", "demote", "captain.demote"),
+    row("swarm", "delete", "captain.delete"),
+    row("swarm", "add_thread", "captain.crew_add"),
+    row("swarm", "release_thread", "captain.crew_release"),
+    row("swarm", "wake_named", "captain.wake"),
+    row("swarm", "reset_named", "captain.reset"),
+    row("swarm", "drive_list", "captain.drive_list"),
+    row("swarm", "drive_read", "captain.drive_read"),
+    row("swarm", "drive_history", "captain.drive_history"),
+    row("swarm", "drive_write", "captain.drive_write"),
     row("swarm", "enable", "hub.enable"),
     row("swarm", "disable", "hub.disable"),
     row("swarm", "configure", "hub.configure"),
@@ -306,6 +322,15 @@ branch: the new branch.",
     ("fix", "machine fix: a fix the doctor offered, as it named it."),
     ("goal", "swarm enable: the swarm's goal."),
     ("settings", "swarm configure: the settings to change."),
+    // Named swarms (H7)
+    (
+        "captain",
+        "swarm (named swarms): its id. create_named: a new id you choose, letters, digits, - and _.",
+    ),
+    (
+        "runs_on",
+        "swarm create_named, promote, configure_named: where its threads run, `{\"on\":\"any\"}` or `{\"on\":\"machines\",\"machines\":[\"<machine>\"]}`.",
+    ),
     ("entry", "queue answer: the entry's key, from `list`."),
     (
         "answer",

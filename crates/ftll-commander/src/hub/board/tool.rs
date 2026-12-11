@@ -150,15 +150,23 @@ pub async fn run(ctx: &Ctx, args: Args) -> Done {
             title,
             body,
             priority,
-            labels,
+            mut labels,
             depends_on,
-        } => Op::Create {
-            title,
-            body: body.unwrap_or_default(),
-            priority,
-            labels,
-            depends_on: seqs(depends_on),
-        },
+        } => {
+            // Named swarms (H7): a named swarm's tasks are its issues, by its label.
+            if let Some(label) = crate::captain::label_for(&ctx.commander, ctx.caller.id()).await
+                && !labels.contains(&label)
+            {
+                labels.push(label);
+            }
+            Op::Create {
+                title,
+                body: body.unwrap_or_default(),
+                priority,
+                labels,
+                depends_on: seqs(depends_on),
+            }
+        }
         Args::UpdateTask {
             task,
             title,

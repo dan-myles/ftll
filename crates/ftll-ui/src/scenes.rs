@@ -217,6 +217,11 @@ pub const SCENES: &[Scene] = &[
     ("hub-artifacts-code", crate::hub::artifacts::scenes::code),
     ("hub-artifacts-empty", crate::hub::artifacts::scenes::empty),
     ("swarms", crate::hub::scenes::sidebar),
+    // Named swarms (H7)
+    ("named-swarms", crate::captains::scenes::sidebar),
+    ("named-swarm", crate::captains::scenes::page),
+    ("named-swarm-drive", crate::captains::scenes::drive),
+    ("named-swarm-create", crate::captains::scenes::create),
     // Automations
     ("automations", crate::hub::automation::scenes::list),
     ("automation-editor", crate::hub::automation::scenes::editor),

@@ -100,7 +100,7 @@ documents every field.
 | `thread` | `launch`, `delegate`, `list`, `search`, `read`, `wait`, `send`, `steer`, `interrupt`, `organize`, `settle`, `move` (not yet: H9), and `rename`, `retitle`, `fork`, `clear`, `compact`, `rewind`, `delete`, `resume`, `configure`, `runtime_mode`, `revoke_grant`, `slash`, `queued_*`, `retry_delivery`, `discard_delivery` |
 | `machine` | `list`, `status`, `network`, `doctor`, `fix`, `rename`, `remirror` |
 | `project` | `list`, `add`, `scratch`, `promote`, `pin`, `archive`, `trust`, `models`, `slash_commands`, `worktrees`, `resolve_pr`; `clone` and `scripts` are not in FTLL yet |
-| `swarm` | `list`, `enable`, `disable`, `configure`, `wake`, `reset` |
+| `swarm` | `list`, `enable`, `disable`, `configure`, `wake`, `reset`; named swarms by `captain` id: `create_named`, `promote`, `configure_named`, `archive`, `restore`, `demote`, `delete`, `add_thread`, `release_thread`, `wake_named`, `reset_named`, `drive_list`, `drive_read`, `drive_history`, `drive_write` |
 | `queue` | the Inbox: `list`, `answer`, `pause`, `questions`, `answer_question` |
 | `automation` | `list`, `create`, `update`, `pause`, `resume`, `delete`, `run`, `preview` |
 | `git` | `status`, `diff`, `commits`, `refs`, `branch`, `switch`, `remove_worktree`, `draft_message`, `act` (commit, push, PR), `forge`, `pr`, `link_pr`, `unlink_pr`, `watch_pr`, `refresh_pr`, `refresh` |
@@ -112,7 +112,7 @@ documents every field.
 | `memory` | outside agents only: a swarm's memory as you edit it (`list`, `read`, `history`, `diff`, `write`, `revert`, `habit`, `request_open`, `request_set`) |
 | `artifact` | outside agents only: a swarm's artifacts as you review them (`list`, `read`, `history`, `pin`, `archive`, `tag`, `comment`, `resolve`) |
 | `inbox` | outside agents only: your mailbox (`read`, `wait`) |
-| `ask_user`, `project_hub`, `project_memory`, `project_artifact` | agents in threads only (a dream's worker also gets `project_memory`'s `dream_inputs` and `dream_finish`) |
+| `ask_user`, `project_hub`, `project_memory`, `project_artifact`, `captain_drive` | agents in threads only (a dream's worker also gets `project_memory`'s `dream_inputs` and `dream_finish`; `captain_drive`: a named swarm's Drive, for its chat and, read-only for `CREW.md` and `skills/`, its agents) |
 
 Values never travel through tools: adding keys, signing in, setting a secret and a webhook's secret
 are left out by construction, and accounts are only listed (managing them is yours, in the app); and any secret field in a reply is blanked.

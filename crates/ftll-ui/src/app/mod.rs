@@ -66,6 +66,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.extend(crate::git::actions_view::overlays(s, &th));
     // Projects and scripts: the scripts menu, the clone dialog and the restore confirmation.
     overlays.extend(crate::scripts::view::overlays(s, &th));
+    // Named swarms (H7): the create sheet.
+    overlays.extend(crate::captains::create::overlays(s, &th));
     // Palette, keys and notifications: quit-hold's hint, and the palette over everything.
     overlays.extend(crate::keys::quit::hint(s, &th));
     // Files panel: the Open in menu and Go to file.
@@ -144,6 +146,8 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     crate::settings::on_key(s, key, tx)
         // Projects and scripts: Escape closes the scripts menu or its dialogs.
         || crate::scripts::view::on_key(s, key, tx)
+        // Named swarms (H7): Escape closes the create sheet.
+        || crate::captains::create::on_key(s, key, tx)
         // Fleet UI: the open dialog's keys.
         || crate::machines::dialogs::on_key(s, key, tx)
         || crate::git::on_key(s, key, tx)

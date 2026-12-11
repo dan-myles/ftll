@@ -39,7 +39,7 @@ fn wake(id: u64, summaries: &[&str], source: &str, state: WakeState) -> Wake {
 }
 
 /// The swarm every scene starts from: working, two agents out, one done.
-fn hub() -> Hub {
+pub(crate) fn hub() -> Hub {
     Hub {
         project: PROJECT.into(),
         enabled: true,
@@ -109,14 +109,17 @@ fn hub() -> Hub {
     }
 }
 
-fn with_hubs(s: &mut State, hubs: Vec<Hub>) {
+pub(crate) fn with_hubs(s: &mut State, hubs: Vec<Hub>) {
     s.apply(Update::Stream {
         topic: Topic::Hub,
-        item: StreamItem::Hub(Box::new(Hubs { hubs })),
+        item: StreamItem::Hub(Box::new(Hubs {
+            hubs,
+            ..Hubs::default()
+        })),
     });
 }
 
-fn pm_thread() -> Thread {
+pub(crate) fn pm_thread() -> Thread {
     let mut thread = crate::scenes::scene_thread(PM, PROJECT, "ftll swarm", ThreadStatus::Running);
     thread.machine = Some("this-mac".into());
     thread

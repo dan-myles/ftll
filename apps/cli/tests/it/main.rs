@@ -9,6 +9,8 @@ mod e2e_approvals;
 mod e2e_artifact;
 mod e2e_automation;
 mod e2e_board;
+// Named swarms (H7)
+mod e2e_captain;
 mod e2e_composer;
 mod e2e_delegate;
 mod e2e_dream;

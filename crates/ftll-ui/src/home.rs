@@ -294,7 +294,8 @@ impl<'a> Newest<'a> {
 
 /// A swarm that waits on you: its name with the waiting mark, then why. Opens its page.
 fn swarm_row(th: &Theme, swarm: &crate::sidebar::orchestrators::Orchestrator) -> El {
-    let project = ftll_protocol::ProjectId(swarm.id.clone());
+    // Named swarms (H7): a named one opens its own page.
+    let opens = swarm.clone();
     let why = if swarm.paused {
         "Swarm · paused".to_owned()
     } else {
@@ -315,7 +316,7 @@ fn swarm_row(th: &Theme, swarm: &crate::sidebar::orchestrators::Orchestrator) ->
         .hit(),
         th.hover,
     )
-    .on_press(move |s: &mut State| s.open_hub(project.clone()))
+    .on_press(move |s: &mut State| opens.open(s))
 }
 
 /// A thread's row: its title with its state mark at the right, then its project, what it needs or

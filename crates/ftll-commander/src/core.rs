@@ -154,6 +154,8 @@ impl Core {
                 &crate::hub::board::BOARD,
                 // Dreaming (H8)
                 &crate::hub::dream::DREAM,
+                // Named swarms (H7)
+                &crate::captain::CAPTAIN,
             ],
         )?;
         let registry = Registry::load(store.conn())?;
@@ -206,6 +208,10 @@ impl Core {
         // Memory (H2): the disk back to the committed revisions.
         if let Err(error) = crate::hub::memory::reconcile(&core) {
             tracing::warn!(%error, "could not check the memory files against their revisions");
+        }
+        // Named swarms (H7): the Drives' disk copies back to their revisions.
+        if let Err(error) = crate::captain::reconcile(&core) {
+            tracing::warn!(%error, "could not check the Drive files against their revisions");
         }
         Ok(core)
     }
@@ -614,6 +620,14 @@ impl Core {
             Ok(false) => {}
             Err(error) => {
                 tracing::error!(%log, %error, "could not feed the hubs; the next batch tries again")
+            }
+        }
+        // Named swarms (H7): the captains' feeder, beside the hubs'.
+        match crate::captain::inbox::feed(self, log, now) {
+            Ok(true) => self.hub.bump(),
+            Ok(false) => {}
+            Err(error) => {
+                tracing::error!(%log, %error, "could not feed the named swarms; the next batch tries again")
             }
         }
         // Automations: event triggers and cancel-on-event keys. One that fails is read again by

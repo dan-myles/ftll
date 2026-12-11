@@ -40,6 +40,8 @@
 
 pub mod auth;
 pub mod blobs;
+// Named swarms (H7)
+pub mod captain;
 pub mod catalog;
 pub mod config;
 pub mod core;

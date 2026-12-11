@@ -1525,6 +1525,57 @@ profile denies it). `scripts/e2e/captain.sh`: a big-pickle captain is told to st
 with brief "Reply with exactly: pong" and then report; the crew thread says `pong`. Snaps and one
 `--realtime --script` creating a captain from the UI.
 
+**As built (H7).** Code: `ftll-protocol/src/captain.rs`, `ftll-commander/src/captain/`
+(`mod.rs` tables, commands, placement; `inbox.rs`, `wake.rs`, `context.rs`, `drive/`),
+`ftll-mcp/src/tools/captain.rs`, `ftll-ui/src/captains/`. Tables in their own subject, `captain`.
+
+- **Names.** The user's word is swarm: a captain is a **named swarm**, a row in the Swarms section
+  under the project swarms, opened on the swarm page's frame. Its crew is "its agents". No copy
+  says captain, crew, PM or hub. Code keeps COMMANDER's names.
+- **Ids and resends.** The client picks a captain's id (the name's letters and a stamp), so a
+  create sent again changes nothing; another spec under the same id is refused. Changes run under
+  the core's lock, decided on the rows as they stand; Drive writes keep receipts per request id.
+- **The hub's machinery, scoped to a crew.** Its own tables mirror the hub's (`captains`,
+  `captain_sessions`, `captain_inbox`, `captain_wakes`, `captain_feeds`); the steps are the hub's
+  (`captain/wake.rs`), with the hub's breaker, rotation and wake message, under
+  `captain/<id>/thread/<n>` and `captain/<id>/wake/<wake>/<try>`. A second driver
+  (`captain::run`) runs beside the hub's on the same signal. Captains ride `subscribe_hub`
+  (`Hubs::captains`), one stream for the Swarms section.
+- **Crew.** A thread one of its threads launched with `ftll_thread` is in its crew from the launch's
+  own record (`tool_children`), so a crash can't leave a launch out of it. A person adds a thread
+  (moving it from another crew) or releases one; a release is a row, so the launch record never
+  brings it back. A project swarm's own threads can't join; a thread is in at most one crew.
+- **Inbox.** A fold over the mirrors with its own cursor, beside the hub's: a crew turn ending is
+  `thread_completed` or `thread_failed`, a crew thread starting to wait on the user is the new
+  `thread_waiting`. Archived captains are fed nothing. The user answers approvals and questions in
+  the Inbox as before; the captain is told they wait.
+- **Context.** A captain's thread gets `Role::Captain` with the planner line (so its session denies
+  `shell` and `edit`), its goal, how it works, its `AGENTS.md` (quoted) and its crew; a crew
+  thread gets `Role::Crew` with `CREW.md` (2,000 characters, then a pointer) and its skills. Either
+  goes first in the one `ftll-project` entry, the project hub's block after it in what room the cap
+  leaves. Access is always the read-only planner; lifting it per captain is not built.
+- **Runs on.** `RunsOn::Any`, or `Machines`: a launch with no `machine` goes to the least busy
+  online one of them holding a checkout (`captain::place_crew`, called from `ftll_thread launch`);
+  naming a machine overrides it.
+- **Drive.** `captain_drive` (`list`, `read`, `history`, `write`, `append`); crew threads read
+  `CREW.md` and `skills/` only. Every write is a revision row with its text (200 kept per file);
+  the disk copy under `<commander>/captains/<id>/` is written after the commit and put back on
+  every start. Clients use `captain.drive_*`.
+- **Issues.** A task created on `project_board` by a captain or crew thread carries the label
+  `swarm:<id>`; the page's Issues tab is the Board filtered by it.
+- **Lifecycle.** `promote` keeps the thread and its transcript; `demote` ends the swarm and leaves
+  its thread ordinary; `archive`/`restore` stop and resume its loop; `delete` removes its rows and
+  Drive and deletes its own threads on their machines (`when_online`, under ids derived from the
+  captain), keeping its agents' threads. A captain's agent may create another named swarm in its
+  own project through `ftll_swarm create_named`.
+- **Evidence.** `ftll-commander` `tests/it/tools/captain.rs` (two satellites over real links),
+  `tests/it/captain_simulation.rs` (seeded restarts, mirror gaps, lost replies, releases);
+  `ftll-ui` `captains::tests`; scenes `named-swarms`, `named-swarm`, `named-swarm-drive`,
+  `named-swarm-create`; `scripts/e2e/captain-ui.sh` (`--realtime --script`) and
+  `scripts/e2e/captain.sh` (real `opencode serve`, the user's gateway through BYOK).
+- **Not yet:** captains notifying the user through the Outbox (only a project swarm's PM may),
+  captains messaging each other by name, lifting the planner profile per captain.
+
 **H8 — Dreaming.** Depends: H2, H3.
 Scope: dream runs, triggers, the dream worker and its read-only profile, coverage, `dream_inputs`
 and `dream_finish`, proposals into the Board and habits, per-run revert, time cap and `partial`,

@@ -100,7 +100,10 @@ fn a_dream_drifts_settles_in_place_and_its_list_starts_and_reverts_dreams() {
         }
         Update::Stream {
             topic: ftll_client::Topic::Hub,
-            item: ftll_protocol::StreamItem::Hub(Box::new(ftll_protocol::hub::Hubs { hubs: vec![ended] })),
+            item: ftll_protocol::StreamItem::Hub(Box::new(ftll_protocol::hub::Hubs {
+                hubs: vec![ended],
+                ..Default::default()
+            })),
         }
     };
     rt.update(move |s: &mut State, _| s.apply(update));

@@ -249,6 +249,10 @@ impl Hub {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Hubs {
     pub hubs: Vec<Hub>,
+    // Named swarms (H7)
+    /// Every captain (named swarm), archived ones too, by project and name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub captains: Vec<crate::captain::Captain>,
 }
 
 impl Hubs {
@@ -259,6 +263,16 @@ impl Hubs {
     /// Whether `thread` is the PM of some hub, now or before.
     pub fn is_pm(&self, thread: &ThreadId) -> bool {
         self.hubs.iter().any(|hub| hub.is_pm(thread))
+    }
+
+    // Named swarms (H7)
+    pub fn captain(&self, id: &crate::captain::CaptainId) -> Option<&crate::captain::Captain> {
+        self.captains.iter().find(|captain| &captain.id == id)
+    }
+
+    /// The captain `thread` is (or was) the orchestrator of.
+    pub fn captain_of(&self, thread: &ThreadId) -> Option<&crate::captain::Captain> {
+        self.captains.iter().find(|captain| captain.is_captain(thread))
     }
 }
 
@@ -275,6 +289,11 @@ pub enum Role {
     // Dreaming (H8)
     /// A dream's worker: reads, and writes memory only through `project_memory`.
     Dream,
+    // Named swarms (H7)
+    /// A captain (a named swarm's orchestrator): plans and delegates, under the planner profile.
+    Captain,
+    /// A thread in a captain's crew; its block carries the captain's `CREW.md`.
+    Crew,
 }
 
 /// What a satellite sets on a thread's session before each turn, from the commander
@@ -289,8 +308,9 @@ pub struct Context {
 impl Context {
     /// Whether the session runs under the planner profile (`ftll-captain`): no edits, no shell.
     pub fn planner(&self) -> bool {
-        // Dreaming (H8): a dream's worker runs under the same denies.
-        matches!(self.role, Role::Pm | Role::Dream)
+        // Dreaming (H8): a dream's worker runs under the same denies. Named swarms (H7): a
+        // captain plans too.
+        matches!(self.role, Role::Pm | Role::Dream | Role::Captain)
     }
 }
 

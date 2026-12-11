@@ -134,7 +134,10 @@ fn hubs_with(s: &State, runs: Vec<Run>) -> Update {
     };
     Update::Stream {
         topic: Topic::Hub,
-        item: StreamItem::Hub(Box::new(Hubs { hubs: vec![hub] })),
+        item: StreamItem::Hub(Box::new(Hubs {
+            hubs: vec![hub],
+            ..Hubs::default()
+        })),
     }
 }
 

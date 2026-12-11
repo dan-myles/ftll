@@ -60,7 +60,11 @@ pub const SWARM_SPEC: ToolSpec = spec(
     "Swarms: a project's standing orchestrator, its inbox and wake loop. `list` shows every project's \
 swarm, its state and what waits for it. `enable` (with `project`, optional `goal` and `machine`), `disable`, \
 `configure` (`settings`), `wake` (look at its inbox now) and `reset` (clear a tripped breaker) need a device \
-that may operate.",
+that may operate. Named swarms are a project's other standing orchestrators, each with its own threads and \
+Drive, by `captain` id: `create_named` (`captain`, `project`, `name`, optional `settings`, `runs_on`), \
+`promote` (`captain`, `thread`, `name`), `configure_named`, `archive`, `restore`, `demote` (back to a plain \
+thread), `delete`, `add_thread` and `release_thread` (`thread`), `wake_named`, `reset_named`, and its Drive: \
+`drive_list`, `drive_read`, `drive_history` (`path`), `drive_write` (`path`, `text`, `expected_revision`).",
     swarm_schema,
 );
 
@@ -69,7 +73,21 @@ fn swarm_schema() -> Value {
         SWARM,
         SWARM_TYPED,
         json!({}),
-        &["project", "goal", "machine", "settings"],
+        &[
+            "project",
+            "goal",
+            "machine",
+            "settings",
+            // Named swarms (H7)
+            "captain",
+            "name",
+            "thread",
+            "runs_on",
+            "path",
+            "text",
+            "revision",
+            "expected_revision",
+        ],
     )
 }
 

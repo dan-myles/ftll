@@ -137,6 +137,8 @@ fn command_scope(command: &Command) -> Scope {
         // Loadouts: reading needs `read`; changing loadouts, assignments or secrets needs `admin`.
         Command::Config(command) if command.changes() => Scope::Admin,
         Command::Config(_) => Scope::Read,
+        // Named swarms (H7): reading a Drive needs `read`.
+        Command::Captain(command) if !command.changes() => Scope::Read,
         Command::Placement(_)
         | Command::Hub(_)
         | Command::Automation(_)

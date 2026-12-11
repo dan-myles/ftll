@@ -68,6 +68,9 @@ pub struct HubUi {
     pub artifacts: artifacts::ArtifactsUi,
     // Dreaming (H8)
     pub dreams: dreams::DreamsUi,
+    // Named swarms (H7)
+    /// The named swarm whose page shows on this frame instead, and its sheet and tabs.
+    pub captains: crate::captains::CaptainsUi,
 }
 
 impl State {
@@ -97,6 +100,11 @@ impl State {
             .iter()
             .flat_map(|hub| hub.sessions.iter().chain(hub.pm.iter()).cloned())
             .collect();
+        // Named swarms (H7): their rows and chats too, and their page follows its own chat.
+        self.captains_sync();
+        if self.hub.captains.open.is_some() {
+            return;
+        }
         // A fresh session (a rotation) takes over the chat of an open page.
         let Some(project) = self.hub.open.clone() else {
             return;
@@ -113,6 +121,8 @@ impl State {
     /// Opens `project`'s swarm page, its orchestrator's chat beside the overview.
     pub fn open_hub(&mut self, project: ProjectId) {
         self.machines.open = false;
+        // Named swarms (H7): the project's own swarm, not a named one.
+        self.hub.captains.open = None;
         // Automations: the swarm's page takes the column from their screen.
         self.hub.automations.open = false;
         // Settings and providers: one screen in the main column at a time.
@@ -211,12 +221,18 @@ fn orchestrator(s: &State, hub: &Hub) -> Orchestrator {
         waiting: count(waiting(hub)),
         paused: hub.alert.as_ref().is_some_and(|alert| alert.kind.stops()),
         running: status == Status::Running,
+        // Named swarms (H7)
+        captain: None,
     }
 }
 
 /// The top bar's title row while a swarm's page shows: its name, and its state as the page and
 /// its row show it.
 pub fn bar_title(s: &State, th: &Theme) -> El {
+    // Named swarms (H7)
+    if s.open_captain_page().is_some() {
+        return crate::captains::view::bar_title(s, th);
+    }
     let Some(project) = &s.hub.open else {
         return rune::el();
     };
@@ -251,6 +267,10 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
 
 /// The swarm page: the overview, then the orchestrator's chat filling the rest.
 pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    // Named swarms (H7): a named swarm's page on this frame.
+    if s.open_captain_page().is_some() {
+        return crate::captains::view::view(s, th, window);
+    }
     let Some(project) = &s.hub.open else {
         return crate::thread::view(s, th, window);
     };
