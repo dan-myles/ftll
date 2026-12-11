@@ -109,6 +109,10 @@ const MAX_RECOVERY_RETRY: Duration = Duration::from_secs(5);
 const SNAPSHOT_TRIES: u32 = 4;
 /// How long a run whose server died waits for the next server to say how it ended.
 const ORPHAN_LIMIT: Duration = Duration::from_secs(120);
+/// Server deaths a task remembers to split the periods replays find (S4), at most.
+const DEATHS_KEPT: usize = 16;
+/// Later prompts of periods a replay settled, kept for their own replays (S4), at most.
+const STEERED_IN_KEPT: usize = 256;
 /// Subagent starts a task remembers for its Stops, at most; past it only the latest periods'.
 const BIRTHS_KEPT: usize = 4096;
 /// Inputs queued for the routing task before the stream reader waits.
@@ -367,6 +371,9 @@ impl Options {
     }
 }
 
+/// A session the daemon keeps, with the mark its last [`BackendEventKind::Checkpoint`] gave (S4).
+pub type Known = (SessionId, Option<String>);
+
 /// Where a session's events have been accounted up to; kept after its task is evicted.
 #[derive(Debug, Clone, Default)]
 struct Mark {
@@ -378,6 +385,37 @@ struct Mark {
     markers: u32,
     /// The session's title as last told: a read-back tells a change made in a gap.
     title: Option<String>,
+    // S4
+    /// Resumed on a server this process started: the server the last daemon drove died by then
+    /// (on this clock), and a period it left without an idle marker died with it.
+    died_at: Option<f64>,
+}
+
+// S4
+impl Mark {
+    /// What the daemon keeps across restarts: the cursor and the periods told past it. (The floor
+    /// and title are what the first read-back after a start reads again.)
+    fn encode(&self) -> Option<String> {
+        let cursor = self.cursor.as_ref()?;
+        Some(serde_json::json!({ "cursor": cursor, "markers": self.markers }).to_string())
+    }
+
+    /// A mark [`Mark::encode`] made, or an empty one (a session nothing in which is told yet: all
+    /// of it is new); none for anything else (what the session holds then reads as history).
+    fn decode(mark: &str) -> Option<Self> {
+        if mark.is_empty() {
+            return Some(Self {
+                cursor: Some(String::new()),
+                ..Self::default()
+            });
+        }
+        let value: Value = serde_json::from_str(mark).ok()?;
+        Some(Self {
+            cursor: Some(value.get("cursor")?.as_str()?.to_owned()),
+            markers: u32::try_from(value.get("markers")?.as_u64()?).ok()?,
+            ..Self::default()
+        })
+    }
 }
 
 /// What every session task shares: where events go, the current server, the stream state, and the
@@ -552,14 +590,26 @@ impl Shared {
 
     /// Sessions to keep up to date from now on, though no event for them has come yet: after a
     /// gap they are read back too (a title changed meanwhile, say).
-    pub fn know(&self, sessions: impl IntoIterator<Item = SessionId>) {
+    ///
+    /// S4: with the mark the daemon kept for each, a session's first read-back picks up where the
+    /// last daemon's left off, so what OpenCode did while no daemon listened is told. One with none
+    /// (never told, or from before marks) takes what is stored as history.
+    ///
+    /// `own`: this process started the server, so the one the last daemon drove died by now.
+    pub fn know(&self, sessions: impl IntoIterator<Item = Known>, own: bool) {
+        let at = own.then(|| self.api().clock());
         let mut known = lock(&self.known);
         let mut unread = lock(&self.unread);
-        for session in sessions {
+        for (session, mark) in sessions {
             if !known.contains_key(&session) {
                 unread.insert(session.clone());
             }
-            known.entry(session).or_default();
+            let entry = known.entry(session).or_default();
+            if entry.cursor.is_none()
+                && let Some(mark) = mark.as_deref().and_then(Mark::decode)
+            {
+                *entry = Mark { died_at: at, ..mark };
+            }
         }
     }
 
@@ -927,6 +977,10 @@ struct Period {
     /// Readers of its running shells, by shell; stopped when the shell exits, the period ends or
     /// the server is replaced, and whenever the period is dropped, for any reason.
     shells: HashMap<String, Reader>,
+    // S4
+    /// A period a read found over already, told from the session's history: no work that keeps
+    /// OpenCode busy now ([`BackendEventKind::RunRecovered`]).
+    recovered: bool,
 }
 
 /// A shell reader, stopped when dropped.
@@ -1104,6 +1158,19 @@ struct Session {
     steers: Vec<Steer>,
     /// Withdrawals out that a Stop waits on before it interrupts.
     withdrawing: BTreeSet<String>,
+    // S4
+    /// The mark last told the daemon ([`BackendEventKind::Checkpoint`]).
+    told: Option<String>,
+    /// A read-back is being applied: its mark is told once, at its end.
+    applying: bool,
+    /// Replayed prompts a period took after an earlier replayed prompt it took: that one's run
+    /// has the period's work.
+    steered_in: HashSet<String>,
+    /// When servers this session ran on died, on their clocks, newest last: a period one killed
+    /// ends there, and what is stored after is a later period's (S4).
+    deaths: Vec<f64>,
+    /// Withdrawals out with no answer yet, by prompt id (S4).
+    withdrawals_out: BTreeSet<String>,
 }
 
 /// One child session being read back.
@@ -1181,7 +1248,6 @@ impl Session {
             losses: 0,
             owed: None,
             fetches: 0,
-            mark,
             held: false,
             held_mark: 0,
             stale: Vec::new(),
@@ -1204,10 +1270,16 @@ impl Session {
             holding: false,
             refused: 0,
             reread: BTreeSet::new(),
-            died_at: None,
             replays: Vec::new(),
             steers: Vec::new(),
             withdrawing: BTreeSet::new(),
+            told: mark.encode(),
+            died_at: mark.died_at,
+            applying: false,
+            steered_in: HashSet::new(),
+            deaths: mark.died_at.into_iter().collect(),
+            withdrawals_out: BTreeSet::new(),
+            mark,
         }
     }
 
@@ -1302,6 +1374,31 @@ impl Session {
         for ready in self.coalescer.flush() {
             let _ = self.sink.send(ready);
         }
+    }
+
+    // S4
+    /// Notes that a server this session ran on died at `at`.
+    fn note_death(&mut self, at: f64) {
+        self.deaths.push(at);
+        if self.deaths.len() > DEATHS_KEPT {
+            self.deaths.remove(0);
+        }
+    }
+
+    /// Tells the daemon how far this session is told, if that moved: after everything emitted so
+    /// far, which the daemon makes durable first. Not halfway through a read-back.
+    fn checkpoint(&mut self) {
+        if self.applying {
+            return;
+        }
+        let Some(mark) = self.mark.encode() else {
+            return;
+        };
+        if self.told.as_ref() == Some(&mark) {
+            return;
+        }
+        self.told = Some(mark.clone());
+        self.emit_loose(None, BackendEventKind::Checkpoint { mark });
     }
 
     /// Hands what a period did to its run, or holds it while the period is undecided.
@@ -1903,6 +2000,7 @@ impl Session {
 
     fn withdraw_id(&mut self, id: String) {
         let Some(api) = self.api() else { return };
+        self.withdrawals_out.insert(id.clone());
         let call = api.cancel_prompt(self.id.clone(), id.clone());
         self.spawn(call, move |result| Input::Withdrawn { id, result });
     }
@@ -1914,14 +2012,19 @@ impl Session {
     /// interrupts once every withdrawal is answered.
     fn withdrawn(&mut self, id: &str, result: Result<()>) {
         let for_stop = self.withdrawing.remove(id);
+        self.withdrawals_out.remove(id);
         if let Err(error) = result {
             tracing::warn!(session = %self.id, %error, "a withdrawal got no answer; reading the session");
             let ours = self
                 .prompt
                 .as_ref()
                 .is_some_and(|prompt| prompt.id == id && prompt.stop);
+            // S4: any steer being withdrawn, the user's Stop's too: a read tries it again.
             let stale = self.stale.iter().any(|stale| stale == id)
-                || self.steers.iter().any(|steer| steer.id == id && steer.stranded);
+                || self
+                    .steers
+                    .iter()
+                    .any(|steer| steer.id == id && steer.withdrawing);
             if ours || stale || for_stop {
                 self.owe();
             }
@@ -2228,6 +2331,19 @@ impl Session {
                         // Work with no period open: one whose start this task didn't see.
                         self.open_period();
                     }
+                    // S4: a subagent's card shown in an earlier run stays there: its call is that
+                    // period's work, though the call ends (its child reported) in a later one.
+                    if let BackendEventKind::Item {
+                        key,
+                        body: TurnItemBody::Subagent { .. },
+                        ..
+                    } = &kind
+                        && let Some(run) = self.cards.get(key).cloned()
+                        && self.period.as_ref().is_some_and(|period| period.run != run)
+                    {
+                        self.emit_for(&run, kind);
+                        continue;
+                    }
                     self.hand_to_period(kind);
                 }
             }
@@ -2380,7 +2496,53 @@ impl Session {
     }
 
     /// A busy period begins (unless one is going already).
+    // S4
+    /// Opens the period of work a read found over already (it ended, or died with its server). It
+    /// holds back no prompt waiting to go: nothing steers one into it. One of ours it took claims
+    /// it (a replay waiting, say: OpenCode took the earlier send).
+    fn open_recovered(&mut self, messages: &[Value]) {
+        if self.period.is_some() {
+            return;
+        }
+        // A prompt waiting to go that it didn't take goes back, as for any period that opens: an
+        // earlier attempt of it may wait in OpenCode's inbox (see `turned_away`).
+        let took = self.prompt.as_ref().is_some_and(|prompt| {
+            messages
+                .iter()
+                .any(|m| m.get("id").and_then(Value::as_str) == Some(prompt.id.as_str()))
+        });
+        if !took {
+            self.open(true);
+            return;
+        }
+        self.number_period();
+        let run = new_run();
+        let owner = if self.prompt.is_some() {
+            Owner::Undecided(Vec::new())
+        } else {
+            self.emit_for(&run, BackendEventKind::RunRecovered);
+            Owner::Backend
+        };
+        self.period = Some(Period {
+            run,
+            owner,
+            joined: None,
+            stop: false,
+            messages: BTreeSet::new(),
+            interrupting: false,
+            orphaned: None,
+            serial: self.next_serial(),
+            shells: HashMap::new(),
+            recovered: true,
+        });
+    }
+
     fn open_period(&mut self) {
+        self.open(false);
+    }
+
+    /// Opens a period: one going, or (`recovered`) one a read found over already.
+    fn open(&mut self, recovered: bool) {
         if self.period.is_some() {
             return;
         }
@@ -2401,7 +2563,12 @@ impl Session {
         let owner = if pending {
             Owner::Undecided(Vec::new())
         } else {
-            self.emit_for(&run, BackendEventKind::RunStarted);
+            let started = if recovered {
+                BackendEventKind::RunRecovered
+            } else {
+                BackendEventKind::RunStarted
+            };
+            self.emit_for(&run, started);
             Owner::Backend
         };
         self.period = Some(Period {
@@ -2414,6 +2581,7 @@ impl Session {
             orphaned: None,
             serial: self.next_serial(),
             shells: HashMap::new(),
+            recovered,
         });
         // A command or a compaction admitted: OpenCode won't name it, and this is its period.
         let unnamed = self
@@ -2591,6 +2759,7 @@ impl Session {
                 orphaned: None,
                 serial: self.next_serial(),
                 shells: HashMap::new(),
+                recovered: false,
             });
         }
         let Some(period) = self.period.as_mut() else {
@@ -2625,7 +2794,12 @@ impl Session {
         };
         if let Owner::Undecided(held) = std::mem::replace(&mut period.owner, Owner::Backend) {
             let run = period.run.clone();
-            self.emit_for(&run, BackendEventKind::RunStarted);
+            let started = if period.recovered {
+                BackendEventKind::RunRecovered
+            } else {
+                BackendEventKind::RunStarted
+            };
+            self.emit_for(&run, started);
             for kind in held {
                 self.emit_for(&run, kind);
             }
@@ -2656,6 +2830,10 @@ impl Session {
                 self.emit_for(&period.run, event.kind);
             }
         }
+        // S4: told, once what it did is: before its run's end, so a daemon that dies between the
+        // two ends the run as restarted rather than the next telling the period again.
+        self.mark.markers += 1;
+        self.checkpoint();
         // A prompt steered into it and not taken starts a period of its own: the run goes on
         // there, as if the prompt had come a moment sooner.
         let goes_on = self.prompt.is_none() && !self.steers.is_empty();
@@ -2696,7 +2874,6 @@ impl Session {
         if let Some(joined) = period.joined {
             self.emit_for(&joined, BackendEventKind::RunFinished { outcome });
         }
-        self.mark.markers += 1;
         if self.quarantine == Quarantine::UntilIdle {
             self.quarantine = Quarantine::Clear;
         }
@@ -2794,6 +2971,7 @@ impl Session {
         }
         // Recovery: what the next server's read shows stored after this is another period's.
         self.died_at = Some(at);
+        self.note_death(at);
         if let Some(prompt) = self.prompt.as_mut() {
             match prompt.phase {
                 // Never sent: it goes to the next server.
@@ -2934,6 +3112,14 @@ impl Session {
     /// Brings the session's runs up to what a snapshot shows.
     /// `admitted`: our prompt was admitted before this read began, so its absence means something.
     fn apply(&mut self, snapshot: Snapshot, admitted: bool, fetch: u64) {
+        // S4: the mark moves once, after everything the read told.
+        self.applying = true;
+        self.apply_read(snapshot, admitted, fetch);
+        self.applying = false;
+        self.checkpoint();
+    }
+
+    fn apply_read(&mut self, snapshot: Snapshot, admitted: bool, fetch: u64) {
         // Transcript: calls the read shows returned sent their prompts, wherever those went.
         self.mapper.calls_returned(&snapshot.messages);
         let (settled, rest) = self.settle_replays(&snapshot, fetch);
@@ -3011,6 +3197,7 @@ impl Session {
         // periods', the rest the dead one's. Read as one, the dead one would be carried on by the
         // next and end as it does.
         let died = self.died_at.take();
+        self.mark.died_at = None;
         let newer = match died {
             Some(died) => {
                 let cut = fresh
@@ -3030,7 +3217,10 @@ impl Session {
         let mut dead_end: Option<String> = None;
         if !baseline {
             // Periods that ended live since the cursor are told already.
-            for period in ended.iter().skip(self.mark.markers as usize) {
+            // S4: each told here is counted past the cursor, as one that ended live is, and its
+            // checkpoint goes out before its run's end: a daemon that dies mid-read tells it once.
+            let told = self.mark.markers;
+            for (at_marker, period) in (told..).zip(ended.iter().skip(told as usize)) {
                 // Settled as a replay's run already, from the replay's message on.
                 let replayed = period.iter().position(|m| {
                     m.get("id")
@@ -3038,17 +3228,32 @@ impl Session {
                         .is_some_and(|id| settled.iter().any(|s| s == id))
                 });
                 if let Some(at) = replayed {
-                    self.take_before_replay(&period[at + 1..]);
+                    // S4: with no server death between it and the replay's message, what came
+                    // before is the same period (OpenCode's own, which took the replay as it ran):
+                    // it ends as the period did.
+                    let created = |m: &Value| m.pointer("/time/created").and_then(Value::as_f64);
+                    let (taken, before) = (created(&period[at]), period.get(at + 1).and_then(created));
+                    let died_between = taken.zip(before).is_none_or(|(taken, before)| {
+                        self.deaths.iter().any(|death| *death >= before && *death < taken)
+                    });
+                    let ended = (!died_between)
+                        .then(|| recover(period, &[], false).outcome)
+                        .flatten();
+                    self.take_before_replay(&period[at + 1..], ended);
                     // And what followed the replay's own part, when that part died.
                     let id = period[at].get("id").and_then(Value::as_str).unwrap_or_default();
                     if let Some(later) = rest.get(id) {
                         self.take_ended(later);
                     }
-                    continue;
+                } else {
+                    // Its items, then what its subagents did, each on its own; its idle marker says
+                    // how it ended. S4: told once its checkpoint is out, just before its run's end.
+                    self.mark.markers = at_marker;
+                    self.applying = false;
+                    self.take_ended(period);
+                    self.applying = true;
                 }
-                // Its items, then what its subagents did, each on its own; its idle marker says how
-                // it ended.
-                self.take_ended(period);
+                self.mark.markers = at_marker + 1;
             }
         }
         let open = if newer.is_empty() {
@@ -3255,6 +3460,22 @@ impl Session {
                 self.withdraw_id(id);
             }
         }
+        // S4: a steer's withdrawal that got no answer (its server died with it out) leaves it
+        // pending, with nothing to run it but whatever wakes the session next: tried again.
+        let again: Vec<String> = self
+            .steers
+            .iter()
+            .filter(|steer| {
+                steer.withdrawing
+                    && steer.answered.is_some()
+                    && !self.withdrawals_out.contains(&steer.id)
+                    && snapshot.inbox.contains(&steer.id)
+            })
+            .map(|steer| steer.id.clone())
+            .collect();
+        for id in again {
+            self.withdraw_id(id);
+        }
         // Prompts whose runs ended unconfirmed: withdrawn while OpenCode still holds them.
         for id in std::mem::take(&mut self.stale) {
             if snapshot.inbox.contains(&id) {
@@ -3307,16 +3528,9 @@ impl Session {
     /// are read for how they ended. Returns its last message, where it is accounted to.
     fn end_dead(&mut self, messages: &[Value]) -> Option<String> {
         if self.period.is_none() {
-            self.open_period();
+            self.open_recovered(messages);
         }
-        let stored = self.prompt.as_ref().is_some_and(|prompt| {
-            messages
-                .iter()
-                .any(|m| m.get("id").and_then(Value::as_str) == Some(prompt.id.as_str()))
-        });
-        if stored {
-            self.claim();
-        }
+        self.claim_stored(messages);
         // Composer: steers it took are its.
         self.taken_steers(messages);
         let recovered = recover(messages, &[], false);
@@ -3409,13 +3623,33 @@ impl Session {
                         .rev()
                         .find(|m| matches!(kind(m).as_deref(), Some("user" | "assistant")));
                     let mut into_dead = next.is_some_and(|m| kind(m).as_deref() == Some("user"));
+                    // S4: or the first server death after its message (an ftlld restart, say) came
+                    // before later work: whatever was stored after it is a later period's.
+                    let created = |m: &Value| m.pointer("/time/created").and_then(Value::as_f64);
+                    let death = period
+                        .get(from.wrapping_sub(1))
+                        .and_then(created)
+                        .and_then(|taken| {
+                            self.deaths
+                                .iter()
+                                .copied()
+                                // A death at the same moment (a coarse clock) may have come first: the
+                                // period's work is kept, the safe reading.
+                                .filter(|death| *death > taken)
+                                .min_by(f64::total_cmp)
+                        });
+                    let after_death =
+                        |m: &Value| death.is_some_and(|death| created(m).is_some_and(|at| at > death));
+                    into_dead |= newer.iter().any(|m| {
+                        after_death(m)
+                            && matches!(kind(m).as_deref(), Some("user" | "synthetic" | "assistant"))
+                    });
                     // Oldest first from just after its message: its own, up to the next period (or
                     // OpenCode's own work, which starts with a synthetic message, a background
                     // result say, taken with it or after it).
-                    let own = newer
-                        .iter()
-                        .rev()
-                        .take_while(|m| !matches!(kind(m).as_deref(), Some("user" | "synthetic" | "idle")));
+                    let own = newer.iter().rev().take_while(|m| {
+                        !matches!(kind(m).as_deref(), Some("user" | "synthetic" | "idle")) && !after_death(m)
+                    });
                     let unfinished = own.clone().any(|m| {
                         kind(m).as_deref() == Some("assistant") && m.pointer("/time/completed").is_none()
                     });
@@ -3440,6 +3674,27 @@ impl Session {
                     };
                     if into_dead && !unfinished {
                         recovered.items.clear();
+                    }
+                    // S4: a later prompt of an ended period that took several (steered in): the
+                    // period is its first prompt's, whose run has its work (its replay's, or the
+                    // run a read-back told it as); this one joins it and ends as it did.
+                    let joined = !died
+                        && (self.steered_in.remove(&id)
+                            || period[from..].iter().any(|m| kind(m).as_deref() == Some("user")));
+                    if joined {
+                        recovered.items.clear();
+                    } else if !died {
+                        // Prompts it took after this one: their replays, settled by a later read
+                        // that may not reach back here, join it.
+                        let later = period[..from.saturating_sub(1)]
+                            .iter()
+                            .filter(|m| kind(m).as_deref() == Some("user"))
+                            .filter_map(|m| m.get("id").and_then(Value::as_str));
+                        for later in later {
+                            if self.steered_in.len() < STEERED_IN_KEPT {
+                                self.steered_in.insert(later.to_owned());
+                            }
+                        }
                     }
                     if died || into_dead {
                         recovered.outcome = Some(RunOutcome::Failed {
@@ -3486,7 +3741,7 @@ impl Session {
     /// period that died with its server, which the replay's joins for want of an idle marker
     /// between, or the same period's earlier work. Either way OpenCode's own, shown as a run of
     /// its own: failed if a reply of it never completed.
-    fn take_before_replay(&mut self, older: &[Value]) {
+    fn take_before_replay(&mut self, older: &[Value], ended: Option<RunOutcome>) {
         let kind = |m: &Value| m.get("type").and_then(Value::as_str).map(str::to_owned);
         if !older
             .iter()
@@ -3494,9 +3749,10 @@ impl Session {
         {
             return;
         }
-        let unfinished = older
-            .iter()
-            .any(|m| kind(m).as_deref() == Some("assistant") && m.pointer("/time/completed").is_none());
+        let unfinished = ended.is_none()
+            && older
+                .iter()
+                .any(|m| kind(m).as_deref() == Some("assistant") && m.pointer("/time/completed").is_none());
         let recovered = recover(older, &[], false);
         let claims = subagents(&recovered.items);
         self.take_period(older, recovered.items);
@@ -3507,7 +3763,7 @@ impl Session {
             self.fail_period("OpenCode stopped before this run finished.");
         } else {
             self.recover_children(claims, run_start(older));
-            self.close_period(recovered.outcome.unwrap_or(RunOutcome::Completed));
+            self.close_period(ended.or(recovered.outcome).unwrap_or(RunOutcome::Completed));
         }
     }
 
@@ -3527,18 +3783,62 @@ impl Session {
     /// its items.
     fn take_period(&mut self, messages: &[Value], items: Vec<BackendEventKind>) {
         if self.period.is_none() {
-            self.open_period();
+            self.open_recovered(messages);
         }
-        let ours = self.prompt.as_ref().is_some_and(|prompt| {
-            messages
-                .iter()
-                .any(|m| m.get("id").and_then(Value::as_str) == Some(prompt.id.as_str()))
-        });
-        if ours {
-            self.claim();
-        }
+        self.claim_stored(messages);
         self.taken_steers(messages);
         self.take_items(items);
+    }
+
+    /// The period going took our prompt, stored among `messages` (newest first): it is the
+    /// prompt's run. S4: unless it is a period over already that took another prompt first (ours
+    /// was steered in): that one's, and ours joins it, ending as it does.
+    fn claim_stored(&mut self, messages: &[Value]) {
+        let id = |m: &Value| m.get("id").and_then(Value::as_str).map(str::to_owned);
+        let Some(prompt) = self.prompt.as_ref() else {
+            return;
+        };
+        if !messages
+            .iter()
+            .any(|m| id(m).as_deref() == Some(prompt.id.as_str()))
+        {
+            return;
+        }
+        let first = messages
+            .iter()
+            .rev()
+            .find(|m| m.get("type").and_then(Value::as_str) == Some("user"))
+            .and_then(id);
+        let recovered = self.period.as_ref().is_some_and(|period| period.recovered);
+        if !recovered || first.as_deref() == Some(prompt.id.as_str()) {
+            if recovered {
+                // Prompts it took after ours: their replays, settled by a later read, join it.
+                let later = messages
+                    .iter()
+                    .filter(|m| m.get("type").and_then(Value::as_str) == Some("user"))
+                    .filter_map(id)
+                    .filter(|later| *later != prompt.id);
+                for later in later.collect::<Vec<_>>() {
+                    if self.steered_in.len() < STEERED_IN_KEPT {
+                        self.steered_in.insert(later);
+                    }
+                }
+            }
+            self.claim();
+            return;
+        }
+        // Taken, so admitted, whatever the answer to sending it said.
+        let Some(mut prompt) = self.prompt.take() else {
+            return;
+        };
+        self.replays.retain(|(_, replay, _)| *replay != prompt.id);
+        if let Some(done) = prompt.done.take() {
+            let _ = done.send(Ok(()));
+        }
+        self.decide_backend();
+        if let Some(period) = self.period.as_mut() {
+            period.joined = Some(prompt.run);
+        }
     }
 
     // --- subagents and shells (transcript) ----------------------------------------------------

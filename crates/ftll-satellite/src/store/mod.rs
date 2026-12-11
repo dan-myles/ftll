@@ -44,6 +44,11 @@ pub struct Batch {
     pub queued: Option<(QueuedId, Vec<Attachment>)>,
     /// A message admitted in this batch, on its way to the backend.
     pub outbound: Option<Outbound>,
+    // S4
+    /// How far the backend has told each session, as of the events in this batch.
+    pub marks: Vec<(SessionId, String)>,
+    /// `session` was just started, empty: nothing in it is told yet (an empty mark).
+    pub fresh: bool,
 }
 
 /// Where a backend item key landed: the item, its run and place, and whether it is still open.
@@ -106,9 +111,17 @@ impl Store {
             composer::save_outbound(tx, outbound)?;
         }
         if let Some((thread, backend, session)) = batch.session {
+            // S4: a session just started holds nothing told yet; one forked holds history.
+            let mark = batch.fresh.then_some("");
             tx.execute(
-                "INSERT OR REPLACE INTO sessions (thread, backend, session) VALUES (?1, ?2, ?3)",
-                params![thread.as_str(), backend, session.0],
+                "INSERT OR REPLACE INTO sessions (thread, backend, session, mark) VALUES (?1, ?2, ?3, ?4)",
+                params![thread.as_str(), backend, session.0, mark],
+            )?;
+        }
+        for (session, mark) in batch.marks {
+            tx.execute(
+                "UPDATE sessions SET mark = ?2 WHERE session = ?1",
+                params![session.0, mark],
             )?;
         }
         for (thread, key, item) in batch.keys {
@@ -169,6 +182,14 @@ impl Store {
     pub fn sessions(&self) -> Result<Vec<(ThreadId, SessionId)>> {
         let mut statement = self.conn().prepare("SELECT thread, session FROM sessions")?;
         let rows = statement.query_map([], |row| Ok((ThreadId(row.get(0)?), SessionId(row.get(1)?))))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // S4
+    /// Every backend session with how far its backend said it had told it, if it ever did.
+    pub fn session_marks(&self) -> Result<Vec<(SessionId, Option<String>)>> {
+        let mut statement = self.conn().prepare("SELECT session, mark FROM sessions")?;
+        let rows = statement.query_map([], |row| Ok((SessionId(row.get(0)?), row.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

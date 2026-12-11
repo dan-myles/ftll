@@ -1771,3 +1771,85 @@ fn seed_4995_a_childs_work_held_when_its_server_died_is_read_back() {
 fn seed_3051_a_period_after_a_server_death_is_not_the_dead_ones_run() {
     clean(crate::simulation::random(3051));
 }
+
+// S4: composer's fault-history seeds, one per kind (PR #5's `DEFERRED`).
+
+/// After an ftlld restart, a period OpenCode ran while no daemon listened (a child's report woke
+/// the session) never showed: the new daemon took everything stored as history. Each session's
+/// read checkpoint now lives with the thread, so the new daemon reads on from there.
+#[test]
+fn seed_9223_work_done_while_ftlld_was_down_is_told() {
+    clean(crate::simulation::random(9223));
+}
+
+/// A session FTLL starts holds nothing told yet, kept so from its first row: when ftlld died
+/// before its first checkpoint was stored, a child's work after the restart, for a call of a
+/// period from before it, never showed.
+#[test]
+fn seed_29220_a_new_sessions_work_is_told_after_an_early_restart() {
+    clean(crate::simulation::random(29220));
+}
+
+/// After a restart, a subagent's card got its call's result while a later period ran: the update
+/// moved the card out of the run that made the call.
+#[test]
+fn seed_26688_a_subagent_card_stays_in_the_run_that_made_its_call() {
+    clean(crate::simulation::random(26688));
+}
+
+/// A period took two prompts (the second steered in); after a restart both were sent again, and
+/// the second's replay took the period's later work into its own run. The period is its first
+/// prompt's; a later prompt's replay joins it.
+#[test]
+fn seed_5525_a_later_prompts_replay_joins_the_period_its_first_settled() {
+    clean(crate::simulation::random(5525));
+}
+
+/// Two calls of one root used the same child; the first's prompt was taken by the child's period
+/// going, the second's by its next. The first call's result, arriving while the child worked for
+/// the second, took the child back, and the second call's work showed under the first's card.
+#[test]
+fn seed_4590_a_returning_call_leaves_its_child_with_the_call_it_works_for() {
+    clean(crate::simulation::random(4590));
+}
+
+/// The same after a restart: a child's reply under the card of the call before.
+#[test]
+fn seed_44100_after_a_restart_a_childs_reply_stays_under_its_calls_card() {
+    clean(crate::simulation::random(44100));
+}
+
+/// The oracle, not the daemon (as U4 found for 48511): a message OpenCode was too busy to take
+/// stood in as a run, which ended with the message back in the queue, as it says; the user sent it
+/// again now, and OpenCode's own period took it and completed. The check judged the period by the
+/// first run, which no longer held the message; it now judges it by the run the message is in.
+#[test]
+fn seed_28340_a_message_sent_again_after_standing_in_is_judged_by_its_new_run() {
+    clean(crate::simulation::random(28340));
+}
+
+/// A Stop for the run a message recovery was sending again into (its item still in its own,
+/// ended run until it goes in) left the message unmarked: OpenCode's withdrawal was lost with a
+/// restart, and the next one sent the stopped message again, which ran. A Stop for the thread's
+/// run now stops what rides on it too.
+#[test]
+fn seed_14572_a_stopped_message_recovery_was_sending_is_not_sent_again() {
+    clean(crate::simulation::random(14572));
+}
+
+/// A Stop's withdrawal of a steer died with its server; the steer stayed in OpenCode's inbox with
+/// nothing to run it, and FTLL showed it sent (on main too). A read now tries a withdrawal that
+/// got no answer again while the steer is pending.
+#[test]
+fn seed_48538_a_steer_whose_withdrawal_died_is_withdrawn_again() {
+    clean(crate::simulation::random(48538));
+}
+
+/// OpenCode's own period (a subagent's report woke it) took a message sent again after a restart
+/// as it ran, then completed. The replay's run took its part from the message on; what came
+/// before, read as a period that died for want of an idle marker, failed. With no server death
+/// between, it is the same period, and ends as it did.
+#[test]
+fn seed_24224_work_before_a_replay_it_took_ends_as_its_period() {
+    clean(crate::simulation::random(24224));
+}

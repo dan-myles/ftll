@@ -23,7 +23,7 @@ struct Pending {
     native: ServerConfig,
     restricted: ServerConfig,
     sink: Sink,
-    sessions: Vec<SessionId>,
+    sessions: Vec<ftll_opencode::session::Known>,
 }
 
 pub struct Deferred {
@@ -42,7 +42,7 @@ impl Deferred {
         native: ServerConfig,
         restricted: ServerConfig,
         sink: Sink,
-        sessions: Vec<SessionId>,
+        sessions: Vec<ftll_opencode::session::Known>,
     ) -> Arc<Self> {
         let deferred = Arc::new(Self {
             running: OnceLock::new(),

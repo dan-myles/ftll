@@ -515,12 +515,12 @@ fn join(link: &str, dir: &Path, name: &str) -> std::process::Output {
     ])
 }
 
-fn launch_joined(dir: &Path, name: &str, port: u16) -> ftll_testkit::fleet::Satellite {
+fn launch_joined(dir: &Path, name: &str) -> ftll_testkit::fleet::Satellite {
     ftll_testkit::fleet::Satellite::launch(
         &Launcher::this_test_binary("scripted_satellite"),
         dir,
         name,
-        port,
+        0,
         None,
     )
     .unwrap()
@@ -568,8 +568,7 @@ async fn a_satellite_joined_over_iroh_streams_and_resumes_after_restarts() {
     );
 
     // On loopback, the LAN.
-    let satellite = launch_joined(&dir, "sat-0", 0);
-    let port = satellite.addr.port();
+    let satellite = launch_joined(&dir, "sat-0");
     assert_eq!(
         route_becomes(&fleet, "sat-0", machine::Route::Lan).await,
         Some(machine::Route::Lan)
@@ -614,8 +613,8 @@ async fn a_satellite_joined_over_iroh_streams_and_resumes_after_restarts() {
         .await
         .unwrap();
     app.deltas(&thread.id, 40);
-    satellite.kill().unwrap();
-    let satellite = launch_joined(&dir, "sat-0", port);
+    // S4: on the port it held across the kill, which nothing else can take meanwhile.
+    let satellite = satellite.kill_and_restart().unwrap();
     assert_eq!(
         route_becomes(&fleet, "sat-0", machine::Route::Lan).await,
         Some(machine::Route::Lan)

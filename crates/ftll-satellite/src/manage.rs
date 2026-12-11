@@ -353,6 +353,9 @@ impl<B: Backend> Orchestrator<B> {
         items: Vec<TurnItem>,
         messages: Vec<(TurnItemId, String)>,
     ) -> Result<Reply, RpcError> {
+        // S4: a session nothing was copied into holds nothing told yet; a fork's copies are
+        // history, shown as these items.
+        let fresh = items.is_empty() && messages.is_empty();
         let backend = self.backend()?.id().to_owned();
         self.with(move |inner, live| {
             let reply = Reply::Thread {
@@ -365,6 +368,7 @@ impl<B: Backend> Orchestrator<B> {
             let batch = Batch {
                 events,
                 session: Some((thread.id.clone(), backend, session.clone())),
+                fresh,
                 receipt: Some((request, reply.clone())),
                 messages,
                 ..Batch::default()

@@ -255,7 +255,7 @@ struct Setup {
 pub async fn run_with<B, F>(
     config: Config,
     listening: impl FnOnce(SocketAddr),
-    start: impl FnOnce(Vec<ftll_backend::SessionId>, backends::Sink) -> F,
+    start: impl FnOnce(Vec<ftll_opencode::session::Known>, backends::Sink) -> F,
 ) -> std::io::Result<()>
 where
     B: Backend,
@@ -275,7 +275,7 @@ pub async fn run_with_uplink<B, F, D>(
     config: Config,
     listening: impl FnOnce(SocketAddr),
     uplink: Option<D>,
-    start: impl FnOnce(Vec<ftll_backend::SessionId>, backends::Sink) -> F,
+    start: impl FnOnce(Vec<ftll_opencode::session::Known>, backends::Sink) -> F,
 ) -> std::io::Result<()>
 where
     B: Backend,
@@ -291,7 +291,7 @@ where
 pub async fn run_with_tools<B, F>(
     config: Config,
     listening: impl FnOnce(SocketAddr),
-    start: impl FnOnce(Vec<ftll_backend::SessionId>, backends::Sink, ftll_mcp::Endpoint) -> F,
+    start: impl FnOnce(Vec<ftll_opencode::session::Known>, backends::Sink, ftll_mcp::Endpoint) -> F,
 ) -> std::io::Result<()>
 where
     B: Backend,
@@ -318,7 +318,7 @@ async fn run_inner<B, F, D>(
     uplink: Option<D>,
     tools: Option<(TcpListener, ftll_mcp::Endpoint)>,
     setup: Setup,
-    start: impl FnOnce(Vec<ftll_backend::SessionId>, backends::Sink) -> F,
+    start: impl FnOnce(Vec<ftll_opencode::session::Known>, backends::Sink) -> F,
 ) -> std::io::Result<()>
 where
     B: Backend,
@@ -373,8 +373,9 @@ where
     .await
     .map_err(std::io::Error::other)??;
     let (sink, events) = backends::channel();
-    let sessions = store.sessions().map_err(std::io::Error::other)?;
-    let backend = start(sessions.into_iter().map(|(_, session)| session).collect(), sink).await?;
+    // S4: with how far each was told, so the backend picks up there.
+    let sessions = store.session_marks().map_err(std::io::Error::other)?;
+    let backend = start(sessions, sink).await?;
     let options = manage::Options {
         scratch_dir: Some(config.data_dir.join(config::SCRATCH)),
         settle_after: config.settle_after,

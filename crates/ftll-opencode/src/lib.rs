@@ -98,7 +98,7 @@ struct Restricted {
     events: EventSink,
     instance: tokio::sync::OnceCell<Instance>,
     /// Recovery: its sessions the satellite keeps, by their id on it, told to it once it starts.
-    known: std::sync::Mutex<Vec<SessionId>>,
+    known: std::sync::Mutex<Vec<session::Known>>,
 }
 
 /// One `opencode serve` (or what stands in for it) and the tasks driving it.
@@ -108,6 +108,10 @@ struct Instance {
     // Loadouts
     /// Planned restarts for its supervisor; `None` for a server something else runs.
     restarts: Option<tokio::sync::mpsc::UnboundedSender<Restart>>,
+    // S4
+    /// This process started its server, which dies with it: whatever ran on it before (under a
+    /// daemon that died) died by the time this one started.
+    own: bool,
 }
 
 impl Instance {
@@ -118,6 +122,7 @@ impl Instance {
         let supervise = supervise(server, config.clone(), instance.shared.clone(), planned);
         instance.tasks.push(tokio::spawn(supervise));
         instance.restarts = Some(restarts);
+        instance.own = true;
         Ok(instance)
     }
 
@@ -162,6 +167,7 @@ impl Instance {
             shared,
             tasks: vec![pump],
             restarts: None,
+            own: false,
         };
         let limit = instance.shared.wait_limit();
         let mut connected = instance.shared.connected.subscribe();
@@ -267,6 +273,8 @@ impl OpenCode {
                 shared: shared.clone(),
                 tasks: Vec::new(),
                 restarts: None,
+                // As `ftll up`'s: the server dies with the daemon.
+                own: true,
             },
             restricted: None,
         };
@@ -278,11 +286,16 @@ impl OpenCode {
     ///
     /// Recovery: each is kept by the server it lives on. One run without its project's config
     /// (`restricted:`) is known, by its id there, to that server, once it runs.
-    pub fn know(&self, sessions: impl IntoIterator<Item = SessionId>) {
-        let (restricted, native): (Vec<SessionId>, Vec<SessionId>) = sessions
+    ///
+    /// S4: each with the mark its last [`BackendEventKind::Checkpoint`] gave, if the daemon kept
+    /// one: where its read-back picks up, so work done while no daemon listened is told.
+    ///
+    /// [`BackendEventKind::Checkpoint`]: ftll_backend::BackendEventKind::Checkpoint
+    pub fn know(&self, sessions: impl IntoIterator<Item = session::Known>) {
+        let (restricted, native): (Vec<session::Known>, Vec<session::Known>) = sessions
             .into_iter()
-            .partition(|session| session.0.starts_with(RESTRICTED));
-        self.native.shared.know(native);
+            .partition(|(session, _)| session.0.starts_with(RESTRICTED));
+        self.native.shared.know(native, self.native.own);
         let Some(owner) = &self.restricted else {
             if !restricted.is_empty() {
                 tracing::warn!(
@@ -292,14 +305,14 @@ impl OpenCode {
             }
             return;
         };
-        let ids = restricted.into_iter().filter_map(|session| {
+        let ids = restricted.into_iter().filter_map(|(session, mark)| {
             session
                 .0
                 .strip_prefix(RESTRICTED)
-                .map(|id| SessionId(id.to_owned()))
+                .map(|id| (SessionId(id.to_owned()), mark))
         });
         match owner.instance.get() {
-            Some(instance) => instance.shared.know(ids),
+            Some(instance) => instance.shared.know(ids, instance.own),
             None => owner
                 .known
                 .lock()
@@ -360,12 +373,16 @@ impl OpenCode {
                 let mut instance = Instance::start(&config, tx).await?;
                 instance.shared.instructions.enable();
                 // Recovery: the satellite's sessions on it, known before it started.
-                instance.shared.know(std::mem::take(
-                    &mut *restricted
-                        .known
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner),
-                ));
+                let own = instance.own;
+                instance.shared.know(
+                    std::mem::take(
+                        &mut *restricted
+                            .known
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    ),
+                    own,
+                );
                 let events = restricted.events.clone();
                 instance.tasks.push(tokio::spawn(async move {
                     while let Some(mut event) = rx.recv().await {
@@ -901,13 +918,13 @@ mod tests {
             known: std::sync::Mutex::default(),
         });
         let theirs = SessionId(format!("{}ses_b", super::RESTRICTED));
-        backend.know([SessionId("ses_a".into()), theirs.clone()]);
+        backend.know([(SessionId("ses_a".into()), None), (theirs.clone(), None)]);
         assert!(native.knows(&SessionId("ses_a".into())));
         assert!(!native.knows(&theirs) && !native.knows(&SessionId("ses_b".into())));
         let waiting = backend.restricted.as_ref().unwrap().known.lock().unwrap().clone();
         assert_eq!(
             waiting,
-            [SessionId("ses_b".into())],
+            [(SessionId("ses_b".into()), None)],
             "told to its server once it starts"
         );
     }

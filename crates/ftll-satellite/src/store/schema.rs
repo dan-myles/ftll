@@ -147,6 +147,12 @@ pub const SATELLITE: Subject = Subject {
         at INTEGER NOT NULL
     );
     ",
+        // 8 (S4): how far the backend has told each session (`BackendEventKind::Checkpoint`),
+        // written with the events it follows and handed back at start. None for a session that
+        // never said: the backend then takes what it has stored as history.
+        "
+    ALTER TABLE sessions ADD COLUMN mark TEXT;
+    ",
     ],
     // Legacy 1 had sessions; 3 added item keys; 4 added message refs.
     legacy: &[0, 1, 1, 2, 3],

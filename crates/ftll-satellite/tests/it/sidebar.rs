@@ -1111,6 +1111,7 @@ async fn an_upgrade_keeps_a_named_threads_title_and_lets_an_unnamed_one_take_the
          DROP TABLE schema_versions; DROP TABLE thread_composer;
          DROP TRIGGER item_blobs; DROP TABLE queue_attachments; DROP TABLE queue; DROP TABLE usage;
          DROP TABLE outbox; DROP TABLE session_starts; DROP TABLE attachment_blobs;
+         ALTER TABLE sessions DROP COLUMN mark;
          UPDATE threads SET json = json_remove(json, '$.sidebar');
          INSERT INTO sessions (thread, backend, session) VALUES ('named', 'scripted', 'ses_named');
          INSERT INTO sessions (thread, backend, session) VALUES ('unnamed', 'scripted', 'ses_unnamed');

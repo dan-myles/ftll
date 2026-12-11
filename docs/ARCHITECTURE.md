@@ -301,10 +301,19 @@ stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data fo
   took it before the restart goes to the replay's run, ending as it did (failed, if it died with
   its server), so a reply it finished while ftlld was down still arrives. Recovery goes through
   threads in the order their rows were written, so a restart replays the same way every time.
-  Sessions known from before are read back once, for what changed while no daemon listened (a
-  title). Work OpenCode did on its own while ftlld was down is not shown: the first read takes
-  what is stored as history. Keeping each session's read cursor across restarts would close that. With no backend (`--no-opencode`), the rows are marked unconfirmed
-  instead, with Retry and Discard, and no run is reserved.
+  Sessions known from before are read back once, for what changed while no daemon listened.
+  That read picks up from the session's checkpoint (`BackendEventKind::Checkpoint`): how far the
+  backend had told it, kept in `sessions.mark` with the events it follows (an empty mark for a
+  session FTLL just started; none for one from before marks, whose stored work reads as history).
+  A period's checkpoint goes out before its run's end, so a crash between the two ends the run as
+  restarted rather than telling the period twice; one told twice all the same leaves what was shown
+  where it is. On a server FTLL started, the read cuts what it finds at that start: a period the
+  restart killed fails there, and what is stored after is later periods'. A period told from
+  history is `RunRecovered`, not work keeping OpenCode busy now: a run standing in for that work
+  stays, and a prompt waiting to go isn't turned away. One that took a prompt of ours waiting to
+  go again (a replay) is that prompt's run; one that took it after another prompt (steered in) is
+  the first prompt's, and ours joins it. With no backend (`--no-opencode`), the rows are marked
+  unconfirmed instead, with Retry and Discard, and no run is reserved.
 - **Attachments stay in the project**: a path is mapped into the project by file identity (so a
   symlinked or differently cased spelling of the project counts), then opened through a `cap-std`
   directory on the project folder, which refuses anything that leads outside it, symlinks
@@ -621,7 +630,9 @@ Known costs and limits of the transcript's backend side, to revisit:
   again since, can't be told apart from the later period: its card shows how the child's latest
   period ended.
 - After the satellite restarts, no backend session reports what was open, so it all closes as
-  interrupted, subagent cards and their work included.
+  interrupted, subagent cards and their work included. A period of the old daemon's run that the
+  new one reads from the checkpoint shows as a run of OpenCode's own after it, ended as the period
+  did: the new daemon can't know the old run.
 
 - A shell's exit names only the shell, so the pump hands it to every session task, and each checks
   whether the shell is its own. Enqueuing costs about 0.2 ms for 100 tasks and about 1.9 ms for

@@ -59,6 +59,9 @@ pub(crate) struct Inner {
     /// Composer: user's runs that waited while the backend did work of its own: that work showed
     /// already, so a Busy answer for one of them has nothing left to stand in for.
     overtaken: std::collections::HashSet<RunId>,
+    // S4
+    /// Runs going that the backend started on its own ([`BackendEventKind::RunStarted`]).
+    own: std::collections::HashSet<RunId>,
 }
 
 impl Inner {
@@ -73,6 +76,7 @@ impl Inner {
     fn ended(&mut self, thread: &ThreadId, run: &RunId) -> Result<(), RpcError> {
         self.store.clear_sent(run).map_err(internal)?;
         self.overtaken.remove(run);
+        self.own.remove(run);
         if self.unsent.get(thread) == Some(run) {
             self.unsent.remove(thread);
         }
@@ -327,6 +331,7 @@ impl<B: Backend> Orchestrator<B> {
                 waiting: HashMap::new(),
                 unsent: HashMap::new(),
                 overtaken: std::collections::HashSet::new(),
+                own: std::collections::HashSet::new(),
                 active: HashMap::new(),
                 ordinals: HashMap::new(),
                 retitle: Vec::new(),
@@ -616,6 +621,7 @@ impl<B: Backend> Orchestrator<B> {
                             thread: thread.clone(),
                         }],
                         session: Some((thread.id.clone(), backend_id, session.clone())),
+                        fresh: true,
                         receipt: Some((request, reply.clone())),
                         ..Batch::default()
                     };
@@ -656,7 +662,8 @@ impl<B: Backend> Orchestrator<B> {
                         let going = inner.going(&t, &r);
                         // Composer: what it was sent is not sent again after a restart.
                         if going {
-                            inner.store.stopped(&r).map_err(internal)?;
+                            let active = (inner.active.get(&t) == Some(&r)).then_some(&t);
+                            inner.store.stopped(&r, active).map_err(internal)?;
                         }
                         Ok::<_, RpcError>(going)
                     })
@@ -907,6 +914,8 @@ fn apply_backend(
             continue;
         };
         let named = event.run.clone();
+        // S4: a run of the backend's own told from its history, over already.
+        let recovered = matches!(event.kind, BackendEventKind::RunRecovered);
         match event.kind {
             BackendEventKind::Item {
                 key,
@@ -931,9 +940,12 @@ fn apply_backend(
                     // Composer: an item of a run that has ended, told again for the run going: a
                     // message sent again (after a restart, or a retry) was taken back then, and
                     // what it did goes with it to the run it is in now.
+                    // S4: not into a run of the backend's own: one told again (after a restart, its
+                    // checkpoint lagging it) leaves what was shown where it is.
                     Some(slot)
                         if named.is_some()
                             && named.as_ref() == inner.active.get(&thread)
+                            && named.as_ref().is_some_and(|named| !inner.own.contains(named))
                             && slot.run.as_ref().is_some_and(|run| Some(run) != named.as_ref()) =>
                     {
                         Slot {
@@ -1092,9 +1104,11 @@ fn apply_backend(
                     .collect();
                 commit_backend(inner, live, waiting, &mut new_keys)?;
             }
-            BackendEventKind::RunStarted => {
+            BackendEventKind::RunStarted | BackendEventKind::RunRecovered => {
                 // Composer: the backend's own work shows up; the run standing in for it gives way.
-                if let Some(unsent) = inner.unsent.get(&thread).cloned()
+                // S4: not for work over already, told from history: it kept nothing busy now.
+                if !recovered
+                    && let Some(unsent) = inner.unsent.get(&thread).cloned()
                     && inner.going(&thread, &unsent)
                     && named.as_ref() != Some(&unsent)
                 {
@@ -1115,7 +1129,9 @@ fn apply_backend(
                 // shown as it happens, and the waiting run is active again once it ends.
                 if let Some(waiting) = inner.active.remove(&thread) {
                     inner.keys.retain(|(t, _), _| *t != thread);
-                    inner.overtaken.insert(waiting.clone());
+                    if !recovered {
+                        inner.overtaken.insert(waiting.clone());
+                    }
                     inner.waiting.entry(thread.clone()).or_default().push(waiting);
                 }
                 // The backend started this run itself; it is a run like any other from here.
@@ -1130,6 +1146,7 @@ fn apply_backend(
                     vec![Event::RunStarted { run: run.clone() }],
                     &mut new_keys,
                 )?;
+                inner.own.insert(run.id.clone());
                 inner.active.insert(thread, run.id);
             }
             BackendEventKind::Renamed { title } => {
@@ -1155,6 +1172,11 @@ fn apply_backend(
                 error,
                 withdrawn,
             } => events.extend(composer::not_taken(inner, thread, &message, error, withdrawn)?),
+            // S4: durable with everything the backend reported before it.
+            BackendEventKind::Checkpoint { mark } => {
+                let before = std::mem::take(&mut events);
+                commit_marked(inner, live, before, &mut new_keys, vec![(session, mark)])?;
+            }
         }
     }
     commit_backend(inner, live, events, &mut new_keys)
@@ -1166,7 +1188,18 @@ fn commit_backend(
     events: Vec<Event>,
     new_keys: &mut Vec<((ThreadId, String), Slot)>,
 ) -> Result<(), RpcError> {
-    if events.is_empty() {
+    commit_marked(inner, live, events, new_keys, Vec::new())
+}
+
+/// [`commit_backend`], with how far the backend has told sessions, as of these events (S4).
+fn commit_marked(
+    inner: &mut Inner,
+    live: &Live,
+    events: Vec<Event>,
+    new_keys: &mut Vec<((ThreadId, String), Slot)>,
+    marks: Vec<(SessionId, String)>,
+) -> Result<(), RpcError> {
+    if events.is_empty() && marks.is_empty() {
         return Ok(());
     }
     let keys = new_keys
@@ -1178,6 +1211,7 @@ fn commit_backend(
         Batch {
             events,
             keys,
+            marks,
             ..Batch::default()
         },
     )?;

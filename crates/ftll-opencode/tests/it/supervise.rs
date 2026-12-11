@@ -16,7 +16,6 @@ use ftll_opencode::{OpenCode, ServerConfig};
 use ftll_protocol::{ItemStatus, RunId, RunOutcome, TurnItemBody};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
 
 /// A fresh prompt id, as the daemon mints them.
 fn message() -> ftll_backend::MessageRef {
@@ -214,7 +213,7 @@ async fn a_server_that_dies_fails_its_runs_and_is_replaced() {
         watchdog: watchdog(),
         ..ServerConfig::default()
     };
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::start(&config, sink).await.unwrap();
     let session = backend
         .start_session(StartSession {
@@ -306,7 +305,7 @@ async fn a_restart_runs_only_the_audited_opencode_version() {
         restart: (Duration::from_millis(20), Duration::from_millis(100)),
         ..ServerConfig::default()
     };
-    let (sink, _events) = mpsc::unbounded_channel();
+    let (sink, _events) = crate::transcript_events();
     let backend = OpenCode::start(&config, sink).await.unwrap();
     let session = backend
         .start_session(StartSession {

@@ -482,7 +482,7 @@ async fn prompts_wait_until_the_event_stream_is_live_also_after_a_reconnect() {
         ..Script::default()
     })
     .await;
-    let (sink, _events) = mpsc::unbounded_channel();
+    let (sink, _events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -526,7 +526,7 @@ async fn a_run_that_ends_while_the_stream_is_down_keeps_its_text_and_ends() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -675,7 +675,7 @@ fn ends(events: &[BackendEventKind]) -> Vec<&RunOutcome> {
 #[tokio::test]
 async fn a_stop_while_the_prompt_waits_for_the_stream_cancels_it() {
     let mut fake = Fake::start(Script::default()).await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = Arc::new(
         OpenCode::attach(fake.client(Deadlines::default()), sink)
             .await
@@ -725,7 +725,7 @@ async fn a_run_recovery_ended_is_not_ended_again_by_its_late_live_copy() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -772,7 +772,7 @@ async fn a_failed_lookup_is_retried_while_the_stream_keeps_flowing() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -828,7 +828,7 @@ async fn a_run_still_active_at_reconnect_keeps_what_finished_meanwhile() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -892,7 +892,7 @@ async fn recovery_reads_back_page_by_page_to_the_prompt() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -954,7 +954,7 @@ async fn a_deferred_stop_never_reaches_the_next_run() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = Arc::new(
         OpenCode::attach(fake.client(Deadlines::default()), sink)
             .await
@@ -1020,7 +1020,7 @@ async fn a_prompt_accepted_across_a_reconnect_is_read_back() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = Arc::new(
         OpenCode::attach(fake.client(Deadlines::default()), sink)
             .await
@@ -1063,7 +1063,7 @@ async fn a_live_end_on_reconnect_still_reads_back_what_the_gap_held() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1103,7 +1103,7 @@ async fn a_recovered_tool_keeps_its_details_when_it_finishes_live() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1153,7 +1153,7 @@ async fn an_old_recovered_end_does_not_swallow_the_next_runs_end() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1221,7 +1221,7 @@ async fn an_old_recovered_end_does_not_swallow_the_next_runs_end() {
 #[tokio::test]
 async fn an_execution_opencode_starts_itself_is_a_run_with_its_items() {
     let mut fake = Fake::start(Script::default()).await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let _backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1288,7 +1288,7 @@ async fn finish_live(stream: &Stream) {
 #[tokio::test]
 async fn a_stop_for_a_run_that_ended_says_nothing_and_leaves_the_next_run_alone() {
     let mut fake = Fake::start(Script::default()).await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1326,7 +1326,7 @@ async fn a_stop_for_a_run_that_ended_stops_no_subagent_of_the_next() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1378,7 +1378,7 @@ async fn the_next_prompt_waits_until_an_interrupt_already_sent_is_answered() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = Arc::new(
         OpenCode::attach(fake.client(Deadlines::default()), sink)
             .await
@@ -1441,7 +1441,7 @@ async fn a_reply_still_being_written_at_a_read_back_completes_when_it_ends() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1503,7 +1503,7 @@ async fn a_read_back_from_before_a_second_loss_does_not_settle_it() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1556,7 +1556,7 @@ async fn work_opencode_started_in_an_idle_session_during_a_gap_is_found() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1599,7 +1599,7 @@ async fn a_recovered_finished_tool_keeps_its_command_when_its_success_arrives_la
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1632,7 +1632,7 @@ async fn a_recovered_finished_tool_keeps_its_command_when_its_success_arrives_la
 
 #[tokio::test]
 async fn a_session_task_ends_when_the_daemon_stops_listening() {
-    let (sink, events) = mpsc::unbounded_channel();
+    let (sink, events) = mpsc::unbounded_channel::<BackendEvent>();
     let shared = Arc::new(Shared::new(
         Client::new("http://127.0.0.1:1".into(), "secret"),
         sink,
@@ -1651,7 +1651,7 @@ async fn a_session_task_ends_when_the_daemon_stops_listening() {
 
 #[tokio::test(start_paused = true)]
 async fn an_idle_session_task_is_evicted_once_nobody_holds_it() {
-    let (sink, _events) = mpsc::unbounded_channel();
+    let (sink, _events) = crate::transcript_events();
     let options = Options {
         wait_limit: Duration::from_secs(5),
         evict_after: Duration::from_secs(60),
@@ -1682,7 +1682,7 @@ async fn review_timed_out_interrupt_still_lands_after_next_prompt() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let client = fake.client(Deadlines {
         request: Duration::from_millis(200),
         ..Deadlines::default()
@@ -1756,7 +1756,7 @@ fn start_shell(stream: &Stream) {
 #[tokio::test]
 async fn a_shell_keeps_being_read_from_its_cursor_after_the_stream_reconnects() {
     let mut fake = Fake::start(Script::default()).await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1794,7 +1794,7 @@ async fn a_failed_shell_read_is_retried() {
         ..Script::default()
     })
     .await;
-    let (sink, _events) = mpsc::unbounded_channel();
+    let (sink, _events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1813,7 +1813,7 @@ async fn a_failed_shell_read_is_retried() {
 #[tokio::test]
 async fn a_shell_stops_being_read_when_its_period_ends() {
     let mut fake = Fake::start(Script::default()).await;
-    let (sink, _events) = mpsc::unbounded_channel();
+    let (sink, _events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1842,7 +1842,7 @@ async fn a_subagents_work_reaches_its_roots_task_and_card() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let _backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1918,7 +1918,7 @@ async fn a_gone_child_never_holds_back_its_roots_read_back() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1960,7 +1960,7 @@ async fn stop_retries_subagents_and_reports_those_it_could_not_stop() {
         ..Script::default()
     })
     .await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -1997,7 +1997,7 @@ async fn stop_retries_subagents_and_reports_those_it_could_not_stop() {
 #[tokio::test]
 async fn a_subagent_request_expires_when_the_server_dies_with_no_run_going() {
     use ftll_opencode::session::{Input, Shared};
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let shared = Arc::new(Shared::new(Client::new("http://127.0.0.1:1".into(), "x"), sink));
     let inbox = shared.session(&SessionId("ses_1".into()));
     let created = json!({"type": "session.created", "data": {"sessionID": "ses_c", "parentID": "ses_1"}});
@@ -2044,7 +2044,7 @@ async fn a_stop_while_the_session_is_made_ready_means_the_prompt_never_goes_out(
     .await;
     let repo = tempfile::tempdir().unwrap();
     std::fs::write(repo.path().join("AGENTS.md"), "Be careful.").unwrap();
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let shared = Arc::new(Shared::new(fake.client(Deadlines::default()), sink));
     shared.instructions.enable();
     let session = SessionId("ses_1".into());
@@ -2104,7 +2104,7 @@ async fn a_stopped_preparations_write_never_lands_after_the_next_prompts() {
     .await;
     let repo = tempfile::tempdir().unwrap();
     std::fs::write(repo.path().join("AGENTS.md"), "Original instructions.").unwrap();
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let shared = Arc::new(Shared::new(fake.client(Deadlines::default()), sink));
     shared.instructions.enable();
     let session = SessionId("ses_1".into());
@@ -2202,7 +2202,7 @@ async fn after_a_restart_instruction_entries_left_from_before_are_cleared() {
     }
     let repo = tempfile::tempdir().unwrap();
     std::fs::write(repo.path().join("AGENTS.md"), "New guidance.").unwrap();
-    let (sink, _events) = mpsc::unbounded_channel();
+    let (sink, _events) = crate::transcript_events();
     let fresh = Arc::new(Shared::new(fake.client(Deadlines::default()), sink));
     fresh.instructions.enable();
     let session = SessionId("ses_1".into());
@@ -2229,7 +2229,7 @@ async fn after_a_restart_instruction_entries_left_from_before_are_cleared() {
 #[tokio::test]
 async fn a_stops_subagent_sweep_finishes_before_the_next_prompt_goes_out() {
     let mut fake = Fake::start(Script::default()).await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = Arc::new(
         OpenCode::attach(fake.client(Deadlines::default()), sink)
             .await
@@ -2277,7 +2277,7 @@ async fn a_stops_subagent_sweep_finishes_before_the_next_prompt_goes_out() {
 #[tokio::test]
 async fn a_start_waits_for_an_open_period_and_a_steer_joins_only_its_own_run() {
     let mut fake = Fake::start(Script::default()).await;
-    let (sink, mut events) = mpsc::unbounded_channel();
+    let (sink, mut events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();
@@ -2344,7 +2344,7 @@ async fn a_prompt_whose_id_opencode_has_is_already_sent() {
         ..Script::default()
     })
     .await;
-    let (sink, _events) = mpsc::unbounded_channel();
+    let (sink, _events) = crate::transcript_events();
     let backend = OpenCode::attach(fake.client(Deadlines::default()), sink)
         .await
         .unwrap();

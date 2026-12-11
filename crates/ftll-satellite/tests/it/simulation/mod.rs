@@ -139,53 +139,9 @@ fn random_histories_keep_every_invariant() {
     run_seeds(first, count, &[]);
 }
 
-/// Seeds of the 50k sweep that a fault touched (a server death or an ftlld restart) and that fail
-/// a strict check, by kind. Deferred to the hardening unit after the composer: see PR #5 and
-/// S2-BACKLOG.md, "From composer". The sweep passes with exactly these excluded; each still
-/// reproduces with `FTLL_SIM_SEED=<n>`.
-const DEFERRED: &[(u64, &str)] = &[
-    // A server death, no restart.
-    (4590, "server death: a child's tool under the wrong card"),
-    (35697, "server death: a child's reply under the wrong card"),
-    (
-        28340,
-        "server death: a joined run ends interrupted, its period completed",
-    ),
-    // After an ftlld restart: a period's reply or tool missing from the daemon.
-    (9223, "restart: a reply missing"),
-    (14700, "restart: a tool and reply missing"),
-    (16639, "restart: a reply missing"),
-    (16690, "restart: a reply missing"),
-    (17331, "restart: a tool missing"),
-    (18130, "restart: a tool missing"),
-    (23738, "restart: a tool missing"),
-    (23783, "restart: a tool and reply missing"),
-    (24711, "restart: a tool missing"),
-    (29220, "restart: a tool missing"),
-    (30085, "restart: a tool and reply missing"),
-    (30392, "restart: a tool missing"),
-    (30705, "restart: a tool and reply missing"),
-    (31869, "restart: a reply missing"),
-    (40700, "restart: a reply missing"),
-    (42340, "restart: a tool missing"),
-    (47261, "restart: a tool missing"),
-    (49703, "restart: a tool missing"),
-    // After a restart: work in another run than its period's.
-    (2589, "restart: an item moved run"),
-    (5525, "restart: a tool in a later run"),
-    (12867, "restart: an item moved run"),
-    (18715, "restart: an ask in a later run"),
-    (24154, "restart: a tool in a later run"),
-    (26688, "restart: an item moved run"),
-    // After a restart: a child's work under the wrong card.
-    (2928, "restart: a child's reply under the wrong card"),
-    (5227, "restart: a child's tool under the wrong card"),
-    (6244, "restart: a child's tool under the wrong card"),
-    (12044, "restart: a child's reply under the wrong card"),
-    (40346, "restart: a child's reply under the wrong card"),
-    (44100, "restart: a child's reply under the wrong card"),
-    (34925, "restart: a child's item moved off its call's card"),
-];
+/// Seeds of the 50k sweep that fail a strict check and are listed apart, by kind, until a unit
+/// fixes them. S4 fixed composer's 34 (PR #5; pinned in `scenarios`): keep it empty.
+const DEFERRED: &[(u64, &str)] = &[];
 
 /// The long run, for on demand and nightly: `cargo test --release -p ftll-satellite --test it simulation::
 /// -- --ignored`.

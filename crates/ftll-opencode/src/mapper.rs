@@ -1216,7 +1216,28 @@ impl Mapper {
                 if let Some(child) = str_at(data, &["metadata", "sessionID"])
                     && matches!(self.open_body(&key, "tool"), TurnItemBody::Subagent { .. })
                 {
-                    self.bind_child(child, &key, &root, Binding::Exact);
+                    // S4: a call returns once its prompt is out, so its child may already work for
+                    // another open call of this root (one whose prompt it took since): that card
+                    // keeps the work, and this one takes it over only once the child takes its
+                    // prompt (see `child_lifecycle`).
+                    let working_for_another = self.children.get(child).is_some_and(|bound| {
+                        bound.binding == Binding::Exact
+                            && bound.root == root
+                            && bound.card != key
+                            && self.items.contains_key(&ik(&root, &bound.card))
+                    });
+                    if working_for_another {
+                        if let Some(Open {
+                            body: TurnItemBody::Subagent { session, .. },
+                            ..
+                        }) = self.items.get_mut(&ik(&root, &key))
+                            && session.is_empty()
+                        {
+                            child.clone_into(session);
+                        }
+                    } else {
+                        self.bind_child(child, &key, &root, Binding::Exact);
+                    }
                     // Its progress was lost if it isn't tracked yet: where its prompt went is
                     // unknown.
                     self.track_card(child, &root, &key, false);

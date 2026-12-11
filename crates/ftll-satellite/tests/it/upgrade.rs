@@ -34,7 +34,14 @@ fn dump(conn: &Connection) -> serde_json::Value {
     let mut tables = serde_json::Map::new();
     let mut queries: Vec<(String, String)> = TABLES
         .iter()
-        .map(|t| (t.to_string(), format!("SELECT * FROM {t} ORDER BY rowid")))
+        .map(|t| match *t {
+            // S4 added `mark`; the columns main had read back the same.
+            "sessions" => (
+                t.to_string(),
+                "SELECT thread, backend, session FROM sessions ORDER BY rowid".to_string(),
+            ),
+            t => (t.to_string(), format!("SELECT * FROM {t} ORDER BY rowid")),
+        })
         .collect();
     queries.push((
         "search".into(),
@@ -113,6 +120,14 @@ fn a_database_from_main_upgrades_in_place_and_loses_nothing() {
         expected,
         "every row main wrote reads back the same"
     );
+    // S4: no session from then says how far it was told: what it holds reads as history.
+    assert!(
+        store
+            .session_marks()
+            .unwrap()
+            .iter()
+            .all(|(_, mark)| mark.is_none())
+    );
 
     let versions: Vec<(String, i64)> = store
         .conn()
@@ -123,7 +138,7 @@ fn a_database_from_main_upgrades_in_place_and_loses_nothing() {
         .collect::<rusqlite::Result<_>>()
         .unwrap();
     // Every step since runs on top: git's checkpoints, git actions' pull request marks and
-    // follow-ups, thread extras' search columns and past sessions.
+    // follow-ups, thread extras' search columns and past sessions, and S4's session marks.
     let latest = |steps: usize| i64::try_from(steps).unwrap();
     assert_eq!(
         versions,

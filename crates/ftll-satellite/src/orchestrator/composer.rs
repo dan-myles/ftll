@@ -1566,6 +1566,7 @@ impl<B: Backend> Orchestrator<B> {
                     },
                 ],
                 session: Some((thread.clone(), backend_id, session.clone())),
+                fresh: true,
                 receipt: Some((request, Reply::Accepted)),
                 ..Batch::default()
             };

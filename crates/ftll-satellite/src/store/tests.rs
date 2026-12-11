@@ -325,6 +325,7 @@ fn upgrading_a_database_indexes_what_it_already_holds() {
          DROP TABLE schema_versions; DROP TABLE thread_composer;
          DROP TRIGGER item_blobs; DROP TABLE queue_attachments; DROP TABLE queue; DROP TABLE usage;
          DROP TABLE outbox; DROP TABLE session_starts; DROP TABLE attachment_blobs;
+         ALTER TABLE sessions DROP COLUMN mark;
          UPDATE threads SET json = json_remove(json, '$.sidebar'); PRAGMA user_version = 3;",
     )
     .unwrap();

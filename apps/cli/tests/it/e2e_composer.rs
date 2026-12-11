@@ -47,6 +47,8 @@ async fn start(data: &std::path::Path) -> (Up, Client) {
             data.to_str().unwrap(),
         ])
         .env("RUST_LOG", "warn")
+        // The file keychain, never the real one (an endpoint's key, S4's e2e).
+        .env(ftll_testkit::fleet::KEYCHAIN.0, ftll_testkit::fleet::KEYCHAIN.1)
         .stdin(Stdio::null())
         .spawn()
         .expect("ftll up starts");
@@ -167,12 +169,16 @@ async fn watch(client: &mut Client, finished: usize) -> Option<Watch> {
 }
 
 async fn new_thread(client: &mut Client, project: &ftll_protocol::Project) -> Thread {
+    new_thread_on(client, project, MODEL).await
+}
+
+async fn new_thread_on(client: &mut Client, project: &ftll_protocol::Project, model: &str) -> Thread {
     let Reply::Thread { thread } = command(
         client,
         Command::ThreadCreate {
             project: project.id.clone(),
             title: None,
-            model: Some(MODEL.into()),
+            model: Some(model.into()),
             workspace: Default::default(),
         },
     )
@@ -453,4 +459,231 @@ async fn the_composer_against_real_opencode() {
         .collect();
     println!("--- 6b. after rewind, user messages left: {users:?}");
     assert!(!users.iter().any(|u| u.contains("rewind-me")));
+}
+
+/// S4: the coordinator's OpenAI-compatible gateway, added as an endpoint account (K1) on `up`'s
+/// commander, its key from `API_KEY_CMD` on stdin, never printed. Returns the model to use, or
+/// `None` without the gateway (the test then runs on big-pickle).
+fn add_gateway(up: &Up) -> Option<String> {
+    let home = std::env::var_os("HOME")?;
+    let file = std::path::PathBuf::from(home).join(".ftll-coord/secrets/e2e-gateway.env");
+    let text = std::fs::read_to_string(file).ok()?;
+    let mut values = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let line = line.trim().trim_start_matches("export ").trim();
+        if let Some((name, value)) = line.split_once('=') {
+            let value = value.trim().trim_matches('"').trim_matches('\'');
+            values.insert(name.trim().to_owned(), value.to_owned());
+        }
+    }
+    let output = Process::new("sh")
+        .args(["-c", values.get("API_KEY_CMD")?])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let key = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    if !output.status.success() || key.is_empty() {
+        return None;
+    }
+    let (base_url, model) = (
+        values.get("BASE_URL")?.trim_end_matches('/'),
+        values.get("MODEL")?,
+    );
+    let mut add = Process::new(env!("CARGO_BIN_EXE_ftll"))
+        .args(["accounts", "--port", &up.1.port().to_string(), "--data-dir"])
+        .arg(up.2.join("commander"))
+        .args([
+            "add-endpoint",
+            "E2E gateway",
+            "--base-url",
+            base_url,
+            "--models",
+            model,
+        ])
+        .env(ftll_testkit::fleet::KEYCHAIN.0, ftll_testkit::fleet::KEYCHAIN.1)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    {
+        use std::io::Write;
+        add.stdin.take()?.write_all(key.as_bytes()).ok()?;
+    }
+    let done = add.wait_with_output().ok()?;
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&done.stdout),
+        String::from_utf8_lossy(&done.stderr)
+    );
+    assert!(!said.contains(&key), "the key never shows");
+    assert!(done.status.success(), "ftll accounts add-endpoint failed: {said}");
+    println!("gateway added as an endpoint account; model e2e-gateway/{model}");
+    Some(format!("e2e-gateway/{model}"))
+}
+
+/// The thread as the commander shows it now, from a fresh subscription.
+async fn snapshot(client: &mut Client, thread: &ThreadId) -> ftll_protocol::ThreadSnapshot {
+    client
+        .request(Request::SubscribeThread {
+            thread: thread.clone(),
+            after: None,
+        })
+        .await
+        .unwrap();
+    loop {
+        if let StreamItem::Thread(snapshot) = client.next_item().await
+            && snapshot.thread.id == *thread
+        {
+            return snapshot;
+        }
+    }
+}
+
+fn print_snapshot(title: &str, snapshot: &ftll_protocol::ThreadSnapshot) {
+    println!("--- {title}");
+    for run in &snapshot.runs {
+        println!("run {} {:?}", run.id, run.status);
+    }
+    for item in &snapshot.items {
+        let text = match &item.body {
+            TurnItemBody::UserMessage { text, .. } => format!("user {text:?}"),
+            TurnItemBody::AssistantMessage { text, .. } => format!("agent {:?}", text.trim()),
+            other => format!("{other:?}").chars().take(80).collect(),
+        };
+        println!("  {:?} in {:?}: {text}", item.status, item.run);
+    }
+}
+
+/// S4: `ftll up` killed (SIGKILL) mid-run and started again on its data: the new daemon reads on
+/// from each session's kept checkpoint. Nothing is told twice: no reply shows twice, no finished
+/// period comes back as a new run, every run ends, and the thread takes the next message.
+#[tokio::test]
+#[ignore = "needs opencode 2.x on PATH and network access"]
+async fn a_killed_ftll_up_reads_on_from_its_checkpoints() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut client) = start(data.path()).await;
+    let model = add_gateway(&up).unwrap_or_else(|| MODEL.to_owned());
+    let Reply::Project { project } = command(
+        &mut client,
+        Command::ProjectAdd {
+            path: folder.path().to_str().unwrap().into(),
+        },
+    )
+    .await
+    else {
+        panic!("expected a project")
+    };
+    let thread = new_thread_on(&mut client, &project, &model).await;
+    command(
+        &mut client,
+        send(
+            &thread.id,
+            "Reply with exactly: first-done",
+            Delivery::Queue,
+            vec![],
+        ),
+    )
+    .await;
+    let Some(seen) = watch(&mut client, 1).await else {
+        return;
+    };
+    seen.print("before the kills");
+    // Mid-run: killed once the reply streams.
+    command(
+        &mut client,
+        send(
+            &thread.id,
+            "Write the numbers 1 to 60, one per line. No tools.",
+            Delivery::Queue,
+            vec![],
+        ),
+    )
+    .await;
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        assert!(Instant::now() < deadline, "the second reply never streamed");
+        // The agent's reply has begun: streamed text, or its item.
+        if let StreamItem::Event(record) = client.next_item_within(Duration::from_secs(180)).await
+            && match record.event {
+                Event::ItemTextAppended { .. } => true,
+                Event::ItemUpserted { item } => {
+                    matches!(
+                        item.body,
+                        TurnItemBody::AssistantMessage { .. } | TurnItemBody::Reasoning { .. }
+                    )
+                }
+                _ => false,
+            }
+        {
+            break;
+        }
+    }
+    let mut up = up;
+    let _ = up.0.kill();
+    let _ = up.0.wait();
+    // Reaped: its Drop would signal a pid another process may have by now.
+    std::mem::forget(up);
+    drop(client);
+    let (again, mut client) = start(data.path()).await;
+    // Every run ends, the killed one included, whatever the replay of its message finds.
+    let deadline = Instant::now() + Duration::from_secs(240);
+    let after = loop {
+        let now = snapshot(&mut client, &thread.id).await;
+        if now.runs.iter().all(|run| run.ended_at.is_some()) && now.queue.is_empty() {
+            break now;
+        }
+        assert!(Instant::now() < deadline, "a run never ended after the restart");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    };
+    print_snapshot("after the kill and restart", &after);
+    command(
+        &mut client,
+        send(
+            &thread.id,
+            "Reply with exactly: after-restart",
+            Delivery::Queue,
+            vec![],
+        ),
+    )
+    .await;
+    let Some(seen) = watch(&mut client, 1).await else {
+        return;
+    };
+    seen.print("the next message");
+    let last = snapshot(&mut client, &thread.id).await;
+    print_snapshot("at the end", &last);
+    let replies: Vec<&str> = last
+        .items
+        .iter()
+        .filter_map(|item| match &item.body {
+            TurnItemBody::AssistantMessage { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        replies.iter().filter(|text| text.contains("first-done")).count(),
+        1,
+        "the first reply shows once: {replies:?}"
+    );
+    assert_eq!(
+        replies
+            .iter()
+            .filter(|text| text.contains("after-restart"))
+            .count(),
+        1,
+        "the next message is answered once: {replies:?}"
+    );
+    assert!(last.runs.iter().all(|run| run.ended_at.is_some()));
+    // The finished first run comes back as no new run: the restart added runs only for the
+    // killed message (its replay) and the next.
+    assert!(
+        last.runs.len() <= after.runs.len() + 1,
+        "{} runs before the next message, {} after",
+        after.runs.len(),
+        last.runs.len()
+    );
+    drop(again);
 }

@@ -261,6 +261,20 @@ impl Satellite {
         self.child.kill()?;
         self.child.wait()
     }
+
+    /// SIGKILL, then starts it again on its data folder and port. It held the port meanwhile, so
+    /// no other process can take it; connections made while it was down wait in the backlog.
+    pub fn kill_and_restart(mut self) -> std::io::Result<Self> {
+        self.child.kill()?;
+        self.child.wait()?;
+        Self::launch_on(
+            &self.launcher,
+            &self.data_dir,
+            &self.name,
+            self.listener.try_clone()?,
+            self.commander,
+        )
+    }
 }
 
 /// A failed assertion mustn't leave a satellite running behind the test.

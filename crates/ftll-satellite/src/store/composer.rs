@@ -659,11 +659,23 @@ impl Store {
 
     /// The user stopped `run`: a restart before its end shows its messages still waiting on it as
     /// undelivered rather than sending them again.
-    pub fn stopped(&self, run: &RunId) -> Result<()> {
+    ///
+    /// S4: `active`, the thread's run going: so are its messages still on their way whose own run
+    /// has ended (sent again after a restart, joining it, and moved into it only once they go in).
+    pub fn stopped(&self, run: &RunId, active: Option<&ThreadId>) -> Result<()> {
         self.conn().execute(
             "UPDATE outbox SET stopped = 1 WHERE item IN (SELECT id FROM items WHERE run = ?1)",
             [run.as_str()],
         )?;
+        if let Some(thread) = active {
+            self.conn().execute(
+                "UPDATE outbox SET stopped = 1
+                 WHERE thread = ?1 AND failed IS NULL AND discarded = 0 AND queued IS NULL
+                   AND item IN (SELECT i.id FROM items i JOIN runs r ON r.id = i.run
+                                WHERE i.thread = ?1 AND r.status != 'running')",
+                [thread.as_str()],
+            )?;
+        }
         Ok(())
     }
 

@@ -75,6 +75,19 @@ pub enum BackendEventKind {
         error: String,
         withdrawn: bool,
     },
+    // S4
+    /// A run of the backend's own that is over already, told from the session's history (read
+    /// after a gap or a restart): shown as [`Self::RunStarted`]'s is, but it is no work keeping the
+    /// backend busy now. Named by the event's `run`.
+    RunRecovered,
+    /// How far the backend has told this session: everything it reported before this event. The
+    /// daemon keeps it with the session, durably once what came before is, and hands it back when
+    /// it starts the backend again, so work done while no daemon listened is told, not taken as
+    /// history. Opaque to the daemon, but for an empty mark, which the daemon keeps for a session
+    /// it just started: nothing in it is told yet.
+    Checkpoint {
+        mark: String,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]

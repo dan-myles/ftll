@@ -176,7 +176,10 @@ fn store(path: &std::path::Path, threads: &[(ThreadId, SessionId)]) -> Store {
         created_at: 0,
         sidebar: Default::default(),
         checkouts: Vec::new(),
-        trust: Default::default(),
+        // Trusted: an undecided project's config is looked for on the blocking pool, in real time,
+        // which a paused clock can't order against the session tasks (seeds replayed differently
+        // under load). Whether the folder has config is the approvals tests' to check.
+        trust: ftll_protocol::ProjectTrust::Trusted,
     };
     store
         .append(Batch {
@@ -208,6 +211,7 @@ fn store(path: &std::path::Path, threads: &[(ThreadId, SessionId)]) -> Store {
             .append(Batch {
                 events: vec![Event::ThreadCreated { thread: created }],
                 session: Some((thread.clone(), "opencode".into(), session.clone())),
+                fresh: true,
                 ..Batch::default()
             })
             .unwrap();
@@ -251,8 +255,8 @@ impl Sim {
             inbox: 16,
         };
         let (backend, shared) = OpenCode::with_api(World::api(&world), sink, options);
-        // As the daemon does at start: every thread's session.
-        backend.know(sessions.iter().cloned());
+        // As the daemon does at start: every thread's session, none told yet.
+        backend.know(sessions.iter().map(|session| (session.clone(), None)));
         let target = Arc::new(Mutex::new(Arc::downgrade(&shared)));
         tokio::spawn(pump(target.clone(), frames));
         let dir = tempfile::tempdir().unwrap();
@@ -366,11 +370,21 @@ impl Sim {
         };
         World::server_up(&self.world);
         let (backend, shared) = OpenCode::with_api(World::api(&self.world), sink, options);
-        backend.know(sessions.iter().cloned());
+        let store = Store::open(&self.dir.path().join("db")).unwrap();
+        // As the daemon does at start: every thread's session, with how far it was told (S4).
+        let marks = store.session_marks().unwrap();
+        backend.know(sessions.iter().map(|session| {
+            (
+                session.clone(),
+                marks
+                    .iter()
+                    .find(|(s, _)| s == session)
+                    .and_then(|(_, m)| m.clone()),
+            )
+        }));
         *self.target.lock().unwrap() = Arc::downgrade(&shared);
         self.shared = shared;
         self.events = events;
-        let store = Store::open(&self.dir.path().join("db")).unwrap();
         self.orchestrator = Orchestrator::new_inline(store, Some(Arc::new(backend))).unwrap();
         tokio::spawn(self.orchestrator.clone().keep_titles());
         tokio::spawn(self.orchestrator.clone().resume_outbox());
@@ -569,9 +583,17 @@ impl Sim {
             }
             Action::Drain(max) => {
                 let mut batch = Vec::new();
-                while batch.len() < max {
+                // S4: a checkpoint is bookkeeping, not work: it doesn't count, so a seed's history
+                // is the one it was before checkpoints.
+                let mut taken = 0;
+                while taken < max {
                     match self.events.try_recv() {
-                        Ok(event) => batch.push(event),
+                        Ok(event) => {
+                            if !matches!(event.kind, ftll_backend::BackendEventKind::Checkpoint { .. }) {
+                                taken += 1;
+                            }
+                            batch.push(event);
+                        }
                         Err(_) => break,
                     }
                 }
@@ -1061,6 +1083,8 @@ impl Sim {
                     "not taken: message {} {error:?} withdrawn {withdrawn}",
                     self.check.name(&message.0)
                 ),
+                // S4: its cursor may be a message id FTLL minted (time in it): not traced.
+                ftll_backend::BackendEventKind::Checkpoint { .. } => "checkpoint".into(),
                 other => format!("{other:?}"),
             };
             self.check
@@ -1614,6 +1638,29 @@ impl Sim {
         for (run, (_, text)) in first {
             accepted.insert(text, run);
         }
+        // S4: a run that stood in for OpenCode's own work ended with its message back in the queue;
+        // sent again (now, say) and taken, the message is the run its item is in now. (One never
+        // taken shows as not sent, which `composer_checks` judges.)
+        let taken: BTreeSet<String> = lock(&self.world).taken.keys().cloned().collect();
+        for (text, run) in accepted.iter_mut() {
+            if !taken.contains(text) {
+                continue;
+            }
+            let stood_in = self.check.ends.get(run).and_then(|e| e.first()).is_some_and(
+                |end| matches!(end, RunOutcome::Interrupted { reason } if reason == ftll_satellite::orchestrator::STOOD_IN),
+            );
+            let now = self
+                .check
+                .items
+                .values()
+                .find_map(|item| match (&item.body, &item.run) {
+                    (TurnItemBody::UserMessage { text: t, .. }, Some(now)) if t == text => Some(now.clone()),
+                    _ => None,
+                });
+            if stood_in && let Some(now) = now {
+                *run = now;
+            }
+        }
         for run in accepted.values() {
             let ends = self.check.ends.get(run).map_or(0, Vec::len);
             if ends != 1 {
@@ -1827,9 +1874,28 @@ impl Sim {
                 // A restart touched it: the runs it shows in are a fault path's too.
                 touched_runs.extend(run.iter().cloned());
                 touched_runs.extend(landed.iter().cloned());
-                // Still an interrupted period with nothing that names its run.
-                if run.is_none() && execution.ending == Some(Ending::Interrupted) {
+                // Still an interrupted period with nothing that names its run. S4: whatever run it
+                // had, the new daemon, which never knew that run, reads the period back from the
+                // session's checkpoint and may tell it as a run of OpenCode's own, ended as the
+                // period did.
+                if execution.ending == Some(Ending::Interrupted) {
                     *unnamed.entry(execution.session.clone()).or_default() += 1;
+                }
+                // S4: a prompt it took after its first (steered in), sent again after the restart,
+                // joins the period read back and ends as it did.
+                if let Some(ending) = execution.ending {
+                    let joined = execution.prompts.iter().skip(1).filter_map(|text| {
+                        items.iter().find_map(|item| match (&item.body, &item.run) {
+                            (TurnItemBody::UserMessage { text: t, .. }, Some(run)) if t == text => {
+                                Some(run.clone())
+                            }
+                            _ => None,
+                        })
+                    });
+                    for joined in joined.collect::<Vec<_>>() {
+                        periods.entry(joined.clone()).or_insert(ending);
+                        touched_runs.insert(joined);
+                    }
                 }
                 continue;
             }
@@ -1868,34 +1934,6 @@ impl Sim {
                     ));
                 }
             }
-            // Every ask shown is shown once, in its period's run, with the answer given.
-            for (ask, _) in &execution.asks {
-                for item in &items {
-                    let TurnItemBody::ApprovalRequest {
-                        approval, decision, ..
-                    } = &item.body
-                    else {
-                        continue;
-                    };
-                    if approval.0 != *ask {
-                        continue;
-                    }
-                    if run.is_some() && item.run != run {
-                        (if touched { &mut relaxed } else { &mut out }).push(format!(
-                            "execution {index}'s ask {ask} landed in run {:?}, not {run:?}",
-                            item.run
-                        ));
-                    }
-                    if let (Some(shown), Some(given)) = (decision, answers.get(ask))
-                        && shown != given
-                    {
-                        out.push(format!("ask {ask} shows {shown:?}, answered {given:?}"));
-                    }
-                }
-            }
-            if run.is_none() && execution.ending == Some(Ending::Interrupted) {
-                *unnamed.entry(execution.session.clone()).or_default() += 1;
-            }
             // Composer: from before a restart, and sent again after it: what the dead daemon showed
             // may stay in its run, which ended as restarted.
             let stayed = |item: &TurnItem| {
@@ -1909,6 +1947,37 @@ impl Sim {
                             |end| matches!(end, RunOutcome::Interrupted { reason } if reason == RESTARTED),
                         )
             };
+            // Every ask shown is shown once, in its period's run, with the answer given.
+            for (ask, _) in &execution.asks {
+                for item in &items {
+                    let TurnItemBody::ApprovalRequest {
+                        approval, decision, ..
+                    } = &item.body
+                    else {
+                        continue;
+                    };
+                    if approval.0 != *ask {
+                        continue;
+                    }
+                    // S4: as its replies and tools, an ask the dead daemon showed may stay.
+                    if run.is_some() && item.run != run && !stayed(item) {
+                        (if touched { &mut relaxed } else { &mut out }).push(format!(
+                            "execution {index}'s ask {ask} landed in run {:?}, not {run:?}",
+                            item.run
+                        ));
+                    }
+                    if let (Some(shown), Some(given)) = (decision, answers.get(ask))
+                        && shown != given
+                    {
+                        out.push(format!("ask {ask} shows {shown:?}, answered {given:?}"));
+                    }
+                }
+            }
+            // S4: or one from before a restart, read back from the session's checkpoint by a daemon
+            // that never knew its run: it may show as a run of OpenCode's own, ended as it did.
+            if (run.is_none() || execution.before_restart) && execution.ending == Some(Ending::Interrupted) {
+                *unnamed.entry(execution.session.clone()).or_default() += 1;
+            }
             for item in &replies {
                 if run.is_some() && item.run != run && !stayed(item) {
                     (if touched { &mut relaxed } else { &mut out }).push(format!(
@@ -2523,8 +2592,19 @@ fn subagent_checks(w: &World, items: &[TurnItem]) -> (Vec<String>, Vec<String>) 
                 }
                 continue;
             }
+            let named = |id: &TurnItemId| {
+                items.iter().find(|card| &card.id == id).map_or_else(
+                    || id.0.clone(),
+                    |card| match &card.body {
+                        TurnItemBody::Subagent { description, .. } => description.clone(),
+                        _ => id.0.clone(),
+                    },
+                )
+            };
+            let theirs: Vec<String> = cards.iter().map(named).collect();
             out.push(format!(
-                "child execution {index}'s {what} is under {parent:?}, not a card of its calls {cards:?} or its shared card"
+                "child execution {index}'s {what} is under {:?}, not a card of its calls {theirs:?} or its shared card",
+                named(parent)
             ));
         }
     }
