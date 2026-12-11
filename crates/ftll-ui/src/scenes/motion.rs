@@ -214,6 +214,14 @@ pub fn inbox(s: &mut State) {
     ]));
 }
 
+/// Onboarding's step to step: Continue on a finished step. The next step rises as a screen and the
+/// ledger's lit row slides down to it.
+pub fn onboarding(s: &mut State) {
+    crate::onboarding::scenes::agent_ready(s);
+    s.motion
+        .play(Feed::new(vec![(0.3, Step::Act(|s| s.onboarding_continue()))]));
+}
+
 /// A swarm dreaming over its memory, from its first file to its last revision.
 pub fn dream(s: &mut State) {
     crate::hub::memory::scenes::rules(s);

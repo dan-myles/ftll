@@ -190,6 +190,7 @@ pub const SCENES: &[Scene] = &[
     ("motion-inbox", motion::inbox),
     ("motion-thread", motion::thread),
     ("motion-approval", motion::approval),
+    ("motion-onboarding", motion::onboarding),
     ("motion-dream", motion::dream),
     ("motion-batch", motion::batch),
     ("dream-settled", motion::dream_settled),

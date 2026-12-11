@@ -449,7 +449,8 @@ v2's choreography stands for panes, floats, selection and streaming. v3 changes 
 
 - **Onboarding first launch:** field reveal 0 to 1.4 s, mark resolve 0 to 1.1 s, card rises 16pt
   with opacity from 0.5 s (`GLIDE`). Total under 1.5 s, then zero frames.
-- **Step to step:** leaving card fades (`FLOAT_OUT`); next rises 16pt (`GLIDE`); its band's field
+- **Step to step:** the leaving step goes at once (a screen, §20.1: a fade let two pages of text
+  show through each other); next rises 16pt (`GLIDE`); its band's field
   reveals (0.6 s, shorter than the hero's). The hero mark shrinks into the title-row mark with
   `matched_in_place` (not in the prototype).
 - **Ledger line settling:** pixel mark cross-fades to the check (`SETTLE`); the line's text decodes
@@ -1310,7 +1311,8 @@ fake runs with their state and keep calling the parts.
 | Board | tasks and posts rise in, move when they change place, fade when they leave the view | `hub::board::view` (enter) |
 | Right panel | its tabs' pill slides as the swarm's does | `parts::panel_tabs` |
 | Palette, menus, sheets | unchanged: `FLOAT_IN` and `FLOAT_OUT` already speak the language | |
-| Onboarding, home | unchanged: §3.5 and §7 already are the language (reveals, rise, decode); home rows move with the beats | |
+| Onboarding | a step is a screen: the new one rises 16 pt on `GLIDE`, the old one goes at once (a fade let two pages of text show through each other); the ledger's lit row is one shape that slides down to the next step (`matched`); a step's second line cross-fades from what it is doing to what it found | `motion::stage_in`, `onboarding::view::ledger` |
+| Home | rows rise into their group (waiting, running, failed) as beats move threads; the headline's count rolls | `home::row_for`, `home::swarm_row`, `motion::count` |
 | Backdrop | unchanged: no life at rest. A drifting backdrop would burn frames for decoration; the dream band is where the machine layer is alive | |
 
 Left as they are, each with its reason (follow-ups):
@@ -1323,9 +1325,16 @@ Left as they are, each with its reason (follow-ups):
   holds the folded rows' room while they fade as the fold's head grows open, so the answer dips
   40 pt before it rises. It needs a collapse that fades and closes in one move (Rune, then the
   transcript).
-- **A growing transcript row lays its contents out at once** (Rune): the thinking strip under an
-  answered card moves with the row's height instead of gliding. `animate_layout` on that row is
-  the transcript owner's call.
+- **A growing transcript row lays its contents out at once**: the thinking strip under an
+  answered card moves with the row's height instead of gliding. Not Rune's: a child at the foot
+  of a plain growth row glides with it. It is the transcript's own layout; `animate_layout` on
+  that row is the transcript owner's call.
+
+Checked against Rune `dev` 247b3eb (2026-12-11, 1,081 commits past our rev) with a probe crate
+outside the workspace, both revs alike: an inserted virtual row moves the rows under it 48 pt in
+one frame; a fold (a 20 pt head arriving above the answer as three 40 pt rows leave) sends the
+answer 13.5 pt the wrong way first; a child pinned to a shrinking growth row's foot glides (7.5 pt
+largest step). A Rune bump fixes neither of the first two; they need a change in Rune.
 - **Board lanes.** The Board lists tasks (H3); a task changing status slides within the list. A
   lane view, when it comes, should move a card between lanes with `matched` (move).
 

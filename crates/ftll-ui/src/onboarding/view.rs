@@ -185,12 +185,36 @@ fn ledger(s: &State, th: &Theme) -> El {
                     .shrink()
                     .min_w(0.0)
                     .child(text::line(th, name, text::UI_STRONG).color(name_ink))
+                    // Motion (A1): what the step is doing cross-fades into what it found; the same
+                    // words stay put.
                     .children(second.map(|t| {
-                        text::clipped(th, t, text::UI).color(if current { th.ink2 } else { th.ink3 })
+                        let key = format!("ledger-{}-second", i + 1);
+                        let line = text::clipped(th, t.clone(), text::UI).color(if current {
+                            th.ink2
+                        } else {
+                            th.ink3
+                        });
+                        motion::swap(&key, t, line)
                     })),
             )
             .child(el().w(size::MARK).center().child(mark));
-        if current { r.fill(th.select) } else { r }
+        // Motion (A1): the lit row is one shape that moves down the ledger as the steps go.
+        if current {
+            r.child(
+                el().key("ledger-lit")
+                    .absolute(0.0, 0.0)
+                    .w_full()
+                    .h_full()
+                    .radius(radius::CONTROL)
+                    .fill(th.select)
+                    .paint_order(-1)
+                    .matched("ledger-lit")
+                    .matched_in_place()
+                    .matched_motion(motion::GLIDE),
+            )
+        } else {
+            r
+        }
     });
     theme::sheet(
         th,

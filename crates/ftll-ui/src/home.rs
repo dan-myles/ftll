@@ -196,11 +196,8 @@ fn overview(s: &State, th: &Theme) -> El {
         .w_full()
         .px(space::X2)
         .gap(space::X2)
-        .child(
-            text::line(th, headline, text::TITLE)
-                .key("home-headline")
-                .color(th.ink),
-        )
+        // Motion (A1): the headline's count rolls as things come to wait on you and are answered.
+        .child(motion::count(th, "home-headline", headline, text::TITLE, th.ink))
         .child(
             text::para(th, standing.join(" · "), text::READ)
                 .key("detail")
@@ -269,15 +266,16 @@ fn swarm_row(th: &Theme, swarm: &crate::sidebar::orchestrators::Orchestrator) ->
     } else {
         format!("Swarm · {} waiting on you", swarm.waiting)
     };
+    // Motion (A1): a swarm that starts waiting on you rises into the list.
     motion::hover(
-        parts::two_line_row(
+        motion::enter(parts::two_line_row(
             th,
             &format!("home-swarm-{}", swarm.id),
             &swarm.name,
             Some(Status::Waiting),
             text::clipped(th, why, text::FIGURE).color(th.ink3),
             None,
-        )
+        ))
         .role("button")
         .label(swarm.name.clone())
         .hit(),
@@ -313,15 +311,16 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64) -> El {
         });
     }
     let id = thread.id.clone();
+    // Motion (A1): a thread rises into its group (waiting, running, failed) as its state moves it.
     motion::hover(
-        parts::two_line_row(
+        motion::enter(parts::two_line_row(
             th,
             &format!("home-thread-{}", thread.id),
             &thread.title,
             status,
             text::clipped(th, meta.join(" · "), text::FIGURE).color(th.ink3),
             Some(ago(now, thread.updated_at)),
-        )
+        ))
         .role("button")
         .label(thread.title.clone())
         .hit(),

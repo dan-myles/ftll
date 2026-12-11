@@ -153,14 +153,16 @@ pub fn rise(e: El) -> El {
 }
 
 /// The onboarding card: it rises [`RISE`] on `GLIDE`, after `delay` seconds. The hero waits
-/// [`CARD_DELAY`] for the mark; later steps arrive at once.
+/// [`CARD_DELAY`] for the mark; later steps arrive at once. A step is a screen: the one it
+/// replaces goes at once, so two pages of text never show through each other (§20.1).
 pub fn stage_in(e: El, delay: f32) -> El {
     e.motion(GLIDE)
         .transition(Transition::asymmetric(
             Transition::offset(0.0, RISE).combined(Transition::opacity()),
             Transition::opacity(),
         ))
-        .transition_motion(GLIDE, FLOAT_OUT)
+        .transition_motion(GLIDE, Anim::INSTANT)
+        .motion_intent(rune::MotionIntent::CUT)
         .enter_delay(delay)
 }
 
@@ -207,8 +209,10 @@ pub fn swap(key: &str, form: impl std::fmt::Display, child: El) -> El {
 /// A screen taking the main column (Settings, a swarm, the Inbox, a thread): it fades in on
 /// [`ENTER`] and the one it replaces goes at once, so two screens never show through each other.
 pub fn screen(e: El) -> El {
+    // The cut is the design, not a pop: motion checks read it as one.
     e.transition(Transition::opacity())
         .transition_motion(ENTER, Anim::INSTANT)
+        .motion_intent(rune::MotionIntent::CUT)
 }
 
 /// Emphasise: a count that rolls to its new number, only the digits that changed, the way it

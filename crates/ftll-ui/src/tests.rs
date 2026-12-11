@@ -288,7 +288,8 @@ fn home_lists_what_waits_and_runs_and_opens_a_thread() {
         .elements()
         .into_iter()
         .find(|e| e.key.as_deref() == Some("home-headline"))
-        .and_then(|e| e.text);
+        // Motion (A1): the headline rolls, so its label is the words.
+        .and_then(|e| e.text.or(e.label));
     assert_eq!(
         headline.as_deref(),
         Some(format!("{waits} waiting on you").as_str()),
