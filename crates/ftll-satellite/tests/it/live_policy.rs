@@ -301,7 +301,7 @@ async fn ftlls_own_reading_tools_go_through_and_its_acting_ones_ask() {
     let folder = tempfile::tempdir().unwrap();
     let (_client, thread, root) = thread(&live, folder.path()).await;
     for (tool, input, expected) in [
-        ("ftll_machines", json!({}), true),
+        ("ftll_machine", json!({}), true),
         ("ftll_ask_user", json!({ "question": "Which branch?" }), true),
         ("ftll_thread", json!({ "action": "list" }), true),
         ("ftll_thread", json!({ "action": "read", "thread": "t1" }), true),

@@ -1,45 +1,53 @@
-//! `machines` (the model sees `ftll_machines`): the user's machines, with status and load.
+//! `machine` (the model sees `ftll_machine`): the user's machines, with status and load.
+//! Satellites from before it was renamed list it as `machines`; the commander answers both.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::commands;
 use crate::registry::ToolSpec;
 
-pub const NAME: &str = "machines";
+pub const NAME: &str = "machine";
+/// Its name before M1, which older satellites still send.
+pub const OLD_NAME: &str = "machines";
+
+pub const TYPED: &[&str] = &["list", "status"];
 
 pub const SPEC: ToolSpec = ToolSpec {
     name: NAME,
-    description: "List the user's machines that can run FTLL threads: each one's id, name, whether it \
-is online, and how many runs it has going. Pass a machine's id to the thread tool's `launch` to run there.",
+    description: "The user's machines that run FTLL threads. `list` (the default) gives each one's id, \
+name, whether it is online, and how many runs it has going; pass an id to the thread tool's `launch` to run \
+there. `status` (with `machine`) adds its threads, load, link route and config state. `network` shows how \
+the commander takes links. `doctor` checks a machine's agent setup; `fix` runs a fix it offered. `rename` \
+and `remirror` need an admin device.",
     schema,
 };
 
 fn schema() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "action": {
-                "type": "string",
-                "enum": ["list"],
-                "description": "Only `list`, the default."
-            }
-        }
-    })
+    let mut schema = commands::schema(NAME, TYPED, json!({}), &["machine", "name", "fix"]);
+    // `list` is the default: no argument is required.
+    schema.as_object_mut().map(|schema| schema.remove("required"));
+    schema
 }
 
-pub const USAGE: &str = "Call it with no arguments, or `action` set to `list`.";
+pub const USAGE: &str = "Call it with no arguments, or `action` set to `list`, or `status` with `machine`.";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     #[default]
     List,
+    Status {
+        machine: ftll_protocol::MachineId,
+    },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct Args {
-    #[serde(default)]
-    pub action: Action,
+/// The arguments, `list` when there is no action.
+pub fn action(arguments: &Value) -> Result<Action, crate::ToolResult> {
+    if arguments.get("action").is_none_or(Value::is_null) {
+        return Ok(Action::List);
+    }
+    super::parse(arguments, USAGE)
 }
 
 /// One machine as `list` shows it.
@@ -58,15 +66,15 @@ pub struct Listed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::parse;
 
     #[test]
     fn list_is_the_default() {
-        assert_eq!(parse::<Args>(&json!({}), USAGE).unwrap().action, Action::List);
+        assert_eq!(action(&json!({})).unwrap(), Action::List);
+        assert_eq!(action(&json!({ "action": "list" })).unwrap(), Action::List);
         assert_eq!(
-            parse::<Args>(&json!({ "action": "list" }), USAGE).unwrap().action,
-            Action::List
+            action(&json!({ "action": "status", "machine": "m" })).unwrap(),
+            Action::Status { machine: "m".into() }
         );
-        assert!(parse::<Args>(&json!({ "action": "reboot" }), USAGE).is_err());
+        assert!(action(&json!({ "action": "reboot" })).is_err());
     }
 }

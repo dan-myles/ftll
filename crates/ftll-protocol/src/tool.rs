@@ -123,6 +123,17 @@ pub enum Command {
     /// Answer a question. Answering again with the same answer is accepted; with another, refused.
     #[serde(rename = "tool.answer")]
     Answer { question: QuestionId, answer: String },
+    // MCP for everything
+    /// Run one of FTLL's agent tools as this device: an outside agent (`ftll mcp`, `ftll call`)
+    /// calling `tool` with `arguments`, a JSON object, exactly as an agent in a thread would. The
+    /// request id is the call's idempotency key. Replies [`crate::Reply::ToolResult`]; what the
+    /// call may do is the device's scopes, checked per action.
+    #[serde(rename = "tool.call")]
+    Call {
+        tool: String,
+        #[serde(default)]
+        arguments: serde_json::Value,
+    },
 }
 
 /// What happened, in the commander's log.

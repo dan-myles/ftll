@@ -68,7 +68,7 @@ secret files, web requests that may change something, MCP tools and their resour
 any action a later OpenCode adds. Full access lets everything through but publishing an artifact.
 
 FTLL's own agent tools are the one set of MCP tools let through (`policy.rs`, `FTLL_READS`):
-`ftll_machines`, `ftll_ask_user` (itself a question to the user), and `ftll_thread` when the call's
+`ftll_machine`, `ftll_ask_user` (itself a question to the user), and `ftll_thread` when the call's
 `action` is `list`, `read` or `wait`. OpenCode's MCP wrapper asks with `*` and puts the call's input
 in the request's metadata, so FTLL reads the action there; a call with no action, or `launch` or
 `send`, follows the mode. Only a server named `ftll` can take these names: FTLL's config names its

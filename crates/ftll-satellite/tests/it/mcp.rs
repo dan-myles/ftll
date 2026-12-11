@@ -93,14 +93,14 @@ async fn a_call_is_the_thread_of_its_session_or_of_its_subagent() {
 
     // Over MCP: both reach the uplink, which is down; the stranger is refused first.
     for session in [&session, &child] {
-        let (text, error) = mcp_call(&daemon.tools, session, "machines", &json!({})).await;
+        let (text, error) = mcp_call(&daemon.tools, session, "machine", &json!({})).await;
         assert!(error);
         assert_eq!(text, ftll_satellite::mcp::UNREACHABLE);
     }
     let (text, error) = mcp_call(
         &daemon.tools,
         &SessionId("ses_stranger".into()),
-        "machines",
+        "machine",
         &json!({}),
     )
     .await;

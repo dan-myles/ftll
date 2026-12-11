@@ -14,17 +14,31 @@
 //! 3. **The thread's permissions apply** ([`access`]): a thread reads threads of its own project,
 //!    and acts only on the threads it launched.
 //!
-//! - [`thread`]: `ftll_thread` (launch, list, read, wait, send).
-//! - [`machines`]: the `ftll_machines` tool.
+//! - [`thread`]: `ftll_thread` (launch, delegate, list, search, read, wait, send, organize, and
+//!   the app's other thread actions).
+//! - [`machines`]: the `ftll_machine` tool.
 //! - [`ask`]: `ask_user`, and the `tool.questions` and `tool.answer` commands that answer it.
+//! - MCP for everything (M1): [`agent`] (who calls, and the one check for every command an
+//!   action sends), [`talk`] (agents messaging each other: attribution, hops, rate, mailboxes),
+//!   [`output`] (structured results), [`fleet`] and [`terminal`] (the rest of FTLL as tools).
+//!   Agents outside FTLL call the same tools through [`Tools::call_outside`]: `tool.call` from a
+//!   paired device, or the commander's `/mcp` ([`outside`]).
 //!
-//! A unit with a tool of its own implements [`Handler`] in its module and adds it to the
-//! [`Registry`] (`Registry::add`); nothing here matches on tool names. Its spec goes in `ftll-mcp`,
-//! which the satellite lists.
+//! A unit with a tool of its own implements [`Handler`] (thread agents only) or
+//! [`agent::AgentTool`] (any agent) in its module and adds it to the [`Registry`]
+//! (`Registry::add`, `Registry::add_agent`); nothing here matches on tool names. Its spec goes in
+//! `ftll-mcp`, which the satellite lists.
 
 pub mod access;
+// MCP for everything
+pub mod agent;
 pub mod ask;
+pub mod fleet;
 pub mod machines;
+pub mod output;
+pub mod outside;
+pub mod talk;
+pub mod terminal;
 pub mod thread;
 
 use std::collections::HashMap;
@@ -84,6 +98,38 @@ pub const TOOLS: Subject = Subject {
         "
     ALTER TABLE tool_children ADD COLUMN pending TEXT;
     CREATE INDEX tool_children_pending ON tool_children (pending) WHERE pending IS NOT NULL;
+    ",
+        // 3 (M1): agents talking to each other. A launched thread's hop; what each waiter's last
+        // launch or send started, with the output schema its result must match; who messaged
+        // whom, for per-pair limits and replies; outside agents' mailboxes and how far each read.
+        "
+    ALTER TABLE tool_children ADD COLUMN hop INTEGER NOT NULL DEFAULT 1;
+    CREATE TABLE agent_waits (
+        waiter TEXT NOT NULL,
+        thread TEXT NOT NULL,
+        run TEXT,
+        pending TEXT,
+        schema TEXT,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (waiter, thread)
+    );
+    CREATE INDEX agent_waits_pending ON agent_waits (pending) WHERE pending IS NOT NULL;
+    CREATE INDEX agent_waits_by_age ON agent_waits (at);
+    CREATE TABLE agent_messages (sender TEXT NOT NULL, target TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX agent_messages_by_pair ON agent_messages (sender, target, at);
+    CREATE INDEX agent_messages_by_age ON agent_messages (at);
+    CREATE TABLE agent_mail (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        agent TEXT NOT NULL,
+        request TEXT NOT NULL UNIQUE,
+        sender TEXT NOT NULL,
+        title TEXT,
+        text TEXT NOT NULL,
+        hop INTEGER NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX agent_mail_by_agent ON agent_mail (agent, seq);
+    CREATE TABLE agent_read (agent TEXT PRIMARY KEY, seq INTEGER NOT NULL);
     ",
     ],
     legacy: &[],
@@ -168,15 +214,25 @@ pub trait Handler: Send + Sync + 'static {
 #[derive(Clone, Default)]
 pub struct Registry {
     handlers: HashMap<&'static str, Arc<dyn Handler>>,
+    // MCP for everything
+    agents: HashMap<&'static str, Arc<dyn agent::AgentTool>>,
 }
 
 impl Registry {
     /// Every tool `ftll-mcp` defines.
     pub fn with_defaults() -> Self {
         let mut registry = Self::default();
+        // MCP for everything: the tools any agent may call, in a thread or outside FTLL.
         registry
-            .add(Arc::new(thread::ThreadTool))
-            .add(Arc::new(machines::MachinesTool))
+            .add_agent(Arc::new(thread::ThreadTool))
+            .add_agent(Arc::new(machines::MachinesTool::NEW))
+            .add_agent(Arc::new(machines::MachinesTool::OLD))
+            .add_agent(Arc::new(terminal::TerminalTool))
+            .add_agent(Arc::new(talk::InboxTool));
+        for tool in fleet::FleetTool::ALL {
+            registry.add_agent(Arc::new(tool));
+        }
+        registry
             .add(Arc::new(ask::AskTool))
             // Outbox and the decision queue, and automations: `project_hub`, one tool for
             // `notify_user` and the follow-up timers.
@@ -190,7 +246,17 @@ impl Registry {
     pub fn add(&mut self, handler: Arc<dyn Handler>) -> &mut Self {
         let name = handler.name();
         assert!(
-            self.handlers.insert(name, handler).is_none(),
+            !self.agents.contains_key(name) && self.handlers.insert(name, handler).is_none(),
+            "two tools are named {name}"
+        );
+        self
+    }
+
+    /// Adds a tool any agent may call, in a thread or outside FTLL.
+    pub fn add_agent(&mut self, tool: Arc<dyn agent::AgentTool>) -> &mut Self {
+        let name = tool.name();
+        assert!(
+            !self.handlers.contains_key(name) && self.agents.insert(name, tool).is_none(),
             "two tools are named {name}"
         );
         self
@@ -198,6 +264,10 @@ impl Registry {
 
     pub fn get(&self, name: &str) -> Option<&Arc<dyn Handler>> {
         self.handlers.get(name)
+    }
+
+    pub fn get_agent(&self, name: &str) -> Option<&Arc<dyn agent::AgentTool>> {
+        self.agents.get(name)
     }
 }
 
@@ -207,6 +277,9 @@ pub struct Tools {
     registry: std::sync::RwLock<Registry>,
     running: Mutex<HashMap<RequestId, watch::Receiver<Option<ToolResult>>>>,
     pub(crate) answers: watch::Sender<u64>,
+    // MCP for everything
+    /// Bumped whenever an outside agent's mailbox gets a message.
+    pub(crate) mail: watch::Sender<u64>,
 }
 
 impl Default for Tools {
@@ -254,14 +327,87 @@ impl Tools {
             registry: std::sync::RwLock::new(registry),
             running: Mutex::default(),
             answers: watch::channel(0).0,
+            mail: watch::channel(0).0,
         }
     }
 
     /// Runs an agent's `call`, which came on `machine`'s link. A request id runs once: a resend
     /// joins the call still running, or gets the result kept for it.
     pub async fn call(commander: &Arc<Commander>, machine: &MachineId, call: ToolCall) -> ToolResult {
+        let (request, caller, tool) = (call.request.clone(), call.caller.0.clone(), call.tool.clone());
+        Self::once(
+            commander,
+            request,
+            caller,
+            tool,
+            Self::run(commander, machine, call),
+        )
+        .await
+    }
+
+    // MCP for everything
+    /// Runs a call from an agent outside FTLL, `outside`, under the device's own request id: the
+    /// same tools, with the device's scopes ([`agent`]). A request id runs once, as for
+    /// [`Tools::call`]; ids are kept apart per device.
+    pub async fn call_outside(
+        commander: &Arc<Commander>,
+        outside: agent::Outside,
+        request: RequestId,
+        tool: String,
+        arguments: serde_json::Value,
+    ) -> ToolResult {
+        let owner = outside
+            .device
+            .as_ref()
+            .map(|device| device.to_string())
+            .unwrap_or_else(|| "owner".into());
+        let request = RequestId(format!("outside:{owner}:{request}"));
+        let caller = outside.address();
+        let run = {
+            let (commander, request, tool) = (commander.clone(), request.clone(), tool.clone());
+            async move {
+                let found = commander
+                    .tools()
+                    .registry
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get_agent(&tool)
+                    .cloned();
+                let Some(found) = found else {
+                    let thread_only = commander
+                        .tools()
+                        .registry
+                        .read()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .get(&tool)
+                        .is_some();
+                    return Done::fresh(ToolResult::error(if thread_only {
+                        format!("{tool} acts for a thread in FTLL, so agents outside FTLL can't use it.")
+                    } else {
+                        format!("FTLL has no tool {tool}. `ftll tools` lists them.")
+                    }));
+                };
+                let act = agent::Act {
+                    commander,
+                    agent: agent::Agent::Outside(outside),
+                    request,
+                };
+                found.run(&act, arguments).await
+            }
+        };
+        Self::once(commander, request, caller, tool, run).await
+    }
+
+    /// Runs `run` once for `request`: a resend joins the attempt still running, or gets the
+    /// result kept for it.
+    async fn once(
+        commander: &Arc<Commander>,
+        request: RequestId,
+        caller: String,
+        tool: String,
+        run: impl Future<Output = Done>,
+    ) -> ToolResult {
         let tools = commander.tools();
-        let request = call.request.clone();
         match kept(commander, &request).await {
             Ok(Some(result)) => return result,
             Ok(None) => {}
@@ -290,11 +436,11 @@ impl Tools {
         // before it let the slot go, so it is found now.
         let done = match kept(commander, &request).await {
             Ok(Some(result)) => Done::fresh(result),
-            Ok(None) => Self::run(commander, machine, call.clone()).await,
+            Ok(None) => run.await,
             Err(result) => Done::fresh(result),
         };
         if done.keep {
-            let (caller, tool, result) = (call.caller.clone(), call.tool.clone(), done.result.clone());
+            let result = done.result.clone();
             let stored = commander
                 .with(move |inner| keep(&inner.core, &request, &caller, &tool, &result, ftll_store::now()))
                 .await;
@@ -309,6 +455,25 @@ impl Tools {
 
     async fn run(commander: &Arc<Commander>, machine: &MachineId, call: ToolCall) -> Done {
         let tools = commander.tools();
+        // MCP for everything: a tool any agent may call runs with the thread as its agent.
+        let any = tools
+            .registry
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_agent(&call.tool)
+            .cloned();
+        if let Some(any) = any {
+            let caller = match caller(commander, machine, &call.caller).await {
+                Ok(caller) => caller,
+                Err(result) => return Done::fresh(result),
+            };
+            let act = agent::Act {
+                commander: commander.clone(),
+                agent: agent::Agent::Thread(caller),
+                request: call.request,
+            };
+            return any.run(&act, call.arguments).await;
+        }
         let handler = tools
             .registry
             .read()
@@ -371,7 +536,7 @@ async fn kept(commander: &Commander, request: &RequestId) -> Result<Option<ToolR
 fn keep(
     core: &Core,
     request: &RequestId,
-    caller: &ThreadId,
+    caller: &str,
     tool: &str,
     result: &ToolResult,
     now: Millis,
@@ -380,7 +545,7 @@ fn keep(
         "INSERT OR IGNORE INTO tool_calls (request, caller, tool, result, at) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             request.as_str(),
-            caller.as_str(),
+            caller,
             tool,
             serde_json::to_string(result)?,
             now

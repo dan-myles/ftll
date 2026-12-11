@@ -750,8 +750,9 @@ Tools are few, each with an `action` argument (B3's shape, which keeps the tool 
 
 | Tool | Actions | Who |
 | --- | --- | --- |
-| `ftll_thread` | `launch`, `list`, `read`, `send`, `steer`, `interrupt`, `wait`, `move`, `settle` | any thread for its own children; PM and captain for their scope |
-| `ftll_machines` | `list`, `status` | any |
+| `ftll_thread` | `launch`, `delegate`, `list`, `search`, `read`, `send`, `steer`, `interrupt`, `wait`, `organize`, `settle`, `move`, and the app's other thread actions (M1) | any thread for its own children; PM and captain for their scope |
+| `ftll_machine` | `list`, `status`, `network`, `doctor`, … (M1; `ftll_machines` before) | any |
+| `ftll_project`, `ftll_swarm`, `ftll_queue`, `ftll_automation`, `ftll_git`, `ftll_files`, `ftll_terminal`, `ftll_settings`, `ftll_account`, `ftll_loadout` | the rest of the app (M1, [MCP.md](MCP.md)) | any, within its reach and scopes |
 | `ftll_swarm` | `launch`, `status`, `cancel` | PM, captain |
 | `project_board` | channels, posts, tasks, leases, `notify_peer` | hub threads |
 | `project_memory` | `list`, `read`, `search`, `history`, `edit`, `append`, `write`, `revert`, habits, requests, `dream_inputs`, `dream_finish` | hub threads; dream actions for the dream worker only |
@@ -785,7 +786,7 @@ endpoint), `ftll-satellite/src/mcp.rs` (hosting, caller identity, forwarding),
   (`mcp.servers.ftll`, remote, `codemode: false`, a 20-minute execution timeout), merged with any
   content already set. That applies in every location and to every restart the supervisor makes;
   OpenCode connects lazily, when a session first needs tools. Tool `t` of server `ftll` reaches the
-  model as `ftll_t`: `ftll_thread`, `ftll_machines`, and `ask_user` as `ftll_ask_user`. Runtime
+  model as `ftll_t`: `ftll_thread`, `ftll_machine` (`ftll_machines` before M1), and `ask_user` as `ftll_ask_user`. Runtime
   attaching stays possible behind `Capabilities::custom_mcp_tools` for an OpenCode FTLL doesn't
   start.
 - **The uplink.** A call goes up as `hub.tool_call` (`Uplink::ToolCall { request, caller, tool,
@@ -807,9 +808,60 @@ endpoint), `ftll-satellite/src/mcp.rs` (hosting, caller identity, forwarding),
   `tool.answered`, then returns the question's id to wait again with. Clients list waiting
   questions with `tool.questions` and answer with `tool.answer`. The thread's question card and
   `needs_input` status wait for approvals #3. H4's decision queue lists and answers them.
-- **Not yet:** `ftll_thread` `steer`, `interrupt`, `move`, `settle`; `ftll_machines status`. A unit
-  adds a tool with a spec in `ftll-mcp` (`Registry::add`) and a handler in its own module
-  (`ftll_commander::tools::Handler`, `Tools::add`); nothing matches on tool names centrally.
+- **Not yet:** `ftll_thread move` (H9). A unit adds a tool with a spec in `ftll-mcp`
+  (`Registry::add`) and a handler in its own module (`ftll_commander::tools::Handler` for thread
+  agents only, `tools::agent::AgentTool` for any agent; `Tools::add`); nothing matches on tool
+  names centrally.
+
+**As built (unit M1, "MCP for everything").** Code: `crates/ftll-mcp/src/tools/{commands,fleet,
+thread,machines}.rs` and `coverage.rs`; `ftll-commander/src/tools/{agent,talk,output,fleet,
+terminal,outside,thread,machines}.rs`, `server/agents.rs`; `apps/cli/src/agent.rs`. How to use it:
+[MCP.md](MCP.md).
+
+- **Everything the app does.** Most actions are one protocol command each: the action's other
+  arguments are the command's own fields (`commands::ROWS`). The commander builds the command,
+  checks it as it checks a client's (`tools::agent::allow`) and routes it under an id derived from
+  the call's. Typed actions read the commander's own state (`queue list`, `swarm list`,
+  `automation list`, `machine status`) or a machine's stream once (`git status` from
+  `subscribe_live`, `files grep` from `subscribe_grep`), or hold a terminal's lane for a bounded
+  time (`terminal open|run|read`). Left out by construction: commands carrying a secret value
+  (`config.secret_set`, `account.add_key`, `account.add_endpoint`, `automation.rotate_secret`),
+  sign-in, changing accounts (agents list them by name and state only), pairing and trust, onboarding, the app's own view and look; any `secret`-like field in a
+  reply is blanked.
+- **Coverage, kept true.** `ftll_mcp::coverage` names, for every command a client may send, every
+  request kind and every action in the app's registry, the tool action that does it or why agents
+  don't get it. Its tests read `ftll-protocol`'s source for every command name, and `ftll-ui`'s
+  test walks `keys::registry()`, so a new command or app action with neither fails the tests.
+- **Who may do what.** A thread's agent reads its own project's threads, changes itself and the
+  threads it launched (not delete, clear, rewind or compact itself), messages any thread it may
+  read, and launches in its own project with a runtime mode no looser than its own. Admin changes
+  and the user's decisions (approvals, questions, runtime modes, grants, project trust, the Inbox,
+  opening an editor) are never a thread's. An outside agent is a paired device: its scopes decide,
+  exactly as for the app (`auth::required` of the same command).
+- **Agents talking.** `send` prefixes `[FTLL: the agent in thread "<title>" (<id>) sent this, not
+  the user.]` (or `the agent <name>` for an outside agent) and a line saying how to answer and the
+  hop. Hops are read from the transcript (the message that started the caller's work, or a launch's
+  `tool_children.hop` for its brief), so they survive restarts; past 8 a send or launch is refused.
+  At most 12 messages per sender and target in 10 minutes (`agent_messages`, counted under the
+  core's lock). `restart` stops the running turn, waits for it to end in the mirror (a stopped turn
+  holds the queue), then starts the message; `fresh_context` sends `thread.clear` first.
+- **Waiting.** What each waiter waits for is kept per waiter and thread (`agent_waits`): the run
+  its last launch or send started, the outbox request (offline machine) or composer queue entry
+  (busy thread, with the run it waited behind) that will start it, and its `output_schema`. A wait
+  returns that run's last message, and with a schema the JSON at its end, checked
+  (`tools::output`: type, enum, const, properties, required, additionalProperties, items, lengths,
+  bounds, anyOf).
+- **Outside agents.** `tool.call { tool, arguments }` on a client link (protocol 38) runs a tool as
+  the link's device, under the request id (namespaced per device) with receipts like any call.
+  `ftll mcp serve --agent NAME` is an MCP server on stdio that sends each `tools/call` as
+  `tool.call`, resending under the same id on a new link if one drops; `ftll call` and `ftll tools`
+  do the same from the shell. `POST /mcp` on the commander's port (beside webhooks: this machine,
+  LAN and tailnet only; a bearer device token, plain HTTP only from loopback and the tailnet) serves
+  the same tools. `ftll pair --agent NAME` mints the device (`read` and `operate` unless
+  `--scopes`), redeems it at once and keeps its token in the keychain under `~/.ftll/agents/NAME`;
+  `--remote` prints a link for `ftll join --agent` elsewhere. An outside agent's mailbox
+  (`agent_mail`, `inbox read|wait`) takes threads' answers to `agent:<name>`, only from threads it
+  messaged or launched; 1,000 messages and 7 days at most.
 
 ### 3.8 The decision queue — FTLL original
 
@@ -880,7 +932,7 @@ ftll devices [approve ID | revoke ID]
 ftll service install [--role up|commander|satellite] | uninstall | status | logs
 ftll doctor                     opencode version, ports, link, cert, config drift
 ftll export <dir> | import <dir>      commander state: log, mirror, memory, artifacts, config
-ftll thread <list|read|send> ...      the outside-agent CLI, later
+ftll call TOOL '{json}' | ftll tools  every agent tool from the shell (M1; `ftll mcp serve` for MCP clients)
 ```
 
 - One listener on the commander (port 7420) serves clients, satellites and lanes; `Hello.role`

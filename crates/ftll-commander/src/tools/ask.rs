@@ -230,5 +230,10 @@ pub async fn command(
             }
             Ok(Reply::Accepted)
         }
+        // MCP for everything: answered on the client's link, where its device is known.
+        tool::Command::Call { .. } => Err(RpcError::new(
+            ErrorCode::BadRequest,
+            "tool.call is answered on a client's own link",
+        )),
     }
 }

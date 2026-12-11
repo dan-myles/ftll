@@ -16,6 +16,8 @@
 
 mod clients;
 // Files panel
+// MCP for everything: streams read once for agents' tools.
+pub(crate) mod agents;
 mod files;
 // Fleet UI
 mod fleet;
@@ -423,7 +425,9 @@ impl Commander {
                 .await
                 .map_err(|error| LinkError::closed(format!("opening the link: {error}")))?;
             if http {
-                return crate::scheduler::hook::serve(self, stream)
+                // MCP for everything: `/mcp` rides the same port; it needs to know about TLS.
+                let secure = admission.secure();
+                return crate::scheduler::hook::serve(self, stream, secure)
                     .await
                     .map_err(|error| LinkError::closed(format!("a webhook: {error}")));
             }

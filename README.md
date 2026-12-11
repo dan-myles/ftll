@@ -40,7 +40,7 @@ a commander alone, for satellites started with `--commander ADDR` or paired with
 
 ```text
 apps/desktop          ftll-desktop: the macOS, Windows and Linux app (a thin Rune host)
-apps/cli              ftll: the headless binary (up, satellite, commander, pair, join, devices, machines, service, doctor, loadout, secret)
+apps/cli              ftll: the headless binary (up, satellite, commander, pair, join, devices, machines, service, doctor, loadout, secret, call, tools)
 apps/web              the app on WebGPU, connecting to a commander (planned)
 apps/mobile           iOS and Android hosts (planned)
 apps/www              the website (planned)
@@ -53,7 +53,7 @@ crates/ftll-satellite the satellite role: a machine's projects, threads and agen
 crates/ftll-commander the commander role: the machine registry, a mirror of every satellite's log, loadouts
 crates/ftll-store     the event log, its projections and receipts, per-subject migrations
 crates/ftll-keychain  device tokens in the macOS Keychain, the Secret Service, or a private file
-crates/ftll-mcp       FTLL's MCP server: agent tools' schemas, their registry, the loopback endpoint
+crates/ftll-mcp       FTLL's MCP server: agent tools' schemas, their registry, the loopback endpoint, coverage
 crates/ftll-testkit   test helpers: scripted backend, test client, a Fleet of a commander and satellites
 crates/ftll-backend   the interface agent backends implement
 crates/ftll-opencode  OpenCode as a backend
@@ -87,6 +87,8 @@ cargo ftll secret set GITHUB_TOKEN              # stored encrypted on the comman
 cargo ftll mcp executor install                 # run Executor (pinned) on the commander, in its own folder; `ftll doctor` suggests it
 cargo ftll mcp add github --url https://api.githubcopilot.com/mcp --header 'Authorization=Bearer {secret:GITHUB_TOKEN}'
 cargo ftll mcp to-executor github               # agents reach it through the one `executor` server
+cargo ftll pair --agent claude                  # FTLL's own tools for Claude Code, Codex or a script (docs/MCP.md)
+cargo ftll mcp serve --agent claude             # ...as an MCP server on stdio; `ftll call TOOL '{json}'`, `ftll tools`
 cargo ftll loadout assign executor --global     # every machine's OpenCode gets exactly that one server
 ftll service install                            # run `ftll up` from login as a launchd agent or systemd user unit
 ftll service status | logs -f | uninstall       # ...and look after it (`--role commander|satellite`, `--label`)
@@ -96,6 +98,7 @@ cargo lint
 scripts/e2e-first-session.sh                    # a real session through `ftll up`, against `opencode` 2.x on PATH
 scripts/e2e/two-satellites.sh                   # two real satellites behind one commander
 scripts/e2e/delegate.sh                         # an agent on one satellite launches a thread on another (--stand-in: no hosted model)
+scripts/e2e/mcp.sh                              # Claude Code through `ftll mcp serve`, and two threads talking, on a BYOK endpoint
 scripts/e2e-approvals.sh                        # approvals, runtime modes and questions, the same way
 scripts/e2e-composer.sh                         # queue, steer, attachments, /clear, /compact, rewind, through `ftll up`
 ```

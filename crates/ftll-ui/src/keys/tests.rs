@@ -237,3 +237,29 @@ fn quit_needs_a_second_press_or_a_held_key_and_the_dock_quits_at_once() {
     assert!(rt.find("quit-hint").is_none());
     assert_eq!(ask(&mut rt, true), QuitResponse::Defer);
 }
+
+// MCP for everything
+/// Every action the app offers is something an agent can do with FTLL's tools, or is named in
+/// `ftll_mcp::coverage::APP_ACTIONS` as the app's own (its view, its look, its keys) with why.
+#[test]
+fn every_action_is_an_agents_tool_or_left_out_with_a_reason() {
+    let missing: Vec<&str> = registry()
+        .iter()
+        .map(|action| action.id)
+        .filter(|id| ftll_mcp::coverage::app_action(id).is_none())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "add these to ftll_mcp::coverage::APP_ACTIONS, with the tool action that does them or why agents \
+         don't: {missing:?}"
+    );
+    let gone: Vec<&str> = ftll_mcp::coverage::APP_ACTIONS
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| find(id).is_none())
+        .collect();
+    assert!(
+        gone.is_empty(),
+        "APP_ACTIONS lists actions the app no longer has: {gone:?}"
+    );
+}

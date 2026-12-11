@@ -13,7 +13,9 @@
 //! ftll doctor [--port N] [--data-dir D] [--opencode-bin P] [--label L] [--app P]
 //! ftll loadout list | show | new | edit | add | rm | assign | unassign | resolve | status | sync | import | export | apply-dir
 //! ftll secret set NAME | list | rm NAME
-//! ftll mcp list | show | add | rm | test | to-executor | import | executor
+//! ftll mcp list | show | add | rm | test | to-executor | import | executor | serve --agent NAME
+//! ftll call TOOL ['{json}'] [--agent NAME]
+//! ftll tools [--json]
 //! ftll providers [list] | sign-in PROVIDER | cancel PROVIDER ATTEMPT
 //! ftll settings [get] | set KEY VALUE | reset KEY
 //! ftll --version
@@ -27,6 +29,8 @@
 
 // BYOK (K1)
 mod accounts;
+// MCP for everything: `ftll mcp serve`, `ftll call`, `ftll tools`.
+mod agent;
 mod doctor;
 mod loadout;
 mod mcp;
@@ -61,7 +65,10 @@ commands:
   loadout     agent config (MCP servers, skills, agents, rules) kept on the commander and pushed to every machine
   secret      secrets loadouts reference, kept encrypted on the commander
   accounts    provider keys, subscription logins and endpoints, kept on the commander for every machine
-  mcp         MCP servers kept on the commander, and Executor, the one MCP server every machine gets
+  mcp         MCP servers kept on the commander, and Executor, the one MCP server every machine gets;
+              `ftll mcp serve --agent NAME` is FTLL's own tools as an MCP server, for Claude Code or Codex
+  call        run one of FTLL's tools (`ftll call thread '{\"action\":\"list\"}'`), printing JSON
+  tools       list FTLL's tools and their actions
   --version   print the version
 
 ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--commander ADDR]
@@ -76,6 +83,9 @@ ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [
 ftll loadout list | show NAME | new NAME | edit NAME | add NAME KIND SPEC | rm NAME ITEM | assign NAME | status | import (see `ftll loadout help`)
 ftll secret set NAME | list | rm NAME
 ftll mcp list | show NAME | add NAME ... | test NAME | to-executor NAME | import | executor (see `ftll mcp help`)
+ftll mcp serve --agent NAME [--port N] [--data-dir PATH]
+ftll call TOOL ['{json arguments}'] [--agent NAME] [--port N] [--data-dir PATH]
+ftll tools [--json]
 ftll providers [list] | sign-in PROVIDER | cancel PROVIDER ATTEMPT (see `ftll providers help`)
 ftll accounts [list] | add-key PROVIDER | add-endpoint NAME --base-url URL | sign-in PROVIDER | import --from M ID (see `ftll accounts help`)
 ftll settings [get] | set KEY VALUE [--machine M | --project P] | reset KEY (see `ftll settings help`)";
@@ -123,11 +133,15 @@ fn main() -> ExitCode {
         },
         "mcp" => match rest.first().map(String::as_str) {
             Some("help" | "--help" | "-h") => {
-                println!("{}", mcp::USAGE);
+                println!("{}\n{}", mcp::USAGE, agent::MCP_USAGE);
                 ExitCode::SUCCESS
             }
+            // MCP for everything
+            Some("serve") => agent::serve(rest[1..].to_vec()),
             _ => mcp::run(rest),
         },
+        "call" => agent::call(rest),
+        "tools" => agent::tools(rest),
         // Settings and providers
         "providers" | "provider" => match rest.first().map(String::as_str) {
             Some("help" | "--help" | "-h") => {

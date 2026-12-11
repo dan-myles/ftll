@@ -140,6 +140,9 @@ fn command_scope(command: &Command) -> Scope {
         Command::Tool(command) => match command {
             tool::Command::Questions => Scope::Read,
             tool::Command::Answer { .. } => Scope::Operate,
+            // MCP for everything: any device may call a tool; each action then needs the scope
+            // the command it runs needs (`tools::agent`).
+            tool::Command::Call { .. } => Scope::Read,
         },
         // Executor and the catalog: reading needs `read`; the rest starts servers on the
         // commander or changes what every machine's agents reach, so it needs `admin`.

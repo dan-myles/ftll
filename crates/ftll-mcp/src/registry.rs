@@ -35,10 +35,19 @@ impl Registry {
         Self::default()
     }
 
-    /// Every tool this crate defines: `thread`, `machines`, `ask_user`, `project_hub`, `project_memory`.
+    /// Every tool an agent in a thread gets ([`crate::tools::defaults`]).
     pub fn with_defaults() -> Self {
         let mut registry = Self::new();
         for spec in crate::tools::defaults() {
+            registry.add(spec);
+        }
+        registry
+    }
+
+    /// Every tool an agent outside FTLL gets ([`crate::tools::outside`]).
+    pub fn outside() -> Self {
+        let mut registry = Self::new();
+        for spec in crate::tools::outside() {
             registry.add(spec);
         }
         registry
@@ -69,9 +78,18 @@ mod tests {
         let mut registry = Registry::with_defaults();
         let names: Vec<_> = registry.tools().iter().map(|t| t.name).collect();
         assert_eq!(
-            names,
-            ["thread", "machines", "ask_user", "project_hub", "project_memory"]
+            names[..5],
+            ["thread", "machine", "ask_user", "project_hub", "project_memory"]
         );
+        assert!(!names.contains(&"inbox"), "a thread has no mailbox");
+        let outside: Vec<_> = Registry::outside().tools().iter().map(|t| t.name).collect();
+        assert!(outside.contains(&"inbox") && !outside.contains(&"ask_user"));
+        // Every schema is an object with an action, and lists one-command actions too.
+        for spec in Registry::outside().tools() {
+            let schema = (spec.schema)();
+            assert_eq!(schema["type"], "object", "{}", spec.name);
+            assert!(schema["properties"]["action"].is_object(), "{}", spec.name);
+        }
         registry.add(ToolSpec {
             name: "project_board",
             description: "The project's Board.",

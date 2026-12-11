@@ -226,7 +226,7 @@ mod tests {
         assert!(endpoint.url.starts_with("http://127.0.0.1:"));
         let call = json!({
             "jsonrpc": "2.0", "id": 7, "method": "tools/call",
-            "params": { "name": "machines", "_meta": { "ai.opencode/sessionID": "ses_9" } }
+            "params": { "name": "machine", "_meta": { "ai.opencode/sessionID": "ses_9" } }
         });
         let response = post(&endpoint, Some(&endpoint.authorization()), call.to_string()).await;
         assert_eq!(response.status(), 200);

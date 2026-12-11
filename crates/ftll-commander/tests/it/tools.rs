@@ -1,5 +1,5 @@
 //! FTLL's agent tools through a commander, in this process: satellites on the scripted backend
-//! dial it over loopback, and their agents call `ftll_thread`, `ftll_machines` and `ask_user` over
+//! dial it over loopback, and their agents call `ftll_thread`, `ftll_machine` and `ask_user` over
 //! each satellite's real MCP endpoint, naming their session the way OpenCode does.
 //!
 //! - A thread on satellite 1 launches a child on satellite 2, waits for it, and reads it.
@@ -326,7 +326,14 @@ async fn an_agents_follow_up_waits_for_an_offline_machine_but_a_launch_there_doe
         "nothing was launched there"
     );
     let sent = two.backend.sent.lock().unwrap().clone();
-    assert_eq!(sent.iter().filter(|m| *m == "say later").count(), 1, "{sent:?}");
+    // Attributed to the agent that sent it.
+    assert_eq!(
+        sent.iter()
+            .filter(|m| m.starts_with("[FTLL: the agent in thread") && m.ends_with("\n\nsay later"))
+            .count(),
+        1,
+        "{sent:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -341,7 +348,7 @@ async fn a_thread_launches_a_child_on_another_machine_waits_for_it_and_reads_it(
     } = fleet().await;
     let lead = create(&mut app, &project, "sat-1").await;
 
-    let (machines, error) = agent(&mut app, &commander, &lead, "machines", json!({})).await;
+    let (machines, error) = agent(&mut app, &commander, &lead, "machine", json!({})).await;
     assert!(!error, "{machines}");
     let machines = json_of(&machines);
     let listed: Vec<_> = machines["machines"]
@@ -494,7 +501,7 @@ async fn a_forged_thread_argument_reaches_nothing_outside_the_callers_project() 
     )
     .await;
     assert!(error && text.contains("own project"), "{text}");
-    // A thread of its own project it may read, but not drive: it didn't launch it.
+    // A thread of its own project it may read and message, but not drive: it didn't launch it.
     let (_, error) = agent(
         &mut app,
         &commander,
@@ -509,7 +516,7 @@ async fn a_forged_thread_argument_reaches_nothing_outside_the_callers_project() 
         &commander,
         &lead,
         "thread",
-        json!({ "action": "send", "thread": neighbour.id.as_str(), "text": "hi" }),
+        json!({ "action": "interrupt", "thread": neighbour.id.as_str() }),
     )
     .await;
     assert!(error && text.contains("you didn't launch"), "{text}");
@@ -529,7 +536,7 @@ async fn a_session_no_thread_owns_and_a_satellite_speaking_for_another_are_refus
     let (text, error) = ftll_testkit::mcp_call(
         &one.tools,
         &ftll_backend::SessionId("ses_stranger".into()),
-        "machines",
+        "machine",
         &json!({}),
     )
     .await;
@@ -667,7 +674,7 @@ async fn with_the_uplink_down_a_tool_says_so_and_nothing_runs() {
     assert!(started.elapsed() < Duration::from_secs(5), "it fails soon");
     // The machine's commander is unreachable: the same.
     let _uplink = daemon.dial_commander("sat-1", SocketAddr::from(([127, 0, 0, 1], 9)), HEARTBEAT);
-    let (text, error) = ftll_testkit::mcp_call(&daemon.tools, &session, "machines", &json!({})).await;
+    let (text, error) = ftll_testkit::mcp_call(&daemon.tools, &session, "machine", &json!({})).await;
     assert!(error && text.contains("unreachable"), "{text}");
 }
 
@@ -910,3 +917,6 @@ mod queue;
 // BYOK (K1)
 #[path = "tools/accounts.rs"]
 mod accounts;
+// MCP for everything
+#[path = "tools/agents.rs"]
+mod agents;

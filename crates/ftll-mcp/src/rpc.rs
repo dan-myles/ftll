@@ -18,10 +18,17 @@ use crate::{Call, Host, SERVER, SESSION_META, ToolResult};
 pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// What the server tells the agent about itself when it connects.
-pub const INSTRUCTIONS: &str = "FTLL's tools. They act for the thread you are running in: you can \
-start threads in your own project on any of the user's machines, follow the threads you started, and ask \
-the user a question. If a tool says FTLL's commander is unreachable, retry in a moment or carry on \
-without it.";
+pub const INSTRUCTIONS: &str = "FTLL's tools: everything the user can do in FTLL's app. In a thread they \
+act for that thread: you can start threads (other agents) on any of the user's machines, talk to them and to \
+the agents that message you, read and organize your project's threads, use git, files and terminals, and ask \
+the user a question. A message from another agent says so in its first line; answer it with the thread \
+tool's `send`. If a tool says FTLL's commander is unreachable, retry in a moment or carry on without it.";
+
+/// What an agent outside FTLL is told when it connects (`ftll mcp`, the commander's `/mcp`).
+pub const OUTSIDE_INSTRUCTIONS: &str = "FTLL's tools: everything the user can do in FTLL's app, as this \
+paired device may (its scopes). Start threads (agents) on any of the user's machines and wait for their \
+results, talk to them, read and organize threads, use git, files and terminals, and see the user's Inbox, \
+swarms, automations and settings. Threads answer you in your mailbox: the inbox tool's `read` and `wait`.";
 
 pub const PARSE_ERROR: i64 = -32700;
 pub const INVALID_REQUEST: i64 = -32600;
@@ -38,6 +45,16 @@ fn result(id: &Value, result: Value) -> Value {
 
 /// The answer to one message from the client, or `None` for a notification.
 pub async fn handle(registry: &Registry, host: &dyn Host, message: Value) -> Option<Value> {
+    handle_as(registry, host, message, INSTRUCTIONS).await
+}
+
+/// [`handle`], telling a connecting client `instructions`.
+pub async fn handle_as(
+    registry: &Registry,
+    host: &dyn Host,
+    message: Value,
+    instructions: &str,
+) -> Option<Value> {
     let Value::Object(message) = message else {
         return Some(error(
             &Value::Null,
@@ -55,7 +72,7 @@ pub async fn handle(registry: &Registry, host: &dyn Host, message: Value) -> Opt
     let id = message.get("id")?;
     let params = message.get("params").cloned().unwrap_or(Value::Null);
     Some(match method {
-        "initialize" => result(id, initialize(&params)),
+        "initialize" => result(id, initialize(&params, instructions)),
         "ping" => result(id, json!({})),
         "tools/list" => result(
             id,
@@ -69,7 +86,7 @@ pub async fn handle(registry: &Registry, host: &dyn Host, message: Value) -> Opt
     })
 }
 
-fn initialize(params: &Value) -> Value {
+fn initialize(params: &Value, instructions: &str) -> Value {
     let asked = params.get("protocolVersion").and_then(Value::as_str);
     let version = asked
         .filter(|asked| PROTOCOL_VERSIONS.contains(asked))
@@ -78,7 +95,7 @@ fn initialize(params: &Value) -> Value {
         "protocolVersion": version,
         "capabilities": { "tools": { "listChanged": false } },
         "serverInfo": { "name": SERVER, "version": env!("CARGO_PKG_VERSION") },
-        "instructions": INSTRUCTIONS,
+        "instructions": instructions,
     })
 }
 
@@ -188,8 +205,8 @@ mod tests {
             .map(|t| t["name"].as_str().unwrap().to_owned())
             .collect();
         assert_eq!(
-            names,
-            ["thread", "machines", "ask_user", "project_hub", "project_memory"]
+            names[..5],
+            ["thread", "machine", "ask_user", "project_hub", "project_memory"]
         );
 
         let called = ask(
@@ -197,7 +214,7 @@ mod tests {
             json!({
                 "jsonrpc": "2.0", "id": 2, "method": "tools/call",
                 "params": {
-                    "name": "machines", "arguments": {},
+                    "name": "machine", "arguments": {},
                     "_meta": { "ai.opencode/sessionID": "ses_1", "progressToken": 2 }
                 }
             }),
@@ -208,15 +225,15 @@ mod tests {
         assert_eq!(called["result"]["isError"], false);
         assert_eq!(
             called["result"]["content"][0]["text"],
-            "Some(\"ses_1\") called machines"
+            "Some(\"ses_1\") called machine"
         );
         let anonymous = ask(
             &echo,
-            json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "machines" } }),
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "machine" } }),
         )
         .await
         .unwrap();
-        assert_eq!(anonymous["result"]["content"][0]["text"], "None called machines");
+        assert_eq!(anonymous["result"]["content"][0]["text"], "None called machine");
     }
 
     #[tokio::test]

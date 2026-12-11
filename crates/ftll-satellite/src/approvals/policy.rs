@@ -176,7 +176,9 @@ pub const READS: &[&str] = &[
 /// Only a server named `ftll` can take these names. FTLL's config names its own; a project's
 /// config could name another, which OpenCode loads only once the user trusted the project, and a
 /// trusted project's config runs outside FTLL's modes anyway.
-pub const FTLL_READS: &[&str] = &["ftll_machines", "ftll_ask_user"];
+/// `ftll_machine`'s actions that change anything need the admin scope, which a thread's agent
+/// never has (MCP for everything), so for an agent in a thread it only reads.
+pub const FTLL_READS: &[&str] = &["ftll_machine", "ftll_ask_user"];
 /// `ftll_thread` as OpenCode names it; the request's resource is the call's `action`.
 pub const FTLL_THREAD: &str = "ftll_thread";
 /// The actions of `ftll_thread` that only read.
@@ -428,7 +430,7 @@ mod tests {
         }
         // FTLL's own tools are the names OpenCode gives the tools of FTLL's server.
         use ftll_mcp::tools::{ask, machines, thread};
-        assert_eq!(effective(ftll_mcp::SERVER, machines::NAME), "ftll_machines");
+        assert_eq!(effective(ftll_mcp::SERVER, machines::NAME), "ftll_machine");
         assert_eq!(effective(ftll_mcp::SERVER, ask::NAME), "ftll_ask_user");
         assert_eq!(effective(ftll_mcp::SERVER, thread::NAME), FTLL_THREAD);
         for name in FTLL_READS {
@@ -448,7 +450,7 @@ mod tests {
         use RuntimeMode::*;
         let ask = |mode, action: &str, resource: &str| decide(mode, &[], action, &[resource.into()]);
         for mode in [ApprovalRequired, Auto, AutoAcceptEdits, FullAccess] {
-            assert_eq!(ask(mode, "ftll_machines", "*"), Verdict::Allow, "{mode:?}");
+            assert_eq!(ask(mode, "ftll_machine", "*"), Verdict::Allow, "{mode:?}");
             assert_eq!(ask(mode, "ftll_ask_user", "*"), Verdict::Allow, "{mode:?}");
             for action in FTLL_THREAD_READS {
                 assert_eq!(
@@ -472,7 +474,7 @@ mod tests {
                 Verdict::Ask
             );
             assert_eq!(ask(mode, "executor_call", "*"), Verdict::Ask, "another server's");
-            assert_eq!(ask(mode, "ftllx_machines", "*"), Verdict::Ask);
+            assert_eq!(ask(mode, "ftllx_machine", "*"), Verdict::Ask);
         }
         assert_eq!(ask(FullAccess, FTLL_THREAD, "launch"), Verdict::Allow);
         // Each action that passes is one the tool has.

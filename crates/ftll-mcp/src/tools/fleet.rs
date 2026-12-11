@@ -1,0 +1,444 @@
+//! The rest of FTLL as tools (unit M1): projects, swarms, the Inbox, automations, git, files,
+//! terminals, settings, accounts, loadouts, a swarm's memory for outside agents, and an outside
+//! agent's own mailbox. Most actions are one command each ([`super::commands`]); the typed ones
+//! are named in each tool's `TYPED` and parsed here.
+
+use ftll_protocol::ThreadId;
+use ftll_protocol::files::Scope;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::commands;
+use crate::registry::ToolSpec;
+
+/// A tool whose actions are all one command each, or typed ones named here.
+const fn spec(name: &'static str, description: &'static str, schema: fn() -> Value) -> ToolSpec {
+    ToolSpec {
+        name,
+        description,
+        schema,
+    }
+}
+
+// project
+
+pub const PROJECT: &str = "project";
+pub const PROJECT_TYPED: &[&str] = &["clone", "scripts"];
+pub const PROJECT_SPEC: ToolSpec = spec(
+    PROJECT,
+    "The user's projects. `list` lists them with their checkouts; `add` adds a folder on a `machine` \
+(with `project`, as another checkout of that project); `scratch` makes a scratch thread; `promote`, `pin`, \
+`archive`, `trust` change one; `models` and `slash_commands` list what its agent harness offers; `worktrees` \
+lists its git worktrees; `resolve_pr` looks up a pull request. `clone` and `scripts` are not in FTLL yet.",
+    project_schema,
+);
+
+fn project_schema() -> Value {
+    commands::schema(
+        PROJECT,
+        PROJECT_TYPED,
+        json!({}),
+        &[
+            "project", "path", "machine", "model", "pinned", "archived", "trust", "pr",
+        ],
+    )
+}
+
+// swarm
+
+pub const SWARM: &str = "swarm";
+pub const SWARM_TYPED: &[&str] = &["list"];
+pub const SWARM_SPEC: ToolSpec = spec(
+    SWARM,
+    "Swarms: a project's standing orchestrator, its inbox and wake loop. `list` shows every project's \
+swarm, its state and what waits for it. `enable` (with `project`, optional `goal` and `machine`), `disable`, \
+`configure` (`settings`), `wake` (look at its inbox now) and `reset` (clear a tripped breaker) need a device \
+that may operate.",
+    swarm_schema,
+);
+
+fn swarm_schema() -> Value {
+    commands::schema(
+        SWARM,
+        SWARM_TYPED,
+        json!({}),
+        &["project", "goal", "machine", "settings"],
+    )
+}
+
+// queue
+
+pub const QUEUE: &str = "queue";
+pub const QUEUE_TYPED: &[&str] = &["list"];
+pub const QUEUE_SPEC: ToolSpec = spec(
+    QUEUE,
+    "The user's Inbox: every decision waiting on them across the fleet (approvals, agents' questions, \
+swarms' notices, alerts). `list` shows them, first first, each with its `entry` key. `answer` answers one \
+(`entry`, `answer`); `pause` holds notifications (`until`). `questions` and `answer_question` are the \
+questions agents asked with ask_user. Answering is the user's: agents in threads can't.",
+    queue_schema,
+);
+
+fn queue_schema() -> Value {
+    commands::schema(
+        QUEUE,
+        QUEUE_TYPED,
+        json!({}),
+        &["entry", "answer", "until", "question"],
+    )
+}
+
+// automation
+
+pub const AUTOMATION: &str = "automation";
+pub const AUTOMATION_TYPED: &[&str] = &["list"];
+pub const AUTOMATION_SPEC: ToolSpec = spec(
+    AUTOMATION,
+    "Automations: schedules, triggers and webhooks that start or wake threads. `list` shows them with \
+their next and last fires. `create` (`project`, `draft`), `update`, `pause`, `resume`, `delete` and `run` \
+(fire it now) change one; `preview` puts a `schedule` in words. Webhook secrets never travel through tools.",
+    automation_schema,
+);
+
+fn automation_schema() -> Value {
+    commands::schema(
+        AUTOMATION,
+        AUTOMATION_TYPED,
+        json!({}),
+        &["project", "automation", "draft", "schedule"],
+    )
+}
+
+// git
+
+pub const GIT: &str = "git";
+pub const GIT_TYPED: &[&str] = &["status", "pr"];
+pub const GIT_SPEC: ToolSpec = spec(
+    GIT,
+    "Git in a thread's workspace, on its machine. `status` (branch, ahead and behind, changed files), \
+`diff` (`diff`: uncommitted by default, or branch, turn, commit), `commits`, `refs`, `branch` (`name`, \
+`from`), `switch` (`branch`), `remove_worktree`, `draft_message` (`git_action`: the thread's model writes the \
+commit or PR text), `act` (`git_action`: commit, push, create_pr, commit_push, commit_push_pr, with `commit` and \
+`pr` texts), `forge`, `pr` (its linked pull request's state), `link_pr`, `unlink_pr`, `watch_pr`, \
+`refresh_pr`, `refresh`. Every action takes `thread`.",
+    git_schema,
+);
+
+fn git_schema() -> Value {
+    commands::schema(
+        GIT,
+        GIT_TYPED,
+        json!({ "thread": { "type": "string", "description": "The thread whose workspace it is." } }),
+        &[
+            "query",
+            "limit",
+            "name",
+            "from",
+            "branch",
+            "force",
+            "diff",
+            "git_action",
+            "commit",
+            "pr",
+            "watch",
+        ],
+    )
+}
+
+// files
+
+pub const FILES: &str = "files";
+pub const FILES_TYPED: &[&str] = &["grep"];
+/// Matched lines `grep` returns at most.
+pub const GREP_MAX: u32 = 500;
+pub const FILES_SPEC: ToolSpec = spec(
+    FILES,
+    "Files in a thread's checkout or a project's folder, on the machine that has them. `scope` is \
+{\"thread\":<id>} or {\"project\":<id>}. `list` (`dir`), `read` (`path`; gives the hash `write` needs), \
+`write` (`path`, `text`, `base`: only over the version you read, only inside the scope), `find` (paths, \
+fuzzy), `search` (the composer's path search, with `project`), `grep` (`pattern`, `regex`, \
+`case_sensitive`: lines in files), `editors` and `open` (in an editor on that machine).",
+    files_schema,
+);
+
+fn files_schema() -> Value {
+    commands::schema(
+        FILES,
+        FILES_TYPED,
+        json!({
+            "pattern": { "type": "string", "description": "grep: the text or regular expression." },
+            "regex": { "type": "boolean", "description": "grep: `pattern` is a regular expression." },
+            "case_sensitive": { "type": "boolean", "description": "grep: match case exactly." }
+        }),
+        &[
+            "scope", "dir", "path", "text", "base", "query", "limit", "project", "editor", "line",
+        ],
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum FilesAction {
+    Grep {
+        scope: Scope,
+        pattern: String,
+        #[serde(default)]
+        regex: bool,
+        #[serde(default)]
+        case_sensitive: bool,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+}
+
+pub const FILES_USAGE: &str = "Call grep with `scope` ({\"thread\":…} or {\"project\":…}) and `pattern`.";
+
+// terminal
+
+pub const TERMINAL: &str = "terminal";
+pub const TERMINAL_TYPED: &[&str] = &["list", "open", "run", "read", "close"];
+/// The longest a terminal call waits for output, and its default.
+pub const TERMINAL_WAIT_MAX_MS: u64 = 30_000;
+pub const TERMINAL_WAIT_MS: u64 = 2_000;
+/// The most output a terminal call returns.
+pub const TERMINAL_OUTPUT_MAX: usize = 32 * 1024;
+pub const TERMINAL_SPEC: ToolSpec = spec(
+    TERMINAL,
+    "Terminals in a thread's workspace, the same ones the user sees in the app. `list` lists a \
+thread's terminals; `open` starts one (`terminal` names it, `command` runs first); `run` types `input` and \
+Enter into it and returns the output that follows within `wait_ms`; `read` returns output after `after` (the \
+`offset` an earlier call gave); `close` stops it. Output has its colours stripped and is cut to the newest 32 \
+KB.",
+    terminal_schema,
+);
+
+fn terminal_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "action": { "type": "string", "enum": TERMINAL_TYPED, "description": "What to do." },
+            "thread": { "type": "string", "description": "The thread whose terminals they are." },
+            "terminal": { "type": "string", "description": "open, run, read, close: the terminal's name (letters, digits, `.`, `_`, `-`). `agent` by default." },
+            "command": { "type": "string", "description": "open: a command typed into the new shell." },
+            "input": { "type": "string", "description": "run: what to type; Enter follows." },
+            "after": { "type": "integer", "minimum": 0, "description": "read: output after this offset." },
+            "wait_ms": { "type": "integer", "minimum": 0, "maximum": TERMINAL_WAIT_MAX_MS, "description": "open, run, read: how long to collect output (2000 by default)." }
+        },
+        "required": ["action", "thread"]
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum TerminalAction {
+    List {
+        thread: ThreadId,
+    },
+    Open {
+        thread: ThreadId,
+        #[serde(default)]
+        terminal: Option<String>,
+        #[serde(default)]
+        command: Option<String>,
+        #[serde(default)]
+        wait_ms: Option<u64>,
+    },
+    Run {
+        thread: ThreadId,
+        #[serde(default)]
+        terminal: Option<String>,
+        input: String,
+        #[serde(default)]
+        wait_ms: Option<u64>,
+    },
+    Read {
+        thread: ThreadId,
+        #[serde(default)]
+        terminal: Option<String>,
+        #[serde(default)]
+        after: Option<u64>,
+        #[serde(default)]
+        wait_ms: Option<u64>,
+    },
+    Close {
+        thread: ThreadId,
+        #[serde(default)]
+        terminal: Option<String>,
+    },
+}
+
+pub const TERMINAL_USAGE: &str =
+    "Call it with `action` (list, open, run, read, close) and `thread`; run takes `input`.";
+
+// settings
+
+pub const SETTINGS: &str = "settings";
+pub const SETTINGS_SPEC: ToolSpec = spec(
+    SETTINGS,
+    "FTLL's settings, as Settings shows them. `get` reads every value with where it is set; `set` \
+changes one (`key`, `value`, `level`) and needs an admin device; `default_runtime_mode` is the mode new \
+threads start in; `mcp_assignments` and `mcp_assign` place MCP servers.",
+    settings_schema,
+);
+
+fn settings_schema() -> Value {
+    commands::schema(
+        SETTINGS,
+        &[],
+        json!({}),
+        &["key", "value", "level", "expect", "mode", "server", "on"],
+    )
+}
+
+// account
+
+pub const ACCOUNT: &str = "account";
+pub const ACCOUNT_TYPED: &[&str] = &["list"];
+pub const ACCOUNT_SPEC: ToolSpec = spec(
+    ACCOUNT,
+    "The providers and accounts agents use, by name and state only, never a key. `list` gives a machine's \
+providers and their accounts, whether each is ready and in use; `vault` lists the commander's accounts and \
+their state; `local` what a machine's OpenCode holds that FTLL doesn't manage. Adding, signing in to, \
+switching and removing accounts happen in the app, never through tools.",
+    account_schema,
+);
+
+fn account_schema() -> Value {
+    commands::schema(ACCOUNT, ACCOUNT_TYPED, json!({}), &["machine"])
+}
+
+// loadout
+
+pub const LOADOUT: &str = "loadout";
+pub const LOADOUT_SPEC: ToolSpec = spec(
+    LOADOUT,
+    "Agent setups FTLL pushes to every machine (loadouts: MCP servers, skills, agents, rules), the MCP \
+catalog and Executor. Reading needs nothing more; changing needs an admin device. Secret values never \
+travel through tools: `secret_names` lists names only.",
+    loadout_schema,
+);
+
+fn loadout_schema() -> Value {
+    commands::schema(
+        LOADOUT,
+        &[],
+        json!({}),
+        &[
+            "name",
+            "loadout",
+            "expect",
+            "assignment",
+            "machine",
+            "project",
+            "server",
+            "mode",
+        ],
+    )
+}
+
+// memory
+
+pub const MEMORY: &str = "memory";
+pub const MEMORY_SPEC: ToolSpec = spec(
+    MEMORY,
+    "A swarm's memory files, for agents outside FTLL (threads use project_memory). `list`, `read` \
+(`path`, `revision`), `history`, `diff`, and as the user: `write` (`text`, `expected_revision`), `revert`, \
+`habit`, `request_open`, `request_set`. Every action takes `project`.",
+    memory_schema,
+);
+
+fn memory_schema() -> Value {
+    commands::schema(
+        MEMORY,
+        &[],
+        json!({}),
+        &[
+            "project",
+            "path",
+            "revision",
+            "text",
+            "expected_revision",
+            "habit",
+            "habit_action",
+            "request",
+            "open",
+        ],
+    )
+}
+
+// inbox: an outside agent's mailbox
+
+pub const INBOX: &str = "inbox";
+/// Messages one `read` returns at most.
+pub const INBOX_MAX: u32 = 50;
+pub const INBOX_SPEC: ToolSpec = spec(
+    INBOX,
+    "Your mailbox, as an agent outside FTLL: what FTLL's threads sent you with the thread tool's \
+`send` to `agent:<your name>`. `read` returns messages after `after` (by default, the ones you haven't read) \
+and marks them read; `wait` waits up to `timeout_secs` for one to arrive. Answer a message with the thread \
+tool's `send` to the thread it names.",
+    inbox_schema,
+);
+
+fn inbox_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "action": { "type": "string", "enum": ["read", "wait"], "description": "What to do." },
+            "after": { "type": "integer", "minimum": 0, "description": "Messages after this one's `seq`." },
+            "limit": { "type": "integer", "minimum": 1, "maximum": INBOX_MAX, "description": "read: how many at most." },
+            "timeout_secs": { "type": "integer", "minimum": 1, "maximum": super::thread::WAIT_MAX, "description": "wait: the most seconds to wait (300 by default)." }
+        },
+        "required": ["action"]
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum InboxAction {
+    Read {
+        #[serde(default)]
+        after: Option<i64>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    Wait {
+        #[serde(default)]
+        after: Option<i64>,
+        #[serde(default)]
+        timeout_secs: Option<u64>,
+    },
+}
+
+pub const INBOX_USAGE: &str = "Call it with `action` set to `read` or `wait`.";
+
+/// One message in a mailbox.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mail {
+    pub seq: i64,
+    /// Who sent it: a thread's id.
+    pub from: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub text: String,
+    pub hop: u32,
+    pub at: i64,
+}
+
+/// Every tool here, in listing order. `memory` and `inbox` are for outside agents only.
+pub fn specs() -> [ToolSpec; 12] {
+    [
+        PROJECT_SPEC,
+        SWARM_SPEC,
+        QUEUE_SPEC,
+        AUTOMATION_SPEC,
+        GIT_SPEC,
+        FILES_SPEC,
+        TERMINAL_SPEC,
+        SETTINGS_SPEC,
+        ACCOUNT_SPEC,
+        LOADOUT_SPEC,
+        MEMORY_SPEC,
+        INBOX_SPEC,
+    ]
+}

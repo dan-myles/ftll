@@ -2,8 +2,8 @@
 //!
 //! | Need | Allowed on |
 //! | --- | --- |
-//! | [`Need::Read`] (`read`, `wait`) | the caller itself, and any thread of the caller's project |
-//! | [`Need::Operate`] (`send`) | the threads the caller launched |
+//! | [`Need::Read`] (`read`, `wait`, and messaging with `send`) | the caller itself, and any thread of the caller's project |
+//! | [`Need::Operate`] (`steer`, `interrupt`, `organize`, git, files, terminals) | the caller itself and the threads it launched |
 //! | launching | the caller's own project |
 //!
 //! Cross-project calls need a project manager's role, which arrives with the hub (H1); until then
@@ -56,13 +56,14 @@ pub fn target(core: &Core, caller: &Caller, thread: &ThreadId, need: Need) -> Re
         == Some(caller.id());
     let allowed = match need {
         Need::Read => child || found.id == *caller.id() || found.project == *caller.project(),
-        Need::Operate => child,
+        Need::Operate => child || found.id == *caller.id(),
     };
     if !allowed {
         tracing::info!(caller = %caller.id(), %thread, ?need, "a tool call was refused a thread");
         return Err(match need {
             Need::Operate if found.project == *caller.project() => ToolResult::error(format!(
-                "You can only send to threads you launched, and you didn't launch {thread}."
+                "You can only change threads you launched (and your own), and you didn't launch {thread}. You can \
+                 still message it with `send`."
             )),
             _ => unknown(thread),
         });

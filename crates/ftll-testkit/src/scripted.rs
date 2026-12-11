@@ -49,8 +49,11 @@ pub fn satellite_entry() {
             let _ = writeln!(stdout, "{}{addr}", crate::fleet::LISTENING);
             let _ = stdout.flush();
         };
-        let run = ftll_satellite::run_with(config, listening, |_, sink| async move {
-            Ok(Some(Scripted::new(sink)))
+        // MCP for everything: its agents call FTLL's tools, as OpenCode's would.
+        let run = ftll_satellite::run_with_tools(config, listening, |_, sink, tools| async move {
+            let backend = Scripted::new(sink);
+            *backend.tools.lock().unwrap() = Some(tools);
+            Ok(Some(backend))
         });
         let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("a SIGTERM handler");

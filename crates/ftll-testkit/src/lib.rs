@@ -32,6 +32,23 @@ use ftll_satellite::store::Store;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
+/// A message's own words: without the `[FTLL: …]` lines another agent's message starts with,
+/// and cut before any `[FTLL: …]` instructions after it.
+fn scripted_words(text: &str) -> String {
+    let mut rest = text;
+    while rest.starts_with('[') && (rest.starts_with("[FTLL: ") || rest.starts_with("[To answer, ")) {
+        match rest.split_once('\n') {
+            Some((_, after)) => rest = after,
+            None => return String::new(),
+        }
+    }
+    let rest = rest.trim_start_matches('\n');
+    match rest.find("\n\n[FTLL: ") {
+        Some(end) => rest[..end].to_owned(),
+        None => rest.to_owned(),
+    }
+}
+
 /// Answers every message with "pong" in two deltas, unless the message says "hang" (it starts a
 /// reply and waits for an interrupt) or "fail" (the send fails). Sessions for folders named
 /// `slow*` take 300 ms to start. "say WORDS" answers with WORDS. "drip N" answers with N deltas
@@ -711,9 +728,12 @@ impl Backend for Scripted {
         message: &MessageRef,
         prompt: Prompt,
     ) -> Result<()> {
-        let text = prompt.text.clone();
+        let raw = prompt.text.clone();
         self.sent_prompts.lock().unwrap().push((message.clone(), prompt));
-        self.sent.lock().unwrap().push(text.clone());
+        self.sent.lock().unwrap().push(raw.clone());
+        // MCP for everything: what another agent sent is read past its attribution, and up to
+        // the instructions FTLL adds after it.
+        let text = scripted_words(&raw);
         self.prompts
             .lock()
             .unwrap()

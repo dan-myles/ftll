@@ -24,7 +24,7 @@
 //!   clients' commands to the satellite that runs them.
 //! - [`hub`]: project hubs (swarms): the inbox fed from the mirrors, the wake loop, the circuit
 //!   breaker, PM threads and their rotation, and the context every hub thread's session gets.
-//! - [`tools`]: FTLL's agent tools (`ftll_thread`, `ftll_machines`, `ask_user`), which satellites
+//! - [`tools`]: FTLL's agent tools (`ftll_thread`, `ftll_machine` and the rest of M1's, `ask_user`), which satellites
 //!   forward their agents' calls to.
 //! - [`loadout`]: loadouts, assignments and secrets, and pushing each satellite its config.
 //! - [`blobs`]: content-addressed files (skill files, for now), moved on lanes.

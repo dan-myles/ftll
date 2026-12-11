@@ -132,7 +132,8 @@ use serde::{Deserialize, Serialize};
 /// 37: accounts on the commander (BYOK): `account.*` commands and replies, the commander's
 /// `credentials.*` pushes, the `credential.*` uplinks, sign-in method questions, the settings page
 /// `accounts` and the onboarding step `accounts`.
-pub const PROTOCOL_VERSION: u32 = 37;
+/// 38: FTLL's tools for outside agents: `tool.call`, answered with `Reply::ToolResult`.
+pub const PROTOCOL_VERSION: u32 = 38;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

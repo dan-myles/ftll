@@ -7,7 +7,9 @@
 //!
 //! ```text
 //! ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host H] [--port N] [--data-dir D]
+//! ftll pair --agent NAME [--scopes read,act] [--remote]
 //! ftll join <ftll://link | host:port> [--role satellite|client] [--name N] [--data-dir D]
+//! ftll join --agent NAME <ftll://link>
 //! ftll devices [list | approve ID [--scopes …] | revoke ID] [--port N] [--data-dir D]
 //! ```
 
@@ -31,10 +33,10 @@ const CONNECT: Duration = Duration::from_secs(10);
 /// How often a device waiting for approval asks again.
 const POLL: Duration = Duration::from_secs(1);
 
-pub const PAIR_USAGE: &str = "ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--transport iroh|tcp] [--port N] [--data-dir PATH]";
+pub const PAIR_USAGE: &str = "ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--transport iroh|tcp] [--port N] [--data-dir PATH]
+       ftll pair --agent NAME [--scopes read,act] [--remote | --http] [--ttl 15m] [--host HOST]";
 pub const MACHINES_USAGE: &str = "ftll machines [list | remirror MACHINE] [--port N] [--data-dir PATH]";
-pub const JOIN_USAGE: &str =
-    "ftll join <ftll://link | host:port> [--role satellite|client] [--name NAME] [--data-dir PATH]";
+pub const JOIN_USAGE: &str = "ftll join <ftll://link | host:port> [--role satellite|client] [--name NAME] [--data-dir PATH] | ftll join --agent NAME <ftll://link>";
 pub const DEVICES_USAGE: &str =
     "ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--port N] [--data-dir PATH]";
 
@@ -61,6 +63,16 @@ impl Failure {
 
 fn failed(message: impl Into<String>) -> Failure {
     Failure::Failed(message.into())
+}
+
+// MCP for everything: the agent helpers fail as `ftll loadout` does.
+impl From<crate::loadout::Failure> for Failure {
+    fn from(failure: crate::loadout::Failure) -> Self {
+        match failure {
+            crate::loadout::Failure::Usage(message) => Failure::Usage(message),
+            crate::loadout::Failure::Failed(message) => Failure::Failed(message),
+        }
+    }
 }
 
 fn run<T>(future: impl Future<Output = Result<T, Failure>>) -> Result<T, Failure> {
@@ -92,8 +104,16 @@ fn scopes_of(text: &str) -> Result<Vec<Scope>, Failure> {
     text.split(',')
         .filter(|part| !part.trim().is_empty())
         .map(|part| {
-            Scope::parse(part.trim())
-                .ok_or_else(|| Failure::Usage(format!("{part:?} is not a scope; use read, operate or admin")))
+            // MCP for everything: `act` is `operate`, as agents' pairing says it.
+            let part = match part.trim() {
+                "act" => "operate",
+                other => other,
+            };
+            Scope::parse(part).ok_or_else(|| {
+                Failure::Usage(format!(
+                    "{part:?} is not a scope; use read, operate (act) or admin"
+                ))
+            })
         })
         .collect()
 }
@@ -284,6 +304,8 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
     let mut local = Local::defaults()?;
     let (mut role, mut scopes, mut ttl, mut host) = (Role::Satellite, Vec::new(), None, None);
     let mut transport = None;
+    // MCP for everything: an agent outside FTLL, paired as a client.
+    let (mut agent, mut remote, mut http) = (None, false, false);
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if local.take(&arg, &mut args)? {
@@ -298,6 +320,13 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
             "--scopes" => scopes = scopes_of(&value("--scopes")?)?,
             "--ttl" => ttl = Some(ttl_of(&value("--ttl")?)?),
             "--host" => host = Some(value("--host")?),
+            "--agent" => {
+                let name = value("--agent")?;
+                crate::agent::valid_name(&name)?;
+                agent = Some(name);
+            }
+            "--remote" => remote = true,
+            "--http" => http = true,
             "--transport" => {
                 let value = value("--transport")?;
                 ftll_commander::network::Transport::parse(&value).map_err(Failure::Usage)?;
@@ -305,6 +334,23 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
             }
             other => return Err(Failure::Usage(format!("unknown argument {other}"))),
         }
+    }
+    if agent.is_some() {
+        role = Role::Client;
+        // An agent never gets admin unless asked for by name, and its link is TLS: `ftll mcp
+        // serve` dials it with the pinned certificate.
+        if scopes.is_empty() {
+            scopes = vec![Scope::Read, Scope::Operate];
+        }
+        transport = Some("tcp".to_owned());
+    } else if remote || http {
+        return Err(Failure::Usage("--remote and --http are for --agent".into()));
+    }
+    if remote && http {
+        return Err(Failure::Usage(
+            "--http prints the token of an agent paired here; pair a remote one with `ftll join --agent`"
+                .into(),
+        ));
     }
     if role == Role::Satellite && !scopes.is_empty() {
         return Err(Failure::Usage(
@@ -329,6 +375,9 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
             other => Err(failed(format!("the commander answered {other:?}"))),
         }
     })?;
+    if let Some(name) = &agent {
+        return paired_agent(name, &pairing, remote, http);
+    }
     let what = match pairing.role {
         Role::Client => format!("a client with {}", names(&pairing.scopes)),
         role => a(role).to_owned(),
@@ -359,6 +408,72 @@ fn run_pair(args: Vec<String>) -> Result<(), Failure> {
         println!("\nNote: {warning}.");
     }
     Ok(())
+}
+
+/// An agent's pairing: redeemed here and now, unless it is for another machine (`--remote`).
+fn paired_agent(name: &str, pairing: &machine::Pairing, remote: bool, http: bool) -> Result<(), Failure> {
+    let serve = format!("ftll mcp serve --agent {name}");
+    if remote {
+        println!(
+            "Pairing link for the agent {name} with {}. It works once, and expires {}:\n",
+            names(&pairing.scopes),
+            span(pairing.expires - now())
+        );
+        println!("  {}\n", pairing.link);
+        println!(
+            "On the agent's machine, run:\n\n  ftll join --agent {name} '{}'\n",
+            pairing.link
+        );
+        println!("Then give the agent `{serve}` as an MCP server (docs/MCP.md).");
+        return Ok(());
+    }
+    let Ok(Join::Link(link)) = pairing.link.parse::<Join>() else {
+        return Err(failed(
+            "the commander handed out a pairing link this can't redeem",
+        ));
+    };
+    let dir = crate::agent::agent_dir(name)?;
+    let keychain = Keychain::open(&dir);
+    run(join_with_code(&link, Role::Client, name, &dir, &keychain))?;
+    println!(
+        "\nThe agent {name} may {}. Give it FTLL's tools as an MCP server:\n",
+        names(&pairing.scopes)
+    );
+    println!("  Claude Code, in .mcp.json:");
+    println!(
+        "    {{ \"mcpServers\": {{ \"ftll\": {{ \"command\": \"ftll\", \"args\": [\"mcp\", \"serve\", \"--agent\", \"{name}\"] }} }} }}\n"
+    );
+    println!("  Codex, in ~/.codex/config.toml:");
+    println!(
+        "    [mcp_servers.ftll]\n    command = \"ftll\"\n    args = [\"mcp\", \"serve\", \"--agent\", \"{name}\"]\n"
+    );
+    println!("  Any other MCP client: `{serve}` speaks MCP on stdin and stdout.");
+    if http {
+        let joined = Joined::load(&dir)
+            .ok()
+            .flatten()
+            .ok_or_else(|| failed("the agent's pairing went unsaved"))?;
+        let token = keychain
+            .get(&joined.account())
+            .ok()
+            .flatten()
+            .ok_or_else(|| failed("the agent's token went unsaved"))?;
+        println!(
+            "\n  Over HTTP: POST {}/mcp with this header. It is shown once; keep it like a password:\n                 Authorization: Bearer {token}",
+            pairing_base(&pairing.link)
+        );
+    }
+    println!("  A script: ftll call thread '{{\"action\":\"list\"}}' --agent {name}");
+    Ok(())
+}
+
+/// `http://host:port` from a pairing link, for the commander's `/mcp`.
+fn pairing_base(link: &str) -> String {
+    match link.parse::<Join>() {
+        // On this machine, plain HTTP is accepted; the pairing's port is the commander's.
+        Ok(Join::Link(link)) => format!("http://127.0.0.1:{}", link.endpoint.port),
+        _ => "http://127.0.0.1:7420".into(),
+    }
 }
 
 // ftll devices
@@ -513,6 +628,8 @@ fn default_dir(role: Role) -> Result<PathBuf, Failure> {
 
 fn run_join(args: Vec<String>) -> Result<(), Failure> {
     let (mut target, mut role, mut name, mut data_dir) = (None, Role::Satellite, None, None);
+    // MCP for everything
+    let mut agent = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let mut value = |flag: &str| {
@@ -523,12 +640,19 @@ fn run_join(args: Vec<String>) -> Result<(), Failure> {
             "--role" => role = role_of(&value("--role")?)?,
             "--name" => name = Some(value("--name")?),
             "--data-dir" => data_dir = Some(PathBuf::from(value("--data-dir")?)),
+            "--agent" => agent = Some(value("--agent")?),
             flag if flag.starts_with("--") => return Err(Failure::Usage(format!("unknown argument {flag}"))),
             link if target.is_none() => target = Some(link.to_owned()),
             extra => return Err(Failure::Usage(format!("unexpected argument {extra:?}"))),
         }
     }
     let target = target.ok_or_else(|| Failure::Usage("give the link `ftll pair` printed".into()))?;
+    if let Some(agent) = &agent {
+        crate::agent::valid_name(agent)?;
+        role = Role::Client;
+        name = Some(agent.clone());
+        data_dir = Some(crate::agent::agent_dir(agent)?);
+    }
     let join: Join = target
         .parse()
         .map_err(|error: pairing::BadLink| failed(error.0))?;

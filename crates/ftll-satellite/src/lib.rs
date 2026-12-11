@@ -276,6 +276,31 @@ where
     run_inner(config, listening, uplink, None, Setup::default(), start).await
 }
 
+// MCP for everything
+/// As [`run_with`], telling `start` the endpoint this satellite serves agents' tools on: for a
+/// backend that calls them itself, as the test kit's scripted one does.
+pub async fn run_with_tools<B, F>(
+    config: Config,
+    listening: impl FnOnce(SocketAddr),
+    start: impl FnOnce(Vec<ftll_backend::SessionId>, backends::Sink, ftll_mcp::Endpoint) -> F,
+) -> std::io::Result<()>
+where
+    B: Backend,
+    F: Future<Output = std::io::Result<Option<Arc<B>>>>,
+{
+    let (tools, endpoint) = ftll_mcp::http::bind().await?;
+    let told = endpoint.clone();
+    run_inner(
+        config,
+        listening,
+        None::<ftll_link::transport::memory::Address>,
+        Some((tools, endpoint)),
+        Setup::default(),
+        move |sessions, sink| start(sessions, sink, told),
+    )
+    .await
+}
+
 /// As [`run_with_uplink`], serving agents' tools on `tools` (a listener bound with
 /// `ftll_mcp::http::bind` before the backend was configured), or on a fresh one.
 async fn run_inner<B, F, D>(

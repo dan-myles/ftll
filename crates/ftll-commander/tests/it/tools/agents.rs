@@ -1,0 +1,461 @@
+//! MCP for everything (unit M1), through a commander over real links: two satellites on the
+//! scripted backend, agents in threads calling FTLL's tools over each satellite's MCP endpoint, and
+//! agents outside FTLL calling the same tools as paired devices (`tool.call`, and `POST /mcp`).
+//!
+//! - Two threads on two satellites message each other and answer, each message attributed and
+//!   counted in hops; a conversation past the hop limit is stopped.
+//! - `delegate` with an `output_schema` returns the child's result as checked JSON; a result that
+//!   doesn't match is refused, saying why.
+//! - An outside agent launches a thread, waits for it, and gets its answer in its mailbox; a device
+//!   with only `read` can look but not act, over a link and over HTTP.
+
+use ftll_link::pairing::Join;
+use ftll_link::transport::tcp::TcpDialer;
+use ftll_link::{Dialer, LinkConfig};
+use ftll_protocol::link::Role;
+use ftll_protocol::machine::{Credential, Scope};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use super::*;
+
+/// The thread's mirrored transcript, once `ready` holds of it.
+async fn transcript_until(
+    commander: &Commander,
+    thread: &ThreadId,
+    ready: impl Fn(&[ftll_protocol::TurnItem]) -> bool,
+) -> Vec<ftll_protocol::TurnItem> {
+    until("the transcript", async || {
+        let thread = thread.clone();
+        let items = commander
+            .read(move |core| {
+                let store = core.mirror_store(core.thread_log(&thread)?)?;
+                Some(store.thread_snapshot(&thread).ok()??.items)
+            })
+            .await?;
+        ready(&items).then_some(items)
+    })
+    .await
+}
+
+fn texts(items: &[ftll_protocol::TurnItem]) -> Vec<String> {
+    items
+        .iter()
+        .filter_map(|item| match &item.body {
+            TurnItemBody::UserMessage { text, .. } => Some(format!("user: {text}")),
+            TurnItemBody::AssistantMessage { text, .. } => Some(format!("assistant: {text}")),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A tool call the thread's agent will make, as the message that makes the scripted agent call it.
+fn calling(tool: &str, arguments: Value) -> String {
+    format!("tool {tool} {arguments}")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_threads_on_two_machines_talk_and_a_runaway_conversation_is_stopped() {
+    let Fleet {
+        commander,
+        mut app,
+        project,
+        two,
+        ..
+    } = fleet().await;
+    let lead = create(&mut app, &project, "sat-1").await;
+    let peer = create(&mut app, &project, "sat-2").await;
+
+    // The lead asks the peer to answer it; the peer's agent does, with `send` back.
+    let answer_back = calling(
+        "thread",
+        json!({ "action": "send", "thread": lead.id.as_str(), "text": "say pong back" }),
+    );
+    let (sent, error) = agent(
+        &mut app,
+        &commander,
+        &lead,
+        "thread",
+        json!({ "action": "send", "thread": peer.id.as_str(), "text": answer_back }),
+    )
+    .await;
+    assert!(!error, "{sent}");
+    assert_eq!(json_of(&sent)["hop"], 1);
+    // The peer got it attributed to the lead, with how to answer.
+    let received = two.backend.sent.lock().unwrap().clone();
+    let first = received
+        .iter()
+        .find(|m| m.contains(&answer_back))
+        .unwrap_or_else(|| panic!("{received:?}"));
+    assert!(
+        first.starts_with(&format!(
+            "[FTLL: the agent in thread \"{}\" ({}) sent this, not the user.]\n",
+            lead.title, lead.id
+        )),
+        "{first}"
+    );
+    assert!(
+        first.contains(&format!("thread {}. Hop 1 of 8.]", lead.id)),
+        "{first}"
+    );
+    // And the lead got the answer, attributed to the peer at hop 2, and replied to it.
+    let items = transcript_until(&commander, &lead.id, |items| {
+        texts(items).iter().any(|t| t == "assistant: pong back")
+    })
+    .await;
+    let said = texts(&items);
+    let answer = said
+        .iter()
+        .find(|t| t.starts_with("user: [FTLL: the agent in thread"))
+        .unwrap_or_else(|| panic!("{said:?}"));
+    assert!(
+        answer.contains(&format!("({})", peer.id)) && answer.contains("Hop 2 of 8."),
+        "{answer}"
+    );
+
+    // A conversation that already went the most hops is stopped where it would go on.
+    let runaway = format!(
+        "[FTLL: the agent in thread \"x\" ({}) sent this, not the user.]\n[To answer, use the thread tool: action send, thread {}. Hop 8 of 8.]\n\n{}",
+        lead.id,
+        lead.id,
+        calling(
+            "thread",
+            json!({ "action": "send", "thread": lead.id.as_str(), "text": "say again" })
+        )
+    );
+    let run = match app
+        .command(Command::MessageSend {
+            thread: peer.id.clone(),
+            text: runaway,
+            attachments: Default::default(),
+            delivery: Default::default(),
+        })
+        .await
+    {
+        Ok(Reply::MessageSent { run, .. }) => run,
+        other => panic!("expected a run, got {other:?}"),
+    };
+    let (text, error) = tool_output(&commander, &peer.id, &run).await;
+    assert!(error && text.starts_with("FTLL stopped this"), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn delegate_returns_a_result_checked_against_its_schema() {
+    let Fleet {
+        commander,
+        mut app,
+        project,
+        two,
+        ..
+    } = fleet().await;
+    let lead = create(&mut app, &project, "sat-1").await;
+    let schema = json!({
+        "type": "object",
+        "properties": { "answer": { "type": "integer" } },
+        "required": ["answer"]
+    });
+    let (result, error) = agent(
+        &mut app,
+        &commander,
+        &lead,
+        "thread",
+        json!({
+            "action": "delegate",
+            "brief": "say {\"answer\": 42}",
+            "machine": "sat-2",
+            "output_schema": schema,
+        }),
+    )
+    .await;
+    assert!(!error, "{result}");
+    let result = json_of(&result);
+    assert_eq!(result["output"], json!({ "answer": 42 }), "{result}");
+    assert_eq!(result["finished"], true);
+    let child = result["launched"]["thread"].as_str().unwrap().to_owned();
+    // The child was asked for that shape.
+    assert!(
+        two.backend
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|m| m.starts_with("say {\"answer\": 42}") && m.contains("matches this JSON Schema")),
+    );
+    // A schema its result doesn't meet is refused, saying where.
+    let (text, error) = agent(
+        &mut app,
+        &commander,
+        &lead,
+        "thread",
+        json!({
+            "action": "wait",
+            "thread": child,
+            "output_schema": { "type": "object", "required": ["verdict"] },
+        }),
+    )
+    .await;
+    assert!(error && text.contains("`verdict` is missing"), "{text}");
+
+    // A message sent while the child is busy waits in its queue, and `wait` waits for that
+    // message's own turn, not the one running when it was sent.
+    match app
+        .command(Command::MessageSend {
+            thread: ThreadId(child.clone()),
+            text: "hang".into(),
+            attachments: Default::default(),
+            delivery: Default::default(),
+        })
+        .await
+    {
+        Ok(Reply::MessageSent { .. }) => {}
+        other => panic!("expected a run, got {other:?}"),
+    }
+    until("the child to be busy", async || {
+        let child = ThreadId(child.clone());
+        commander
+            .read(move |core| {
+                let store = core.mirror_store(core.thread_log(&child)?)?;
+                let thread = store.thread(&child).ok()??;
+                (thread.status == ftll_protocol::ThreadStatus::Running).then_some(())
+            })
+            .await
+    })
+    .await;
+    let (queued, error) = agent(
+        &mut app,
+        &commander,
+        &lead,
+        "thread",
+        json!({ "action": "send", "thread": child, "text": "say second" }),
+    )
+    .await;
+    assert!(
+        !error && json_of(&queued)["status"] == "queued behind its current turn",
+        "{queued}"
+    );
+    let (waited, _) = agent(
+        &mut app,
+        &commander,
+        &lead,
+        "thread",
+        json!({ "action": "wait", "thread": child, "timeout_secs": 1 }),
+    )
+    .await;
+    assert_eq!(json_of(&waited)["finished"], false, "{waited}");
+    // `restart` stops the turn going and starts its message at once; `wait` returns that turn's
+    // answer.
+    let (restarted, error) = agent(
+        &mut app,
+        &commander,
+        &lead,
+        "thread",
+        json!({ "action": "send", "thread": child, "text": "say second", "mode": "restart" }),
+    )
+    .await;
+    assert!(
+        !error && json_of(&restarted)["status"] == "running",
+        "{restarted}"
+    );
+    let (waited, error) = agent(
+        &mut app,
+        &commander,
+        &lead,
+        "thread",
+        json!({ "action": "wait", "thread": child }),
+    )
+    .await;
+    assert!(!error, "{waited}");
+    assert_eq!(json_of(&waited)["last_message"], "second", "{waited}");
+}
+
+/// A client linked as a device named `name`, paired with `scopes`, and its token.
+async fn device(commander: &Commander, addr: SocketAddr, name: &str, scopes: Vec<Scope>) -> (Client, String) {
+    let pairing = commander
+        .trust()
+        .pair_over(
+            &ftll_commander::auth::Identity::Owner { role: Role::Client },
+            Role::Client,
+            scopes,
+            None,
+            None,
+            Some("tcp"),
+        )
+        .unwrap();
+    let Ok(Join::Link(link)) = pairing.link.parse::<Join>() else {
+        panic!("a TLS pairing link: {}", pairing.link);
+    };
+    let token = ftll_link::pairing::new_token();
+    let stream = TcpDialer::new(addr.to_string()).dial().await.unwrap();
+    let mut config = LinkConfig::new(Role::Client, name);
+    config.auth = Some(
+        Credential::Code {
+            code: link.code,
+            token: token.clone(),
+        }
+        .to_auth(),
+    );
+    (Client::over(stream, config).await.unwrap(), token)
+}
+
+/// `tool.call` from `client`: the result's text and whether it is an error.
+async fn call(client: &mut Client, tool: &str, arguments: Value) -> (String, bool) {
+    match client
+        .command(Command::Tool(tool::Command::Call {
+            tool: tool.into(),
+            arguments,
+        }))
+        .await
+    {
+        Ok(Reply::ToolResult { result }) => (result.text, result.error),
+        other => panic!("expected a tool result, got {other:?}"),
+    }
+}
+
+/// One `POST /mcp` with `token`: the status and the body.
+async fn post_mcp(addr: SocketAddr, token: &str, message: Value) -> (u16, String) {
+    let body = message.to_string();
+    let request = format!(
+        "POST /mcp HTTP/1.1\r\nhost: {addr}\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    tokio::time::timeout(WAIT, stream.read_to_string(&mut response))
+        .await
+        .unwrap()
+        .unwrap();
+    let status = response
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_default();
+    let body = response
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_owned())
+        .unwrap_or_default();
+    (status, body)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_outside_agent_launches_a_thread_and_hears_back_and_a_read_only_one_cannot_act() {
+    let Fleet {
+        commander,
+        addr,
+        project,
+        ..
+    } = fleet().await;
+    let (mut claude, _) = device(&commander, addr, "claude", vec![Scope::Read, Scope::Operate]).await;
+    let (mut watcher, watcher_token) = device(&commander, addr, "watcher", vec![Scope::Read]).await;
+
+    // The launched thread's agent answers the outside agent in its mailbox.
+    let brief = calling(
+        "thread",
+        json!({ "action": "send", "thread": "agent:claude", "text": "hello from the thread" }),
+    );
+    let (launched, error) = call(
+        &mut claude,
+        "thread",
+        json!({ "action": "launch", "project": project.id.as_str(), "machine": "sat-2", "brief": brief }),
+    )
+    .await;
+    assert!(!error, "{launched}");
+    let child = json_of(&launched)["launched"]["thread"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (mail, error) = call(
+        &mut claude,
+        "inbox",
+        json!({ "action": "wait", "timeout_secs": 60 }),
+    )
+    .await;
+    assert!(!error, "{mail}");
+    let mail = json_of(&mail);
+    assert_eq!(mail["messages"][0]["text"], "hello from the thread", "{mail}");
+    assert_eq!(mail["messages"][0]["from"], child.as_str());
+    let (waited, error) = call(
+        &mut claude,
+        "thread",
+        json!({ "action": "wait", "thread": child }),
+    )
+    .await;
+    assert!(!error && json_of(&waited)["finished"] == true, "{waited}");
+    // Read once, the mailbox is empty until something new comes.
+    let (again, _) = call(&mut claude, "inbox", json!({ "action": "read" })).await;
+    assert_eq!(json_of(&again)["messages"], json!([]));
+    // A thread can't write to a mailbox of an agent that never reached it.
+    // (The child may answer claude; nobody may write to watcher's.)
+    let (refused, error) = call(
+        &mut claude,
+        "thread",
+        json!({ "action": "send", "thread": "agent:watcher", "text": "hi" }),
+    )
+    .await;
+    assert!(error, "{refused}");
+
+    // A device with only `read` looks but doesn't act.
+    let (listed, error) = call(
+        &mut watcher,
+        "thread",
+        json!({ "action": "list", "scope": "all" }),
+    )
+    .await;
+    assert!(!error && listed.contains(&child), "{listed}");
+    let (text, error) = call(
+        &mut watcher,
+        "thread",
+        json!({ "action": "launch", "project": project.id.as_str(), "brief": "say no" }),
+    )
+    .await;
+    assert!(error && text.contains("may only read"), "{text}");
+    let (text, error) = call(
+        &mut watcher,
+        "thread",
+        json!({ "action": "rename", "thread": child, "title": "mine" }),
+    )
+    .await;
+    assert!(error && text.contains("needs the operate scope"), "{text}");
+    let (text, error) = call(
+        &mut claude,
+        "settings",
+        json!({ "action": "set", "key": "x", "value": 1 }),
+    )
+    .await;
+    assert!(error && text.contains("needs the admin scope"), "{text}");
+
+    // Over HTTP, with the device's token: the outside tools, and the same scopes.
+    let (status, body) = post_mcp(
+        addr,
+        &watcher_token,
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let listed: Value = serde_json::from_str(&body).unwrap();
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"inbox") && names.contains(&"thread") && !names.contains(&"ask_user"),
+        "{names:?}"
+    );
+    let (_, body) = post_mcp(
+        addr,
+        &watcher_token,
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": { "name": "thread", "arguments": { "action": "interrupt", "thread": child } } }),
+    )
+    .await;
+    let reply: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(reply["result"]["isError"], true, "{body}");
+    let (status, _) = post_mcp(
+        addr,
+        "not-a-token",
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "ping" }),
+    )
+    .await;
+    assert_eq!(status, 401);
+}

@@ -90,6 +90,17 @@ async fn handle(
                 let _ = answer(incoming, outcome);
                 return;
             }
+            // MCP for everything: an outside agent's tool call runs as this link's device.
+            if let Command::Tool(ftll_protocol::tool::Command::Call { tool, arguments }) = command {
+                let (commander, identity, name) =
+                    (commander.clone(), identity.clone(), link.remote().name.clone());
+                tokio::spawn(async move {
+                    let outcome =
+                        crate::tools::outside::call(&commander, &identity, &name, id, tool, arguments).await;
+                    let _ = answer(incoming, outcome);
+                });
+                return;
+            }
             let commander = commander.clone();
             tokio::spawn(async move {
                 let _ = answer(incoming, router::command(&commander, id, command, delivery).await);

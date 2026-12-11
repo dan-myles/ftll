@@ -796,6 +796,14 @@ pub struct Admission {
     key: Option<devices::Key>,
 }
 
+// MCP for everything
+impl Admission {
+    /// Whether the connection came over TLS (or never left this process).
+    pub fn secure(&self) -> bool {
+        self.secure || self.origin == Origin::Memory
+    }
+}
+
 impl Authenticator for Admission {
     type Identity = Identity;
 

@@ -112,7 +112,7 @@ impl AsyncWrite for Joined {
 }
 
 /// Serves the one HTTP request on `stream`.
-pub async fn serve(commander: Arc<Commander>, stream: Stream) -> io::Result<()> {
+pub async fn serve(commander: Arc<Commander>, stream: Stream, secure: bool) -> io::Result<()> {
     let peer = stream.peer.clone();
     let io = TokioIo::new(Joined {
         reader: stream.reader,
@@ -120,7 +120,7 @@ pub async fn serve(commander: Arc<Commander>, stream: Stream) -> io::Result<()> 
     });
     let service = service_fn(move |request| {
         let (commander, peer) = (commander.clone(), peer.clone());
-        async move { Ok::<_, Infallible>(answer(&commander, &peer, request).await) }
+        async move { Ok::<_, Infallible>(answer(&commander, &peer, secure, request).await) }
     });
     http1::Builder::new()
         .timer(TokioTimer::new())
@@ -185,7 +185,12 @@ fn random_key() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-async fn answer(commander: &Arc<Commander>, peer: &str, request: Request<Incoming>) -> Response<Full<Bytes>> {
+async fn answer(
+    commander: &Arc<Commander>,
+    peer: &str,
+    secure: bool,
+    request: Request<Incoming>,
+) -> Response<Full<Bytes>> {
     let Ok(_serving) = SERVING.try_acquire() else {
         return refused(StatusCode::SERVICE_UNAVAILABLE, "busy; try again");
     };
@@ -199,6 +204,10 @@ async fn answer(commander: &Arc<Commander>, peer: &str, request: Request<Incomin
             StatusCode::FORBIDDEN,
             "webhooks are taken from this machine, the LAN and the tailnet only",
         );
+    }
+    // MCP for everything: outside agents' MCP over HTTP shares this port and these rules.
+    if request.uri().path() == crate::tools::outside::PATH {
+        return crate::tools::outside::http(commander, peer, secure, request).await;
     }
     let Some(id) = request
         .uri()

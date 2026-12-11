@@ -15,8 +15,10 @@
 //! the caller.
 //!
 //! OpenCode shows a tool `t` of server `ftll` to the model as `ftll_t`: `thread` is
-//! `ftll_thread`, `machines` is `ftll_machines`, `ask_user` is `ftll_ask_user`.
+//! `ftll_thread`, `machine` is `ftll_machine`, `ask_user` is `ftll_ask_user`.
 
+// MCP for everything
+pub mod coverage;
 pub mod http;
 pub mod registry;
 pub mod rpc;

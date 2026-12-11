@@ -1,39 +1,103 @@
-//! `ftll_machines`: the machines in the registry, with status and load.
+//! `ftll_machine`: the machines in the registry, with status and load; one machine's status; and
+//! its one-command actions. Also answers `machines`, its name before M1.
 
-use ftll_mcp::tools::machines::{Args, Listed, NAME, USAGE};
-use ftll_mcp::tools::parse;
+use ftll_mcp::tools::commands;
+use ftll_mcp::tools::machines::{Action, Listed, NAME, OLD_NAME, action};
 use ftll_protocol::machine::MachineStatus;
 use ftll_protocol::tool::ToolResult;
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::{BoxFuture, Ctx, Done, Handler};
+use super::agent::{self, Act, Agent, AgentTool};
+use super::{BoxFuture, Done};
 
-pub struct MachinesTool;
+/// The most of a machine's threads `status` lists.
+const THREADS_MAX: usize = 50;
 
-impl Handler for MachinesTool {
+pub struct MachinesTool {
+    pub name: &'static str,
+}
+
+impl MachinesTool {
+    pub const NEW: Self = Self { name: NAME };
+    pub const OLD: Self = Self { name: OLD_NAME };
+}
+
+impl AgentTool for MachinesTool {
     fn name(&self) -> &'static str {
-        NAME
+        self.name
     }
 
-    fn run<'a>(&'a self, ctx: &'a Ctx, arguments: serde_json::Value) -> BoxFuture<'a, Done> {
+    fn run<'a>(&'a self, act: &'a Act, arguments: Value) -> BoxFuture<'a, Done> {
         Box::pin(async move {
-            if let Err(result) = parse::<Args>(&arguments, USAGE) {
-                return result.into();
+            if let Some(row) = arguments
+                .get("action")
+                .and_then(Value::as_str)
+                .and_then(|action| commands::find(NAME, action))
+            {
+                return agent::passthrough(act, row, &arguments).await;
             }
-            let mut machines = ctx.commander.read(|core| core.machines()).await;
-            machines.sort_by(|a, b| a.id.cmp(&b.id));
-            let listed: Vec<Listed> = machines
-                .into_iter()
-                .map(|machine| Listed {
-                    yours: machine.id == ctx.caller.machine,
-                    online: machine.status == MachineStatus::Online,
-                    running_runs: machine.load.map(|load| load.running_runs).unwrap_or_default(),
-                    id: machine.id.0,
-                    name: machine.name,
-                    os: machine.os,
-                })
-                .collect();
-            ToolResult::json(&json!({ "machines": listed })).into()
+            match action(&arguments) {
+                Ok(Action::List) => list(act).await,
+                Ok(Action::Status { machine }) => status(act, machine).await,
+                Err(result) => result.into(),
+            }
         })
     }
+}
+
+async fn list(act: &Act) -> Done {
+    let mut machines = act.commander.read(|core| core.machines()).await;
+    machines.sort_by(|a, b| a.id.cmp(&b.id));
+    let mine = match &act.agent {
+        Agent::Thread(caller) => Some(caller.machine.clone()),
+        Agent::Outside(_) => None,
+    };
+    let listed: Vec<Listed> = machines
+        .into_iter()
+        .map(|machine| Listed {
+            yours: Some(&machine.id) == mine.as_ref(),
+            online: machine.status == MachineStatus::Online,
+            running_runs: machine.load.map(|load| load.running_runs).unwrap_or_default(),
+            id: machine.id.0,
+            name: machine.name,
+            os: machine.os,
+        })
+        .collect();
+    ToolResult::json(&json!({ "machines": listed })).into()
+}
+
+async fn status(act: &Act, wanted: ftll_protocol::MachineId) -> Done {
+    let id = wanted.clone();
+    let found = act
+        .commander
+        .read(move |core| {
+            let machine = core.machines().into_iter().find(|m| m.id == id)?;
+            let threads: Vec<Value> = core
+                .shell_snapshot()
+                .ok()?
+                .threads
+                .into_iter()
+                .filter(|thread| core.thread_machine(&thread.id).ok().as_ref() == Some(&id))
+                .take(THREADS_MAX)
+                .map(|thread| {
+                    json!({
+                        "thread": thread.id,
+                        "title": thread.title,
+                        "project": thread.project,
+                        "status": thread.status,
+                    })
+                })
+                .collect();
+            Some((machine, threads))
+        })
+        .await;
+    let Some((mut machine, threads)) = found else {
+        return ToolResult::error(format!(
+            "There is no machine {wanted}. The machine tool's `list` has them."
+        ))
+        .into();
+    };
+    machine.route = act.commander.route_of(&machine.id);
+    let machine = agent::redacted(serde_json::to_value(&machine).unwrap_or_default());
+    ToolResult::json(&json!({ "machine": machine, "threads": threads })).into()
 }

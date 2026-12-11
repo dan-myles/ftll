@@ -1,0 +1,312 @@
+//! Who calls a tool, and the one check every action that sends a protocol command passes (unit
+//! M1, "MCP for everything").
+//!
+//! - **An agent in a thread** ([`Agent::Thread`]): its satellite resolved the thread from the
+//!   session OpenCode named, and the commander checked the thread is that satellite's
+//!   ([`super::Caller`]). It reads its own project's threads, acts on itself and the threads it
+//!   launched, and messages any thread it may read. Decisions that are the user's (approvals,
+//!   runtime modes, trust, the Inbox) and admin changes are never a thread's.
+//! - **An agent outside FTLL** ([`Agent::Outside`]): Claude Code, Codex or a script, on a paired
+//!   device (`ftll mcp`, `ftll call`, the commander's `/mcp`). The device's token names it and its
+//!   scopes decide, exactly as for the app: [`crate::auth::required`] of the same command.
+//!
+//! Arguments never name the caller. A tool action that is one command builds it from the agent's
+//! arguments ([`ftll_mcp::tools::commands`]), passes [`allow`], and goes through the router under
+//! an id derived from the call's, so a resend runs it once.
+
+use std::sync::Arc;
+
+use ftll_mcp::tools::commands::{self, Row};
+use ftll_protocol::machine::{DeviceId, Scope};
+use ftll_protocol::placement::{Delivery, Target};
+use ftll_protocol::tool::ToolResult;
+use ftll_protocol::{Command, ErrorCode, Reply, Request, RequestId, RpcError, ThreadId};
+use serde_json::Value;
+
+use super::access::{self, Need};
+use super::{BoxFuture, Caller, Done};
+use crate::Commander;
+use crate::server::router;
+
+/// An agent outside FTLL, as its device's token names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outside {
+    /// The device's name: the agent's name in attributions and its mailbox, `agent:<name>`.
+    pub name: String,
+    /// The paired device; `None` for this machine's owner (the local token).
+    pub device: Option<DeviceId>,
+    pub scopes: Vec<Scope>,
+}
+
+impl Outside {
+    pub fn has(&self, scope: Scope) -> bool {
+        self.device.is_none() || self.scopes.contains(&scope)
+    }
+
+    /// Where messages to it go, and how threads name it: `agent:<name>`.
+    pub fn address(&self) -> String {
+        format!("{}{}", ftll_mcp::tools::thread::AGENT_PREFIX, self.name)
+    }
+}
+
+/// Whoever is calling. A thread's caller is large, but there is one per call.
+#[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
+pub enum Agent {
+    Thread(Caller),
+    Outside(Outside),
+}
+
+impl Agent {
+    /// The caller as tables and attributions name it: the thread's id, or `agent:<name>`.
+    pub fn key(&self) -> String {
+        match self {
+            Agent::Thread(caller) => caller.id().0.clone(),
+            Agent::Outside(outside) => outside.address(),
+        }
+    }
+
+    pub fn thread(&self) -> Option<&Caller> {
+        match self {
+            Agent::Thread(caller) => Some(caller),
+            Agent::Outside(_) => None,
+        }
+    }
+}
+
+/// One call being run, by whoever.
+pub struct Act {
+    pub commander: Arc<Commander>,
+    pub agent: Agent,
+    pub request: RequestId,
+}
+
+impl Act {
+    /// The id of the `step`th command this call routes: the same on every rerun of the call.
+    pub fn derived(&self, step: &str) -> RequestId {
+        RequestId(format!("{}/{step}", self.request))
+    }
+}
+
+/// A tool that runs for any agent, in a thread or outside FTLL.
+pub trait AgentTool: Send + Sync + 'static {
+    /// Its name in the `ftll` server.
+    fn name(&self) -> &'static str;
+
+    fn run<'a>(&'a self, act: &'a Act, arguments: Value) -> BoxFuture<'a, Done>;
+}
+
+/// Commands a thread's agent never sends, even to itself: they are the user's to decide.
+const USER_ONLY: &[&str] = &[
+    "approval.respond",
+    "question.respond",
+    "thread.runtime_mode.set",
+    "thread.grant.revoke",
+    "project.trust.set",
+    "files.open",
+];
+
+/// Commands a thread's agent may send to the threads it launched, but not to its own.
+const NOT_ON_ITSELF: &[&str] = &[
+    "thread.delete",
+    "thread.clear",
+    "thread.rewind",
+    "thread.compact",
+    "git.worktree_remove",
+];
+
+/// A command's wire name.
+pub fn name_of(command: &Command) -> String {
+    serde_json::to_value(command)
+        .ok()
+        .and_then(|value| value.get("command")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "that command".into())
+}
+
+fn scope_name(scope: Scope) -> &'static str {
+    scope.name()
+}
+
+/// Whether `act`'s agent may send `command`: the same scope the app's device would need, and for
+/// a thread's agent, a target within its reach.
+pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
+    let need = crate::auth::required(&Request::Command(command.clone()));
+    let caller = match &act.agent {
+        Agent::Outside(outside) => {
+            return if outside.has(need) {
+                Ok(())
+            } else {
+                Err(ToolResult::error(format!(
+                    "This device ({}) may not {}: that needs the {} scope. Pair it again with `ftll pair --agent {} \
+                     --scopes read,operate` (or admin) on the commander to allow it.",
+                    outside.name,
+                    crate::auth::scopes::describe(&Request::Command(command.clone()))
+                        .trim_start_matches("send "),
+                    scope_name(need),
+                    outside.name
+                )))
+            };
+        }
+        Agent::Thread(caller) => caller.clone(),
+    };
+    let name = name_of(command);
+    if need == Scope::Admin {
+        return Err(ToolResult::error(format!(
+            "`{name}` changes FTLL for the whole fleet, which only the user (or an agent on a device they gave the \
+             admin scope) can do. Ask the user with ask_user if it is needed."
+        )));
+    }
+    if USER_ONLY.contains(&name.as_str()) {
+        return Err(ToolResult::error(format!(
+            "`{name}` is the user's to decide, not an agent's. Ask the user with ask_user if it is needed."
+        )));
+    }
+    if let Target::Thread(thread) = command.target()
+        && thread == caller.id()
+        && NOT_ON_ITSELF.contains(&name.as_str())
+    {
+        return Err(ToolResult::error(format!(
+            "`{name}` can't be done to your own thread while you run in it."
+        )));
+    }
+    let reach = match command.target() {
+        Target::Thread(thread) => Reach::Thread(thread.clone()),
+        Target::Project(project) => Reach::Project(project.clone()),
+        Target::Fleet if need == Scope::Read => return Ok(()),
+        Target::Commander if need == Scope::Read => return Ok(()),
+        _ => Reach::Elsewhere,
+    };
+    let refusal = |what: &str| {
+        ToolResult::error(format!(
+            "`{name}` would act on {what}, outside what this thread may change: itself, the threads it launched and \
+             its own project."
+        ))
+    };
+    match reach {
+        Reach::Thread(thread) => {
+            let wanted = match need {
+                Scope::Read => Need::Read,
+                _ => Need::Operate,
+            };
+            let caller = caller.clone();
+            act.commander
+                .read(move |core| access::target(core, &caller, &thread, wanted).map(|_| ()))
+                .await
+        }
+        Reach::Project(project) if project == *caller.project() => Ok(()),
+        Reach::Project(project) => Err(refusal(&format!("project {project}"))),
+        Reach::Elsewhere => Err(refusal("the fleet as a whole")),
+    }
+}
+
+enum Reach {
+    Thread(ThreadId),
+    Project(ftll_protocol::ProjectId),
+    Elsewhere,
+}
+
+/// Runs a one-command action: builds the command from `arguments`, checks it, sends it.
+pub async fn passthrough(act: &Act, row: &Row, arguments: &Value) -> Done {
+    let json = commands::command_json(row, arguments);
+    let command: Command = match serde_json::from_value(json) {
+        Ok(command) => command,
+        Err(error) => {
+            return Done::fresh(ToolResult::error(format!(
+                "Those arguments don't make `{}`: {error}. See the tool's description for what `{}` takes.",
+                row.command, row.action
+            )));
+        }
+    };
+    run(act, command, row.action).await
+}
+
+/// Checks `command` and sends it as the app would, under an id derived from the call's.
+pub async fn run(act: &Act, command: Command, step: &str) -> Done {
+    if let Err(result) = allow(act, &command).await {
+        return Done::fresh(result);
+    }
+    let changes = crate::auth::required(&Request::Command(command.clone())) != Scope::Read;
+    match router::command(&act.commander, act.derived(step), command, Delivery::Now).await {
+        Ok(reply) => {
+            let result = rendered(&reply);
+            if changes {
+                Done::kept(result)
+            } else {
+                Done::fresh(result)
+            }
+        }
+        Err(error) => Done::fresh(refused(error)),
+    }
+}
+
+/// A routed command's error, for the agent.
+pub fn refused(error: RpcError) -> ToolResult {
+    let text = match error.code {
+        ErrorCode::Unreachable => format!("{} Nothing ran; call again in a moment.", error.message),
+        ErrorCode::Forbidden => format!("FTLL refused it: {}", error.message),
+        _ => error.message,
+    };
+    ToolResult::error(text)
+}
+
+/// Fields whose values are secrets, left out of everything a tool returns.
+const SECRET_FIELDS: &[&str] = &[
+    "secret",
+    "token",
+    "password",
+    "api_key",
+    "apiKey",
+    "access_token",
+    "refresh_token",
+];
+
+/// `value` with every secret field's value replaced, at any depth.
+pub fn redacted(mut value: Value) -> Value {
+    fn walk(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                for (key, inner) in map.iter_mut() {
+                    if SECRET_FIELDS.contains(&key.as_str()) && !inner.is_null() {
+                        *inner = Value::String("(kept out of tool results)".into());
+                    } else {
+                        walk(inner);
+                    }
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(walk),
+            _ => {}
+        }
+    }
+    walk(&mut value);
+    value
+}
+
+/// A reply as an agent reads it: its JSON, secrets left out.
+pub fn rendered(reply: &Reply) -> ToolResult {
+    match serde_json::to_value(reply) {
+        Ok(Value::Object(mut map)) if map.len() == 1 && map.contains_key("reply") => {
+            // `Accepted`: say so plainly.
+            map.insert("ok".into(), Value::Bool(true));
+            ToolResult::json(&Value::Object(map))
+        }
+        Ok(value) => ToolResult::json(&redacted(value)),
+        Err(error) => ToolResult::error(format!("FTLL could not encode the reply: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn secrets_never_reach_an_agent() {
+        let value = redacted(json!({
+            "automation": { "id": "a1", "secret": "s3cr3t", "hooks": [{ "token": "t" }] },
+            "key": "agents.default_model"
+        }));
+        let text = value.to_string();
+        assert!(!text.contains("s3cr3t") && !text.contains("\"t\""), "{text}");
+        assert_eq!(value["key"], "agents.default_model");
+    }
+}
