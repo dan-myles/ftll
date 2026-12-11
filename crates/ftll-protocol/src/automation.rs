@@ -199,7 +199,9 @@ pub enum Trigger {
     /// A `POST` to `/hooks/<id>` on the commander's port, from this machine, the LAN or the
     /// tailnet, with the automation's secret as `Authorization: Bearer <secret>`.
     Webhook,
-    /// A Board task changed state. Comes with the Board; refused until then.
+    /// A Board task of the project changed. `state` narrows it: a status a task moved to
+    /// (`todo`, `in_progress`, `in_review`, `done`, `cancelled`), `unblocked` (its last open
+    /// dependency settled) or `lease_expired`; any of them when left out.
     TaskChanged {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<String>,

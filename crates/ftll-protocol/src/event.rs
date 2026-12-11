@@ -175,6 +175,9 @@ pub enum Event {
     Hub(crate::hub::Event),
     #[serde(untagged)]
     Automation(crate::automation::Event),
+    // Board
+    #[serde(untagged)]
+    Board(crate::hub::board::Event),
     #[serde(untagged)]
     Captain(crate::captain::Event),
     // Agent tools
@@ -238,6 +241,7 @@ impl Event {
             | Event::Config(_)
             | Event::Hub(_)
             | Event::Automation(_)
+            | Event::Board(_)
             | Event::Captain(_)
             | Event::Tool(_)
             | Event::Executor(_)
@@ -257,6 +261,7 @@ impl Event {
                 | Event::Config(_)
                 | Event::Hub(_)
                 | Event::Automation(_)
+                | Event::Board(_)
                 | Event::Captain(_)
                 | Event::Tool(_)
                 | Event::Executor(_)

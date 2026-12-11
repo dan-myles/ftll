@@ -1384,6 +1384,44 @@ Evidence: two workers on two satellites race to claim one task and exactly one w
 lease emits `lease_expired` and wakes the PM; completing a dependency unblocks its dependents; a
 third review round is refused until a user grants it. Runtime tests and snaps.
 
+**As built (H3).** Code: `ftll-protocol/src/hub/board.rs`, `ftll-commander/src/hub/board/`
+(`mod.rs` the rules, `tool.rs` `project_board`, `view.rs` pages and `subscribe_board`),
+`ftll-mcp/src/tools/board.rs`, `ftll-ui/src/hub/board/`. Tables in their own subject, `board`.
+
+- **Statuses.** The Board uses `todo`, `in_progress`, `in_review`, `done` and `cancelled`; B3's
+  `waiting`, `ready` and `blocked` are derived (a task to do with an open dependency is blocked),
+  and its `failed` is `fail_task`, which puts the task back to do with the reason.
+- **One writer.** Every change is `board::apply` under the core's lock: decided on the rows as
+  they stand, committed in one transaction with its effects (inbox events, notices, automation
+  fires) and its outcome kept under the request id, refusals too. A claim of a task the caller
+  holds renews it; a completion of a task already in review changes nothing.
+- **Leases** run on `Core::now`. `board::expire` runs before every change and in the Board's
+  driver, which sleeps until the next lease ends; an expiry frees the task, logs
+  `board.lease_expired` and puts `lease_expired` in the swarm's inbox.
+- **Who may.** Any thread of the project uses `project_board` on its own project's Board; a lease
+  is renewed, released, completed or failed only by its holder. Granting a review round past the
+  cap is a person's `board.review_grant`; no tool action does it.
+- **Inbox.** `task_ready`, `task_in_review`, `task_completed`, `task_failed`, `lease_expired`,
+  `board_mention` and `board_answer`, for a swarm that is on, never for the orchestrator's own
+  moves. A question or review post that names no one waits on a person (`board::needs_person`):
+  the orchestrator hears of it, the Board shows it waiting, and it is in the Inbox.
+- **In the Inbox.** What on a Board only a person can settle is a source of H4's decision queue
+  (`board/queue.rs`): `board:grant:<project>:<seq>:<cap>` (a review round past the cap; "Grant
+  another round", or dismiss to decline) and `board:post:<project>:<id>` (a question no agent was
+  asked; words answer it on the Board, dismissing settles it). Answers run through `board::apply`
+  as the user under `queue/<entry>`. Each `Hub` also carries `board` (`board::Summary`), so a
+  swarm's row and page count its Board items with its agents' asks: the same number the queue
+  gives the rail, the dock and the home.
+- **Notices** to threads a post mentions are an outbox delivered as queued messages under
+  `board/notice/<id>`, framed `<ftll-board>`, at most 20 an hour per sender.
+- **Pages.** `subscribe_board` answers one view (tab, labels, status, sort, offset, limit at most
+  200, the open task) and sends that page again when it changes: a few indexed queries whatever
+  the Board's size. The app watches one view at a time (`Outbox::watch_board`).
+- **Bounds.** 100,000 tasks and 100,000 posts a project; titles 200 characters, bodies 8 KB, 10
+  labels, 20 dependencies, 10 mentions; lists 50 to an agent.
+- **Not yet:** peer notices with hop limits (`notify_peer`) and grooming; the Board's part of the context block names counts and the
+  caller's leases only.
+
 **H4 — Outbox and the decision queue.** Depends: H1, C7.
 Scope: `notify_user`, options and answers, attention policy, quiet hours, DND, digest, catch-up
 brief; the fleet-wide decision queue folding Outbox, approvals, questions and alerts;
@@ -1444,8 +1482,8 @@ secret is refused; a "thread finished" trigger starts a templated thread on the 
   only; iroh links never reach it. The secret is 32 random bytes, sealed under the loadouts' key
   as `automation:<id>`, shown once (again on a resent create), compared in constant time, never
   logged; an unknown automation and a wrong secret get the same 401. Bodies are capped at 64 KB.
-- **Not yet:** Board task triggers (H3) and launching a swarm (H10) are typed and refused as
-  unsupported. `project_hub` holds only the timers until H4's `notify_user` joins it.
+- **Not yet:** launching a swarm (H10) is typed and refused as unsupported. Board task triggers
+  came with H3. `project_hub` holds only the timers until H4's `notify_user` joins it.
 
 > **Milestone B — project managers.** After H1–H6: a per-project manager with memory, a Board, a
 > decision queue, artifacts and schedules, across machines.

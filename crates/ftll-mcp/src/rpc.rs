@@ -205,8 +205,15 @@ mod tests {
             .map(|t| t["name"].as_str().unwrap().to_owned())
             .collect();
         assert_eq!(
-            names[..5],
-            ["thread", "machine", "ask_user", "project_hub", "project_memory"]
+            names[..6],
+            [
+                "thread",
+                "machine",
+                "ask_user",
+                "project_hub",
+                "project_memory",
+                "project_board"
+            ]
         );
 
         let called = ask(

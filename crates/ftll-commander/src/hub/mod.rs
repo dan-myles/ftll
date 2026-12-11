@@ -23,6 +23,8 @@
 //! Clients follow every hub with `subscribe_hub` ([`subscribe`]) and change them with `hub.*`
 //! commands ([`command`]).
 
+// Board
+pub mod board;
 pub mod breaker;
 pub mod context;
 pub mod inbox;
@@ -355,13 +357,8 @@ fn wake_state(text: &str) -> WakeState {
 }
 
 fn inbox_kind(text: &str) -> hub::InboxKind {
-    match text {
-        "thread_failed" => hub::InboxKind::ThreadFailed,
-        "manual_wake" => hub::InboxKind::ManualWake,
-        // Outbox and the decision queue
-        "outbox_answered" => hub::InboxKind::OutboxAnswered,
-        _ => hub::InboxKind::ThreadCompleted,
-    }
+    // Board: every kind by its name.
+    hub::InboxKind::parse(text).unwrap_or(hub::InboxKind::ThreadCompleted)
 }
 
 /// `project`'s events waiting to wake its PM, oldest first.
@@ -464,6 +461,8 @@ pub fn snapshot_one(core: &Core, row: &Row, now: Millis) -> crate::Result<Hub> {
         alert,
         // Memory (H2)
         memory: memory::summary(conn, &row.project)?,
+        // Board
+        board: board::waiting(conn, &row.project)?,
     })
 }
 

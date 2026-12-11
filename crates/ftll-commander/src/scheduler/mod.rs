@@ -241,7 +241,16 @@ pub fn trigger_words(core: &Core, trigger: &Trigger) -> String {
             None => "When a pull request changes".into(),
         },
         Trigger::Webhook => "When its webhook is called".into(),
-        Trigger::TaskChanged { .. } => "When a Board task changes".into(),
+        // Board
+        Trigger::TaskChanged { state } => match state.as_deref() {
+            None => "When a Board task changes".into(),
+            Some("unblocked") => "When a Board task becomes ready".into(),
+            Some("lease_expired") => "When a Board task's lease runs out".into(),
+            Some(state) => match ftll_protocol::hub::board::TaskStatus::parse(state) {
+                Some(status) => format!("When a Board task moves to {}", status.words().to_lowercase()),
+                None => "When a Board task changes".into(),
+            },
+        },
     }
 }
 
@@ -326,11 +335,14 @@ pub fn check(core: &Core, project: &ProjectId, draft: &Draft) -> Result<(), RpcE
         {
             return Err(bad(format!("{thread} is not a thread of this project")));
         }
-        Trigger::TaskChanged { .. } => {
-            return Err(RpcError::new(
-                ErrorCode::Unsupported,
-                "Board triggers come with the Board, which this commander doesn't have yet",
-            ));
+        // Board: a state it can name.
+        Trigger::TaskChanged { state: Some(state) }
+            if ftll_protocol::hub::board::TaskStatus::parse(state).is_none()
+                && !["unblocked", "lease_expired"].contains(&state.as_str()) =>
+        {
+            return Err(bad(format!(
+                "{state:?} is not a task state: todo, in_progress, in_review, done, cancelled, unblocked or lease_expired"
+            )));
         }
         _ => {}
     }

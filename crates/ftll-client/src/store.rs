@@ -30,6 +30,9 @@ pub enum Topic {
     // Outbox and the decision queue
     /// The decision queue ([`ftll_protocol::queue::Queue`]).
     Queue,
+    // Board
+    /// The Board page the app watches ([`ftll_protocol::hub::board::BoardPage`]).
+    Board,
 }
 
 /// Everything a connection reports.
@@ -389,6 +392,10 @@ pub struct Store {
     // Outbox and the decision queue
     /// The decision queue as the commander last sent it; `None` until then, and from a satellite.
     pub queue: Option<ftll_protocol::queue::Queue>,
+    // Board
+    /// The Board page the app watches ([`crate::Outbox::watch_board`]), as the commander last
+    /// sent it. Its `view` says which page it is.
+    pub board: Option<ftll_protocol::hub::board::BoardPage>,
 }
 
 impl Store {
@@ -407,6 +414,8 @@ impl Store {
                     self.automations = Default::default();
                     // Outbox and the decision queue
                     self.queue = None;
+                    // Board
+                    self.board = None;
                 }
                 self.log = Some(log);
                 self.connection = Connection::Connected { machine };
@@ -430,7 +439,8 @@ impl Store {
             // Automations: only a commander has these too.
             // Files panel: a refused search reaches the panel as its request's failure.
             Update::Unavailable {
-                topic: Topic::Fleet | Topic::Hub | Topic::Grep(_) | Topic::Automations | Topic::Queue,
+                topic:
+                    Topic::Fleet | Topic::Hub | Topic::Grep(_) | Topic::Automations | Topic::Queue | Topic::Board,
                 ..
             } => {}
         }
@@ -469,6 +479,8 @@ impl Store {
             (Topic::Automations, StreamItem::Automations(all)) => self.automations = *all,
             // Outbox and the decision queue
             (Topic::Queue, StreamItem::Queue(queue)) => self.queue = Some(*queue),
+            // Board
+            (Topic::Board, StreamItem::Board(page)) => self.board = Some(*page),
             (topic, item) => tracing::warn!(?topic, ?item, "a stream item for the wrong topic"),
         }
     }

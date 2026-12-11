@@ -96,6 +96,13 @@ pub trait Outbox: Send + Sync {
     fn stop_grep(&self, id: RequestId) {
         let _ = id;
     }
+    // Board
+    /// Follows one Board page (`None`: none) until the next call. Its pages arrive as
+    /// [`Update::Stream`]s on [`Topic::Board`]; a new view replaces the old, and a link that
+    /// drops starts it again on the next.
+    fn watch_board(&self, view: Option<ftll_protocol::hub::board::BoardView>) {
+        let _ = view;
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -150,6 +157,8 @@ enum Op {
     // Files panel
     Grep(RequestId, Scope, GrepQuery),
     StopGrep(RequestId),
+    // Board
+    Board(Option<ftll_protocol::hub::board::BoardView>),
 }
 
 /// A handle to a running connection. Dropping every handle closes it.
@@ -230,6 +239,11 @@ impl Outbox for Client {
 
     fn stop_grep(&self, id: RequestId) {
         let _ = self.ops.send(Op::StopGrep(id));
+    }
+
+    // Board
+    fn watch_board(&self, view: Option<ftll_protocol::hub::board::BoardView>) {
+        let _ = self.ops.send(Op::Board(view));
     }
 
     fn send(&self, command: Command) -> RequestId {
@@ -400,6 +414,9 @@ struct State {
     pending: Vec<(RequestId, Command, Delivery)>,
     /// Blob transfers not finished, by key.
     blobs: HashMap<u64, Blob>,
+    // Board
+    /// The Board page followed, started again on each link.
+    board: Option<ftll_protocol::hub::board::BoardView>,
 }
 
 enum Blob {
@@ -421,6 +438,11 @@ struct Live {
     link: Option<Link>,
     subscriptions: HashMap<RequestId, Topic>,
     by_thread: HashMap<ThreadId, RequestId>,
+    // Board
+    /// The subscription following the Board page, on this link.
+    board: Option<RequestId>,
+    /// Whether this link's other side is a commander.
+    commander: bool,
 }
 
 /// The end of something started on a link, reported back to the connection's loop.
@@ -513,6 +535,9 @@ impl Session for Connection {
             self.subscribe(Topic::Automations, None)?;
             // Outbox and the decision queue: and the queue.
             self.subscribe(Topic::Queue, None)?;
+            // Board: and the page the app watches.
+            self.live.commander = true;
+            self.subscribe(Topic::Board, None)?;
         }
         let watched: Vec<_> = self
             .state
@@ -654,6 +679,14 @@ impl Connection {
             }
             // Files panel: searches start with `start_grep`, never here.
             Topic::Grep(_) => return Ok(()),
+            // Board: the page the app watches, if any.
+            Topic::Board => match self.state.board.clone() {
+                Some(view) => {
+                    self.live.board = Some(id.clone());
+                    Request::SubscribeBoard { view }
+                }
+                None => return Ok(()),
+            },
         };
         self.live.subscriptions.insert(id.clone(), topic);
         let reply = link.start_request(request(id.clone(), body), REQUEST_WAIT)?;
@@ -767,6 +800,34 @@ impl Connection {
             Op::TerminalList(thread, done) => {
                 tokio::spawn(crate::terminal::list(self.links.subscribe(), thread, done));
                 Ok(())
+            }
+            // Board: a new view replaces the one followed.
+            Op::Board(view) => {
+                if view == self.state.board {
+                    return;
+                }
+                self.state.board = view;
+                let result = match self.live.board.take() {
+                    Some(subscription) => {
+                        self.live.subscriptions.remove(&subscription);
+                        match self.link() {
+                            Some(link) => {
+                                let body = Request::Unsubscribe { subscription };
+                                link.start_request(request(new_request_id(), body), REQUEST_WAIT)
+                                    .map(|reply| {
+                                        tokio::spawn(reply.reply());
+                                    })
+                            }
+                            None => Ok(()),
+                        }
+                    }
+                    None => Ok(()),
+                };
+                if result.is_ok() && self.live.commander {
+                    self.subscribe(Topic::Board, None)
+                } else {
+                    result
+                }
             }
             // Files panel
             Op::Grep(id, scope, query) => self.start_grep(id, scope, query),
@@ -976,7 +1037,8 @@ impl Connection {
             | StreamItem::Fleet(_)
             | StreamItem::Hub(_)
             | StreamItem::Automations(_)
-            | StreamItem::Queue(_) => {
+            | StreamItem::Queue(_)
+            | StreamItem::Board(_) => {
                 emit(&self.sink, Update::Stream { topic, item });
                 return;
             }
@@ -991,7 +1053,8 @@ impl Connection {
         };
         match &topic {
             Topic::Shell => self.state.shell = Some(seq),
-            Topic::Fleet | Topic::Hub | Topic::Grep(_) | Topic::Automations | Topic::Queue => {}
+            Topic::Fleet | Topic::Hub | Topic::Grep(_) | Topic::Automations | Topic::Queue | Topic::Board => {
+            }
             Topic::Thread(thread) => {
                 if let Some(cursor) = self.state.watched.get_mut(thread) {
                     *cursor = Some(seq);

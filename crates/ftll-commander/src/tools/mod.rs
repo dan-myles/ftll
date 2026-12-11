@@ -238,7 +238,9 @@ impl Registry {
             // `notify_user` and the follow-up timers.
             .add(Arc::new(crate::hub::outbox::HubTool))
             // Memory (H2)
-            .add(Arc::new(crate::hub::memory::tool::MemoryTool));
+            .add(Arc::new(crate::hub::memory::tool::MemoryTool))
+            // Board: `project_board`.
+            .add(Arc::new(crate::hub::board::tool::BoardTool));
         registry
     }
 

@@ -223,6 +223,10 @@ pub struct Hub {
     /// Its memory in brief: a client reads it again when `revision` moves.
     #[serde(default)]
     pub memory: super::memory::Summary,
+    // Board
+    /// What on its Board waits on the user. Part of the one count of what waits on you.
+    #[serde(default)]
+    pub board: super::board::Summary,
 }
 
 impl Hub {

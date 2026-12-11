@@ -78,8 +78,15 @@ mod tests {
         let mut registry = Registry::with_defaults();
         let names: Vec<_> = registry.tools().iter().map(|t| t.name).collect();
         assert_eq!(
-            names[..5],
-            ["thread", "machine", "ask_user", "project_hub", "project_memory"]
+            names[..6],
+            [
+                "thread",
+                "machine",
+                "ask_user",
+                "project_hub",
+                "project_memory",
+                "project_board"
+            ]
         );
         assert!(!names.contains(&"inbox"), "a thread has no mailbox");
         let outside: Vec<_> = Registry::outside().tools().iter().map(|t| t.name).collect();
@@ -91,11 +98,11 @@ mod tests {
             assert!(schema["properties"]["action"].is_object(), "{}", spec.name);
         }
         registry.add(ToolSpec {
-            name: "project_board",
-            description: "The project's Board.",
+            name: "project_artifact",
+            description: "The project's artifacts.",
             schema: || json!({ "type": "object" }),
         });
-        assert!(registry.get("project_board").is_some());
+        assert!(registry.get("project_artifact").is_some());
         let listed = registry.get("thread").unwrap().listing();
         assert_eq!(listed["inputSchema"]["type"], "object");
         assert_eq!(listed["inputSchema"]["required"], json!(["action"]));

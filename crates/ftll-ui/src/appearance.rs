@@ -101,7 +101,12 @@ impl State {
         // Onboarding: its running work and a wait for a machine step the same pacer.
         // Settings and providers: a screen in the main column hides the transcript.
         // Memory (H2): the swarm's Memory tab hides its chat too.
-        (self.running() && !self.sidebar.settings && !self.machines.open && !self.memory_hides_chat())
+        // Board: and so does its Board.
+        (self.running()
+            && !self.sidebar.settings
+            && !self.machines.open
+            && !self.memory_hides_chat()
+            && !self.board_hides_chat())
             || self.onboarding.open && self.onboarding.live()
     }
 

@@ -96,6 +96,9 @@ pub struct Core {
     pub(crate) waiting: crate::queue::Waiting,
     /// Bumped when the decision queue may look different.
     queue: crate::hub::Signal,
+    // Board
+    /// Bumped when a Board may look different.
+    board: crate::hub::Signal,
 }
 
 /// One satellite link's turn, from its registration to its end.
@@ -145,6 +148,8 @@ impl Core {
                 &crate::queue::QUEUE,
                 // BYOK (K1)
                 &crate::credentials::CREDENTIALS,
+                // Board
+                &crate::hub::board::BOARD,
             ],
         )?;
         let registry = Registry::load(store.conn())?;
@@ -186,6 +191,8 @@ impl Core {
             scheduler: crate::hub::Signal::default(),
             waiting: crate::queue::Waiting::default(),
             queue: crate::hub::Signal::default(),
+            // Board
+            board: crate::hub::Signal::default(),
         };
         // Outbox and the decision queue: who waits on the user, from every mirror.
         for (log, mirror) in &core.mirrors {
@@ -253,6 +260,12 @@ impl Core {
     /// Bumped whenever the decision queue may look different.
     pub fn queue_signal(&self) -> &crate::hub::Signal {
         &self.queue
+    }
+
+    // Board
+    /// Bumped whenever a Board may look different.
+    pub fn board_signal(&self) -> &crate::hub::Signal {
+        &self.board
     }
 
     /// Now, as ingests stamp it: the system's clock, or a simulation's.

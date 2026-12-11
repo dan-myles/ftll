@@ -509,6 +509,8 @@ fn entries(core: &Core, now: Millis) -> crate::Result<(Vec<Entry>, Option<Millis
         entry.detail = format!("{}. Sign in again in Settings, Accounts.", alert.detail);
         found.push(entry);
     }
+    // 5. Board: review rounds past their cap and questions no agent was asked.
+    found.extend(crate::hub::board::queue::entries(core, queue::MAX_ENTRIES)?);
     Ok((found, next))
 }
 
@@ -739,6 +741,15 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
             }
             record(core, key, title, &answer, 0, "done", None, now).map_err(internal)?;
             Ok(Answered::Here { question: false, hub })
+        }
+        // Board: carried back to its Board, as the user.
+        "board" => {
+            let title = crate::hub::board::queue::answer(core, key, rest, &answer)?;
+            record(core, key, &title, &answer, 0, "done", None, now).map_err(internal)?;
+            Ok(Answered::Here {
+                question: false,
+                hub: true,
+            })
         }
         _ => Err(bad("no such entry")),
     }

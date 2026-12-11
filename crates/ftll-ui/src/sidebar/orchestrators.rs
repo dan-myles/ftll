@@ -17,7 +17,7 @@ pub struct Orchestrator {
     pub goal: String,
     /// Agents it runs right now.
     pub agents: u32,
-    /// Its agents waiting on you.
+    /// What in it waits on you: its agents asking, and what on its Board only you can settle.
     pub waiting: u32,
     /// Its brake tripped: it waits for you to resume it.
     pub paused: bool,

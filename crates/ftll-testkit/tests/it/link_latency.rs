@@ -108,7 +108,8 @@ impl Bench {
                     | StreamItem::Hub(_)
                     | StreamItem::Grep(_)
                     | StreamItem::Automations(_)
-                    | StreamItem::Queue(_) => {}
+                    | StreamItem::Queue(_)
+                    | StreamItem::Board(_) => {}
                 }
             },
         )

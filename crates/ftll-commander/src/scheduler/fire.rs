@@ -435,6 +435,119 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
     Ok(changed)
 }
 
+// Board
+
+/// The `task_changed` fires a Board change sets off, to claim in that change's transaction
+/// ([`insert_board`]): the events that record them, and the rows to write.
+#[derive(Default)]
+pub struct BoardFires {
+    pub events: Vec<Event>,
+    pub inserts: Vec<BoardFire>,
+}
+
+/// One fire to claim, or an automation to pause for firing too often.
+pub enum BoardFire {
+    Claim {
+        row: Box<Row>,
+        key: String,
+        reason: String,
+        context: String,
+    },
+    Pause(AutomationId),
+}
+
+/// What `moves` (each a state, a task and why) fire among `project`'s `task_changed` automations.
+/// `actor` is the thread that made the change: an automation never fires on a thread it started.
+/// Keys come from the change's request id, so a change applied once fires once.
+pub fn board(
+    conn: &rusqlite::Connection,
+    project: &ProjectId,
+    actor: Option<&ThreadId>,
+    moves: &[(String, u64, String)],
+    request: &RequestId,
+    now: Millis,
+) -> crate::Result<BoardFires> {
+    let mut out = BoardFires::default();
+    if moves.is_empty() {
+        return Ok(out);
+    }
+    let rows = listening(conn, project, "task_changed")?;
+    let mut counted: std::collections::HashMap<AutomationId, i64> = std::collections::HashMap::new();
+    for (n, (state, seq, reason)) in moves.iter().enumerate() {
+        for row in &rows {
+            let Trigger::TaskChanged { state: wanted } = &row.trigger else {
+                continue;
+            };
+            if wanted.as_ref().is_some_and(|w| w != state) {
+                continue;
+            }
+            if let Some(actor) = actor
+                && started(conn, &row.id, actor)?
+            {
+                continue;
+            }
+            let recent = match counted.get(&row.id) {
+                Some(n) => *n,
+                None => conn.query_row(
+                    "SELECT count(*) FROM automation_fires WHERE automation = ?1 AND at > ?2 AND key LIKE ?3",
+                    params![row.id.as_str(), now - 3_600_000, format!("{}/on/%", row.id)],
+                    |r| r.get(0),
+                )?,
+            };
+            if recent < 0 {
+                continue;
+            }
+            if recent >= EVENT_FIRES_PER_HOUR {
+                // The runaway guard, as for other event triggers: paused, and fires no more now.
+                counted.insert(row.id.clone(), -1);
+                out.events.push(Event::Automation(auto::Event::Paused {
+                    automation: row.id.clone(),
+                    reason: format!("it fired {EVENT_FIRES_PER_HOUR} times in an hour"),
+                }));
+                out.inserts.push(BoardFire::Pause(row.id.clone()));
+                continue;
+            }
+            counted.insert(row.id.clone(), recent + 1);
+            let key = format!("{}/on/board/{request}/{n}", row.id);
+            out.events.push(Event::Automation(auto::Event::Fired {
+                automation: row.id.clone(),
+                key: key.clone(),
+                reason: reason.clone(),
+            }));
+            out.inserts.push(BoardFire::Claim {
+                row: Box::new(row.clone()),
+                key,
+                reason: reason.clone(),
+                context: format!("{reason} (task #{seq} on the Board)."),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Writes what [`board`] decided, in the Board change's transaction.
+pub fn insert_board(tx: &rusqlite::Connection, fires: Vec<BoardFire>, now: Millis) -> crate::Result<()> {
+    for fire in fires {
+        match fire {
+            BoardFire::Claim {
+                row,
+                key,
+                reason,
+                context,
+            } => {
+                insert_fire(tx, &row, &key, &reason, &context, now)?;
+            }
+            BoardFire::Pause(id) => {
+                tx.execute(
+                    "UPDATE automations SET paused = 1, updated = ?2 WHERE id = ?1",
+                    params![id.as_str(), now],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 // Claims
 
 fn insert_fire(

@@ -182,6 +182,11 @@ pub const SCENES: &[Scene] = &[
     ("automations", crate::hub::automation::scenes::list),
     ("automation-editor", crate::hub::automation::scenes::editor),
     ("automation-paused", crate::hub::automation::scenes::paused),
+    // Board
+    ("board", crate::hub::board::scenes::board),
+    ("board-posts", crate::hub::board::scenes::posts),
+    ("board-task", crate::hub::board::scenes::task_detail),
+    ("board-empty", crate::hub::board::scenes::empty),
     // Settings and providers
     ("settings-general", crate::settings::scenes::general),
     ("settings-chat", crate::settings::scenes::chat),

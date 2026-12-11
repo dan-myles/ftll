@@ -502,14 +502,29 @@ pub fn tabs(s: &State, th: &Theme) -> El {
             name: "Memory",
             icon: &icon::FILE_TEXT,
         },
+        // Board
+        PanelTab {
+            key: "swarm-board",
+            name: "Board",
+            icon: &icon::LIST_TREE,
+        },
     ];
-    let on = usize::from(s.hub.memory.open);
-    let strip = parts::panel_tabs(th, &specs, on, false, |tab, n| {
-        if n == 0 {
-            tab.on_press(|s: &mut State| s.open_chat())
-        } else {
-            tab.on_press(|s: &mut State| s.open_memory())
-        }
+    let on = if s.hub.board.shown {
+        2
+    } else {
+        usize::from(s.hub.memory.open)
+    };
+    let strip = parts::panel_tabs(th, &specs, on, false, |tab, n| match n {
+        0 => tab.on_press(|s: &mut State| {
+            s.show_board(false);
+            s.open_chat();
+        }),
+        1 => tab.on_press(|s: &mut State| {
+            s.show_board(false);
+            s.open_memory();
+        }),
+        // Board
+        _ => tab.on_press(|s: &mut State| s.show_board(true)),
     })
     .key("hub-tabs");
     row()
@@ -520,6 +535,8 @@ pub fn tabs(s: &State, th: &Theme) -> El {
         .center_y()
         .border_sides(glass::BOTTOM, th.line)
         .child(strip)
+        // Board: what on it waits on you.
+        .children(super::board::view::waiting(s, th))
 }
 
 /// The words for who made a revision.

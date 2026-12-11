@@ -12,6 +12,8 @@
 
 // Automations
 pub mod automation;
+// Board
+pub mod board;
 pub mod keys;
 // Memory (H2)
 pub mod memory;
@@ -55,6 +57,9 @@ pub struct HubUi {
     pub automations: automation::AutomationsUi,
     // Memory (H2)
     pub memory: memory::MemoryUi,
+    // Board
+    /// The Board tab and what it asks the commander for ([`board`]).
+    pub board: board::BoardUi,
 }
 
 impl State {
@@ -109,7 +114,9 @@ impl State {
         } else {
             self.deselect();
         }
-        self.hub.open = Some(project);
+        self.hub.open = Some(project.clone());
+        // Board: its tab follows this project now.
+        self.board_opened(&project);
     }
 
     /// Starts a swarm for `project` and opens its page.
@@ -148,6 +155,12 @@ fn asking(hub: &Hub) -> usize {
         .count()
 }
 
+/// Everything in a swarm that waits on you: its agents asking, and (Board) what on its Board only
+/// you can settle. Its row, its page and the one count of what waits on you all read this.
+pub fn waiting(hub: &Hub) -> usize {
+    asking(hub) + hub.board.waiting as usize
+}
+
 /// A swarm's state in one mark and word, the same wherever it shows: its sidebar row, its page's
 /// head and the top bar. Amber only for what waits on you: a tripped brake, or an agent asking.
 pub fn display(hub: &Hub) -> (Status, &'static str) {
@@ -156,7 +169,7 @@ pub fn display(hub: &Hub) -> (Status, &'static str) {
         (HubState::Off, _) => (Status::Offline, "Stopped"),
         (_, Some(alert)) if alert.kind == AlertKind::Failures => (Status::Waiting, "Stopped, waiting on you"),
         (_, Some(_)) | (HubState::Waiting, None) => (Status::Waiting, "Paused"),
-        _ if asking(hub) > 0 => (Status::Waiting, "Waiting on you"),
+        _ if waiting(hub) > 0 => (Status::Waiting, "Waiting on you"),
         (HubState::Working, None) => (Status::Running, "Working"),
         (HubState::Starting, None) => (Status::Idle, "Starting"),
         (HubState::Idle, None) => (Status::Idle, "Idle"),
@@ -179,7 +192,7 @@ fn orchestrator(s: &State, hub: &Hub) -> Orchestrator {
         name,
         goal: hub.settings.goal.clone().unwrap_or_default(),
         agents: count(hub.workers.len()),
-        waiting: count(asking(hub)),
+        waiting: count(waiting(hub)),
         paused: hub.alert.as_ref().is_some_and(|alert| alert.kind.stops()),
         running: status == Status::Running,
     }
@@ -251,7 +264,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 .shrink()
                 .w(0.0)
                 .h_full()
-                // Memory (H2): Chat and Memory tabs over a started swarm.
+                // Memory (H2) and Board: Chat, Memory and Board tabs over a started swarm.
                 .children(
                     s.hub_of(project)
                         .is_some_and(|h| h.enabled)
@@ -259,6 +272,8 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                 )
                 .child(if s.hub_of(project).is_some_and(|h| !h.enabled) {
                     start(th, project)
+                } else if s.hub.board.shown {
+                    board::view::view(s, th, project)
                 } else if memory_open(s, project) {
                     memory::view(s, th)
                 } else if s.selected.is_some() {

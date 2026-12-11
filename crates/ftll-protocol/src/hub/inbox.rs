@@ -25,13 +25,31 @@ pub enum InboxKind {
     // Outbox and the decision queue
     /// The user answered one of the PM's notices.
     OutboxAnswered,
+    // Board
+    /// A task's last open dependency settled: it can be claimed now.
+    TaskReady,
+    /// A task moved into review, waiting to land.
+    TaskInReview,
+    /// A task is done.
+    TaskCompleted,
+    /// A worker gave a task up as failed; it is back to do.
+    TaskFailed,
+    /// A lease ran out before its holder renewed it: the task is free again.
+    LeaseExpired,
+    /// A post on the Board mentioned the orchestrator, or asked it something.
+    BoardMention,
+    /// A person granted a task another review round, or answered on the Board.
+    BoardAnswer,
 }
 
 impl InboxKind {
     /// Whether a person caused it: those wake at once and never count as churn.
     pub fn human(self) -> bool {
-        // Outbox and the decision queue: an answer is a person's too.
-        matches!(self, InboxKind::ManualWake | InboxKind::OutboxAnswered)
+        // Outbox and the decision queue: an answer is a person's too. Board: so is a grant.
+        matches!(
+            self,
+            InboxKind::ManualWake | InboxKind::OutboxAnswered | InboxKind::BoardAnswer
+        )
     }
 
     pub fn name(self) -> &'static str {
@@ -43,7 +61,35 @@ impl InboxKind {
             InboxKind::AutomationFired => "automation_fired",
             // Outbox and the decision queue
             InboxKind::OutboxAnswered => "outbox_answered",
+            // Board
+            InboxKind::TaskReady => "task_ready",
+            InboxKind::TaskInReview => "task_in_review",
+            InboxKind::TaskCompleted => "task_completed",
+            InboxKind::TaskFailed => "task_failed",
+            InboxKind::LeaseExpired => "lease_expired",
+            InboxKind::BoardMention => "board_mention",
+            InboxKind::BoardAnswer => "board_answer",
         }
+    }
+
+    /// The kind [`InboxKind::name`] names.
+    pub fn parse(text: &str) -> Option<InboxKind> {
+        [
+            InboxKind::ThreadCompleted,
+            InboxKind::ThreadFailed,
+            InboxKind::ManualWake,
+            InboxKind::AutomationFired,
+            InboxKind::OutboxAnswered,
+            InboxKind::TaskReady,
+            InboxKind::TaskInReview,
+            InboxKind::TaskCompleted,
+            InboxKind::TaskFailed,
+            InboxKind::LeaseExpired,
+            InboxKind::BoardMention,
+            InboxKind::BoardAnswer,
+        ]
+        .into_iter()
+        .find(|kind| kind.name() == text)
     }
 }
 

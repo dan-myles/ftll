@@ -139,7 +139,9 @@ use serde::{Deserialize, Serialize};
 /// 39: thread extras: fork origins (`Thread::forked_from`), image sizes, and search hits with their
 /// field, marks and machine; and no interaction mode (user: no plan mode): `Thread::mode` and the
 /// `mode` of `thread.configure` and `thread.configured` are gone.
-pub const PROTOCOL_VERSION: u32 = 39;
+/// 40: the Board: `board.*` commands and events, `subscribe_board` and `StreamItem::Board`, its
+/// inbox kinds, `Hub::board` (what on it waits on the user, also in the decision queue), and Board task triggers.
+pub const PROTOCOL_VERSION: u32 = 40;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

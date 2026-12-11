@@ -11,6 +11,8 @@
 //! hub with [`crate::Request::SubscribeHub`], which sends [`Hubs`] whole, as the fleet is sent.
 //! The user calls a hub a swarm; no user-facing copy says hub, PM or captain.
 
+// Board
+pub mod board;
 pub mod inbox;
 // Memory (H2)
 pub mod memory;

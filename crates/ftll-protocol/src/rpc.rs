@@ -144,6 +144,12 @@ pub enum Request {
     /// The decision queue: [`StreamItem::Queue`] now, then again whenever it changes. A
     /// commander's only.
     SubscribeQueue,
+    // Board
+    /// One project's Board as `view` asks for it: [`StreamItem::Board`] now, then again whenever
+    /// that page changes. A new view is a new subscription. A commander's only.
+    SubscribeBoard {
+        view: crate::hub::board::BoardView,
+    },
 }
 
 /// The payload of every link notification a machine sends a client.
@@ -186,6 +192,10 @@ pub enum StreamItem {
     /// The decision queue, first when the subscription starts and again on each change. Not in
     /// the log: it moves no cursor.
     Queue(Box<crate::queue::Queue>),
+    // Board
+    /// A Board page ([`Request::SubscribeBoard`]), first when the subscription starts and again on
+    /// each change. Not in the log: it moves no cursor.
+    Board(Box<crate::hub::board::BoardPage>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

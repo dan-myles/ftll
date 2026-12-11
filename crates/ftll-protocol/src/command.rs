@@ -304,6 +304,9 @@ pub enum Command {
     Hub(crate::hub::Command),
     #[serde(untagged)]
     Automation(crate::automation::Command),
+    // Board
+    #[serde(untagged)]
+    Board(crate::hub::board::Command),
     #[serde(untagged)]
     Captain(crate::captain::Command),
     // Agent tools
@@ -349,6 +352,8 @@ impl Command {
                 | Command::Config(_)
                 | Command::Hub(_)
                 | Command::Automation(_)
+                // Board
+                | Command::Board(_)
                 | Command::Captain(_)
                 | Command::Tool(_)
                 | Command::Executor(_)

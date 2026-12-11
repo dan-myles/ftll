@@ -920,3 +920,6 @@ mod accounts;
 // MCP for everything
 #[path = "tools/agents.rs"]
 mod agents;
+// Board
+#[path = "tools/board.rs"]
+mod board;

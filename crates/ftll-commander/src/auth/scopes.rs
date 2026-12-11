@@ -38,6 +38,8 @@ pub fn required(request: &Request) -> Scope {
         | Request::SubscribeAutomations
         // Outbox and the decision queue
         | Request::SubscribeQueue => Scope::Read,
+        // Board
+        | Request::SubscribeBoard { .. } => Scope::Read,
         Request::BlobPut { .. } => Scope::Operate,
         // Only a commander asks a satellite for its log; no client may ask the commander.
         Request::SubscribeLog { .. } => Scope::Admin,
@@ -133,7 +135,12 @@ fn command_scope(command: &Command) -> Scope {
         // Loadouts: reading needs `read`; changing loadouts, assignments or secrets needs `admin`.
         Command::Config(command) if command.changes() => Scope::Admin,
         Command::Config(_) => Scope::Read,
-        Command::Placement(_) | Command::Hub(_) | Command::Automation(_) | Command::Captain(_) => {
+        Command::Placement(_)
+        | Command::Hub(_)
+        | Command::Automation(_)
+        // Board
+        | Command::Board(_)
+        | Command::Captain(_) => {
             Scope::Operate
         }
         // Agent tools: reading the questions agents asked, and answering them.
@@ -206,6 +213,8 @@ pub fn describe(request: &Request) -> String {
         Request::SubscribeAutomations => "follow the automations".into(),
         // Outbox and the decision queue
         Request::SubscribeQueue => "follow the Inbox".into(),
+        // Board
+        Request::SubscribeBoard { .. } => "follow a Board".into(),
         // terminal
         Request::TerminalList { .. } => "list terminals".into(),
         Request::TerminalAttach { .. } | Request::TerminalResize { .. } | Request::TerminalClose { .. } => {

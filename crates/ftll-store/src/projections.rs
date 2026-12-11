@@ -268,6 +268,8 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         | Event::Config(_)
         | Event::Hub(_)
         | Event::Automation(_)
+        // Board
+        | Event::Board(_)
         | Event::Captain(_)
         | Event::Tool(_)
         | Event::Executor(_)

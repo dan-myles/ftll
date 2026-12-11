@@ -1,0 +1,368 @@
+//! Board scenes, on the live swarm's page: the Tasks view of a Board ten thousand tasks long, the
+//! Posts view with a question waiting on you, a task's detail waiting on a review grant, and a
+//! Board with nothing on it yet.
+
+use ftll_client::{Topic, Update};
+use ftll_protocol::hub::board::{
+    BoardPage, BoardView, LabelCount, Lease, Post, PostKind, Review, Summary, Tab, Task, TaskDetail, TaskRef,
+    TaskStatus, Waiting,
+};
+use ftll_protocol::{ProjectId, StreamItem};
+
+use crate::app::State;
+use crate::scenes::SCENE_EPOCH;
+
+const PROJECT: &str = "p-ftll";
+const MIN: i64 = 60_000;
+
+fn task(seq: u64, title: &str, status: TaskStatus, priority: u8, labels: &[&str], ago: i64) -> Task {
+    Task {
+        seq,
+        title: title.into(),
+        status,
+        priority,
+        labels: labels.iter().map(|l| (*l).to_owned()).collect(),
+        depends_on: Vec::new(),
+        blocked: false,
+        lease: None,
+        review: None,
+        created_at: SCENE_EPOCH - ago * MIN - 3_600_000,
+        updated_at: SCENE_EPOCH - ago * MIN,
+    }
+}
+
+fn lease(title: &str, machine: &str, left: i64) -> Lease {
+    Lease {
+        thread: format!("t-{}", title.to_lowercase().replace(' ', "-"))
+            .as_str()
+            .into(),
+        machine: machine.into(),
+        title: title.into(),
+        until: SCENE_EPOCH + left * MIN,
+    }
+}
+
+fn tasks() -> Vec<Task> {
+    let mut list = Vec::new();
+    let mut t = task(
+        10_388,
+        "Retry a lease renewal the link dropped",
+        TaskStatus::InProgress,
+        0,
+        &["leases"],
+        2,
+    );
+    t.lease = Some(lease("Lease renewal retries", "studio", 27));
+    list.push(t);
+    let mut t = task(
+        10_402,
+        "Page the Board on the commander",
+        TaskStatus::InReview,
+        1,
+        &["board", "perf"],
+        6,
+    );
+    t.review = Some(Review {
+        branch: Some("feat/board-pages".into()),
+        head: Some("9f3c2a1".into()),
+        pr: Some("https://github.com/dan-myles/ftll/pull/61".into()),
+        round: 2,
+        cap: 2,
+        waiting: true,
+    });
+    t.status = TaskStatus::InProgress;
+    t.lease = Some(lease("Board pages", "this-mac", 18));
+    list.push(t);
+    let mut t = task(
+        10_377,
+        "Label facets count under the other filters",
+        TaskStatus::InReview,
+        1,
+        &["board", "ui"],
+        14,
+    );
+    t.review = Some(Review {
+        branch: Some("feat/facets".into()),
+        head: Some("2b81d0e".into()),
+        pr: None,
+        round: 1,
+        cap: 2,
+        waiting: false,
+    });
+    list.push(t);
+    list.push(task(
+        10_405,
+        "Wake the swarm when a lease runs out",
+        TaskStatus::Todo,
+        1,
+        &["leases"],
+        21,
+    ));
+    let mut t = task(
+        10_406,
+        "Unblock dependents in the same transaction",
+        TaskStatus::Todo,
+        2,
+        &["board"],
+        25,
+    );
+    t.blocked = true;
+    t.depends_on = vec![10_402];
+    list.push(t);
+    list.push(task(
+        10_391,
+        "Snapshot the Board tab in both themes",
+        TaskStatus::Todo,
+        2,
+        &["ui"],
+        40,
+    ));
+    list.push(task(
+        10_360,
+        "Bound every list the tool returns",
+        TaskStatus::Done,
+        2,
+        &["board"],
+        75,
+    ));
+    list.push(task(
+        10_342,
+        "Review-round cap with a grant only a person gives",
+        TaskStatus::Done,
+        1,
+        &["review"],
+        130,
+    ));
+    list.push(task(
+        10_330,
+        "Mentions notify the threads they name",
+        TaskStatus::Done,
+        3,
+        &["posts"],
+        190,
+    ));
+    list
+}
+
+fn page(view: BoardView) -> BoardPage {
+    BoardPage {
+        view,
+        total: 10_412,
+        tasks: tasks(),
+        posts: Vec::new(),
+        labels: vec![
+            LabelCount {
+                label: "board".into(),
+                count: 4_120,
+            },
+            LabelCount {
+                label: "ui".into(),
+                count: 2_031,
+            },
+            LabelCount {
+                label: "leases".into(),
+                count: 1_206,
+            },
+            LabelCount {
+                label: "perf".into(),
+                count: 618,
+            },
+            LabelCount {
+                label: "review".into(),
+                count: 342,
+            },
+            LabelCount {
+                label: "posts".into(),
+                count: 97,
+            },
+        ],
+        counts: vec![
+            (TaskStatus::Todo, 2_874),
+            (TaskStatus::InProgress, 6),
+            (TaskStatus::InReview, 3),
+            (TaskStatus::Done, 7_411),
+            (TaskStatus::Cancelled, 118),
+        ],
+        channels: vec!["general".into(), "review".into()],
+        detail: None,
+        waiting: 2,
+    }
+}
+
+/// The swarm's Board summary as its hub carries it: the grant on #10402 and one question.
+fn summarize(s: &mut State) {
+    if let Some(hub) = s.store.hubs.hubs.first_mut() {
+        hub.board = Summary {
+            waiting: 2,
+            items: vec![
+                Waiting::Grant {
+                    seq: 10_402,
+                    title: "Page the Board on the commander".into(),
+                },
+                Waiting::Post {
+                    post: 44,
+                    kind: PostKind::Question,
+                    author: "Board pages".into(),
+                    body: "Should a cancelled task still count toward its label's facet?".into(),
+                },
+            ],
+        };
+    }
+    s.hub_sync();
+}
+
+fn show(s: &mut State, page: BoardPage) {
+    if page.waiting > 0 {
+        summarize(s);
+    }
+    s.apply(Update::Stream {
+        topic: Topic::Board,
+        item: StreamItem::Board(Box::new(page)),
+    });
+}
+
+fn view(s: &State) -> BoardView {
+    let b = &s.hub.board;
+    BoardView {
+        project: ProjectId(PROJECT.into()),
+        tab: b.tab,
+        labels: b.labels.clone(),
+        status: b.status,
+        sort: b.sort,
+        channel: b.channel.clone(),
+        offset: b.offset,
+        limit: super::PAGE,
+        open: b.open,
+    }
+}
+
+/// The swarm page with its Board open on the Tasks view.
+pub fn board(s: &mut State) {
+    crate::hub::scenes::page(s);
+    s.show_board(true);
+    show(s, page(view(s)));
+}
+
+/// The same Board on its Posts view, a question waiting on you.
+pub fn posts(s: &mut State) {
+    crate::hub::scenes::page(s);
+    s.show_board(true);
+    s.board_tab(Tab::Posts);
+    let post =
+        |id: u64, kind: PostKind, author: &str, body: &str, channel: &str, waiting: bool, ago: i64| Post {
+            id,
+            channel: channel.into(),
+            kind,
+            thread: Some(format!("t-{id}").as_str().into()),
+            author: author.into(),
+            body: body.into(),
+            task: id.is_multiple_of(2).then_some(10_402),
+            mentions: Vec::new(),
+            waiting,
+            at: SCENE_EPOCH - ago * MIN,
+        };
+    let mut p = page(view(s));
+    p.tasks.clear();
+    p.total = 5;
+    p.posts = vec![
+        post(
+            44,
+            PostKind::Question,
+            "Board pages",
+            "Should a cancelled task still count toward its label's facet?",
+            "general",
+            true,
+            3,
+        ),
+        post(
+            43,
+            PostKind::Decision,
+            "ftll swarm",
+            "Leases run on the commander's clock, never a worker's.",
+            "general",
+            false,
+            18,
+        ),
+        post(
+            42,
+            PostKind::Handoff,
+            "Lease renewal retries",
+            "Renewal retries are in; #10405 can start from here.",
+            "general",
+            false,
+            35,
+        ),
+        post(
+            41,
+            PostKind::Review,
+            "Label facets",
+            "Round 1 is up: feat/facets at 2b81d0e.",
+            "review",
+            false,
+            52,
+        ),
+        post(
+            40,
+            PostKind::Status,
+            "Board pages",
+            "Paging works at 10k tasks; checking the sort next.",
+            "general",
+            false,
+            70,
+        ),
+    ];
+    show(s, p);
+}
+
+/// A task's detail: its third review round waits on your grant.
+pub fn task_detail(s: &mut State) {
+    crate::hub::scenes::page(s);
+    s.show_board(true);
+    s.board_open(Some(10_402));
+    let mut p = page(view(s));
+    let task = p
+        .tasks
+        .iter()
+        .find(|t| t.seq == 10_402)
+        .cloned()
+        .expect("the scene's task");
+    p.detail = Some(TaskDetail {
+        task,
+        body: "Answer `subscribe_board` a page at a time: the tasks the view asks for, its total, the label facets \
+               and the counts by status. Nothing in the app may hold the whole Board."
+            .into(),
+        result: Some("Pages answer in under a millisecond at 10k tasks; the facet query uses the label index.".into()),
+        creator: "ftll swarm".into(),
+        depends_on: vec![TaskRef {
+            seq: 10_360,
+            title: "Bound every list the tool returns".into(),
+            status: TaskStatus::Done,
+        }],
+        dependents: vec![TaskRef {
+            seq: 10_406,
+            title: "Unblock dependents in the same transaction".into(),
+            status: TaskStatus::Todo,
+        }],
+    });
+    show(s, p);
+}
+
+/// A Board with nothing on it yet.
+pub fn empty(s: &mut State) {
+    crate::hub::scenes::page(s);
+    s.show_board(true);
+    show(
+        s,
+        BoardPage {
+            view: view(s),
+            total: 0,
+            tasks: Vec::new(),
+            posts: Vec::new(),
+            labels: Vec::new(),
+            counts: Vec::new(),
+            channels: Vec::new(),
+            detail: None,
+            waiting: 0,
+        },
+    );
+}

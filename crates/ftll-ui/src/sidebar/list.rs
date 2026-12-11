@@ -127,11 +127,23 @@ pub fn structure(s: &State) -> u64 {
 /// (H4) is in the store, this counts its entries.
 pub fn waiting_on_you(s: &State) -> usize {
     // Outbox and the decision queue: with a commander's queue, the count is its total: approvals,
-    // questions, swarm notices and alerts from every machine.
+    // questions, swarm notices, alerts, and (Board) review rounds and questions only you can settle.
     if let Some(total) = crate::queue::total(s) {
         return total;
     }
-    index(s).waiting.len() + s.orchestrators.iter().filter(|o| o.waits()).count()
+    // Board: without one, a swarm counts each thing in it that waits on you (its row says the same
+    // number); a tripped brake with nothing else waiting counts once.
+    index(s).waiting.len()
+        + s.orchestrators
+            .iter()
+            .map(|o| {
+                if o.waiting > 0 {
+                    o.waiting as usize
+                } else {
+                    usize::from(o.paused)
+                }
+            })
+            .sum::<usize>()
 }
 
 /// The list for the sidebar's state, built if what it holds changed since the last call.

@@ -176,6 +176,8 @@ impl Commander {
         tokio::spawn(crate::scheduler::run(Arc::downgrade(&commander)));
         // Outbox and the decision queue: answers on their way to their machines.
         tokio::spawn(crate::queue::run(Arc::downgrade(&commander)));
+        // Board: lease expiry and mention notices.
+        tokio::spawn(crate::hub::board::run(Arc::downgrade(&commander)));
         // Executor: its gateway first, so entries registered with it answer once it runs.
         crate::catalog::start(&commander).await;
         let starting = commander.clone();

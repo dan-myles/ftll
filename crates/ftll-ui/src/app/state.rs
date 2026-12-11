@@ -292,6 +292,8 @@ impl State {
         self.notify_opened(&thread);
         // Hub core: and the swarm page, which opens its chat after this.
         self.hub.open = None;
+        // Board: and its Board, which stops following.
+        self.board_watch();
         // Automations: and their screen.
         self.hub.automations.open = false;
         // Outbox and the decision queue: and the decision page.

@@ -100,6 +100,8 @@ fn hub() -> Hub {
         alert: None,
         // Memory (H2)
         memory: Default::default(),
+        // Board
+        board: Default::default(),
     }
 }
 

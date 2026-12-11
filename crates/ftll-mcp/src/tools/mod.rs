@@ -8,6 +8,8 @@ pub mod ask;
 // MCP for everything: actions that are one protocol command each, and the rest of FTLL's tools.
 pub mod commands;
 pub mod fleet;
+// Board: `project_board`.
+pub mod board;
 // Automations: `project_hub` and its follow-up timers.
 pub mod hub;
 pub mod machines;
@@ -26,7 +28,14 @@ pub const MAX_TEXT: usize = 32 * 1024;
 
 /// Every tool an agent in a thread gets, in listing order.
 pub fn defaults() -> Vec<ToolSpec> {
-    let mut tools = vec![thread::SPEC, machines::SPEC, ask::SPEC, hub::SPEC, memory::SPEC];
+    let mut tools = vec![
+        thread::SPEC,
+        machines::SPEC,
+        ask::SPEC,
+        hub::SPEC,
+        memory::SPEC,
+        board::SPEC,
+    ];
     tools.extend(
         fleet::specs()
             .into_iter()
@@ -38,7 +47,7 @@ pub fn defaults() -> Vec<ToolSpec> {
 /// Tools only an agent outside FTLL gets: its mailbox, and a swarm's memory as the user edits it.
 pub const OUTSIDE_ONLY: &[&str] = &[fleet::MEMORY, fleet::INBOX];
 /// Tools only an agent in a thread gets: they act for that thread.
-pub const THREADS_ONLY: &[&str] = &[ask::NAME, hub::NAME, memory::NAME];
+pub const THREADS_ONLY: &[&str] = &[ask::NAME, hub::NAME, memory::NAME, board::NAME];
 
 /// Every tool an agent outside FTLL gets (`ftll mcp`, the commander's `/mcp`, `ftll call`).
 pub fn outside() -> Vec<ToolSpec> {

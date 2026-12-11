@@ -70,11 +70,8 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             .pt(space::X5)
             .child(text::para(th, "Starting this swarm.", text::UI).color(th.ink3));
     };
-    let waiting = hub
-        .workers
-        .iter()
-        .filter(|w| matches!(w.status, ThreadStatus::NeedsApproval | ThreadStatus::NeedsInput))
-        .count();
+    // Board: its agents asking and what on its Board waits on you, as its row counts them.
+    let waiting = super::waiting(hub);
     // The goal leads, in the transcript's voice; under it, one line of where things stand.
     let goal = hub
         .settings

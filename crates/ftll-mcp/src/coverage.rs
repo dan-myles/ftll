@@ -92,6 +92,17 @@ pub const COMMANDS: &[(&str, Cover)] = &[
     ("queue.seen", PRESENCE),
     ("queue.brief_dismiss", PRESENCE),
     ("tool.call", Excluded("the tool call itself")),
+    // Board: a thread's own `project_board`, the caller from its link.
+    ("board.task_create", Action("project_board", "create_task")),
+    ("board.task_set_status", Action("project_board", "update_task")),
+    ("board.post", Action("project_board", "post")),
+    (
+        "board.review_grant",
+        Excluded(
+            "a review round past its cap is a person's grant, never an agent's; agents ask, and the person \
+answers in the Inbox",
+        ),
+    ),
 ];
 
 /// Request kinds other than `command`.
@@ -105,6 +116,8 @@ pub const REQUESTS: &[(&str, Cover)] = &[
     ("subscribe_grep", Action("files", "grep")),
     ("subscribe_automations", Action("automation", "list")),
     ("subscribe_queue", Action("queue", "list")),
+    // Board
+    ("subscribe_board", Action("project_board", "list_tasks")),
     ("terminal_attach", Action("terminal", "open")),
     ("terminal_list", Action("terminal", "list")),
     ("terminal_close", Action("terminal", "close")),

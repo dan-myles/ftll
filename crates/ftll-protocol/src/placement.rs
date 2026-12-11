@@ -219,6 +219,8 @@ impl MachineCommand {
             | C::Config(_)
             | C::Hub(_)
             | C::Automation(_)
+            // Board
+            | C::Board(_)
             | C::Captain(_)
             | C::Tool(_)
             | C::Executor(_)

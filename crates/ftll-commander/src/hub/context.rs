@@ -67,7 +67,8 @@ pub fn context(core: &Core, machine: &MachineId, thread: &ThreadId) -> crate::Re
     }
     // Memory (H2)
     head.push_str(&super::memory::preview(conn, &row.project)?);
-    head.push_str("Board: no tasks yet.\n");
+    // Board: what waits, and what this thread holds.
+    head.push_str(&super::board::summary(core, &row.project, thread)?);
     let mut tail = String::new();
     if let Some(models) = row.settings.worker_models.as_ref().filter(|m| !m.is_empty()) {
         tail.push_str(&format!("Preferred worker models: {}\n", models.join(", ")));
