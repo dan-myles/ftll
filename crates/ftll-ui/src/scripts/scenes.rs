@@ -47,6 +47,7 @@ fn fleet(s: &mut State) {
         machines: vec![machine("studio", "studio"), machine("devbox", "devbox")],
         devices: Vec::new(),
         admin: true,
+        ssh: Vec::new(),
     });
 }
 

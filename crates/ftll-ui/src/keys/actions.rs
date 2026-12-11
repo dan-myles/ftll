@@ -513,6 +513,15 @@ const MACHINES: &[Action] = &[
         None,
         |s, _| s.pair_machine(),
     ),
+    // SSH bootstrap (P2)
+    action(
+        "machines.add_ssh",
+        "Add a machine over SSH",
+        Group::Machines,
+        &[],
+        None,
+        |s, _| s.open_ssh(),
+    ),
     action(
         "machines.connect",
         "Connect to a commander",

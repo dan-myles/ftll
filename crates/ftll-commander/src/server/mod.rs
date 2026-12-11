@@ -109,6 +109,8 @@ pub struct Commander {
     searches: crate::search::Searches,
     // Agents' visuals (V1)
     visuals: crate::visual::Visuals,
+    // SSH bootstrap (P2)
+    ssh: crate::ssh::Ssh,
 }
 
 fn lock<T>(inner: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -176,6 +178,8 @@ impl Commander {
             credentials: crate::credentials::Live::default(),
             // Agents' visuals (V1): renders go to the commander's blobs, beside skill files.
             visuals: crate::visual::Visuals::new(crate::blobs::Blobs::new(data.join(crate::blobs::FOLDER))),
+            // SSH bootstrap (P2)
+            ssh: crate::ssh::Ssh::new(&data),
         });
         tokio::spawn(router::sweep(Arc::downgrade(&commander), SWEEP));
         // Hub core: the wake loop.
@@ -192,6 +196,8 @@ impl Commander {
         crate::catalog::start(&commander).await;
         let starting = commander.clone();
         tokio::spawn(async move { crate::executor::Executor::start(&starting).await });
+        // SSH bootstrap (P2): machines linked over SSH sessions, opened again.
+        crate::ssh::start(&commander);
         Ok(commander)
     }
 
@@ -271,6 +277,24 @@ impl Commander {
     /// Agents' visuals (V1).
     pub fn visuals(&self) -> &crate::visual::Visuals {
         &self.visuals
+    }
+
+    // SSH bootstrap (P2)
+    /// Adds over SSH, and the machines linked over SSH sessions.
+    pub fn ssh(&self) -> &crate::ssh::Ssh {
+        &self.ssh
+    }
+
+    /// Serves a satellite's link that came over an SSH session this commander opened to
+    /// `machine` ([`crate::ssh::link`]): trusted as the SSH user, and only as `machine`.
+    pub(crate) async fn serve_ssh(
+        self: Arc<Self>,
+        link: Link,
+        incoming: ftll_link::Incoming,
+        hello: ftll_protocol::link::Hello,
+        machine: MachineId,
+    ) -> Result<(), LinkError> {
+        satellites::serve(self, link, incoming, hello, Some(machine.0)).await
     }
 
     /// Executor: the one MCP server, run or reached from here.
@@ -402,7 +426,7 @@ impl Commander {
     }
 
     /// This side of every link: the commander, naming itself and its log.
-    fn link_config(&self) -> LinkConfig {
+    pub(crate) fn link_config(&self) -> LinkConfig {
         let mut config = LinkConfig::new(Role::Commander, self.name.as_str());
         config.software = Some(SOFTWARE.into());
         config.machine = Some(MachineId(self.name.clone()));

@@ -154,6 +154,8 @@ impl Live {
             machines,
             devices: if admin { devices } else { Vec::new() },
             admin,
+            // SSH bootstrap (P2): filled by the fleet snapshot for an admin.
+            ssh: Vec::new(),
         }
     }
 }

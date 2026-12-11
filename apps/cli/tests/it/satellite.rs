@@ -1,7 +1,7 @@
-//! `ftll` as a child process: a satellite on port 0 and on stdio, `--version`, and `doctor`.
+//! `ftll` as a child process: a satellite on port 0, `--version`, and `doctor`. A satellite on
+//! stdio is `ssh`'s (`ssh.rs`).
 
-use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::process::Command;
 
 use ftll_protocol::{Command as Cmd, Reply};
 use ftll_testkit::Fleet;
@@ -48,51 +48,6 @@ async fn the_handshake_names_the_machine_from_name() {
     }
     assert_ne!(logs[0], logs[1], "each satellite keeps its own log");
     fleet.stop().unwrap();
-}
-
-#[tokio::test]
-async fn a_satellite_on_stdio_speaks_the_link_and_stops_when_stdin_closes() {
-    let data = tempfile::tempdir().unwrap();
-    let mut child = tokio::process::Command::new(FTLL)
-        .args([
-            "satellite",
-            "--stdio",
-            "--no-opencode",
-            "--name",
-            "over-ssh",
-            "--data-dir",
-        ])
-        .arg(data.path())
-        .env("RUST_LOG", "info")
-        // Never the real keychain: a locked one holds the satellite's start past the handshake.
-        .env(KEYCHAIN.0, KEYCHAIN.1)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    // Logs go to stderr, so stdout carries nothing but the link.
-    let stream = ftll_link::Stream::new(
-        child.stdout.take().unwrap(),
-        child.stdin.take().unwrap(),
-        "ftll satellite --stdio",
-    );
-    let mut client = ftll_testkit::Client::over(stream, ftll_testkit::client_config())
-        .await
-        .unwrap();
-    assert_eq!(client.welcome.machine.as_ref().unwrap().0, "over-ssh");
-    let projects = client.command(Cmd::ProjectList).await;
-    assert_eq!(projects, Ok(Reply::Projects { projects: vec![] }));
-
-    // Closing the link says goodbye and closes the satellite's stdin.
-    client.link().close("done");
-    drop(client);
-    let status = tokio::time::timeout(Duration::from_secs(10), child.wait())
-        .await
-        .expect("the satellite stops once stdin closes")
-        .unwrap();
-    assert!(status.success(), "{status}");
 }
 
 #[test]

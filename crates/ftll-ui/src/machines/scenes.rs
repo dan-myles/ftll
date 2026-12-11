@@ -7,7 +7,7 @@ use ftll_protocol::config::{Kind, MachineState, Rev};
 use ftll_protocol::link::Role;
 use ftll_protocol::machine::{
     BackendHealth, Device, DeviceStatus, Fleet, FleetMachine, Load, Machine, MachineStatus, Pairing, Route,
-    Scope,
+    Scope, SshFailure, SshJob, SshLine, SshProblem, SshStep, StepState, Transfer,
 };
 use ftll_protocol::placement::Checkout;
 use ftll_protocol::{Reply, StreamItem};
@@ -123,6 +123,7 @@ pub fn fleet() -> Fleet {
             device("dev_laptop", "laptop", Role::Client, DeviceStatus::Active),
         ],
         admin: true,
+        ssh: Vec::new(),
     }
 }
 
@@ -237,4 +238,118 @@ pub fn offline_thread(s: &mut State) {
     s.offline.unsent = None;
     s.store.last_error = None;
     s.composer.set_draft("Ship it once you're back");
+}
+
+// SSH bootstrap (P2)
+
+/// The add-over-SSH sheet with a target typed and Install on.
+pub fn ssh_form(s: &mut State) {
+    screen(s);
+    s.open_ssh();
+    if let Some(sheet) = &mut s.machines.ssh {
+        sheet.target = rune::TextEdit::new("dan@forge.lan");
+        sheet.install = true;
+    }
+}
+
+fn ssh_job(steps: &[(SshStep, StepState, &str)], failure: Option<SshFailure>) -> SshJob {
+    SshJob {
+        target: "dan@forge.lan".into(),
+        install: false,
+        steps: steps
+            .iter()
+            .map(|(step, state, text)| SshLine {
+                step: *step,
+                state: *state,
+                text: (*text).into(),
+                // Copying: 17 of 41 MB.
+                transfer: (*step == SshStep::Copy && *state == StepState::Running).then_some(Transfer {
+                    sent: 17 * 1024 * 1024,
+                    total: 41 * 1024 * 1024,
+                }),
+            })
+            .collect(),
+        machine: Some("forge".into()),
+        done: failure.is_some() || steps.iter().all(|(_, state, _)| *state == StepState::Done),
+        failure,
+        started: NOW - 20_000,
+    }
+}
+
+fn ssh_asked(s: &mut State, job: SshJob) {
+    ssh_form(s);
+    if let Some(sheet) = &mut s.machines.ssh {
+        sheet.install = false;
+        sheet.asked = Some(job.target.clone());
+    }
+    let mut fleet = fleet();
+    fleet.ssh = vec![job];
+    with_fleet(s, fleet);
+}
+
+/// Copying `ftll` over, two steps done.
+pub fn ssh_progress(s: &mut State) {
+    ssh_asked(
+        s,
+        ssh_job(
+            &[
+                (
+                    SshStep::Reach,
+                    StepState::Done,
+                    "Reached forge.lan, which runs Linux x86_64",
+                ),
+                (
+                    SshStep::Copy,
+                    StepState::Running,
+                    "Copying ftll 0.1.0 for Linux x86_64 to forge (41 MB)",
+                ),
+            ],
+            None,
+        ),
+    );
+}
+
+/// The login refused, with what `ssh` said.
+pub fn ssh_failed(s: &mut State) {
+    ssh_asked(
+        s,
+        ssh_job(
+            &[(SshStep::Reach, StepState::Failed, "Reaching dan@forge.lan")],
+            Some(SshFailure {
+                problem: SshProblem::AuthRefused,
+                message: "forge.lan refused the login.".into(),
+                fix: "FTLL signs in with your SSH keys and agent, never a password. In a terminal, the first command should sign in without asking for one; if it asks, the second adds your key:".into(),
+                run: vec!["ssh dan@forge.lan".into(), "ssh-copy-id dan@forge.lan".into()],
+                said: Some("dan@forge.lan: Permission denied (publickey,password,keyboard-interactive).".into()),
+            }),
+        ),
+    );
+}
+
+/// Every step done: the machine joined.
+pub fn ssh_joined(s: &mut State) {
+    ssh_asked(
+        s,
+        ssh_job(
+            &[
+                (
+                    SshStep::Reach,
+                    StepState::Done,
+                    "Reached forge.lan, which runs Linux x86_64",
+                ),
+                (
+                    SshStep::Copy,
+                    StepState::Done,
+                    "Copied ftll 0.1.0 for Linux x86_64 to forge (41 MB)",
+                ),
+                (
+                    SshStep::Link,
+                    StepState::Done,
+                    "Started ftll satellite on forge over SSH",
+                ),
+                (SshStep::Online, StepState::Done, "forge joined the fleet"),
+            ],
+            None,
+        ),
+    );
 }

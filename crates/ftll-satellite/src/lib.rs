@@ -100,7 +100,7 @@ pub async fn serve_stream<B: Backend>(
 }
 
 /// Runs the satellite `config` describes until its listener fails or, with [`Listen::Stdio`],
-/// its one client hangs up. `listening` is told the address once TCP is bound.
+/// the commander on the other end hangs up. `listening` is told the address once TCP is bound.
 pub async fn run(config: Config, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
     run_via(config, listening, None::<ftll_link::transport::memory::Address>).await
 }
@@ -504,15 +504,18 @@ where
         tokio::spawn(async move {
             uplink::run_over(server, dialer, None, uplink::HEARTBEAT, std::future::pending()).await;
         });
-    } else if let Some(target) = target {
+    } else if let Some(target) = target
+        // SSH bootstrap (P2): over stdio, the commander is the one on the other end.
+        && config.listen != Listen::Stdio
+    {
         tokio::spawn(uplink::run(server.clone(), target, std::future::pending()));
     }
     let served = match (listener, config.listen) {
         (Some(listener), _) => server.serve(listener).await,
         // Reached through the commander only: runs until the process is told to stop.
         (None, Listen::Uplink) => std::future::pending().await,
-        (None, _) => server
-            .connection(ftll_link::transport::stdio::current())
+        // SSH bootstrap (P2): the commander that started this over SSH, until it hangs up.
+        (None, _) => uplink::run_stream(server.clone(), ftll_link::transport::stdio::current())
             .await
             .map_err(std::io::Error::other),
     };

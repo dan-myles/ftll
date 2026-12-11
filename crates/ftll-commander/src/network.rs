@@ -584,6 +584,10 @@ pub fn route(link: &Link, network: Option<&Network>) -> machine::Route {
         };
     }
     let peer = &link.remote().peer;
+    // SSH bootstrap (P2)
+    if peer.starts_with(crate::ssh::link::PEER) {
+        return machine::Route::Ssh;
+    }
     match peer.parse::<SocketAddr>() {
         Ok(addr) if addr.ip().is_loopback() => machine::Route::Local,
         Ok(addr) if quic::is_local(addr.ip()) => machine::Route::Lan,
@@ -599,6 +603,9 @@ pub fn transport_of(link: &Link) -> &'static str {
         "iroh"
     } else if peer == "memory" {
         "memory"
+    // SSH bootstrap (P2)
+    } else if peer.starts_with(crate::ssh::link::PEER) {
+        "ssh"
     } else {
         "tcp"
     }

@@ -34,6 +34,8 @@ mod reach;
 mod routing;
 mod satellite;
 mod signals;
+// SSH bootstrap (P2)
+mod ssh;
 mod trust;
 mod up;
 

@@ -1421,7 +1421,9 @@ fn machines(s: &State, th: &Theme) -> Page {
                         .key("machine-reach-needed")
                         .color(th.ink)
                     }),
-            ),
+            )
+            // SSH bootstrap (P2): over SSH, the commander dials out, so who can reach it doesn't matter.
+            .child(row().child(ssh_button(th))),
         (Some(pairing), None) => {
             let left = ((pairing.expires as f64 / 1000.0) - wall_now()).max(0.0) as u64;
             let link = pairing.link.clone();
@@ -1481,18 +1483,22 @@ fn machines(s: &State, th: &Theme) -> Page {
             .gap(space::X6)
             .child(crate::machines::reach::control(s, th))
             .child(
-                row().child(
-                    Button::new("Add a machine")
-                        .tone(Tone::Secondary)
-                        .look(if ob.pairing_ask.busy() {
-                            Look::Busy
-                        } else {
-                            Look::Rest
-                        })
-                        .build(th)
-                        .key("machine-add")
-                        .on_press(|s: &mut State| s.add_machine()),
-                ),
+                row()
+                    .gap(space::X2)
+                    .child(
+                        Button::new("Add a machine")
+                            .tone(Tone::Secondary)
+                            .look(if ob.pairing_ask.busy() {
+                                Look::Busy
+                            } else {
+                                Look::Rest
+                            })
+                            .build(th)
+                            .key("machine-add")
+                            .on_press(|s: &mut State| s.add_machine()),
+                    )
+                    // SSH bootstrap (P2)
+                    .child(ssh_button(th)),
             ),
     };
     (
@@ -1504,6 +1510,16 @@ fn machines(s: &State, th: &Theme) -> Page {
         content,
         Some(("Finish".into(), true)),
     )
+}
+
+// SSH bootstrap (P2)
+/// "Add over SSH": the Machines screen's sheet, over onboarding.
+fn ssh_button(th: &Theme) -> El {
+    Button::new("Add over SSH")
+        .tone(Tone::Quiet)
+        .build(th)
+        .key("machine-add-ssh")
+        .on_press(State::open_ssh)
 }
 
 /// The line another machine runs to join, in a well, wrapping inside it.

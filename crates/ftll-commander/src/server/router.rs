@@ -127,6 +127,13 @@ pub async fn command(
         }
         // Recovery
         Command::Machine(machine::Command::Remirror { machine }) => remirror(commander, machine).await,
+        // SSH bootstrap (P2)
+        Command::Machine(machine::Command::SshAdd(add)) => {
+            crate::ssh::add(commander, add).await.map(|()| Reply::Accepted)
+        }
+        Command::Machine(machine::Command::SshRemove { machine }) => crate::ssh::remove(commander, &machine)
+            .await
+            .map(|()| Reply::Accepted),
         Command::ProjectList => Ok(Reply::Projects {
             projects: commander.read(|core| core.projects()).await.map_err(internal)?,
         }),

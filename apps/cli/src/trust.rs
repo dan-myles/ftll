@@ -35,13 +35,13 @@ const POLL: Duration = Duration::from_secs(1);
 
 pub const PAIR_USAGE: &str = "ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--transport iroh|tcp] [--port N] [--data-dir PATH]
        ftll pair --agent NAME [--scopes read,act] [--remote | --http] [--ttl 15m] [--host HOST]";
-pub const MACHINES_USAGE: &str = "ftll machines [list | remirror MACHINE] [--port N] [--data-dir PATH]";
+pub const MACHINES_USAGE: &str = "ftll machines [list | remirror MACHINE | add --ssh [USER@]HOST[:PORT] [--install] [--name NAME] [--remote-dir PATH] | rm MACHINE] [--port N] [--data-dir PATH]";
 pub const JOIN_USAGE: &str = "ftll join <ftll://link | host:port> [--role satellite|client] [--name NAME] [--data-dir PATH] | ftll join --agent NAME <ftll://link>";
 pub const DEVICES_USAGE: &str =
     "ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--port N] [--data-dir PATH]";
 
 /// A failure to print: usage mistakes exit 2, everything else 1.
-enum Failure {
+pub(crate) enum Failure {
     Usage(String),
     Failed(String),
 }
@@ -61,7 +61,7 @@ impl Failure {
     }
 }
 
-fn failed(message: impl Into<String>) -> Failure {
+pub(crate) fn failed(message: impl Into<String>) -> Failure {
     Failure::Failed(message.into())
 }
 
@@ -75,7 +75,7 @@ impl From<crate::loadout::Failure> for Failure {
     }
 }
 
-fn run<T>(future: impl Future<Output = Result<T, Failure>>) -> Result<T, Failure> {
+pub(crate) fn run<T>(future: impl Future<Output = Result<T, Failure>>) -> Result<T, Failure> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -205,13 +205,13 @@ fn qr(text: &str) -> Option<String> {
 // The commander on this machine.
 
 /// Where this machine's commander listens and keeps its data.
-struct Local {
+pub(crate) struct Local {
     port: u16,
     data_dir: PathBuf,
 }
 
 impl Local {
-    fn defaults() -> Result<Self, Failure> {
+    pub(crate) fn defaults() -> Result<Self, Failure> {
         let port = match std::env::var("FTLL_PORT") {
             Ok(port) => port
                 .parse()
@@ -224,7 +224,11 @@ impl Local {
     }
 
     /// Takes `--port` and `--data-dir` out of `args`, if this is one of them.
-    fn take(&mut self, arg: &str, args: &mut impl Iterator<Item = String>) -> Result<bool, Failure> {
+    pub(crate) fn take(
+        &mut self,
+        arg: &str,
+        args: &mut impl Iterator<Item = String>,
+    ) -> Result<bool, Failure> {
         match arg {
             "--port" => {
                 self.port = args
@@ -246,6 +250,18 @@ impl Local {
 
     /// Links to the running commander with its local token.
     async fn link(&self, name: &str) -> Result<Link, Failure> {
+        let (link, incoming) = self.link_incoming(name).await?;
+        // Nothing arrives unasked on this link; drop notifications.
+        tokio::spawn(async move {
+            let mut incoming = incoming;
+            while incoming.next().await.is_some() {}
+        });
+        Ok(link)
+    }
+
+    // SSH bootstrap (P2)
+    /// As [`Local::link`], keeping what arrives on it: a subscription's items.
+    pub(crate) async fn link_incoming(&self, name: &str) -> Result<(Link, ftll_link::Incoming), Failure> {
         let path = self.data_dir.join(pairing::LOCAL_TOKEN);
         let token = pairing::read_local_token(&path)
             .map_err(|error| failed(format!("could not read {}: {error}", path.display())))?
@@ -271,12 +287,7 @@ impl Local {
         let (link, incoming, _) = Link::dial(stream, config)
             .await
             .map_err(|error| failed(format!("the commander on {addr} refused this: {error}")))?;
-        // Nothing arrives unasked on this link; drop notifications.
-        tokio::spawn(async move {
-            let mut incoming = incoming;
-            while incoming.next().await.is_some() {}
-        });
-        Ok(link)
+        Ok((link, incoming))
     }
 }
 
@@ -1057,6 +1068,10 @@ async fn join_iroh(
 // ftll machines
 
 pub fn machines(args: Vec<String>) -> ExitCode {
+    // SSH bootstrap (P2)
+    if matches!(args.first().map(String::as_str), Some("add" | "rm")) {
+        return finish(crate::ssh::machines(args), MACHINES_USAGE);
+    }
     finish(run_machines(args), MACHINES_USAGE)
 }
 
@@ -1154,7 +1169,7 @@ fn run_machines(args: Vec<String>) -> Result<(), Failure> {
 }
 
 /// Sends `command` on `link` and keeps the link open.
-async fn request(link: &Link, command: machine::Command) -> Result<Reply, Failure> {
+pub(crate) async fn request(link: &Link, command: machine::Command) -> Result<Reply, Failure> {
     let id = RequestId(format!(
         "cli_{}",
         pairing::base32::encode(&pairing::random::<10>())

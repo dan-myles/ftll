@@ -38,7 +38,8 @@ pub const OPENCODE_HOME: &str = "opencode";
 pub enum Listen {
     /// TCP on loopback; port 0 picks a free one.
     Port(u16),
-    /// One connection on stdin and stdout, as over SSH. The satellite stops when it closes.
+    /// The link to its commander on stdin and stdout, as a commander starts it over SSH
+    /// (`ftll machines add --ssh`). The satellite stops when it closes.
     Stdio,
     // Commander
     /// No listener of its own: clients reach this satellite only through its commander, as

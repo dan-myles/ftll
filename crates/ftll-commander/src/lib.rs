@@ -35,6 +35,7 @@
 //! - [`scheduler`]: automations: schedules, triggers and the actions they take, durable fires,
 //!   webhooks, and agents' follow-up timers.
 //! - [`setup`]: onboarding: its progress, the agent check (forwarded), importing agent setups.
+//! - [`ssh`]: adding a machine over SSH, and the machines linked over an SSH session.
 //!
 //! The commander never depends on an agent backend: it runs no model (`tests/it/dependencies.rs`).
 
@@ -71,6 +72,8 @@ pub mod server;
 pub mod setup;
 // Settings and providers
 pub mod settings;
+// SSH bootstrap (P2)
+pub mod ssh;
 pub mod tools;
 // Agents' visuals (V1)
 pub mod visual;

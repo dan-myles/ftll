@@ -34,7 +34,7 @@ pub async fn snapshot(commander: &Arc<Commander>, admin: bool) -> Result<Fleet, 
     } else {
         Vec::new()
     };
-    Ok(commander.fleet().fleet(
+    let mut fleet = commander.fleet().fleet(
         commander.name().to_owned(),
         commander.home().cloned(),
         machines,
@@ -42,7 +42,12 @@ pub async fn snapshot(commander: &Arc<Commander>, admin: bool) -> Result<Fleet, 
         devices,
         admin,
         ftll_store::now(),
-    ))
+    );
+    // SSH bootstrap (P2): adding machines is an admin's, so are its jobs.
+    if admin {
+        fleet.ssh = commander.ssh().jobs();
+    }
+    Ok(fleet)
 }
 
 fn payload(id: &RequestId, fleet: Fleet) -> Result<Payload, RpcError> {

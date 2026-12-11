@@ -140,8 +140,9 @@ update.
 | `ftll-desktop` | `apps/desktop` | The Rune app. |
 
 `ftll satellite --port 0` picks a free port and prints `ftll satellite listening on ADDR` on stdout
-once it listens. `--stdio` serves one link on stdin and stdout (as over SSH), logs to stderr, and
-stops when stdin closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it is
+once it listens. `--stdio` registers with the commander on the other end of stdin and stdout (a
+commander starts it over SSH, `ftll machines add --ssh`), logs to stderr, and stops when stdin
+closes. `ftlld`, the old daemon binary, is retired; its data folder opens as it is
 (the files keep their names, `ftlld.sqlite` and `ftlld.lock`).
 
 ## Commander

@@ -184,6 +184,11 @@ pub const SCENES: &[Scene] = &[
     ("machines-rename", crate::machines::scenes::rename),
     ("machines-picker", crate::machines::scenes::picker),
     ("machines-offline-thread", crate::machines::scenes::offline_thread),
+    // SSH bootstrap (P2)
+    ("machines-ssh", crate::machines::scenes::ssh_form),
+    ("machines-ssh-progress", crate::machines::scenes::ssh_progress),
+    ("machines-ssh-failed", crate::machines::scenes::ssh_failed),
+    ("machines-ssh-joined", crate::machines::scenes::ssh_joined),
     // Hub core
     // Motion (A1): each plays a scripted feed after it opens; `motion-` scenes end at rest.
     ("motion-sidebar", motion::sidebar),

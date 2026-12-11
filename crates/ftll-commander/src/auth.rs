@@ -848,7 +848,10 @@ pub async fn command(
         | machine::Command::Rename { .. }
         | machine::Command::Remirror { .. }
         // Dogfood follow-ups (F3)
-        | machine::Command::Reach { .. } => None,
+        | machine::Command::Reach { .. }
+        // SSH bootstrap (P2)
+        | machine::Command::SshAdd(_)
+        | machine::Command::SshRemove { .. } => None,
         machine::Command::DeviceList => Some(trust.list().map(|devices| Reply::Devices { devices })),
         machine::Command::DevicePair {
             role,

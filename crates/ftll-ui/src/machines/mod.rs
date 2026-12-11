@@ -5,6 +5,7 @@
 //!   loadout; devices waiting for approval; paired apps.
 //! - [`dialogs`]: pairing a new machine (QR and link), approving one with its phrase, revoking,
 //!   and connecting this app to another commander.
+//! - [`ssh`]: adding a machine over SSH, its steps as they go, and what to fix when it fails.
 //! - [`picker`]: which machine a new thread runs on.
 //! - [`thread`]: the open thread's machine, and what the app offers while that machine is offline.
 //!
@@ -17,6 +18,8 @@ pub mod picker;
 // Dogfood follow-ups (F3)
 pub mod reach;
 pub mod scenes;
+// SSH bootstrap (P2)
+pub mod ssh;
 pub mod thread;
 pub mod view;
 
@@ -72,6 +75,9 @@ pub struct Machines {
     // Dogfood follow-ups (F3)
     /// Who can reach the commander.
     pub reach: reach::Reach,
+    // SSH bootstrap (P2)
+    /// The "Add a machine over SSH" sheet.
+    pub ssh: Option<ssh::SshSheet>,
 }
 
 /// The pairing dialog: which kind of device, and the link once the commander made one.
@@ -95,11 +101,13 @@ pub struct Connect {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum Asked {
+pub(super) enum Asked {
     Pair,
     Approve(DeviceId),
     Revoke(DeviceId),
     Rename(MachineId),
+    // SSH bootstrap (P2)
+    Ssh(String),
 }
 
 /// The pending devices, the machines and the apps, as the screen lists them.
@@ -161,7 +169,7 @@ impl State {
         }
     }
 
-    fn ask(&mut self, command: Command, asked: Asked) -> Option<RequestId> {
+    pub(super) fn ask(&mut self, command: Command, asked: Asked) -> Option<RequestId> {
         let id = self.send(command)?;
         self.machines.asked.insert(id.clone(), asked);
         Some(id)
@@ -316,6 +324,9 @@ impl State {
             (Asked::Revoke(device), Err(error)) => {
                 m.error = Some(format!("Could not revoke {device}: {}", error.message));
             }
+            // SSH bootstrap (P2): the steps come in the fleet; only a refusal comes here.
+            (Asked::Ssh(_), Ok(_)) => {}
+            (Asked::Ssh(target), Err(error)) => self.ssh_refused(&target, error.message.clone()),
             (Asked::Rename(_), Ok(_)) => m.error = None,
             (Asked::Rename(id), Err(error)) => {
                 m.error = Some(format!("Could not rename {id}: {}", error.message));

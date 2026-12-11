@@ -83,6 +83,18 @@ pub const COMMANDS: &[(&str, Cover)] = &[
 pairing is; agents read it with `machine network`",
         ),
     ),
+    // SSH bootstrap (P2)
+    (
+        "machine.ssh_add",
+        Excluded(
+            "adding a machine signs in to it with the person's own SSH keys and runs FTLL there: a trust decision \
+about their machines, as pairing is; agents see the machines with `machine list`",
+        ),
+    ),
+    (
+        "machine.ssh_remove",
+        Excluded("unlinking a machine the person added over SSH is theirs to do, as revoking a device is"),
+    ),
     ("config.secret_set", SECRET),
     (
         "config.apply",
@@ -238,6 +250,11 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("settings.appearance", LOOK),
     ("machines.show", Action("machine", "list")),
     ("machines.pair", TRUST),
+    // SSH bootstrap (P2): the sheet that sends `machine.ssh_add`, excluded above.
+    (
+        "machines.add_ssh",
+        Excluded("opens the sheet for `machine.ssh_add`, a person's trust decision about their machines"),
+    ),
     ("machines.connect", TRUST),
     ("setup.again", ONBOARDING),
     ("swarm.start", Action("swarm", "enable")),

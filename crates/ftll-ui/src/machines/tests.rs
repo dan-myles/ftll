@@ -396,3 +396,139 @@ fn connecting_checks_the_link_then_pairs_and_only_the_latest_attempt_counts() {
     assert!(rt.state.machines.connect.is_none());
     assert_eq!(rt.state.notice.as_deref(), Some("Connected to the commander hq."));
 }
+
+// SSH bootstrap (P2)
+/// The add-over-SSH sheet: a typed host, the install toggle, Return to add, the commander's steps
+/// as they arrive, a failure that says what to fix, Return to try again, a refusal back in the
+/// form, and Escape to close.
+#[test]
+fn adding_over_ssh_follows_the_commanders_steps_and_a_failure_says_what_to_fix() {
+    use ftll_protocol::machine::{SshFailure, SshJob, SshLine, SshProblem, SshStep, StepState};
+
+    let (mut rt, recorder) = runtime(scenes::screen);
+    press(&mut rt, "add-ssh");
+    assert!(rt.find("ssh-dialog").is_some());
+    // A target `ssh` would read as an option says so at once, and nothing goes.
+    rt.click("ssh-target");
+    rt.paste("-oProxyCommand=sh");
+    rt.frame(1.0 / 60.0);
+    key(&mut rt, Key::Enter);
+    let sheet = rt.state.machines.ssh.as_ref().unwrap();
+    assert!(
+        sheet.error.as_deref().is_some_and(|e| e.contains("dash")),
+        "{:?} {:?}",
+        sheet.target.text,
+        sheet.error
+    );
+    assert!(rt.find("ssh-error").is_some());
+    assert!(recorder.sent.lock().unwrap().is_empty());
+
+    rt.update(|s: &mut State, _| s.machines.ssh.as_mut().unwrap().target = TextEdit::default());
+    rt.frame(1.0 / 60.0);
+    rt.click("ssh-target");
+    rt.paste("dan@forge.lan");
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, "ssh-install");
+    assert!(text(&rt, "ssh-install-detail").is_some_and(|d| d.contains("dials back on its own")));
+    key(&mut rt, Key::Enter);
+    assert_eq!(
+        last(&recorder),
+        Command::Machine(machine::Command::SshAdd(machine::SshAdd {
+            target: "dan@forge.lan".into(),
+            install: true,
+            name: None,
+            dir: None,
+        }))
+    );
+    assert!(rt.find("ssh-steps").is_some(), "the steps replace the form");
+
+    // The commander's steps arrive in the fleet.
+    let job = |steps: Vec<SshLine>, failure: Option<SshFailure>| SshJob {
+        target: "dan@forge.lan".into(),
+        install: true,
+        steps,
+        machine: Some("forge".into()),
+        done: failure.is_some(),
+        failure,
+        started: 1,
+    };
+    let line = |step, state, text: &str| SshLine {
+        step,
+        state,
+        text: text.into(),
+        transfer: None,
+    };
+    let arrive = |rt: &mut Runtime<State>, job: SshJob| {
+        let mut fleet = scenes::fleet();
+        fleet.ssh = vec![job];
+        rt.update(move |s: &mut State, _| scenes::with_fleet(s, fleet));
+        rt.frame(1.0 / 60.0);
+    };
+    arrive(
+        &mut rt,
+        job(
+            vec![
+                line(
+                    SshStep::Reach,
+                    StepState::Done,
+                    "Reached forge.lan, which runs Linux x86_64",
+                ),
+                line(SshStep::Copy, StepState::Running, "Copying ftll 0.1.0"),
+            ],
+            None,
+        ),
+    );
+    assert!(rt.find("ssh-step-1").is_some());
+    assert_eq!(text(&rt, "ssh-head").as_deref(), Some("Adding dan@forge.lan"));
+    arrive(
+        &mut rt,
+        job(
+            vec![line(SshStep::Reach, StepState::Failed, "Reaching dan@forge.lan")],
+            Some(SshFailure {
+                problem: SshProblem::AuthRefused,
+                message: "forge.lan refused the login.".into(),
+                fix: "Check that this works in a terminal:".into(),
+                run: vec!["ssh dan@forge.lan".into()],
+                said: Some("Permission denied (publickey).".into()),
+            }),
+        ),
+    );
+    assert!(text(&rt, "ssh-fix").is_some_and(|f| f.contains("works in a terminal")));
+    assert!(
+        rt.find("ssh-run").is_some(),
+        "the command to run, on a line of its own"
+    );
+    assert!(rt.find("ssh-said").is_some());
+
+    // Return tries again; the old failure isn't this try's outcome.
+    key(&mut rt, Key::Enter);
+    assert_eq!(recorder.sent.lock().unwrap().len(), 2);
+    assert!(
+        rt.find("ssh-failure").is_none(),
+        "the earlier failure is not shown for this try"
+    );
+    // The commander refuses this one: back to the form, saying why.
+    let request: RequestId = "r2".into();
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Failed {
+            request,
+            command: None,
+            error: RpcError::new(
+                ftll_protocol::ErrorCode::Forbidden,
+                "This device may not add machines.",
+            ),
+        })
+    });
+    rt.frame(1.0 / 60.0);
+    let error = rt
+        .state
+        .machines
+        .ssh
+        .as_ref()
+        .and_then(|sheet| sheet.error.clone());
+    assert!(error.is_some_and(|e| e.contains("may not add machines")));
+    assert!(rt.find("ssh-error").is_some());
+    assert!(rt.find("ssh-target").is_some());
+    key(&mut rt, Key::Escape);
+    assert!(rt.find("ssh-dialog").is_none());
+}

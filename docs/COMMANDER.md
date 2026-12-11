@@ -933,7 +933,7 @@ ftll satellite --stdio          a satellite speaking the link on stdin/stdout (f
 
 ftll pair [--role client|satellite] [--ttl 15m] [--scopes ...]   print a pairing link and QR
 ftll join <ftll://link>         pair this machine as a satellite and remember the commander
-ftll machines [add --ssh user@host | rm ID | status]
+ftll machines [add --ssh user@host [--install] | rm ID | status]
 ftll devices [approve ID | revoke ID]
 
 ftll service install [--role up|commander|satellite] | uninstall | status | logs
@@ -951,6 +951,42 @@ ftll call TOOL '{json}' | ftll tools  every agent tool from the shell (M1; `ftll
   `~/.ftll/bin/` if it is missing or older, then either runs the link over `ssh … ftll satellite
   --stdio`, or (`--install`) runs `ftll join` and `ftll service install` there so the satellite
   dials back on its own and survives the SSH session.
+
+  As built (unit P2, `ftll_commander::ssh`, protocol 46):
+
+  - **The commander does it** (`machine.ssh_add`, admin), so `ftll machines add --ssh`, the
+    Machines screen's "Add over SSH" sheet and onboarding's "Add another machine" add machines
+    the same way, and a machine linked over SSH stays linked after the CLI exits. An add is a
+    job, one per target at a time (a second add of the same target joins it); its steps and
+    outcome ride `subscribe_fleet` as `Fleet::ssh`. The CLI prints them as they end.
+  - **The system `ssh`**, in batch mode with the user's config, agent and known hosts
+    (`-o BatchMode=yes ConnectTimeout=10 RemoteCommand=none RequestTTY=no ServerAliveInterval=15`,
+    after T3's `packages/ssh`). It never asks for a password or a host key; FTLL stores no key
+    or password. Every session runs a fixed `sh -c` script with its inputs as positional
+    arguments; the pairing link for `--install` goes on stdin.
+  - **Copy by checksum.** One probe session says the system (`uname`), the host name, the name
+    its FTLL already goes by, and the SHA-256 and version of `<data>/bin/ftll`. A different
+    checksum copies the build for that system (this commander's own binary, or
+    `bin/ftll-<os>-<arch>` in the commander's folder) on stdin, checked there and renamed into
+    place. A newer `ftll` there is left alone and the add fails.
+  - **Linked over SSH** (the default): `ssh … ftll satellite --stdio --name N`. The satellite
+    registers with the commander on the other end of its stdin and stdout (`--stdio` no longer
+    serves a client); the commander trusts it as the SSH user and only as `N`. The session is
+    opened again with backoff (1 s doubling to 60 s) when it drops, and kept in `ssh.json` in
+    the commander's folder once the machine first joined, so a restart links it again.
+    `machine.ssh_remove` (`ftll machines rm N`) stops it. Its route is `ssh`.
+  - **Installed** (`--install`): the commander makes a satellite pairing link, and the session
+    runs `ftll join` and `ftll service install --role satellite` there (label
+    `dev.ftll.satellite`, or `dev.ftll.satellite.<hash>` for a data folder other than `~/.ftll`,
+    so it never replaces the machine's main one). The machine dials back as a paired device.
+  - **Clear failures** (`SshProblem`): unreachable (unknown name, refused, no answer), login
+    refused, unknown or changed host key, an unsupported system, no build for that system, a
+    newer `ftll` there, a name another machine of the fleet has, and never joining; each with
+    what to do and what `ssh` said.
+  - **Agents** can't add or unlink machines: like pairing, it is a person's trust decision
+    (`ftll_mcp::coverage`).
+  - `--listen tailscale` needs nothing more: C3 and F3 bind the tailnet address, and an SSH link
+    doesn't need the commander reachable at all, since the commander dials out.
 - The app's first run: connect to `127.0.0.1:7420`; if nothing answers, start the embedded
   `ftll up` detached (as it starts `ftlld` today). "Connect to a commander…" takes a pairing link
   instead, and the app then runs nothing locally.

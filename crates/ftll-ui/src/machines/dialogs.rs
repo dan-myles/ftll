@@ -23,6 +23,8 @@ impl State {
             || m.revoke.is_some()
             || m.connect.is_some()
             || m.picker.is_some()
+            // SSH bootstrap (P2)
+            || m.ssh.is_some()
     }
 
     /// Closes whichever dialog is open, as Escape or a press outside does.
@@ -33,6 +35,8 @@ impl State {
         m.revoke = None;
         m.connect = None;
         m.picker = None;
+        // SSH bootstrap (P2)
+        m.ssh = None;
     }
 
     fn admit_machines(&mut self) {
@@ -338,7 +342,9 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         .or_else(|| pair(s, th))
         .or_else(|| approve(s, th))
         .or_else(|| revoke(s, th))
-        .or_else(|| connect(s, th));
+        .or_else(|| connect(s, th))
+        // SSH bootstrap (P2)
+        .or_else(|| super::ssh::view(s, th));
     Some(widgets::sheet(
         th,
         "machines-dialog",
@@ -364,6 +370,11 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Enter if s.machines.approve.is_some() => {
             s.approve();
+            true
+        }
+        // SSH bootstrap (P2): the field submits on its own; this is Return everywhere else.
+        Key::Enter if s.machines.ssh.is_some() => {
+            s.ssh_return();
             true
         }
         _ => false,

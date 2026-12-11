@@ -10,7 +10,7 @@ FTLL is written in Rust on [Rune](https://github.com/anomalyco/rune), Anomaly's 
 > went through onboarding, a custom-endpoint account, worktree threads with approvals and agent
 > questions, commit and push with model-written messages, forks, `/clear`, search, terminals, a
 > second satellite, agent charts and a swarm's Board. Not there yet: no notarized download or
-> auto-update, other machines need `--listen lan` or `--listen tailscale` by hand, project
+> auto-update, project
 > scripts and file attachments on agent questions are missing. [docs/PARITY.md](docs/PARITY.md)
 > tracks parity with T3 Code row by row.
 

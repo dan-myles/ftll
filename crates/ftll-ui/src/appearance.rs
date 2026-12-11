@@ -114,6 +114,8 @@ impl State {
             || self.onboarding.open && self.onboarding.live()
             // Dreaming (H8): a dream drifting over the Memory tab (A1 drew it).
             || crate::hub::dreams::live(self)
+            // SSH bootstrap (P2): an add over SSH under way in its sheet.
+            || crate::machines::ssh::live(self)
     }
 
     /// The design's share of the app's poll. True when something it draws changed.

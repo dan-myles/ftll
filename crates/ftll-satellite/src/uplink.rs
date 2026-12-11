@@ -148,6 +148,32 @@ impl<B: Backend> Session for Commander<B> {
     }
 }
 
+// SSH bootstrap (P2)
+/// Registers with the commander on the other end of `stream` (this process's stdin and stdout,
+/// when a commander started `ftll satellite --stdio` over SSH) and serves it until the link ends.
+/// The commander trusts the link as the SSH user that started this process, so it carries no
+/// credential, and there is nothing to dial again: the commander opens a new session instead.
+pub async fn run_stream<B: Backend>(server: Arc<Server<B>>, stream: Stream) -> Result<(), LinkError> {
+    let (link, incoming, welcome) = Link::dial(stream, link_config(&server)).await?;
+    let mut session = Commander {
+        server,
+        heartbeat: HEARTBEAT,
+        iroh: None,
+    };
+    session.resume(&link, &welcome, None).await?;
+    session.serve(link.clone(), incoming).await;
+    match link.error() {
+        Some(LinkError::Closed(reason))
+            if reason.starts_with("the other side said goodbye")
+                || reason.starts_with("the other side hung up") =>
+        {
+            Ok(())
+        }
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
 /// This side of the uplink.
 pub fn link_config<B: Backend>(server: &Server<B>) -> LinkConfig {
     let mut config = LinkConfig::new(Role::Satellite, server.machine.as_str());

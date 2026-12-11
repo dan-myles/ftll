@@ -132,7 +132,10 @@ fn command_scope(command: &Command) -> Scope {
             // Recovery
             | machine::Command::Remirror { .. }
             // Dogfood follow-ups (F3)
-            | machine::Command::Reach { .. } => Scope::Admin,
+            | machine::Command::Reach { .. }
+            // SSH bootstrap (P2)
+            | machine::Command::SshAdd(_)
+            | machine::Command::SshRemove { .. } => Scope::Admin,
         },
         // Loadouts: reading needs `read`; changing loadouts, assignments or secrets needs `admin`.
         Command::Config(command) if command.changes() => Scope::Admin,

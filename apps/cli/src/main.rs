@@ -8,7 +8,7 @@
 //! ftll pair [--role satellite|client] [--scopes …] [--ttl 15m] [--host H] [--port N] [--data-dir D]
 //! ftll join <ftll://link | host:port> [--role satellite|client] [--name N] [--data-dir D]
 //! ftll devices [list | approve ID | revoke ID] [--port N] [--data-dir D]
-//! ftll machines [list | remirror MACHINE] [--port N] [--data-dir D]
+//! ftll machines [list | remirror MACHINE | add --ssh USER@HOST [--install] | rm MACHINE] [--port N] [--data-dir D]
 //! ftll service install [--role up|commander|satellite] [--label L] [--data-dir D] [-- FLAGS…] | uninstall | status | logs
 //! ftll doctor [--port N] [--data-dir D] [--opencode-bin P] [--label L] [--app P]
 //! ftll loadout list | show | new | edit | add | rm | assign | unassign | resolve | status | sync | import | export | apply-dir
@@ -39,6 +39,8 @@ mod secret;
 mod service;
 mod settings;
 mod shell_path;
+// SSH bootstrap (P2)
+mod ssh;
 mod trust;
 mod up;
 
@@ -59,7 +61,7 @@ commands:
   pair        print a one-time link (and QR code) that pairs another machine or app with this commander
   join        pair this machine with a commander, from the link `ftll pair` printed there
   devices     list, approve or revoke the machines and apps paired with this commander
-  machines    list this commander's machines and how each link travels: direct, LAN or relayed
+  machines    list this commander's machines and how each link travels, or add one over SSH
   service     run up, a commander or a satellite as a launchd or systemd user service
   doctor      check that this machine can run FTLL
   loadout     agent config (MCP servers, skills, agents, rules) kept on the commander and pushed to every machine
@@ -76,7 +78,7 @@ ftll commander [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--nam
 ftll pair [--role satellite|client] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--transport iroh|tcp] [--port N] [--data-dir PATH]
 ftll join <ftll://link | host:port> [--role satellite|client] [--name NAME] [--data-dir PATH]
 ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--port N] [--data-dir PATH]
-ftll machines [list | remirror MACHINE] [--port N] [--data-dir PATH]
+ftll machines [list | remirror MACHINE | add --ssh [USER@]HOST[:PORT] [--install] [--name NAME] [--remote-dir PATH] | rm MACHINE] [--port N] [--data-dir PATH]
 ftll up [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]
 ftll service install [--role up|commander|satellite] [--label LABEL] [--data-dir PATH] [-- ROLE FLAGS…] | uninstall | status | logs [-f]
 ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [--app PATH]

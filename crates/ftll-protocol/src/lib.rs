@@ -160,7 +160,9 @@ use serde::{Deserialize, Serialize};
 /// (`Role::Dream`).
 /// 46: named swarms (captains): `captain.*` commands, events and Drive replies, `Hubs::captains`,
 /// the `captain` and `crew` context roles, and the `thread_waiting` inbox kind.
-pub const PROTOCOL_VERSION: u32 = 46;
+/// 47: adding a machine over SSH: `machine.ssh_add` and `machine.ssh_remove`, `Fleet::ssh` with
+/// its jobs, and `Route::Ssh`.
+pub const PROTOCOL_VERSION: u32 = 47;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

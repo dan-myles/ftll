@@ -84,6 +84,9 @@ pub enum Route {
     RelayedCommander,
     /// Through n0's free public relays.
     RelayedN0,
+    // SSH bootstrap (P2)
+    /// Over an SSH session the commander keeps open (`ftll machines add --ssh`).
+    Ssh,
 }
 
 impl Route {
@@ -95,6 +98,8 @@ impl Route {
             Route::Relayed => "relayed",
             Route::RelayedCommander => "relayed via the commander",
             Route::RelayedN0 => "relayed via n0",
+            // SSH bootstrap (P2)
+            Route::Ssh => "over ssh",
         }
     }
 }
@@ -347,6 +352,206 @@ pub enum Command {
     /// [`crate::Reply::Network`] as it is after the change. Needs `admin`.
     #[serde(rename = "machine.reach")]
     Reach { reach: Reach },
+    // SSH bootstrap (P2)
+    /// Add the machine `target` names over SSH: copy `ftll` there, then link it over the SSH
+    /// session, or install a service there that dials back by itself. Replies
+    /// [`crate::Reply::Accepted`] once it has started (or joined the add already running for the
+    /// same target); its steps and outcome arrive in [`Fleet::ssh`]. Needs `admin`.
+    #[serde(rename = "machine.ssh_add")]
+    SshAdd(SshAdd),
+    /// Stop linking `machine` over SSH: the session closes and the commander stops opening it
+    /// again. Its threads stay readable. Replies [`crate::Reply::Accepted`]. Needs `admin`.
+    #[serde(rename = "machine.ssh_remove")]
+    SshRemove { machine: MachineId },
+}
+
+// SSH bootstrap (P2)
+/// The longest SSH target, in bytes.
+pub const MAX_SSH_TARGET: usize = 255;
+/// The longest remote data folder, in bytes.
+pub const MAX_SSH_DIR: usize = 1024;
+/// How many finished adds a fleet keeps showing.
+pub const MAX_SSH_JOBS: usize = 8;
+
+/// A machine to add over SSH.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SshAdd {
+    /// What `ssh` takes: `user@host`, `host`, or a `Host` from the SSH config; `:port` at the end
+    /// picks a port.
+    pub target: String,
+    /// Install a user service there that dials back on its own and survives the SSH session,
+    /// instead of linking over the session.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub install: bool,
+    /// The name it joins as; the name its FTLL already goes by, else its host name, when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Its data folder there; `~/.ftll` when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+}
+
+/// Reads an SSH target: `[user@]host[:port]`, an SSH config alias, or `[v6 address]:port`.
+/// Returns what `ssh` is given and the port, if one was named.
+pub fn ssh_target(target: &str) -> Result<(String, Option<u16>), String> {
+    let target = target.trim();
+    if target.is_empty() {
+        return Err("Type the machine as user@host.".into());
+    }
+    if target.len() > MAX_SSH_TARGET {
+        return Err(format!("An SSH target is at most {MAX_SSH_TARGET} characters."));
+    }
+    if target.starts_with('-') {
+        return Err("An SSH target can't start with a dash.".into());
+    }
+    if target
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || "'\"`$;&|<>()\\".contains(c))
+    {
+        return Err("An SSH target is user@host, with no spaces or shell characters.".into());
+    }
+    let (user, host) = match target.rsplit_once('@') {
+        Some((user, host)) if !user.is_empty() => (Some(user), host),
+        Some(_) => return Err("Give a user before the @, or leave it out.".into()),
+        None => (None, target),
+    };
+    let (host, port) = if let Some(rest) = host.strip_prefix('[') {
+        let (address, after) = rest
+            .split_once(']')
+            .ok_or_else(|| "An address in brackets needs its closing ].".to_owned())?;
+        match after.strip_prefix(':') {
+            Some(port) => (address, Some(port)),
+            None if after.is_empty() => (address, None),
+            None => return Err("After ] comes only :port.".into()),
+        }
+    } else {
+        match host.rsplit_once(':') {
+            // More than one colon: a bare IPv6 address, with no port.
+            Some((before, _)) if before.contains(':') => (host, None),
+            Some((before, port)) => (before, Some(port)),
+            None => (host, None),
+        }
+    };
+    if host.is_empty() {
+        return Err("Give a host after the @.".into());
+    }
+    let port = match port {
+        Some(port) => Some(
+            port.parse::<u16>()
+                .ok()
+                .filter(|port| *port > 0)
+                .ok_or_else(|| format!("{port} is not a port."))?,
+        ),
+        None => None,
+    };
+    Ok((
+        match user {
+            Some(user) => format!("{user}@{host}"),
+            None => host.to_owned(),
+        },
+        port,
+    ))
+}
+
+/// One add over SSH, as the Machines screen follows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshJob {
+    /// The target as it was asked for; one add runs per target at a time.
+    pub target: String,
+    pub install: bool,
+    /// The steps so far, in order; the last one is running until the add ends.
+    pub steps: Vec<SshLine>,
+    /// The machine it joins as, once known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<MachineId>,
+    /// Whether it ended: online, or failed with [`SshJob::failure`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub done: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<SshFailure>,
+    pub started: Millis,
+}
+
+/// A step of an add over SSH.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SshStep {
+    /// Reaching the machine and finding its system and what FTLL it has.
+    Reach,
+    /// Copying `ftll` there.
+    Copy,
+    /// Opening the link over the SSH session.
+    Link,
+    /// Pairing it and installing its service.
+    Install,
+    /// Waiting for it to register with the commander.
+    Online,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    Running,
+    Done,
+    Failed,
+}
+
+/// One step and what it said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshLine {
+    pub step: SshStep,
+    pub state: StepState,
+    /// What it does or did, in a sentence: "Copied ftll 0.1.0 for linux x86_64 (41 MB)".
+    pub text: String,
+    /// How far a copy has got, while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer: Option<Transfer>,
+}
+
+/// Bytes of a copy sent so far, of all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Transfer {
+    pub sent: u64,
+    pub total: u64,
+}
+
+/// Why an add over SSH failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SshProblem {
+    /// No answer: a wrong name, no network, or nothing listening for SSH.
+    Unreachable,
+    /// The machine refused the login.
+    AuthRefused,
+    /// SSH can't vouch for the machine's host key.
+    HostKey,
+    /// FTLL doesn't run on that system.
+    UnsupportedPlatform,
+    /// No `ftll` build for that system here to copy.
+    NoBinary,
+    /// The `ftll` there is newer than this commander's.
+    RemoteNewer,
+    /// Another machine in the fleet goes by the same name.
+    NameTaken,
+    /// It linked or installed, but never registered.
+    NeverOnline,
+    Other,
+}
+
+/// A failed add: what went wrong and what to do about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SshFailure {
+    pub problem: SshProblem,
+    /// What went wrong, in a sentence.
+    pub message: String,
+    /// What to do about it, in a sentence; it introduces [`SshFailure::run`] when there is any.
+    pub fix: String,
+    /// Commands to run in a terminal, in order, one each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub run: Vec<String>,
+    /// The last of what `ssh` or the machine said, when it said something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
 }
 
 /// What happened to the registry, in the commander's log.
@@ -638,6 +843,10 @@ pub struct Fleet {
     /// Whether this client may pair, approve, revoke and rename.
     #[serde(default)]
     pub admin: bool,
+    // SSH bootstrap (P2)
+    /// Adds over SSH, running and lately finished, newest last; only for an `admin` client.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssh: Vec<SshJob>,
 }
 
 impl Fleet {

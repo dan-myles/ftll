@@ -123,9 +123,13 @@ fn head(s: &State, th: &Theme) -> El {
             .on_press(State::open_connect),
     );
     if admin {
-        actions = actions.child(
-            theme::button(th, "pair-machine", "Pair a machine", Tone::Primary).on_press(State::pair_machine),
-        );
+        actions = actions
+            // SSH bootstrap (P2)
+            .child(theme::button(th, "add-ssh", "Add over SSH", Tone::Secondary).on_press(State::open_ssh))
+            .child(
+                theme::button(th, "pair-machine", "Pair a machine", Tone::Primary)
+                    .on_press(State::pair_machine),
+            );
     }
     row()
         .key("machines-head")
@@ -239,6 +243,8 @@ pub fn route_words(route: Route) -> &'static str {
         Route::Relayed => "Relayed",
         Route::RelayedCommander => "Relayed through the commander",
         Route::RelayedN0 => "Relayed through n0",
+        // SSH bootstrap (P2)
+        Route::Ssh => "Over SSH",
     }
 }
 
