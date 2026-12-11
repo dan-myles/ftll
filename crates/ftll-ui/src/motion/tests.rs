@@ -86,6 +86,17 @@ fn beats_are_the_changes_a_user_sees_happen() {
     assert!(!super::beat(&store, &queue()));
     store.apply(queue());
     assert!(super::beat(&store, &queue()));
+    // Export, import, backup (P3): the backups listed again move; their first listing doesn't.
+    let backups = || Update::Replied {
+        request: ftll_protocol::RequestId("r1".into()),
+        reply: ftll_protocol::Reply::Backup(ftll_protocol::backup::Reply::Status {
+            status: Default::default(),
+        }),
+    };
+    let mut s = State::default();
+    assert!(!super::ui_beat(&s, &backups()));
+    s.settings.backups.status = Some(Default::default());
+    assert!(super::ui_beat(&s, &backups()));
 }
 
 /// Plays a scene's script to its end and 1.5 s past it (springs land well inside that); returns

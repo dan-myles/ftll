@@ -88,17 +88,23 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
 }
 
 /// A beat in what the app keeps beside the store: a swarm's artifacts listed again while the tab
-/// already shows them (an agent published, a comment came in). The first listing lands at once.
-fn ui_beat(s: &State, update: &Update) -> bool {
+/// already shows them (an agent published, a comment came in), and the commander's backups
+/// listed again while Settings shows them (a backup taken: its row rises in, "Backing up" gives
+/// the button back). The first listing lands at once.
+pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     use ftll_protocol::Reply;
     use ftll_protocol::hub::artifact::Reply as Artifacts;
-    matches!(
-        update,
-        Update::Replied {
-            reply: Reply::Artifact(Artifacts::Listing { .. } | Artifacts::Artifact { .. }),
-            ..
+    let Update::Replied { reply, .. } = update else {
+        return false;
+    };
+    match reply {
+        Reply::Artifact(Artifacts::Listing { .. } | Artifacts::Artifact { .. }) => {
+            s.hub.artifacts.listing.is_some()
         }
-    ) && s.hub.artifacts.listing.is_some()
+        // Export, import, backup (P3)
+        Reply::Backup(_) => s.settings.backups.status.is_some(),
+        _ => false,
+    }
 }
 
 /// What the app keeps for motion: a scene's scripted feed, and the prototypes.

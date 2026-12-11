@@ -256,3 +256,28 @@ pub fn batch_settled(s: &mut State) {
     crate::hub::scenes::page(s);
     s.motion.batch = Some(BatchRun::at(60.0));
 }
+
+/// Export, import, backup (P3): "Back up now" gives way to "Backing up" in place, then the
+/// commander's next listing brings the new backup's row in at the top of the kept list.
+pub fn backup(s: &mut State) {
+    crate::settings::scenes::backups(s);
+    s.motion.play(Feed::new(vec![
+        (0.3, Step::Act(backup_running)),
+        (1.2, Step::Act(backup_taken)),
+    ]));
+}
+
+fn backup_running(s: &mut State) {
+    s.settings.backups.status = Some(crate::settings::scenes::backups_status(true, None));
+}
+
+fn backup_taken(s: &mut State) {
+    let mut status = crate::settings::scenes::backups_status(false, None);
+    let mut new = status.backups[0].clone();
+    new.name = "20251206-094640-manual".into();
+    new.at = crate::scenes::SCENE_EPOCH + 4 * 3_600_000;
+    new.bytes = 49_020_928;
+    status.backups.insert(0, new);
+    status.backups.truncate(status.keep as usize);
+    s.settings.backups.status = Some(status);
+}

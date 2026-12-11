@@ -380,7 +380,7 @@ pub fn machines_fixed(s: &mut State) {
 
 // Export, import, backup (P3)
 
-fn backups_status(running: bool, error: Option<&str>) -> ftll_protocol::backup::Status {
+pub(crate) fn backups_status(running: bool, error: Option<&str>) -> ftll_protocol::backup::Status {
     use ftll_protocol::backup::{Backup, Reason, Status};
     // The scene clock is SCENE_EPOCH + 4 h: 2025-12-06 09:46:40 UTC. Each name is its time in UTC.
     let now = SCENE_EPOCH + 4 * 3_600_000;

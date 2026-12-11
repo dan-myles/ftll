@@ -197,6 +197,8 @@ pub const SCENES: &[Scene] = &[
     ("motion-approval", motion::approval),
     ("motion-onboarding", motion::onboarding),
     ("motion-named-swarm", motion::named_swarm),
+    // Export, import, backup (P3)
+    ("motion-backup", motion::backup),
     // Dreaming (H8): real runs through A1's parts.
     ("motion-dream", crate::hub::dreams::scenes::motion),
     ("motion-batch", motion::batch),
