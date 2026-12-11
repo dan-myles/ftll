@@ -14,6 +14,8 @@
 
 // Board
 pub mod board;
+// Dreaming (H8)
+pub mod dream;
 // Artifacts (H5)
 pub mod artifact;
 pub mod inbox;

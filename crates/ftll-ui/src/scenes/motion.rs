@@ -1,7 +1,7 @@
 //! Motion scenes (A1): a screen, then a scripted feed of what a commander would send, so a
 //! strip or a test sees each beat move (`cargo desktop -- --scene motion-sidebar --strip ...`).
-//! Every feed ends, and the window rests after its last beat. The dream and the batch run their
-//! prototypes on fake timelines (docs/DESIGN.md §20.4).
+//! Every feed ends, and the window rests after its last beat. The batch runs its prototype on a
+//! fake timeline (docs/DESIGN.md §20.4); the dream (H8) plays real runs, in `hub::dreams::scenes`.
 
 use ftll_client::{Topic, Update};
 use ftll_protocol::{
@@ -9,7 +9,7 @@ use ftll_protocol::{
 };
 
 use crate::app::State;
-use crate::motion::prototype::{BatchRun, DreamRun};
+use crate::motion::prototype::BatchRun;
 use crate::motion::{Feed, Step, event};
 
 fn status(seq: u64, thread: &str, status: ThreadStatus) -> Step {
@@ -220,18 +220,6 @@ pub fn onboarding(s: &mut State) {
     crate::onboarding::scenes::agent_ready(s);
     s.motion
         .play(Feed::new(vec![(0.3, Step::Act(|s| s.onboarding_continue()))]));
-}
-
-/// A swarm dreaming over its memory, from its first file to its last revision.
-pub fn dream(s: &mut State) {
-    crate::hub::memory::scenes::rules(s);
-    s.motion.dream = Some(DreamRun::at(0.0));
-}
-
-/// The dream once it has ended: the band holds still, every revision settled.
-pub fn dream_settled(s: &mut State) {
-    crate::hub::memory::scenes::rules(s);
-    s.motion.dream = Some(DreamRun::at(60.0));
 }
 
 /// A swarm's batch filling in as its agents land, then settling to a line.

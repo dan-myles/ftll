@@ -31,6 +31,9 @@ pub fn context(core: &Core, machine: &MachineId, thread: &ThreadId) -> crate::Re
     };
     let role = if pm_project(conn, thread)?.as_ref() == Some(&row.project) {
         Role::Pm
+    // Dreaming (H8)
+    } else if super::dream::tool::worker_of(conn, &row.project, thread)?.is_some() {
+        Role::Dream
     } else if worker_project(conn, thread)?.as_ref() == Some(&row.project) {
         Role::Worker
     } else {
@@ -64,6 +67,14 @@ pub fn context(core: &Core, machine: &MachineId, thread: &ThreadId) -> crate::Re
         Role::Member => head.push_str(&format!(
             "Role: a thread in this project. Its orchestrator is thread {pm}.\n"
         )),
+        // Dreaming (H8)
+        Role::Dream => {
+            head.push_str(ftll_protocol::hub::dream::DREAM_LINE);
+            head.push_str(
+                "\nYou consolidate this swarm's memory, as your brief says: read with dream_inputs, write facts and \
+                 topics with project_memory, end with dream_finish.\n",
+            );
+        }
     }
     // Memory (H2)
     head.push_str(&super::memory::preview(conn, &row.project)?);

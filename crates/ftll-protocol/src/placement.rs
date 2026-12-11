@@ -244,6 +244,8 @@ impl MachineCommand {
             C::Artifact(_) => Target::Commander,
             // Projects and scripts: a thread's or project's, or a clone's machine.
             C::Repo(command) => command.target(),
+            // Dreaming (H8)
+            C::Dream(_) => Target::Commander,
         }
     }
 }

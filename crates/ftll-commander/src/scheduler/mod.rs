@@ -861,18 +861,58 @@ pub async fn run(commander: Weak<Commander>) {
         let planned = strong
             .with(move |inner| {
                 let now = inner.core.now();
-                fire::plan(&mut inner.core, now).map(|plan| (plan, now))
+                let plan = fire::plan(&mut inner.core, now)?;
+                // Dreaming (H8): dreams' triggers and steps, on this one timer.
+                let dreams = crate::hub::dream::plan(&mut inner.core, now)?;
+                Ok::<_, crate::Error>((plan, dreams, now))
             })
             .await;
         let mut sleep = IDLE;
         match planned {
-            Ok((plan, now)) => {
+            Ok((plan, dreams, now)) => {
                 if plan.changed {
                     signal.bump();
                 }
                 if let Some(next) = plan.next {
                     let wait = u64::try_from((next - now).max(0)).unwrap_or_default();
                     sleep = sleep.min(Duration::from_millis(wait));
+                }
+                // Dreaming (H8)
+                if dreams.changed {
+                    strong.hub_signal().bump();
+                }
+                if let Some(next) = dreams.next {
+                    let wait = u64::try_from((next - now).max(0)).unwrap_or_default();
+                    sleep = sleep.min(Duration::from_millis(wait));
+                }
+                for job in dreams.jobs {
+                    let key = job.key();
+                    {
+                        let mut doing = doing.lock().unwrap_or_else(PoisonError::into_inner);
+                        if doing.running.contains(&key) {
+                            continue;
+                        }
+                        if let Some(at) = doing.later.get(&key) {
+                            if *at > Instant::now() {
+                                sleep = sleep.min(*at - Instant::now());
+                                continue;
+                            }
+                            doing.later.remove(&key);
+                        }
+                        doing.running.insert(key.clone());
+                    }
+                    let (commander, doing, signal) = (strong.clone(), doing.clone(), signal.clone());
+                    tokio::spawn(async move {
+                        let went = crate::hub::dream::tool::execute(&commander, job).await;
+                        {
+                            let mut held = doing.lock().unwrap_or_else(PoisonError::into_inner);
+                            held.running.remove(&key);
+                            if !went {
+                                held.later.insert(key, Instant::now() + BACKOFF);
+                            }
+                        }
+                        signal.bump();
+                    });
                 }
                 for job in plan.jobs {
                     let key = job.key().to_owned();

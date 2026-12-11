@@ -356,7 +356,8 @@ pub const MEMORY_SPEC: ToolSpec = spec(
     MEMORY,
     "A swarm's memory files, for agents outside FTLL (threads use project_memory). `list`, `read` \
 (`path`, `revision`), `history`, `diff`, and as the user: `write` (`text`, `expected_revision`), `revert`, \
-`habit`, `request_open`, `request_set`. Every action takes `project`.",
+`habit`, `request_open`, `request_set`. Dreams: `dream_list`, and as the user `dream` (start one now), \
+`dream_configure` (`config`), `dream_revert` (`run`). Every action takes `project`.",
     memory_schema,
 );
 
@@ -375,6 +376,9 @@ fn memory_schema() -> Value {
             "habit_action",
             "request",
             "open",
+            // Dreaming (H8)
+            "run",
+            "config",
         ],
     )
 }

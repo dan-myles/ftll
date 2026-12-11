@@ -16,6 +16,8 @@ pub mod artifacts;
 pub mod automation;
 // Board
 pub mod board;
+// Dreaming (H8)
+pub mod dreams;
 pub mod keys;
 // Memory (H2)
 pub mod memory;
@@ -64,6 +66,8 @@ pub struct HubUi {
     pub board: board::BoardUi,
     // Artifacts (H5)
     pub artifacts: artifacts::ArtifactsUi,
+    // Dreaming (H8)
+    pub dreams: dreams::DreamsUi,
 }
 
 impl State {
@@ -77,6 +81,8 @@ impl State {
     pub(crate) fn hub_sync(&mut self) {
         // Memory (H2)
         self.memory_sync();
+        // Dreaming (H8)
+        self.dreams_sync();
         // Artifacts (H5)
         self.artifacts_sync();
         let hubs = &self.store.hubs;

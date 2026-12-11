@@ -980,6 +980,49 @@ pub fn apply(core: &Core, signed: &Signed<'_>, change: Change) -> Result<Outcome
     }
 }
 
+// Dreaming (H8)
+/// Makes `path` what it was at revision `to` (empty for 0: a file that didn't exist then), from
+/// `expected`, as a new revision noted `note`: a dream's revert. A request id seen before gets its
+/// first outcome back.
+pub fn put_back(
+    core: &Core,
+    signed: &Signed<'_>,
+    path: &str,
+    to: u64,
+    expected: u64,
+    note: String,
+) -> Result<Outcome, Refused> {
+    let conn = core.conn();
+    let kept: Option<String> = conn
+        .query_row(
+            "SELECT outcome FROM memory_receipts WHERE request = ?1",
+            [signed.request],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(kept) = kept {
+        return serde_json::from_str(&kept).map_err(|e| crate::Error::from(e).into());
+    }
+    let (revision, old) = file_for(core, signed, path, Some(expected))?;
+    let text = if to == 0 {
+        String::new()
+    } else {
+        read(conn, signed.project, path, Some(to))?.1
+    };
+    write_file(
+        core,
+        signed,
+        revision,
+        &old,
+        Pending {
+            path: path.to_owned(),
+            text,
+            note,
+            with: None,
+        },
+    )
+}
+
 /// `path`'s current revision and text, once `signed` may write it and `expected` (if given) still
 /// holds.
 fn file_for(

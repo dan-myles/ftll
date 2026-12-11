@@ -17,8 +17,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ftll_commander::hub::{self, Action, wake};
+use ftll_commander::hub::{self, Action, dream, wake};
 use ftll_commander::{Core, Error, Generation};
+use ftll_protocol::hub::dream::Config as DreamConfig;
 use ftll_protocol::hub::project::{COOLDOWN_MS, TIGHT_WAKES, TIGHT_WINDOW_MS};
 use ftll_protocol::hub::{AlertKind, HubState, Settings};
 use ftll_protocol::machine::{Load, Registration};
@@ -91,6 +92,11 @@ struct World {
     /// Worker turns that ended, in the log.
     finished: usize,
     trace: Vec<String>,
+    // Dreaming (H8): dream workers' turns going, and how often each run's worker was made and
+    // briefed.
+    dreaming: Vec<(ThreadId, RunId)>,
+    dream_made: HashMap<u64, usize>,
+    dream_briefs: HashMap<u64, usize>,
 }
 
 impl World {
@@ -113,6 +119,9 @@ impl World {
             workers: Vec::new(),
             finished: 0,
             trace: Vec::new(),
+            dreaming: Vec::new(),
+            dream_made: HashMap::new(),
+            dream_briefs: HashMap::new(),
         };
         world.register();
         world.append(vec![Event::ProjectAdded {
@@ -139,6 +148,13 @@ impl World {
             settings,
         };
         hub::apply(world.core(), &"configure".into(), configure, now).unwrap();
+        // Dreaming (H8): no dream starts by itself unless a test turns its triggers on.
+        let quiet = DreamConfig {
+            idle: false,
+            nightly: false,
+            ..DreamConfig::default()
+        };
+        dream::configure(world.core(), &PROJECT.into(), &quiet, now).unwrap();
         world.settle_loop(false);
         world
     }
@@ -264,9 +280,16 @@ impl World {
     fn step(&mut self, lose: bool) -> usize {
         let now = self.now;
         let plan = wake::plan(self.core(), now).unwrap();
-        let count = plan.actions.len();
+        let mut count = plan.actions.len();
         for action in plan.actions {
             self.act(action, lose);
+        }
+        // Dreaming (H8): the scheduler's driver plans dreams in the same pass.
+        self.core().set_clock(Some(now));
+        let dreams = dream::plan(self.core(), now).unwrap();
+        count += dreams.jobs.len();
+        for job in dreams.jobs {
+            self.dream_act(job, lose);
         }
         count
     }
@@ -351,10 +374,17 @@ impl World {
                 self.pm_turn_ends(RunOutcome::Completed);
                 continue;
             }
+            // Dreaming (H8): a dream worker's turn ends too.
+            if finish_turns && !self.dreaming.is_empty() {
+                let (thread, run) = self.dreaming.remove(0);
+                self.end_run(&thread, run, RunOutcome::Completed);
+                continue;
+            }
             if acted == 0 {
                 let hub = self.hub();
-                let waiting =
-                    !hub.pending.is_empty() || hub.alert.as_ref().is_some_and(|a| a.until.is_some());
+                let waiting = !hub.pending.is_empty()
+                    || hub.alert.as_ref().is_some_and(|a| a.until.is_some())
+                    || hub.dream.live().is_some();
                 if !waiting || !finish_turns {
                     return;
                 }
@@ -583,7 +613,11 @@ fn run_seed(seed: u64) -> Result<(), String> {
     let fed = audit
         .inbox
         .iter()
-        .filter(|(origin, _)| origin.as_deref().is_some_and(|o| !o.starts_with("request:")))
+        .filter(|(origin, _)| {
+            origin
+                .as_deref()
+                .is_some_and(|o| !o.starts_with("request:") && !o.starts_with("dream:"))
+        })
         .count();
     if fed != world.finished {
         problems.push(format!(
@@ -1121,5 +1155,428 @@ fn the_queue_acts_once_per_answer_under_restarts_reconnects_and_lost_replies() {
     assert!(
         approvals > seeds as usize && others > seeds as usize,
         "the seeds answer things: {approvals} approvals, {others} others"
+    );
+}
+
+// Dreaming (H8): dreams on the same world. Their worker threads are made and briefed through the
+// stand-in satellite's receipts, their workers read, write and finish against the core, and the
+// commander restarts, loses replies and moves its clock past caps and triggers. A dream's
+// invariants: at most one live per swarm at every moment, each run's worker made and briefed at
+// most once, a run that wrote never ends `failed`, every run ends once things go quiet, and the
+// swarm's coverage is exactly what its kept runs read.
+
+use ftll_commander::hub::memory::{self, Change, Signed};
+use ftll_protocol::hub::dream::{RunState, Trigger};
+use ftll_protocol::hub::memory::Actor;
+
+impl World {
+    fn dream_act(&mut self, job: dream::Job, lose: bool) {
+        let (request, ..) = job.command();
+        let now = self.now;
+        match job {
+            dream::Job::Create { run, model, .. } => {
+                let outcome = match self.receipts.get(&request) {
+                    Some(outcome) => outcome.clone(),
+                    None => {
+                        let worker = ThreadId(self.id("dream"));
+                        let mut made = thread(&worker, "Dream");
+                        made.model = model;
+                        self.append(vec![Event::ThreadCreated { thread: made.clone() }]);
+                        self.deliver_all();
+                        *self.dream_made.entry(run).or_default() += 1;
+                        self.trace.push(format!("made dream {run}'s worker {worker}"));
+                        let outcome = Ok(Reply::Thread { thread: made });
+                        self.receipts.insert(request, outcome.clone());
+                        outcome
+                    }
+                };
+                if lose {
+                    self.trace.push(format!("lost dream {run}'s worker reply"));
+                    return;
+                }
+                dream::created(self.core(), run, outcome, true, now).unwrap();
+            }
+            dream::Job::Brief { run, thread, .. } => {
+                let outcome = match self.receipts.get(&request) {
+                    Some(outcome) => outcome.clone(),
+                    None => {
+                        let outcome = if self.dreaming.iter().any(|(t, _)| t == &thread) {
+                            Err(RpcError::new(ErrorCode::Conflict, "already running"))
+                        } else {
+                            let turn = self.start_run(&thread);
+                            self.dreaming.push((thread.clone(), turn.clone()));
+                            *self.dream_briefs.entry(run).or_default() += 1;
+                            self.trace.push(format!("briefed dream {run}"));
+                            Ok(Reply::MessageSent {
+                                run: turn,
+                                item: TurnItemId("i".into()),
+                            })
+                        };
+                        self.receipts.insert(request, outcome.clone());
+                        outcome
+                    }
+                };
+                if lose {
+                    self.trace.push(format!("lost dream {run}'s brief reply"));
+                    return;
+                }
+                dream::briefed(self.core(), run, outcome, now).unwrap();
+            }
+            dream::Job::Stop { run, thread, turn } => {
+                if let Some(at) = self.dreaming.iter().position(|(t, r)| t == &thread && r == &turn) {
+                    self.dreaming.remove(at);
+                    let reason = "the dream ended".to_owned();
+                    self.end_run(&thread, turn, RunOutcome::Interrupted { reason });
+                    self.trace.push(format!("stopped dream {run}'s worker"));
+                }
+            }
+        }
+    }
+
+    /// Something lands in the journal, as an agent of the swarm writes it.
+    fn journal(&mut self) {
+        let id = self.id("journal");
+        let now = self.now;
+        let signed = Signed {
+            project: &PROJECT.into(),
+            actor: Actor::Worker,
+            thread: None,
+            request: &id,
+            now,
+        };
+        let entry = Change::Append {
+            path: "episodic/sim.md".into(),
+            text: format!("- {id}: the build got faster"),
+            expected: None,
+        };
+        memory::apply(self.core(), &signed, entry).unwrap();
+    }
+
+    /// The live dream's worker does one thing, if one is at work.
+    fn dream_works(&mut self, rng: &mut Rng) {
+        let Some((thread, turn)) = self.dreaming.first().cloned() else {
+            return;
+        };
+        let now = self.now;
+        self.core().set_clock(Some(now));
+        let project = ProjectId::from(PROJECT);
+        let Ok(run) = dream::open_run(self.core(), &project, &thread) else {
+            // Its dream ended under it: its turn ends.
+            self.dreaming.remove(0);
+            self.end_run(&thread, turn, RunOutcome::Completed);
+            return;
+        };
+        match rng.below(10) {
+            0..3 => {
+                dream::inputs(self.core(), &run, now).unwrap();
+            }
+            3..7 => {
+                let id = self.id("write");
+                let path = format!("facts/f{}.md", rng.below(3));
+                let signed = Signed {
+                    project: &project,
+                    actor: Actor::Dream,
+                    thread: Some(&thread),
+                    request: &id,
+                    now,
+                };
+                let fold = Change::Append {
+                    path,
+                    text: format!("- {id}"),
+                    expected: None,
+                };
+                dream::write(self.core(), &run, &signed, fold).unwrap();
+                self.trace.push(format!("dream {} wrote", run.id));
+            }
+            7..9 => {
+                let finish = dream::Finish {
+                    summary: "Folded the journal into facts.".into(),
+                    tasks: (0..rng.below(2))
+                        .map(|n| dream::FinishTask {
+                            title: format!("Task {n} from dream {}", run.id),
+                            body: String::new(),
+                        })
+                        .collect(),
+                    habits: (0..rng.below(2))
+                        .map(|n| format!("Habit {n} of dream {}", run.id))
+                        .collect(),
+                };
+                dream::finish(self.core(), &run, finish, now).unwrap();
+                self.trace.push(format!("dream {} finished", run.id));
+            }
+            _ => {
+                self.dreaming.remove(0);
+                self.end_run(&thread, turn, RunOutcome::Completed);
+                self.trace.push(format!("dream {}'s worker stopped", run.id));
+            }
+        }
+    }
+
+    fn live_dreams(&mut self) -> usize {
+        dream::audit(self.core())
+            .unwrap()
+            .iter()
+            .filter(|r| r.state.live())
+            .count()
+    }
+}
+
+#[test]
+fn an_idle_trigger_fires_only_after_idle_minutes_with_min_events_inputs() {
+    let mut world = World::new(settings(0));
+    let config = DreamConfig {
+        idle: true,
+        idle_minutes: 30,
+        min_events: 3,
+        nightly: false,
+        ..DreamConfig::default()
+    };
+    let now = world.now;
+    dream::configure(world.core(), &PROJECT.into(), &config, now).unwrap();
+    world.journal();
+    world.journal();
+    world.now += 31 * 60_000;
+    world.step(false);
+    assert_eq!(world.live_dreams(), 0, "two inputs are fewer than min_events");
+    world.journal();
+    world.now += 29 * 60_000;
+    world.step(false);
+    assert_eq!(world.live_dreams(), 0, "the third input came 29 minutes ago");
+    world.now += 2 * 60_000;
+    world.step(false);
+    let runs = dream::audit(world.core()).unwrap();
+    assert_eq!(runs.len(), 1, "{:?}", world.trace);
+    assert_eq!(
+        (runs[0].trigger, runs[0].state),
+        (Trigger::Idle, RunState::Starting)
+    );
+    // The plan after the claim makes the worker and briefs it.
+    world.step(false);
+    world.deliver_all();
+    world.step(false);
+    assert_eq!(world.dreaming.len(), 1, "{:?}", world.trace);
+}
+
+#[test]
+fn a_run_past_its_cap_ends_partial_with_its_edits_kept_and_its_worker_stopped() {
+    let mut world = World::new(settings(0));
+    let now = world.now;
+    let (run, _) = dream::claim(world.core(), &PROJECT.into(), Trigger::Manual, "now", now).unwrap();
+    // A second start, a click from another device, is refused while it runs.
+    let again = dream::claim(world.core(), &PROJECT.into(), Trigger::Manual, "again", now).unwrap_err();
+    assert_eq!(again.code, ErrorCode::Conflict);
+    world.step(false);
+    world.deliver_all();
+    world.step(false);
+    world.deliver_all();
+    let (worker, _) = world.dreaming[0].clone();
+    let row = dream::open_run(world.core(), &PROJECT.into(), &worker).unwrap();
+    let signed = Signed {
+        project: &PROJECT.into(),
+        actor: Actor::Dream,
+        thread: Some(&worker),
+        request: "w1",
+        now,
+    };
+    let fold = Change::Append {
+        path: "facts/build.md".into(),
+        text: "The build runs with cargo.".into(),
+        expected: None,
+    };
+    dream::write(world.core(), &row, &signed, fold).unwrap();
+    world.now += 21 * 60_000;
+    world.step(false);
+    let ended = dream::audit(world.core()).unwrap().remove(0);
+    assert_eq!(ended.id, run);
+    assert_eq!(ended.state, RunState::Partial, "{:?}", ended.message);
+    assert!(ended.message.unwrap().contains("cap"));
+    assert!(world.dreaming.is_empty(), "the worker's turn was stopped");
+    let (revision, text) = {
+        let hub = world.hub();
+        let step = hub.dream.runs[0]
+            .steps
+            .iter()
+            .find(|s| s.path == "facts/build.md")
+            .cloned();
+        (step.map(|s| s.after), hub.memory.files)
+    };
+    assert_eq!((revision, text), (Some(1), 1), "the edit is kept");
+    // Its worker can't write after the end.
+    let refused = dream::open_run(world.core(), &PROJECT.into(), &worker).unwrap_err();
+    assert!(refused.message.contains("ended"), "{}", refused.message);
+}
+
+/// One seed's history: how many runs it made, and how many of them were kept (finished or partial).
+fn run_dream_seed(seed: u64) -> Result<(usize, usize), String> {
+    let mut rng = Rng(seed ^ 0x00d2_ead0);
+    let mut world = World::new(settings(0));
+    if rng.percent(50) {
+        let config = DreamConfig {
+            idle: true,
+            idle_minutes: 5,
+            min_events: 2,
+            nightly: rng.percent(50),
+            timezone: Some("UTC".into()),
+            cap_minutes: 10,
+            ..DreamConfig::default()
+        };
+        let now = world.now;
+        dream::configure(world.core(), &PROJECT.into(), &config, now).unwrap();
+    }
+    let worker = world.launch_worker();
+    let mut problems = Vec::new();
+    for _ in 0..80 {
+        match rng.below(100) {
+            0..12 => world.journal(),
+            12..20 => world.worker_turn(&worker, RunOutcome::Completed),
+            20..28 => {
+                let id = world.id("start");
+                let now = world.now;
+                let _ = dream::claim(world.core(), &PROJECT.into(), Trigger::Manual, &id, now);
+            }
+            28..50 => world.dream_works(&mut rng),
+            50..70 => {
+                let lose = rng.percent(15);
+                world.deliver(1 + rng.below(4));
+                world.step(lose);
+            }
+            70..80 => world.pm_turn_ends(RunOutcome::Completed),
+            80..90 => world.now += [5_000, 90_000, 4 * 60_000, 11 * 60_000][rng.below(4)],
+            90..94 => world.restart(),
+            94..97 => world.crash_mid_mirror(),
+            _ => {
+                // A person reverts an ended dream: all of it or, with a newer edit, none.
+                let ended: Vec<u64> = dream::audit(world.core())
+                    .unwrap()
+                    .iter()
+                    .filter(|r| matches!(r.state, RunState::Finished | RunState::Partial))
+                    .map(|r| r.id)
+                    .collect();
+                if !ended.is_empty() {
+                    let run = ended[rng.below(ended.len())];
+                    let (id, now) = (world.id("revert"), world.now);
+                    match dream::revert(world.core(), &PROJECT.into(), run, &id, now) {
+                        Ok(_) => world.trace.push(format!("reverted dream {run}")),
+                        Err(error) if error.code == ErrorCode::Conflict => {}
+                        Err(error) => problems.push(format!("reverting dream {run}: {error}")),
+                    }
+                }
+            }
+        }
+        if world.live_dreams() > 1 {
+            problems.push("two dreams live at once".to_owned());
+        }
+    }
+    // Quiet: no new dreams, every turn ends, the clock moves past every cap.
+    let now = world.now;
+    let quiet = DreamConfig {
+        idle: false,
+        nightly: false,
+        ..DreamConfig::default()
+    };
+    dream::configure(world.core(), &PROJECT.into(), &quiet, now).unwrap();
+    world.settle_loop(true);
+    let runs = dream::audit(world.core()).unwrap();
+    for run in &runs {
+        if run.state.live() {
+            problems.push(format!("dream {} is still {:?}", run.id, run.state));
+        }
+        let made = world.dream_made.get(&run.id).copied().unwrap_or_default();
+        let briefed = world.dream_briefs.get(&run.id).copied().unwrap_or_default();
+        if made > 1 || briefed > 1 {
+            problems.push(format!(
+                "dream {}'s worker made {made} and briefed {briefed} times",
+                run.id
+            ));
+        }
+        let hub = world.hub();
+        let wrote = hub
+            .dream
+            .runs
+            .iter()
+            .find(|r| r.id == run.id)
+            .is_some_and(|r| r.revised().count() > 0);
+        if wrote && run.state == RunState::Failed {
+            problems.push(format!("dream {} wrote and ended failed", run.id));
+        }
+    }
+    // A revert undoes a dream's writes, not what it read.
+    let kept = runs
+        .iter()
+        .filter(|r| {
+            matches!(
+                r.state,
+                RunState::Finished | RunState::Partial | RunState::Reverted
+            )
+        })
+        .map(|r| r.journal_upto)
+        .max()
+        .unwrap_or(0);
+    let covered = dream::covered(world.core(), &PROJECT.into()).unwrap().0;
+    if covered != kept {
+        problems.push(format!("coverage is {covered}, the kept runs read to {kept}"));
+    }
+    if problems.is_empty() {
+        let kept = runs
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.state,
+                    RunState::Finished | RunState::Partial | RunState::Reverted
+                )
+            })
+            .count();
+        Ok((runs.len(), kept))
+    } else {
+        Err(format!(
+            "{}\nhistory:\n{}",
+            problems.join("\n"),
+            world.trace.join("\n")
+        ))
+    }
+}
+
+#[test]
+fn dreams_hold_their_invariants_under_restarts_lost_replies_and_caps() {
+    if let Some(seed) = env("FTLL_SIM_SEED") {
+        run_dream_seed(seed).unwrap();
+        return;
+    }
+    let seeds = env("FTLL_SIM_SEEDS").unwrap_or(500) / 10;
+    let first = env("FTLL_SIM_FIRST").unwrap_or(0);
+    let cores = std::thread::available_parallelism().map_or(1, usize::from) as u64;
+    let threads = env("FTLL_SIM_THREADS").unwrap_or((cores / 3).max(1)).max(1);
+    let next = AtomicU64::new(first);
+    let failures = Mutex::new(Vec::new());
+    let made = AtomicU64::new(0);
+    let kept = AtomicU64::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let seed = next.fetch_add(1, Ordering::Relaxed);
+                    if seed >= first + seeds {
+                        return;
+                    }
+                    match run_dream_seed(seed) {
+                        Ok((runs, ended)) => {
+                            made.fetch_add(runs as u64, Ordering::Relaxed);
+                            kept.fetch_add(ended as u64, Ordering::Relaxed);
+                        }
+                        Err(error) => failures.lock().unwrap().push(format!("seed {seed}: {error}")),
+                    }
+                }
+            });
+        }
+    });
+    // The histories reach dreams that run and end, not only refusals.
+    let (made, kept) = (made.into_inner(), kept.into_inner());
+    assert!(made >= seeds && kept * 2 >= made, "{made} dreams, {kept} kept");
+    let failures = failures.into_inner().unwrap();
+    assert!(
+        failures.is_empty(),
+        "{} of {seeds} seeds failed (rerun one with FTLL_SIM_SEED):\n{}",
+        failures.len(),
+        failures.iter().take(3).cloned().collect::<Vec<_>>().join("\n\n")
     );
 }

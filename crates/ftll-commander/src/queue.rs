@@ -513,6 +513,8 @@ fn entries(core: &Core, now: Millis) -> crate::Result<(Vec<Entry>, Option<Millis
     }
     // 5. Board: review rounds past their cap and questions no agent was asked.
     found.extend(crate::hub::board::queue::entries(core, queue::MAX_ENTRIES)?);
+    // Dreaming (H8): a dream's proposals, for a person to accept.
+    found.extend(crate::hub::dream::queue::entries(core)?);
     Ok((found, next))
 }
 
@@ -756,6 +758,15 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
         // Board: carried back to its Board, as the user.
         "board" => {
             let title = crate::hub::board::queue::answer(core, key, rest, &answer)?;
+            record(core, key, &title, &answer, 0, "done", None, now).map_err(internal)?;
+            Ok(Answered::Here {
+                question: false,
+                hub: true,
+            })
+        }
+        // Dreaming (H8): kept or dismissed as the user.
+        "dream" => {
+            let title = crate::hub::dream::queue::answer(core, key, rest, &answer, now)?;
             record(core, key, &title, &answer, 0, "done", None, now).map_err(internal)?;
             Ok(Answered::Here {
                 question: false,

@@ -18,7 +18,9 @@ topics/<name>.md, episodic/<name>.md. Actions: `list` (files, requests, habits);
 with the `expected_revision` you last read (0 for a new file; optional for `append`); `revert` to an \
 earlier revision; `propose_habit` (a behavioural rule that waits on probation until the user promotes \
 it); `keep_habit` and `dismiss_habit` (orchestrator only); `open_request` (record something the user \
-asked for; only the user closes it).",
+asked for; only the user closes it). A swarm's dream worker also has `dream_inputs` (the next page of journal \
+entries and activity since the last dream) and `dream_finish` (once, at the end: a `summary`, and `tasks` and \
+`habits` it proposes for the user to accept).",
     schema,
 };
 
@@ -29,7 +31,8 @@ fn schema() -> Value {
             "action": {
                 "type": "string",
                 "enum": ["list", "read", "search", "history", "append", "edit", "write", "revert",
-                         "propose_habit", "keep_habit", "dismiss_habit", "open_request"],
+                         "propose_habit", "keep_habit", "dismiss_habit", "open_request",
+                         "dream_inputs", "dream_finish"],
                 "description": "What to do."
             },
             "path": {
@@ -65,6 +68,29 @@ fn schema() -> Value {
             "habit": {
                 "type": "integer", "minimum": 1,
                 "description": "keep_habit, dismiss_habit: the habit's id, from list."
+            },
+            "summary": {
+                "type": "string",
+                "description": "dream_finish: what this dream changed in memory, in a few sentences."
+            },
+            "tasks": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string" },
+                        "body": { "type": "string" }
+                    },
+                    "required": ["title"]
+                },
+                "description": "dream_finish: work you propose the swarm do; each lands on the Board for the user to accept."
+            },
+            "habits": {
+                "type": "array",
+                "maxItems": 5,
+                "items": { "type": "string" },
+                "description": "dream_finish: behavioural rules you propose; each waits on probation for the user."
             }
         },
         "required": ["action"]
@@ -74,7 +100,8 @@ fn schema() -> Value {
 pub const USAGE: &str = "Call it with `action` set to `list`; `read`, `history` (with `path`); `search` (with \
 `query`); `append` or `write` (with `path`, `text`, `expected_revision`); `edit` (with `path`, `old`, \
 `new`, `expected_revision`); `revert` (with `path`, `revision`, `expected_revision`); `propose_habit` or \
-`open_request` (with `text`); `keep_habit` or `dismiss_habit` (with `habit`).";
+`open_request` (with `text`); `keep_habit` or `dismiss_habit` (with `habit`); a dream worker's \
+`dream_inputs`, and `dream_finish` (with `summary`, and optionally `tasks` and `habits`).";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -129,6 +156,23 @@ pub enum Action {
     OpenRequest {
         text: String,
     },
+    // Dreaming (H8)
+    DreamInputs,
+    DreamFinish {
+        summary: String,
+        #[serde(default)]
+        tasks: Vec<DreamTask>,
+        #[serde(default)]
+        habits: Vec<String>,
+    },
+}
+
+/// A task a dream proposes in `dream_finish`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DreamTask {
+    pub title: String,
+    #[serde(default)]
+    pub body: Option<String>,
 }
 
 /// What a paged `read` returns.
@@ -181,5 +225,12 @@ mod tests {
         .unwrap_err();
         assert!(error.text.contains("expected_revision"), "{}", error.text);
         assert!(parse::<Action>(&json!({ "action": "promote_habit", "habit": 1 }), USAGE).is_err());
+        // Dreaming (H8): a finish with a task given as a model writes it.
+        let finish: Action = parse(
+            &json!({ "action": "dream_finish", "summary": "Merged two notes.", "tasks": [{ "title": "Pin the toolchain" }] }),
+            USAGE,
+        )
+        .unwrap();
+        assert!(matches!(finish, Action::DreamFinish { ref tasks, .. } if tasks[0].body.is_none()));
     }
 }

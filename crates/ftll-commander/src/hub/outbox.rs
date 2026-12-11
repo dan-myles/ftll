@@ -41,6 +41,8 @@ impl Handler for HubTool {
                     Err(result) => return result.into(),
                 },
                 Ok(Args::Timer(timer)) => return crate::scheduler::tool::run(ctx, timer).await,
+                // Dreaming (H8)
+                Ok(Args::TriggerDream) => return crate::hub::dream::tool::trigger(ctx).await,
                 Err(result) => return result.into(),
             };
             let (thread, machine, project) = (

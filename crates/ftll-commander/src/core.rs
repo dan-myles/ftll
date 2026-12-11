@@ -152,6 +152,8 @@ impl Core {
                 &crate::credentials::CREDENTIALS,
                 // Board
                 &crate::hub::board::BOARD,
+                // Dreaming (H8)
+                &crate::hub::dream::DREAM,
             ],
         )?;
         let registry = Registry::load(store.conn())?;

@@ -211,6 +211,11 @@ pub const ROWS: &[Row] = &[
     renamed("memory", "habit", "memory.habit", "habit_action"),
     row("memory", "request_open", "memory.request_open"),
     row("memory", "request_set", "memory.request_set"),
+    // Dreaming (H8)
+    row("memory", "dream_list", "dream.list"),
+    row("memory", "dream", "dream.start"),
+    row("memory", "dream_configure", "dream.configure"),
+    row("memory", "dream_revert", "dream.revert"),
     // Artifacts (H5): for outside agents (threads use `project_artifact`)
     row("artifact", "list", "artifact.list"),
     row("artifact", "read", "artifact.read"),
@@ -403,6 +408,13 @@ branch: the new branch.",
     ("habit", "memory habit: the habit's number."),
     ("request", "memory request_set: the request's number."),
     ("open", "memory request_set: true to reopen."),
+    // Dreaming (H8)
+    ("run", "memory dream_revert: the dream's number, from dream_list."),
+    (
+        "config",
+        "memory dream_configure: the whole config: `idle`, `idle_minutes`, `min_events`, `nightly`, \
+`nightly_at` (`HH:MM`), `timezone`, `cap_minutes`, `model`.",
+    ),
 ];
 
 /// The description of `field`, if known.

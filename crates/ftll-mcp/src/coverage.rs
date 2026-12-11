@@ -245,6 +245,8 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("swarm.wake", Action("swarm", "wake")),
     ("swarm.resume", Action("swarm", "reset")),
     ("swarm.stop", Action("swarm", "disable")),
+    // Dreaming (H8)
+    ("swarm.dream", Action("memory", "dream")),
     ("automations.show", Action("automation", "list")),
     ("automations.new", Action("automation", "create")),
     ("composer.pickModel", Action("thread", "configure")),

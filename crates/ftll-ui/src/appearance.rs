@@ -110,8 +110,8 @@ impl State {
             && !self.board_hides_chat()
             && !self.artifacts_hide_chat())
             || self.onboarding.open && self.onboarding.live()
-            // Motion (A1): a dream drifting, a batch's track.
-            || crate::motion::prototype::live(self)
+            // Dreaming (H8): a dream drifting over the Memory tab (A1 drew it).
+            || crate::hub::dreams::live(self)
     }
 
     /// The design's share of the app's poll. True when something it draws changed.

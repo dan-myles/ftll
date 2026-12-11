@@ -1,0 +1,521 @@
+//! Dreaming (unit H8): a swarm consolidating its memory while you're away, in its Memory tab.
+//! The commander runs the dreams (`ftll_protocol::hub::dream`) and sends each swarm's on its hub;
+//! this draws them and asks for `dream.*`.
+//!
+//! - **The card** ([`card`]), at the top of the Memory tab, is A1's `parts::dream` fed by the real
+//!   run: the band drifts while the dream runs (the live pacer steps it, [`live`]), each file
+//!   arrives as the worker reaches it and settles when its revision lands, and the card settles
+//!   in place when the dream ends. An ended dream's card stays for the visit to the tab that
+//!   first shows it ended, then leaves (docs/DESIGN.md §20.4).
+//! - **The list** ([`view`], "Dreams" in the index): what starts a dream and when, "Dream now",
+//!   and every run with the files it revised, what it proposed and "Revert this run".
+//! - Answers are used only while they still fit: the same swarm.
+
+use std::collections::HashMap;
+
+use ftll_client::Update;
+use ftll_protocol::hub::dream::{self as wire, Config, Dreams, Run, RunState, StepState, Trigger};
+use ftll_protocol::{Command, ProjectId, Reply, RequestId};
+use rune::{El, col, row};
+
+use super::overview::ago;
+use crate::app::State;
+use crate::theme::parts::{self, Dream, DreamStep, Tone};
+use crate::theme::{self, Status, Theme, glass, space, text};
+
+pub mod scenes;
+#[cfg(test)]
+mod tests;
+
+/// What a request in flight asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Asked {
+    Start(ProjectId),
+    Revert(ProjectId, u64),
+    Configure(ProjectId),
+}
+
+/// What the dreams hold between frames.
+#[derive(Debug, Default)]
+pub struct DreamsUi {
+    /// Per swarm, the ended dream whose card shows on this visit to the Memory tab.
+    pub card: HashMap<ProjectId, u64>,
+    /// Per swarm, the newest ended dream a visit has shown.
+    pub seen: HashMap<ProjectId, u64>,
+    asked: HashMap<RequestId, Asked>,
+    /// A start or revert in flight: its button waits for the answer.
+    pub busy: Option<String>,
+    /// Why the last start, revert or change didn't go.
+    pub error: Option<String>,
+}
+
+/// The dream the card shows for `dreams`: the live one, else the newest ended one this visit
+/// shows.
+fn shown<'a>(s: &State, project: &ProjectId, dreams: &'a Dreams) -> Option<&'a Run> {
+    if let Some(live) = dreams.live() {
+        return Some(live);
+    }
+    let newest = dreams.runs.first()?;
+    (s.hub.dreams.card.get(project) == Some(&newest.id) && newest.state != RunState::Reverted)
+        .then_some(newest)
+}
+
+/// Whether a dream's band drifts on screen: the open swarm's Memory tab shows a live dream.
+pub fn live(s: &State) -> bool {
+    let memory = &s.hub.memory;
+    if !s.memory_hides_chat() {
+        return false;
+    }
+    memory
+        .project
+        .as_ref()
+        .and_then(|p| s.hub_of(p))
+        .is_some_and(|hub| hub.dream.live().is_some())
+}
+
+impl State {
+    fn dream_ask(&mut self, command: wire::Command, asked: Asked) {
+        if let Some(id) = self.send(Command::Dream(command)) {
+            self.hub.dreams.asked.insert(id, asked);
+        }
+    }
+
+    /// A visit to the Memory tab begins: an ended dream not shown yet gets this visit's card.
+    pub(crate) fn dreams_visit(&mut self, project: &ProjectId) {
+        let newest = self
+            .hub_of(project)
+            .and_then(|hub| hub.dream.runs.first())
+            .map(|run| (run.id, run.state));
+        let dreams = &mut self.hub.dreams;
+        dreams.error = None;
+        match newest {
+            // A dream running, or one ended that no visit showed yet.
+            Some((id, state)) if state.live() || dreams.seen.get(project) != Some(&id) => {
+                dreams.seen.insert(project.clone(), id);
+                dreams.card.insert(project.clone(), id);
+            }
+            _ => {
+                dreams.card.remove(project);
+            }
+        }
+    }
+
+    /// On each hub snapshot: a dream live while its tab shows keeps its card when it ends.
+    pub(crate) fn dreams_sync(&mut self) {
+        if !self.memory_hides_chat() {
+            return;
+        }
+        let Some(project) = self.hub.memory.project.clone() else {
+            return;
+        };
+        let live = self.hub_of(&project).and_then(|h| h.dream.live()).map(|r| r.id);
+        if let Some(id) = live {
+            self.hub.dreams.seen.insert(project.clone(), id);
+            self.hub.dreams.card.insert(project, id);
+        }
+    }
+
+    /// Dream now, on the open Memory tab's swarm, or the project a swarm action names.
+    pub fn dream_now(&mut self, project: ProjectId) {
+        if self.hub.dreams.busy.is_some() {
+            return;
+        }
+        self.hub.dreams.busy = Some("start".into());
+        self.hub.dreams.error = None;
+        self.dream_ask(
+            wire::Command::Start {
+                project: project.clone(),
+            },
+            Asked::Start(project),
+        );
+    }
+
+    /// Reverts dream `run` of the Memory tab's swarm.
+    pub fn dream_revert(&mut self, run: u64) {
+        let Some(project) = self.hub.memory.project.clone() else {
+            return;
+        };
+        if self.hub.dreams.busy.is_some() {
+            return;
+        }
+        self.hub.dreams.busy = Some(format!("revert-{run}"));
+        self.hub.dreams.error = None;
+        self.dream_ask(
+            wire::Command::Revert {
+                project: project.clone(),
+                run,
+            },
+            Asked::Revert(project, run),
+        );
+    }
+
+    /// Turns the Memory tab's swarm's nightly or idle dreams on or off.
+    pub fn dream_toggle(&mut self, nightly: bool) {
+        let Some(project) = self.hub.memory.project.clone() else {
+            return;
+        };
+        let Some(mut config) = self.hub_of(&project).map(|h| h.dream.config.clone()) else {
+            return;
+        };
+        if nightly {
+            config.nightly = !config.nightly;
+        } else {
+            config.idle = !config.idle;
+        }
+        self.dream_ask(
+            wire::Command::Configure {
+                project: project.clone(),
+                config,
+            },
+            Asked::Configure(project),
+        );
+    }
+
+    /// Answers to `dream.*`, used while they fit the swarm the tab shows.
+    pub(crate) fn dreams_update(&mut self, update: &Update) {
+        let (request, outcome) = match update {
+            Update::Replied { request, reply } => (request, Ok(reply)),
+            Update::Failed { request, error, .. } => (request, Err(error)),
+            _ => return,
+        };
+        let Some(asked) = self.hub.dreams.asked.remove(request) else {
+            return;
+        };
+        let dreams = &mut self.hub.dreams;
+        if matches!(asked, Asked::Start(_) | Asked::Revert(..)) {
+            dreams.busy = None;
+        }
+        let project = match &asked {
+            Asked::Start(p) | Asked::Revert(p, _) | Asked::Configure(p) => p,
+        };
+        if self.hub.memory.project.as_ref() != Some(project) {
+            return;
+        }
+        match outcome {
+            Ok(Reply::Dream(_) | Reply::Accepted) => self.hub.dreams.error = None,
+            Ok(_) => {}
+            Err(error) => self.hub.dreams.error = Some(error.message.clone()),
+        }
+    }
+}
+
+/// How a step reads on the card: its path and what is happening to it, or what it did.
+fn step_words(run: &Run, step: &wire::Step) -> (String, String) {
+    let path = if step.path == wire::INPUTS {
+        "journal and activity".to_owned()
+    } else {
+        step.path.clone()
+    };
+    let meta = match (step.path == wire::INPUTS, step.state) {
+        (true, StepState::Reading) => "reading".to_owned(),
+        (true, StepState::Done) => entries(run.inputs as usize),
+        (false, StepState::Reading) => "rewriting".to_owned(),
+        (false, StepState::Done) if step.before == 0 => format!("revision {} · new", step.after),
+        (false, StepState::Done) => format!(
+            "revision {} · {}",
+            step.after,
+            if step.writes == 1 {
+                "1 edit".to_owned()
+            } else {
+                format!("{} edits", step.writes)
+            }
+        ),
+    };
+    (path, meta)
+}
+
+fn entries(n: usize) -> String {
+    match n {
+        0 => "nothing new".into(),
+        1 => "1 entry read".into(),
+        n => format!("{n} entries read"),
+    }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// What an ended dream changed, in one sentence.
+fn outcome(run: &Run) -> String {
+    let files = run.revised().count();
+    let mut parts = vec![format!("{} revised", plural(files, "file", "files"))];
+    if !run.tasks.is_empty() {
+        parts.push(format!("{} proposed", plural(run.tasks.len(), "task", "tasks")));
+    }
+    if !run.habits.is_empty() {
+        parts.push(format!(
+            "{} proposed",
+            plural(run.habits.len(), "habit", "habits")
+        ));
+    }
+    parts.join(", ")
+}
+
+/// The head of a dream, as the card and the list read it.
+fn head(run: &Run, now: i64) -> String {
+    let when = |at: Option<i64>| match ago(now, at.unwrap_or(run.started)).as_str() {
+        "now" => "just now".to_owned(),
+        short => format!("{short} ago"),
+    };
+    match run.state {
+        RunState::Starting | RunState::Running => "Dreaming".into(),
+        RunState::Finished => format!("Dreamt {}", when(run.ended)),
+        RunState::Partial => format!("Dreamt in part, {}", when(run.ended)),
+        RunState::Failed => format!("Couldn't dream, {}", when(run.ended)),
+        RunState::Reverted => format!("Reverted {}", when(run.reverted)),
+    }
+}
+
+/// The dream's card for the Memory tab's swarm, while it runs or on the visit after it ended.
+pub fn card(s: &State, th: &Theme) -> Option<El> {
+    let project = s.hub.memory.project.as_ref()?;
+    let dreams = &s.hub_of(project)?.dream;
+    let run = shown(s, project, dreams)?;
+    let live = run.state.live();
+    let words: Vec<(String, String)> = run.steps.iter().map(|step| step_words(run, step)).collect();
+    let steps: Vec<DreamStep> = run
+        .steps
+        .iter()
+        .zip(&words)
+        .map(|(step, (path, meta))| DreamStep {
+            status: match step.state {
+                StepState::Reading => Status::Running,
+                StepState::Done => Status::Done,
+            },
+            path,
+            meta,
+        })
+        .collect();
+    // One pixel per step reached: how many files a dream will touch isn't known until it ends,
+    // so the bar and its count never claim a total.
+    let plan: Vec<Status> = steps.iter().map(|step| step.status).collect();
+    let sentence = if live {
+        match (run.state, run.inputs) {
+            (RunState::Starting, _) => "Waking a worker to fold what came in into memory.".to_owned(),
+            (_, 0) => "Reading the journal and what the swarm did since the last dream.".to_owned(),
+            (_, n) => format!(
+                "Folding {} into facts, and tightening what no longer holds.",
+                plural(n as usize, "new entry", "new entries")
+            ),
+        }
+    } else {
+        match (run.state, &run.message) {
+            (RunState::Failed, Some(message)) => message.clone(),
+            (RunState::Partial, Some(message)) => format!("{}. {message}", outcome(run)),
+            _ => format!("{}.", outcome(run)),
+        }
+    };
+    let head = head(run, s.sidebar.now());
+    Some(
+        parts::dream(
+            th,
+            Dream {
+                live,
+                tick: s.appearance.pacer.tick(),
+                head: &head,
+                sentence: &sentence,
+                plan: &plan,
+                steps: &steps,
+            },
+        )
+        .key(format!("dream-card-{}", run.id)),
+    )
+}
+
+/// What starts this swarm's dreams, in words.
+fn when_words(config: &Config) -> String {
+    let mut parts = Vec::new();
+    if config.nightly {
+        parts.push(format!("Nightly at {}", config.nightly_at));
+    }
+    if config.idle {
+        parts.push(format!(
+            "after {} minutes quiet with {}",
+            config.idle_minutes,
+            plural(config.min_events as usize, "new entry", "new entries")
+        ));
+    }
+    if parts.is_empty() {
+        return "Only when you ask".into();
+    }
+    let mut words = parts.join(", and ");
+    if let Some(first) = words.get(..1) {
+        words = first.to_uppercase() + &words[1..];
+    }
+    words
+}
+
+fn trigger_word(trigger: Trigger) -> &'static str {
+    match trigger {
+        Trigger::Manual => "you asked",
+        Trigger::Idle => "after a quiet spell",
+        Trigger::Nightly => "nightly",
+    }
+}
+
+/// One dream in the list: what it did, its files, and Revert.
+fn run_row(s: &State, th: &Theme, run: &Run) -> El {
+    let now = s.sidebar.now();
+    let id = run.id;
+    let mark = match run.state {
+        RunState::Starting | RunState::Running => Status::Running,
+        RunState::Failed => Status::Failed,
+        RunState::Reverted => Status::Offline,
+        RunState::Finished | RunState::Partial => Status::Done,
+    };
+    let mut meta = vec![trigger_word(run.trigger).to_owned()];
+    if !run.state.live() && run.state != RunState::Failed {
+        meta.push(outcome(run));
+    }
+    let revertable = matches!(run.state, RunState::Finished | RunState::Partial) && run.revised().count() > 0;
+    let waiting = s.hub.dreams.busy.as_deref() == Some(&format!("revert-{id}"));
+    let action = revertable.then(|| {
+        theme::button(
+            th,
+            &format!("dream-{id}-revert"),
+            if waiting { "Reverting" } else { "Revert this run" },
+            Tone::Quiet,
+        )
+        .on_press(move |s: &mut State| s.dream_revert(id))
+    });
+    let said = match (run.state, &run.summary, &run.message) {
+        (RunState::Finished | RunState::Reverted, Some(summary), _) => Some(summary.clone()),
+        (_, _, Some(message)) => Some(message.clone()),
+        (_, Some(summary), None) => Some(summary.clone()),
+        _ => None,
+    };
+    let files = run.revised().map(|step| {
+        let change = if step.before == 0 {
+            format!("new, revision {}", step.after)
+        } else {
+            format!("revision {} to {}", step.before, step.after)
+        };
+        row()
+            .key(format!("dream-{id}-file-{}", step.path))
+            .w_full()
+            .gap(space::X3)
+            .center_y()
+            .child(
+                text::clipped(th, step.path.clone(), text::CODE)
+                    .color(th.ink2)
+                    .shrink(),
+            )
+            .child(rune::el().grow(1.0))
+            .child(text::line(th, change, text::FIGURE).color(th.ink3))
+    });
+    let proposals = run
+        .tasks
+        .iter()
+        .map(|t| format!("Task #{}: {}", t.seq, t.title))
+        .chain(run.habits.iter().map(|h| format!("Habit: {}", h.text)))
+        .map(|words| text::para(th, words, text::UI).color(th.ink2));
+    col()
+        .key(format!("dream-{id}"))
+        .w_full()
+        .py(space::X4)
+        .gap(space::X2)
+        .border_sides(glass::BOTTOM, th.line)
+        .child(
+            row()
+                .w_full()
+                .gap(space::X3)
+                .center_y()
+                .child(parts::mark(th, mark))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .gap(space::X1)
+                        .child(text::line(th, head(run, now), text::UI_STRONG).color(th.ink))
+                        .child(text::line(th, meta.join(" · "), text::FIGURE).color(th.ink3)),
+                )
+                .children(action),
+        )
+        .children(said.map(|said| text::para(th, said, text::READ).color(th.ink2)))
+        .children(files)
+        .children(proposals)
+}
+
+/// The Dreams reader: what starts them, "Dream now", and every run.
+pub fn view(s: &State, th: &Theme) -> Vec<El> {
+    let Some(project) = s.hub.memory.project.clone() else {
+        return Vec::new();
+    };
+    let Some(dreams) = s.hub_of(&project).map(|h| &h.dream) else {
+        return Vec::new();
+    };
+    let live = dreams.live().is_some();
+    let starting = s.hub.dreams.busy.as_deref() == Some("start");
+    let now_button = (!live).then(|| {
+        let project = project.clone();
+        theme::button(
+            th,
+            "dream-now",
+            if starting { "Starting" } else { "Dream now" },
+            Tone::Secondary,
+        )
+        .on_press(move |s: &mut State| s.dream_now(project.clone()))
+    });
+    let mut meta = when_words(&dreams.config);
+    if dreams.waiting > 0 {
+        meta.push_str(&format!(
+            " · {} waiting",
+            plural(dreams.waiting as usize, "new entry", "new entries")
+        ));
+    }
+    let mut out = vec![super::memory::reader_head(th, "Dreams", meta, now_button)];
+    let config = &dreams.config;
+    out.push(
+        row()
+            .key("dream-config")
+            .w_full()
+            .gap(space::X2)
+            .pb(space::X3)
+            .child(
+                theme::button(
+                    th,
+                    "dream-nightly",
+                    if config.nightly {
+                        "Stop nightly dreams"
+                    } else {
+                        "Dream nightly"
+                    },
+                    Tone::Quiet,
+                )
+                .on_press(|s: &mut State| s.dream_toggle(true)),
+            )
+            .child(
+                theme::button(
+                    th,
+                    "dream-idle",
+                    if config.idle {
+                        "Stop dreams when quiet"
+                    } else {
+                        "Dream when quiet"
+                    },
+                    Tone::Quiet,
+                )
+                .on_press(|s: &mut State| s.dream_toggle(false)),
+            ),
+    );
+    if let Some(error) = &s.hub.dreams.error {
+        out.push(
+            text::para(th, error.clone(), text::UI)
+                .key("dream-error")
+                .color(th.ink2)
+                .pb(space::X3),
+        );
+    }
+    if dreams.runs.is_empty() {
+        out.push(super::memory::quiet(
+            th,
+            "dreams-empty",
+            "No dreams yet. A dream reads the journal and what the swarm did, folds it into facts and \
+             topics, and proposes tasks and habits for you to accept.",
+        ));
+    }
+    out.extend(dreams.runs.iter().map(|run| run_row(s, th, run)));
+    out
+}

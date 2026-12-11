@@ -1,78 +1,18 @@
-//! Prototypes of what H8 (dreaming) and H10 (batches) will draw, run on fake timelines so their
-//! motion can be judged before the features exist (docs/DESIGN.md §20.4). Each run is a pure
-//! function of the seconds since it started: the view reads the moment, `poll` wakes only at
-//! the next step and asks for motion when one lands, and the dream's band drifts on the app's
-//! live pacer. When a run ends nothing more is scheduled, so the window rests.
+//! The prototype of what H10 (batches) will draw, run on a fake timeline so its motion can be
+//! judged before the feature exists (docs/DESIGN.md §20.4). H8's dream started here too; it now
+//! draws real runs (`crate::hub::dreams`), fed in its scenes by a scripted feed. The run is a pure
+//! function of the seconds since it started: the view reads the moment, and `poll` wakes only at
+//! the next step and asks for motion when one lands. When it ends nothing more is scheduled, so
+//! the window rests.
 //!
-//! When H8 and H10 land, their state replaces these runs and the views keep calling
-//! `parts::dream` and `parts::batch` the same way.
+//! When H10 lands, its state replaces this run and the view keeps calling `parts::batch` the
+//! same way.
 
 use rune::{El, Tx};
 
 use crate::app::State;
-use crate::theme::parts::{self, Batch, BatchAgent, Dream, DreamStep};
+use crate::theme::parts::{self, Batch, BatchAgent};
 use crate::theme::{Status, Theme};
-
-/// One file a fake dream reaches: its path, what happens while it runs, what its revision did.
-const DREAM: &[(&str, &str, &str)] = &[
-    ("journal/2026-12-10.md", "reading 14 entries", "3 facts drawn out"),
-    ("facts/build.md", "rewriting", "revision 4 · 2 notes merged"),
-    ("facts/opencode.md", "rewriting", "revision 3 · 1 note merged"),
-    ("topics/hub.md", "rewriting", "revision 2 · tightened"),
-    ("INSTRUCTIONS.md", "looking for habits", "1 habit proposed"),
-];
-
-/// Seconds before the dream reaches its first file, between files, and that each file takes.
-const DREAM_LEAD: f64 = 0.4;
-const DREAM_EVERY: f64 = 1.0;
-const DREAM_TAKES: f64 = 0.7;
-
-/// A fake dream, `elapsed` seconds in once its first frame set `start`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DreamRun {
-    start: Option<f64>,
-    elapsed: f64,
-    /// Seconds already run when the scene opens: a still scene opens mid-dream or after it.
-    pub from: f64,
-}
-
-impl DreamRun {
-    pub fn at(from: f64) -> DreamRun {
-        DreamRun {
-            from,
-            elapsed: from,
-            ..DreamRun::default()
-        }
-    }
-
-    fn end() -> f64 {
-        DREAM_LEAD + (DREAM.len() - 1) as f64 * DREAM_EVERY + DREAM_TAKES
-    }
-
-    /// Whether the dream still runs.
-    pub fn live(&self) -> bool {
-        self.elapsed < Self::end()
-    }
-
-    /// The moments the view changes: each file reached and each revision landing.
-    fn moments() -> impl Iterator<Item = f64> {
-        (0..DREAM.len()).flat_map(|i| {
-            let at = DREAM_LEAD + i as f64 * DREAM_EVERY;
-            [at, at + DREAM_TAKES]
-        })
-    }
-
-    fn status(&self, i: usize) -> Status {
-        let at = DREAM_LEAD + i as f64 * DREAM_EVERY;
-        if self.elapsed >= at + DREAM_TAKES {
-            Status::Done
-        } else if self.elapsed >= at {
-            Status::Running
-        } else {
-            Status::Idle
-        }
-    }
-}
 
 /// The agents of a fake batch: the crate each one moves, where it runs, when it lands, and how.
 const BATCH: &[(&str, &str, f64, Status)] = &[
@@ -93,7 +33,7 @@ const BATCH: &[(&str, &str, f64, Status)] = &[
 /// Seconds until the agents start, one after another.
 const BATCH_STAGGER: f64 = 0.08;
 
-/// A fake batch, as [`DreamRun`].
+/// A fake batch, `elapsed` seconds in once its first frame set `start`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BatchRun {
     start: Option<f64>,
@@ -166,10 +106,6 @@ fn advance(
 /// The prototypes' share of the app's poll.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
-    if let Some(run) = s.motion.dream.as_mut() {
-        let DreamRun { start, elapsed, from } = run;
-        changed |= advance(start, elapsed, *from, now, DreamRun::moments(), tx);
-    }
     if let Some(run) = s.motion.batch.as_mut() {
         let BatchRun { start, elapsed, from } = run;
         changed |= advance(start, elapsed, *from, now, BatchRun::moments(), tx);
@@ -178,43 +114,6 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.animated();
     }
     changed
-}
-
-/// Whether a prototype's live dither runs: the dream's drift.
-pub fn live(s: &State) -> bool {
-    s.motion.dream.is_some_and(|d| d.live())
-}
-
-/// The dream's card, while a dream runs or has just run.
-pub fn dream(s: &State, th: &Theme) -> Option<El> {
-    let run = s.motion.dream?;
-    let plan: Vec<Status> = (0..DREAM.len()).map(|i| run.status(i)).collect();
-    let steps: Vec<DreamStep> = DREAM
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| plan[*i] != Status::Idle)
-        .map(|(i, (path, doing, did))| DreamStep {
-            status: plan[i],
-            path,
-            meta: if plan[i] == Status::Done { did } else { doing },
-        })
-        .collect();
-    let live = run.live();
-    Some(parts::dream(
-        th,
-        Dream {
-            live,
-            tick: s.appearance.pacer.tick(),
-            head: if live { "Dreaming" } else { "Dreamt just now" },
-            sentence: if live {
-                "Folding this week's journal into facts, and tightening what no longer holds."
-            } else {
-                "Folded this week's journal into facts. 4 files revised, 1 habit proposed."
-            },
-            plan: &plan,
-            steps: &steps,
-        },
-    ))
 }
 
 /// The batch's card, while a batch runs or has just settled.

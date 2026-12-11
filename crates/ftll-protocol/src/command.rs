@@ -348,6 +348,9 @@ pub enum Command {
     // Projects and scripts
     #[serde(untagged)]
     Repo(crate::repo::Command),
+    // Dreaming (H8)
+    #[serde(untagged)]
+    Dream(crate::hub::dream::Command),
 }
 
 impl Command {
@@ -386,6 +389,8 @@ impl Command {
                 | Command::Visual(_)
                 // Artifacts (H5)
                 | Command::Artifact(_)
+                // Dreaming (H8)
+                | Command::Dream(_)
         )
     }
 }
@@ -592,4 +597,7 @@ pub enum Reply {
     // Projects and scripts
     #[serde(untagged)]
     Repo(crate::repo::Reply),
+    // Dreaming (H8)
+    #[serde(untagged)]
+    Dream(crate::hub::dream::Reply),
 }

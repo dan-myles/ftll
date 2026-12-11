@@ -190,6 +190,9 @@ fn command_scope(command: &Command) -> Scope {
         // `read`; running scripts, cloning, pulling and restoring files is operating.
         Command::Repo(command) if command.is_read() => Scope::Read,
         Command::Repo(_) => Scope::Operate,
+        // Dreaming (H8): the list is reading; starting, configuring and reverting are the user's.
+        Command::Dream(command) if command.changes() => Scope::Operate,
+        Command::Dream(_) => Scope::Read,
     }
 }
 

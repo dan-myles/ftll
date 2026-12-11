@@ -32,7 +32,7 @@ exactly: done";
 
 /// The user's gateway: its base URL, model and key (from its key command). Nothing of it is
 /// printed.
-fn gateway() -> Option<(String, String, String)> {
+pub(super) fn gateway() -> Option<(String, String, String)> {
     if std::env::var_os("FTLL_E2E_BIG_PICKLE").is_some() {
         return None;
     }
@@ -63,6 +63,62 @@ fn gateway() -> Option<(String, String, String)> {
         values.get("MODEL")?.clone(),
         key,
     ))
+}
+
+/// The user's gateway as a BYOK endpoint on the commander at `addr` (its key on stdin), once
+/// every machine took it: the model to run on, `e2e-gateway/<model>`.
+pub(super) async fn add_gateway(
+    addr: std::net::SocketAddr,
+    commander_dir: &std::path::Path,
+    client: &mut Client,
+    (base_url, model, key): &(String, String, String),
+) -> String {
+    let mut add = Process::new(FTLL)
+        .args(["accounts", "--port", &addr.port().to_string(), "--data-dir"])
+        .arg(commander_dir)
+        .args([
+            "add-endpoint",
+            "E2E gateway",
+            "--base-url",
+            base_url,
+            "--models",
+            model,
+        ])
+        .env(KEYCHAIN.0, KEYCHAIN.1)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write;
+        add.stdin.take().unwrap().write_all(key.as_bytes()).unwrap();
+    }
+    let output = add.wait_with_output().unwrap();
+    assert!(output.status.success(), "ftll accounts add-endpoint failed");
+    let wanted = format!("e2e-gateway/{model}");
+    // The satellite takes the account before the thread uses it.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let Ok(Reply::Account(ftll_protocol::credential::Reply::Accounts { accounts })) = client
+            .command(Command::Account(ftll_protocol::credential::Command::List))
+            .await
+        else {
+            panic!("accounts")
+        };
+        if accounts.iter().all(|a| {
+            a.machines
+                .iter()
+                .all(|m| m.applied == ftll_protocol::credential::Applied::Applied)
+        }) && !accounts.is_empty()
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the satellite never took the endpoint");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    println!("model: the user's gateway through BYOK ({wanted})");
+    wanted
 }
 
 async fn next_page(client: &mut Client, id: &RequestId) -> BoardPage {
@@ -117,53 +173,8 @@ async fn a_worker_claims_a_task_with_project_board_and_sends_it_to_review() {
     // The model, and with the gateway, its endpoint added once on the commander, key on stdin.
     let model = match (&explicit, &gateway) {
         (Some(model), _) => model.clone(),
-        (None, Some((base_url, model, key))) => {
-            let mut add = Process::new(FTLL)
-                .args(["accounts", "--port", &addr.port().to_string(), "--data-dir"])
-                .arg(root.path().join("commander"))
-                .args([
-                    "add-endpoint",
-                    "E2E gateway",
-                    "--base-url",
-                    base_url,
-                    "--models",
-                    model,
-                ])
-                .env(KEYCHAIN.0, KEYCHAIN.1)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-            {
-                use std::io::Write;
-                add.stdin.take().unwrap().write_all(key.as_bytes()).unwrap();
-            }
-            let output = add.wait_with_output().unwrap();
-            assert!(output.status.success(), "ftll accounts add-endpoint failed");
-            let wanted = format!("e2e-gateway/{model}");
-            // The satellite takes the account before the thread uses it.
-            let deadline = Instant::now() + Duration::from_secs(30);
-            loop {
-                let Ok(Reply::Account(ftll_protocol::credential::Reply::Accounts { accounts })) = client
-                    .command(Command::Account(ftll_protocol::credential::Command::List))
-                    .await
-                else {
-                    panic!("accounts")
-                };
-                if accounts.iter().all(|a| {
-                    a.machines
-                        .iter()
-                        .all(|m| m.applied == ftll_protocol::credential::Applied::Applied)
-                }) && !accounts.is_empty()
-                {
-                    break;
-                }
-                assert!(Instant::now() < deadline, "the satellite never took the endpoint");
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            println!("model: the user's gateway through BYOK ({wanted})");
-            wanted
+        (None, Some(gateway)) => {
+            add_gateway(addr, &root.path().join("commander"), &mut client, gateway).await
         }
         (None, None) => MODEL.to_owned(),
     };

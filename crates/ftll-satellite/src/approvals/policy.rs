@@ -179,7 +179,15 @@ pub const READS: &[&str] = &[
 /// trusted project's config runs outside FTLL's modes anyway.
 /// `ftll_machine`'s actions that change anything need the admin scope, which a thread's agent
 /// never has (MCP for everything), so for an agent in a thread it only reads.
-pub const FTLL_READS: &[&str] = &["ftll_machine", "ftll_ask_user", "ftll_visual"];
+/// Dreaming (H8): `ftll_project_memory` passes too. It changes nothing but the swarm's memory
+/// files, each change a revision a person can revert, and the commander keeps `INSTRUCTIONS.md`
+/// (the rules) the user's alone; a dream's worker, which never waits on a person, needs it.
+pub const FTLL_READS: &[&str] = &[
+    "ftll_machine",
+    "ftll_ask_user",
+    "ftll_visual",
+    "ftll_project_memory",
+];
 /// `ftll_thread` as OpenCode names it; the request's resource is the call's `action`.
 pub const FTLL_THREAD: &str = "ftll_thread";
 /// The actions of `ftll_thread` that only read.
@@ -430,7 +438,7 @@ mod tests {
             );
         }
         // FTLL's own tools are the names OpenCode gives the tools of FTLL's server.
-        use ftll_mcp::tools::{ask, machines, thread, visual};
+        use ftll_mcp::tools::{ask, machines, memory, thread, visual};
         assert_eq!(effective(ftll_mcp::SERVER, machines::NAME), "ftll_machine");
         assert_eq!(effective(ftll_mcp::SERVER, ask::NAME), "ftll_ask_user");
         assert_eq!(
@@ -440,7 +448,7 @@ mod tests {
         assert_eq!(effective(ftll_mcp::SERVER, thread::NAME), FTLL_THREAD);
         for name in FTLL_READS {
             assert!(
-                [machines::NAME, ask::NAME, visual::NAME]
+                [machines::NAME, ask::NAME, visual::NAME, memory::NAME]
                     .iter()
                     .any(|tool| effective(ftll_mcp::SERVER, tool) == *name),
                 "{name}"
@@ -457,6 +465,7 @@ mod tests {
         for mode in [ApprovalRequired, Auto, AutoAcceptEdits, FullAccess] {
             assert_eq!(ask(mode, "ftll_machine", "*"), Verdict::Allow, "{mode:?}");
             assert_eq!(ask(mode, "ftll_ask_user", "*"), Verdict::Allow, "{mode:?}");
+            assert_eq!(ask(mode, "ftll_project_memory", "*"), Verdict::Allow, "{mode:?}");
             for action in FTLL_THREAD_READS {
                 assert_eq!(
                     ask(mode, FTLL_THREAD, action),

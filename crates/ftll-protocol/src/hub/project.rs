@@ -231,6 +231,10 @@ pub struct Hub {
     /// Its artifacts in brief: a client reads them again when `revision` moves.
     #[serde(default)]
     pub artifacts: super::artifact::Summary,
+    // Dreaming (H8)
+    /// Its dreams: the config and the latest runs.
+    #[serde(default)]
+    pub dream: super::dream::Dreams,
 }
 
 impl Hub {
@@ -268,6 +272,9 @@ pub enum Role {
     Worker,
     /// Any other thread in the project.
     Member,
+    // Dreaming (H8)
+    /// A dream's worker: reads, and writes memory only through `project_memory`.
+    Dream,
 }
 
 /// What a satellite sets on a thread's session before each turn, from the commander
@@ -282,7 +289,8 @@ pub struct Context {
 impl Context {
     /// Whether the session runs under the planner profile (`ftll-captain`): no edits, no shell.
     pub fn planner(&self) -> bool {
-        self.role == Role::Pm
+        // Dreaming (H8): a dream's worker runs under the same denies.
+        matches!(self.role, Role::Pm | Role::Dream)
     }
 }
 

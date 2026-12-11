@@ -1,5 +1,5 @@
 //! Swarms in the one action registry (`crate::keys::actions`): starting a project's swarm,
-//! opening it, and waking, resuming or stopping the open one, in ⌘K, the app menu and the
+//! opening it, and waking, resuming, stopping or dreaming on the open one, in ⌘K, the app menu and the
 //! keybindings. The project they act on is [`State::swarm_project`]: the project a menu asked
 //! for, else the open swarm's, else the open thread's.
 
@@ -15,6 +15,8 @@ pub const OPEN: &str = "swarm.open";
 pub const WAKE: &str = "swarm.wake";
 pub const RESUME: &str = "swarm.resume";
 pub const STOP: &str = "swarm.stop";
+// Dreaming (H8)
+pub const DREAM: &str = "swarm.dream";
 
 fn on_project(s: &mut State, f: fn(&mut State, ProjectId)) {
     if let Some(project) = s.swarm_project() {
@@ -68,6 +70,16 @@ pub const SWARMS: &[Action] = &[
         when: Some("swarmOpen && swarmOn"),
         palette: true,
         run: |s, _| on_project(s, State::stop_swarm),
+    },
+    // Dreaming (H8): the commander refuses it while a dream runs, and the Memory tab says so.
+    Action {
+        id: DREAM,
+        title: "Dream now",
+        group: Group::Swarms,
+        keys: &[],
+        when: Some("swarmOpen && swarmOn"),
+        palette: true,
+        run: |s, _| on_project(s, State::dream_now),
     },
 ];
 

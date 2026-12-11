@@ -137,9 +137,11 @@ async fn read_back(api: &dyn Api, session: &SessionId) -> Result<Carried> {
     })
 }
 
-/// Whether a context block is a PM's, by the line the commander writes in every PM's block.
+/// Whether a context block is a PM's, or (Dreaming, H8) a dream worker's, by the line the
+/// commander writes in every such block.
 fn is_planner_block(text: &str) -> bool {
-    text.lines().any(|line| line.trim() == PLANNER_LINE)
+    text.lines()
+        .any(|line| line.trim() == PLANNER_LINE || line.trim() == ftll_protocol::hub::dream::DREAM_LINE)
 }
 
 #[cfg(test)]

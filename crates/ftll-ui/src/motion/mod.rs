@@ -9,7 +9,7 @@
 //!
 //! Headless scenes have no commander, so a scene that shows a beat plays a scripted [`Feed`]:
 //! updates at times after the scene opens, applied through the same path the connection uses.
-//! The dream and the batch (H8, H10) aren't built yet; [`prototype`] runs them on fake data.
+//! The batch (H10) isn't built yet; [`prototype`] runs it on fake data. The dream (H8) is real.
 
 pub mod prototype;
 #[cfg(test)]
@@ -105,7 +105,6 @@ fn ui_beat(s: &State, update: &Update) -> bool {
 #[derive(Default)]
 pub struct Motion {
     feed: Option<Feed>,
-    pub dream: Option<prototype::DreamRun>,
     pub batch: Option<prototype::BatchRun>,
 }
 
@@ -148,9 +147,7 @@ impl Motion {
 
     /// Whether anything scripted is still to come.
     pub fn scripted(&self) -> bool {
-        self.feed.as_ref().is_some_and(|f| !f.steps.is_empty())
-            || self.dream.is_some_and(|d| d.live())
-            || self.batch.is_some_and(|b| b.live())
+        self.feed.as_ref().is_some_and(|f| !f.steps.is_empty()) || self.batch.is_some_and(|b| b.live())
     }
 }
 

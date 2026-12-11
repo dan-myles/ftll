@@ -11,6 +11,7 @@ mod e2e_automation;
 mod e2e_board;
 mod e2e_composer;
 mod e2e_delegate;
+mod e2e_dream;
 mod e2e_first_session;
 mod e2e_git;
 mod e2e_hub;

@@ -31,6 +31,9 @@ fn role(core: &Core, ctx_project: &ProjectId, thread: &ftll_protocol::ThreadId) 
     Ok(
         if pm_project(core.conn(), thread)?.as_ref() == Some(ctx_project) {
             Actor::Pm
+        // Dreaming (H8): a dream's worker, whatever state its run is in.
+        } else if crate::hub::dream::tool::worker_of(core.conn(), ctx_project, thread)?.is_some() {
+            Actor::Dream
         } else {
             Actor::Worker
         },
@@ -65,7 +68,7 @@ impl Handler for MemoryTool {
             let request = ctx.request.clone();
             let change = match action {
                 Action::List => {
-                    return read(ctx, move |core, project, now| {
+                    return read(ctx, None, move |core, project, now| {
                         super::prune_now(core, project, now)?;
                         let conn = core.conn();
                         Ok(ToolResult::json(&json!({
@@ -84,7 +87,7 @@ impl Handler for MemoryTool {
                     .await;
                 }
                 Action::Read { path, offset, limit } => {
-                    return read(ctx, move |core, project, _| {
+                    return read(ctx, Some(path.clone()), move |core, project, _| {
                         let (revision, text) = super::read(core.conn(), project, &path, None)?;
                         let page = super::page(
                             &path,
@@ -98,7 +101,7 @@ impl Handler for MemoryTool {
                     .await;
                 }
                 Action::Search { query, limit } => {
-                    return read(ctx, move |core, project, _| {
+                    return read(ctx, None, move |core, project, _| {
                         let hits = super::search(
                             core.conn(),
                             project,
@@ -110,7 +113,7 @@ impl Handler for MemoryTool {
                     .await;
                 }
                 Action::History { path } => {
-                    return read(ctx, move |core, project, _| {
+                    return read(ctx, None, move |core, project, _| {
                         let revisions = super::history(core.conn(), project, &path)?;
                         Ok(ToolResult::json(&json!({ "path": path, "revisions": revisions })))
                     })
@@ -164,19 +167,33 @@ impl Handler for MemoryTool {
                     action: wire::HabitAction::Dismiss,
                 },
                 Action::OpenRequest { text } => Change::OpenRequest { text },
+                // Dreaming (H8): the dream worker's own actions.
+                Action::DreamInputs => return crate::hub::dream::tool::inputs(ctx).await,
+                Action::DreamFinish {
+                    summary,
+                    tasks,
+                    habits,
+                } => return crate::hub::dream::tool::finish(ctx, summary, tasks, habits).await,
             };
             let done = ctx
                 .commander
                 .with(move |inner| {
                     let core = &inner.core;
                     let actor = role(core, &project, &thread)?;
+                    let now = core.now();
                     let signed = Signed {
                         project: &project,
                         actor,
                         thread: Some(&thread),
                         request: request.as_str(),
-                        now: ftll_store::now(),
+                        now,
                     };
+                    // Dreaming (H8): a dream's worker writes facts, topics and notes while its run
+                    // is live, and each write is noted on the run.
+                    if actor == Actor::Dream {
+                        let run = crate::hub::dream::open_run(core, &project, &thread)?;
+                        return crate::hub::dream::write(core, &run, &signed, change);
+                    }
                     super::apply(core, &signed, change)
                 })
                 .await;
@@ -191,9 +208,11 @@ impl Handler for MemoryTool {
     }
 }
 
-/// Runs a read for the caller's project, once its swarm is on.
+/// Runs a read for the caller's project, once its swarm is on. A dream's worker reading `path`
+/// is noted on its run, for the dream's card.
 async fn read(
     ctx: &Ctx,
+    path: Option<String>,
     f: impl FnOnce(&Core, &ProjectId, ftll_protocol::Millis) -> Result<ToolResult, Refused> + Send + 'static,
 ) -> Done {
     let project = ctx.caller.project().clone();
@@ -201,8 +220,15 @@ async fn read(
     let result = ctx
         .commander
         .read(move |core| {
-            role(core, &project, &thread)?;
-            f(core, &project, ftll_store::now())
+            let actor = role(core, &project, &thread)?;
+            let now = core.now();
+            // Dreaming (H8)
+            if actor == Actor::Dream
+                && let Ok(run) = crate::hub::dream::open_run(core, &project, &thread)
+            {
+                crate::hub::dream::reading(core, &run, path.as_deref(), now)?;
+            }
+            f(core, &project, now)
         })
         .await;
     match result {

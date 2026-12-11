@@ -933,3 +933,6 @@ mod visual;
 // Artifacts (H5)
 #[path = "tools/artifact.rs"]
 mod artifact;
+// Dreaming (H8)
+#[path = "tools/dream.rs"]
+mod dream;

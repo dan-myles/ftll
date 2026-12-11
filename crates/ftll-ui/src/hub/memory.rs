@@ -40,6 +40,8 @@ pub enum Pick {
     File(String),
     Requests,
     Habits,
+    // Dreaming (H8)
+    Dreams,
 }
 
 impl Default for Pick {
@@ -138,10 +140,12 @@ impl State {
         if memory.project.as_ref() != Some(&project) {
             *memory = MemoryUi {
                 open: true,
-                project: Some(project),
+                project: Some(project.clone()),
                 ..MemoryUi::default()
             };
         }
+        // Dreaming (H8): an ended dream shows its card on the visit after it ended.
+        self.dreams_visit(&project);
         self.memory_refresh();
     }
 
@@ -643,6 +647,21 @@ pub fn list(s: &State, th: &Theme) -> El {
             count(th, requests),
             Pick::Requests,
         ),
+        // Dreaming (H8): its mark runs while a dream does.
+        pick_row(
+            th,
+            "memory-dreams".into(),
+            "Dreams",
+            *pick == Pick::Dreams,
+            s.hub
+                .memory
+                .project
+                .as_ref()
+                .and_then(|p| s.hub_of(p))
+                .and_then(|hub| hub.dream.live())
+                .map(|_| parts::mark(th, theme::Status::Running)),
+            Pick::Dreams,
+        ),
     ];
     let files = listing.map(|l| l.files.as_slice()).unwrap_or_default();
     for (section, name, glyph) in [
@@ -692,7 +711,7 @@ pub fn list(s: &State, th: &Theme) -> El {
 }
 
 /// The reader's head: what shows, where it stands, and the one action it has.
-fn reader_head(th: &Theme, name: &str, meta: String, action: Option<El>) -> El {
+pub(super) fn reader_head(th: &Theme, name: &str, meta: String, action: Option<El>) -> El {
     row()
         .key("memory-head")
         .w_full()
@@ -716,7 +735,7 @@ fn reader_head(th: &Theme, name: &str, meta: String, action: Option<El>) -> El {
         .children(action)
 }
 
-fn quiet(th: &Theme, key: &str, words: &str) -> El {
+pub(super) fn quiet(th: &Theme, key: &str, words: &str) -> El {
     text::para(th, words, text::READ)
         .key(key.to_owned())
         .color(th.ink3)
@@ -1089,9 +1108,11 @@ pub fn view(s: &State, th: &Theme) -> El {
         Pick::File(path) => file_view(s, th, path, listing),
         Pick::Requests => requests_view(s, th, listing),
         Pick::Habits => habits_view(s, th, listing),
+        // Dreaming (H8)
+        Pick::Dreams => super::dreams::view(s, th),
     };
-    // Motion (A1): a dream over the memory leads the reader while it runs (H8 builds on it).
-    if let Some(dream) = crate::motion::prototype::dream(s, th) {
+    // Dreaming (H8): a dream over the memory leads the reader while it runs, and settles there.
+    if let Some(dream) = super::dreams::card(s, th) {
         reader.insert(0, dream.mt(space::X5).mb(space::X2));
     }
     if let Some(error) = &memory.error {

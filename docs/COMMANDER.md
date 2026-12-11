@@ -1535,6 +1535,33 @@ run restores both files to their prior revisions; the worker's attempt to write 
 is refused; an idle trigger fires only after `idle_minutes` with `min_events` inputs; a run past its
 cap ends `partial` with its edits kept; a memory line citing a deleted path is flagged.
 
+- **As built (H8).** Code: `ftll-protocol/src/hub/dream.rs`, `ftll-commander/src/hub/dream.rs`
+  (+ `dream/tool.rs` the commands and the worker's actions, `dream/queue.rs` the Inbox entry),
+  `ftll-ui/src/hub/dreams.rs`. Tables in their own subject, `dream`.
+  - **One live run per swarm**, claimed in SQLite under its trigger's key (`dream/start/<request>`,
+    `dream/idle/<project>/<last input>`, `dream/nightly/<project>/<slot>`); a partial unique index
+    refuses a second. The worker is made and briefed under request ids from the run, so a restart
+    resends the same ones.
+  - **Read-only** is the planner's session denies under `Role::Dream` (the context line
+    `DREAM_LINE` tells a backend reading the entry back). Its memory writes are `Actor::Dream`, to
+    `facts/`, `topics/`, `MEMORY.md`, while its run is live. `ftll_project_memory` passes the
+    satellite's approval policy in every mode (a revision, revertible; the rules stay the user's):
+    otherwise a dream's first write waits on a person, and a dream never does.
+  - **Ends**: `dream_finish` (finished); the cap, a worker quiet for two minutes after its turn, or
+    one asking anything (partial, its turn stopped); a worker never made in ten minutes, or failed
+    before writing (failed). Finished and partial move coverage and tell the orchestrator
+    (`dream_completed`).
+  - **Triggers** run in the scheduler's driver (`dream::plan` beside `fire::plan`). Defaults: idle
+    after 60 minutes with 5 new inputs, nightly at 03:00, a 20-minute cap.
+  - **Revert** reads the run's own `memory_revisions` (signed `dream` with its thread) and puts
+    each file back as the user's revision noted `revert dream <n>`, all or none; a crash part way
+    is finished by the same command. A file the dream made goes back to empty (memory has no
+    delete).
+  - Not built: the code-drift check.
+  - Evidence: `ftll-commander` `tests/it/tools/dream.rs`, `hub_simulation::dream*`,
+    `an_idle_trigger_fires_…`, `a_run_past_its_cap_…`; `ftll-ui` `hub::dreams::tests`,
+    `motion::tests` on `motion-dream`; `scripts/e2e/dream.sh`.
+
 **H9 — Thread transfer.** Depends: C4b, C2. Parallel with H7, H8.
 Scope: `thread.move` per §2.4 with receipts at each step, session export and import with the
 handoff-brief fallback, cleanup; "Move to machine…" in the UI and `ftll_thread move`.

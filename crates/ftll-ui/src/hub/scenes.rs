@@ -104,6 +104,8 @@ fn hub() -> Hub {
         board: Default::default(),
         // Artifacts (H5)
         artifacts: Default::default(),
+        // Dreaming (H8)
+        dream: Default::default(),
     }
 }
 

@@ -156,7 +156,9 @@ use serde::{Deserialize, Serialize};
 /// `git.restore` and `git.restore_undo` with their replies.
 /// 44: who can reach the commander: `machine.reach`, and `Network::reach` and `reach_fixed`;
 /// onboarding's `Progress::folder`.
-pub const PROTOCOL_VERSION: u32 = 44;
+/// 45: dreaming: `dream.*` commands and replies, `Hub::dream`, and the dream worker's context role
+/// (`Role::Dream`).
+pub const PROTOCOL_VERSION: u32 = 45;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

@@ -16,6 +16,7 @@
 //! - [`context`]: the block each thread of a hub project gets on its session, asked for by its
 //!   satellite before every turn (`hub.context`).
 //! - [`memory`]: the swarm's memory files, their revisions, requests and habits (H2).
+//! - [`dream`]: dreams, the runs that consolidate that memory while the user is away (H8).
 //!
 //! The loop runs on the commander only ([`run`]): [`wake::plan`] decides under the core's lock
 //! what to do now, and the driver does it through the router, recording each outcome. Every
@@ -27,6 +28,8 @@
 pub mod board;
 pub mod breaker;
 pub mod context;
+// Dreaming (H8)
+pub mod dream;
 pub mod inbox;
 // Memory (H2)
 pub mod memory;
@@ -467,6 +470,8 @@ pub fn snapshot_one(core: &Core, row: &Row, now: Millis) -> crate::Result<Hub> {
         board: board::waiting(conn, &row.project)?,
         // Artifacts (H5)
         artifacts: artifact::summary(conn, &row.project)?,
+        // Dreaming (H8)
+        dream: dream::summary(conn, &row.project)?,
     })
 }
 

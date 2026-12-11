@@ -1285,6 +1285,11 @@ fake runs with their state and keep calling the parts.
   revision did ("revision 4 · 2 notes merged"). Files not reached yet aren't listed.
 - Ended: the head swaps to "Dreamt just now", the sentence to what it changed. H8 decides when the
   card leaves; it should stay until the user opens the Memory tab once after it ends.
+- As built (H8): the card is the real run (`hub::dreams::card`), fed by the swarm's hub stream; a
+  file being read shows "rewriting" until its revision lands. The plan bar has a pixel per step
+  reached, never one for a file not reached yet: how many a dream touches isn't known until it
+  ends, so its count never claims a total (deslop review). The card stays for the visit that
+  first shows the dream ended, then leaves. Partial and failed dreams settle the same way, their sentence saying why.
 
 **A batch** (`parts::batch`), in the swarm's overview while one ask fans out to many agents:
 

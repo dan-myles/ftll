@@ -29,17 +29,24 @@ key to keep repeats of the same news to one notice.\n\n\
 `daily_at` are in `timezone`, the commander's own when left out. `cancel_on` drops the timer when an event \
 happens first: `thread_finished:<thread>`, `thread_completed:<thread>`, `thread_failed:<thread>` or \
 `pr_changed:<thread>`. `list_timers` lists yours; `cancel_timer` drops one. Use these, never cron, `sleep` \
-or the OS, to come back to something later.",
+or the OS, to come back to something later.\n\n\
+`trigger_dream` starts a dream now: a read-only worker that folds the journal and recent activity into the \
+project's memory and proposes tasks and habits for the user. One runs at a time.",
     schema,
 };
 
 /// The Outbox's action.
 pub const NOTIFY: &str = "notify_user";
+// Dreaming (H8)
+/// Start a dream now.
+pub const TRIGGER_DREAM: &str = "trigger_dream";
 
 fn schema() -> Value {
     let mut properties = timers::properties();
     let mut actions = vec![NOTIFY];
     actions.extend(timers::ACTIONS);
+    // Dreaming (H8)
+    actions.push(TRIGGER_DREAM);
     properties.insert("action".into(), json!({ "type": "string", "enum": actions }));
     let notify = json!({
         "level": {
@@ -134,6 +141,8 @@ impl NotifyArgs {
 pub enum Args {
     Notify(NotifyArgs),
     Timer(timers::TimerArgs),
+    // Dreaming (H8)
+    TriggerDream,
 }
 
 impl Args {
@@ -144,8 +153,9 @@ impl Args {
             Some(action) if timers::ACTIONS.contains(&action) => {
                 parse(arguments, timers::USAGE).map(Args::Timer)
             }
+            Some(TRIGGER_DREAM) => Ok(Args::TriggerDream),
             _ => Err(ToolResult::error(format!(
-                "`action` is one of {NOTIFY}, {}. {USAGE} {}",
+                "`action` is one of {NOTIFY}, {}, {TRIGGER_DREAM}. {USAGE} {}",
                 timers::ACTIONS.join(", "),
                 timers::USAGE
             ))),
@@ -187,7 +197,11 @@ mod tests {
         );
         let listed = (SPEC.schema)();
         let actions = &listed["properties"]["action"]["enum"];
-        assert_eq!(actions.as_array().map(Vec::len), Some(4), "{actions}");
+        assert_eq!(actions.as_array().map(Vec::len), Some(5), "{actions}");
+        assert_eq!(
+            Args::parse(&json!({ "action": "trigger_dream" })).unwrap(),
+            Args::TriggerDream
+        );
         assert!(listed["properties"]["note"].is_object() && listed["properties"]["title"].is_object());
     }
 }
