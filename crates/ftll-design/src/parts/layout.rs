@@ -183,9 +183,6 @@ pub const L_CORNER: f32 = 12.0;
 /// with separate insets, the gap after it).
 pub fn l_side_width(look: WindowLook, open: bool) -> f32 {
     use crate::window::Inset;
-    if look.lookout() && open {
-        return size::NAVIGATION;
-    }
     size::RAIL
         + if open {
             size::SIDEBAR
@@ -198,68 +195,19 @@ pub fn l_side_width(look: WindowLook, open: bool) -> f32 {
         }
 }
 
-/// In Lookout the toolbar sits between the picture and the scrolling list. When the
-/// sidebar closes the destinations stay available in a vertical strip beside the tabs.
-fn lookout(th: &Theme, look: WindowLook, window_size: (f32, f32), f: LFrame) -> El {
-    use crate::theme::{
-        backdrop::{self, Backdrop},
-        station,
-    };
-    let nav = if let Some(content) = f.side {
-        let picture = look.backdrop.filter(|b| *b != Backdrop::Default);
-        col()
-            .key("sidebar")
-            .trace_name(glass::Surface::Pane.name())
-            .w(size::NAVIGATION)
-            .h_full()
-            .clip_rounded(radius::PIXEL)
-            .fill(th.panel)
-            .children(
-                picture.map(|b| backdrop::view(b, look.frost, th, size::NAVIGATION, window_size.1 - L_BAR)),
-            )
-            .child(station::masthead(th, look.backdrop == Some(Backdrop::Default)))
-            .child(f.rail)
-            .child(content.w_full().grow(1.0).shrink().min_h(0.0))
-            .transition(Transition::offset(-size::NAVIGATION, 0.0).combined(Transition::opacity()))
-    } else {
-        f.rail.w(size::RAIL).h_full().fill(th.panel)
-    };
-    el().key("window")
-        .w_full()
-        .h_full()
-        .fill(th.base)
-        .child(
-            col()
-                .w_full()
-                .h_full()
-                .child(f.bar.w_full().h(L_BAR).border_sides(glass::BOTTOM, th.line))
-                .child(
-                    row()
-                        .w_full()
-                        .grow(1.0)
-                        .shrink()
-                        .min_h(0.0)
-                        .child(nav.border_sides(glass::RIGHT, th.line))
-                        .child(f.main.grow(1.0).shrink().w(0.0).h_full()),
-                ),
-        )
-        .children(f.overlays)
-        .children(crate::window::stand_ins())
-}
-
 /// The window as an L of chrome (v4): the rail down the left turning into the top bar across
 /// the top, one continuous surface with no seam, and inside it the sidebar panel (over its
 /// backdrop) and the main column, inset under a rounded corner where the L turns.
 pub fn l_frame(th: &Theme, look: WindowLook, window_size: (f32, f32), f: LFrame) -> El {
     use crate::theme::backdrop;
     use crate::window::{ChromeMaterial, Inset};
-    if look.lookout() {
-        return lookout(th, look, window_size, f);
-    }
+    let picture = look
+        .sidebar_picture(th)
+        .filter(|b| *b != backdrop::Backdrop::Lookout);
     let frost = look.chrome == ChromeMaterial::Frost;
     // The L: solid, a step below the ground, or the backdrop's frost across the whole window.
     let root = el().key("window").w_full().h_full().fill(th.well).children(
-        look.backdrop
+        picture
             .filter(|_| frost)
             .map(|b| backdrop::view(b, look.frost, th, window_size.0, window_size.1)),
     );
@@ -272,7 +220,7 @@ pub fn l_frame(th: &Theme, look: WindowLook, window_size: (f32, f32), f: LFrame)
             .w(size::SIDEBAR)
             .h_full()
             .clip_rounded(0.0);
-        let panel = match (look.backdrop, frost) {
+        let panel = match (picture, frost) {
             // A photograph fades into the panel, so the panel lies under it.
             (Some(b), false) => panel.fill(th.panel).child(backdrop::view(
                 b,

@@ -1546,12 +1546,33 @@ fn back_and_forward_walk_the_threads_opened() {
 #[test]
 fn the_rails_gear_opens_settings_where_texture_grouping_and_the_backdrop_are_set() {
     let (mut rt, _) = runtime(scenes::sidebar_statuses);
+    let inbox = rt.presented("rail-inbox").unwrap().0;
+    for key in ["rail-threads", "rail-search", "rail-machines", "rail-settings"] {
+        let button = rt.presented(key).unwrap().0;
+        assert_eq!(inbox[0], button[0]);
+        assert!(button[1] > inbox[1]);
+    }
     press(&mut rt, "rail-settings");
     assert!(rt.find("settings").is_some());
     // Settings and providers: the screen's pages hold what the sheet did.
     press(&mut rt, "settings-nav-appearance");
     press(&mut rt, "choice-appearance.texture-Quiet");
     assert_eq!(rt.state.appearance.texture, crate::theme::Texture::Quiet);
+    // Changing the picture rebuilds the panel even if the shell has not moved.
+    press(&mut rt, "settings-backdrop-4");
+    assert_eq!(
+        crate::settings::backdrop_name(rt.state.appearance.look.backdrop),
+        "lookout"
+    );
+    assert!(rt.find("backdrop").is_none());
+    press(&mut rt, "settings-backdrop-0");
+    assert!(rt.find("backdrop").is_some());
+    rt.set_system_reduced_transparency(true);
+    frame(&mut rt);
+    assert!(rt.find("backdrop").is_none());
+    rt.set_system_reduced_transparency(false);
+    frame(&mut rt);
+    assert!(rt.find("backdrop").is_some());
     // The list's last choice is None; its second is the generated space.
     press(&mut rt, "settings-backdrop-1");
     assert_eq!(

@@ -56,8 +56,6 @@ pub mod size {
     /// The title row of a region: the sidebar's and the main column's bars, a pane's head.
     pub const BAR: f32 = 48.0;
     pub const SIDEBAR: f32 = 280.0;
-    /// The navigation column includes both edges of the horizontal toolbar.
-    pub const NAVIGATION: f32 = 304.0;
     /// Two lines at the default greeting size, beside the observatory.
     pub const GREETING: f32 = 440.0;
     /// Minimum width of a machine column and its load meter.

@@ -574,12 +574,7 @@ fn setting_row(s: &State, th: &Theme, def: &'static Def) -> El {
         None => (def.scope == Scope::Commander).then(|| source(s, th, def)),
     };
     let control = control(s, th, def);
-    let about = if def.key == "appearance.backdrop" {
-        "Lookout changes from day to night with the theme. You can also choose a photo or hide the picture."
-    } else {
-        def.about
-    };
-    let r = action_row_with(th, def.title, about, below, control.0).key(format!("setting-{}", def.key));
+    let r = action_row_with(th, def.title, def.about, below, control.0).key(format!("setting-{}", def.key));
     match control.1 {
         Some(extra) => col().w_full().child(r).child(extra.px(space::X5).pb(space::X3)),
         None => r,
@@ -777,10 +772,11 @@ fn suggestions(s: &State, th: &Theme, def: &'static Def) -> Option<El> {
 fn backdrops(s: &State, th: &Theme) -> El {
     use ftll_design::theme::backdrop::{Backdrop, Picture};
     let mut all = vec![
-        ("Lookout", Some(Backdrop::Default)),
+        ("Match theme", Some(Backdrop::Default)),
         ("Space", Some(Backdrop::Rise)),
     ];
     all.extend(Picture::ALL.map(|p| (p.title(), Some(Backdrop::Photo(p)))));
+    all.push(("Lookout", Some(Backdrop::Lookout)));
     all.push(("None", None));
     let current = s.appearance.look.backdrop;
     col()

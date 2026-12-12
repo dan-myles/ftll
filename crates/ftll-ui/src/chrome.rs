@@ -44,16 +44,14 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
         // Open: the cluster spans the rail and the sidebar; the title row sits over the main
         // column, its left edge on the column's.
         bar = bar
-            .child(if s.appearance.look.lookout() {
-                left.w(open_width).fill(th.panel).child(el().grow(1.0)).child(
+            .child(
+                left.w(open_width).child(el().grow(1.0)).child(
                     parts::icon_button(th, &icon::SQUARE_PEN, "New thread")
                         .key("brand-new-thread")
                         .mr(space::X3)
                         .on_press(|s: &mut State| s.new_thread_here()),
-                )
-            } else {
-                left.w(open_width)
-            })
+                ),
+            )
             // Fleet UI: the Machines screen's own title row.
             .children(
                 (s.machines.open && !s.sidebar.settings)

@@ -485,6 +485,7 @@ fn version(s: &State, th: &Theme) -> u64 {
         shell.seq,
         s.motion.crossing_count(),
         s.sidebar.limit_revision,
+        s.appearance.look,
         shell.projects.len(),
         shell.threads.len(),
         &s.selected,
@@ -582,53 +583,33 @@ pub fn panel(s: &State, th: &Theme) -> Option<El> {
         return None;
     }
     let look = s.appearance.look;
-    let station = look.lookout() && look.backdrop == Some(ftll_design::theme::backdrop::Backdrop::Default);
-    let glass_th = if see_through(look) && !station {
-        th.on_glass()
-    } else {
-        *th
-    };
+    let picture = look.sidebar_picture(th);
+    let glass_th = if picture.is_some() { th.on_glass() } else { *th };
     // Over a photograph the list sits on one sheet of the panel's colour, so the picture can run
     // strong above it.
-    let glass_th = match look
-        .backdrop
-        .filter(|_| !station)
-        .and_then(|b| ftll_design::theme::backdrop::row_wash(b, th))
-    {
+    let glass_th = match picture.and_then(|b| ftll_design::theme::backdrop::row_wash(b, th)) {
         Some(wash) => glass_th.with_row_ground(wash),
         None => glass_th,
     };
     let th = &glass_th;
     Some(rune::memo("sidebar-panel", version(s, th), || {
-        if look.lookout() {
-            return theme::sheet(th, build(s, th));
-        }
+        let title = if picture == Some(ftll_design::theme::backdrop::Backdrop::Lookout) {
+            ftll_design::theme::station::masthead(th, true)
+        } else {
+            row()
+                .key("sidebar-brand")
+                .window_drag()
+                .w_full()
+                .h(BRAND_ROW)
+                .pl(space::X2 + threads::INDENT)
+                .center_y()
+                .child(parts::brand(th))
+        };
         col()
             .w_full()
             .h_full()
             .children(theme::sheet_fade(th, BRAND_ROW))
-            // The wordmark at the rows' text edge, as Synara sets its name, and a new thread at
-            // the right (the v4 round judged it clearer than centred).
-            .child(
-                row()
-                    .key("sidebar-brand")
-                    .w_full()
-                    .h(BRAND_ROW)
-                    .pl(space::X2 + threads::INDENT)
-                    .pr(space::X3)
-                    .center_y()
-                    .child(parts::brand(th))
-                    .child(el().grow(1.0))
-                    .child(
-                        projects::icon_button(
-                            th,
-                            "brand-new-thread".into(),
-                            "New thread",
-                            icon::icon(&icon::SQUARE_PEN, th.ink2),
-                        )
-                        .on_press(|s: &mut State| s.new_thread_here()),
-                    ),
-            )
+            .child(title)
             // One sheet under every row and header, the picture above it and in its margins.
             .child(
                 theme::sheet(th, build(s, th))

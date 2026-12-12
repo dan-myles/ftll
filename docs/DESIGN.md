@@ -192,19 +192,26 @@ history and New thread. Over the conversation, the project comes before the titl
 state stays beside the tools at the far end. Tabs take the title's place with the sidebar
 closed. The alternative frames in the scene catalogue remain available for comparison.
 
-The sidebar is 304 pt wide. The default landscape has two compositions, a tall one for
-the first and last setup screens and a wide one for the sidebar and setup steps. Both
-depict the same observatory. Switch day and night with the theme. Use light lettering over
-the ridge in both, and the theme's ink over the strip's open sky. The images are embedded
-and decoded once. The landscape stays still. On the first welcome, the dish turns nine
-degrees around its bearing as the wordmark resolves over 1.1 seconds. The motion ends
-there. The sidebar, the final page and Reduce Motion use the resting pose from first paint.
-Off hides the sidebar illustration. Choosing another picture uses the existing backdrop
-renderer and its wash.
+A 44 pt rail runs down the left edge below the title bar. Keep Inbox, Threads, Search
+and Machines together at the top and Settings at the foot. Inbox counts unanswered
+requests. The rail stays in place when the 280 pt list folds away. The title bar and rail
+share a ground. The inset turns a 12 pt corner where they meet.
 
-Inbox shows the count of unanswered requests. Threads, Search, Machines and Settings sit
-beside it. Collapse the sidebar to keep those five destinations on a 44 pt rail. Swarms
-come first in the list, followed by Threads grouped by project. A plain thread fits its
+Match theme prints Pillars of Creation in dark mode and Sounion at sunset in light mode.
+Each 1 pt dot comes from a 4 × 4 Bayer pattern. Average a cell at a time, blur that small
+image and mix it back into the print below the wordmark. Cache the texture by picture,
+frost, theme and width. The list has one continuous tint, solved for the hardest dot.
+Texture Quiet softens the picture. Off and Reduce Transparency use a solid panel without
+changing the saved choice. Space, either photo, the Lookout strip and None are also in
+Settings under Appearance.
+
+Setup uses a tall landscape for the first and last screens and a wide one above the steps.
+Use light lettering over the ridge in both themes and the theme's ink over the strip's
+open sky. The images are embedded and decoded once. On the first welcome, the dish turns
+nine degrees around its bearing as the wordmark resolves over 1.1 seconds. The final page
+and Reduce Motion use the resting pose from first paint.
+
+Swarms come first in the list, followed by Threads grouped by project. A plain thread fits its
 title and time on one 36 pt line. For a branch, pull request, remote machine or a state
 that needs explaining, use a 48 pt row. Align times on the right and thread names on the
 left. The last 24 pt fade into the footer as you scroll. Dragging uses the list's

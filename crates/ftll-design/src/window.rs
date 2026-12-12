@@ -81,9 +81,11 @@ pub struct WindowLook {
 }
 
 impl WindowLook {
-    /// Only the older comparison scenes keep the inset and frosted chrome.
-    pub fn lookout(self) -> bool {
-        self.frame == Frame::L && self.inset == Inset::Shared && self.chrome == ChromeMaterial::Solid
+    /// Reduce Transparency and Texture Off use the solid panel and keep
+    /// the saved choice for when the user turns pictures back on.
+    pub fn sidebar_picture(self, th: &crate::theme::Theme) -> Option<crate::theme::backdrop::Backdrop> {
+        self.backdrop
+            .filter(|_| !th.solid && th.texture != crate::theme::Texture::Off)
     }
 }
 

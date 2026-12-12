@@ -88,7 +88,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // The L frame (v4): the rail and the top bar one L of chrome, the sidebar panel and the main
     // row inset in it.
     if s.appearance.look.frame == ftll_design::window::Frame::L {
-        let rail_th = if !s.appearance.look.lookout() && sidebar::see_through(s.appearance.look) {
+        let rail_th = if s.appearance.look.chrome == ftll_design::window::ChromeMaterial::Frost {
             th.on_glass()
         } else {
             th

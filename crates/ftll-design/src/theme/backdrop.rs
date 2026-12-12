@@ -2,7 +2,7 @@
 //! material: the picture ordered-dithered, then blurred heavily, so the dither turns into a fine
 //! frost; then tinted, and given a faint grain.
 //!
-//! Every picture is generated here, procedurally: no asset ships. [`pixels`] renders a picture
+//! Photographs ship as PNGs. The skies are procedural. [`pixels`] renders a picture
 //! once for a theme, a frost and a size (heights round up to [`HEIGHT_STEP`], so a window resize
 //! regenerates rarely), runs the material's passes over it on the CPU and caches the result as a
 //! texture. The window shows that texture: one textured quad, nothing at all at rest.
@@ -22,6 +22,8 @@ use super::{Theme, mark, photo};
 pub enum Backdrop {
     /// The theme's own: [`DARK_DEFAULT`] in dark, [`LIGHT_DEFAULT`] in light.
     Default,
+    /// The observatory strip sits above the list instead of behind it.
+    Lookout,
     /// Clouds of violet, rose and teal gas over a sparse starfield.
     Nebula,
     /// A planet's night side along the bottom, its atmosphere lit at the rim, under stars.
@@ -137,6 +139,7 @@ impl Backdrop {
     pub fn key(self) -> &'static str {
         match self {
             Backdrop::Default => "default",
+            Backdrop::Lookout => "lookout",
             Backdrop::Nebula => "nebula",
             Backdrop::Horizon => "horizon",
             Backdrop::Streaks => "streaks",
@@ -312,12 +315,19 @@ pub fn view(b: Backdrop, frost: Frost, th: &Theme, width: f32, height: f32) -> E
         .absolute(0.0, top)
         .size(w as f32 * px, h as f32 * px)
         .pixels(&p)
+        .opacity(if th.texture == super::Texture::Quiet {
+            0.45
+        } else {
+            1.0
+        })
 }
 
 /// The picture with its material, as 8-bit sRGB RGBA, `w` by `h` picture pixels.
 pub fn render(b: Backdrop, frost: Frost, th: &Theme, w: u32, h: u32) -> Vec<u8> {
     if let Backdrop::Photo(p) = b {
-        return photo::print(p.photo(), th.dark, w as usize, h as usize);
+        let mut dots = photo::print(p.photo(), th.dark, w as usize, h as usize);
+        frost_print(&mut dots, w as usize, h as usize, frost);
+        return dots;
     }
     let (wu, hu) = (w as usize, h as usize);
     let aspect = h as f32 / w as f32;
@@ -333,7 +343,7 @@ pub fn render(b: Backdrop, frost: Frost, th: &Theme, w: u32, h: u32) -> Vec<u8> 
                 Backdrop::Horizon => horizon(u, v, aspect, x, y, 0.32, 0.08),
                 Backdrop::Streaks => streaks(u, v, aspect, x, y),
                 Backdrop::Rise => horizon(u, v, aspect, x, y, 0.95, 0.16),
-                Backdrop::Default | Backdrop::Photo(_) => [0.0; 3],
+                Backdrop::Default | Backdrop::Lookout | Backdrop::Photo(_) => [0.0; 3],
             };
             let t = mark::bayer(y as usize, x as usize);
             img[y as usize * wu + x as usize] =
@@ -449,6 +459,58 @@ pub fn row_wash(b: Backdrop, th: &Theme) -> Option<rune::Color> {
         a = (a + 0.05).min(1.0);
     }
     Some(wash(a))
+}
+
+/// Each 4 pt tile contains a complete Bayer cell. Resolve its mean before
+/// blurring so downsampling never aliases the print into stripes. Keep the
+/// original dots in focus at the crown and let the frost rise behind the list.
+/// This runs on a texture cache miss, never on a scroll or a thread update.
+fn frost_print(dots: &mut [u8], w: usize, h: usize, frost: Frost) {
+    const TILE: usize = 8;
+    if w == 0 || h == 0 {
+        return;
+    }
+    let (tw, th) = (w.div_ceil(TILE), h.div_ceil(TILE));
+    let mut image = vec![[0.; 3]; tw * th];
+    for ty in 0..th {
+        for tx in 0..tw {
+            let mut sum = [0.; 3];
+            let mut count = 0.;
+            for y in (ty * TILE..((ty + 1) * TILE).min(h)).step_by(2) {
+                for x in (tx * TILE..((tx + 1) * TILE).min(w)).step_by(2) {
+                    let i = (y * w + x) * 4;
+                    for k in 0..3 {
+                        sum[k] += f32::from(dots[i + k]);
+                    }
+                    count += 1.;
+                }
+            }
+            image[ty * tw + tx] = sum.map(|v| v / count);
+        }
+    }
+    let radius = (frost.sigma() / 4.).round() as usize;
+    for _ in 0..3 {
+        box_blur(&mut image, tw, th, radius, true);
+        box_blur(&mut image, tw, th, radius, false);
+    }
+    for y in (48..h).step_by(2) {
+        let t = smooth(48., 240., y as f32) * (1.0 - frost.crisp().0);
+        for x in (0..w).step_by(2) {
+            let blur = image[(y / TILE) * tw + x / TILE];
+            let i = (y * w + x) * 4;
+            let colour = [0, 1, 2].map(|k| {
+                let dot = f32::from(dots[i + k]);
+                (dot + t * (blur[k] - dot)).round() as u8
+            });
+            for row in y..(y + 2).min(h) {
+                let j = (row * w + x) * 4;
+                dots[j..j + 3].copy_from_slice(&colour);
+                if x + 1 < w {
+                    dots[j + 4..j + 7].copy_from_slice(&colour);
+                }
+            }
+        }
+    }
 }
 
 /// One box-blur pass of radius `r` over `img`, across (`horizontal`) or down; edges clamp.
@@ -722,5 +784,9 @@ mod tests {
         let b = pixels(Backdrop::Nebula, Frost::Soft, &th, 304.0, 1000.0);
         assert_eq!(a.signature(), b.signature(), "900 and 1000 share a 1024 step");
         assert_eq!(a.size(), (304, 1024));
+
+        // A photo hangs from the top. Resizing vertically never reprints it.
+        let photo = |h| pixels(DARK_DEFAULT, FROST, &th, super::super::size::SIDEBAR, h);
+        assert_eq!(photo(680.).signature(), photo(960.).signature());
     }
 }
