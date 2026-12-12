@@ -1,0 +1,418 @@
+//! Reviewing a project's pull requests: the list with its filters, one pull request's
+//! conversation, checks, files and diff, and acting on it (comment, review, merge, labels,
+//! reviewers, close, reopen, ready).
+//!
+//! The machine holding the project answers, through the user's own `gh` there, signed in as the
+//! user: FTLL keeps no token of its own. Reads keep no receipt and run again on a repeat. An act
+//! keeps one (a small `Accepted`), so a retry of the same request answers with its first outcome; acts on one pull
+//! request run one at a time on its machine. A merge names the head it was reviewed at, and GitHub
+//! refuses it if the branch moved since.
+//!
+//! Wire names are dotted under `pr.`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::Millis;
+use crate::git::{FileChange, PrChecks, PrReview, PrState};
+use crate::ids::ProjectId;
+
+/// The most pull requests one `pr.list` returns.
+pub const MAX_LIST: u32 = 100;
+/// The longest search query.
+pub const MAX_QUERY: usize = 256;
+/// The longest comment or review body (GitHub's own limit).
+pub const MAX_BODY: usize = 65_536;
+/// The most labels or reviewers one act adds or removes.
+pub const MAX_NAMES: usize = 20;
+/// The longest label name or login.
+pub const MAX_NAME: usize = 100;
+/// The most remarks (reviews and comments) a view carries: the newest.
+pub const MAX_REMARKS: usize = 200;
+/// The most files a view lists.
+pub const MAX_FILES: usize = 3_000;
+/// The most patch text a `pr.diff` carries inline; files past it come without their patch.
+pub const DIFF_INLINE: usize = 2 * 1024 * 1024;
+
+/// Which pull requests the list shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Filter {
+    /// Every open one.
+    #[default]
+    Open,
+    /// Open ones that ask the signed-in user for a review.
+    ReviewRequested,
+    /// Open ones the signed-in user opened.
+    Mine,
+    /// Closed and merged ones.
+    Closed,
+}
+
+impl Filter {
+    pub const ALL: [Filter; 4] = [
+        Filter::Open,
+        Filter::ReviewRequested,
+        Filter::Mine,
+        Filter::Closed,
+    ];
+
+    /// What the filter's tab says.
+    pub fn name(self) -> &'static str {
+        match self {
+            Filter::Open => "Open",
+            Filter::ReviewRequested => "Needs my review",
+            Filter::Mine => "Mine",
+            Filter::Closed => "Closed",
+        }
+    }
+}
+
+/// A label, with GitHub's colour (six hex digits, no `#`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Label {
+    pub name: String,
+    #[serde(default)]
+    pub color: String,
+}
+
+/// One pull request in the list.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Row {
+    pub number: u64,
+    pub title: String,
+    pub author: Option<String>,
+    pub state: PrState,
+    pub head: String,
+    pub base: String,
+    pub updated: Millis,
+    pub checks: PrChecks,
+    pub review: PrReview,
+    #[serde(default)]
+    pub labels: Vec<Label>,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+/// One check on the head.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Check {
+    pub name: String,
+    pub outcome: CheckOutcome,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckOutcome {
+    Pending,
+    Passed,
+    Failed,
+    /// Skipped or neutral.
+    Quiet,
+}
+
+/// A review or a comment, oldest first in a view.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Remark {
+    pub id: String,
+    pub author: Option<String>,
+    pub body: String,
+    /// A review's verdict; `None` for a comment.
+    pub verdict: Option<Verdict>,
+    pub at: Millis,
+}
+
+/// A file the pull request changes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct File {
+    pub path: String,
+    pub change: FileChange,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+/// Whether GitHub would merge it now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mergeable {
+    /// Merges cleanly and nothing blocks it.
+    Clean,
+    /// Its branch conflicts with the base.
+    Conflicting,
+    /// Required checks or reviews are missing.
+    Blocked,
+    /// Behind its base, where the base requires it to be up to date.
+    Behind,
+    /// GitHub hasn't worked it out yet, or the pull request isn't open.
+    #[default]
+    Unknown,
+}
+
+/// One pull request, as its page shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct View {
+    pub row: Row,
+    pub url: String,
+    pub body: String,
+    /// The head commit it was read at: what a merge names.
+    pub head_oid: String,
+    pub mergeable: Mergeable,
+    /// Logins (and `org/team` names) asked for a review and not yet heard from.
+    #[serde(default)]
+    pub requested: Vec<String>,
+    #[serde(default)]
+    pub checks: Vec<Check>,
+    #[serde(default)]
+    pub remarks: Vec<Remark>,
+    #[serde(default)]
+    pub files: Vec<File>,
+    /// The signed-in user, so the page can tell their own pull request (GitHub won't let them
+    /// approve it).
+    pub me: Option<String>,
+}
+
+/// One file of a pull request's diff: the patch for it, headers included, or `None` past
+/// [`DIFF_INLINE`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Patch {
+    pub path: String,
+    pub patch: Option<String>,
+}
+
+/// A review's verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Approve,
+    RequestChanges,
+    Comment,
+}
+
+/// How a merge lands on the base.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Method {
+    #[default]
+    Squash,
+    Merge,
+    Rebase,
+}
+
+impl Method {
+    pub fn name(self) -> &'static str {
+        match self {
+            Method::Squash => "Squash and merge",
+            Method::Merge => "Merge commit",
+            Method::Rebase => "Rebase and merge",
+        }
+    }
+}
+
+/// What to do to a pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "act", rename_all = "snake_case")]
+pub enum Act {
+    Comment {
+        body: String,
+    },
+    Review {
+        verdict: Verdict,
+        #[serde(default)]
+        body: String,
+    },
+    /// Merge it if its head is still `head` (the commit the user reviewed), then delete its
+    /// branch on the remote when asked and it lives in the same repository. The checkout on the
+    /// machine is never touched.
+    Merge {
+        method: Method,
+        head: String,
+        #[serde(default)]
+        delete_branch: bool,
+    },
+    Labels {
+        #[serde(default)]
+        add: Vec<String>,
+        #[serde(default)]
+        remove: Vec<String>,
+    },
+    Reviewers {
+        #[serde(default)]
+        add: Vec<String>,
+        #[serde(default)]
+        remove: Vec<String>,
+    },
+    Close,
+    Reopen,
+    /// A draft becomes ready for review.
+    Ready,
+}
+
+impl Act {
+    /// Why it can't be sent as it is, in a sentence; `None` when it can.
+    pub fn invalid(&self) -> Option<String> {
+        let names = |add: &[String], remove: &[String]| {
+            if add.is_empty() && remove.is_empty() {
+                return Some("Nothing to add or remove".to_owned());
+            }
+            if add.len() + remove.len() > MAX_NAMES {
+                return Some(format!("At most {MAX_NAMES} at once"));
+            }
+            add.iter().chain(remove).find_map(|n| {
+                let bad = n.trim().is_empty()
+                    || n.len() > MAX_NAME
+                    || n.starts_with('-')
+                    || n.chars().any(|c| c.is_control() || c == ',');
+                bad.then(|| format!("“{n}” isn't a name GitHub takes"))
+            })
+        };
+        match self {
+            Act::Comment { body } if body.trim().is_empty() => Some("The comment is empty".into()),
+            Act::Comment { body } | Act::Review { body, .. } if body.len() > MAX_BODY => {
+                Some(format!("Over {MAX_BODY} characters"))
+            }
+            Act::Review {
+                verdict: Verdict::RequestChanges | Verdict::Comment,
+                body,
+            } if body.trim().is_empty() => Some("Say what to change".into()),
+            Act::Merge { head, .. }
+                if head.len() < 7 || head.len() > 64 || !head.bytes().all(|b| b.is_ascii_hexdigit()) =>
+            {
+                Some("The merge must name the head commit it was reviewed at".into())
+            }
+            Act::Labels { add, remove } | Act::Reviewers { add, remove } => names(add, remove),
+            _ => None,
+        }
+    }
+
+    /// Whether it may change what's on the user's base branch or close the pull request: the
+    /// page asks before it sends one.
+    pub fn weighty(&self) -> bool {
+        matches!(self, Act::Merge { .. } | Act::Close)
+    }
+}
+
+/// Pull request commands. Reading needs `read`; acting needs `operate`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "command")]
+pub enum Command {
+    /// The project's pull requests that pass `filter` and match `query` (GitHub's search
+    /// syntax), most recently updated first.
+    #[serde(rename = "pr.list")]
+    List {
+        project: ProjectId,
+        #[serde(default)]
+        filter: Filter,
+        #[serde(default)]
+        query: String,
+        limit: u32,
+    },
+    #[serde(rename = "pr.view")]
+    View { project: ProjectId, number: u64 },
+    /// Its diff against its base, a patch per file.
+    #[serde(rename = "pr.diff")]
+    Diff { project: ProjectId, number: u64 },
+    /// Act on it. Replies `Accepted` once GitHub took it; read the page again for its new state.
+    #[serde(rename = "pr.act")]
+    Act {
+        project: ProjectId,
+        number: u64,
+        #[serde(flatten)]
+        act: Act,
+    },
+}
+
+impl Command {
+    pub fn project(&self) -> &ProjectId {
+        match self {
+            Command::List { project, .. }
+            | Command::View { project, .. }
+            | Command::Diff { project, .. }
+            | Command::Act { project, .. } => project,
+        }
+    }
+
+    /// Whether it changes anything. The rest are reads: no receipt is kept, and a repeat runs
+    /// again.
+    pub fn changes(&self) -> bool {
+        matches!(self, Command::Act { .. })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reply")]
+pub enum Reply {
+    #[serde(rename = "pr.list")]
+    List {
+        rows: Vec<Row>,
+        /// The signed-in user.
+        me: Option<String>,
+    },
+    #[serde(rename = "pr.view")]
+    View { view: Box<View> },
+    #[serde(rename = "pr.diff")]
+    Diff {
+        files: Vec<Patch>,
+        /// Files past [`DIFF_INLINE`] came without their patch.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cut: bool,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn acts_sit_flat_in_their_command_and_check_themselves() {
+        let merge = crate::Command::Pulls(Command::Act {
+            project: "p1".into(),
+            number: 7,
+            act: Act::Merge {
+                method: Method::Squash,
+                head: "0123456789abcdef".into(),
+                delete_branch: true,
+            },
+        });
+        let json = serde_json::to_string(&merge).unwrap();
+        assert_eq!(
+            json,
+            r#"{"command":"pr.act","project":"p1","number":7,"act":"merge","method":"squash","head":"0123456789abcdef","delete_branch":true}"#
+        );
+        assert_eq!(serde_json::from_str::<crate::Command>(&json).unwrap(), merge);
+        let list = crate::Reply::Pulls(Reply::List {
+            rows: Vec::new(),
+            me: Some("me".into()),
+        });
+        let json = serde_json::to_string(&list).unwrap();
+        assert_eq!(serde_json::from_str::<crate::Reply>(&json).unwrap(), list);
+
+        let no = |act: Act| act.invalid().is_some();
+        assert!(no(Act::Comment { body: "  ".into() }));
+        assert!(no(Act::Review {
+            verdict: Verdict::RequestChanges,
+            body: String::new()
+        }));
+        assert!(!no(Act::Review {
+            verdict: Verdict::Approve,
+            body: String::new()
+        }));
+        assert!(no(Act::Merge {
+            method: Method::Merge,
+            head: "HEAD".into(),
+            delete_branch: false
+        }));
+        // A name can't smuggle a flag or a second name into gh's arguments.
+        assert!(no(Act::Labels {
+            add: vec!["--repo=x".into()],
+            remove: vec![]
+        }));
+        assert!(no(Act::Reviewers {
+            add: vec!["a,b".into()],
+            remove: vec![]
+        }));
+        assert!(!no(Act::Labels {
+            add: vec!["bug".into()],
+            remove: vec!["needs triage".into()]
+        }));
+    }
+}

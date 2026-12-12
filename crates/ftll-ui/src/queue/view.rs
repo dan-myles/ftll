@@ -472,7 +472,12 @@ pub fn dnd_row(s: &State, th: &Theme) -> (String, El) {
 
 /// Whether the main column shows the queue now.
 pub fn showing(s: &State) -> bool {
-    s.queue.open.is_some() && !s.sidebar.settings && !s.machines.open && s.hub.open.is_none()
+    s.queue.open.is_some()
+        && !s.sidebar.settings
+        && !s.machines.open
+        && s.hub.open.is_none()
+        // Pull requests (N3)
+        && s.pulls.open.is_none()
 }
 
 /// The theme `version` part a memo of anything above must include.

@@ -628,4 +628,6 @@ pub const AREAS: &[&[Action]] = &[
     crate::files::keys::ACTIONS,
     // Projects and scripts
     crate::scripts::keys::ACTIONS,
+    // Pull requests (N3)
+    crate::pulls::keys::ACTIONS,
 ];

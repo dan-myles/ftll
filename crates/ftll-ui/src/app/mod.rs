@@ -35,6 +35,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             crate::settings::view(s, &th)
         } else if s.machines.open {
             crate::machines::view::view(s, &th)
+        } else if s.pulls.open.is_some() {
+            // Pull requests (N3): a project's pull requests.
+            crate::pulls::view::view(s, &th)
         } else if s.hub.automations.open {
             // Automations: their screen, from a swarm's page or ⌘K.
             crate::hub::automation::view::view(s, &th)

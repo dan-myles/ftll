@@ -924,6 +924,10 @@ mod actions {
         echo "Creating pull request"
         echo "https://github.com/o/app/pull/12"
         exit 0 ;;
+      "pr list") cat "$d/list.json"; exit 0 ;;
+      "pr diff") cat "$d/diff.txt"; exit 0 ;;
+      "pr merge"|"pr comment"|"pr review"|"pr edit"|"pr close"|"pr reopen"|"pr ready") exit 0 ;;
+      "api --method=DELETE") exit 0 ;;
     esac
     echo "unknown command $*" >&2
     exit 1
@@ -1849,6 +1853,125 @@ mod actions {
             .await
             .unwrap();
         assert_eq!(remote_log(&upstream, "feat/x").lines().next(), Some("More"));
+        daemon.stop();
+    }
+
+    // Pull requests (N3)
+    /// The Pull requests screen's commands, through `gh`: a filtered search, a page with the
+    /// signed-in user, a diff a patch per file, and a merge that names the reviewed head and
+    /// deletes the branch on the remote only. A replayed act runs once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pull_requests_list_page_diff_and_merge_through_gh() {
+        use ftll_protocol::pulls::{self, Act, Filter, Method};
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (work, _upstream) = repo(root.path());
+        let gh = FakeGh::new(root.path());
+        std::fs::write(
+            gh.dir.join("list.json"),
+            r#"[{"number":12,"title":"Scripted change","author":{"login":"ana"},"state":"OPEN","isDraft":true,
+            "headRefName":"feat/x","baseRefName":"main","updatedAt":"2026-12-01T10:00:00Z",
+            "statusCheckRollup":[],"reviewDecision":"","labels":[{"name":"bug","color":"d73a4a"}],
+            "additions":1,"deletions":0}]"#,
+        )
+        .unwrap();
+        std::fs::write(
+            gh.dir.join("diff.txt"),
+            "diff --git a/pr.txt b/pr.txt\nnew file mode 100644\n--- /dev/null\n+++ b/pr.txt\n@@ -0,0 +1 @@\n+hi\n",
+        )
+        .unwrap();
+        gh.view(&pr_json("OPEN", PASSING, "APPROVED", ""));
+        let daemon = daemon(data.path(), &gh.bin()).await;
+        let mut client = Client::connect(daemon.addr).await;
+        let project = project(&mut client, &work).await.id;
+
+        let listed = client
+            .command(Command::Pulls(pulls::Command::List {
+                project: project.clone(),
+                filter: Filter::ReviewRequested,
+                query: "fix -label:wip".into(),
+                limit: 50,
+            }))
+            .await;
+        let Ok(Reply::Pulls(pulls::Reply::List { rows, me })) = listed else {
+            panic!("{listed:?}")
+        };
+        assert_eq!(me.as_deref(), Some("me"));
+        assert_eq!(
+            (rows[0].number, rows[0].state, rows[0].labels[0].name.as_str()),
+            (12, PrState::Draft, "bug")
+        );
+        // The search goes whole, as one `--search=` argument, so a leading dash is never a flag.
+        assert!(
+            gh.calls()
+                .iter()
+                .any(|c| c.starts_with("pr list --state=open --limit=50")
+                    && c.ends_with("--search=review-requested:@me fix -label:wip")),
+            "{:?}",
+            gh.calls()
+        );
+
+        let viewed = client
+            .command(Command::Pulls(pulls::Command::View {
+                project: project.clone(),
+                number: 12,
+            }))
+            .await;
+        let Ok(Reply::Pulls(pulls::Reply::View { view })) = viewed else {
+            panic!("{viewed:?}")
+        };
+        assert_eq!(
+            (view.me.as_deref(), view.head_oid.as_str()),
+            (Some("me"), "0123456789")
+        );
+
+        let diffed = client
+            .command(Command::Pulls(pulls::Command::Diff {
+                project: project.clone(),
+                number: 12,
+            }))
+            .await;
+        let Ok(Reply::Pulls(pulls::Reply::Diff { files, cut })) = diffed else {
+            panic!("{diffed:?}")
+        };
+        assert!(!cut);
+        assert_eq!(files[0].path, "pr.txt");
+        assert!(files[0].patch.as_deref().is_some_and(|p| p.contains("+hi")));
+
+        let merge = Command::Pulls(pulls::Command::Act {
+            project: project.clone(),
+            number: 12,
+            act: Act::Merge {
+                method: Method::Squash,
+                head: "0123456789".into(),
+                delete_branch: true,
+            },
+        });
+        let id = RequestId("merge-12".into());
+        for _ in 0..2 {
+            let merged = client
+                .command_with(id.clone(), merge.clone(), Default::default())
+                .await;
+            assert_eq!(merged, Ok(Reply::Accepted));
+        }
+        assert_eq!(gh.count("pr merge 12 --squash --match-head-commit=0123456789"), 1);
+        assert_eq!(
+            gh.count("api --method=DELETE repos/{owner}/{repo}/git/refs/heads/feat/x"),
+            1
+        );
+        // An act that can't be right is refused before gh runs.
+        let refused = client
+            .command(Command::Pulls(pulls::Command::Act {
+                project,
+                number: 12,
+                act: Act::Labels {
+                    add: vec!["--repo=evil/x".into()],
+                    remove: vec![],
+                },
+            }))
+            .await;
+        assert_eq!(refused.map_err(|e| e.code), Err(ErrorCode::BadRequest));
+        assert_eq!(gh.count("pr edit"), 0);
         daemon.stop();
     }
 

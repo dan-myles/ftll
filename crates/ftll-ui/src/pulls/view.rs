@@ -1,0 +1,927 @@
+//! How the Pull requests screen draws: the list column (filters, search, two-line rows) and the
+//! open pull request's page (its header and actions, the merge and close cards, and the
+//! Conversation, Checks and Files tabs). Every value comes from the design tokens.
+
+use ftll_protocol::git::{PrChecks, PrReview, PrState};
+use ftll_protocol::pulls::{CheckOutcome, Filter, Mergeable, Method, Verdict};
+use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
+
+use super::{Pulls, Tab};
+use crate::app::State;
+use crate::theme::parts::{self, Tone};
+use crate::theme::{self, Status, Theme, glass, icon, kit, motion, radius, size, space, text};
+
+/// The list column's width.
+pub const LIST: f32 = 360.0;
+/// The page's measure.
+const PAGE: f32 = 760.0;
+const DIFF: &str = "pulls-diff";
+
+/// The screen's title row in the L frame's top bar.
+pub fn bar_title(s: &State, th: &Theme) -> El {
+    row()
+        .key("pulls-title")
+        .h_full()
+        .px(space::X5)
+        .gap(space::X3)
+        .center_y()
+        .child(text::line(th, "Pull requests", text::UI_STRONG).color(th.ink))
+        .children(s.pulls_project_name().map(|name| {
+            text::clipped(th, name.to_owned(), text::UI)
+                .key("pulls-project")
+                .color(th.ink3)
+                .shrink()
+        }))
+        .child(el().grow(1.0))
+        .child(
+            parts::icon_button(th, &icon::X, "Close pull requests")
+                .key("pulls-close")
+                .on_press(State::close_pulls),
+        )
+}
+
+/// The screen, filling the main column.
+pub fn view(s: &State, th: &Theme) -> El {
+    row()
+        .key("pulls")
+        .role("main")
+        .label("Pull requests")
+        .grow(1.0)
+        .shrink()
+        .w_full()
+        .h(0.0)
+        .child(list(s, th))
+        .child(page(s, th))
+}
+
+fn query_seat(s: &mut State) -> &mut rune::TextEdit {
+    &mut s.pulls.query
+}
+
+fn reply_seat(s: &mut State) -> &mut rune::TextEdit {
+    &mut s.pulls.reply
+}
+
+fn label_seat(s: &mut State) -> &mut rune::TextEdit {
+    &mut s.pulls.label
+}
+
+fn reviewer_seat(s: &mut State) -> &mut rune::TextEdit {
+    &mut s.pulls.reviewer
+}
+
+/// A one-line field in a well; Return runs `submit`.
+fn line_field(
+    th: &Theme,
+    key: &str,
+    label: &str,
+    edit: &rune::TextEdit,
+    placeholder: &str,
+    seat: fn(&mut State) -> &mut rune::TextEdit,
+    submit: fn(&mut State),
+) -> El {
+    glass::well(
+        th,
+        row()
+            .key(format!("{key}-well"))
+            .w_full()
+            .h(size::FIELD)
+            .center_y(),
+        radius::CONTROL,
+    )
+    .child(
+        text_input(edit, th.text(text::UI))
+            .key(key.to_owned())
+            .label(label.to_owned())
+            .placeholder(placeholder, th.ink3)
+            .color(th.ink)
+            .w_full()
+            .px(space::X3)
+            .single_line()
+            .on_edit(seat)
+            .on_submit(move |s: &mut State, _: &mut Tx| submit(s)),
+    )
+}
+
+/// A sentence in the middle of an empty column.
+fn note(th: &Theme, key: &str, fact: &str, sentence: &str) -> El {
+    col()
+        .key(key.to_owned())
+        .w_full()
+        .padding(space::X5)
+        .gap(space::X1)
+        .child(text::line(th, fact, text::UI_STRONG).color(th.ink))
+        .child(text::para(th, sentence.to_owned(), text::UI).color(th.ink2))
+}
+
+fn row_mark(p: &Pulls, checks: PrChecks) -> Option<Status> {
+    // Amber is for what waits on the user: a review they were asked for.
+    if p.filter == Filter::ReviewRequested {
+        return Some(Status::Waiting);
+    }
+    match checks {
+        PrChecks::Failing => Some(Status::Failed),
+        PrChecks::Pending => Some(Status::Running),
+        PrChecks::Passing | PrChecks::None => None,
+    }
+}
+
+fn list(s: &State, th: &Theme) -> El {
+    let p = &s.pulls;
+    let on = Filter::ALL.iter().position(|f| *f == p.filter).unwrap_or(0);
+    let names: Vec<&str> = Filter::ALL.iter().map(|f| f.name()).collect();
+    let head = col()
+        .key("pulls-list-head")
+        .w_full()
+        .px(space::X4)
+        .pt(space::X4)
+        .pb(space::X3)
+        .gap(space::X3)
+        .child(parts::segmented_on(
+            th,
+            "pulls-filter",
+            &names,
+            on,
+            |s: &mut State, i| s.pulls_filter(Filter::ALL[i]),
+        ))
+        .child(line_field(
+            th,
+            "pulls-search",
+            "Search pull requests",
+            &p.query,
+            "Search, as on GitHub",
+            query_seat,
+            State::pulls_list,
+        ));
+    let now = s.sidebar.now();
+    let body = if let Some(error) = &p.list_error {
+        note(th, "pulls-list-error", "Couldn't read pull requests", error)
+    } else if !p.listed {
+        note(
+            th,
+            "pulls-list-loading",
+            "Loading",
+            "Asking GitHub on this project's machine.",
+        )
+    } else if p.rows.is_empty() {
+        let sentence = match p.filter {
+            Filter::Open => "No open pull requests.",
+            Filter::ReviewRequested => "Nobody is waiting on your review.",
+            Filter::Mine => "You have no open pull requests here.",
+            Filter::Closed => "No closed pull requests.",
+        };
+        note(th, "pulls-list-empty", "Nothing here", sentence)
+    } else {
+        col()
+            .key("pulls-rows")
+            .w_full()
+            .px(space::X2)
+            .pb(space::X4)
+            .children(p.rows.iter().map(|r| {
+                let number = r.number;
+                let selected = p.number == Some(number);
+                let mut meta = format!("#{number}");
+                if let Some(author) = &r.author {
+                    meta.push_str(&format!(" · {author}"));
+                }
+                if r.state == PrState::Draft {
+                    meta.push_str(" · draft");
+                }
+                meta.push_str(&format!(" · {}", r.head));
+                let line = parts::two_line_row(
+                    th,
+                    &format!("pull-{number}"),
+                    &r.title,
+                    row_mark(p, r.checks),
+                    text::clipped(th, meta, text::FIGURE).color(th.ink3),
+                    Some(crate::sidebar::threads::ago(now, r.updated)),
+                )
+                .role("button")
+                .focusable(true)
+                .hit();
+                let line = if selected {
+                    line.fill(th.select)
+                } else {
+                    motion::hover(line, th.hover)
+                };
+                line.on_press(move |s: &mut State| s.pulls_select(number))
+            }))
+    };
+    col()
+        .key("pulls-list")
+        .w(LIST)
+        .h_full()
+        .border_sides(glass::RIGHT, th.line)
+        .child(head)
+        .child(
+            col()
+                .key("pulls-list-scroll")
+                .w_full()
+                .grow(1.0)
+                .h(0.0)
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(body),
+        )
+}
+
+fn state_word(state: PrState) -> &'static str {
+    match state {
+        PrState::Open => "Open",
+        PrState::Draft => "Draft",
+        PrState::Merged => "Merged",
+        PrState::Closed => "Closed",
+    }
+}
+
+fn state_ink(th: &Theme, state: PrState) -> rune::Color {
+    match state {
+        PrState::Open => th.ok,
+        PrState::Merged => th.merged,
+        PrState::Draft | PrState::Closed => th.ink3,
+    }
+}
+
+fn page(s: &State, th: &Theme) -> El {
+    let p = &s.pulls;
+    let inner = match (&p.page, &p.page_error) {
+        (_, Some(error)) => note(th, "pulls-page-error", "Couldn't read this pull request", error),
+        (None, _) if p.number.is_some() => note(th, "pulls-page-loading", "Loading", "Reading it on GitHub."),
+        // The list says why there's nothing; the page stays empty beside it.
+        (None, _) if p.list_error.is_some() || p.rows.is_empty() => el(),
+        (None, _) => note(
+            th,
+            "pulls-page-none",
+            "No pull request open",
+            "Pick one from the list.",
+        ),
+        (Some(_), _) if p.tab == Tab::Files => return files_page(s, th),
+        (Some(_), _) => col()
+            .key("pulls-page-body")
+            .w_full()
+            .max_w(PAGE)
+            .gap(space::X5)
+            .child(header(s, th))
+            .child(tabs(s, th))
+            .child(match p.tab {
+                Tab::Conversation => conversation(s, th),
+                Tab::Checks => checks(s, th),
+                Tab::Files => el(),
+            }),
+    };
+    col()
+        .key("pulls-page")
+        .grow(1.0)
+        .shrink()
+        .w(0.0)
+        .h_full()
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(
+            col()
+                .w_full()
+                .px(space::X8)
+                .pt(space::X6)
+                .pb(space::X12)
+                .items_center()
+                .child(inner),
+        )
+}
+
+/// The Files tab fills the column: its header and tabs, then the diff's own scrolling list.
+fn files_page(s: &State, th: &Theme) -> El {
+    let p = &s.pulls;
+    let body = if let Some(error) = &p.diff_error {
+        note(th, "pulls-diff-error", "Couldn't read the diff", error)
+    } else if p.diff_of.is_none() {
+        note(th, "pulls-diff-loading", "Loading", "Reading the diff on GitHub.")
+    } else {
+        let view = kit::diff_view(
+            th,
+            DIFF,
+            |s: &State| &s.pulls.diff,
+            |s: &mut State| &mut s.pulls.diff,
+        )
+        .focusable(true)
+        .scroll_bar(true)
+        .build(s, &kit::kit(th));
+        let missing = (p.diff_missing > 0 || p.diff_cut).then(|| {
+            let n = p.diff_missing.max(1);
+            text::para(
+                th,
+                format!(
+                    "{n} {} too large to show here.",
+                    if n == 1 { "file is" } else { "files are" }
+                ),
+                text::UI,
+            )
+            .key("pulls-diff-missing")
+            .color(th.ink2)
+            .py(space::X2)
+        });
+        col()
+            .key("pulls-diff-wrap")
+            .w_full()
+            .grow(1.0)
+            .h(0.0)
+            .children(missing)
+            .child(view.w_full().grow(1.0).h(0.0))
+    };
+    col()
+        .key("pulls-page")
+        .grow(1.0)
+        .shrink()
+        .w(0.0)
+        .h_full()
+        .child(
+            col()
+                .w_full()
+                .px(space::X8)
+                .pt(space::X6)
+                .pb(space::X3)
+                .gap(space::X5)
+                .items_center()
+                .child(
+                    col()
+                        .w_full()
+                        .max_w(PAGE)
+                        .gap(space::X5)
+                        .child(header(s, th))
+                        .child(tabs(s, th)),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .h(0.0)
+                .px(space::X4)
+                .pb(space::X4)
+                .child(body),
+        )
+}
+
+fn header(s: &State, th: &Theme) -> El {
+    let p = &s.pulls;
+    let Some(view) = &p.page else { return el() };
+    let r = &view.row;
+    let who = r.author.clone().unwrap_or_else(|| "Someone".into());
+    let verb = match r.state {
+        PrState::Merged => "merged",
+        PrState::Closed => "proposed merging",
+        _ => "wants to merge",
+    };
+    let state = row()
+        .key("pulls-state")
+        .h(size::CHIP)
+        .px(space::X2)
+        .gap(space::X1 + 2.0)
+        .center_y()
+        .radius(radius::CHIP)
+        .border(1.0, th.line)
+        .child(icon::small(&icon::GIT_PULL_REQUEST, state_ink(th, r.state)))
+        .child(text::line(th, state_word(r.state), text::UI).color(th.ink));
+    let summary = row()
+        .key("pulls-summary")
+        .w_full()
+        .gap(space::X2)
+        .center_y()
+        .flex_wrap()
+        .child(state)
+        .child(
+            text::clipped(th, format!("{who} {verb} {} into {}", r.head, r.base), text::UI)
+                .color(th.ink2)
+                .shrink(),
+        )
+        .child(text::line(th, format!("+{}", r.additions), text::FIGURE).color(th.ok))
+        .child(text::line(th, format!("−{}", r.deletions), text::FIGURE).color(th.fail))
+        .child(actions(s, th).grow(1.0).w(0.0));
+    let url = view.url.clone();
+    let title = row()
+        .key("pulls-heading")
+        .w_full()
+        .gap(space::X3)
+        .items_start()
+        .child(
+            text::para(th, r.title.clone(), text::TITLE)
+                .key("pulls-page-title")
+                .color(th.ink)
+                .grow(1.0)
+                .shrink(),
+        )
+        .child(
+            text::line(th, format!("#{}", r.number), text::TITLE)
+                .color(th.ink3)
+                .mt(0.0),
+        )
+        .child(
+            parts::icon_button(th, &icon::EXTERNAL_LINK, "Open on GitHub")
+                .key("pulls-open-github")
+                .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                    if tx.open_url(&url).is_err() {
+                        s.pulls.act_error = Some("Couldn't open the browser.".into());
+                    }
+                }),
+        );
+    let mut out = col()
+        .key("pulls-header")
+        .w_full()
+        .gap(space::X3)
+        .child(title)
+        .child(summary)
+        .child(labels(s, th));
+    if let Some(ask) = p.merge {
+        out = out.child(merge_card(s, th, ask));
+    }
+    if p.confirm_close {
+        out = out.child(close_card(s, th));
+    }
+    out.children(said(s, th))
+}
+
+/// What the last act did, what's on its way, or why it failed.
+fn said(s: &State, th: &Theme) -> Option<El> {
+    let p = &s.pulls;
+    let (status, words) = if let Some((_, _, acting)) = p.acting {
+        (Status::Running, acting.doing().to_owned())
+    } else if let Some(error) = &p.act_error {
+        (Status::Failed, error.clone())
+    } else {
+        (Status::Done, p.done?.to_owned())
+    };
+    Some(
+        row()
+            .key("pulls-said")
+            .w_full()
+            .gap(space::X2)
+            .center_y()
+            .child(parts::mark(th, status))
+            .child(text::para(th, words, text::UI).color(th.ink2).grow(1.0).shrink()),
+    )
+}
+
+fn labels(s: &State, th: &Theme) -> El {
+    let p = &s.pulls;
+    let Some(view) = &p.page else { return el() };
+    let open = view.row.state.is_open();
+    let mut out = row()
+        .key("pulls-labels")
+        .w_full()
+        .gap(space::X2)
+        .center_y()
+        .flex_wrap();
+    for label in &view.row.labels {
+        let name = label.name.clone();
+        let mut chip = row()
+            .key(format!("pulls-label-{}", label.name))
+            .min_h(size::CHIP)
+            .pl(space::X2)
+            .pr(if open { space::X1 } else { space::X2 })
+            .gap(space::X1)
+            .center_y()
+            .radius(radius::CHIP)
+            .border(1.0, th.line)
+            .child(text::line(th, label.name.clone(), text::UI).color(th.ink2));
+        if open {
+            chip = chip.child(
+                motion::hover(
+                    el().key(format!("pulls-unlabel-{}", label.name))
+                        .role("button")
+                        .label(format!("Remove label {}", label.name))
+                        .hit()
+                        .size(16.0, 16.0)
+                        .center()
+                        .radius(radius::CHIP),
+                    th.hover,
+                )
+                .child(icon::small(&icon::X, th.ink3))
+                .on_press(move |s: &mut State| s.pulls_remove_label(name.clone())),
+            );
+        }
+        out = out.child(chip);
+    }
+    if open {
+        out = out.child(el().w(180.0).child(line_field(
+            th,
+            "pulls-add-label",
+            "Add a label",
+            &p.label,
+            "Add a label",
+            label_seat,
+            State::pulls_add_label,
+        )));
+    }
+    out
+}
+
+fn actions(s: &State, th: &Theme) -> El {
+    let p = &s.pulls;
+    let Some(view) = &p.page else { return el() };
+    let state = view.row.state;
+    let mut out = row()
+        .key("pulls-actions")
+        .gap(space::X2)
+        .center_y()
+        .justify_end()
+        .min_w(0.0);
+    if p.busy() {
+        return out;
+    }
+    if state == PrState::Draft {
+        out = out.child(
+            theme::button(th, "pulls-ready", "Ready for review", Tone::Secondary)
+                .on_press(|s: &mut State| s.pulls_act(ftll_protocol::pulls::Act::Ready)),
+        );
+    }
+    if state.is_open() {
+        out = out
+            .child(
+                theme::button(th, "pulls-close-pr", "Close", Tone::Quiet).on_press(|s: &mut State| {
+                    s.pulls.confirm_close = true;
+                    s.pulls.merge = None;
+                }),
+            )
+            .children(p.merge.is_none().then(|| {
+                theme::button(th, "pulls-merge", "Merge…", Tone::Primary)
+                    .on_press(|s: &mut State| s.pulls_ask_merge(true))
+            }));
+    } else if state == PrState::Closed {
+        out = out.child(
+            theme::button(th, "pulls-reopen", "Reopen", Tone::Secondary)
+                .on_press(|s: &mut State| s.pulls_act(ftll_protocol::pulls::Act::Reopen)),
+        );
+    }
+    out
+}
+
+fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
+    let p = &s.pulls;
+    let Some(view) = &p.page else { return el() };
+    const METHODS: [Method; 3] = [Method::Squash, Method::Merge, Method::Rebase];
+    let names: Vec<&str> = METHODS.iter().map(|m| m.name()).collect();
+    let on = METHODS.iter().position(|m| *m == ask.method).unwrap_or(0);
+    // A conflict blocks the merge and says so with its mark; the rest are plain cautions.
+    let warning = match view.mergeable {
+        Mergeable::Conflicting => Some((
+            true,
+            format!(
+                "This branch conflicts with {}. Resolve the conflicts first.",
+                view.row.base
+            ),
+        )),
+        Mergeable::Blocked => Some((
+            false,
+            "Required checks or reviews are missing, so GitHub may refuse it.".to_owned(),
+        )),
+        Mergeable::Behind => Some((
+            false,
+            format!(
+                "This branch is behind {}, which may need it up to date.",
+                view.row.base
+            ),
+        )),
+        Mergeable::Clean | Mergeable::Unknown => None,
+    };
+    let conflicting = view.mergeable == Mergeable::Conflicting;
+    let delete = ask.delete_branch;
+    glass::card(
+        th,
+        col()
+            .key("pulls-merge-card")
+            .w_full()
+            .padding(space::X4)
+            .gap(space::X3),
+    )
+    .child(
+        text::line(
+            th,
+            format!("Merge #{} into {}", view.row.number, view.row.base),
+            text::UI_STRONG,
+        )
+        .color(th.ink),
+    )
+    .child(parts::segmented_on(
+        th,
+        "pulls-method",
+        &names,
+        on,
+        |s: &mut State, i| {
+            if let Some(ask) = &mut s.pulls.merge {
+                ask.method = METHODS[i];
+            }
+        },
+    ))
+    .child(
+        row()
+            .key("pulls-delete-branch")
+            .role("switch")
+            .label("Delete the branch on GitHub")
+            .hit()
+            .gap(space::X2)
+            .center_y()
+            .child(parts::switch(th, "pulls-delete-switch", delete))
+            .child(text::line(th, format!("Delete {} on GitHub", view.row.head), text::UI).color(th.ink2))
+            .on_press(|s: &mut State| {
+                if let Some(ask) = &mut s.pulls.merge {
+                    ask.delete_branch = !ask.delete_branch;
+                }
+            }),
+    )
+    .children(warning.map(|(blocks, words)| {
+        row()
+            .key("pulls-merge-warning")
+            .w_full()
+            .gap(space::X2)
+            .center_y()
+            .children(blocks.then(|| parts::mark(th, Status::Failed)))
+            .child(
+                text::para(th, words, text::UI)
+                    .color(if blocks { th.ink } else { th.ink2 })
+                    .grow(1.0)
+                    .shrink(),
+            )
+    }))
+    .child(
+        text::para(
+            th,
+            "It merges the commits you're looking at. If the branch moved since, GitHub refuses it.",
+            text::UI,
+        )
+        .color(th.ink3),
+    )
+    .child(
+        row()
+            .w_full()
+            .gap(space::X2)
+            .center_y()
+            .child(el().grow(1.0))
+            .child(
+                theme::button(th, "pulls-merge-cancel", "Cancel", Tone::Quiet)
+                    .on_press(|s: &mut State| s.pulls_ask_merge(false)),
+            )
+            .children((!conflicting).then(|| {
+                theme::button(th, "pulls-merge-go", ask.method.name(), Tone::Primary)
+                    .on_press(State::pulls_merge)
+            })),
+    )
+}
+
+fn close_card(s: &State, th: &Theme) -> El {
+    let number = s.pulls.number.unwrap_or_default();
+    glass::card(
+        th,
+        row()
+            .key("pulls-close-card")
+            .w_full()
+            .padding(space::X4)
+            .gap(space::X2)
+            .center_y(),
+    )
+    .child(
+        text::para(th, format!("Close #{number} without merging?"), text::UI)
+            .color(th.ink)
+            .grow(1.0)
+            .shrink(),
+    )
+    .child(
+        theme::button(th, "pulls-close-keep", "Keep open", Tone::Quiet)
+            .on_press(|s: &mut State| s.pulls.confirm_close = false),
+    )
+    .child(
+        theme::button(th, "pulls-close-go", "Close it", Tone::Primary)
+            .on_press(|s: &mut State| s.pulls_act(ftll_protocol::pulls::Act::Close)),
+    )
+}
+
+fn tabs(s: &State, th: &Theme) -> El {
+    let names: Vec<&str> = Tab::ALL.iter().map(|t| t.name()).collect();
+    let on = Tab::ALL.iter().position(|t| *t == s.pulls.tab).unwrap_or(0);
+    el().key("pulls-tabs-wrap")
+        .w_full()
+        .h(size::BAR)
+        .border_sides(glass::BOTTOM, th.line)
+        .child(parts::tabs_within(
+            th,
+            "pulls-tab",
+            &names,
+            on,
+            PAGE,
+            |i, tab| tab.on_press(move |s: &mut State| s.pulls_tab(Tab::ALL[i])),
+            |more, _| more,
+        ))
+}
+
+fn verdict_word(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Approve => "approved",
+        Verdict::RequestChanges => "requested changes",
+        Verdict::Comment => "reviewed",
+    }
+}
+
+fn conversation(s: &State, th: &Theme) -> El {
+    let p = &s.pulls;
+    let Some(view) = &p.page else { return el() };
+    let now = s.sidebar.now();
+    let r = &view.row;
+    let body = if view.body.trim().is_empty() {
+        text::para(th, "No description.".to_owned(), text::READ).color(th.ink3)
+    } else {
+        crate::thread::markdown::view(th, &view.body, false, None)
+    };
+    let review = match r.review {
+        PrReview::Approved => "Approved",
+        PrReview::ChangesRequested => "Changes requested",
+        PrReview::None => "No decision yet",
+    };
+    let requested = if view.requested.is_empty() {
+        "Nobody asked".to_owned()
+    } else {
+        view.requested.join(", ")
+    };
+    let facts = glass::card(th, col().key("pulls-facts").w_full())
+        .child(fact(
+            th,
+            "pulls-fact-review",
+            "Review",
+            text::line(th, review, text::UI).color(th.ink),
+        ))
+        .child(
+            fact(
+                th,
+                "pulls-fact-requested",
+                "Waiting on",
+                text::clipped(th, requested, text::UI).color(th.ink).shrink(),
+            )
+            .border_sides(glass::TOP, th.line),
+        );
+    // Asking for a review sits under the facts, not inside their card.
+    let ask = r.state.is_open().then(|| {
+        line_field(
+            th,
+            "pulls-add-reviewer",
+            "Ask someone for a review",
+            &p.reviewer,
+            "Ask for a review: a login or org/team",
+            reviewer_seat,
+            State::pulls_add_reviewer,
+        )
+    });
+    let remarks = col()
+        .key("pulls-remarks")
+        .w_full()
+        .gap(space::X4)
+        .children(view.remarks.iter().map(|remark| {
+            let who = remark.author.clone().unwrap_or_else(|| "Someone".into());
+            let what = remark.verdict.map_or("commented", verdict_word);
+            let mark = match remark.verdict {
+                Some(Verdict::Approve) => Some(Status::Done),
+                Some(Verdict::RequestChanges) => Some(Status::Failed),
+                _ => None,
+            };
+            col()
+                .key(format!("pulls-remark-{}", remark.id))
+                .w_full()
+                .gap(space::X2)
+                .child(
+                    row()
+                        .w_full()
+                        .gap(space::X2)
+                        .center_y()
+                        .children(mark.map(|m| parts::mark(th, m)))
+                        .child(text::line(th, who, text::UI_STRONG).color(th.ink))
+                        .child(text::line(th, what, text::UI).color(th.ink2))
+                        .child(el().grow(1.0))
+                        .child(
+                            text::line(th, crate::sidebar::threads::ago(now, remark.at), text::FIGURE)
+                                .color(th.ink3),
+                        ),
+                )
+                .children(
+                    (!remark.body.trim().is_empty())
+                        .then(|| crate::thread::markdown::view(th, &remark.body, false, None)),
+                )
+        }));
+    col()
+        .key("pulls-conversation")
+        .w_full()
+        .gap(space::X6)
+        .child(col().w_full().gap(space::X2).child(facts).children(ask))
+        .child(body)
+        .child(remarks)
+        .children(r.state.is_open().then(|| composer(s, th)))
+}
+
+fn fact(th: &Theme, key: &str, name: &str, value: El) -> El {
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .min_h(size::ROW + space::X1)
+        .px(space::X3)
+        .gap(space::X2)
+        .center_y()
+        .child(text::line(th, name, text::UI).color(th.ink2))
+        .child(el().grow(1.0))
+        .child(value)
+}
+
+/// A comment or review: the text, then Comment, Request changes and Approve.
+fn composer(s: &State, th: &Theme) -> El {
+    let p = &s.pulls;
+    let mine = matches!((&p.me, p.page.as_ref().and_then(|v| v.row.author.as_ref())), (Some(me), Some(author)) if me == author);
+    let input = text_input(&p.reply, th.text(text::READ))
+        .key("pulls-reply")
+        .label("Comment or review")
+        .placeholder("Leave a comment, or say what to change", th.ink3)
+        .color(th.ink)
+        .w_full()
+        .px(space::X3)
+        .py(space::X2)
+        .min_h(88.0)
+        .max_h(280.0)
+        .on_edit(reply_seat)
+        .on_submit(|s: &mut State, tx: &mut Tx| {
+            if tx.mods().cmd {
+                s.pulls_say(None);
+            }
+        });
+    let mut buttons = row()
+        .key("pulls-say")
+        .w_full()
+        .gap(space::X2)
+        .center_y()
+        .child(el().grow(1.0));
+    if !p.busy() {
+        buttons = buttons
+            .child(
+                theme::button(th, "pulls-comment", "Comment", Tone::Secondary)
+                    .on_press(|s: &mut State| s.pulls_say(None)),
+            )
+            .child(
+                theme::button(th, "pulls-request-changes", "Request changes", Tone::Secondary)
+                    .on_press(|s: &mut State| s.pulls_say(Some(Verdict::RequestChanges))),
+            );
+        // GitHub won't let anyone approve their own pull request.
+        if !mine {
+            buttons = buttons.child(
+                theme::button(th, "pulls-approve", "Approve", Tone::Primary)
+                    .on_press(|s: &mut State| s.pulls_say(Some(Verdict::Approve))),
+            );
+        }
+    }
+    col()
+        .key("pulls-composer")
+        .w_full()
+        .gap(space::X2)
+        .child(glass::well(th, row().key("pulls-reply-well").w_full(), radius::CONTROL).child(input))
+        .child(buttons)
+}
+
+fn checks(s: &State, th: &Theme) -> El {
+    let Some(view) = &s.pulls.page else { return el() };
+    if view.checks.is_empty() {
+        return note(
+            th,
+            "pulls-checks-none",
+            "No checks",
+            "Nothing reported on this head.",
+        );
+    }
+    let mut card = glass::card(th, col().key("pulls-checks").w_full());
+    for (at, check) in view.checks.iter().enumerate() {
+        let (status, word) = match check.outcome {
+            CheckOutcome::Pending => (Status::Running, "Running"),
+            CheckOutcome::Passed => (Status::Done, "Passed"),
+            CheckOutcome::Failed => (Status::Failed, "Failed"),
+            CheckOutcome::Quiet => (Status::Idle, "Skipped"),
+        };
+        let mut line = row()
+            .key(format!("pulls-check-{at}"))
+            .w_full()
+            .min_h(size::ROW + space::X1)
+            .px(space::X3)
+            .gap(space::X2)
+            .center_y()
+            .child(parts::mark(th, status))
+            .child(
+                text::clipped(th, check.name.clone(), text::UI)
+                    .color(th.ink)
+                    .shrink(),
+            )
+            .child(el().grow(1.0))
+            .child(text::line(th, word, text::UI).color(th.ink3));
+        if let Some(url) = check.url.clone() {
+            line = motion::hover(line.role("link").label(check.name.clone()).hit(), th.hover).on_press_tx(
+                move |s: &mut State, tx: &mut Tx| {
+                    if tx.open_url(&url).is_err() {
+                        s.pulls.act_error = Some("Couldn't open the browser.".into());
+                    }
+                },
+            );
+        }
+        card = card.child(if at == 0 {
+            line
+        } else {
+            line.border_sides(glass::TOP, th.line)
+        });
+    }
+    card
+}

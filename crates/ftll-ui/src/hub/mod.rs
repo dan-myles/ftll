@@ -196,6 +196,8 @@ impl State {
     /// Opens `project`'s swarm page, its orchestrator's chat beside the overview.
     pub fn open_hub(&mut self, project: ProjectId) {
         self.machines.open = false;
+        // Pull requests (N3)
+        self.close_pulls();
         // Named swarms (H7): the project's own swarm, not a named one.
         self.hub.captains.open = None;
         // Automations: the swarm's page takes the column from their screen.

@@ -52,6 +52,13 @@ pub const SCENES: &[Scene] = &[
     ("ob-machines-pairing", crate::onboarding::scenes::machines_pairing),
     ("ob-done", crate::onboarding::scenes::done),
     ("empty", empty),
+    // Pull requests (N3)
+    ("pulls", crate::pulls::scenes::list),
+    ("pulls-merge", crate::pulls::scenes::merge),
+    ("pulls-checks", crate::pulls::scenes::checks),
+    ("pulls-files", crate::pulls::scenes::files),
+    ("pulls-review", crate::pulls::scenes::review_requested),
+    ("pulls-no-gh", crate::pulls::scenes::no_gh),
     // Restyle: Settings' Texture Off, which draws a flat well where the empty state's band was.
     ("empty-texture-off", empty_texture_off),
     ("projects", projects),

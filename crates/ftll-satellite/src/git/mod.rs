@@ -20,9 +20,11 @@
 pub mod actions;
 pub mod checkpoint;
 pub mod forge;
+// Pull requests (N3)
 pub mod ops;
 pub mod parse;
 pub mod pr;
+pub mod review;
 // Projects and scripts
 pub mod pull;
 pub mod restore;
@@ -164,7 +166,7 @@ pub fn is_read(command: &Command) -> bool {
             | Command::GitForge { .. }
             | Command::GitPrRefresh { .. }
             | Command::GitPrResolve { .. }
-    )
+    ) || matches!(command, Command::Pulls(pulls) if !pulls.changes())
 }
 
 pub(crate) fn git_error(error: GitError) -> RpcError {

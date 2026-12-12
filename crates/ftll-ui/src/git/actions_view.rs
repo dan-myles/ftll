@@ -904,6 +904,14 @@ pub fn tab(s: &State, th: &Theme) -> El {
                     theme::button(th, "pr-unlink", "Unlink", Tone::Quiet)
                         .on_press(|s: &mut State| s.unlink_pr()),
                 ),
+        )
+        // Pull requests (N3): every pull request of the project, to review and merge.
+        .child(
+            theme::button(th, "pr-all", "All pull requests", Tone::Quiet).on_press(|s: &mut State| {
+                if let Some(project) = s.selected_project() {
+                    s.open_pulls(project);
+                }
+            }),
         );
     out
 }

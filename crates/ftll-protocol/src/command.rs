@@ -380,6 +380,9 @@ pub enum Command {
     // Thread transfer (H9)
     #[serde(untagged)]
     Transfer(crate::transfer::Command),
+    // Pull requests (N3)
+    #[serde(untagged)]
+    Pulls(crate::pulls::Command),
 }
 
 impl Command {
@@ -652,4 +655,7 @@ pub enum Reply {
     // Batches (H10)
     #[serde(untagged)]
     Swarm(crate::swarm::Reply),
+    // Pull requests (N3)
+    #[serde(untagged)]
+    Pulls(crate::pulls::Reply),
 }

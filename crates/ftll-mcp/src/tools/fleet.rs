@@ -30,7 +30,12 @@ pub const PROJECT_SPEC: ToolSpec = spec(
 (with `project`, as another checkout of that project); `scratch` makes a scratch thread; `promote`, `pin`, \
 `archive`, `trust` change one; `models` and `slash_commands` list what its agent harness offers, `usage_limits` the \
 account's allowance; `worktrees` \
-lists its git worktrees; `resolve_pr` looks up a pull request. `clone` (`url`, optional `parent`, `machine`) \
+lists its git worktrees; `resolve_pr` looks up a pull request. Its pull requests on GitHub, through `gh` on \
+its machine: `prs` (`filter`: open, review_requested, mine, closed; `query` in GitHub's search syntax), `pr` \
+(`number`) reads one with its checks, reviews, comments and files, `pr_diff` (`number`) its diff, and `pr_act` \
+(`number`, `act`: comment with `body`; review with `verdict` approve, request_changes or comment and `body`; \
+merge with `method` squash, merge or rebase, `head` the commit reviewed and `delete_branch`; labels or reviewers \
+with `add` and `remove`; close; reopen; ready) acts on one. `clone` (`url`, optional `parent`, `machine`) \
 clones a repository on a machine as a new project, in the background: `clones` shows its progress, \
 `clone_cancel` (`job`) stops it, `repos` lists the machine's GitHub repositories. `init` makes the project's \
 folder a git repository. `scripts` (`thread`) lists the repository's own scripts (ftll.json or t3.json) and \

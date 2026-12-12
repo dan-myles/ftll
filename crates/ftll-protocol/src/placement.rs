@@ -209,6 +209,8 @@ impl MachineCommand {
             | C::DeliveryDiscard { thread, .. }
             | C::AttachmentRead { thread, .. } => Target::Thread(thread),
             C::GitPrResolve { project, .. } => Target::Project(project),
+            // Pull requests (N3)
+            C::Pulls(command) => Target::Project(command.project()),
             // Files panel
             C::Files(command) => match command.scope() {
                 crate::files::Scope::Thread(thread) => Target::Thread(thread),

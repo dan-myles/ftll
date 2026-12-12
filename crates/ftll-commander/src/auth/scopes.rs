@@ -183,6 +183,9 @@ fn command_scope(command: &Command) -> Scope {
         // its machine need `operate`.
         Command::Files(command) if command.changes() => Scope::Operate,
         Command::Files(_) => Scope::Read,
+        // Pull requests (N3)
+        Command::Pulls(command) if command.changes() => Scope::Operate,
+        Command::Pulls(_) => Scope::Read,
         // Memory (H2): reading is reading; every change is signed by the user who operates.
         Command::Memory(command) if command.changes() => Scope::Operate,
         Command::Memory(_) => Scope::Read,

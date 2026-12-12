@@ -171,6 +171,8 @@ impl State {
         // Settings and providers: one screen in the main column at a time.
         self.sidebar.settings = false;
         self.machines.error = None;
+        // Pull requests (N3)
+        self.close_pulls();
     }
 
     pub fn close_machines(&mut self) {

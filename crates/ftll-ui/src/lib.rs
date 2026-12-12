@@ -57,7 +57,9 @@ pub mod onboarding;
 // Organize (N1)
 pub mod organize;
 pub mod palette;
+// Pull requests (N3)
 pub mod panel;
+pub mod pulls;
 // Outbox and the decision queue
 pub mod queue;
 pub mod scenes;

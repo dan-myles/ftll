@@ -13,13 +13,15 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use ftll_protocol::git::{Forge as ForgeState, PrChecks, PrInfo, PrReview, PrState, ThreadPr};
+// Pull requests (N3)
+use ftll_protocol::pulls::{self, Act, Filter};
 use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 /// How long one `gh` call may take.
 pub const DEADLINE: Duration = Duration::from_secs(45);
 /// Most bytes one `gh` call may print.
-const OUTPUT: usize = 8 * 1024 * 1024;
+pub(super) const OUTPUT: usize = 8 * 1024 * 1024;
 /// How long a signed-in check is trusted, and a failed one.
 const READY_FOR: Duration = Duration::from_secs(10 * 60);
 const UNREADY_FOR: Duration = Duration::from_secs(60);
@@ -178,6 +180,36 @@ pub trait Forge: Send + Sync {
     /// push & PR" says it can't open the pull request before it commits anything. An error says
     /// why in a sentence.
     fn serves<'a>(&'a self, dir: &'a Path) -> BoxFuture<'a, Result<(), ForgeError>>;
+
+    // Pull requests (N3)
+    /// The pull requests `filter` and `query` pick, most recently updated first.
+    fn list<'a>(
+        &'a self,
+        dir: &'a Path,
+        filter: Filter,
+        query: &'a str,
+        limit: u32,
+    ) -> BoxFuture<'a, Result<Vec<pulls::Row>, ForgeError>>;
+
+    /// Pull request `number` as its page shows it (`me` left for the caller), and whether its
+    /// head branch lives in the same repository.
+    fn page<'a>(
+        &'a self,
+        dir: &'a Path,
+        number: u64,
+    ) -> BoxFuture<'a, Result<(pulls::View, bool), ForgeError>>;
+
+    /// Its diff as `git diff` prints one, and whether the output was cut at the cap.
+    fn diff<'a>(&'a self, dir: &'a Path, number: u64) -> BoxFuture<'a, Result<(String, bool), ForgeError>>;
+
+    /// Does `act` to it. After a merge that asks for it, deletes `branch` on the remote.
+    fn act<'a>(
+        &'a self,
+        dir: &'a Path,
+        number: u64,
+        act: &'a Act,
+        branch: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), ForgeError>>;
 }
 
 /// GitHub through `gh`.
@@ -195,7 +227,7 @@ impl Gh {
         }
     }
 
-    async fn run(&self, dir: Option<&Path>, args: &[&str]) -> Result<String, ForgeError> {
+    pub(super) async fn run(&self, dir: Option<&Path>, args: &[&str]) -> Result<String, ForgeError> {
         let mut command = tokio::process::Command::new(&self.bin);
         if let Some(dir) = dir {
             command.current_dir(dir);
@@ -319,6 +351,39 @@ impl Forge for Gh {
     fn serves<'a>(&'a self, dir: &'a Path) -> BoxFuture<'a, Result<(), ForgeError>> {
         Box::pin(self.repo(dir))
     }
+
+    // Pull requests (N3)
+    fn list<'a>(
+        &'a self,
+        dir: &'a Path,
+        filter: Filter,
+        query: &'a str,
+        limit: u32,
+    ) -> BoxFuture<'a, Result<Vec<pulls::Row>, ForgeError>> {
+        Box::pin(super::review::list(self, dir, filter, query, limit))
+    }
+
+    fn page<'a>(
+        &'a self,
+        dir: &'a Path,
+        number: u64,
+    ) -> BoxFuture<'a, Result<(pulls::View, bool), ForgeError>> {
+        Box::pin(super::review::page(self, dir, number))
+    }
+
+    fn diff<'a>(&'a self, dir: &'a Path, number: u64) -> BoxFuture<'a, Result<(String, bool), ForgeError>> {
+        Box::pin(super::review::diff(self, dir, number))
+    }
+
+    fn act<'a>(
+        &'a self,
+        dir: &'a Path,
+        number: u64,
+        act: &'a Act,
+        branch: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), ForgeError>> {
+        Box::pin(super::review::act(self, dir, number, act, branch))
+    }
 }
 
 impl Gh {
@@ -405,7 +470,7 @@ struct View {
 }
 
 #[derive(Deserialize)]
-struct Login {
+pub(super) struct Login {
     #[serde(default)]
     login: String,
 }
@@ -413,7 +478,7 @@ struct Login {
 /// A check run or a commit status context, as `statusCheckRollup` mixes them.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Rollup {
+pub(super) struct Rollup {
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
@@ -432,7 +497,7 @@ struct Rollup {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Review {
+pub(super) struct Review {
     #[serde(default)]
     id: String,
     #[serde(default)]
@@ -447,7 +512,7 @@ struct Review {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Comment {
+pub(super) struct Comment {
     #[serde(default)]
     id: String,
     #[serde(default)]
@@ -512,29 +577,33 @@ fn utc_millis(text: &str) -> Option<i64> {
     Some(((days * 24 + h) * 60 + min) * 60_000 + sec * 1000 + ms)
 }
 
-/// What `gh pr view --json FIELDS` printed.
-pub fn detail(json: &str) -> Result<Detail, ForgeError> {
-    let v: View = serde_json::from_str(json)
-        .map_err(|e| ForgeError::Failed(format!("gh printed something FTLL can't read: {e}")))?;
-    let state = match v.state.to_ascii_uppercase().as_str() {
+/// A pull request's state as GitHub names it.
+pub(super) fn state_of(state: &str, draft: bool) -> PrState {
+    match state.to_ascii_uppercase().as_str() {
         "MERGED" => PrState::Merged,
         "CLOSED" => PrState::Closed,
-        _ if v.is_draft => PrState::Draft,
+        _ if draft => PrState::Draft,
         _ => PrState::Open,
-    };
-    let review = match v
-        .review_decision
-        .as_deref()
-        .map(str::to_ascii_uppercase)
-        .as_deref()
-    {
+    }
+}
+
+/// Its review decision as GitHub names it.
+pub(super) fn review_of(decision: Option<&str>) -> PrReview {
+    match decision.map(str::to_ascii_uppercase).as_deref() {
         Some("APPROVED") => PrReview::Approved,
         Some("CHANGES_REQUESTED") => PrReview::ChangesRequested,
         _ => PrReview::None,
-    };
-    let checks = v
-        .status_check_rollup
-        .unwrap_or_default()
+    }
+}
+
+/// A login, or `None` for a deleted user.
+pub(super) fn login(author: Option<Login>) -> Option<String> {
+    author.map(|a| a.login).filter(|l| !l.is_empty())
+}
+
+/// The checks of a `statusCheckRollup`.
+pub(super) fn checks_of(rollup: Vec<Rollup>) -> Vec<Check> {
+    rollup
         .iter()
         .map(|r| Check {
             name: r
@@ -545,11 +614,12 @@ pub fn detail(json: &str) -> Result<Detail, ForgeError> {
             outcome: outcome(r),
             url: r.details_url.clone().or_else(|| r.target_url.clone()),
         })
-        .collect();
-    let login = |a: Option<Login>| a.map(|a| a.login).filter(|l| !l.is_empty());
-    let mut remarks: Vec<Remark> = v
-        .reviews
-        .unwrap_or_default()
+        .collect()
+}
+
+/// Reviews and comments together, oldest first.
+pub(super) fn remarks_of(reviews: Vec<Review>, comments: Vec<Comment>) -> Vec<Remark> {
+    let mut remarks: Vec<Remark> = reviews
         .into_iter()
         .filter(|r| !r.id.is_empty())
         .map(|r| Remark {
@@ -561,21 +631,26 @@ pub fn detail(json: &str) -> Result<Detail, ForgeError> {
             url: None,
         })
         .collect();
-    remarks.extend(
-        v.comments
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|c| !c.id.is_empty())
-            .map(|c| Remark {
-                id: c.id,
-                author: login(c.author),
-                body: c.body,
-                review: None,
-                at: millis(c.created_at.as_deref()),
-                url: c.url,
-            }),
-    );
+    remarks.extend(comments.into_iter().filter(|c| !c.id.is_empty()).map(|c| Remark {
+        id: c.id,
+        author: login(c.author),
+        body: c.body,
+        review: None,
+        at: millis(c.created_at.as_deref()),
+        url: c.url,
+    }));
     remarks.sort_by_key(|r| r.at);
+    remarks
+}
+
+/// What `gh pr view --json FIELDS` printed.
+pub fn detail(json: &str) -> Result<Detail, ForgeError> {
+    let v: View = serde_json::from_str(json)
+        .map_err(|e| ForgeError::Failed(format!("gh printed something FTLL can't read: {e}")))?;
+    let state = state_of(&v.state, v.is_draft);
+    let review = review_of(v.review_decision.as_deref());
+    let checks = checks_of(v.status_check_rollup.unwrap_or_default());
+    let remarks = remarks_of(v.reviews.unwrap_or_default(), v.comments.unwrap_or_default());
     Ok(Detail {
         number: v.number,
         url: v.url,

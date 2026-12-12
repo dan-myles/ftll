@@ -211,6 +211,8 @@ impl State {
         self.machines.open = false;
         self.sidebar.settings = false;
         self.hub.open = None;
+        // Pull requests (N3)
+        self.close_pulls();
         self.queue.open = Some(key.clone());
         self.sync_item();
         if let Some(sink) = &self.notify.sink {

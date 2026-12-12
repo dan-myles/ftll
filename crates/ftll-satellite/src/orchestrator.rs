@@ -796,6 +796,8 @@ impl<B: Backend> Orchestrator<B> {
             Command::Provider(command) => self.provider(command).await,
             // Files panel
             Command::Files(command) => self.files_command(command).await,
+            // Pull requests (N3)
+            Command::Pulls(command) => self.pulls_command(command).await,
             // Projects and scripts
             Command::Repo(command) => self.repo(request, command).await,
             // Thread transfer (H9): the commander's steps of a move.

@@ -398,6 +398,8 @@ impl State {
     /// Opens the Automations screen for `project` (every project when `None`).
     pub fn open_automations(&mut self, project: Option<ProjectId>) {
         self.machines.open = false;
+        // Pull requests (N3)
+        self.close_pulls();
         self.sidebar.settings = false;
         let ui = &mut self.hub.automations;
         ui.open = true;

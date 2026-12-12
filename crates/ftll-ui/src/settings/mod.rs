@@ -201,6 +201,8 @@ impl State {
         self.sidebar.menu = None;
         // Fleet UI: one screen in the main column at a time.
         self.machines.open = false;
+        // Pull requests (N3)
+        self.close_pulls();
         self.settings.error = None;
         let page = if keybindings {
             Page::Keybindings

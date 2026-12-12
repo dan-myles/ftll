@@ -102,6 +102,16 @@ pub const ROWS: &[Row] = &[
     row("project", "usage_limits", "usage.limits"),
     row("project", "worktrees", "git.worktrees"),
     row("project", "resolve_pr", "git.pr_resolve"),
+    // Pull requests (N3)
+    with(
+        "project",
+        "prs",
+        "pr.list",
+        r#"{"filter":"open","query":"","limit":30}"#,
+    ),
+    row("project", "pr", "pr.view"),
+    row("project", "pr_diff", "pr.diff"),
+    row("project", "pr_act", "pr.act"),
     // Projects and scripts (U5)
     row("project", "clone", "clone.start"),
     row("project", "clones", "clone.list"),

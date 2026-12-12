@@ -74,6 +74,8 @@ pub struct State {
     pub organize: crate::organize::Organize,
     /// Deep links (N1): a linked thread waiting for the commander's threads to load.
     pub links_pending: Option<ThreadId>,
+    // Pull requests (N3)
+    pub pulls: crate::pulls::Pulls,
 }
 
 impl State {
@@ -119,6 +121,9 @@ impl State {
         self.host_moved(&update);
         // Usage limits (U6): a finished run asks for the allowance again.
         self.limits_update(&update);
+        // Pull requests (N3): the screen's lists, pages, diffs and acts. It says their failures
+        // itself, so they don't also take the banner.
+        let pulls_failed = self.pulls_update(&update);
         if let Update::Replied {
             request,
             reply: Reply::Thread { thread },
@@ -179,6 +184,9 @@ impl State {
             ),
         );
         self.store.apply(update);
+        if pulls_failed {
+            self.store.last_error = None;
+        }
         crate::sidebar::list::Keep::after(self, keep, snapshot || self.store.shell.seq != shell_seq);
         if hubs {
             self.hub_sync();
@@ -354,6 +362,8 @@ impl State {
         self.queue.open = None;
         // Settings and providers: and Settings.
         self.sidebar.settings = false;
+        // Pull requests (N3): and the pull requests.
+        self.close_pulls();
         // An open thread is a tab, at the end, until it is closed.
         if !self.sidebar.tabs.contains(&thread) {
             self.sidebar.tabs.push(thread.clone());

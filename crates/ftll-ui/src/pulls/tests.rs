@@ -1,0 +1,234 @@
+//! The Pull requests screen driven like a user on a headless runtime: filters and search, picking
+//! one while an older reply is still out, the Files tab's diff, a review, and a merge that names
+//! the head it was reviewed at and holds the page while it's on its way.
+
+use std::sync::{Arc, Mutex};
+
+use ftll_client::{Outbox, Update};
+use ftll_protocol::pulls::{self, Act, Command as Pr, Filter, Method, Verdict};
+use ftll_protocol::{Command, ErrorCode, Reply, RequestId, RpcError, ThreadId};
+use rune::{Env, Runtime};
+
+use super::scenes;
+use crate::app::{self, State};
+use crate::view;
+
+#[derive(Default)]
+struct Recorder {
+    sent: Mutex<Vec<(RequestId, Command)>>,
+}
+
+impl Outbox for Recorder {
+    fn send(&self, command: Command) -> RequestId {
+        let mut sent = self.sent.lock().unwrap();
+        let id = RequestId(format!("r{}", sent.len() + 1));
+        sent.push((id.clone(), command));
+        id
+    }
+
+    fn watch(&self, _: ThreadId) {}
+
+    fn unwatch(&self, _: ThreadId) {}
+}
+
+impl Recorder {
+    fn pulls(&self) -> Vec<(RequestId, Pr)> {
+        self.sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(id, c)| match c {
+                Command::Pulls(pr) => Some((id.clone(), pr.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn last(&self) -> (RequestId, Pr) {
+        self.pulls().pop().expect("a pr command was sent")
+    }
+}
+
+fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
+    let recorder = Arc::new(Recorder::default());
+    let mut state = State::default();
+    scene(&mut state);
+    state.outbox = Some(recorder.clone());
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, (1440.0, 900.0), env);
+    rt.on_key = Some(app::on_key);
+    rt.poll = Some(app::poll);
+    rt.frame(0.0);
+    (rt, recorder)
+}
+
+fn press(rt: &mut Runtime<State>, key: &str) {
+    assert!(rt.find(key).is_some(), "{key} is on screen");
+    rt.click(key);
+    rt.frame(1.0 / 60.0);
+}
+
+fn type_into(rt: &mut Runtime<State>, key: &str, text: &str) {
+    rt.click(key);
+    rt.paste(text);
+    rt.frame(1.0 / 60.0);
+}
+
+fn answer(rt: &mut Runtime<State>, id: &RequestId, outcome: Result<Reply, RpcError>) {
+    let update = match outcome {
+        Ok(reply) => Update::Replied {
+            request: id.clone(),
+            reply,
+        },
+        Err(error) => Update::Failed {
+            request: id.clone(),
+            command: None,
+            error,
+        },
+    };
+    rt.update(move |s, _| s.apply(update));
+    rt.frame(1.0 / 60.0);
+}
+
+fn page_of(number: u64) -> Reply {
+    let mut view = scenes::page();
+    view.row.number = number;
+    view.row.title = format!("Pull request {number}");
+    Reply::Pulls(pulls::Reply::View { view: Box::new(view) })
+}
+
+#[test]
+fn filters_search_and_a_pick_drop_replies_a_newer_request_replaced() {
+    let (mut rt, recorder) = runtime(scenes::list);
+    press(&mut rt, "pulls-filter-Needs my review");
+    let (first, command) = recorder.last();
+    assert!(matches!(
+        command,
+        Pr::List {
+            filter: Filter::ReviewRequested,
+            ..
+        }
+    ));
+    // A search before that list came back replaces it.
+    type_into(&mut rt, "pulls-search", "label:perf");
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Enter,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    let (second, command) = recorder.last();
+    let Pr::List { query, filter, .. } = command else {
+        panic!("a list")
+    };
+    assert_eq!((query.as_str(), filter), ("label:perf", Filter::ReviewRequested));
+    answer(
+        &mut rt,
+        &first,
+        Ok(Reply::Pulls(pulls::Reply::List {
+            rows: Vec::new(),
+            me: None,
+        })),
+    );
+    assert!(!rt.state.pulls.listed, "the replaced list's answer is dropped");
+    answer(
+        &mut rt,
+        &second,
+        Ok(Reply::Pulls(pulls::Reply::List {
+            rows: scenes::rows()[..2].to_vec(),
+            me: Some("you".into()),
+        })),
+    );
+    assert_eq!(rt.state.pulls.rows.len(), 2);
+
+    // Picking #95, then #96 again before #95's page comes: only #96's page shows.
+    press(&mut rt, "pull-95");
+    let (late, _) = recorder.last();
+    press(&mut rt, "pull-96");
+    let (current, command) = recorder.last();
+    assert!(matches!(command, Pr::View { number: 96, .. }));
+    answer(&mut rt, &late, Ok(page_of(95)));
+    answer(&mut rt, &current, Ok(page_of(96)));
+    assert_eq!(rt.state.pulls.page.as_ref().unwrap().row.number, 96);
+
+    // The Files tab reads the diff once for this head.
+    press(&mut rt, "pulls-tab-Files");
+    press(&mut rt, "pulls-tab-Conversation");
+    press(&mut rt, "pulls-tab-Files");
+    let diffs = recorder
+        .pulls()
+        .into_iter()
+        .filter(|(_, c)| matches!(c, Pr::Diff { .. }))
+        .count();
+    assert_eq!(diffs, 1, "one diff while the first is on its way");
+}
+
+#[test]
+fn a_review_and_a_merge_hold_the_page_until_github_answers() {
+    let (mut rt, recorder) = runtime(scenes::list);
+    // An empty comment never leaves.
+    let before = recorder.pulls().len();
+    press(&mut rt, "pulls-comment");
+    assert_eq!(recorder.pulls().len(), before);
+    assert!(rt.find("pulls-said").is_some(), "it says why");
+
+    type_into(&mut rt, "pulls-reply", "Split the migration out, please.");
+    press(&mut rt, "pulls-request-changes");
+    let (review, command) = recorder.last();
+    assert!(matches!(
+        command,
+        Pr::Act {
+            number: 96,
+            act: Act::Review {
+                verdict: Verdict::RequestChanges,
+                ..
+            },
+            ..
+        }
+    ));
+    // While it's on its way the page's actions are gone, so a second click can't send it twice.
+    assert!(rt.find("pulls-approve").is_none());
+    assert!(rt.find("pulls-merge").is_none());
+    answer(&mut rt, &review, Ok(Reply::Accepted));
+    assert_eq!(
+        rt.state.pulls.reply.text, "",
+        "the field clears once GitHub took it"
+    );
+    let reread = recorder.pulls();
+    assert!(matches!(reread[reread.len() - 2].1, Pr::View { number: 96, .. }));
+    assert!(matches!(reread[reread.len() - 1].1, Pr::List { .. }));
+
+    // The merge card: a method, and the head the page was read at.
+    press(&mut rt, "pulls-merge");
+    press(&mut rt, "pulls-method-Rebase and merge");
+    press(&mut rt, "pulls-merge-go");
+    let (merge, command) = recorder.last();
+    let Pr::Act {
+        act: Act::Merge {
+            method,
+            head,
+            delete_branch,
+        },
+        ..
+    } = command
+    else {
+        panic!("a merge")
+    };
+    assert_eq!(method, Method::Rebase);
+    assert_eq!(head, scenes::page().head_oid);
+    assert!(delete_branch);
+    // GitHub refuses it (the branch moved): the page says so, not the app's banner.
+    answer(
+        &mut rt,
+        &merge,
+        Err(RpcError::new(ErrorCode::Conflict, "Head branch was modified")),
+    );
+    assert_eq!(
+        rt.state.pulls.act_error.as_deref(),
+        Some("Head branch was modified")
+    );
+    assert!(rt.state.store.last_error.is_none());
+    assert!(rt.state.pulls.merge.is_some(), "the card stays to try again");
+}
