@@ -18,8 +18,9 @@ pub const SPEC: ToolSpec = ToolSpec {
     description: "The user's machines that run FTLL threads. `list` (the default) gives each one's id, \
 name, whether it is online, and how many runs it has going; pass an id to the thread tool's `launch` to run \
 there. `status` (with `machine`) adds its threads, load, link route and config state. `network` shows how \
-the commander takes links. `doctor` checks a machine's agent setup; `fix` runs a fix it offered. `rename` \
-and `remirror` need an admin device.",
+the commander takes links. `doctor` checks a machine's agent setup; `fix` runs a fix it offered. \
+`diagnose` runs `ftll doctor` on a machine and gives every finding. `diagnose`, `rename` and `remirror` need \
+an admin device.",
     schema,
 };
 

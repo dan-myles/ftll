@@ -63,6 +63,10 @@ pub struct Config {
     // Commander
     /// The commander to dial and register with, as `host:port`; `None` runs on its own.
     pub commander: Option<String>,
+    // Diagnostics (N3/S5)
+    /// How `machine.diagnose` runs `ftll doctor` here; `None` refuses it. The `ftll` binary
+    /// fills it in, as only it has the `doctor` command.
+    pub doctor: Option<crate::diagnose::Doctor>,
 }
 
 pub const USAGE: &str = "ftll satellite [--stdio] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--commander ADDR]";
@@ -104,6 +108,7 @@ impl Config {
             opencode: Some(ServerConfig::default()),
             settle_after: (settle_days > 0).then(|| std::time::Duration::from_secs(settle_days * 86_400)),
             commander: None,
+            doctor: None,
         };
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {

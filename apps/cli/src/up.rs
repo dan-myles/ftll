@@ -113,6 +113,14 @@ pub async fn run(mut up: Up, listening: impl FnOnce(SocketAddr)) -> std::io::Res
             inproc.clone().spawn_connection(stream);
         }
     });
+    // Diagnostics (N3/S5): `ftll doctor` checks the port this commander took.
+    let doctor_port = up.satellite.doctor.as_ref().map(|doctor| doctor.port.clone());
+    let listening = move |addr: SocketAddr| {
+        if let Some(port) = doctor_port {
+            let _ = port.set(addr.port());
+        }
+        listening(addr)
+    };
     let result = tokio::select! {
         served = ftll_commander::listen_and_serve(commander.clone(), up.listen.as_ref(), up.port, &up.network, listening) => served,
         ran = ftll_satellite::run_via(up.satellite, |_| {}, Some(address)) => ran,

@@ -172,6 +172,45 @@ async fn ftll_up_moves_a_satellite_from_before_the_commander_and_keeps_its_threa
     up.stop();
 }
 
+// Diagnostics (N3/S5)
+/// The app's Diagnostics page asks the commander, which has the machine run its own
+/// `ftll doctor`: the findings are the command line's, about this `ftll up`'s folder and port.
+#[tokio::test]
+async fn a_machine_diagnosed_from_the_app_says_what_ftll_doctor_says() {
+    let data = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let up = Up::start_with(data.path(), |command| {
+        command
+            .arg("--no-opencode")
+            .env("HOME", home.path())
+            .env("FTLL_KEYCHAIN", "file");
+    })
+    .unwrap();
+    let mut client = Client::connect_as(up.addr, Some(local_auth(&data.path().join("commander")))).await;
+    home_online(&mut client).await;
+    let Ok(Reply::Diagnosis { diagnosis }) = client
+        .command(Command::Machine(machine::Command::Diagnose { machine: None }))
+        .await
+    else {
+        panic!("a diagnosis")
+    };
+    assert_eq!(diagnosis.machine.as_str(), "home");
+    let said = |needle: &str| {
+        diagnosis
+            .findings
+            .iter()
+            .find(|finding| finding.sentence.contains(needle))
+            .unwrap_or_else(|| panic!("nothing about {needle:?} in {:#?}", diagnosis.findings))
+    };
+    let folder = said(&format!("The data folder {} is writable", data.path().display()));
+    assert_eq!(folder.verdict, ftll_protocol::setup::Verdict::Ok);
+    // Doctor checked the port this `ftll up` took, not the default one.
+    said(&format!("Port {} is held by FTLL", up.addr.port()));
+    said("OpenCode");
+    drop(client);
+    up.stop();
+}
+
 // Loadouts (unit C6): the CLI against a real `ftll up`.
 #[path = "up/loadout.rs"]
 mod loadout;

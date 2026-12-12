@@ -144,6 +144,8 @@ pub const ROWS: &[Row] = &[
     row("machine", "remirror", "machine.remirror"),
     row("machine", "doctor", "setup.doctor"),
     row("machine", "fix", "setup.fix"),
+    // Diagnostics (N3/S5)
+    row("machine", "diagnose", "machine.diagnose"),
     // swarm
     // Named swarms (H7): a project's other standing orchestrators, by `captain` id.
     row("swarm", "create_named", "captain.create"),

@@ -216,7 +216,8 @@ use serde::{Deserialize, Serialize};
 /// 64: worktree cleanup (N3): `Workspace::parked`, the `thread.worktree_parked` event and the
 /// `worktrees.cleanup_archived_days` setting.
 /// 65: N1, thread groups: `thread.group_set` (command and event) and `Thread::group`.
-pub const PROTOCOL_VERSION: u32 = 65;
+/// 66: diagnostics (N3/S5): `machine.diagnose` and its `Diagnosis`; settings page `diagnostics`.
+pub const PROTOCOL_VERSION: u32 = 66;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

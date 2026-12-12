@@ -18,6 +18,23 @@ async fn a_satellite_on_port_0_answers_a_handshake_and_stops_cleanly() {
     assert_ne!(satellite.addr.port(), 0, "port 0 picked a real port");
 
     let mut client = satellite.client().await;
+    let Ok(Reply::Diagnosis { diagnosis }) = client
+        .command(Cmd::Machine(ftll_protocol::machine::Command::Diagnose {
+            machine: Some("sat-0".into()),
+        }))
+        .await
+    else {
+        panic!("the satellite reports its own checks")
+    };
+    let held = format!("Port {} is held by FTLL", satellite.addr.port());
+    assert!(
+        diagnosis
+            .findings
+            .iter()
+            .any(|finding| finding.sentence.contains(&held)),
+        "{:?}",
+        diagnosis.findings
+    );
     let projects = client.command(Cmd::ProjectList).await;
     assert_eq!(projects, Ok(Reply::Projects { projects: vec![] }));
     drop(client);
@@ -144,6 +161,41 @@ fn doctor_reports_opencode_the_data_folder_and_the_port_in_sentences() {
         report.contains("is version 2.3.0, but FTLL needs 2.4.6."),
         "{report}"
     );
+
+    // Diagnostics (N3/S5): `--json` gives the app the same findings, and OpenCode found on PATH
+    // comes with the install FTLL can run; one named with --opencode-bin doesn't.
+    let json = |opencode: Option<&std::path::Path>| -> Vec<ftll_protocol::machine::Finding> {
+        let mut command = Command::new(FTLL);
+        command
+            .args([
+                "doctor",
+                "--json",
+                "--data-dir",
+                data.to_str().unwrap(),
+                "--port",
+                &free,
+            ])
+            .env(KEYCHAIN.0, KEYCHAIN.1)
+            .env("PATH", format!("{}:/usr/bin:/bin", old_dir.display()));
+        if let Some(opencode) = opencode {
+            command.arg("--opencode-bin").arg(opencode);
+        }
+        let out = command.output().unwrap();
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let wrong = |findings: Vec<ftll_protocol::machine::Finding>| {
+        findings
+            .into_iter()
+            .find(|f| f.sentence.contains("is version 2.3.0"))
+            .expect("the OpenCode finding")
+    };
+    assert_eq!(
+        wrong(json(None)).fix,
+        Some(ftll_protocol::machine::Remedy::InstallOpencode {
+            version: "2.4.6".into()
+        })
+    );
+    assert_eq!(wrong(json(Some(&old))).fix, None);
 }
 
 #[cfg(unix)]

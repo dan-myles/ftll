@@ -57,6 +57,11 @@ impl Recorder {
     fn count(&self) -> usize {
         self.0.lock().unwrap().len()
     }
+
+    /// How many commands matching `pick` were sent.
+    fn count_of(&self, pick: impl Fn(&Command) -> bool) -> usize {
+        self.0.lock().unwrap().iter().filter(|c| pick(c)).count()
+    }
 }
 
 #[derive(Default)]
@@ -971,4 +976,140 @@ fn letting_the_tailnets_machines_in_is_off_until_switched_on() {
         ),
         "{command:?}"
     );
+}
+
+// Diagnostics (N3/S5)
+#[test]
+fn diagnostics_checks_each_online_machine_once_and_shows_what_doctor_found() {
+    use ftll_protocol::machine::{self, Diagnosis, Finding};
+    use ftll_protocol::setup::Verdict;
+    let (mut rt, recorder, _) = runtime_sized(fleet, (1180.0, 1400.0));
+    rt.update(|s: &mut State, _| s.open_settings_page(Page::Diagnostics));
+    step(&mut rt);
+    let asked = |recorder: &Recorder, name: &str| {
+        let sent = recorder.0.lock().unwrap();
+        sent.iter()
+            .filter(|c| {
+                matches!(c, Command::Machine(machine::Command::Diagnose { machine: Some(m) }) if m.as_str() == name)
+            })
+            .count()
+    };
+    assert_eq!(asked(&recorder, "this-mac"), 1);
+    assert_eq!(asked(&recorder, "studio"), 1);
+    assert_eq!(asked(&recorder, "pi"), 0, "an offline machine isn't asked");
+    assert!(
+        rt.find("diagnose-this-mac").is_none(),
+        "Checking stands in for the button"
+    );
+
+    let (mac, _) = recorder.find(|c| {
+        matches!(c, Command::Machine(machine::Command::Diagnose { machine: Some(m) }) if m.as_str() == "this-mac")
+    });
+    let finding = |verdict, sentence: &str| Finding {
+        verdict,
+        sentence: sentence.into(),
+        fix: None,
+    };
+    answer(
+        &mut rt,
+        mac,
+        Ok(Reply::Diagnosis {
+            diagnosis: Diagnosis {
+                machine: "this-mac".into(),
+                at: 0,
+                findings: vec![
+                    finding(Verdict::Ok, "The data folder /Users/you/.ftll is writable."),
+                    finding(Verdict::Fail, "OpenCode isn't on PATH."),
+                ],
+            },
+        }),
+    );
+    assert!(rt.find("finding-this-mac-0").is_some() && rt.find("finding-this-mac-1").is_some());
+    let failed = rt.find("finding-this-mac-1").unwrap().1;
+    let fine = rt.find("finding-this-mac-0").unwrap().1;
+    assert!(failed < fine, "the failure is listed first");
+
+    let (studio, _) = recorder.find(|c| {
+        matches!(c, Command::Machine(machine::Command::Diagnose { machine: Some(m) }) if m.as_str() == "studio")
+    });
+    answer(
+        &mut rt,
+        studio,
+        Err(RpcError::new(ErrorCode::Unreachable, "studio went offline")),
+    );
+    assert_eq!(
+        rt.state
+            .settings
+            .diagnostics
+            .errors
+            .get(&"studio".into())
+            .map(String::as_str),
+        Some("studio went offline")
+    );
+
+    // A fix FTLL can run sits beside its finding; once it is done, the machine is checked again.
+    let (install, _) = {
+        let fixable = Finding {
+            fix: Some(machine::Remedy::InstallOpencode {
+                version: "2.4.6".into(),
+            }),
+            ..finding(Verdict::Fail, "OpenCode is not on PATH.")
+        };
+        press(&mut rt, "diagnose-this-mac");
+        let (id, _) = recorder.find(|c| {
+            matches!(c, Command::Machine(machine::Command::Diagnose { machine: Some(m) }) if m.as_str() == "this-mac")
+        });
+        answer(
+            &mut rt,
+            id,
+            Ok(Reply::Diagnosis {
+                diagnosis: Diagnosis {
+                    machine: "this-mac".into(),
+                    at: 0,
+                    findings: vec![fixable],
+                },
+            }),
+        );
+        assert_eq!(asked(&recorder, "this-mac"), 2);
+        press(&mut rt, "fix-this-mac-0");
+        recorder.find(|c| {
+            matches!(c, Command::Update(ftll_protocol::update::Command::Opencode { machine, version })
+                if machine.as_str() == "this-mac" && version == "2.4.6")
+        })
+    };
+    press(&mut rt, "fix-this-mac-0");
+    assert_eq!(
+        recorder.count_of(|c| matches!(c, Command::Update(_))),
+        1,
+        "Installing… takes no second press"
+    );
+    // A check started during installation could return stale findings after it finishes.
+    rt.update(|s: &mut State, _| s.diagnose_fleet());
+    assert_eq!(asked(&recorder, "this-mac"), 2);
+    answer(&mut rt, install, Ok(Reply::Accepted));
+    assert_eq!(
+        asked(&recorder, "this-mac"),
+        3,
+        "checked again once OpenCode is in"
+    );
+
+    // Check again: one more ask, and none while it is out.
+    let id = recorder.find(|c| {
+        matches!(c, Command::Machine(machine::Command::Diagnose { machine: Some(m) }) if m.as_str() == "this-mac")
+    }).0;
+    answer(
+        &mut rt,
+        id,
+        Ok(Reply::Diagnosis {
+            diagnosis: Diagnosis {
+                machine: "this-mac".into(),
+                at: 0,
+                findings: vec![],
+            },
+        }),
+    );
+    press(&mut rt, "diagnose-this-mac");
+    assert_eq!(asked(&recorder, "this-mac"), 4);
+    rt.update(|s: &mut State, _| s.diagnose("this-mac".into()));
+    assert_eq!(asked(&recorder, "this-mac"), 4, "one check at a time");
 }

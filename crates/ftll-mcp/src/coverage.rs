@@ -315,6 +315,8 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("settings.worktrees", Action("settings", "get")),
     // Export, import, backup (P3)
     ("settings.backups", Action("settings", "backups")),
+    // Diagnostics (N3/S5)
+    ("settings.diagnostics", Action("machine", "diagnose")),
     ("settings.appearance", LOOK),
     ("machines.show", Action("machine", "list")),
     // Pull requests (N3)

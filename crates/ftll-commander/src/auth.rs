@@ -915,7 +915,9 @@ pub async fn command(
         | machine::Command::Reach { .. }
         // SSH bootstrap (P2)
         | machine::Command::SshAdd(_)
-        | machine::Command::SshRemove { .. } => None,
+        | machine::Command::SshRemove { .. }
+        // Diagnostics (N3/S5)
+        | machine::Command::Diagnose { .. } => None,
         machine::Command::DeviceList => Some(trust.list().map(|devices| Reply::Devices { devices })),
         machine::Command::DevicePair {
             role,

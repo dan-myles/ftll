@@ -215,6 +215,8 @@ fn up_role(args: Vec<String>) -> ExitCode {
     tracing_subscriber::fmt().with_env_filter(filter).init();
     service::rotate::spawn();
     shell_path::find_opencode(&mut config.satellite.opencode);
+    // Diagnostics (N3/S5)
+    config.satellite.doctor = doctor::for_satellite(&config.parent, config.satellite.opencode.as_ref());
     match run_up(config) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -266,6 +268,8 @@ fn satellite_role(args: Vec<String>) -> ExitCode {
     }
     service::rotate::spawn();
     shell_path::find_opencode(&mut config.opencode);
+    // Diagnostics (N3/S5)
+    config.doctor = doctor::for_satellite(&config.data_dir, config.opencode.as_ref());
     match satellite(config) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

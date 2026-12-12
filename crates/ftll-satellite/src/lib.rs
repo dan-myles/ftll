@@ -42,6 +42,8 @@ pub mod credentials;
 // New and publish (N1)
 pub mod create;
 pub mod deferred;
+// Diagnostics (N3/S5)
+pub mod diagnose;
 pub mod doctor;
 pub mod executor;
 // Composer and Files panel: the one workspace file index, the tree, reads and search.
@@ -361,6 +363,9 @@ where
             };
             let addr = listener.local_addr()?;
             tracing::info!(%addr, data = %config.data_dir.display(), "ftll satellite listening");
+            if let Some(doctor) = &config.doctor {
+                let _ = doctor.port.set(addr.port());
+            }
             listening(addr);
             Some(listener)
         }
@@ -393,6 +398,8 @@ where
         title_retry: None,
         // Thread extras (U4): the commander's `threads.settle_on_merge` decides; on until it says.
         keep_merged: false,
+        // Diagnostics (N3/S5)
+        doctor: config.doctor.clone(),
     };
     let orchestrator = Orchestrator::with_options(store, backend, options).map_err(std::io::Error::other)?;
     tokio::spawn(orchestrator.clone().follow_backend(events));

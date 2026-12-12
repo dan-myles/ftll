@@ -10,7 +10,7 @@
 //! - [`view`]: the frame (the photograph panel with the ledger, the step beside it) and each step.
 //! - [`scenes`]: every step and state, for snapshots.
 
-mod view;
+pub(crate) mod view;
 
 pub mod scenes;
 

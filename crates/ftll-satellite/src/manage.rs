@@ -42,6 +42,9 @@ pub struct Options {
     // Agent questions (U6)
     /// Where files attached to answers are kept, a folder per thread. `None` refuses them.
     pub question_files: Option<PathBuf>,
+    // Diagnostics (N3/S5)
+    /// How `machine.diagnose` runs `ftll doctor` here. `None` refuses it.
+    pub doctor: Option<crate::diagnose::Doctor>,
 }
 
 /// State management keeps beside the store: per-thread title locks, the search reader, the latest

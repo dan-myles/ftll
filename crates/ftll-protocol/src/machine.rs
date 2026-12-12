@@ -363,6 +363,43 @@ pub enum Command {
     /// again. Its threads stay readable. Replies [`crate::Reply::Accepted`]. Needs `admin`.
     #[serde(rename = "machine.ssh_remove")]
     SshRemove { machine: MachineId },
+    // Diagnostics (N3/S5)
+    /// Run `ftll doctor` on `machine` (the home machine when `None`) and say what it found.
+    /// Replies [`crate::Reply::Diagnosis`]. Needs `admin`: the findings name folders, keys and
+    /// accounts.
+    #[serde(rename = "machine.diagnose")]
+    Diagnose {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<MachineId>,
+    },
+}
+
+// Diagnostics (N3/S5)
+/// One check `ftll doctor` made, in a sentence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finding {
+    pub verdict: crate::setup::Verdict,
+    pub sentence: String,
+    /// What FTLL can do about it itself, when it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<Remedy>,
+}
+
+/// A fix FTLL runs for a finding, beside the command the sentence gives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Remedy {
+    /// `update.opencode` with `version`, the one FTLL runs.
+    InstallOpencode { version: String },
+}
+
+/// What `ftll doctor` found on a machine, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Diagnosis {
+    pub machine: MachineId,
+    /// Unix ms.
+    pub at: i64,
+    pub findings: Vec<Finding>,
 }
 
 // SSH bootstrap (P2)

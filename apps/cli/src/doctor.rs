@@ -9,6 +9,9 @@
 //! commander running, it reports how other machines reach it: its iroh key, the relay mode and
 //! whether its relay is reachable, and whether each link goes direct, on the LAN or relayed.
 //! It notes whether the GitHub CLI (`gh`, or `FTLL_GH`) is there and signed in, for pull requests.
+//!
+//! `--json` prints the findings as one JSON array instead (`ftll_protocol::machine::Finding`):
+//! what a satellite answers `machine.diagnose` with, for the app's Diagnostics page.
 
 use std::io::Write;
 use std::net::{SocketAddr, TcpListener};
@@ -28,24 +31,14 @@ use crate::shell_path::find_on;
 /// How long `opencode --version` and a handshake on the port may take.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Verdict {
-    Ok,
-    /// Worth knowing, but FTLL can run.
-    Note,
-    Fail,
-}
-
-#[derive(Debug, Clone)]
-struct Finding {
-    verdict: Verdict,
-    sentence: String,
-}
+use ftll_protocol::machine::{Finding, Remedy};
+use ftll_protocol::setup::Verdict;
 
 fn ok(sentence: String) -> Finding {
     Finding {
         verdict: Verdict::Ok,
         sentence,
+        fix: None,
     }
 }
 
@@ -53,6 +46,7 @@ fn note(sentence: String) -> Finding {
     Finding {
         verdict: Verdict::Note,
         sentence,
+        fix: None,
     }
 }
 
@@ -60,11 +54,11 @@ fn fail(sentence: String) -> Finding {
     Finding {
         verdict: Verdict::Fail,
         sentence,
+        fix: None,
     }
 }
 
-const USAGE: &str =
-    "usage: ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [--app PATH]";
+const USAGE: &str = "usage: ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [--app PATH] [--json]";
 
 /// This binary's version, as `ftll --version` prints it.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -77,6 +71,9 @@ struct Options {
     label: Option<String>,
     /// An `FTLL.app` to check besides the usual places.
     app: Option<PathBuf>,
+    // Diagnostics (N3/S5)
+    /// Print the findings as JSON.
+    json: bool,
 }
 
 fn options(args: Vec<String>) -> Result<Options, String> {
@@ -91,6 +88,7 @@ fn options(args: Vec<String>) -> Result<Options, String> {
         opencode: None,
         label: None,
         app: None,
+        json: false,
     };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -111,6 +109,7 @@ fn options(args: Vec<String>) -> Result<Options, String> {
                 options.label = Some(label);
             }
             "--app" => options.app = Some(args.next().ok_or("--app needs a path")?.into()),
+            "--json" => options.json = true,
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -132,8 +131,11 @@ pub fn run(args: Vec<String>) -> ExitCode {
     findings.extend(services.findings.iter().map(Finding::clone));
     findings.push(data_dir(&options.data_dir));
     findings.extend(privacy(&options.data_dir));
-    findings.push(port_held(options.port, &options.data_dir, &services.running));
-    findings.extend(network(options.port, &options.data_dir));
+    // An outbound-only satellite has no local listener to check.
+    if options.port != 0 {
+        findings.push(port_held(options.port, &options.data_dir, &services.running));
+        findings.extend(network(options.port, &options.data_dir));
+    }
     findings.extend(bundles(options.app.as_deref()));
     // Loadouts
     findings.push(deadbolt());
@@ -142,21 +144,51 @@ pub fn run(args: Vec<String>) -> ExitCode {
         Ok(sentence) => ok(sentence),
         Err(sentence) => note(sentence),
     }));
-    let mut failed = false;
-    for finding in &findings {
-        let mark = match finding.verdict {
-            Verdict::Ok => "ok  ",
-            Verdict::Note => "note",
-            Verdict::Fail => "FAIL",
-        };
-        println!("{mark}  {}", finding.sentence);
-        failed |= finding.verdict == Verdict::Fail;
+    let failed = findings.iter().any(|finding| finding.verdict == Verdict::Fail);
+    if options.json {
+        // A list of plain structs always serializes.
+        println!("{}", serde_json::to_string(&findings).unwrap_or_default());
+    } else {
+        for finding in &findings {
+            let mark = match finding.verdict {
+                Verdict::Ok => "ok  ",
+                Verdict::Note => "note",
+                Verdict::Fail => "FAIL",
+            };
+            println!("{mark}  {}", finding.sentence);
+        }
     }
     if failed {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
     }
+}
+
+// Diagnostics (N3/S5)
+/// How a satellite runs this binary's `doctor` for `machine.diagnose`: on the data folder this
+/// command line would default to (`parent`), with the OpenCode the satellite starts.
+/// The listener supplies the port when it binds.
+pub fn for_satellite(
+    parent: &Path,
+    opencode: Option<&ftll_opencode::ServerConfig>,
+) -> Option<ftll_satellite::diagnose::Doctor> {
+    let program = std::env::current_exe().ok()?;
+    let mut args = vec!["--data-dir".to_owned(), parent.display().to_string()];
+    if let Some(opencode) = opencode.filter(|opencode| opencode.binary != Path::new("opencode")) {
+        args.extend(["--opencode-bin".to_owned(), opencode.binary.display().to_string()]);
+    }
+    let mut doctor = ftll_satellite::diagnose::Doctor::new(program, args);
+    // A launch from Finder can require the login shell's PATH, including node.
+    doctor.path = opencode.and_then(|config| {
+        config
+            .env
+            .iter()
+            .rev()
+            .find(|(key, _)| key == "PATH")
+            .map(|(_, path)| path.clone())
+    });
+    Some(doctor)
 }
 
 // Loadouts
@@ -217,6 +249,13 @@ fn version_output(binary: &Path) -> Result<String, String> {
 }
 
 fn opencode(binary: Option<&Path>) -> Finding {
+    // Diagnostics (N3/S5): OpenCode found on PATH can be installed over, so the app offers it.
+    let installable = |finding: Finding| Finding {
+        fix: binary.is_none().then(|| Remedy::InstallOpencode {
+            version: OPENCODE_VERSION.to_owned(),
+        }),
+        ..finding
+    };
     let (binary, place) = match binary {
         Some(binary) => (binary.to_owned(), format!("at {}", binary.display())),
         None => match on_path("opencode") {
@@ -225,25 +264,29 @@ fn opencode(binary: Option<&Path>) -> Finding {
                 (binary, place)
             }
             None => {
-                return fail(format!(
+                return installable(fail(format!(
                     "OpenCode is not on PATH. FTLL needs OpenCode {OPENCODE_VERSION} to run agents."
-                ));
+                )));
             }
         },
     };
     let output = match version_output(&binary) {
         Ok(output) => output,
-        Err(error) => return fail(format!("OpenCode {place} did not report its version: {error}.")),
+        Err(error) => {
+            return installable(fail(format!(
+                "OpenCode {place} did not report its version: {error}."
+            )));
+        }
     };
     match parse_version(&output) {
         Some(version) if version == OPENCODE_VERSION => ok(format!("OpenCode {version} is {place}.")),
-        Some(version) => fail(format!(
+        Some(version) => installable(fail(format!(
             "OpenCode {place} is version {version}, but FTLL needs {OPENCODE_VERSION}."
-        )),
-        None => fail(format!(
+        ))),
+        None => installable(fail(format!(
             "OpenCode {place} printed no version FTLL can read: {:?}.",
             output.trim()
-        )),
+        ))),
     }
 }
 

@@ -141,7 +141,9 @@ fn command_scope(command: &Command) -> Scope {
             | machine::Command::Reach { .. }
             // SSH bootstrap (P2)
             | machine::Command::SshAdd(_)
-            | machine::Command::SshRemove { .. } => Scope::Admin,
+            | machine::Command::SshRemove { .. }
+            // Diagnostics (N3/S5): the findings name folders, keys and accounts.
+            | machine::Command::Diagnose { .. } => Scope::Admin,
         },
         // Loadouts: reading needs `read`; changing loadouts, assignments or secrets needs `admin`.
         Command::Config(command) if command.changes() => Scope::Admin,

@@ -473,6 +473,8 @@ impl<B: Backend> Orchestrator<B> {
             || crate::files::is_read(&command)
             // Projects and scripts
             || matches!(&command, Command::Repo(repo) if repo.is_read())
+            // Diagnostics (N3/S5)
+            || matches!(&command, Command::Machine(ftll_protocol::machine::Command::Diagnose { .. }))
         {
             return self.execute(request, command).await;
         }
@@ -810,6 +812,27 @@ impl<B: Backend> Orchestrator<B> {
             Command::Repo(command) => self.repo(request, command).await,
             // Thread transfer (H9): the commander's steps of a move.
             Command::Transfer(command) => self.transfer_step(request, command).await,
+            // Diagnostics (N3/S5)
+            Command::Machine(ftll_protocol::machine::Command::Diagnose { machine }) => {
+                // The commander names the machine it forwards to.
+                let Some(machine) = machine else {
+                    return Err(RpcError::new(ErrorCode::BadRequest, "machine.diagnose names its machine"));
+                };
+                let Some(doctor) = &self.options.doctor else {
+                    return Err(RpcError::new(
+                        ErrorCode::Unsupported,
+                        "This machine's FTLL can't run ftll doctor for the app.",
+                    ));
+                };
+                let findings = doctor.run().await?;
+                Ok(Reply::Diagnosis {
+                    diagnosis: ftll_protocol::machine::Diagnosis {
+                        machine,
+                        at: now(),
+                        findings,
+                    },
+                })
+            }
             // Commander: its subjects' commands (machines, hubs, captains…) run there, not here.
             _ => Err(RpcError::new(
                 ErrorCode::Unsupported,

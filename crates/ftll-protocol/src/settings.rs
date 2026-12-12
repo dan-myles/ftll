@@ -54,6 +54,8 @@ pub enum Page {
     Swarms,
     // Export, import, backup (P3)
     Backups,
+    // Diagnostics (N3/S5)
+    Diagnostics,
     // Outbox and the decision queue
     Notifications,
     Keybindings,
@@ -61,7 +63,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 15] = [
+    pub const ALL: [Page; 16] = [
         Page::General,
         Page::Chat,
         Page::Threads,
@@ -77,6 +79,8 @@ impl Page {
         Page::Swarms,
         // Export, import, backup (P3)
         Page::Backups,
+        // Diagnostics (N3/S5)
+        Page::Diagnostics,
         // Outbox and the decision queue
         Page::Notifications,
         Page::Keybindings,
@@ -100,6 +104,8 @@ impl Page {
             Page::Swarms => "Swarms",
             // Export, import, backup (P3)
             Page::Backups => "Backups",
+            // Diagnostics (N3/S5)
+            Page::Diagnostics => "Diagnostics",
             // Outbox and the decision queue
             Page::Notifications => "Notifications",
             Page::Keybindings => "Keybindings",
@@ -125,6 +131,8 @@ impl Page {
             Page::Swarms => "swarms",
             // Export, import, backup (P3)
             Page::Backups => "backups",
+            // Diagnostics (N3/S5)
+            Page::Diagnostics => "diagnostics",
             // Outbox and the decision queue
             Page::Notifications => "notifications",
             Page::Keybindings => "keybindings",
@@ -162,6 +170,8 @@ impl Page {
             Page::Backups => {
                 "Copies of the commander's projects, threads, memory, Board and settings, kept on its machine."
             }
+            // Diagnostics (N3/S5)
+            Page::Diagnostics => "What ftll doctor finds on each machine, and what FTLL sends anywhere.",
             // Outbox and the decision queue
             Page::Notifications => {
                 "When FTLL tells you about what waits on you. The Inbox always keeps everything."

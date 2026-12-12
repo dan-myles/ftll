@@ -577,7 +577,7 @@ fn facts<N: AsRef<str>>(th: &Theme, key: &str, rows: Vec<(N, El)>) -> El {
 }
 
 /// Running text in which `` `code` `` is set in mono: commands and paths the user may type.
-fn prose(th: &Theme, s: &str, style: rune::TextStyle, c: rune::Color) -> El {
+pub(crate) fn prose(th: &Theme, s: &str, style: rune::TextStyle, c: rune::Color) -> El {
     let mut content = String::with_capacity(s.len());
     let mut spans = Vec::new();
     for (i, part) in s.split('`').enumerate() {

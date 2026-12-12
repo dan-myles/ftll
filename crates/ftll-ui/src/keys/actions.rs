@@ -571,6 +571,15 @@ const SETTINGS: &[Action] = &[
         None,
         |s, _| s.open_settings_page(ftll_protocol::settings::Page::Backups),
     ),
+    // Diagnostics (N3/S5)
+    action(
+        "settings.diagnostics",
+        "Open settings: Diagnostics",
+        Group::App,
+        &[],
+        None,
+        |s, _| s.open_settings_page(ftll_protocol::settings::Page::Diagnostics),
+    ),
     action(
         "settings.appearance",
         "Open settings: Appearance",

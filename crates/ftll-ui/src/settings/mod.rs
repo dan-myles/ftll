@@ -20,6 +20,8 @@ pub mod accounts;
 pub mod accounts_view;
 // Export, import, backup (P3)
 pub mod backups;
+// Diagnostics (N3/S5)
+pub mod diagnostics;
 // Dogfood follow-ups (F3)
 pub mod first_model;
 pub mod providers;
@@ -72,6 +74,8 @@ pub struct Settings {
     pub first_model: first_model::FirstModel,
     // Export, import, backup (P3)
     pub backups: backups::Backups,
+    // Diagnostics (N3/S5)
+    pub diagnostics: diagnostics::Diagnostics,
 }
 
 impl Settings {
@@ -272,6 +276,8 @@ impl State {
             Page::Machines => self.read_reach(),
             // Export, import, backup (P3)
             Page::Backups => self.read_backups(),
+            // Diagnostics (N3/S5)
+            Page::Diagnostics => self.diagnose_fleet(),
             _ => {}
         }
     }
@@ -441,6 +447,8 @@ impl State {
         self.tools_update(update);
         // Export, import, backup (P3)
         self.backups_update(update);
+        // Diagnostics (N3/S5)
+        self.diagnostics_update(update);
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error)),

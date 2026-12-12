@@ -527,6 +527,11 @@ pub enum Reply {
     Network {
         network: crate::machine::Network,
     },
+    // Diagnostics (N3/S5)
+    /// The answer to [`crate::machine::Command::Diagnose`].
+    Diagnosis {
+        diagnosis: crate::machine::Diagnosis,
+    },
     // Trust
     /// The answer to `device.list`.
     Devices {

@@ -443,6 +443,72 @@ pub fn machines_fixed(s: &mut State) {
     );
 }
 
+// Diagnostics (N3/S5)
+
+/// Settings, Diagnostics: this Mac and the studio checked, the pi offline.
+pub fn diagnostics(s: &mut State) {
+    use ftll_protocol::machine::{Diagnosis, Finding};
+    use ftll_protocol::setup::Verdict;
+    on(s, Page::Diagnostics);
+    let finding = |verdict, sentence: &str| Finding {
+        verdict,
+        sentence: sentence.into(),
+        fix: None,
+    };
+    let at = SCENE_EPOCH + 4 * 3_600_000 - 120_000;
+    let found = &mut s.settings.diagnostics.found;
+    found.insert(
+        "this-mac".into(),
+        Diagnosis {
+            machine: "this-mac".into(),
+            at,
+            findings: vec![
+                finding(Verdict::Ok, "OpenCode 2.4.6 is on PATH at /opt/homebrew/bin/opencode."),
+                finding(
+                    Verdict::Ok,
+                    "The GitHub CLI at /opt/homebrew/bin/gh is signed in, so pull requests work.",
+                ),
+                finding(
+                    Verdict::Ok,
+                    "The service dev.ftll.up is installed and running, and restarts if it stops.",
+                ),
+                finding(Verdict::Ok, "The data folder /Users/you/.ftll is writable."),
+                finding(
+                    Verdict::Ok,
+                    "Port 7420 is held by the service dev.ftll.up (ftll, pid 812): ftll 0.0.1 on machine this-mac.",
+                ),
+                finding(
+                    Verdict::Note,
+                    "deadbolt isn't installed: loadouts' secret: references work; deadbolt:// ones need deadbolt on each machine that uses them",
+                ),
+            ],
+        },
+    );
+    found.insert(
+        "studio".into(),
+        Diagnosis {
+            machine: "studio".into(),
+            at,
+            findings: vec![
+                Finding {
+                    fix: Some(ftll_protocol::machine::Remedy::InstallOpencode {
+                        version: "2.4.6".into(),
+                    }),
+                    ..finding(
+                        Verdict::Fail,
+                        "OpenCode on PATH at /usr/local/bin/opencode is version 2.3.9, but FTLL needs 2.4.6.",
+                    )
+                },
+                finding(
+                    Verdict::Note,
+                    "No FTLL service is installed. `ftll service install` keeps it running from login.",
+                ),
+                finding(Verdict::Ok, "The data folder /home/you/.ftll is writable."),
+            ],
+        },
+    );
+}
+
 // Export, import, backup (P3)
 
 pub(crate) fn backups_status(running: bool, error: Option<&str>) -> ftll_protocol::backup::Status {

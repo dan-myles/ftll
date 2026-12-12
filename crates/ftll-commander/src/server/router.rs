@@ -136,6 +136,17 @@ pub async fn command(
         Command::Machine(machine::Command::SshRemove { machine }) => crate::ssh::remove(commander, &machine)
             .await
             .map(|()| Reply::Accepted),
+        // Diagnostics (N3/S5): `ftll doctor` runs on the machine, which must be there now.
+        Command::Machine(machine::Command::Diagnose { machine }) => {
+            let machine = match machine {
+                Some(machine) => machine,
+                None => commander.read(|core| core.home_machine()).await?,
+            };
+            let command = Command::Machine(machine::Command::Diagnose {
+                machine: Some(machine.clone()),
+            });
+            forward(commander, &machine, id, command, Delivery::Now).await
+        }
         Command::ProjectList => Ok(Reply::Projects {
             projects: commander.read(|core| core.projects()).await.map_err(internal)?,
         }),
