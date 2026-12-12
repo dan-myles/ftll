@@ -213,6 +213,7 @@ impl State {
         // Sidebar & thread management: a shell event that leaves its thread where the list has it
         // keeps the list's index; any other change to the shell rebuilds it (Q2).
         let keep = crate::sidebar::list::Keep::before(self, &update);
+        let palette_move = crate::palette::StatusMove::before(self, &update, keep.as_ref());
         let (shell_seq, snapshot) = (
             self.store.shell.seq,
             matches!(
@@ -270,6 +271,9 @@ impl State {
         self.chat_focus();
         let view = self.selected.as_ref().and_then(|id| self.store.threads.get(id));
         self.transcript.sync(view);
+        if let Some(moved) = palette_move {
+            moved.after(self);
+        }
     }
 
     pub(crate) fn send(&mut self, command: Command) -> Option<RequestId> {

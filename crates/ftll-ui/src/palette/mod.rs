@@ -10,6 +10,8 @@
 use crate::i18n::Translate;
 pub mod index;
 pub mod scenes;
+mod status_move;
+pub(crate) use status_move::StatusMove;
 pub mod view;
 
 #[cfg(test)]
@@ -100,7 +102,7 @@ impl Section {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     pub pick: Pick,
     pub label: String,
@@ -138,6 +140,8 @@ pub struct Palette {
     built: Option<Source>,
     /// The query the results are for, and its folded bytes.
     filtered: Option<String>,
+    /// A status event kept the scores but changed row order or status marks.
+    reordered: bool,
     folded: Vec<u8>,
     hits: Vec<(u32, u32)>,
     /// The rows drawn, in order: their heading and item.
@@ -344,7 +348,9 @@ impl Palette {
 
     fn filter(&mut self, shell: &ftll_client::Shell) -> bool {
         let text = self.query.text.as_str();
-        if self.filtered.as_deref() == Some(text) {
+        let same_query = self.filtered.as_deref() == Some(text);
+        let reordered = std::mem::take(&mut self.reordered);
+        if same_query && !reordered {
             return false;
         }
         match &mut self.filtered {
@@ -362,11 +368,14 @@ impl Palette {
         };
         self.items.truncate(self.index.len() - self.threads.len());
         if query.is_empty() {
+            self.folded.clear();
             self.opening(commands_only);
         } else {
-            self.folded.clear();
-            index::fold_into(&mut self.folded, query);
-            self.index.search(&self.folded, &mut self.hits);
+            if !same_query {
+                self.folded.clear();
+                index::fold_into(&mut self.folded, query);
+                self.index.search(&self.folded, &mut self.hits);
+            }
             // Each section where its best match ranks, its items by score within it.
             let mut rank = [u8::MAX; 8];
             let mut next = 0;

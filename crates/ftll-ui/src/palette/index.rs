@@ -65,6 +65,39 @@ impl Index {
         });
     }
 
+    /// A thread moved to the front without changing its score. All other
+    /// ties keep their order. Only this thread can enter the top LIMIT.
+    pub(super) fn promote(&mut self, at: usize, query: &[u8], hits: &mut Vec<(u32, u32)>) {
+        self.entries[..=at].rotate_right(1);
+        if at == 0 || query.is_empty() {
+            return;
+        }
+        hits.retain_mut(|(_, i)| {
+            if *i == at as u32 {
+                return false;
+            }
+            if *i < at as u32 {
+                *i += 1;
+            }
+            true
+        });
+        if let Some(score) = self.match_score(&self.entries[0], query) {
+            let insert = hits.partition_point(|&(other, _)| other > score);
+            hits.insert(insert, (score, 0));
+            hits.truncate(LIMIT);
+        }
+    }
+
+    fn match_score(&self, e: &Entry, query: &[u8]) -> Option<u32> {
+        let end = if query.len() >= DETAIL_FROM {
+            e.hay.end
+        } else {
+            e.hay.start + e.name
+        };
+        let hay = &self.hay[e.hay.start as usize..end as usize];
+        score(hay, e.name as usize, query).map(|s| s + e.lift)
+    }
+
     /// The items `query` (already folded with [`fold_into`]) matches, best first, at most
     /// [`LIMIT`], into `out` as `(score, item)`.
     pub fn search(&self, query: &[u8], out: &mut Vec<(u32, u32)>) {
@@ -72,12 +105,9 @@ impl Index {
         if query.is_empty() {
             return;
         }
-        let details = query.len() >= DETAIL_FROM;
         for (i, e) in self.entries.iter().enumerate() {
-            let end = if details { e.hay.end } else { e.hay.start + e.name };
-            let hay = &self.hay[e.hay.start as usize..end as usize];
-            if let Some(score) = score(hay, e.name as usize, query) {
-                out.push((score + e.lift, i as u32));
+            if let Some(score) = self.match_score(e, query) {
+                out.push((score, i as u32));
             }
         }
         let best = |a: &(u32, u32), b: &(u32, u32)| b.0.cmp(&a.0).then(a.1.cmp(&b.1));

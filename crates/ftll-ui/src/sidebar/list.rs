@@ -265,6 +265,11 @@ fn shape(s: &State, t: &Thread) -> Shape {
 }
 
 impl Keep {
+    /// The palette follows the same shell move. Reuse the thread lookup.
+    pub(crate) fn position(&self) -> usize {
+        self.at
+    }
+
     /// The event's thread now, when the event names one thread and the list's index is current.
     pub fn before(s: &State, update: &Update) -> Option<Keep> {
         let Update::Stream {

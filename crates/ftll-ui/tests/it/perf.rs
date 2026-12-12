@@ -489,6 +489,34 @@ fn the_first_palette_frame_over_a_long_thread_takes_under_eight_ms() {
     assert!(best < Duration::from_millis(8), "best first frame {best:?}");
 }
 
+/// A status event while typing used to lowercase and search every title again.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::status_during_search"
+)]
+fn status_during_search() {
+    let _alone = budget_alone();
+    let best = (0..3)
+        .map(|_| {
+            let mut rt = opened(50_000, 10);
+            rt.update(|s, tx| {
+                s.open_palette(tx);
+                s.palette.query = rune::TextEdit::new("mig");
+            });
+            rt.frame(FRAME);
+            rt.settle_all();
+            rt.frame(FRAME);
+            let mut samples = events(&mut rt);
+            samples.extend(events(&mut rt));
+            assert!(rt.find("palette-query").is_some());
+            emit_spread("palette.status_during_search", 50_000, &mut samples).1
+        })
+        .min()
+        .unwrap();
+    assert!(best < Duration::from_micros(8_333), "best p99 {best:?}");
+}
+
 /// Arrow down through the empty query's waiting section, past the first screenful.
 fn waiting_keys() -> Duration {
     let mut state = State::default();

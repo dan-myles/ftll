@@ -278,3 +278,63 @@ fn a_search_finds_unlisted_threads_and_tracks_a_replaced_shell() {
     key(&mut rt, Key::Enter, Mods::default());
     assert_eq!(rt.state.selected, Some("t395".into()));
 }
+
+#[test]
+fn live_status_search_matches_a_fresh_index_after_each_batch() {
+    use ftll_client::{Topic, Update};
+    use ftll_protocol::{Event, EventRecord, Seq, Shelf, StreamItem, ThreadStatus};
+
+    let mut s = crate::sidebar::tests::big_shell(400);
+    s.store.shell.projects[1].sidebar.archived = true;
+    for (i, thread) in s.store.shell.threads.iter_mut().enumerate() {
+        if i % 13 == 0 {
+            thread.sidebar.shelf = Shelf::Archived;
+        }
+        thread.status = ThreadStatus::Idle;
+    }
+    s.palette.open = true;
+    s.palette.recents = vec!["thread:t399".into(), "thread:t13".into(), "thread:t3".into()];
+    let queries = ["thread", "project-3", "", ">new", "number 9", "absent"];
+    let mut seed = 23u32;
+    let mut seq = 1;
+    for batch in 0..120 {
+        s.palette.query = rune::TextEdit::new(queries[batch / 20]);
+        s.palette_refresh();
+        // Some updates land together before a frame, including ties outside
+        // the top 60, archived rows and transitions into and out of Waiting.
+        for _ in 0..1 + batch % 3 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let thread = format!("t{}", seed % 400);
+            let status = match batch % 11 {
+                8 => ThreadStatus::NeedsInput,
+                9 => ThreadStatus::Failed,
+                _ => ThreadStatus::Running,
+            };
+            seq += 1;
+            s.apply(Update::Stream {
+                topic: Topic::Shell,
+                item: StreamItem::Event(EventRecord {
+                    seq: Seq(seq),
+                    at: seq as i64,
+                    event: Event::ThreadStatusChanged {
+                        thread: thread.as_str().into(),
+                        status,
+                    },
+                }),
+            });
+        }
+        if batch == 0 {
+            assert!(s.palette.reordered, "used the incremental path");
+        }
+        assert!(s.palette_refresh());
+        let kept = std::mem::take(&mut s.palette);
+        s.palette.open = true;
+        s.palette.query = kept.query.clone();
+        s.palette.recents.clone_from(&kept.recents);
+        s.palette_refresh();
+        assert_eq!(kept.items, s.palette.items, "batch {batch}");
+        assert_eq!(kept.shown, s.palette.shown, "batch {batch}");
+        assert_eq!(kept.recent_rows, s.palette.recent_rows);
+        s.palette = kept;
+    }
+}
