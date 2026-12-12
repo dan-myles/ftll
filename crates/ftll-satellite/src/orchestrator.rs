@@ -1094,6 +1094,28 @@ fn apply_backend(
                 }
                 let slot = match known {
                     Some(slot) if !slot.open && open => {
+                        // A restart can close a subagent card before its call details
+                        // arrive. Fill only the blanks from the recovered call, keeping
+                        // the final status, result, parent and run already shown.
+                        if matches!(body, TurnItemBody::Subagent { .. }) {
+                            let latest = events.iter().rev().find_map(|event| match event {
+                                Event::ItemUpserted { item } if item.id == slot.id => Some(item.clone()),
+                                _ => None,
+                            });
+                            let stored = match latest {
+                                Some(item) => Some(item),
+                                None => inner.store.item(&slot.id).map_err(internal)?,
+                            };
+                            if let Some(mut item) = stored
+                                && matches!(item.body, TurnItemBody::Subagent { .. })
+                            {
+                                let merged = threads::merge_body(body, item.body.clone());
+                                if merged != item.body {
+                                    item.body = merged;
+                                    events.push(Event::ItemUpserted { item });
+                                }
+                            }
+                        }
                         tracing::debug!(key = %slot_key.1, "ignored a late update reopening a closed item");
                         continue;
                     }

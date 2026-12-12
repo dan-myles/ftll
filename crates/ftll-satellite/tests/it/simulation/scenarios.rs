@@ -1907,3 +1907,9 @@ fn a_checkpoint_keeps_the_parent_of_unfinished_child_work() {
         clean(crate::simulation::random(seed));
     }
 }
+
+/// The restart closed a bare card before the subagent call supplied its details.
+#[test]
+fn seed_3214_recovery_fills_in_a_closed_subagent_card() {
+    clean(crate::simulation::random(3214));
+}
