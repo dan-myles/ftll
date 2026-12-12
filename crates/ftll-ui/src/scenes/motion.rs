@@ -544,3 +544,14 @@ fn published(s: &State) -> Option<Update> {
         }),
     })
 }
+
+/// Working section (N1): a thread starts working and moves up out of its project into Working,
+/// then one finishes and goes back down to its project, each one row flying to its place.
+pub fn working(s: &mut State) {
+    crate::organize::scenes::working(s);
+    s.motion.play(Feed::new(vec![
+        (0.4, status(901, "t-sqlite", ThreadStatus::Running)),
+        (1.4, status(902, "t-copy", ThreadStatus::Idle)),
+        (2.4, status(903, "t-sqlite", ThreadStatus::NeedsApproval)),
+    ]));
+}

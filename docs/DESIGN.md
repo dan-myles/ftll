@@ -1303,7 +1303,7 @@ motion for them (`Tx::animated`):
 
 Not beats: streamed text (it has its own word reveal), usage, settings, snapshots, a first value,
 and a run finishing (§20.5). Scenes play beats from a scripted `motion::Feed` (`motion-sidebar`,
-`motion-inbox`, `motion-thread`, `motion-approval`, `motion-pulls`, `motion-publish`), through the
+`motion-inbox`, `motion-thread`, `motion-approval`, `motion-pulls`, `motion-publish`, `motion-working`), through the
 same path; a
 `Step::Answer` replies to the request the app is waiting on, as its machine would.
 
@@ -1372,6 +1372,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Tab strips | the selected tab's rule is one element under the strip that springs to the tab picked; tabs keep their bold width | `parts::tabs`, `parts::tabs_within` |
 | Pull requests (N3) | the filter's pill and the tabs' rule slide; the Conversation, Checks and Files tabs keep one header between them; the merge and close cards unfold; an act on its way holds the page's buttons in place, dimmed, until GitHub answers and the page is read again, so a merged pull request never offers Merge again for a moment; the answer's words cross-fade ("Approving" to "Approved"), the review lands in the conversation, the cards close as the state turns Merged, and a merged pull request leaves the open list, each as a beat (`motion::ui_beat`) | `pulls::view`, `motion::unfold`, `motion::ui_beat` |
 | Issues (N3) | as Pull requests: the Pull requests and Issues pill slides; the close card unfolds; an act or a thread start holds the page's buttons in place, dimmed, until GitHub answers and the page is read again, so a closed issue never offers Close again for a moment; the card goes as the issue shows closed; the answers are beats | `pulls::issues_view`, `motion::ui_beat` |
+| Working section (N1) | a thread that starts working is one row travelling up out of its project into Working, and back down when it finishes, fails or needs you; a row crossing paints over the rows it passes (`paint_order`), so it reads as one row going to its place. Rows have no backing on the glass, so its words show over theirs for a few frames | `sidebar::list::row`, `motion-working` |
 | Self-update (U6) | a machine's Update gives way to Updating in place as it is pressed; the card loses it when the fleet reports the machine on the commander's build (a beat on `Fleet`) | `machines::update` |
 | Regions (N2, F6) | focus moves region to region and Rune's focus ring goes with it; the transcript draws its ring inside its edges | `a11y::step_region` |
 | New project and Publish (N1) | GitHub's answers are beats (`motion::ui_beat`): whose account fills in after "Under", which stays put (the value is a screen of its own, so "Checking…" never shows through the choice); Publish's form and its published result are screens, the sheet resizing around them; a refusal rises in | `create::view` (screen, enter), `motion-publish` |
@@ -1437,6 +1438,10 @@ largest step). A Rune bump fixes neither of the first two; they need a change in
   Quote toolbar and chip, New project and Publish sending, refused, published and finding whose
   account, Issues against Pull requests with its close card and another issue, F6 from region to
   region, and a machine's Update becoming Updating, each done and undone under the gate: no snap, blink or pop.
+- `under_reduce_motion_nothing_travels`: every scripted scene and every common moment under
+  Reduce Motion, frame by frame: nothing's box or scale changes on two frames in a row (a cut
+  changes it on one), so each change cross-fades or cuts. The same check finds the right panel's
+  and the palette's travel in full motion, so it can see travel where there is some.
 - `a_pill_and_a_tab_rule_sit_exactly_under_what_they_mark`: a segmented control's pill and a tab
   strip's rule land on what they mark, at rest and after a pick.
 - `motion_holds_the_frame_budget` (release): CPU per frame at 120 Hz over each script, three

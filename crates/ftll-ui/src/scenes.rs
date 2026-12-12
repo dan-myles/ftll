@@ -229,6 +229,7 @@ pub const SCENES: &[Scene] = &[
     ("motion-batch-view", motion::batch_view),
     ("motion-pulls", motion::pulls),
     ("motion-publish", motion::publish),
+    ("motion-working", motion::working),
     // Dreaming (H8): real runs through A1's parts.
     ("motion-dream", crate::hub::dreams::scenes::motion),
     // Batches (H10): real batches through A1's card.

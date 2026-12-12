@@ -457,14 +457,12 @@ fn a_thread_moving_between_home_sections_keeps_one_identity() {
     );
 }
 
-/// The moments people make most (the palette, the right panel, the sidebar folding, Settings,
-/// the Inbox and Threads views, opening a thread, the model picker, a row's menu), each done and
-/// undone under Rune's motion gate: nothing snaps, blinks or pops. Opening another thread names it
-/// at once by design (its title carries `MotionIntent::CUT`).
-#[test]
-fn the_common_moments_spring_without_snapping() {
-    type Act = fn(&mut State, &mut rune::Tx);
-    let acts: &[(&str, &str, Act)] = &[
+/// A moment a user causes: what it does, done once and then again, which undoes it.
+type Act = fn(&mut State, &mut rune::Tx);
+
+/// The moments people make most, with the scene each starts from.
+fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
+    vec![
         ("hill", "palette", |s, tx| s.toggle_palette(tx)),
         ("hill", "panel", |s, _| s.toggle_panel(crate::git::Tab::Diff)),
         ("hill", "sidebar", |s, _| s.toggle_sidebar()),
@@ -690,35 +688,42 @@ fn the_common_moments_spring_without_snapping() {
                 ask.delete_branch = !ask.delete_branch;
             }
         }),
-    ];
+    ]
+}
+
+/// Plays `act` from `scene` and back again, as input, with the window at rest before and after.
+fn play_moment(scene: &str, what: &str, act: Act, reduced: bool) -> Run<State> {
+    let setter = SCENES
+        .iter()
+        .find(|(n, _)| *n == scene)
+        .unwrap_or_else(|| panic!("no scene {scene}"))
+        .1;
+    let mut run = Run::new(open(setter, reduced), 60.0);
+    run.idle(1.0);
+    run.step();
+    for step in [what, "again"] {
+        run.act(step, move |rt| {
+            rt.update(move |s, tx| {
+                act(s, tx);
+                tx.animated();
+            })
+        });
+        run.play(1.0);
+    }
+    run.quiet();
+    run.play(0.5);
+    run
+}
+
+/// The moments people make most (the palette, the right panel, the sidebar folding, Settings,
+/// the Inbox and Threads views, opening a thread, the model picker, a row's menu), each done and
+/// undone under Rune's motion gate: nothing snaps, blinks or pops. Opening another thread names it
+/// at once by design (its title carries `MotionIntent::CUT`).
+#[test]
+fn the_common_moments_spring_without_snapping() {
     let mut wrong = Vec::new();
-    for (scene, what, act) in acts {
-        let setter = SCENES
-            .iter()
-            .find(|(n, _)| n == scene)
-            .unwrap_or_else(|| panic!("no scene {scene}"))
-            .1;
-        let mut run = Run::new(open(setter, false), 60.0);
-        run.idle(1.0);
-        run.step();
-        let act = *act;
-        run.act(what, move |rt| {
-            rt.update(move |s, tx| {
-                act(s, tx);
-                tx.animated();
-            })
-        });
-        run.play(1.0);
-        run.act("again", move |rt| {
-            rt.update(move |s, tx| {
-                act(s, tx);
-                tx.animated();
-            })
-        });
-        run.play(1.0);
-        run.quiet();
-        run.play(0.5);
-        for f in run.finish() {
+    for (scene, what, act) in common_moments() {
+        for f in play_moment(scene, what, act, false).finish() {
             if SNAPS.contains(&f.kind) {
                 wrong.push(format!("{scene}/{what}: {f}"));
             }
@@ -789,4 +794,104 @@ fn a_pill_and_a_tab_rule_sit_exactly_under_what_they_mark() {
     rt.settle_all();
     rt.frame(3.0 / 60.0);
     check(&rt);
+}
+
+/// Working section (N1): a thread that starts working travels up out of its project into Working
+/// over the rows between, so the list marks it as crossing; one that stays put isn't.
+#[test]
+fn a_thread_crossing_into_working_paints_over_the_rows_it_passes() {
+    let mut rt = open(crate::organize::scenes::working, false);
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.update(|s, tx| {
+        crate::motion::apply(
+            s,
+            crate::motion::event(
+                Topic::Shell,
+                901,
+                Event::ThreadStatusChanged {
+                    thread: "t-sqlite".into(),
+                    status: ThreadStatus::Running,
+                },
+            ),
+            tx,
+        )
+    });
+    rt.frame(1.0 / 60.0);
+    let index = crate::sidebar::list::index(&rt.state);
+    let sqlite: ftll_protocol::ThreadId = "t-sqlite".into();
+    let stream: ftll_protocol::ThreadId = "t-stream".into();
+    assert!(index.working.contains(&sqlite), "it lists in Working");
+    assert!(index.crossed.contains(&sqlite), "it crossed into Working");
+    assert!(
+        !index.crossed.contains(&stream),
+        "a thread already working stays put"
+    );
+}
+
+/// What still travels in `rec`: an element whose box or scale changes on two frames in a row
+/// (a cut changes it on one). Only the outermost that moves is named, once.
+fn travels(rec: &motion_gate::Recording) -> Vec<String> {
+    let moving = |t: &motion_gate::Track, k: usize| -> bool {
+        let at = |k: usize| t.frames.iter().find(|(f, _)| *f == k).map(|(_, s)| s);
+        match (at(k - 1), at(k)) {
+            (Some(a), Some(b)) => {
+                (0..4).any(|i| (a.rect[i] - b.rect[i]).abs() > 0.5) && a.scrolled == b.scrolled
+                    || (a.scale - b.scale).abs() > 0.005
+            }
+            _ => false,
+        }
+    };
+    let mut out = Vec::new();
+    for t in &rec.tracks {
+        let frames: Vec<usize> = t.frames.iter().map(|(k, _)| *k).filter(|k| *k > 0).collect();
+        let travelled = frames.windows(2).any(|w| {
+            w[1] == w[0] + 1
+                && moving(t, w[0])
+                && moving(t, w[1])
+                && !t
+                    .parent
+                    .is_some_and(|p| moving(&rec.tracks[p], w[0]) && moving(&rec.tracks[p], w[1]))
+        });
+        if travelled {
+            out.push(motion_gate::short(&t.path));
+        }
+    }
+    out
+}
+
+/// Reduce Motion: every scripted scene and every common moment cross-fades or cuts. Nothing
+/// travels, grows or scales on its way, and nothing is left moving.
+#[test]
+fn under_reduce_motion_nothing_travels() {
+    // The check sees travel where there is some: the right panel and the palette in full motion.
+    for (scene, what, act) in common_moments()
+        .into_iter()
+        .filter(|(_, what, _)| ["panel", "palette"].contains(what))
+    {
+        let run = play_moment(scene, what, act, false);
+        assert!(
+            !travels(&run.rec).is_empty(),
+            "{scene}/{what} travels in full motion"
+        );
+    }
+    let mut wrong = Vec::new();
+    for (name, scene) in motion_scenes() {
+        let mut run = Run::new(open(scene, true), 60.0);
+        run.step();
+        while run.rt.state.motion.scripted() && run.rec.frames < 60 * 30 {
+            run.step();
+        }
+        run.play(1.5);
+        wrong.extend(travels(&run.rec).into_iter().map(|e| format!("{name}: {e}")));
+    }
+    for (scene, what, act) in common_moments() {
+        let run = play_moment(scene, what, act, true);
+        wrong.extend(
+            travels(&run.rec)
+                .into_iter()
+                .map(|e| format!("{scene}/{what}: {e}")),
+        );
+    }
+    assert!(wrong.is_empty(), "{} travel:\n{}", wrong.len(), wrong.join("\n"));
 }
