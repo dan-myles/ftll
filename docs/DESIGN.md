@@ -1295,9 +1295,12 @@ is right for a reconnect's catch-up or a snapshot, but it froze every change the
 happen. `ftll_ui::motion::beat` names those, one update at a time, and the connection asks for
 motion for them (`Tx::animated`):
 
-- thread created, deleted, placed (settled, snoozed, pinned), reordered, changing status or
-  unread; a project added; a run starting; an item arriving or changing in a transcript; a
-  thread's queue; a PR linked or unlinked;
+- thread created, imported or launched, deleted, placed (settled, snoozed, pinned), reordered,
+  changing status or unread, named (the agent's title, a rename from another device); a project
+  added, renamed or pinned, or trusted; a run starting; an item arriving or changing in a
+  transcript; a thread's queue changing or failing, and its messages' delivery while their
+  machine is away; a PR linked, unlinked or changing state, an issue linked, Resumes at set, a
+  worktree parked; what a thread is set to (its agent, model and mode) and its permissions;
 - a whole-value stream replacing one the app already showed: the Inbox's queue, a Board page of
   the same view, the swarms, the fleet;
 - the answer to an act the user waits on (`motion::ui_beat`): git actions (a commit message
@@ -1365,12 +1368,12 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 
 | Screen | What moves now | How |
 | --- | --- | --- |
-| Sidebar rows | status words cross-fade, new rows rise in, settled and snoozed rows fade as the rest close up, reorders slide, the section counts and the rail's Inbox count roll | `sidebar::list::row` (enter), `threads::row_for` (swap), `motion::count` |
+| Sidebar rows | a new title (the agent naming a thread, a rename) cross-fades in place; status words cross-fade, new rows rise in, settled and snoozed rows fade as the rest close up, reorders slide, the section counts and the rail's Inbox count roll | `sidebar::list::row` (enter), `threads::row_for` (swap), `motion::count` |
 | Inbox | decisions arrive and leave, the count rolls; the next decision replaces the answered one in place, at once | beats on `Queue`, the same rows, `queue::view::decision` (replace) |
 | Transcript | tool calls and replies arrive (growth rows open), writing and thinking cross-fade | beats on `ItemUpserted`, `thread::live` (swap) |
 | Approvals | the card rises into place; answered, it fades where it stood as its one line fades in | `motion::rise`, `approvals::card::settled` (swap) |
 | Composer | send, queue and steer cross-fade their glyph; stop arrives beside send with a run and leaves with it | `parts::send_disc`, `composer::pickers` |
-| Main column | Settings, Machines, a swarm, the Inbox and a thread replace each other as screens; each Settings page too | `app::view`, `settings::view` |
+| Main column | Settings, Machines, a swarm, the Inbox and a thread replace each other as screens; each Settings page too. The thread's bar names another thread at once, and cross-fades a new title of the open one | `app::view`, `settings::view`, `thread::bar` |
 | Swarm page | its tabs' lit pill slides between Chat, Memory and Board; the overview and the Memory index replace each other as screens; agents rise in | `parts::panel_tabs`, `hub::view`, `hub::overview` |
 | Board | tasks and posts rise in, move when they change place, fade when they leave the view; a task's words cross-fade when its status changes (a grant landing, a lease taken); the list and a task's detail replace each other as screens | `hub::board::view` (enter, swap, screen) |
 | Add a machine over SSH (P2) | the sheet's forms are screens: the form, the steps while it adds, how it ended (a title and its lead never cross-fade); each step the commander reports rises in, its words cross-fade as it lands, the thinking strip fades as it goes; a failure's fix rises in | `machines::ssh` (screen, enter, swap, appear) |

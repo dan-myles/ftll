@@ -370,9 +370,15 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         }
         // One weight down the list: what needs a look is brighter, not bolder.
         // Its box is the text's own, so the wash under it covers the words, not the row.
-        _ => text::clipped(th, thread.title.clone(), text::UI)
-            .color(if strong { th.ink } else { th.ink2 })
-            .shrink(),
+        // Motion (A1): a new title (the agent naming the thread, a rename from another device)
+        // cross-fades in place.
+        _ => motion::swap(
+            &format!("title-{}", thread.id),
+            &thread.title,
+            text::clipped(th, thread.title.clone(), text::UI)
+                .color(if strong { th.ink } else { th.ink2 })
+                .shrink(),
+        ),
     };
     let shelf_mark = || match thread.sidebar.shelf {
         Shelf::Pinned => Some(icon::small(&icon::PIN, th.ink3)),

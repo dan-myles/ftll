@@ -107,6 +107,7 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
     let label = if resuming.is_some() { None } else { label };
     let bar_of = Bar {
         title: if s.sidebar.closed { String::new() } else { title },
+        thread: s.selected.clone(),
         project,
         label,
         step: s.appearance.decode.step(),
@@ -190,6 +191,8 @@ impl State {
 #[derive(Hash)]
 struct Bar {
     title: String,
+    /// The open thread, so a title of another thread cuts and a new title of this one fades.
+    thread: Option<ftll_protocol::ThreadId>,
     project: Option<String>,
     label: Option<(theme::Status, &'static str)>,
     step: u32,
@@ -230,13 +233,28 @@ fn bar(th: &Theme, b: Bar) -> El {
     if b.bare { row_el } else { glass::bar(th, row_el) }
         // With the sidebar closed the open tab names the thread, so the bar doesn't repeat it.
         .children(has_title.then(|| {
-            text::clipped(th, b.title, text::UI_STRONG)
-                .key("thread-title")
-                // Motion (A1): opening another thread names it at once; a fade would only delay it.
-                .motion_intent(rune::MotionIntent::CUT)
-                .color(th.ink)
-                .shrink()
-                .min_w(natural.min(parts::TITLE_MIN * th.text_scale))
+            // Motion (A1): opening another thread names it at once (a fade would only delay it);
+            // a new title of the open one (the agent naming it, a rename) cross-fades in place.
+            let thread = b.thread.as_ref().map(|t| t.as_str()).unwrap_or_default();
+            theme::motion::replace(
+                row()
+                    .key(format!("title-of-{thread}"))
+                    .shrink()
+                    .min_w(natural.min(parts::TITLE_MIN * th.text_scale))
+                    .child(
+                        row()
+                            .key("thread-title")
+                            .shrink()
+                            .min_w(0.0)
+                            .child(theme::motion::swap(
+                                "thread-title-words",
+                                &b.title,
+                                text::clipped(th, b.title.clone(), text::UI_STRONG)
+                                    .color(th.ink)
+                                    .shrink(),
+                            )),
+                    ),
+            )
         }))
         .children(b.project.map(|name| {
             row()

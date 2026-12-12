@@ -44,8 +44,9 @@ pub fn beat(store: &Store, update: &Update) -> bool {
     }
 }
 
-/// The events a user sees happen: threads arriving, leaving, moving and changing state; turns
-/// starting; items arriving in a transcript; a thread's queue. Not text deltas, usage, or
+/// The events a user sees happen: threads arriving, leaving, moving and changing state or name;
+/// turns starting; items arriving in a transcript; a thread's queue and its messages' delivery;
+/// what a thread is set to and what its project trusts. Not text deltas, usage, or
 /// settings, which change in place or not at all on screen. Not a run finishing either: its work
 /// folds behind "Worked for", and Rune's growth stack holds the folded rows' room while they fade
 /// as the fold's head grows open, so the answer would dip before it rose. The fold lands at once
@@ -71,6 +72,32 @@ fn event_beat(event: &Event) -> bool {
             | E::QueueReturned { .. }
             | E::ThreadPrLinked { .. }
             | E::ThreadPrUnlinked { .. }
+            // A title the agent gave or a rename from another device; a project renamed or
+            // pinned; a pull request's state, an issue linked, Resumes at, a worktree parked.
+            | E::ThreadRenamed { .. }
+            | E::ThreadTitled { .. }
+            | E::ProjectUpdated { .. }
+            | E::ThreadPrUpdated { .. }
+            | E::ThreadIssueSet { .. }
+            | E::ThreadResumeSet { .. }
+            | E::ThreadWorktreeParked { .. }
+            // The queue's entries changing or failing, threads imported or launched.
+            | E::QueueUpdated { .. }
+            | E::QueueFailed { .. }
+            | E::ThreadImported { .. }
+            | E::ThreadLaunched { .. }
+            // A message's delivery while its machine is away.
+            | E::DeliveryFailed { .. }
+            | E::DeliveryRetrying { .. }
+            | E::DeliveryDiscarded { .. }
+            | E::DeliveryCleared { .. }
+            // The agent, model or mode set, a project trusted (its card goes), a permission
+            // granted or taken back.
+            | E::ThreadConfigured { .. }
+            | E::ThreadRuntimeModeSet { .. }
+            | E::ProjectTrustSet { .. }
+            | E::ThreadPermissionsGranted { .. }
+            | E::ThreadPermissionRevoked { .. }
     )
 }
 

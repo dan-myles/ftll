@@ -59,6 +59,21 @@ pub fn sidebar(s: &mut State) {
         (2.8, status(45, "t-run", ThreadStatus::Idle)),
     ];
     if let Some(thread) = arriving {
+        // The new thread named by its agent, as it works: its title cross-fades in place.
+        steps.push((
+            3.4,
+            Step::update(Update::Stream {
+                topic: Topic::Shell,
+                item: StreamItem::Event(ftll_protocol::EventRecord {
+                    seq: ftll_protocol::Seq(46),
+                    at: thread.updated_at,
+                    event: Event::ThreadTitled {
+                        thread: "t-new".into(),
+                        title: "Profile the window's first frame".into(),
+                    },
+                }),
+            }),
+        ));
         steps.push((
             1.0,
             Step::update(event(Topic::Shell, 42, Event::ThreadCreated { thread })),

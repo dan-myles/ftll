@@ -54,6 +54,14 @@ fn beats_are_the_changes_a_user_sees_happen() {
         &store,
         &shell(Event::ThreadDeleted { thread: "t".into() })
     ));
+    // A new thread named by its agent: its row's title cross-fades.
+    assert!(super::beat(
+        &store,
+        &shell(Event::ThreadTitled {
+            thread: "t".into(),
+            title: "Fix the login bug".into(),
+        })
+    ));
     // Streamed text grows in place; a snapshot (a thread opened, a resync) lands at once.
     assert!(!super::beat(
         &store,
@@ -689,6 +697,18 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 && s.machines.updating.remove(id).is_none()
             {
                 s.machines.updating.insert(id.clone(), false);
+            }
+        }),
+        // The open thread named again (the agent titling it, a rename from another device):
+        // the bar's title and the row's cross-fade.
+        ("streaming", "rename-open", |s, _| {
+            let Some(id) = s.selected.clone() else { return };
+            if let Some(t) = s.store.shell.threads.iter_mut().find(|t| t.id == id) {
+                t.title = if t.title.ends_with(" (renamed)") {
+                    t.title.trim_end_matches(" (renamed)").to_owned()
+                } else {
+                    format!("{} (renamed)", t.title)
+                };
             }
         }),
         ("pulls-merge", "delete-branch", |s, _| {
