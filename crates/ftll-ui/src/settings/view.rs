@@ -139,6 +139,7 @@ fn nav_row(th: &Theme, page: Page, on: bool) -> El {
     let key = format!("settings-nav-{}", page.slug());
     let glyph = match page {
         Page::General => &icon::SETTINGS,
+        Page::Usage => &icon::GAUGE,
         Page::Chat => &icon::MESSAGES_SQUARE,
         Page::Threads => &icon::LIST_TREE,
         Page::Accounts => &icon::GLOBE,
