@@ -45,6 +45,8 @@ pub mod hub;
 pub mod captains;
 // Palette, keys and notifications
 pub mod keys;
+// Deep links (N1)
+pub mod links;
 // Fleet UI
 pub mod machines;
 // Motion (A1): what moves when the machine changes something.
@@ -178,7 +180,9 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
         .on_quit_request_with_reason(keys::quit::on_quit_request)
         .on_modifiers(keys::quit::on_modifiers)
         .on_placement(keys::on_placement)
-        .on_close(keys::on_close);
+        .on_close(keys::on_close)
+        // Deep links (N1): `ftll://thread/…` and pairing links the system opens with the app.
+        .on_open_url(links::on_open_url);
     if let Some(placement) = placement {
         app = app.window_placement(placement);
     }

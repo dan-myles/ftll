@@ -26,14 +26,10 @@ impl LocalDaemon {
     }
 
     fn binary(&self) -> PathBuf {
-        if let Some(binary) = &self.binary {
-            return binary.clone();
+        match &self.binary {
+            Some(binary) => binary.clone(),
+            None => ftll_binary(),
         }
-        let beside = std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(|dir| dir.join(binary_name())))
-            .filter(|path| path.is_file());
-        beside.unwrap_or_else(|| PathBuf::from(binary_name()))
     }
 
     /// Starts `ftll up` detached from this process; it keeps running after the app exits.
@@ -56,6 +52,15 @@ impl LocalDaemon {
         tracing::info!(pid = child.id(), binary = %binary.display(), "started ftll up");
         Ok(())
     }
+}
+
+/// The `ftll` beside this executable (in `FTLL.app`), else the one on `PATH`.
+pub fn ftll_binary() -> PathBuf {
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(binary_name())))
+        .filter(|path| path.is_file());
+    beside.unwrap_or_else(|| PathBuf::from(binary_name()))
 }
 
 // Trust

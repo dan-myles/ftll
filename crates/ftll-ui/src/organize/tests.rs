@@ -156,3 +156,95 @@ fn copy_offers_the_link_id_worktree_and_branch() {
             .starts_with("/Users/you/src/")
     );
 }
+
+// Deep links (N1)
+#[test]
+fn a_thread_link_waits_for_the_threads_then_opens_and_a_pairing_link_only_fills_connect() {
+    let recorder = Arc::new(Recorder::default());
+    let mut state = State::default();
+    state.outbox = Some(recorder.clone());
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, (1180.0, 1400.0), env);
+    rt.on_key = Some(app::on_key);
+    rt.poll = Some(app::poll);
+    rt.frame(0.0);
+
+    // The link that launched the app arrives before the commander's threads.
+    rt.update(|s: &mut State, tx| crate::links::on_open_url(s, "ftll://thread/t-idle", tx));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.selected, None);
+    rt.update(|s: &mut State, _| scenes::sidebar_statuses(s));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(
+        rt.state.selected,
+        Some("t-idle".into()),
+        "it opened once they came"
+    );
+
+    // A thread this commander doesn't have says so.
+    rt.update(|s: &mut State, tx| crate::links::on_open_url(s, "ftll://thread/thr_gone", tx));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.selected, Some("t-idle".into()));
+    assert!(
+        rt.state
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.contains("isn't on this commander"))
+    );
+
+    // A pairing link fills Connect in and waits for the person.
+    let pairing = "ftll://10.0.0.2:7420/#aaaqeayeaudaocajbifqydiob4.a4dqobyha4dqobyha4dqobyha4dqobyha4dqobyha4dqobyha4dq";
+    rt.update(move |s: &mut State, tx| crate::links::on_open_url(s, pairing, tx));
+    rt.frame(1.0 / 60.0);
+    let connect = rt.state.machines.connect.as_ref().expect("Connect opened");
+    assert_eq!(connect.link.text, pairing);
+    assert_eq!(connect.busy, None, "nothing pairs until Connect is pressed");
+    assert!(rt.find("connect-go").is_some());
+
+    // Anything else is refused in words.
+    rt.update(|s: &mut State, tx| crate::links::on_open_url(s, "ftll://thread/../../etc/passwd", tx));
+    assert_eq!(
+        rt.state.notice.as_deref(),
+        Some("That thread link is not one FTLL wrote.")
+    );
+}
+
+#[derive(Default)]
+struct Installs(Mutex<u32>);
+
+impl ftll_client::Device for Installs {
+    fn read(&self, _: u64, _: std::path::PathBuf, _: ftll_client::Budget) {}
+    fn save_prefs(&self, _: String) {}
+    fn install_cli(&self) {
+        *self.0.lock().unwrap() += 1;
+    }
+}
+
+#[test]
+fn the_palettes_install_asks_the_device_and_says_what_it_did() {
+    let (mut rt, _) = runtime();
+    let device = Arc::new(Installs::default());
+    let held = device.clone();
+    rt.update(move |s: &mut State, _| s.device = Some(held.clone()));
+    let index = crate::keys::find("cli.install").expect("a palette action");
+    rt.update(move |s: &mut State, tx| {
+        s.run_action(index, tx);
+    });
+    assert_eq!(*device.0.lock().unwrap(), 1);
+    rt.update(|s: &mut State, _| {
+        s.on_device(ftll_client::DeviceEvent::Cli(Ok(
+            "Installed the ftll command at /Users/you/.local/bin/ftll. Open a new terminal to use `ftll`."
+                .into(),
+        )))
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.starts_with("Installed the ftll command"))
+    );
+}

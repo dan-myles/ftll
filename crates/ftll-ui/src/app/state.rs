@@ -72,6 +72,8 @@ pub struct State {
     pub motion: crate::motion::Motion,
     // Organize (N1): custom snooze, and what Copy copies.
     pub organize: crate::organize::Organize,
+    /// Deep links (N1): a linked thread waiting for the commander's threads to load.
+    pub links_pending: Option<ThreadId>,
 }
 
 impl State {

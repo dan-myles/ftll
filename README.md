@@ -133,6 +133,7 @@ cargo ftll mcp to-executor github               # agents reach it through the on
 cargo ftll pair --agent claude                  # FTLL's own tools for Claude Code, Codex or a script (docs/MCP.md)
 cargo ftll mcp serve --agent claude             # ...as an MCP server on stdio; `ftll call TOOL '{json}'`, `ftll tools`
 cargo ftll loadout assign executor --global     # every machine's OpenCode gets exactly that one server
+ftll path install                               # the `ftll` command in your terminal (the one in FTLL.app); also in the app's palette
 ftll service install                            # run `ftll up` from login as a launchd agent or systemd user unit
 ftll service status | logs -f | uninstall       # ...and look after it (`--role commander|satellite`, `--label`)
 scripts/bundle-macos.sh --check                 # build target/bundle/FTLL.app and check it starts its own `ftll up`

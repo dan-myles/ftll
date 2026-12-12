@@ -211,7 +211,10 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let artifacts = crate::hub::artifacts::poll(s, tx);
     // Projects and scripts: the open thread's scripts and running clones, asked while live.
     let scripts = crate::scripts::poll(s, now, tx);
-    visuals
+    // Deep links (N1): a linked thread, once the commander's threads are here.
+    let links = s.links_poll();
+    links
+        || visuals
         || artifacts
         || sidebar
         || thread

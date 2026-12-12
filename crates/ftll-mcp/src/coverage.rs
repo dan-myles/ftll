@@ -234,6 +234,12 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("thread.copyLink", Action("thread", "list")),
     ("thread.copyBranch", Action("git", "status")),
     ("thread.snoozeUntil", Action("thread", "organize")),
+    (
+        "cli.install",
+        Excluded(
+            "puts a command on the person's own device for their terminal; agents already have the tools",
+        ),
+    ),
     ("thread.close", VIEW),
     ("thread.archive", Action("thread", "organize")),
     ("thread.undo", Action("thread", "organize")),

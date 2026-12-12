@@ -339,6 +339,8 @@ impl State {
         };
         match event {
             DeviceEvent::PrefsLoaded(json) => self.composer.prefs = Prefs::parse(json.as_deref()),
+            // Organize (N1): what installing the ftll command did.
+            DeviceEvent::Cli(outcome) => self.cli_installed(outcome),
             DeviceEvent::Read {
                 request,
                 path,

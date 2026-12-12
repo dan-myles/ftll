@@ -494,6 +494,11 @@ fn code_card(th: &Theme, card: El, frame: &CodeFrame<'_>, originals: &Originals)
 impl State {
     /// A pressed link: web pages open in the browser, workspace files raise [`Intent::OpenFile`].
     pub fn open_link(&mut self, url: &str, tx: &mut Tx) {
+        // Deep links (N1): an `ftll://` link in a message opens here, as from outside.
+        if crate::links::is_ftll(url) {
+            self.follow_link(url);
+            return;
+        }
         match links::link_target(url) {
             Some(LinkTarget::Web(url)) => {
                 if tx.open_url(&url).is_err() {

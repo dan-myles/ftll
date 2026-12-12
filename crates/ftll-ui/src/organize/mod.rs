@@ -117,6 +117,24 @@ impl State {
             .map(|p| p.path.clone())
     }
 
+    /// Installs the `ftll` command for this device's terminals; what it did arrives as
+    /// [`State::cli_installed`].
+    pub fn install_cli(&mut self) {
+        match &self.device {
+            Some(device) => {
+                device.install_cli();
+                self.notice = Some("Installing the ftll command…".into());
+            }
+            None => self.notice = Some("This app can't install the ftll command from here.".into()),
+        }
+    }
+
+    pub fn cli_installed(&mut self, outcome: Result<String, String>) {
+        self.notice = Some(match outcome {
+            Ok(said) | Err(said) => said,
+        });
+    }
+
     /// The branch the thread's folder has checked out, once its git status came.
     pub fn thread_branch(&self, thread: &ThreadId) -> Option<String> {
         self.store.git.get(thread)?.branch.clone()

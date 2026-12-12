@@ -232,6 +232,15 @@ const THREADS: &[Action] = &[
         Some("threadOpen"),
         |s, _| on_selected(s, State::ask_custom_snooze),
     ),
+    // Organize (N1): the `ftll` command in this device's terminals.
+    action(
+        "cli.install",
+        "Install the ftll command in your terminal",
+        Group::App,
+        &[],
+        None,
+        |s, _| s.install_cli(),
+    ),
     action(
         "thread.close",
         "Close thread tab",

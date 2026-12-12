@@ -37,7 +37,7 @@ fn marked(output: &str) -> Option<&str> {
 }
 
 /// The `PATH` the user's login shell sets up, or `None` if it didn't say in time.
-fn login_path() -> Option<String> {
+pub(crate) fn login_path() -> Option<String> {
     let shell = std::env::var_os("SHELL")
         .filter(|shell| !shell.is_empty())
         .unwrap_or_else(|| "/bin/sh".into());

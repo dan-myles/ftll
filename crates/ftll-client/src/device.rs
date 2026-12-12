@@ -30,6 +30,9 @@ pub enum DeviceEvent {
     },
     /// The preferences file's contents, once at start; `None` when there is none yet.
     PrefsLoaded(Option<String>),
+    // Organize (N1)
+    /// What [`Device::install_cli`] did, in a sentence: where the command went, or why not.
+    Cli(Result<String, String>),
 }
 
 /// The room left for attachment bytes in one draft, shared by every read on its way for it, so
@@ -68,11 +71,17 @@ pub trait Device: Send + Sync {
     fn read(&self, request: u64, path: PathBuf, budget: Budget);
     /// Replace the preferences file with `json`.
     fn save_prefs(&self, json: String);
+    // Organize (N1)
+    /// Install the `ftll` command for this device's terminals (`ftll path install`); the
+    /// outcome arrives as [`DeviceEvent::Cli`].
+    fn install_cli(&self);
 }
 
 enum Op {
     Read(u64, PathBuf, Budget),
     Save(String),
+    // Organize (N1)
+    InstallCli,
 }
 
 /// A worker thread that does the reading and writing. Dropping every handle stops it.
@@ -192,6 +201,10 @@ impl LocalDevice {
                                 tracing::warn!(%error, path = %path.display(), "could not save preferences");
                             }
                         }
+                        // Organize (N1)
+                        Op::InstallCli => {
+                            on_event(DeviceEvent::Cli(install_cli(&crate::local::ftll_binary())))
+                        }
                     }
                 }
             })?;
@@ -207,6 +220,65 @@ impl Device for LocalDevice {
     fn save_prefs(&self, json: String) {
         let _ = self.ops.send(Op::Save(json));
     }
+
+    fn install_cli(&self) {
+        let _ = self.ops.send(Op::InstallCli);
+    }
+}
+
+// Organize (N1)
+/// How long `ftll path install` may take: it asks the login shell for its `PATH`.
+const CLI_PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Runs `binary path install --json` and says what it did, in a sentence. Blocking: the device
+/// worker runs it.
+pub fn install_cli(binary: &Path) -> Result<String, String> {
+    let mut child = std::process::Command::new(binary)
+        .args(["path", "install", "--json"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| format!("Couldn't run {}: {error}", binary.display()))?;
+    let deadline = std::time::Instant::now() + CLI_PATIENCE;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Installing the ftll command took too long.".into());
+            }
+        }
+    }
+    let mut out = String::new();
+    if let Some(stdout) = child.stdout.take() {
+        let _ = stdout.take(64 * 1024).read_to_string(&mut out);
+    }
+    cli_said(&out)
+}
+
+/// What `ftll path install --json` printed, in a sentence.
+fn cli_said(out: &str) -> Result<String, String> {
+    let said: serde_json::Value = serde_json::from_str(out.trim())
+        .map_err(|_| "The ftll command didn't say what it did.".to_owned())?;
+    if let Some(error) = said.get("error").and_then(|e| e.as_str()) {
+        let mut error = error.to_owned();
+        if let Some(first) = error.get(..1) {
+            error.replace_range(..1, &first.to_uppercase());
+        }
+        return Err(format!("Couldn't install the ftll command: {error}."));
+    }
+    let shim = said.get("shim").and_then(|s| s.as_str()).unwrap_or("ftll");
+    let mut sentence = format!("Installed the ftll command at {shim}.");
+    if let Some(next) = said.get("next").and_then(|n| n.as_str()) {
+        sentence.push(' ');
+        sentence.push_str(next);
+    }
+    Ok(sentence)
 }
 
 // Organize (N1)
@@ -221,6 +293,20 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    // Organize (N1)
+    #[test]
+    fn what_ftll_path_install_said_reads_as_a_sentence() {
+        assert_eq!(
+            cli_said(r#"{"shim":"/Users/you/.local/bin/ftll","installed":true,"runs":"/Applications/FTLL.app/Contents/MacOS/ftll","on_path":false,"profile":"/Users/you/.zshrc","next":"Open a new terminal to use `ftll`."}"#),
+            Ok("Installed the ftll command at /Users/you/.local/bin/ftll. Open a new terminal to use `ftll`.".into())
+        );
+        assert_eq!(
+            cli_said(r#"{"error":"/usr/local/bin/ftll is already there and FTLL didn't write it; remove it or pass --dir"}"#),
+            Err("Couldn't install the ftll command: /usr/local/bin/ftll is already there and FTLL didn't write it; remove it or pass --dir.".into())
+        );
+        assert!(cli_said("ftll: unknown command").is_err());
+    }
 
     #[test]
     fn files_are_read_with_a_type_and_folders_stay_paths() {

@@ -532,6 +532,9 @@ impl ftll_client::Device for Reads {
     }
 
     fn save_prefs(&self, _: String) {}
+
+    // Organize (N1)
+    fn install_cli(&self) {}
 }
 
 fn with_device(scene: fn(&mut State)) -> (State, Arc<Reads>, Arc<Recorder>) {

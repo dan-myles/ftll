@@ -291,6 +291,9 @@ impl ftll_client::Device for Reads {
     }
 
     fn save_prefs(&self, _: String) {}
+
+    // Organize (N1)
+    fn install_cli(&self) {}
 }
 
 /// A file dropped on a question that takes words is read on this machine, shows as a chip, holds

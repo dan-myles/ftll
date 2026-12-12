@@ -10,6 +10,7 @@
 //! ftll devices [list | approve ID | revoke ID] [--port N] [--data-dir D]
 //! ftll machines [list | remirror MACHINE | add --ssh USER@HOST [--install] | rm MACHINE] [--port N] [--data-dir D]
 //! ftll service install [--role up|commander|satellite] [--label L] [--data-dir D] [-- FLAGS…] | uninstall | status | logs
+//! ftll path install [--dir DIR] [--no-profile] | uninstall | status [--json]
 //! ftll doctor [--port N] [--data-dir D] [--opencode-bin P] [--label L] [--app P]
 //! ftll loadout list | show | new | edit | add | rm | assign | unassign | resolve | status | sync | import | export | apply-dir
 //! ftll secret set NAME | list | rm NAME
@@ -35,6 +36,8 @@ mod agent;
 mod doctor;
 mod loadout;
 mod mcp;
+// Organize (N1): the `ftll` command in a terminal.
+mod path;
 mod providers;
 mod secret;
 mod service;
@@ -67,6 +70,7 @@ commands:
   machines    list this commander's machines and how each link travels, or add one over SSH
   service     run up, a commander or a satellite as a launchd or systemd user service
   doctor      check that this machine can run FTLL
+  path        put the `ftll` command on your terminal's PATH (for the ftll inside FTLL.app)
   loadout     agent config (MCP servers, skills, agents, rules) kept on the commander and pushed to every machine
   secret      secrets loadouts reference, kept encrypted on the commander
   accounts    provider keys, subscription logins and endpoints, kept on the commander for every machine
@@ -87,6 +91,7 @@ ftll devices [list | approve ID [--scopes read,operate,admin] | revoke ID] [--po
 ftll machines [list | remirror MACHINE | add --ssh [USER@]HOST[:PORT] [--install] [--name NAME] [--remote-dir PATH] | rm MACHINE] [--port N] [--data-dir PATH]
 ftll up [--listen lan|tailscale|ADDR] [--port N] [--data-dir PATH] [--name NAME] [--no-opencode] [--opencode-bin PATH] [--transport iroh|tcp] [--relay auto|commander|n0|off|URL] [--relay-port N]
 ftll service install [--role up|commander|satellite] [--label LABEL] [--data-dir PATH] [-- ROLE FLAGS…] | uninstall | status | logs [-f]
+ftll path install [--dir DIR] [--no-profile] | uninstall | status [--json]
 ftll doctor [--port N] [--data-dir PATH] [--opencode-bin PATH] [--label LABEL] [--app PATH]
 ftll loadout list | show NAME | new NAME | edit NAME | add NAME KIND SPEC | rm NAME ITEM | assign NAME | status | import (see `ftll loadout help`)
 ftll secret set NAME | list | rm NAME
@@ -126,6 +131,7 @@ fn main() -> ExitCode {
         "devices" => trust::devices(rest),
         "machines" => trust::machines(rest),
         "doctor" => doctor::run(rest),
+        "path" => path::run(rest),
         "loadout" | "loadouts" => match rest.first().map(String::as_str) {
             Some("help" | "--help" | "-h") => {
                 println!("{}", loadout::USAGE);
