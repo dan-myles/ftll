@@ -13,6 +13,8 @@ mod files;
 // Thread extras (U4)
 mod extras;
 mod git;
+// Thread groups (N1)
+mod groups;
 mod handshake;
 mod live_policy;
 mod mcp;

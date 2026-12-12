@@ -33,6 +33,7 @@ fn thread(
     at: i64,
 ) -> Thread {
     Thread {
+        group: None,
         runtime_mode: Default::default(),
         grants: Vec::new(),
         project_config: true,

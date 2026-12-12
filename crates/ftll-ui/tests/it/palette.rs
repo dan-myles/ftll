@@ -73,6 +73,7 @@ fn shell(threads: usize) -> State {
             }],
             threads: (0..threads)
                 .map(|n| Thread {
+                    group: None,
                     runtime_mode: Default::default(),
                     grants: Vec::new(),
                     project_config: true,

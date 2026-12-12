@@ -788,6 +788,7 @@ mod tests {
     fn store_with_thread() -> (Store, ThreadId) {
         let mut store = Store::open_in_memory().unwrap();
         let thread = Thread {
+            group: None,
             id: "t1".into(),
             project: "p1".into(),
             title: "T".into(),

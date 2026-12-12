@@ -292,9 +292,10 @@ pub enum Bare {
 
 /// Whether the row's second line has something to say besides the time.
 // Working section (N1)
-/// The project a row in the Working section names, which no header above it does.
+/// The project a row in the Working section or a named group names, which no header above it
+/// does (thread groups, N1).
 fn working_project(s: &State, thread: &Thread) -> Option<String> {
-    if !super::layout::working(&s.sidebar, thread) {
+    if !super::layout::away_from_project(&s.sidebar, thread) {
         return None;
     }
     s.store
@@ -312,7 +313,7 @@ fn working_project(s: &State, thread: &Thread) -> Option<String> {
 }
 
 fn has_meta(s: &State, thread: &Thread) -> bool {
-    super::layout::working(&s.sidebar, thread)
+    super::layout::away_from_project(&s.sidebar, thread)
         || thread.pr.is_some()
         || thread.workspace.as_ref().is_some_and(|w| w.worktree)
         || Glance::of(thread).is_some_and(|g| g.words().is_some())

@@ -138,6 +138,23 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
             move |s: &mut State, _: &mut Tx| s.promote_scratch(project.clone()),
         ));
     }
+    // Thread groups (N1): join one (or move to another), or leave it.
+    entries.push(Entry::item(
+        "menu-group",
+        if thread.group.is_some() {
+            "Move to group…"
+        } else {
+            "Add to group…"
+        },
+        with(State::ask_group),
+    ));
+    if thread.group.is_some() {
+        entries.push(Entry::item(
+            "menu-group-leave",
+            "Remove from group",
+            with(State::leave_group),
+        ));
+    }
     // Named swarms (H7): make it one, or add it to one of its project's, or release it.
     entries.extend(swarm_entries(s, &id, &thread.project));
     entries.push(Entry::Separator);
@@ -323,6 +340,24 @@ fn swarm_entries(
     entries
 }
 
+// Thread groups (N1)
+/// A named group's menu: rename it, or ungroup its threads.
+fn group_entries(name: &str) -> Vec<Entry<State>> {
+    let (rename, ungroup) = (name.to_owned(), name.to_owned());
+    vec![
+        Entry::item(
+            "menu-group-rename",
+            "Rename group…",
+            move |s: &mut State, _: &mut Tx| s.ask_rename_group(rename.clone()),
+        ),
+        Entry::item(
+            "menu-group-ungroup",
+            "Ungroup",
+            move |s: &mut State, _: &mut Tx| s.ungroup(&ungroup),
+        ),
+    ]
+}
+
 /// The open context menu, if any.
 /// Which tool calls the transcript shows, the current one checked.
 fn tools_entries(s: &State) -> Vec<Entry<State>> {
@@ -346,6 +381,8 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         Target::Thread(id) => thread_entries(s, id, menu.page),
         Target::Project(id) => project_entries(s, id),
         Target::Tools => tools_entries(s),
+        // Thread groups (N1)
+        Target::Group(name) => group_entries(name),
     };
     if entries.is_empty() {
         return None;

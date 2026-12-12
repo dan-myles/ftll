@@ -53,6 +53,10 @@ pub enum Event {
     ThreadsReordered { threads: Vec<ThreadId> },
     #[serde(rename = "thread.unread_set")]
     ThreadUnreadSet { thread: ThreadId, unread: bool },
+    // Thread groups (N1)
+    /// The thread joined group `group`, or left its group when `None`.
+    #[serde(rename = "thread.group_set")]
+    ThreadGroupSet { thread: ThreadId, group: Option<String> },
     #[serde(rename = "thread.deleted")]
     ThreadDeleted { thread: ThreadId },
     // Approvals
@@ -251,6 +255,8 @@ impl Event {
             Event::ThreadPlaced { thread, .. }
             | Event::ThreadTitled { thread, .. }
             | Event::ThreadUnreadSet { thread, .. }
+            // Thread groups (N1)
+            | Event::ThreadGroupSet { thread, .. }
             | Event::ThreadDeleted { thread } => Some(thread),
             // Approvals
             Event::ThreadStatusChanged { thread, .. }

@@ -33,6 +33,7 @@ fn project(id: &str, name: &str) -> Project {
 
 fn thread(id: &str, project: &str, title: &str, status: ThreadStatus, shelf: Shelf, at: i64) -> Thread {
     Thread {
+        group: None,
         id: id.into(),
         project: project.into(),
         title: title.into(),

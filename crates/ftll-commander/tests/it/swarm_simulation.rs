@@ -58,6 +58,7 @@ impl Rng {
 
 fn thread(id: &ThreadId, title: &str) -> Thread {
     Thread {
+        group: None,
         id: id.clone(),
         project: PROJECT.into(),
         title: title.into(),

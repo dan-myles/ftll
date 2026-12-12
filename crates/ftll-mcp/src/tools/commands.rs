@@ -68,6 +68,8 @@ const fn renamed(
 /// Every action that is one command, by tool.
 pub const ROWS: &[Row] = &[
     // thread
+    // Thread groups (N1)
+    row("thread", "group", "thread.group_set"),
     row("thread", "rename", "thread.rename"),
     row("thread", "retitle", "thread.regenerate_title"),
     row("thread", "fork", "thread.fork"),

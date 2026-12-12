@@ -84,6 +84,8 @@ fn command_scope(command: &Command) -> Scope {
         | Command::ThreadReorder { .. }
         | Command::ThreadMarkRead { .. }
         | Command::ThreadMarkUnread { .. }
+        // Thread groups (N1)
+        | Command::ThreadGroupSet { .. }
         | Command::ThreadResume { .. }
         // Resume at reset (U6)
         | Command::ThreadResumeAt { .. }

@@ -84,6 +84,7 @@ impl Script {
             item: StreamItem::Thread(ThreadSnapshot {
                 seq: Seq(100),
                 thread: Thread {
+                    group: None,
                     runtime_mode: Default::default(),
                     grants: Vec::new(),
                     project_config: true,

@@ -41,6 +41,12 @@ impl Shell {
                     t.sidebar.unread = *unread;
                 }
             }
+            // Thread groups (N1)
+            Event::ThreadGroupSet { thread, group } => {
+                if let Some(t) = self.threads.iter_mut().find(|t| &t.id == thread) {
+                    t.group.clone_from(group);
+                }
+            }
             Event::ThreadDeleted { thread } => self.threads.retain(|t| &t.id != thread),
             _ => {}
         }
@@ -57,6 +63,7 @@ mod tests {
 
     fn thread(id: &str, updated_at: i64) -> Thread {
         Thread {
+            group: None,
             runtime_mode: Default::default(),
             grants: Vec::new(),
             project_config: true,

@@ -125,6 +125,7 @@ impl Origin {
             });
             return Some(Event::ThreadCreated {
                 thread: Thread {
+                    group: None,
                     id,
                     project: project.as_str().into(),
                     title: "New thread".into(),

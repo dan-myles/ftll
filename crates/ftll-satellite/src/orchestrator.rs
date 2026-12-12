@@ -732,6 +732,8 @@ impl<B: Backend> Orchestrator<B> {
             | Command::ThreadReorder { .. }
             | Command::ThreadMarkRead { .. }
             | Command::ThreadMarkUnread { .. }
+            // Thread groups (N1)
+            | Command::ThreadGroupSet { .. }
             | Command::ThreadDelete { .. }
             | Command::ThreadFork { .. }
             | Command::ThreadSearch { .. }

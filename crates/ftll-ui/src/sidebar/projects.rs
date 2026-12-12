@@ -81,6 +81,48 @@ pub const HEADER: f32 = 28.0;
 /// the time.
 pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
     let title = group.title();
+    // Thread groups (N1): a named group's quiet label, with its menu (rename, ungroup).
+    if let Head::Named(name) = &group.of {
+        let (menu_name, secondary_name, key) = (name.clone(), name.clone(), group.key());
+        let button_key = format!("{key}-menu");
+        let anchor = button_key.clone();
+        return row()
+            .key(key)
+            .role("group")
+            .label(format!("Group {name}, {} threads", group.len))
+            .hit()
+            .hover_group()
+            .w_full()
+            .h(size::ROW)
+            .pl(space::X2)
+            .pr(space::X2)
+            .gap(space::X2)
+            .center_y()
+            .on_secondary_press(move |s: &mut State, at: PointerPress, _: &mut Tx| {
+                s.sidebar.menu = Some(MenuState::new(
+                    Target::Group(secondary_name.clone()),
+                    MenuAt::Point(at.x, at.y),
+                ));
+            })
+            // A group's one cue beside a project's header: its glyph, as quiet as the name.
+            .child(icon::small(&icon::LIST_TREE, th.ink3))
+            .child(
+                text::clipped(th, title, text::FIGURE)
+                    .color(th.ink3)
+                    .grow(1.0)
+                    .shrink(),
+            )
+            .child(
+                icon_button(th, button_key, "Group actions", more(th.ink2))
+                    .group_opacity(0.0, 1.0)
+                    .on_press(move |s: &mut State| {
+                        s.sidebar.menu = Some(MenuState::new(
+                            Target::Group(menu_name.clone()),
+                            MenuAt::Below(anchor.clone()),
+                        ));
+                    }),
+            );
+    }
     let Some(id) = group.id() else {
         return row()
             .key(group.key())

@@ -23,6 +23,7 @@ pub fn new_thread(
         ftll_protocol::TitleSource::Auto
     };
     Thread {
+        group: None,
         id: ThreadId(format!("thr_{}", uuid::Uuid::new_v4().simple())),
         project,
         title: title.unwrap_or_else(|| DEFAULT_TITLE.to_owned()),

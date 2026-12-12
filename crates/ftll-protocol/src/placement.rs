@@ -171,6 +171,8 @@ impl MachineCommand {
             | C::ThreadRestore { thread, .. }
             | C::ThreadMarkRead { thread, .. }
             | C::ThreadMarkUnread { thread }
+            // Thread groups (N1)
+            | C::ThreadGroupSet { thread, .. }
             | C::ThreadResume { thread, .. }
             // Resume at reset (U6)
             | C::ThreadResumeAt { thread, .. }

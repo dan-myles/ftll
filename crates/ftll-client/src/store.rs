@@ -196,6 +196,8 @@ impl Shell {
             | Event::ThreadTitled { .. }
             | Event::ThreadsReordered { .. }
             | Event::ThreadUnreadSet { .. }
+            // Thread groups (N1)
+            | Event::ThreadGroupSet { .. }
             | Event::ThreadDeleted { .. } => self.apply_sidebar(&record.event, record.at),
             // Approvals
             Event::ThreadStatusChanged { thread, status } => {

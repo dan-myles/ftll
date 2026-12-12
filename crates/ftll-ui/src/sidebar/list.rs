@@ -842,7 +842,7 @@ fn build(s: &State, version: u64, previous: Option<&Index>) -> Index {
     if layout.projects.is_empty() {
         push(&mut index, Item::NoProjects, "row-no-projects".into());
     }
-    let drags = |head: &layout::GroupHead| !matches!(head.of, Head::When(_) | Head::Working);
+    let drags = |head: &layout::GroupHead| !matches!(head.of, Head::When(_) | Head::Working | Head::Named(_));
     for (g, group) in layout.groups.iter().enumerate() {
         let head = group.head();
         let collapsed = head.id().is_some_and(|id| s.sidebar.collapsed.contains(&id));
@@ -909,7 +909,7 @@ impl Index {
             Item::Header { head, first } => {
                 let top = if *first { 0.0 } else { space::X4 };
                 top + match self.heads[*head].of {
-                    Head::When(_) | Head::Working => size::ROW,
+                    Head::When(_) | Head::Working | Head::Named(_) => size::ROW,
                     _ => projects::HEADER,
                 }
             }
@@ -1018,8 +1018,8 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
                 s.sidebar.clock,
                 s.sidebar.bare,
                 theme::key(th),
-                // Working section (N1): its rows say their project.
-                layout::working(&s.sidebar, thread),
+                // Working section and thread groups (N1): their rows say their project.
+                layout::away_from_project(&s.sidebar, thread),
                 // Motion (A1): lifted while it crosses into Working or out of it.
                 s.motion.crossing(&thread.id),
             );

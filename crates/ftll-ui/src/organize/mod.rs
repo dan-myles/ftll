@@ -23,6 +23,9 @@ pub fn thread_link(thread: &ThreadId) -> String {
 pub struct Organize {
     /// The custom snooze dialog, while open.
     pub snooze: Option<CustomSnooze>,
+    // Thread groups (N1)
+    /// The group dialog, while open.
+    pub group: Option<GroupDialog>,
     /// The dialogs' glass admission into the window's blur.
     pub admission: glass::Admission,
     /// The device's time zone, read once by `ftll-client`; tests and scenes set their own.
@@ -37,10 +40,27 @@ pub struct CustomSnooze {
     pub field: TextEdit,
 }
 
+// Thread groups (N1)
+/// What the group dialog does with the name it's given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupFor {
+    /// Puts this thread in a group, picked or typed.
+    Join(ThreadId),
+    /// Renames this group, for every thread in it.
+    Rename(String),
+}
+
+#[derive(Debug)]
+pub struct GroupDialog {
+    pub purpose: GroupFor,
+    pub field: TextEdit,
+    pub error: Option<String>,
+}
+
 impl Organize {
     /// Whether one of the dialogs is open.
     pub fn dialog(&self) -> bool {
-        self.snooze.is_some()
+        self.snooze.is_some() || self.group.is_some()
     }
 }
 
@@ -73,6 +93,113 @@ impl State {
 
     pub fn close_organize(&mut self) {
         self.organize.snooze = None;
+        self.organize.group = None;
+    }
+
+    // Thread groups (N1)
+
+    /// Every group's name, from the threads in one, sorted, each once (any case).
+    pub fn group_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for name in self.store.shell.threads.iter().filter_map(|t| t.group.as_deref()) {
+            if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+                names.push(name.to_owned());
+            }
+        }
+        names.sort_by_key(|n| n.to_lowercase());
+        names
+    }
+
+    /// Opens the group dialog to put `thread` in a group.
+    pub fn ask_group(&mut self, thread: ThreadId) {
+        self.sidebar.menu = None;
+        let mut field = TextEdit::new("");
+        field.focused = true;
+        self.organize.group = Some(GroupDialog {
+            purpose: GroupFor::Join(thread),
+            field,
+            error: None,
+        });
+    }
+
+    /// Opens the group dialog to rename group `name`.
+    pub fn ask_rename_group(&mut self, name: String) {
+        self.sidebar.menu = None;
+        let mut field = TextEdit::new(&name);
+        field.set_selection(0, name.len());
+        field.focused = true;
+        self.organize.group = Some(GroupDialog {
+            purpose: GroupFor::Rename(name),
+            field,
+            error: None,
+        });
+    }
+
+    /// Puts `thread` in group `name`, closing the dialog.
+    pub fn join_group(&mut self, thread: ThreadId, name: String) {
+        self.organize.group = None;
+        self.sidebar_send(ftll_protocol::Command::ThreadGroupSet {
+            thread,
+            group: Some(name),
+        });
+    }
+
+    pub fn leave_group(&mut self, thread: ThreadId) {
+        self.sidebar.menu = None;
+        self.sidebar_send(ftll_protocol::Command::ThreadGroupSet { thread, group: None });
+    }
+
+    /// Takes every thread out of group `name`.
+    pub fn ungroup(&mut self, name: &str) {
+        self.sidebar.menu = None;
+        for thread in self.threads_in_group(name) {
+            self.sidebar_send(ftll_protocol::Command::ThreadGroupSet { thread, group: None });
+        }
+    }
+
+    fn threads_in_group(&self, name: &str) -> Vec<ThreadId> {
+        self.store
+            .shell
+            .threads
+            .iter()
+            .filter(|t| t.group.as_deref().is_some_and(|g| g.eq_ignore_ascii_case(name)))
+            .map(|t| t.id.clone())
+            .collect()
+    }
+
+    /// The dialog's Return: joins the group typed, or renames the group to it.
+    pub fn submit_group(&mut self) {
+        let Some(dialog) = &self.organize.group else {
+            return;
+        };
+        let name = match ftll_protocol::sidebar::group_name(&dialog.field.text) {
+            Ok(Some(name)) => name,
+            Ok(None) => return,
+            Err(error) => {
+                if let Some(dialog) = &mut self.organize.group {
+                    dialog.error = Some(format!("{error}."));
+                }
+                return;
+            }
+        };
+        // An existing group's spelling, whatever case was typed.
+        let name = self
+            .group_names()
+            .into_iter()
+            .find(|n| n.eq_ignore_ascii_case(&name))
+            .unwrap_or(name);
+        match dialog.purpose.clone() {
+            GroupFor::Join(thread) => self.join_group(thread, name),
+            GroupFor::Rename(old) => {
+                self.organize.group = None;
+                for thread in self.threads_in_group(&old) {
+                    self.sidebar_send(ftll_protocol::Command::ThreadGroupSet {
+                        thread,
+                        group: Some(name.clone()),
+                    });
+                }
+            }
+        }
     }
 
     /// When the dialog's text wakes the thread, or why it can't.

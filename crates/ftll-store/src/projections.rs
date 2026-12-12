@@ -178,6 +178,10 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         Event::ThreadUnreadSet { thread, unread } => {
             place_thread(tx, thread.as_str(), |t| t.sidebar.unread = *unread)?;
         }
+        // Thread groups (N1)
+        Event::ThreadGroupSet { thread, group } => {
+            place_thread(tx, thread.as_str(), |t| t.group.clone_from(group))?;
+        }
         // A subject with rows that refer to the thread's (the satellite's backend sessions, say)
         // deletes them first, in the same transaction.
         Event::ThreadDeleted { thread } => {

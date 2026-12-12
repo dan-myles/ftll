@@ -118,6 +118,10 @@ pub struct Thread {
     /// limit resets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_at: Option<ResumeAt>,
+    // Thread groups (N1)
+    /// The group it is in, by name ([`crate::sidebar::group_name`]), when it is in one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 // Resume at reset (U6)

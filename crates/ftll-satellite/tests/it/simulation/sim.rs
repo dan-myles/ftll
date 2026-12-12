@@ -205,6 +205,7 @@ fn store(path: &std::path::Path, threads: &[(ThreadId, SessionId)]) -> Store {
         .unwrap();
     for (thread, session) in threads {
         let created = Thread {
+            group: None,
             id: thread.clone(),
             project: "p".into(),
             title: thread.0.clone(),

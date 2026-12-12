@@ -70,6 +70,9 @@ pub enum Target {
     Project(ProjectId),
     /// The thread bar's tool filter. Its menu shares this one menu layer and its glass.
     Tools,
+    // Thread groups (N1)
+    /// A named group's header.
+    Group(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

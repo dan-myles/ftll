@@ -81,6 +81,12 @@ pub enum Command {
     ThreadMarkRead { thread: ThreadId, through: u64 },
     #[serde(rename = "thread.mark_unread")]
     ThreadMarkUnread { thread: ThreadId },
+    // Thread groups (N1)
+    /// Put the thread in group `group` (a name, at most [`crate::sidebar::MAX_GROUP`] characters),
+    /// or out of its group with `None`. Groups are names: threads in any project or on any machine
+    /// with the same name are one group.
+    #[serde(rename = "thread.group_set")]
+    ThreadGroupSet { thread: ThreadId, group: Option<String> },
     /// Sends "continue" to a thread whose last run failed or was interrupted, if that run is the
     /// one the client saw end: `after` is the thread's finished-run count then. A second click, or
     /// a click on a run that has since stopped again, is refused.

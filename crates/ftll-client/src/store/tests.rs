@@ -16,6 +16,7 @@ fn project() -> Project {
 
 fn thread(id: &str) -> Thread {
     Thread {
+        group: None,
         id: id.into(),
         project: "p1".into(),
         title: "New thread".into(),

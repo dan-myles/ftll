@@ -536,6 +536,7 @@ pub(crate) fn big_shell(threads: usize) -> State {
     ];
     let threads: Vec<Thread> = (0..threads)
         .map(|i| Thread {
+            group: None,
             runtime_mode: Default::default(),
             grants: Vec::new(),
             project_config: true,
@@ -929,7 +930,7 @@ fn motion_after_shell_events_over_a_huge_sidebar_stays_under_2_ms() {
 /// lifts it to the top of its section moves its row in the list (Q2): random
 /// runs, statuses, titles and unread marks on threads at the top, at the top of a group and
 /// anywhere, with clocks that sometimes run back, over both views and both groupings with the
-/// folds open, and with the Working section on and off (N1). After every event the list must be
+/// folds open, with the Working section on and off and threads in groups (N1). After every event the list must be
 /// the one a build from scratch makes, and a third
 /// or more of the events on the thread on top must keep it (half of the random statuses here move
 /// a thread into or out of the Inbox, which a real stream does far less).
@@ -997,6 +998,16 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
         // Working section (N1): on for some seeds, where a thread starting, stopping or starting
         // to wait on you moves between it and its project.
         s.sidebar.working = (seed / 2) % 2 == 1;
+        // Thread groups (N1): on some seeds, threads from many projects in two groups.
+        if seed % 3 == 1 {
+            for (i, thread) in s.store.shell.threads.iter_mut().enumerate() {
+                thread.group = match i % 9 {
+                    2 => Some("Launch".into()),
+                    6 => Some("Docs".into()),
+                    _ => None,
+                };
+            }
+        }
         // The shelves were set under the list `big_shell` cached: it is built again.
         s.sidebar.list = Default::default();
         if (seed / 4) % 2 == 0 {

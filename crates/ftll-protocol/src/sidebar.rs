@@ -97,6 +97,26 @@ pub struct ThreadSidebar {
     pub can: Abilities,
 }
 
+// Thread groups (N1)
+/// The longest group name, in characters.
+pub const MAX_GROUP: usize = 60;
+
+/// A group name as stored: trimmed, inner runs of space made one; `None` for a name with
+/// nothing in it. Too long is an error, in words.
+pub fn group_name(name: &str) -> Result<Option<String>, String> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() {
+        return Ok(None);
+    }
+    if name.chars().count() > MAX_GROUP {
+        return Err(format!("A group's name is at most {MAX_GROUP} characters"));
+    }
+    if name.chars().any(char::is_control) {
+        return Err("A group's name is plain text".into());
+    }
+    Ok(Some(name))
+}
+
 impl ThreadSidebar {
     pub fn placement(&self) -> Placement {
         Placement {

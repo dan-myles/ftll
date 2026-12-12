@@ -277,6 +277,8 @@ fn working_threads_gather_at_the_top_and_go_back_when_they_stop() {
         "running threads from every project, a waiting one stays"
     );
     assert!(rt.find("row-thread-t-run").is_some());
+    // rune's one thread works: its project has nothing left to list, and no header.
+    assert!(rt.find("project-header-p-rune").is_none());
     // Rows from several projects say which, only here.
     let projects: Vec<(String, String)> = rt
         .elements()
@@ -330,6 +332,10 @@ fn working_threads_gather_at_the_top_and_go_back_when_they_stop() {
     rt.frame(1.0 / 60.0);
     assert!(working(&rt).is_empty());
     assert!(
+        rt.find("project-header-p-rune").is_some(),
+        "back in its project, under its header"
+    );
+    assert!(
         crate::sidebar::list::index(&rt.state)
             .keys
             .iter()
@@ -341,4 +347,95 @@ fn working_threads_gather_at_the_top_and_go_back_when_they_stop() {
     rt.update(|s: &mut State, _| s.sidebar.grouping = crate::sidebar::layout::Grouping::Time);
     rt.frame(1.0 / 60.0);
     assert!(working(&rt).is_empty());
+}
+
+// Thread groups (N1)
+#[test]
+fn a_thread_joins_a_group_from_its_menu_and_the_groups_menu_renames_and_ungroups_it() {
+    use crate::sidebar::layout::{Layout, Of};
+    use ftll_client::{Topic, Update};
+    use ftll_protocol::{Event, EventRecord, Seq, StreamItem};
+
+    let groups = |recorder: &Recorder| -> Vec<(String, Option<String>)> {
+        std::mem::take(&mut *recorder.0.lock().unwrap())
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::ThreadGroupSet { thread, group } => Some((thread.to_string(), group)),
+                _ => None,
+            })
+            .collect()
+    };
+    let set = |rt: &mut Runtime<State>, seq: u64, thread: &str, group: Option<&str>| {
+        let (thread, group) = (thread.to_owned(), group.map(str::to_owned));
+        rt.update(move |s: &mut State, _| {
+            s.apply(Update::Stream {
+                topic: Topic::Shell,
+                item: StreamItem::Event(EventRecord {
+                    seq: Seq(seq),
+                    at: 1,
+                    event: Event::ThreadGroupSet {
+                        thread: thread.as_str().into(),
+                        group: group.clone(),
+                    },
+                }),
+            })
+        });
+        rt.frame(1.0 / 60.0);
+    };
+
+    let (mut rt, recorder) = runtime();
+    recorder.0.lock().unwrap().clear();
+    press(&mut rt, "thread-menu-t-idle");
+    press(&mut rt, "menu-group");
+    assert!(rt.find("group-dialog").is_some());
+    key(&mut rt, Key::Text("  Launch  week".into()));
+    key(&mut rt, Key::Enter);
+    assert_eq!(groups(&recorder), [("t-idle".into(), Some("Launch week".into()))]);
+    assert!(rt.find("group-dialog").is_none());
+
+    // Two projects' threads in it: one group above the projects.
+    set(&mut rt, 900, "t-idle", Some("Launch week"));
+    set(&mut rt, 901, "t-hero", Some("Launch week"));
+    let named: Vec<(String, Vec<String>)> = Layout::new(&rt.state.store.shell, &rt.state.sidebar)
+        .groups
+        .iter()
+        .filter_map(|g| match g.of {
+            Of::Named(name) => Some((
+                name.to_owned(),
+                g.threads.iter().map(|t| t.id.to_string()).collect(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        named,
+        [("Launch week".into(), vec!["t-idle".into(), "t-hero".into()])]
+    );
+    assert!(rt.find("group-named-launch-week").is_some());
+
+    // Another thread picks the group there is with one press.
+    press(&mut rt, "thread-menu-t-run");
+    press(&mut rt, "menu-group");
+    press(&mut rt, "group-pick-launch-week");
+    assert_eq!(groups(&recorder), [("t-run".into(), Some("Launch week".into()))]);
+
+    // The group's menu renames it for every thread in it, and ungroups them.
+    press(&mut rt, "group-named-launch-week-menu");
+    press(&mut rt, "menu-group-rename");
+    key(&mut rt, Key::Text("Release".into()));
+    key(&mut rt, Key::Enter);
+    let mut renamed = groups(&recorder);
+    renamed.sort();
+    assert_eq!(
+        renamed,
+        [
+            ("t-hero".into(), Some("Release".into())),
+            ("t-idle".into(), Some("Release".into()))
+        ]
+    );
+    press(&mut rt, "group-named-launch-week-menu");
+    press(&mut rt, "menu-group-ungroup");
+    let mut ungrouped = groups(&recorder);
+    ungrouped.sort();
+    assert_eq!(ungrouped, [("t-hero".into(), None), ("t-idle".into(), None)]);
 }

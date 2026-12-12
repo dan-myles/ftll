@@ -66,6 +66,7 @@ mod tests {
 
     fn view() -> ThreadView {
         let thread = Thread {
+            group: None,
             id: "t1".into(),
             project: "p1".into(),
             title: "T".into(),

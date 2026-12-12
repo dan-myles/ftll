@@ -460,6 +460,22 @@ impl<B: Backend> Orchestrator<B> {
                 })
                 .await
             }
+            // Thread groups (N1): a name, or none; the same one again changes nothing.
+            Command::ThreadGroupSet { thread, group } => {
+                let group = match group {
+                    Some(name) => ftll_protocol::sidebar::group_name(&name).map_err(bad_request)?,
+                    None => None,
+                };
+                self.with(move |inner, live| {
+                    let events = if load(inner, &thread)?.group == group {
+                        Vec::new()
+                    } else {
+                        vec![Event::ThreadGroupSet { thread, group }]
+                    };
+                    commit(inner, live, request, events, Reply::Accepted)
+                })
+                .await
+            }
             Command::ThreadDelete { thread } => self.delete(request, thread).await,
             Command::ThreadFork { thread, item } => self.fork(request, thread, item).await,
             Command::ThreadSearch {
@@ -1028,6 +1044,7 @@ mod tests {
 
     fn thread(id: &str, shelf: Shelf, status: ThreadStatus, updated_at: Millis) -> Thread {
         Thread {
+            group: None,
             runtime_mode: Default::default(),
             grants: Vec::new(),
             project_config: true,

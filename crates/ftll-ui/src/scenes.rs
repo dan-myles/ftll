@@ -400,6 +400,8 @@ pub const SCENES: &[Scene] = &[
     ("snooze-custom-refused", crate::organize::scenes::snooze_refused),
     ("thread-copy-menu", crate::organize::scenes::copy_menu),
     ("sidebar-working", crate::organize::scenes::working),
+    ("sidebar-groups", crate::organize::scenes::groups),
+    ("group-dialog", crate::organize::scenes::group_dialog),
     // New and publish (N1)
     ("new-project", crate::create::scenes::new_project),
     ("publish", crate::create::scenes::publish),
@@ -463,6 +465,7 @@ pub(crate) fn scene_thread(id: &str, project: &str, title: &str, status: ThreadS
 
 pub(crate) fn thread(id: &str, project: &str, title: &str, status: ThreadStatus) -> Thread {
     Thread {
+        group: None,
         id: id.into(),
         project: project.into(),
         title: title.into(),

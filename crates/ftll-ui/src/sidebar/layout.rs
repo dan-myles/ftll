@@ -19,12 +19,24 @@ use super::{Sidebar, View};
 pub const WORKING: &str = "Working";
 
 /// Whether `thread` lists in the Working section: it is on, threads group by project, and the
-/// thread is unpinned with its agent working (not waiting on you).
+/// thread is unpinned with its agent working (not waiting on you). A thread in a named group
+/// stays with its group.
 pub fn working(sidebar: &Sidebar, thread: &Thread) -> bool {
     sidebar.working
+        && thread.group.is_none()
         && sidebar.grouping == Grouping::Project
         && thread.sidebar.shelf == Shelf::Active
         && thread.status == ThreadStatus::Running
+}
+
+// Thread groups (N1)
+/// Whether `thread` lists away from its project's header: in a named group or in Working, by
+/// project, on its open shelves.
+pub fn away_from_project(sidebar: &Sidebar, thread: &Thread) -> bool {
+    working(sidebar, thread)
+        || (sidebar.grouping == Grouping::Project
+            && thread.group.is_some()
+            && matches!(thread.sidebar.shelf, Shelf::Active | Shelf::Pinned))
 }
 
 /// The collapsible lists at the end of the threads.
@@ -86,6 +98,9 @@ pub enum Of<'a> {
     // Working section (N1)
     /// Unpinned threads whose agent is working, from every project.
     Working,
+    // Thread groups (N1)
+    /// A named group's open threads, from any project or machine.
+    Named(&'a str),
 }
 
 /// One group of threads under its header: pinned first, then the rest by place.
@@ -105,6 +120,8 @@ pub enum Head {
     When(When),
     // Working section (N1)
     Working,
+    // Thread groups (N1)
+    Named(String),
 }
 
 /// A group's header: what it gathers, how many threads, how many wait on you.
@@ -121,7 +138,7 @@ impl GroupHead {
         match &self.of {
             Head::Project { id, .. } => Some(id.clone()),
             Head::Scratch => Some(SCRATCH.into()),
-            Head::When(_) | Head::Working => None,
+            Head::When(_) | Head::Working | Head::Named(_) => None,
         }
     }
 
@@ -131,11 +148,17 @@ impl GroupHead {
             Head::Scratch => "Scratch".into(),
             Head::When(w) => w.title().into(),
             Head::Working => WORKING.into(),
+            Head::Named(name) => name.clone(),
         }
     }
 
     /// Its row's key: the project's, or the time's.
     pub fn key(&self) -> String {
+        // Thread groups (N1): a named group's own, so a group called Working or Today can't
+        // take another header's key.
+        if let Head::Named(name) = &self.of {
+            return format!("group-named-{}", name.to_lowercase().replace(' ', "-"));
+        }
         match self.id() {
             Some(id) => format!("project-header-{id}"),
             None => format!("group-{}", self.title().to_lowercase()),
@@ -155,6 +178,7 @@ impl Group<'_> {
                 Of::Scratch => Head::Scratch,
                 Of::When(w) => Head::When(w),
                 Of::Working => Head::Working,
+                Of::Named(name) => Head::Named(name.to_owned()),
             },
             len: self.len(),
             waiting: self
@@ -171,7 +195,7 @@ impl Group<'_> {
         match self.of {
             Of::Project(p) => Some(p.id.clone()),
             Of::Scratch => Some(SCRATCH.into()),
-            Of::When(_) | Of::Working => None,
+            Of::When(_) | Of::Working | Of::Named(_) => None,
         }
     }
 
@@ -181,6 +205,7 @@ impl Group<'_> {
             Of::Scratch => "Scratch".into(),
             Of::When(w) => w.title().into(),
             Of::Working => WORKING.into(),
+            Of::Named(name) => name.to_owned(),
         }
     }
 
@@ -268,12 +293,51 @@ impl<'a> Layout<'a> {
         settled.sort_by(newest);
 
         let mut groups = Vec::new();
+        // Projects whose threads list elsewhere (in a group, or Working): one left with none
+        // under it has no header (N1).
+        let mut gone_elsewhere: std::collections::HashSet<&ProjectId> = std::collections::HashSet::new();
+        // Thread groups (N1): by project, a group's open threads gather under its name, before
+        // the Working section and the projects; pinned ones first. A grouped thread that works
+        // stays with its group.
+        if sidebar.grouping == Grouping::Project {
+            let mut named: std::collections::BTreeMap<String, (&str, Vec<&Thread>, Vec<&Thread>)> =
+                std::collections::BTreeMap::new();
+            let mut rest = Vec::with_capacity(listed.len());
+            for thread in listed {
+                match thread.group.as_deref() {
+                    Some(name) => {
+                        gone_elsewhere.insert(&thread.project);
+                        let entry =
+                            named
+                                .entry(name.to_lowercase())
+                                .or_insert((name, Vec::new(), Vec::new()));
+                        if thread.sidebar.shelf == Shelf::Pinned {
+                            entry.1.push(thread);
+                        } else {
+                            entry.2.push(thread);
+                        }
+                    }
+                    None => rest.push(thread),
+                }
+            }
+            listed = rest;
+            for (_, (name, mut pinned, mut threads)) in named {
+                pinned.sort_by(by_place);
+                threads.sort_by(by_place);
+                groups.push(Group {
+                    of: Of::Named(name),
+                    pinned,
+                    threads,
+                });
+            }
+        }
         // Working section (N1): by project, unpinned threads whose agent works gather first, and
         // go back to their project when they finish, fail or need you.
         if sidebar.working && sidebar.grouping == Grouping::Project {
             let (mut busy, rest): (Vec<&Thread>, Vec<&Thread>) =
                 listed.into_iter().partition(|t| working(sidebar, t));
             listed = rest;
+            gone_elsewhere.extend(busy.iter().map(|t| &t.project));
             if !busy.is_empty() {
                 busy.sort_by(newest);
                 groups.push(Group {
@@ -301,6 +365,9 @@ impl<'a> Layout<'a> {
                 }
                 for project in &projects {
                     let (mut pinned, mut threads) = by.remove(&project.id).unwrap_or_default();
+                    if pinned.is_empty() && threads.is_empty() && gone_elsewhere.contains(&project.id) {
+                        continue;
+                    }
                     pinned.sort_by(by_place);
                     threads.sort_by(by_place);
                     groups.push(Group {
@@ -417,6 +484,7 @@ mod tests {
 
     fn thread(id: &str, project: &str, shelf: Shelf, rank: Option<u32>, updated_at: i64) -> Thread {
         Thread {
+            group: None,
             runtime_mode: Default::default(),
             grants: Vec::new(),
             project_config: true,

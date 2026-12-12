@@ -35,6 +35,7 @@ fn origin(threads: usize) -> ftll_store::Store {
     for n in 0..threads {
         events.push(Event::ThreadCreated {
             thread: Thread {
+                group: None,
                 id: format!("t{n}").as_str().into(),
                 project: "p".into(),
                 title: "New thread".into(),

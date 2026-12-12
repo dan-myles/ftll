@@ -105,6 +105,7 @@ fn title(n: usize) -> String {
 
 fn thread_meta(n: usize) -> Thread {
     Thread {
+        group: None,
         runtime_mode: Default::default(),
         grants: Vec::new(),
         project_config: true,

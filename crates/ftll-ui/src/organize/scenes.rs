@@ -67,3 +67,28 @@ pub fn working(s: &mut State) {
     }
     s.sidebar.working = true;
 }
+
+// Thread groups (N1)
+/// Two projects' threads in one group, above the projects.
+pub fn groups(s: &mut State) {
+    crate::scenes::streaming(s);
+    for thread in &mut s.store.shell.threads {
+        if ["t-sqlite", "t-copy"].contains(&thread.id.0.as_str()) {
+            thread.group = Some("Launch week".into());
+        }
+    }
+    // Set under the list the scene cached, as no event would: it is built again.
+    s.sidebar.list = Default::default();
+}
+
+/// Adding a thread to a group: the groups there are, and a new name.
+pub fn group_dialog(s: &mut State) {
+    groups(s);
+    for thread in &mut s.store.shell.threads {
+        if thread.id.0 == "t-proto" {
+            thread.group = Some("Docs".into());
+        }
+    }
+    s.sidebar.list = Default::default();
+    s.ask_group("t-stream".into());
+}
