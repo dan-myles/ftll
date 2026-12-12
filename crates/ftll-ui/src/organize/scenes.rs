@@ -56,3 +56,14 @@ pub fn copy_menu(s: &mut State) {
     menu.page = MenuPage::Copy;
     s.sidebar.menu = Some(menu);
 }
+
+// Working section (N1)
+/// The sidebar with the Working section on: two projects' running threads at the top.
+pub fn working(s: &mut State) {
+    // The streaming scene's open thread works, beside a working thread in another project.
+    crate::scenes::streaming(s);
+    if let Some(copy) = s.store.shell.threads.iter_mut().find(|t| t.id.0 == "t-copy") {
+        copy.status = ftll_protocol::ThreadStatus::Running;
+    }
+    s.sidebar.working = true;
+}

@@ -248,3 +248,97 @@ fn the_palettes_install_asks_the_device_and_says_what_it_did() {
             .is_some_and(|n| n.starts_with("Installed the ftll command"))
     );
 }
+
+// Working section (N1)
+#[test]
+fn working_threads_gather_at_the_top_and_go_back_when_they_stop() {
+    use crate::sidebar::layout::{Layout, Of};
+    use ftll_client::{Topic, Update};
+    use ftll_protocol::{Event, EventRecord, Seq, StreamItem, ThreadStatus};
+
+    fn working(rt: &Runtime<State>) -> Vec<String> {
+        let layout = Layout::new(&rt.state.store.shell, &rt.state.sidebar);
+        layout
+            .groups
+            .iter()
+            .filter(|g| matches!(g.of, Of::Working))
+            .flat_map(|g| g.threads.iter().map(|t| t.id.to_string()))
+            .collect()
+    }
+
+    let (mut rt, _) = runtime();
+    assert!(rt.find("group-working").is_none(), "off by default");
+    rt.update(|s: &mut State, _| s.sidebar.working = true);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("group-working").is_some());
+    assert_eq!(
+        working(&rt),
+        ["t-run", "t-rune"],
+        "running threads from every project, a waiting one stays"
+    );
+    assert!(rt.find("row-thread-t-run").is_some());
+    // Rows from several projects say which, only here.
+    let projects: Vec<(String, String)> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| Some((e.test_id?.strip_prefix("working-project-")?.to_owned(), e.text?)))
+        .collect();
+    assert_eq!(
+        projects,
+        [("t-run".into(), "ftll".into()), ("t-rune".into(), "rune".into())]
+    );
+
+    // One stops: a shell event, as the list sees it, and it is back in its project.
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(900),
+                at: 900,
+                event: Event::ThreadStatusChanged {
+                    thread: "t-run".into(),
+                    status: ThreadStatus::Idle,
+                },
+            }),
+        });
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(working(&rt), ["t-rune"]);
+    let index = crate::sidebar::list::index(&rt.state);
+    let working_rows: Vec<String> = index.order.iter().map(|t| t.to_string()).collect();
+    assert_eq!(
+        working_rows.first().map(String::as_str),
+        Some("t-rune"),
+        "the list itself moved it"
+    );
+
+    // One starts waiting on you: it leaves Working for its project. (The kept-list simulation in
+    // `sidebar::tests` covers the same move on Q2's keep-the-list path.)
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(901),
+                at: 901,
+                event: Event::ThreadStatusChanged {
+                    thread: "t-rune".into(),
+                    status: ThreadStatus::NeedsApproval,
+                },
+            }),
+        });
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(working(&rt).is_empty());
+    assert!(
+        crate::sidebar::list::index(&rt.state)
+            .keys
+            .iter()
+            .all(|k| k != "row-group-working"),
+        "the list dropped the Working section"
+    );
+
+    // By time there's no Working section.
+    rt.update(|s: &mut State, _| s.sidebar.grouping = crate::sidebar::layout::Grouping::Time);
+    rt.frame(1.0 / 60.0);
+    assert!(working(&rt).is_empty());
+}

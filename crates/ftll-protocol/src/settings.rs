@@ -357,6 +357,20 @@ pub static DEFS: &[Def] = &[
         reach: Reach::App,
         words: "sort order sidebar",
     },
+    // Working section (N1)
+    Def {
+        key: "threads.working",
+        page: Page::Threads,
+        section: "Sidebar",
+        title: "Working section",
+        about: "Threads whose agent is working gather at the top, and go back to their project when they finish, fail or need you. Grouped by project only.",
+        control: Control::Toggle,
+        default: Default::Bool(false),
+        scope: Scope::Device,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "running busy active sidebar section",
+    },
     Def {
         key: "threads.settle_days",
         page: Page::Threads,

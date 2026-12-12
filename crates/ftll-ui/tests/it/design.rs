@@ -274,7 +274,8 @@ fn sidebar_rows_line_up() {
             }
             let sections = [
                 ("swarms-heading", "orchestrator-"),
-                ("projects-heading", "project-header-"),
+                // A project's header, or a group's (by time, and the Working section, N1).
+                ("projects-heading", "project-header-|group-"),
             ];
             for p in render::section_gaps(&els, &sections) {
                 problems.push(format!("{scene}: {p}"));

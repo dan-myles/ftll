@@ -397,6 +397,14 @@ impl State {
             "time" => Grouping::Time,
             _ => Grouping::Project,
         };
+        // Working section (N1)
+        self.sidebar.working = self
+            .settings
+            .device
+            .resolve("threads.working", None, None)
+            .value
+            .as_bool()
+            .unwrap_or(false);
         let split = text(self, "diffs.layout") == "split";
         self.set_split(split);
     }

@@ -124,6 +124,8 @@ pub struct Sidebar {
     // Design hill-climb
     /// How the threads are grouped. Lasts as long as the window.
     pub grouping: layout::Grouping,
+    /// Working section (N1): running threads gather at the top. A device setting.
+    pub working: bool,
     /// The time rows measure "ago" from, in ms; `None` reads the clock. Scenes and tests set it.
     pub clock: Option<i64>,
     /// The rail's destination.
@@ -496,6 +498,8 @@ fn version(s: &State, th: &Theme) -> u64 {
         sidebar.pane as u8,
         &sidebar.renaming,
         sidebar.grouping,
+        // Working section (N1)
+        sidebar.working,
         sidebar.view,
         sidebar.clock,
         s.orchestrators.len(),

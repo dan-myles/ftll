@@ -143,6 +143,8 @@ pub fn structure(s: &State) -> u64 {
         folds,
         folded,
         sidebar.grouping,
+        // Working section (N1)
+        sidebar.working,
         sidebar.view,
         sidebar.section_style,
         // Rows' heights are kept in the list.
@@ -189,14 +191,30 @@ struct Shape {
     hidden: bool,
     height: u32,
     when: Option<layout::When>,
+    // Working section (N1): a thread starting or ending work moves between it and its project.
+    working: bool,
 }
 
 impl Shape {
     /// Whether the thread sits where it did in the list, waiting on you or not: only whether it
     /// waits (or failed) and with it its row's height changed.
     fn alike(&self, other: &Shape) -> bool {
-        (&self.project, self.shelf, self.rank, self.hidden, self.when)
-            == (&other.project, other.shelf, other.rank, other.hidden, other.when)
+        // Working section (N1): starting to wait on you takes a thread out of Working.
+        (
+            &self.project,
+            self.shelf,
+            self.rank,
+            self.hidden,
+            self.when,
+            self.working,
+        ) == (
+            &other.project,
+            other.shelf,
+            other.rank,
+            other.hidden,
+            other.when,
+            other.working,
+        )
     }
 }
 
@@ -229,6 +247,7 @@ fn shape(s: &State, t: &Thread) -> Shape {
         hidden: s.sidebar.hidden.contains(&t.id),
         height: threads::row_height(s, t).to_bits(),
         when: (s.sidebar.grouping == Grouping::Time).then(|| layout::When::of(s.sidebar.now(), t.updated_at)),
+        working: layout::working(&s.sidebar, t),
     }
 }
 
@@ -799,7 +818,7 @@ fn build(s: &State, version: u64, previous: Option<&Index>) -> Index {
     if layout.projects.is_empty() {
         push(&mut index, Item::NoProjects, "row-no-projects".into());
     }
-    let drags = |head: &layout::GroupHead| !matches!(head.of, Head::When(_));
+    let drags = |head: &layout::GroupHead| !matches!(head.of, Head::When(_) | Head::Working);
     for (g, group) in layout.groups.iter().enumerate() {
         let head = group.head();
         let collapsed = head.id().is_some_and(|id| s.sidebar.collapsed.contains(&id));
@@ -866,7 +885,7 @@ impl Index {
             Item::Header { head, first } => {
                 let top = if *first { 0.0 } else { space::X4 };
                 top + match self.heads[*head].of {
-                    Head::When(_) => size::ROW,
+                    Head::When(_) | Head::Working => size::ROW,
                     _ => projects::HEADER,
                 }
             }
@@ -964,6 +983,8 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
                 s.sidebar.clock,
                 s.sidebar.bare,
                 theme::key(th),
+                // Working section (N1): its rows say their project.
+                layout::working(&s.sidebar, thread),
             );
             let last = *n + 1 == ids.len();
             memo(key, version, || {

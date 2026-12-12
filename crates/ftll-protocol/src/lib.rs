@@ -211,7 +211,8 @@ use serde::{Deserialize, Serialize};
 /// (`Reply::Published`) and `git.publish_owners` (`Reply::PublishOwners`).
 /// 61: issues (N3): `issue.list`, `issue.view`, `issue.act` and `issue.link` with their replies,
 /// `Thread::issue` and the `thread.issue_set` event.
-pub const PROTOCOL_VERSION: u32 = 61;
+/// 62: N1, the device setting `threads.working` (the sidebar's Working section).
+pub const PROTOCOL_VERSION: u32 = 62;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

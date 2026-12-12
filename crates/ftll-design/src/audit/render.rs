@@ -643,7 +643,7 @@ fn family_aligned(elements: &[ElementInfo], trace: &str, trailing: bool) -> Vec<
 
 /// The sidebar's sections open alike: the gap from each section's header (`*-heading`) to its
 /// first row is one size (`size::SECTION_GAP`), to within half a point. `sections` pairs each
-/// header's key with the key prefix its rows carry.
+/// header's key with the key prefix its rows carry, or alternatives as `a|b`.
 pub fn section_gaps(elements: &[ElementInfo], sections: &[(&str, &str)]) -> Vec<Problem> {
     let mut out = Vec::new();
     for (heading, rows) in sections {
@@ -653,7 +653,13 @@ pub fn section_gaps(elements: &[ElementInfo], sections: &[(&str, &str)]) -> Vec<
         let bottom = h.rect[1] + h.rect[3];
         let first = elements
             .iter()
-            .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with(*rows)) && e.rect[1] >= bottom - 0.5)
+            // `rows` may name alternatives, `a|b`: the first row is whichever comes first.
+            .filter(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| rows.split('|').any(|p| k.starts_with(p)))
+                    && e.rect[1] >= bottom - 0.5
+            })
             .map(|e| e.rect[1])
             .fold(f32::INFINITY, f32::min);
         if !first.is_finite() {

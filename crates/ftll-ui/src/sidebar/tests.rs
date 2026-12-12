@@ -929,7 +929,8 @@ fn motion_after_shell_events_over_a_huge_sidebar_stays_under_2_ms() {
 /// lifts it to the top of its section moves its row in the list (Q2): random
 /// runs, statuses, titles and unread marks on threads at the top, at the top of a group and
 /// anywhere, with clocks that sometimes run back, over both views and both groupings with the
-/// folds open. After every event the list must be the one a build from scratch makes, and a third
+/// folds open, and with the Working section on and off (N1). After every event the list must be
+/// the one a build from scratch makes, and a third
 /// or more of the events on the thread on top must keep it (half of the random statuses here move
 /// a thread into or out of the Inbox, which a real stream does far less).
 #[test]
@@ -993,6 +994,9 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
                 thread.sidebar.shelf = Shelf::Snoozed { until: None };
             }
         }
+        // Working section (N1): on for some seeds, where a thread starting, stopping or starting
+        // to wait on you moves between it and its project.
+        s.sidebar.working = (seed / 2) % 2 == 1;
         // The shelves were set under the list `big_shell` cached: it is built again.
         s.sidebar.list = Default::default();
         if (seed / 4) % 2 == 0 {

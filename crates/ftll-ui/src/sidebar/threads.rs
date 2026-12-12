@@ -206,7 +206,8 @@ fn away_machine(s: &State, thread: &Thread) -> Option<String> {
 
 /// What a row's second line says, left to right, before the time at its right end: the pull
 /// request when there is one, the worktree, the state in words for what needs you, and the
-/// machine when it isn't home. Never the project, which the group's header says.
+/// machine when it isn't home. Not the project, which the group's header says, except in the
+/// Working section, which gathers threads from every project.
 fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
     let item = |glyph: &'static rune::Icon, words: String, label: String| {
         row()
@@ -219,6 +220,15 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
             .child(text::clipped(th, words, text::FIGURE).color(th.ink3).shrink())
     };
     let mut items = Vec::new();
+    // Working section (N1): which project, first.
+    if let Some(project) = working_project(s, thread) {
+        items.push(
+            text::clipped(th, project, text::FIGURE)
+                .color(th.ink3)
+                .shrink()
+                .test_id(format!("working-project-{}", thread.id)),
+        );
+    }
     if let Some(pr) = pr_of(thread) {
         items.push(parts::pr_badge(th, &pr));
     }
@@ -281,8 +291,29 @@ pub enum Bare {
 }
 
 /// Whether the row's second line has something to say besides the time.
+// Working section (N1)
+/// The project a row in the Working section names, which no header above it does.
+fn working_project(s: &State, thread: &Thread) -> Option<String> {
+    if !super::layout::working(&s.sidebar, thread) {
+        return None;
+    }
+    s.store
+        .shell
+        .projects
+        .iter()
+        .find(|p| p.id == thread.project)
+        .map(|p| {
+            if p.sidebar.scratch {
+                "Scratch".to_owned()
+            } else {
+                p.name.clone()
+            }
+        })
+}
+
 fn has_meta(s: &State, thread: &Thread) -> bool {
-    thread.pr.is_some()
+    super::layout::working(&s.sidebar, thread)
+        || thread.pr.is_some()
         || thread.workspace.as_ref().is_some_and(|w| w.worktree)
         || Glance::of(thread).is_some_and(|g| g.words().is_some())
         || away_machine(s, thread).is_some()
@@ -295,7 +326,7 @@ fn two_lines(s: &State, thread: &Thread) -> bool {
 
 /// The row for `thread`, at `index` in `section` (the ids a drag reorders among; empty for rows
 /// that don't reorder).
-/// A row never names its project: the section header it sits under does.
+/// A row names its project only in the Working section; elsewhere the header above it does.
 pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>, index: usize) -> El {
     let selected = s.selected.as_ref() == Some(&thread.id);
     let glance = Glance::of(thread);

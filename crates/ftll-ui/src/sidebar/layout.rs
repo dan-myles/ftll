@@ -9,10 +9,23 @@
 use std::collections::HashMap;
 
 use ftll_client::Shell;
-use ftll_protocol::{Project, ProjectId, Shelf, Thread, ThreadId};
+use ftll_protocol::{Project, ProjectId, Shelf, Thread, ThreadId, ThreadStatus};
 
 use super::threads::Glance;
 use super::{Sidebar, View};
+
+// Working section (N1)
+/// The Working section's title.
+pub const WORKING: &str = "Working";
+
+/// Whether `thread` lists in the Working section: it is on, threads group by project, and the
+/// thread is unpinned with its agent working (not waiting on you).
+pub fn working(sidebar: &Sidebar, thread: &Thread) -> bool {
+    sidebar.working
+        && sidebar.grouping == Grouping::Project
+        && thread.sidebar.shelf == Shelf::Active
+        && thread.status == ThreadStatus::Running
+}
 
 /// The collapsible lists at the end of the threads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -70,6 +83,9 @@ pub enum Of<'a> {
     /// Threads in scratch folders.
     Scratch,
     When(When),
+    // Working section (N1)
+    /// Unpinned threads whose agent is working, from every project.
+    Working,
 }
 
 /// One group of threads under its header: pinned first, then the rest by place.
@@ -87,6 +103,8 @@ pub enum Head {
     Project { id: ProjectId, name: String },
     Scratch,
     When(When),
+    // Working section (N1)
+    Working,
 }
 
 /// A group's header: what it gathers, how many threads, how many wait on you.
@@ -103,7 +121,7 @@ impl GroupHead {
         match &self.of {
             Head::Project { id, .. } => Some(id.clone()),
             Head::Scratch => Some(SCRATCH.into()),
-            Head::When(_) => None,
+            Head::When(_) | Head::Working => None,
         }
     }
 
@@ -112,6 +130,7 @@ impl GroupHead {
             Head::Project { name, .. } => name.clone(),
             Head::Scratch => "Scratch".into(),
             Head::When(w) => w.title().into(),
+            Head::Working => WORKING.into(),
         }
     }
 
@@ -135,6 +154,7 @@ impl Group<'_> {
                 },
                 Of::Scratch => Head::Scratch,
                 Of::When(w) => Head::When(w),
+                Of::Working => Head::Working,
             },
             len: self.len(),
             waiting: self
@@ -151,7 +171,7 @@ impl Group<'_> {
         match self.of {
             Of::Project(p) => Some(p.id.clone()),
             Of::Scratch => Some(SCRATCH.into()),
-            Of::When(_) => None,
+            Of::When(_) | Of::Working => None,
         }
     }
 
@@ -160,6 +180,7 @@ impl Group<'_> {
             Of::Project(p) => p.name.clone(),
             Of::Scratch => "Scratch".into(),
             Of::When(w) => w.title().into(),
+            Of::Working => WORKING.into(),
         }
     }
 
@@ -247,6 +268,21 @@ impl<'a> Layout<'a> {
         settled.sort_by(newest);
 
         let mut groups = Vec::new();
+        // Working section (N1): by project, unpinned threads whose agent works gather first, and
+        // go back to their project when they finish, fail or need you.
+        if sidebar.working && sidebar.grouping == Grouping::Project {
+            let (mut busy, rest): (Vec<&Thread>, Vec<&Thread>) =
+                listed.into_iter().partition(|t| working(sidebar, t));
+            listed = rest;
+            if !busy.is_empty() {
+                busy.sort_by(newest);
+                groups.push(Group {
+                    of: Of::Working,
+                    pinned: Vec::new(),
+                    threads: busy,
+                });
+            }
+        }
         match sidebar.grouping {
             Grouping::Project => {
                 let mut by: HashMap<&ProjectId, (Vec<&Thread>, Vec<&Thread>)> = HashMap::new();
