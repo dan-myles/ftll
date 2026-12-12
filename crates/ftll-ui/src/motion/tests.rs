@@ -668,6 +668,23 @@ fn the_common_moments_spring_without_snapping() {
         }),
         // F6 (N2): focus moves region to region, the ring with it.
         ("hill", "f6", |s, tx| crate::a11y::step_region(s, tx, 1)),
+        // Self-update (U6): a machine's Update becoming Updating, and back.
+        ("machines-update", "updating", |s, _| {
+            let behind: Vec<_> = crate::machines::fleet(s)
+                .map(|f| {
+                    f.machines
+                        .iter()
+                        .filter(|m| crate::machines::update::behind(s, &m.machine))
+                        .map(|m| m.machine.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(id) = behind.first()
+                && s.machines.updating.remove(id).is_none()
+            {
+                s.machines.updating.insert(id.clone(), false);
+            }
+        }),
         ("pulls-merge", "delete-branch", |s, _| {
             if let Some(ask) = &mut s.pulls.merge {
                 ask.delete_branch = !ask.delete_branch;
