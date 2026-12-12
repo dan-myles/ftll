@@ -1975,6 +1975,94 @@ mod actions {
         daemon.stop();
     }
 
+    // Pull requests (N3)
+    /// The Pull requests screen's reads against GitHub itself, through the real `gh` signed in
+    /// on this machine: the merged pull requests of the clone at `FTLL_GH_READ_REPO`, the newest
+    /// one's page and its diff. Read-only: it never sends `pr.act`. Run it by hand with
+    /// `FTLL_GH_READ_REPO=<a clone> cargo test -p ftll-satellite --test it
+    /// git::actions::real_gh_reads_pull_requests_read_only -- --ignored --nocapture`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "talks to GitHub; set FTLL_GH_READ_REPO to a clone (read-only)"]
+    async fn real_gh_reads_pull_requests_read_only() {
+        use ftll_protocol::pulls::{self, Filter};
+        let Some(clone) = std::env::var_os("FTLL_GH_READ_REPO") else {
+            panic!("set FTLL_GH_READ_REPO");
+        };
+        let data = tempfile::tempdir().unwrap();
+        let daemon = daemon(data.path(), Path::new("gh")).await;
+        let mut client = Client::connect(daemon.addr).await;
+        let project = project(&mut client, Path::new(&clone)).await.id;
+        let listed = client
+            .command(Command::Pulls(pulls::Command::List {
+                project: project.clone(),
+                filter: Filter::Closed,
+                query: "is:merged".into(),
+                limit: 5,
+            }))
+            .await;
+        let Ok(Reply::Pulls(pulls::Reply::List { rows, me })) = listed else {
+            panic!("{listed:?}")
+        };
+        println!("pr.list closed is:merged, signed in as {me:?}:");
+        for r in &rows {
+            println!(
+                "  #{} {:?} {:?} by {:?}, {} into {}, +{} -{}, checks {:?}, labels {:?}",
+                r.number,
+                r.title,
+                r.state,
+                r.author,
+                r.head,
+                r.base,
+                r.additions,
+                r.deletions,
+                r.checks,
+                r.labels.iter().map(|l| l.name.as_str()).collect::<Vec<_>>()
+            );
+        }
+        let number = rows.first().expect("a merged pull request").number;
+        assert!(rows.iter().all(|r| r.state == PrState::Merged));
+        let viewed = client
+            .command(Command::Pulls(pulls::Command::View {
+                project: project.clone(),
+                number,
+            }))
+            .await;
+        let Ok(Reply::Pulls(pulls::Reply::View { view })) = viewed else {
+            panic!("{viewed:?}")
+        };
+        println!(
+            "pr.view #{number}: {:?} at {}, mergeable {:?}, {} checks, {} remarks, {} files, review {:?}, \
+             body {} chars, me {:?}",
+            view.row.title,
+            view.head_oid,
+            view.mergeable,
+            view.checks.len(),
+            view.remarks.len(),
+            view.files.len(),
+            view.row.review,
+            view.body.len(),
+            view.me
+        );
+        for f in view.files.iter().take(5) {
+            println!("  {:?} {} +{} -{}", f.change, f.path, f.additions, f.deletions);
+        }
+        assert_eq!(view.row.number, number);
+        assert!(!view.head_oid.is_empty());
+        let diffed = client
+            .command(Command::Pulls(pulls::Command::Diff { project, number }))
+            .await;
+        let Ok(Reply::Pulls(pulls::Reply::Diff { files, cut })) = diffed else {
+            panic!("{diffed:?}")
+        };
+        let inline = files.iter().filter(|f| f.patch.is_some()).count();
+        println!(
+            "pr.diff #{number}: {} files, {inline} with their patch inline, cut {cut}",
+            files.len()
+        );
+        assert!(!files.is_empty());
+        daemon.stop();
+    }
+
     /// Against GitHub itself, through the real `gh` signed in on this machine. Run it by hand with
     /// `FTLL_GH_TEST_REPO` set to a clone of a throwaway repository of your own (never a real
     /// project): it reads that repository's pull request 1, read-only.
