@@ -1,17 +1,6 @@
-//! Lookout's thread controls. The dish signs an agent's work. A file's tiny
-//! histogram shows the split between additions and deletions, never an estimate.
+//! Thread messages, change counts and composer controls.
 use crate::theme::{Theme, glass, radius, size, space, text};
-use rune::{Color, El, Shape, canvas, el, row};
-
-/// A stepped silhouette of the dish on the ridge, drawn on a ten-pixel grid.
-pub fn dish(ink: Color) -> El {
-    const DISH: &str = "M0 1h1v1h1v1h1v1h1v1h1v1h1v1H3V6H2V5H1V4H0Z
-        M3 7h2v1H3Z M2 8h1v1H2Z M5 8h1v1H5Z M1 9h6v1H1Z
-        M5 2h1v1H5Z M6 1h1v1H6Z M7 0h2v2H7Z";
-    canvas(Shape::new().view_box(10.0, 10.0).fill_svg(DISH, ink))
-        .role("presentation")
-        .size(space::X5, space::X5)
-}
+use rune::{El, el, row};
 
 /// A prompt on the right keeps the square corner pointing at its author.
 pub fn message(th: &Theme, e: El) -> El {

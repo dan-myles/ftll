@@ -295,7 +295,7 @@ fn the_action_changes_without_double_lettering_or_shifting_the_sweep() {
         let mut rt = open(crate::scenes::motion::thread, reduced);
         rt.frame(0.);
         let anchors =
-            |rt: &Runtime<State>| ["live-dish", "dither-1000"].map(|key| rt.presented(key).unwrap().0[0]);
+            |rt: &Runtime<State>| ["live-mark", "dither-1000"].map(|key| rt.presented(key).unwrap().0[0]);
         let start = anchors(&rt);
         let mut writing = false;
         let mut working = false;

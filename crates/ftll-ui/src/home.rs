@@ -94,7 +94,10 @@ fn contact(s: &State, th: &Theme) -> El {
         .w_full()
         .max_w(size::MEASURE)
         .gap(space::X3)
-        .child(parts::dish(if failed { th.ink3 } else { th.action }))
+        .child(icon::icon(
+            &icon::SERVER,
+            if failed { th.ink3 } else { th.action },
+        ))
         .child(text::para(th, title, text::TITLE).color(th.ink).wrap_anywhere());
     if failed {
         let reason = match &s.store.connection {

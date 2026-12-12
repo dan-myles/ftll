@@ -588,7 +588,7 @@ fn transcript(s: &State, th: &Theme) -> El {
         )
 }
 
-/// The dish and sweep stay in place as the action changes. Only the sweep
+/// The mark and sweep stay in place as the action changes. Only the sweep
 /// needs rebuilding at the activity clock's cadence.
 fn live(s: &State, th: &Theme) -> El {
     let writing = s
@@ -613,7 +613,7 @@ fn live(s: &State, th: &Theme) -> El {
             row()
                 .center_y()
                 .gap(space::X2)
-                .child(parts::dish(th.live).key("live-dish"))
+                .child(parts::mark(th, theme::Status::Running).key("live-mark"))
                 .child(
                     text::line(th, label, text::UI_STRONG)
                         .key("live-verb")

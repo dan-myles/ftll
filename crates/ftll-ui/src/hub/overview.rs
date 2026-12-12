@@ -99,13 +99,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         .pb(space::X4)
         .gap(space::X2)
         .border_sides(glass::BOTTOM, th.line)
-        .child(
-            row()
-                .gap(space::X2)
-                .center_y()
-                .child(parts::dish(th.action))
-                .child(text::line(th, th.tr("Goal"), text::SECTION).color(th.ink2)),
-        )
+        .child(text::line(th, th.tr("Goal"), text::SECTION).color(th.ink2))
         .child(match goal {
             Some(goal) => text::para(th, goal, text::READ_STRONG)
                 .key("hub-goal")

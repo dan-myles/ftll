@@ -488,11 +488,12 @@ pub fn turn_head(th: &Theme, run: &Run, open: bool, paused: bool) -> El {
     } else {
         head_label(th, run)
     };
-    let ink = match run.status {
-        RunStatus::Failed if paused => th.ink2,
-        RunStatus::Failed => th.fail,
-        RunStatus::Interrupted => th.ink3,
-        _ => th.action,
+    let mark = match run.status {
+        RunStatus::Failed if paused => icon::small(&icon::CLOCK, th.ink2),
+        RunStatus::Failed => parts::mark(th, Status::Failed),
+        RunStatus::Interrupted => parts::mark(th, Status::Offline).label(th.tr("Interrupted")),
+        RunStatus::Completed => parts::mark(th, Status::Done),
+        RunStatus::Running => parts::mark(th, Status::Running),
     };
     row()
         .key(format!("head-{}", run.id))
@@ -516,7 +517,7 @@ pub fn turn_head(th: &Theme, run: &Run, open: bool, paused: bool) -> El {
                     .radius(radius::CHIP),
                 th.hover,
             )
-            .child(parts::dish(ink))
+            .child(mark)
             .child(text::line(th, label, text::UI_STRONG).color(th.ink2))
             .child(chevron(th, open))
             .on_press_tx(move |s: &mut State, tx: &mut Tx| {

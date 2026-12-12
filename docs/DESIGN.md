@@ -237,7 +237,7 @@ a restart would try and how to prepare for it. A failed start still offers the i
 
 ### Home and Inbox
 
-Before the first project list arrives, show a still dish and the name of the commander.
+Before the first project list arrives, show the server icon and the commander’s name.
 After five seconds show the connection method and public address. Offer Try again and,
 where pairing is available, Connect to another commander. Automatic reconnects keep the same deadline.
 Only a confirmed empty list offers the folder picker. Keep a cached thread readable if
@@ -254,7 +254,7 @@ Keep the command, edit, or choices visible above the answer controls.
 
 ### Swarms and Board
 
-Name the swarm and its state in the window bar. Start the overview with the dish, Goal,
+Name the swarm and its state in the window bar. Start the overview with Goal,
 the goal in bold, then the number of agents and how many need a decision. Give the
 overview 23% of the window by default, between 280 and 340 pt. The user can adjust it.
 Use two lines for agents and wakes, with the result or machine on the second line.
@@ -308,9 +308,10 @@ Show Edit from here on hover. Leave 20 pt before the reply and 16 pt between its
 Adjacent tool calls share an edge. The space belongs to the lower row so a growing row
 above the viewport leaves the reader's position alone.
 
-The dish identifies agent activity. At the end of a streaming reply, pair it with the
-current action and the live sweep. A finished turn keeps the dish beside its elapsed time
-and the disclosure for the work. File changes share one list. Lead with the basename and
+At the end of a streaming reply, pair the pixel bars with the current action and the
+live sweep. A completed turn has a stepped check beside its elapsed time and disclosure.
+Use a clock at a usage limit, a dotted ring for an interruption and a cross for a failure.
+File changes share one list. Lead with the basename and
 give the folder less emphasis. Show exact signed counts beside eight cells showing their
 proportions. Keep at least one cell for each kind of change present.
 
@@ -463,7 +464,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | --- | --- | --- |
 | Sidebar rows | a new title (the agent naming a thread, a rename) cross-fades in place; status words cross-fade, new rows rise in, settled and snoozed rows fade as the rest close up, reorders slide, the section counts and the rail's Inbox count roll | `sidebar::list::row` (enter), `threads::row_for` (swap), `motion::count` |
 | Inbox | The count rolls as decisions arrive and leave. Consecutive requests share a frame. Its brackets and buttons follow the bottom edge while the question opens above them. The new controls take input at once. | `motion-inbox`, `approvals::card::frame`, `queue::view::decision` |
-| Transcript | Tool calls and replies open a row beneath the last message. Writing and Working share the width of the longer word. The verb changes in place while the dish stays still and the sweep continues. | `motion-thread`, `thread::live` |
+| Transcript | Tool calls and replies open a row beneath the last message. Writing and Working share the width of the longer word. The verb changes in place while the pixel bars stay still and the sweep continues. | `motion-thread`, `thread::live` |
 | Jump to latest | The button rises above the composer on a solid backing and wipes shut towards it. The transcript keeps its height and scroll anchor. | `thread::footer`, `widgets::above_composer` |
 | Subagent card | When a card keeps its result visible, the result follows the prompt as it unfolds. The prompt clears as its slot closes so the two lines never cross. The space between them folds with the prompt. | `thread::items::subagent`, `fold_glide` on `SNAP` |
 | Approvals | The card rises into place while the sweep rests. The settled line replaces it. The sweep returns when the commander reports that the agent has resumed. | `motion-approval`, `approvals::card::settled` |
