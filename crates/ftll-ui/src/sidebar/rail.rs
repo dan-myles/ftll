@@ -5,10 +5,34 @@ use rune::{Current, El, Tx, col, el};
 
 use super::View;
 use crate::app::State;
-use crate::theme::{Theme, glass, icon, motion, radius, size, space, text};
+use crate::theme::{Theme, icon, motion, radius, size, space, text};
 
 /// The Inbox count's capsule: as tall as a figure's line.
 const BADGE: f32 = text::FIGURE.line_height;
+
+/// Keep one highlight behind all five buttons, even on the long trip to Settings.
+fn selected(s: &State, th: &Theme, top: f32) -> El {
+    let x = (size::RAIL - size::ICON_BUTTON) / 2.;
+    let lit = el()
+        .key("rail-lit")
+        .size(size::ICON_BUTTON, size::ICON_BUTTON)
+        .radius(radius::CONTROL)
+        .fill(th.select)
+        .motion(motion::SNAP);
+    if s.sidebar.settings {
+        return lit.pin(Some(x), None, None, Some(space::X3));
+    }
+    let index = if s.machines.open {
+        3
+    } else {
+        match s.sidebar.view {
+            View::Inbox => 0,
+            View::Threads => 1,
+            View::Search => 2,
+        }
+    };
+    lit.absolute(x, top + index as f32 * (size::ICON_BUTTON + space::X1))
+}
 
 fn button(th: &Theme, s: &State, view: View, glyph: &'static rune::Icon, label: String) -> El {
     // Fleet UI: the Machines screen is the place showing while it is open.
@@ -31,11 +55,7 @@ fn button(th: &Theme, s: &State, view: View, glyph: &'static rune::Icon, label: 
     if on {
         base = base.current(Current::Page);
     }
-    let base = if on {
-        glass::lit(th, base)
-    } else {
-        motion::hover(base, th.hover)
-    };
+    let base = if on { base } else { motion::hover(base, th.hover) };
     let ink = if on { th.action } else { th.ink2 };
     base.child(icon::icon(glyph, ink))
         .on_press_tx(move |s: &mut State, tx: &mut Tx| s.show_view(view, tx))
@@ -46,20 +66,19 @@ fn button(th: &Theme, s: &State, view: View, glyph: &'static rune::Icon, label: 
 /// its hairline runs from the band down, clear of the traffic lights.
 /// `inbox` is [`super::list::waiting_on_you`]: what the badge counts.
 pub fn view(s: &State, th: &Theme, inbox: usize, bar: f32) -> El {
-    buttons(s, th, inbox)
+    buttons(s, th, inbox, bar + space::X1)
         .w(size::RAIL)
         .h_full()
         .fill(th.rail)
-        .pt(bar + space::X1)
         .child(el().absolute(size::RAIL - 1.0, bar).w(1.0).h_full().fill(th.line))
 }
 
 /// The same destinations remain reachable when the list folds away.
 pub fn chrome(s: &State, th: &Theme, inbox: usize) -> El {
-    buttons(s, th, inbox).w(size::RAIL).h_full().pt(space::X2)
+    buttons(s, th, inbox, space::X2).w(size::RAIL).h_full()
 }
 
-fn buttons(s: &State, th: &Theme, inbox: usize) -> El {
+fn buttons(s: &State, th: &Theme, inbox: usize, top: f32) -> El {
     let waiting = inbox;
     let inbox_label = match waiting {
         0 => th.tr("Inbox").to_owned(),
@@ -98,7 +117,7 @@ fn buttons(s: &State, th: &Theme, inbox: usize) -> El {
             .center()
             .radius(radius::CONTROL);
         let base = if settings_on {
-            glass::lit(th, base)
+            base
         } else {
             motion::hover(base, th.hover)
         };
@@ -109,10 +128,12 @@ fn buttons(s: &State, th: &Theme, inbox: usize) -> El {
         .on_press(|s: &mut State| s.toggle_settings())
     };
     col()
+        .pt(top)
         .pb(space::X3)
         .gap(space::X1)
         .items_center()
         .key("rail")
+        .child(selected(s, th, top))
         .child(inbox)
         .child(button(
             th,

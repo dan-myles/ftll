@@ -13,9 +13,10 @@
 //!   in ticks, like a terminal.
 //! - At rest, zero frames.
 //!
-//! A pixel element always means a machine thing. Slots never sit behind text you read: the
+//! A pixel field always means a machine thing. Fields never sit behind text you read: the
 //! rendered lint (`audit::render`) fails text over a slot unless an opaque surface lies between or
-//! the slot's hole covers it, and in-app slots together cover under 10% of the window.
+//! the slot's hole covers it, and in-app fields together cover under 10% of the window.
+//! The photo mask only covers the existing print with its own opaque panel colour.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -47,6 +48,8 @@ pub enum Mode {
     /// A Bayer landscape drifting one whole pixel at a time with the live tick: a swarm
     /// dreaming (consolidating its memory). Weather passing, never a crawl.
     Drift = 7,
+    /// A temporary mask in the panel colour, between the photograph and the sidebar rows.
+    PrintMask = 8,
 }
 
 impl Mode {
@@ -285,6 +288,8 @@ pub mod id {
     // Motion (A1)
     /// A swarm's dream: its drifting band.
     pub const DREAM: u32 = 50;
+    /// One reveal clock per photograph and colour scheme. Resizing never restarts it.
+    pub const PRINT: u32 = 60;
     /// Machine meters: `METER + n` for the nth machine, up to 64.
     pub const METER: u32 = 100;
     /// Texture previews: three.
@@ -294,6 +299,23 @@ pub mod id {
     /// The gallery's specimens.
     pub const SPECIMEN: u32 = 400;
     pub const HOST: u32 = 1000;
+}
+
+/// Uncover the prepared print on its first draw, including an unprompted worker wake.
+/// The mask only subtracts colour from the photo. It can never add ink behind a label.
+pub(super) fn resolve_print(th: &Theme, picture: super::backdrop::Picture, print: El) -> El {
+    if th.reduced_motion || th.solid || th.texture == Texture::Off {
+        return print;
+    }
+    let id = id::PRINT + 2 * picture as u32 + u32::from(th.dark);
+    let mask = Spec::new(Mode::PrintMask, th.panel, th.panel).reveal(th, motion::PRINT_REVEAL);
+    print.child(
+        slot(th, id, mask)
+            .absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .transition(rune::Transition::none()),
+    )
 }
 
 /// A dither slot showing `spec`, sized by its caller. `id` must be unique among slots on screen
@@ -309,9 +331,10 @@ pub fn slot(th: &Theme, slot_id: u32, spec: Spec) -> El {
         };
     };
     REGISTRY.with(|r| r.borrow_mut().insert(slot_id, spec));
-    let trace = match spec.place {
-        Place::App => TRACE,
-        Place::Onboarding => TRACE_ONBOARDING,
+    let trace = match (spec.mode, spec.place) {
+        (Mode::PrintMask, _) => "backdrop.mask",
+        (_, Place::App) => TRACE,
+        (_, Place::Onboarding) => TRACE_ONBOARDING,
     };
     let hole = (spec.hole[2] > 0.0 && spec.hole[3] > 0.0).then(|| {
         el().absolute(spec.hole[0], spec.hole[1])
@@ -397,6 +420,7 @@ pub struct Reveals {
     time: f64,
     born: HashMap<u32, f64>,
     seen: Vec<u32>,
+    print: Option<(u32, f64)>,
     animating: bool,
 }
 
@@ -413,6 +437,10 @@ impl Reveals {
     pub fn draw(&mut self, id: u32, reveal: f32) -> (f32, f32) {
         self.seen.push(id);
         let t0 = *self.born.entry(id).or_insert(self.time);
+        self.progress(t0, reveal)
+    }
+
+    fn progress(&mut self, t0: f64, reveal: f32) -> (f32, f32) {
         let age = (self.time - t0) as f32;
         let progress = if reveal > 0.0 {
             (age / reveal).clamp(0.0, 1.0)
@@ -423,6 +451,18 @@ impl Reveals {
             self.animating = true;
         }
         (age, progress)
+    }
+
+    /// Keep the current print across folding and reopening the sidebar. A different
+    /// photograph or theme gets a fresh start when its pixels first reach the GPU.
+    pub fn print(&mut self, id: u32, reveal: f32) -> (f32, f32) {
+        let (last, born) = self.print.get_or_insert((id, self.time));
+        if *last != id {
+            *last = id;
+            *born = self.time;
+        }
+        let t0 = *born;
+        self.progress(t0, reveal)
     }
 
     /// Ends the frame: slots not drawn forget their birth, so they reveal again if they return.
@@ -544,7 +584,15 @@ impl<S: 'static> Compositor<S> for Dither {
                 return;
             };
             let Some(spec) = specs.get(&site.mark) else { return };
-            let (age, progress) = reveals.draw(site.mark, spec.reveal);
+            let (age, progress) = if spec.mode == Mode::PrintMask {
+                let timing = reveals.print(site.mark, spec.reveal);
+                if timing.1 >= 1.0 {
+                    return;
+                }
+                timing
+            } else {
+                reveals.draw(site.mark, spec.reveal)
+            };
             // A drift that stopped holds the place its last tick left it at.
             let time = if spec.live || spec.mode == Mode::Drift {
                 (spec.tick as f64 / motion::LIVE_FPS) as f32

@@ -726,7 +726,7 @@ pub fn rail_button(s: &State, th: &Theme) -> El {
         .center()
         .radius(theme::radius::CONTROL);
     let base = if on {
-        glass::lit(th, base)
+        base
     } else {
         theme::motion::hover(base, th.hover)
     };

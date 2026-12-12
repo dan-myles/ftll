@@ -318,17 +318,22 @@ pub fn view_pixels(b: Backdrop, th: &Theme, height: f32, p: &Pixels) -> El {
     } else {
         height - h as f32 * px
     };
-    el().key("backdrop")
+    let print = el()
+        .key("backdrop")
         .role("presentation")
         .absolute(0.0, top)
         .size(w as f32 * px, h as f32 * px)
         .mark(super::frost::print_mark(p))
         .pixels(p)
         .opacity(if th.texture == super::Texture::Quiet {
-            0.45
+            super::dither::QUIET
         } else {
             1.0
-        })
+        });
+    match b {
+        Backdrop::Photo(picture) => super::dither::resolve_print(th, picture, print),
+        _ => print,
+    }
 }
 
 /// The picture with its material, as 8-bit sRGB RGBA, `w` by `h` picture pixels.

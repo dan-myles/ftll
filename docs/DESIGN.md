@@ -512,7 +512,8 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Palette, menus, sheets | Menus float in and out. Batch and project dialogs rise over a fading scrim. The closing wipe keeps the same frost until the sheet disappears. | `widgets::text_sheet` |
 | Onboarding | The drag strip follows the panel as the cover gives way to the steps. Going back brings Get started back at once. Each step rises 16 pt on `GLIDE` as the old step clears. The highlight slides to the next ledger row. Its second line cross-fades as the result comes in. | `motion::stage_in`, `onboarding::view::ledger` |
 | Home | a thread new to the home rises in; one that moves between sections (it starts waiting on you, it stops running) is one row flying to its new place: each section keys its own rows (`home-running-thread-…`) and the thread is matched, so the row leaving never shares a key with the row arriving; the headline's count rolls | `home::row_for`, `home::swarm_row`, `motion::count` |
-| Backdrop | unchanged: no life at rest. A drifting backdrop would burn frames for decoration; the dream band is where the machine layer is alive | |
+| Rail | The selection glides behind the five buttons and retargets on a second press. | `sidebar::rail::selected`, `SNAP` |
+| Backdrop | The panel tint lifts off the prepared photo in Bayer order over 400 ms. Changing the theme or photo starts a new reveal. Folding the list keeps the settled print. Reduce Motion shows the photo at once. | `dither::resolve_print`, `PRINT_REVEAL` |
 
 Left as they are, each with its reason (follow-ups):
 

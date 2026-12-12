@@ -59,6 +59,8 @@ pub const COUNT: f32 = 0.36;
 
 /// The mark resolving out of dither, seconds.
 pub const MARK_REVEAL: f32 = 1.1;
+/// The panel tint lifting off a prepared colour print, seconds.
+pub const PRINT_REVEAL: f32 = 0.4;
 /// A glyph or Bayer field arriving, seconds.
 pub const FIELD_REVEAL: f32 = 1.4;
 /// A card band's field arriving on a later onboarding step: shorter than the hero's.

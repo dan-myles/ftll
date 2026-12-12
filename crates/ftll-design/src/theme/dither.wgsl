@@ -1,4 +1,4 @@
-// FTLL dither. One fragment shader, eight modes, no textures, no buffers: everything arrives as
+// FTLL dither. One fragment shader, nine modes, no textures, no buffers: everything arrives as
 // immediates. Positions are snapped to device pixels so every dither pixel is a whole pixel.
 // Rune's `CLIP_WGSL` is prepended, so a slot is cut by its clip, soft edges and rounded corners
 // exactly as Rune cuts its own primitives.
@@ -309,6 +309,13 @@ fn shade(px: vec2<f32>, size_px: vec2<f32>) -> vec4<f32> {
         case 3u: { return progress(px, size_px); }
         case 4u: { return thinking(px, size_px); }
         case 7u: { return drift(px, size_px); }
+        case 8u: {
+            // One threshold per printed point. Overlap adjacent steps so the frost settles
+            // without flashing a high-contrast checkerboard under the rows.
+            let threshold = bayer8(vec2<u32>(floor(px / p.view.z)));
+            let phase = 1.4 * p.m.z - 0.2;
+            return out(p.c1.rgb, smoothstep(phase - 0.2, phase + 0.2, threshold));
+        }
         default: { return field(px, size_px); }
     }
 }

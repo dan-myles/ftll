@@ -1087,6 +1087,101 @@ fn the_common_moments_spring_without_snapping() {
 }
 
 #[test]
+fn a_ready_print_resolves_once_per_theme_and_never_under_reduced_motion() {
+    use crate::theme::dither::{self, Mode, Reveals};
+    let mut rt = open(crate::scenes::hill::hill, false);
+    let mask = |rt: &Runtime<State>| {
+        rt.instances.iter().find_map(|instance| {
+            let id = instance.effect_mark()?;
+            let spec = dither::registered(id)?;
+            (spec.mode == Mode::PrintMask).then_some((id, spec.reveal))
+        })
+    };
+    let mut clock = Reveals::default();
+    for dark in [true, false, true] {
+        rt.set_system_dark(dark);
+        rt.frame(0.);
+        let (id, duration) = mask(&rt).expect("the prepared print owns a reveal");
+        assert_eq!(duration, crate::theme::motion::PRINT_REVEAL);
+        for frame in 0..=60 {
+            clock.begin(1. / 120.);
+            let progress = clock.print(id, duration).1;
+            assert_eq!(progress == 0., frame == 0);
+            assert_eq!(clock.animating(), frame < 48);
+            clock.end();
+        }
+        clock.begin(1. / 120.);
+        clock.end();
+        clock.begin(1. / 120.);
+        assert_eq!(
+            clock.print(id, duration).1,
+            1.,
+            "folding the sidebar must not replay the print"
+        );
+        clock.end();
+    }
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    assert!(rt.find("backdrop").is_some());
+    assert_eq!(mask(&rt), None);
+    rt.set_system_reduced_transparency(true);
+    rt.frame(0.);
+    assert!(rt.find("backdrop").is_none());
+    assert_eq!(mask(&rt), None);
+}
+
+#[test]
+fn the_rail_highlight_retargets_in_flight_and_rests_on_the_selected_button() {
+    for reduced in [false, true] {
+        let mut rt = open(
+            |s| {
+                crate::scenes::projects(s);
+                s.appearance.look = crate::APP_LOOK;
+            },
+            reduced,
+        );
+        rt.frame(0.);
+        rt.settle_all();
+        let rect = |rt: &Runtime<State>, key: &str| rt.presented(key).unwrap().0;
+        let start = rect(&rt, "rail-lit");
+        assert_eq!(start, rect(&rt, "rail-threads"));
+        rt.click("rail-search");
+        for _ in 0..3 {
+            rt.frame(1. / 60.);
+        }
+        let search = rect(&rt, "rail-search");
+        let mid = rect(&rt, "rail-lit");
+        if reduced {
+            assert_eq!(mid, search);
+        } else {
+            assert!(
+                mid[1] > start[1] && mid[1] < search[1],
+                "{start:?} -> {mid:?} -> {search:?}"
+            );
+        }
+        rt.click("rail-inbox");
+        rt.frame(1. / 60.);
+        let inbox = rect(&rt, "rail-inbox");
+        let next = rect(&rt, "rail-lit");
+        if reduced {
+            assert_eq!(next, inbox);
+        } else {
+            assert!(
+                next[1] > inbox[1] && next[1] < search[1],
+                "{mid:?} -> {next:?} -> {inbox:?}"
+            );
+        }
+        for button in ["rail-inbox", "rail-threads", "rail-settings", "rail-machines"] {
+            if button != "rail-inbox" {
+                rt.click(button);
+            }
+            assert_eq!(play_out(&mut rt), (0, None), "{button}");
+            assert_eq!(rect(&rt, "rail-lit"), rect(&rt, button));
+        }
+    }
+}
+
+#[test]
 fn editing_a_project_keeps_the_caret_and_actions_in_place() {
     for reduced in [false, true] {
         let mut rt = open(crate::organize::identity::edit_scene, reduced);
