@@ -6,11 +6,11 @@ priority. The five unranked rows are included once each.
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
-| CORE | 86 | 26 | 0 | 112 |
-| IMP | 29 | 52 | 0 | 81 |
-| NICE | 24 | 33 | 0 | 57 |
+| CORE | 90 | 22 | 0 | 112 |
+| IMP | 30 | 51 | 0 | 81 |
+| NICE | 26 | 31 | 0 | 57 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 144 | 111 | 0 | 255 |
+| Total | 151 | 104 | 0 | 255 |
 
 ## How to read the table
 
@@ -37,7 +37,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
 | [Add project from folder](PARITY.md#L15) | CORE | a | `e2e-onboarding.sh` adds a Git folder and checks the satellite database. |
-| [Project list/sidebar grouping](PARITY.md#L16) | CORE | b | sidebar layout tests check pinned project order, grouping and collapse. |
+| [Project list/sidebar grouping](PARITY.md#L16) | CORE | a | Live `scripts/e2e/sidebar.sh` showed two project groups on separate satellites. Collapsing docs left app expanded and its unread thread visible. |
 | [New project (git init + README)](PARITY.md#L17) | NICE | b | `create::tests` and satellite create exercise init, README and the first thread separately. |
 | [Clone repo (URL or host picker), background clone](PARITY.md#L18) | IMP | a | `e2e_repo` clones octocat/Hello-World through the project tool and opens a thread. |
 | [Publish repo (create remote + push)](PARITY.md#L19) | NICE | b | satellite create uses a stand-in gh and bare remote. The publish sheet has Runtime coverage. |
@@ -56,17 +56,17 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Thread view routing](PARITY.md#L28) | CORE | a | `e2e-composer.sh --move` selects threads and checks the destination title and transcripts. |
 | [Rename thread / regenerate title (LLM)](PARITY.md#L29) | CORE | a | satellite `e2e_sidebar` regenerates a title with OpenCode. F2 rename has Runtime coverage. |
 | [Auto-generated titles](PARITY.md#L30) | CORE | a | satellite `e2e_sidebar` waits for OpenCode to replace the default title. |
-| [Archive / unarchive, archived list](PARITY.md#L31) | CORE | b | `sidebar::tests` archives and undoes. Satellite sidebar checks archived sends. |
+| [Archive / unarchive, archived list](PARITY.md#L31) | CORE | a | Live `scripts/e2e/sidebar.sh` archived a thread, verified it left the active list, restored it from Archived and checked its saved shelf. |
 | [Delete thread](PARITY.md#L32) | CORE | a | satellite `e2e_sidebar` deletes the session and checks OpenCode returns 404. |
 | [Pin / reorder (drag) threads](PARITY.md#L33) | IMP | b | `sidebar::tests` drags a row and checks the new order. |
-| [Settle (done) / unsettle, auto-settle after N days or PR merge](PARITY.md#L34) | IMP | b | satellite `git::actions` follows a simulated merge. Sidebar tests cover manual changes. |
-| [Snooze / wake with presets and custom time](PARITY.md#L35) | NICE | b | `organize::tests` types a wake time. Satellite sidebar checks waking on activity. |
-| [Undo sidebar actions (5 s toast, mod+z)](PARITY.md#L36) | NICE | b | `sidebar::tests` checks early Undo and toast expiry. |
-| [Status indicators (running / needs approval / needs input / failed / unread), mark unread](PARITY.md#L37) | CORE | b | `sidebar::tests` checks unread state across opens and windows. Status fixtures cover the badges. |
+| [Settle (done) / unsettle, auto-settle after N days or PR merge](PARITY.md#L34) | IMP | a | Live `scripts/e2e/sidebar.sh` moved a thread to Settled and undid the move. Automatic settlement remains component-tested. |
+| [Snooze / wake with presets and custom time](PARITY.md#L35) | NICE | a | Live `scripts/e2e/sidebar.sh` snoozed for an hour, expanded Snoozed and woke the thread. Custom time entry remains component-tested. |
+| [Undo sidebar actions (5 s toast, mod+z)](PARITY.md#L36) | NICE | a | Live `scripts/e2e/sidebar.sh` clicked Undo on the settle toast and checked the saved placement revision. It did not test the keyboard shortcut or expiry. |
+| [Status indicators (running / needs approval / needs input / failed / unread), mark unread](PARITY.md#L37) | CORE | a | Live `scripts/e2e/sidebar.sh` checked the unread badge after a gateway reply and after marking a restored thread unread. The commander retained the mark. |
 | ["Working" section and thread groups (beta)](PARITY.md#L38) | NICE | b | `organize::tests` exercises Working and named groups. |
 | [Fork thread from a response](PARITY.md#L39) | IMP | a | `e2e_two_satellites::extras` verifies fork ancestry, recall and the clear boundary. |
 | [Side chats (`/side`, `/btw`, "Ask in side chat" on a selection)](PARITY.md#L40) | NICE | a | `e2e_two_satellites::extras` checks side-chat recall and unchanged parent history. Window behavior has Runtime coverage. |
-| [Search threads across environments (title, branch, PR, message contents)](PARITY.md#L41) | CORE | b | commander search checks two mirrors including an offline machine. Live `e2e_sidebar` searches only one. |
+| [Search threads across environments (title, branch, PR, message contents)](PARITY.md#L41) | CORE | a | Live `scripts/e2e/sidebar.sh` searched for quartz and verified the gateway reply in app and a thread title on sat-docs, including both location labels. Branch and PR queries were outside this run. |
 | [Find in current thread (mod+f)](PARITY.md#L42) | IMP | b | `thread::tests` searches hidden and folded text and jumps to a hit. |
 | [Move thread to another project/folder](PARITY.md#L43) | NICE | a | `e2e_two_satellites::extras` moves the transcript to another project and checks the new session. |
 | [Copy thread reference / ID / path / branch](PARITY.md#L44) | NICE | b | `organize::tests` checks the link, ID, worktree and branch copy actions. |

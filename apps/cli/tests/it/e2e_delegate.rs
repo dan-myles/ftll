@@ -65,7 +65,7 @@ impl Drop for Stopping {
     }
 }
 
-fn satellite(root: &Path, name: &str, commander: std::net::SocketAddr) -> Stopping {
+pub(super) fn satellite(root: &Path, name: &str, commander: std::net::SocketAddr) -> Stopping {
     let mut command = Process::new(FTLL);
     command
         .args(["satellite", "--port", "0", "--name", name, "--commander"])

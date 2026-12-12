@@ -27,6 +27,7 @@ mod e2e_move;
 mod e2e_outbox;
 // Projects and scripts
 mod e2e_repo;
+mod e2e_sidebar;
 // Batches (H10)
 mod e2e_swarm;
 mod e2e_transcript;
