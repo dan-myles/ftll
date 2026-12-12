@@ -21,6 +21,9 @@ use serde_json::Value;
 
 use crate::ids::{MachineId, ProjectId};
 
+/// A project-only ordered list of registered checkouts and relative folders.
+pub const REPOSITORIES: &str = "worktrees.repositories";
+
 /// The longest setting key.
 pub const MAX_KEY: usize = 64;
 /// The most bytes one value may take as JSON.
@@ -274,6 +277,7 @@ pub enum Control {
     /// Models added by hand: a list of [`CustomModel`].
     Models,
     Prices,
+    Repositories,
     /// The name of a secret the commander keeps (`ftll secret set NAME`).
     Secret,
     /// The sidebar's backdrop, by name.
@@ -577,6 +581,22 @@ pub static DEFS: &[Def] = &[
         words: "side by side unified split",
     },
     // Worktrees
+    Def {
+        key: REPOSITORIES,
+        page: Page::Worktrees,
+        section: "Repositories",
+        title: "Project layout",
+        about: "New threads get a private worktree for each repository. Existing threads keep their folders.",
+        control: Control::Repositories,
+        default: Default::EmptyList,
+        scope: Scope::Commander,
+        levels: Levels {
+            machine: false,
+            project: true,
+        },
+        reach: Reach::App,
+        words: "multiple repos checkout folders monorepo",
+    },
     Def {
         key: "worktrees.new_threads",
         page: Page::Worktrees,
@@ -1073,6 +1093,13 @@ impl Def {
                 Ok(())
             }
             (Control::Providers, _) => wrong("a list of provider ids"),
+            (Control::Repositories, _) => {
+                let layout = repositories(value)?;
+                if let Some(first) = layout.first() {
+                    crate::git::check_layout(&first.project, &layout)?;
+                }
+                Ok(())
+            }
             (Control::Prices, Value::Array(list)) if list.len() <= MAX_LIST => {
                 let mut seen = std::collections::BTreeSet::new();
                 for entry in list {
@@ -1467,6 +1494,11 @@ pub enum Reply {
     Assignments { assignments: Assignments },
 }
 
+pub fn repositories(value: &Value) -> Result<Vec<crate::git::Repository>, String> {
+    serde_json::from_value(value.clone())
+        .map_err(|_| "Each repository needs a project ID and a folder".to_owned())
+}
+
 /// Checks a `settings.set` before anything is stored.
 pub fn check_set(key: &str, level: &Level, value: Option<&Value>) -> Result<&'static Def, String> {
     if key.len() > MAX_KEY {
@@ -1475,6 +1507,16 @@ pub fn check_set(key: &str, level: &Level, value: Option<&Value>) -> Result<&'st
     let def = def(key).ok_or_else(|| format!("FTLL has no setting {key:?}"))?;
     if def.scope != Scope::Commander {
         return Err(format!("{} belongs to each device, not the commander", def.title));
+    }
+    if key == REPOSITORIES {
+        let Level::Project { project } = level else {
+            return Err("Choose a project for this layout".into());
+        };
+        if let Some(value) = value {
+            def.check(value)?;
+            crate::git::check_layout(project, &repositories(value)?)?;
+        }
+        return Ok(def);
     }
     if !def.levels.allows(level) {
         return Err(match level {

@@ -1432,3 +1432,92 @@ fn switching_a_cached_thread_preserves_authored_text_and_commands() {
         );
     }
 }
+
+#[test]
+fn repository_layout_edits_stay_with_the_project_until_confirmed() {
+    let (mut rt, sent, _) = runtime_sized(super::scenes::worktrees, (1340.0, 1200.0));
+    assert!(rt.find("source-text-worktrees.cleanup_archived_days").is_none());
+    press(&mut rt, "choice-worktrees.new_threads-In a worktree");
+    press(&mut rt, "reset-worktrees.new_threads");
+    assert!(rt.find("reset-worktrees.new_threads").is_none());
+    assert!(rt.find("repo-edit").is_none());
+    press(&mut rt, "context-project-p-site");
+    press(&mut rt, "repo-edit");
+    press(&mut rt, "repo-add");
+    press(&mut rt, "repo-add-p-ftll");
+    press(&mut rt, "repo-folder-p-ftll");
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    });
+    rt.paste("website/nested");
+    step(&mut rt);
+    assert!(rt.find("repo-error").is_some());
+    press(&mut rt, "repo-remove-p-ftll");
+    press(&mut rt, "repo-add");
+    press(&mut rt, "repo-add-p-ftll");
+    press(&mut rt, "repo-folder-p-ftll");
+    rt.key(KeyEvent {
+        key: Key::Command('a'),
+        mods: Mods {
+            cmd: true,
+            ..Mods::default()
+        },
+    });
+    rt.paste("tools/client");
+    step(&mut rt);
+    press(&mut rt, "repo-save");
+    let (id, cmd) = sent.last();
+    let Command::Settings(settings::Command::Set {
+        key,
+        level,
+        value: Some(value),
+        expect: Some(6),
+    }) = cmd
+    else {
+        panic!("layout not sent")
+    };
+    assert_eq!(key, settings::REPOSITORIES);
+    assert_eq!(
+        level,
+        Level::Project {
+            project: "p-site".into()
+        }
+    );
+    assert_eq!(
+        value,
+        json!([{"project":"p-site","folder":"website"},{"project":"p-ftll","folder":"tools/client"}])
+    );
+    assert!(rt.find("repo-reset").is_none());
+    let mut next = rt.state.settings.commander.clone().unwrap();
+    next.put(&key, level.clone(), Some(value));
+    next.rev += 1;
+    values(&mut rt, id, next);
+    press(&mut rt, "repo-edit");
+    press(&mut rt, "repo-cancel");
+    press(&mut rt, "repo-reset");
+    assert!(
+        matches!(sent.last().1,Command::Settings(settings::Command::Set {level:l, value:None, expect:Some(7),..}) if l==level)
+    );
+
+    // Zero overrides a global cleanup period. Reset must restore that period.
+    rt.update(move |s: &mut State, _| {
+        let values = s.settings.commander.as_mut().unwrap();
+        let key = "worktrees.cleanup_archived_days";
+        values.put(key, Level::Global, Some(json!(30)));
+        values.put(key, level.clone(), Some(json!(0)));
+    });
+    step(&mut rt);
+    press(&mut rt, "reset-worktrees.cleanup_archived_days");
+    assert!(matches!(sent.last().1, Command::Settings(settings::Command::Set {
+        key, level: Level::Project { .. }, value: None, ..
+    }) if key == "worktrees.cleanup_archived_days"));
+
+    let (mut full, _, _) = runtime_sized(super::scenes::repositories_limit, (1340.0, 1350.0));
+    press(&mut full, "repo-add");
+    assert!(full.find("repo-search").is_none());
+    assert!(full.find("repo-limit").is_some());
+}

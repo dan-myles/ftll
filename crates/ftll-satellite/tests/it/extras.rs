@@ -91,6 +91,7 @@ async fn imported_history_is_readable_but_cannot_rewind_the_fresh_session() {
     let mut client = Client::connect(daemon.addr).await;
     let project = add_project(&mut client, folder.path()).await;
     let import = |messages| Command::ThreadImport {
+        repositories: None,
         project: project.id.clone(),
         model: None,
         messages,

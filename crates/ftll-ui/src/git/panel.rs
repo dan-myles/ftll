@@ -263,7 +263,12 @@ fn diff_tab(s: &State, th: &Theme) -> El {
     let choice = s.git_choice();
     let has_turns = !s.git_turns().is_empty();
     let names = KINDS.map(|name| th.tr(name));
-    let kinds: &[&str] = if has_turns { &names } else { &names[1..] };
+    let end = if s.repositories().is_empty() {
+        names.len()
+    } else {
+        2
+    };
+    let kinds = &names[usize::from(!has_turns)..end];
     let on = kind_index(&choice);
     let on = if has_turns { on } else { on.saturating_sub(1) };
     let kinds_row = segments(

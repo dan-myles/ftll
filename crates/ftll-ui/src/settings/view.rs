@@ -350,7 +350,14 @@ fn action_row_with(th: &Theme, name: &str, about: &str, below: Option<El>, contr
 /// A page's schema settings, a card per section.
 fn schema_cards(s: &State, th: &Theme, page: Page) -> Vec<El> {
     let mut sections: Vec<&str> = Vec::new();
+    let grouped = page == Page::Worktrees
+        && (s.settings.repositories.is_some()
+            || super::resolved(s, settings::REPOSITORIES)
+                .is_some_and(|r| r.value.as_array().is_some_and(|m| !m.is_empty())));
     for def in settings::on_page(page) {
+        if grouped && def.key == "worktrees.new_threads" {
+            continue;
+        }
         if !sections.contains(&def.section) {
             sections.push(def.section);
         }
@@ -556,7 +563,7 @@ fn source(s: &State, th: &Theme, def: &'static Def) -> El {
         Some(from) => localized!(th, "From {}", "De {}", place_name(s, from)),
     };
     let set_here = resolved.from.as_ref() == Some(&level);
-    let line = if def.key.starts_with("slack.") {
+    let line = if def.key.starts_with("slack.") || (def.page == Page::Worktrees && set_here) {
         line
     } else {
         line.child(
@@ -594,12 +601,36 @@ fn current(s: &State, def: &Def) -> Value {
 }
 
 fn setting_row(s: &State, th: &Theme, def: &'static Def) -> El {
+    if def.control == Control::Repositories {
+        return super::repositories::view(s, th, def);
+    }
     let below = match super::waits_on(s, def.key) {
         Some(why) => Some(
             text::line(th, why, text::UI)
                 .key(format!("waits-{}", def.key))
                 .color(th.ink3),
         ),
+        None if def.page == Page::Worktrees && def.scope == Scope::Device => {
+            (current(s, def) != def.default_value()).then(|| {
+                parts::Button::new(th.tr("Reset"))
+                    .tone(Tone::Quiet)
+                    .build(th)
+                    .key(format!("reset-{}", def.key))
+                    .on_press(move |s: &mut State| s.reset_setting(def.key))
+            })
+        }
+        None if def.page == Page::Worktrees => {
+            let level = super::level_for(s, def);
+            let unchanged = s.settings.commander.as_ref().is_some_and(|values| {
+                let inherited = if level == Level::Global {
+                    def.default_value()
+                } else {
+                    values.resolve(def.key, None, None).value
+                };
+                values.get(def.key, &level).is_none_or(|v| *v == inherited)
+            });
+            (!unchanged || super::saving(s, def.key, &level)).then(|| source(s, th, def))
+        }
         None if def.key.starts_with("slack.")
             && !super::saving(s, def.key, &Level::Global)
             && super::resolved(s, def.key).is_some_and(|r| r.value == def.default_value()) =>
@@ -712,7 +743,7 @@ fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
                 .on_press(|s: &mut State| s.settings_page(Page::Usage)),
             None,
         ),
-        Control::Models => (el(), None),
+        Control::Models | Control::Repositories => (el(), None),
         Control::Backdrop => (el(), Some(backdrops(s, th))),
     }
 }

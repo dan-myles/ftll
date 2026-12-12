@@ -27,6 +27,7 @@ pub mod usage;
 // Dogfood follow-ups (F3)
 pub mod first_model;
 pub mod providers;
+mod repositories;
 pub mod scenes;
 mod slack;
 pub mod tools;
@@ -81,6 +82,7 @@ pub struct Settings {
     pub diagnostics: diagnostics::Diagnostics,
     pub usage: usage::Dashboard,
     slack: Option<slack::Picker>,
+    repositories: Option<repositories::Draft>,
 }
 
 impl Settings {
@@ -252,6 +254,7 @@ impl State {
         self.sidebar.settings = false;
         self.close_account_sheet();
         self.settings.slack = None;
+        self.settings.repositories = None;
         self.settings.fields.clear();
         // Palette, keys and notifications: a row recording keys stops.
         self.keys.page = false;
@@ -271,6 +274,7 @@ impl State {
     /// Shows `page`, leaving any search.
     pub fn settings_page(&mut self, page: Page) {
         self.settings.slack = None;
+        self.settings.repositories = None;
         self.settings.page = page;
         self.settings.query = TextEdit::default();
         self.settings.error = None;
@@ -294,6 +298,7 @@ impl State {
 
     /// Commander pages show and change values for `context` from now on.
     pub fn settings_context(&mut self, context: Level) {
+        self.settings.repositories = None;
         self.settings.context = context;
         if self.settings.page == Page::Providers {
             self.list_providers();
@@ -482,6 +487,12 @@ impl State {
                     .commander
                     .as_ref()
                     .is_none_or(|known| values.rev >= known.rev);
+                if let Asked::Set { key, level } = &asked
+                    && key == settings::REPOSITORIES
+                    && level == &self.settings.context
+                {
+                    self.settings.repositories = None;
+                }
                 if newer {
                     self.settings.commander = Some(values.clone());
                     // Fields show what the commander has now.
@@ -564,6 +575,8 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.close_account_sheet();
     } else if s.settings.tools.form.is_some() {
         s.settings.tools.form = None;
+    } else if s.settings.repositories.take().is_some() {
+        return true;
     } else if s.settings.slack.is_some() {
         s.settings.slack = None;
     } else if !s.settings.query.text.is_empty() {

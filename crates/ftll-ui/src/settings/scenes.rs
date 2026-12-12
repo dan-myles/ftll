@@ -361,6 +361,49 @@ pub fn diffs(s: &mut State) {
     on(s, Page::Diffs);
 }
 
+pub fn repositories(s: &mut State) {
+    on(s, Page::Worktrees);
+    s.settings_context(Level::Project {
+        project: "p-site".into(),
+    });
+    s.settings.commander.as_mut().unwrap().put(
+        ftll_protocol::settings::REPOSITORIES,
+        s.settings.context.clone(),
+        Some(json!([
+            {"project":"p-site","folder":"apps/website"},
+            {"project":"p-ftll","folder":"crates/ftll"}
+        ])),
+    );
+}
+
+pub fn repositories_limit(s: &mut State) {
+    repositories(s);
+    let mut members = super::resolved(s, ftll_protocol::settings::REPOSITORIES)
+        .unwrap()
+        .value;
+    for name in ["store", "inventory", "auth", "billing", "design", "docs"] {
+        let mut p = s.store.shell.projects[0].clone();
+        p.id = name.into();
+        p.name = name.into();
+        s.store.shell.projects.push(p);
+        members
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"project":name,"folder":format!("packages/{name}")}));
+    }
+    s.settings.commander.as_mut().unwrap().put(
+        ftll_protocol::settings::REPOSITORIES,
+        s.settings.context.clone(),
+        Some(members),
+    );
+    super::repositories::edit(s);
+}
+
+pub fn repositories_edit(s: &mut State) {
+    repositories(s);
+    super::repositories::edit(s);
+}
+
 pub fn worktrees(s: &mut State) {
     on(s, Page::Worktrees);
 }

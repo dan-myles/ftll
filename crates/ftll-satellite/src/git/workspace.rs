@@ -200,6 +200,9 @@ pub async fn prepare(
     let mut pr = None;
     let workspace = match choice {
         WorkspaceChoice::Local => None,
+        WorkspaceChoice::Repositories { .. } => {
+            return Err(bad("Use the project layout to create grouped worktrees"));
+        }
         WorkspaceChoice::Worktree { path } => {
             let wanted = canonical(Path::new(path))
                 .await

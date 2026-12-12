@@ -161,11 +161,33 @@ impl Core {
         Ok(machine)
     }
 
+    /// Only a machine with every checkout can run a grouped thread.
+    pub(crate) fn together(&self, members: &[ftll_protocol::git::Repository]) -> Result<Vec<Held>> {
+        let mut held = Vec::new();
+        for (i, member) in members.iter().enumerate() {
+            let copies = self.checkouts(&member.project)?;
+            if i == 0 {
+                held = copies;
+            } else {
+                held.retain(|h| copies.iter().any(|c| c.machine == h.machine));
+            }
+            if held.is_empty() {
+                break;
+            }
+        }
+        Ok(held)
+    }
+
     /// Where a new thread of `project` runs.
     pub fn place(&self, project: &ProjectId, on: &Place) -> Result<MachineId, RpcError> {
-        let held = self
-            .checkouts(project)
-            .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?;
+        let internal = |e: crate::Error| RpcError::new(ErrorCode::Internal, e.to_string());
+        let settings = crate::settings::store::load(self.conn()).map_err(internal)?;
+        let layout = crate::settings::layout(&settings, project)?;
+        let held = if layout.is_empty() {
+            self.checkouts(project).map_err(internal)?
+        } else {
+            self.together(&layout).map_err(internal)?
+        };
         if held.is_empty() {
             return Err(not_found(format!("no machine holds project {project}")));
         }
@@ -176,7 +198,7 @@ impl Core {
                 .map(|h| h.machine.clone())
                 .ok_or_else(|| {
                     bad_request(format!(
-                        "{machine} holds no checkout of this project; add one there first"
+                        "{machine} needs a checkout of every repository in this project"
                     ))
                 }),
             Place::Auto => {

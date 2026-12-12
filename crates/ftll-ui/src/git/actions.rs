@@ -435,6 +435,9 @@ impl State {
 
     /// Asks the selected thread's machine about pull requests, once per thread.
     pub fn ask_forge(&mut self) {
+        if !self.repositories().is_empty() {
+            return;
+        }
         let Some(thread) = self.selected.clone() else {
             return;
         };
@@ -456,6 +459,9 @@ impl State {
 
     /// What the control decides from, for the selected thread.
     pub fn action_facts(&self) -> Option<Facts<'_>> {
+        if !self.repositories().is_empty() {
+            return None;
+        }
         let status = self.git_status().filter(|s| s.repo)?;
         let thread = self.selected.as_ref()?;
         let busy = self.git.actions.running.contains(thread)

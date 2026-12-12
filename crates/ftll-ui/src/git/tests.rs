@@ -712,3 +712,25 @@ fn bare_diff_view_p99() -> [f64; 3] {
     }
     out
 }
+
+#[test]
+fn grouped_workspace_lists_folders_and_only_offers_combined_diffs() {
+    let (mut rt, sent) = runtime(scenes::grouped);
+    let bar = rt.state.git_bar().unwrap();
+    assert_eq!(bar.workspace, "2 repositories");
+    assert!(!bar.movable && bar.branch.is_none() && rt.state.action_facts().is_none());
+    press(&mut rt, "git-workspace");
+    assert!(rt.state.git.menu.is_some());
+    assert!(
+        !sent
+            .take()
+            .iter()
+            .any(|(_, c)| matches!(c, Command::GitWorktrees { .. }))
+    );
+    key(&mut rt, Key::Escape, Mods::default());
+    key(&mut rt, Key::Command('d'), cmd());
+    assert!(rt.find("diff-kind").is_some());
+    assert!(rt.find("diff-kind-Uncommitted").is_some());
+    assert!(rt.find("diff-kind-Branch").is_none());
+    assert!(rt.find("diff-kind-Commits").is_none());
+}

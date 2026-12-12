@@ -233,8 +233,6 @@ impl<B: Backend> Orchestrator<B> {
     }
 }
 
-pub(crate) const SETTING: &str = "worktrees.repositories";
-
 fn io(e: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::Internal, e.to_string())
 }

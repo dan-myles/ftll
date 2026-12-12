@@ -108,6 +108,9 @@ pub enum WorkspaceChoice {
     /// The project's own folder.
     #[default]
     Local,
+    /// The commander supplies this from the saved project layout, never a client's
+    /// choice of member projects. An empty list means the ordinary local folder.
+    Repositories { members: Vec<Repository> },
     /// A new worktree on a new branch, `<prefix><slug of the title>`, made from `base` (the
     /// project's current branch when `None`).
     NewWorktree {

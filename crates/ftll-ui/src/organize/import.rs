@@ -180,6 +180,7 @@ impl State {
             return;
         }
         let command = Command::ThreadImport {
+            repositories: None,
             project: preview.target.project.clone(),
             model: None,
             messages: preview.conversation.messages,

@@ -215,6 +215,7 @@ pub const SCENES: &[Scene] = &[
     ("stress", crate::thread::scenes::stress),
     ("real-run", crate::thread::scenes::real_run),
     // git
+    ("git-repositories", crate::git::scenes::grouped),
     ("git-diff-turn", crate::git::scenes::diff_turn),
     ("git-diff-split", crate::git::scenes::diff_split),
     ("git-diff-uncommitted", crate::git::scenes::diff_uncommitted),
@@ -386,7 +387,16 @@ pub const SCENES: &[Scene] = &[
     ("settings-tools-add", crate::settings::scenes::tools_add),
     ("settings-source-control", crate::settings::scenes::source_control),
     ("settings-diffs", crate::settings::scenes::diffs),
+    (
+        "settings-repositories-limit",
+        crate::settings::scenes::repositories_limit,
+    ),
     ("settings-worktrees", crate::settings::scenes::worktrees),
+    ("settings-repositories", crate::settings::scenes::repositories),
+    (
+        "settings-repositories-edit",
+        crate::settings::scenes::repositories_edit,
+    ),
     ("settings-machines", crate::settings::scenes::machines),
     // N3/S5
     (

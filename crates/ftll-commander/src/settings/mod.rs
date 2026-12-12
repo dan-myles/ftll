@@ -104,6 +104,14 @@ async fn set(
                     settings::MAX_ENTRIES
                 )));
             }
+            if key == settings::REPOSITORIES
+                && let Some(value) = &value
+            {
+                let members = settings::repositories(value).map_err(bad)?;
+                if !members.is_empty() && core.together(&members).map_err(internal)?.is_empty() {
+                    return Err(bad("Register every repository on at least one common machine"));
+                }
+            }
             let next = values.rev + 1;
             values.put(&key, level.clone(), value.clone());
             values.rev = next;
@@ -187,6 +195,23 @@ pub fn secrets(settings: &MachineSettings) -> Vec<String> {
     }
 }
 
+pub(crate) fn layout(
+    values: &Values,
+    project: &ProjectId,
+) -> Result<Vec<ftll_protocol::git::Repository>, RpcError> {
+    let Some(value) = values.get(
+        settings::REPOSITORIES,
+        &Level::Project {
+            project: project.clone(),
+        },
+    ) else {
+        return Ok(Vec::new());
+    };
+    let layout = settings::repositories(value).map_err(bad)?;
+    ftll_protocol::git::check_layout(project, &layout).map_err(bad)?;
+    Ok(layout)
+}
+
 /// `thread.create` as the settings shape it: with no model named, the project's own default;
 /// refused when its model's provider is turned off for the project.
 pub async fn thread_create(
@@ -225,6 +250,30 @@ pub async fn thread_create(
                 "the provider {provider} is turned off for this project in Settings; pick another model"
             )));
         }
+    }
+    // Pin the choice before outbox delivery. A machine may still be applying
+    // a previous settings bundle, including after a layout was removed.
+    let members = layout(&values, project)?;
+    use ftll_protocol::WorkspaceChoice;
+    match &mut command {
+        Command::ThreadCreate { workspace, .. } => {
+            if matches!(workspace, WorkspaceChoice::Repositories { .. }) {
+                return Err(bad("Choose repositories in project settings"));
+            }
+            if !members.is_empty() {
+                if !matches!(
+                    workspace,
+                    WorkspaceChoice::Local | WorkspaceChoice::NewWorktree { base: None }
+                ) {
+                    return Err(bad(
+                        "Open an individual repository to choose a branch, worktree or pull request",
+                    ));
+                }
+                *workspace = WorkspaceChoice::Repositories { members };
+            }
+        }
+        Command::ThreadImport { repositories, .. } => *repositories = Some(members),
+        _ => {}
     }
     Ok(command)
 }

@@ -301,7 +301,12 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
         items.push(parts::pr_badge(th, &pr));
     }
     if let Some(workspace) = thread.workspace.as_ref().filter(|w| w.worktree) {
-        let name = worktree_name(&workspace.path).to_owned();
+        let n = workspace.repositories.len();
+        let name = if n == 0 {
+            worktree_name(&workspace.path).to_owned()
+        } else {
+            localized!(th, "{n} repositories", "{n} repositorios")
+        };
         // It gives way last but never to nothing: "design-hi…" still says which.
         items.push(
             item(

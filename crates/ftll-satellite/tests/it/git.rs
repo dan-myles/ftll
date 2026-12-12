@@ -2655,22 +2655,25 @@ async fn grouped_worktrees_share_a_root_and_keep_each_repository_in_status_and_d
     let mut client = Client::connect(daemon.addr).await;
     let owner = project(&mut client, &shop).await;
     let other = project(&mut client, &stock).await;
-    let set = |id: &str| {
-        let mut settings = ftll_protocol::settings::MachineSettings::default();
-        settings.projects.entry(owner.id.clone()).or_default().insert(
-            "worktrees.repositories".into(),
-            serde_json::json!([{"project": owner.id, "folder": "apps/shop"}, {"project": id, "folder": "apps/stock"}]),
-        );
-        daemon.orchestrator.settings.set(settings);
+    let layout = |id: &str| WorkspaceChoice::Repositories {
+        members: vec![
+            ftll_protocol::git::Repository {
+                project: owner.id.clone(),
+                folder: "apps/shop".into(),
+            },
+            ftll_protocol::git::Repository {
+                project: id.into(),
+                folder: "apps/stock".into(),
+            },
+        ],
     };
-    set("missing");
     assert!(
         client
             .command(Command::ThreadCreate {
                 project: owner.id.clone(),
                 title: None,
                 model: None,
-                workspace: WorkspaceChoice::Local
+                workspace: layout("missing")
             })
             .await
             .is_err()
@@ -2681,8 +2684,7 @@ async fn grouped_worktrees_share_a_root_and_keep_each_repository_in_status_and_d
             .count(),
         1
     );
-    set(other.id.as_str());
-    let thread = thread_in(&mut client, &owner, None, WorkspaceChoice::Local).await;
+    let thread = thread_in(&mut client, &owner, None, layout(other.id.as_str())).await;
     let ws = thread.workspace.as_ref().unwrap();
     assert_eq!(ws.repositories.len(), 2);
     let root = Path::new(&ws.path);
@@ -2792,7 +2794,28 @@ async fn grouped_worktrees_share_a_root_and_keep_each_repository_in_status_and_d
     };
     assert_eq!(next.yours, 1);
     assert_eq!(next.files[0].path, "apps/stock/README.md");
-    let Reply::Repo(repo::Reply::Restored { restored }) = client.command(restore(next.now)).await.unwrap()
+    use std::sync::atomic::Ordering;
+    let key = RequestId("interrupted-exchange".into());
+    daemon
+        .orchestrator
+        .git
+        .halt_after_exchange
+        .store(true, Ordering::SeqCst);
+    let cmd = restore(next.now);
+    let err = client
+        .request_as(key.clone(), Request::Command(cmd.clone()))
+        .await
+        .unwrap_err();
+    assert_eq!(err.message, "Interrupted after exchange");
+    assert_eq!(
+        (read(&shop_dir), read(&stock_dir)),
+        ("# app\n".into(), "# app\n".into())
+    );
+    daemon.stop();
+    let daemon = self::daemon(data.path()).await;
+    let mut client = Client::connect(daemon.addr).await;
+    let Reply::Repo(repo::Reply::Restored { restored }) =
+        client.request_as(key, Request::Command(cmd)).await.unwrap()
     else {
         panic!("restore")
     };
@@ -2838,8 +2861,25 @@ async fn grouped_worktrees_share_a_root_and_keep_each_repository_in_status_and_d
     write(root, "outside.md", "outside");
     assert!(cleanup().await.is_empty());
     std::fs::remove_file(root.join("outside.md")).unwrap();
+    let branch = sh(&stock_dir, &["branch", "--show-current"]).trim().to_owned();
+    daemon
+        .orchestrator
+        .git
+        .halt_after_park
+        .store(true, Ordering::SeqCst);
+    assert!(cleanup().await.is_empty());
+    assert!(shop_dir.exists() && stock_dir.exists());
+    daemon
+        .orchestrator
+        .git
+        .halt_after_park
+        .store(false, Ordering::SeqCst);
     assert_eq!(cleanup().await, std::slice::from_ref(&thread.id));
     assert!(!root.exists());
+    sh(&stock, &["branch", "-m", &branch, "temporarily-missing"]);
+    assert!(client.command(place(Shelf::Active)).await.is_err());
+    assert!(!root.exists(), "a missing branch must not reopen half the layout");
+    sh(&stock, &["branch", "-m", "temporarily-missing", &branch]);
     client.command(place(Shelf::Active)).await.unwrap();
     for member in [&shop_dir, &stock_dir] {
         assert_eq!(read(member), "# app\n");

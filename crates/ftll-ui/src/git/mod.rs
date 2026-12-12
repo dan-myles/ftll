@@ -916,6 +916,9 @@ impl State {
     pub fn open_workspace_menu(&mut self) {
         self.git.picker = None;
         self.git.menu = Some(Menu::Workspace);
+        if !self.repositories().is_empty() {
+            return;
+        }
         let Some(project) = self.selected_project() else {
             return;
         };
@@ -940,8 +943,19 @@ impl State {
         self.store.shell.thread(id).map(|t| t.project.clone())
     }
 
+    fn repositories(&self) -> &[ftll_protocol::git::Repository] {
+        self.selected
+            .as_ref()
+            .and_then(|id| self.store.shell.thread(id))
+            .and_then(|t| t.workspace.as_deref())
+            .map_or(&[], |w| &w.repositories)
+    }
+
     /// Whether the selected thread can still move: nothing has been sent in it.
     pub fn workspace_movable(&self) -> bool {
+        if !self.repositories().is_empty() {
+            return false;
+        }
         let Some(id) = &self.selected else { return false };
         match self.store.threads.get(id) {
             Some(view) => view.runs.is_empty() && view.items.is_empty(),

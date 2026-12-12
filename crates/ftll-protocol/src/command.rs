@@ -28,6 +28,8 @@ pub enum Command {
         project: ProjectId,
         model: Option<String>,
         messages: Vec<crate::transcript::Message>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repositories: Option<Vec<crate::git::Repository>>,
     },
     #[serde(rename = "thread.create")]
     ThreadCreate {

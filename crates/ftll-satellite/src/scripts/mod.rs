@@ -193,7 +193,19 @@ impl<B: Backend> Orchestrator<B> {
 
     /// The thread's repo config, its trust, and the runs it has.
     pub(crate) async fn scripts_list(&self, thread: ThreadId) -> Result<Listed, RpcError> {
-        let (_, project) = self.script_thread(&thread).await?;
+        let (record, project) = self.script_thread(&thread).await?;
+        if record
+            .workspace
+            .as_ref()
+            .is_some_and(|w| !w.repositories.is_empty())
+        {
+            return Ok(Listed {
+                config: None,
+                error: None,
+                trusted: false,
+                runs: Vec::new(),
+            });
+        }
         let dir = self.terminal_dir(&thread).await?;
         let (config, error) = match read_config(dir).await {
             Ok(config) => (config, None),
@@ -238,7 +250,14 @@ impl<B: Backend> Orchestrator<B> {
 
     /// `scripts.run`: the user runs `script`.
     pub(crate) async fn scripts_run(&self, thread: ThreadId, script: String) -> Result<ScriptRun, RpcError> {
-        let (_, project) = self.script_thread(&thread).await?;
+        let (record, project) = self.script_thread(&thread).await?;
+        if record
+            .workspace
+            .as_ref()
+            .is_some_and(|w| !w.repositories.is_empty())
+        {
+            return Err(not_found("Open one repository to run its scripts"));
+        }
         let dir = self.terminal_dir(&thread).await?;
         let config = read_config(dir.clone())
             .await
@@ -418,6 +437,14 @@ impl<B: Backend> Orchestrator<B> {
 
     async fn settle(&self, thread: &ThreadId) -> Result<(), RpcError> {
         let (record, project) = self.script_thread(thread).await?;
+        // The owner project's trust does not extend to the shared container.
+        if record
+            .workspace
+            .as_ref()
+            .is_some_and(|w| !w.repositories.is_empty())
+        {
+            return Ok(());
+        }
         let dir = self.terminal_dir(thread).await?;
         let Some(config) = read_config(dir.clone())
             .await

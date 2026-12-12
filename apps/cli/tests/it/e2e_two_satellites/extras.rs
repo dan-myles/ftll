@@ -320,6 +320,7 @@ async fn clear_forgets_and_a_fork_from_after_it_remembers_on_a_real_model() {
     // system instruction or a first prompt to the agent.
     let Ok(Reply::Thread { thread: imported }) = client
         .command(Command::ThreadImport {
+            repositories: None,
             project: project.id,
             model: Some(model),
             messages: vec![ftll_protocol::transcript::Message {

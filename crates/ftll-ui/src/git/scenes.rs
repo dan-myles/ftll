@@ -421,3 +421,39 @@ pub fn reply(s: &mut State, request: &str, reply: Reply) {
         reply,
     });
 }
+
+pub fn grouped(s: &mut State) {
+    worktree_bar(s);
+    s.apply(Update::Stream {
+        topic: Topic::Thread(THREAD.into()),
+        item: StreamItem::Git(GitStatus {
+            workspace: "/worktrees/group".into(),
+            worktree: true,
+            repo: true,
+            unstaged: 2,
+            ..Default::default()
+        }),
+    });
+    let t = s
+        .store
+        .shell
+        .threads
+        .iter_mut()
+        .find(|t| t.id.as_str() == THREAD)
+        .unwrap();
+    t.workspace = Some(Box::new(ftll_protocol::git::Workspace {
+        worktree: true,
+        parked: None,
+        path: "/worktrees/group".into(),
+        repositories: vec![
+            ftll_protocol::git::Repository {
+                project: t.project.clone(),
+                folder: "crates/ftll".into(),
+            },
+            ftll_protocol::git::Repository {
+                project: "p-site".into(),
+                folder: "apps/website".into(),
+            },
+        ],
+    }));
+}

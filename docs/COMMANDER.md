@@ -422,7 +422,7 @@ path is the guaranteed one and the import is the upgrade.
 
 ### 2.4.1 Several repositories in one thread
 
-Design for multi-repository projects. A project can group checkouts that are already
+A project can group checkouts that are already
 registered on a satellite. For example, the Store project can put its own repository at
 `apps/shop` and the Inventory project at `services/stock`. A new thread gets a private
 folder containing both Git worktrees. OpenCode, the terminal and the file browser open
@@ -430,7 +430,12 @@ at that folder. Edits in the two repositories belong to one turn.
 
 **What the user chooses.** Settings › Worktrees stores an ordered list of project IDs
 and relative folders for a project. The first entry names the project itself. The
-commander sends this setting through the existing machine settings bundle. Removing the
+commander chooses a machine that holds every checkout. It includes the layout in
+the creation request so an earlier settings bundle cannot change what gets created.
+An admin can also use `ftll_settings` with `action: "set"`, `key: "worktrees.repositories"`,
+`level: {"on":"project","project":"shop"}` and
+`value: [{"project":"shop","folder":"apps/shop"},{"project":"stock","folder":"services/stock"}]`.
+Use the registered project IDs in place of `shop` and `stock`. Removing the
 setting restores ordinary single-repository creation. A thread keeps the layout it
 started with, even after the setting changes. A move uses those same IDs to find local
 checkouts on the destination. A path on one machine never chooses a checkout on another.

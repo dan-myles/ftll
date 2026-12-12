@@ -582,9 +582,9 @@ impl<B: Backend> Orchestrator<B> {
             command @ (Command::ThreadCreate { .. } | Command::ThreadImport { .. }) => {
                 let (project, title, model, workspace, history) = match command {
                     Command::ThreadCreate { project, title, model, workspace } => (project, title, model, workspace, Vec::new()),
-                    Command::ThreadImport { project, model, messages } => {
+                    Command::ThreadImport { project, model, messages, repositories } => {
                         let title = import::title(&messages)?;
-                        (project, Some(title), model, WorkspaceChoice::Local, messages)
+                        (project, Some(title), model, WorkspaceChoice::Repositories { members: repositories.unwrap_or_default() }, messages)
                     }
                     _ => unreachable!("thread creation"),
                 };
@@ -598,11 +598,11 @@ impl<B: Backend> Orchestrator<B> {
                     .read(|store| store.default_runtime_mode())
                     .await
                     .map_err(internal)?;
-                let choice = (workspace.clone(), project.clone());
-                let layout = self.settings.get().get(crate::git::group::SETTING, Some(&project.id));
-                let layout: Vec<ftll_protocol::git::Repository> = if layout.is_null() { Vec::new() } else {
-                    serde_json::from_value(layout).map_err(|_| crate::git::bad("Invalid project repository layout"))?
+                let (workspace, layout) = match workspace {
+                    WorkspaceChoice::Repositories { members } => (WorkspaceChoice::Local, members),
+                    other => (other, Vec::new()),
                 };
+                let choice = (workspace.clone(), project.clone());
                 let (prepared, project_config) = if layout.is_empty() {
                     // Approvals: a project whose config loads plugins needs the user's choice first.
                     let project_config = self.project_config(&project).await?;

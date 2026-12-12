@@ -394,13 +394,58 @@ async fn grouped_move_requires_every_checkout_and_keeps_turn_history() {
     let owner = add(&mut app, &a1, "sat-1", None).await;
     add(&mut app, &a2, "sat-2", Some(&owner)).await;
     let stock = add(&mut app, &b1, "sat-1", None).await;
-    let mut settings = ftll_protocol::settings::MachineSettings::default();
-    settings.projects.entry(owner.id.clone()).or_default().insert(
-        "worktrees.repositories".into(),
-        serde_json::json!([{"project":owner.id,"folder":"app/client"},{"project":stock.id,"folder":"api"}]),
+    use ftll_protocol::settings::{self, Level};
+    let level = Level::Project {
+        project: owner.id.clone(),
+    };
+    let set = |level, other: &str| {
+        Command::Settings(settings::Command::Set {
+            key: settings::REPOSITORIES.into(),
+            level,
+            expect: None,
+            value: Some(
+                serde_json::json!([{"project":owner.id,"folder":"app/client"},{"project":other,"folder":"api"}]),
+            ),
+        })
+    };
+    for invalid in [
+        set(Level::Global, stock.id.as_str()),
+        set(level.clone(), "missing"),
+        set(
+            Level::Project {
+                project: stock.id.clone(),
+            },
+            stock.id.as_str(),
+        ),
+    ] {
+        assert_eq!(
+            app.command(invalid).await.unwrap_err().code,
+            ErrorCode::BadRequest
+        );
+    }
+    app.command(set(level.clone(), stock.id.as_str())).await.unwrap();
+    assert!(
+        app.command(Command::Placement(placement::Command::ThreadCreate {
+            project: owner.id.clone(),
+            title: None,
+            model: None,
+            workspace: WorkspaceChoice::Local,
+            on: Place::Machine {
+                machine: "sat-2".into()
+            },
+        }))
+        .await
+        .is_err()
     );
-    one.orchestrator.settings.set(settings);
     let thread = worktree_thread(&mut app, &owner, "sat-1").await;
+    app.command(Command::Settings(settings::Command::Set {
+        key: settings::REPOSITORIES.into(),
+        level,
+        expect: None,
+        value: None,
+    }))
+    .await
+    .unwrap();
     let old = Path::new(&thread.workspace.as_ref().unwrap().path);
     let wait = async |n: i64| {
         until("both repository checkpoints", async || {

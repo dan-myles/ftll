@@ -28,6 +28,7 @@ pub struct BarInfo {
     /// "Local checkout", or the worktree's folder name.
     pub workspace: String,
     pub worktree: bool,
+    pub grouped: bool,
     pub branch: Option<String>,
     pub ahead: u32,
     pub behind: u32,
@@ -45,7 +46,10 @@ impl State {
         if !status.repo {
             return None;
         }
-        let workspace = if status.worktree {
+        let count = self.repositories().len();
+        let workspace = if count > 0 {
+            localized!(self, "{count} repositories", "{count} repositorios")
+        } else if status.worktree {
             status
                 .workspace
                 .rsplit('/')
@@ -58,12 +62,17 @@ impl State {
         Some(BarInfo {
             workspace,
             worktree: status.worktree,
-            branch: status.branch.clone().or_else(|| {
-                status
-                    .head
-                    .as_ref()
-                    .map(|h| localized!(self, "detached at {h}", "HEAD separado en {h}"))
-            }),
+            grouped: count > 0,
+            branch: (count == 0)
+                .then(|| {
+                    status.branch.clone().or_else(|| {
+                        status
+                            .head
+                            .as_ref()
+                            .map(|h| localized!(self, "detached at {h}", "HEAD separado en {h}"))
+                    })
+                })
+                .flatten(),
             ahead: status.ahead,
             behind: status.behind,
             changed: status.changed(),
@@ -108,7 +117,7 @@ fn bar_button(
 /// opens from the bar's panel button and ⌘D.
 pub fn control(th: &Theme, info: &BarInfo) -> El {
     // With little room the workspace shows only while it can still change.
-    let workspace = (info.movable || !info.compact).then(|| {
+    let workspace = (info.movable || info.grouped || !info.compact).then(|| {
         bar_button(
             th,
             "git-workspace",
@@ -119,7 +128,7 @@ pub fn control(th: &Theme, info: &BarInfo) -> El {
                 &icon::FOLDER
             },
             &info.workspace,
-            info.worktree,
+            info.worktree && !info.grouped,
         )
         .on_press(|s: &mut State| s.open_workspace_menu())
     });
@@ -228,6 +237,10 @@ pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
 
 fn workspace_entries(s: &State) -> Vec<Entry<State>> {
     let mut entries = vec![Entry::Heading(s.tr("Workspace").into())];
+    if !s.repositories().is_empty() {
+        entries.extend(s.repositories().iter().map(|m| Entry::Heading(m.folder.clone())));
+        return entries;
+    }
     let status = s.git_status();
     let here = status.map(|st| st.workspace.clone());
     let local = status.is_some_and(|st| !st.worktree);

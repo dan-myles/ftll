@@ -2,6 +2,31 @@
 
 pub(crate) fn lookup(en: &str) -> Option<&'static str> {
     Some(match en {
+        "No matching projects" => "No hay proyectos que coincidan",
+        "A layout holds up to eight repositories." => "El límite es de ocho repositorios por estructura.",
+        "Repositories" => "Repositorios",
+        "Project layout" => "Estructura del proyecto",
+        "New threads get a private worktree for each repository. Existing threads keep their folders." => {
+            "Cada hilo nuevo tendrá un árbol de trabajo privado por repositorio. Los hilos existentes conservarán sus carpetas."
+        }
+        "This project" => "Este proyecto",
+        "Find a project" => "Buscar un proyecto",
+        "Add repository" => "Añadir repositorio",
+        "Set up layout" => "Configurar estructura",
+        "Save layout" => "Guardar estructura",
+        "Edit layout" => "Editar estructura",
+        "Choose a project above to group repositories in new threads." => {
+            "Elige un proyecto arriba para agrupar repositorios en los hilos nuevos."
+        }
+        "Add another project on the same machine first." => "Primero añade otro proyecto en el mismo equipo.",
+        "Settings changed. Cancel and reopen the layout." => {
+            "Los ajustes cambiaron. Cancela y vuelve a abrir la estructura."
+        }
+        "Repository folders cannot overlap" => "Las carpetas de los repositorios no pueden solaparse",
+        "Choose between two and eight repositories" => "Elige entre dos y ocho repositorios",
+        "Use relative folders like apps/shop with letters, digits, dots, dashes or underscores" => {
+            "Usa rutas relativas como apps/shop con letras, números, puntos, guiones o guiones bajos"
+        }
         " Then the conversation goes back to before this message, and its text returns to the field." => {
             " La conversación volverá al punto anterior a este mensaje y podrás volver a editarlo."
         }
