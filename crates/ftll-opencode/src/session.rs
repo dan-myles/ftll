@@ -3716,17 +3716,26 @@ impl Session {
                     // S4: a later prompt of an ended period that took several (steered in): the
                     // period is its first prompt's, whose run has its work (its replay's, or the
                     // run a read-back told it as); this one joins it and ends as it did.
+                    // An idle marker can be missing between two users when the
+                    // first server died. Only earlier users on this side of the
+                    // death make the replay a steer.
+                    let taken = created(&period[from - 1]);
                     let joined = !died
                         && (self.steered_in.remove(&id)
-                            || period[from..].iter().any(|m| kind(m).as_deref() == Some("user")));
+                            || period[from..].iter().any(|m| {
+                                kind(m).as_deref() == Some("user")
+                                    && !created(m).zip(taken).is_some_and(|(before, taken)| {
+                                        self.deaths.iter().any(|death| *death >= before && *death < taken)
+                                    })
+                            }));
                     if joined {
                         recovered.items.clear();
                     } else if !died {
                         // Prompts it took after this one: their replays, settled by a later read
                         // that may not reach back here, join it.
-                        let later = period[..from.saturating_sub(1)]
+                        let later = newer
                             .iter()
-                            .filter(|m| kind(m).as_deref() == Some("user"))
+                            .filter(|m| !after_death(m) && kind(m).as_deref() == Some("user"))
                             .filter_map(|m| m.get("id").and_then(Value::as_str));
                         for later in later {
                             if self.steered_in.len() < STEERED_IN_KEPT {

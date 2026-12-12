@@ -1877,3 +1877,12 @@ fn a_replay_preserves_the_outcome_of_work_before_restart() {
         clean(crate::simulation::random(seed));
     }
 }
+
+/// The retry of a killed prompt wakes the next prompt after restart.
+/// Its reply and tool belong to that next prompt, even without an idle marker.
+#[test]
+fn a_later_prompt_is_not_a_steer_across_server_death() {
+    for seed in [2242, 13435, 16447, 17398] {
+        clean(crate::simulation::random(seed));
+    }
+}
