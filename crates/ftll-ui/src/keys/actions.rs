@@ -639,4 +639,6 @@ pub const AREAS: &[&[Action]] = &[
     crate::scripts::keys::ACTIONS,
     // Pull requests (N3)
     crate::pulls::keys::ACTIONS,
+    // New and publish (N1)
+    crate::create::ACTIONS,
 ];

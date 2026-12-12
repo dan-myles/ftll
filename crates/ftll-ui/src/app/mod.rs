@@ -75,6 +75,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     overlays.extend(crate::captains::swarm::start::overlays(s, &th));
     // Organize (N1): the custom snooze dialog.
     overlays.extend(crate::organize::view::overlays(s, &th));
+    // New and publish (N1): New project and Publish.
+    overlays.extend(crate::create::view::overlays(s, &th));
     // Palette, keys and notifications: quit-hold's hint, and the palette over everything.
     overlays.extend(crate::keys::quit::hint(s, &th));
     // Files panel: the Open in menu and Go to file.
@@ -161,6 +163,8 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         || crate::captains::swarm::start::on_key(s, key, tx)
         // Organize (N1): Escape closes its dialog.
         || crate::organize::view::on_key(s, key, tx)
+        // New and publish (N1)
+        || crate::create::view::on_key(s, key, tx)
         // Fleet UI: the open dialog's keys.
         || crate::machines::dialogs::on_key(s, key, tx)
         || crate::git::on_key(s, key, tx)

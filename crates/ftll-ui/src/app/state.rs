@@ -79,6 +79,8 @@ pub struct State {
     pub links_pending: Option<ThreadId>,
     // Pull requests (N3)
     pub pulls: crate::pulls::Pulls,
+    /// New and publish (N1): the New project and Publish dialogs.
+    pub create: crate::create::CreateUi,
 }
 
 impl State {
@@ -118,6 +120,8 @@ impl State {
         self.artifacts_update(&update);
         // Projects and scripts: scripts, clones and restores.
         self.scripts_update(&update);
+        // New and publish (N1): replies to New project and Publish.
+        self.new_publish_update(&update);
         // Named swarms (H7): the Drive's reads and saves, and the create sheet's answer.
         self.captains_update(&update);
         // Host picker (U6): a thread started over elsewhere replaces the empty one.

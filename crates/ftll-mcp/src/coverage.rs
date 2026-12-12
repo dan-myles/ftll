@@ -248,6 +248,9 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("scripts.show", Action("project", "scripts")),
     ("git.pull", Action("git", "pull")),
     ("git.init", Action("project", "init")),
+    // New and publish (N1)
+    ("project.new", Action("project", "create")),
+    ("project.publish", Action("project", "publish")),
     ("git.restore", Action("git", "restore")),
     ("git.restore_undo", Action("git", "restore_undo")),
     ("thread.rename", Action("thread", "rename")),

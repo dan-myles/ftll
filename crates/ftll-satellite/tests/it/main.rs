@@ -6,6 +6,8 @@ mod backend_events;
 mod composer;
 mod composer_races;
 mod composer_recovery;
+// New and publish (N1)
+mod create;
 mod e2e_sidebar;
 mod files;
 // Thread extras (U4)

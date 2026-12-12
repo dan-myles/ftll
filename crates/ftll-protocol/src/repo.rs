@@ -21,8 +21,12 @@
 //!   refused rather than lost. The files as they were are kept under a ref, and the thread's
 //!   transcript records the restore.
 //!
-//! Wire names: `scripts.*`, `clone.*`, and `git.pull`, `git.init`, `git.restore_plan`,
-//! `git.restore`.
+//! - **New and publish** (N1): a project from nothing (`project.create`: a folder, `git init`, a
+//!   README and a first commit), and a project's repository made on GitHub and pushed
+//!   (`git.publish`, through the machine's `gh`).
+//!
+//! Wire names: `scripts.*`, `clone.*`, `project.create`, and `git.pull`, `git.init`,
+//! `git.restore_plan`, `git.restore`, `git.publish`.
 
 use serde::{Deserialize, Serialize};
 
@@ -387,6 +391,62 @@ pub enum Command {
     /// [`Reply::Restored`].
     #[serde(rename = "git.restore_undo")]
     GitRestoreUndo { thread: ThreadId, kept: String },
+    // New and publish (N1)
+    /// A new project from nothing: the folder `parent/<slug of name>` (`parent` as for a clone),
+    /// a git repository on `main` with a README and a first commit, added as a project on
+    /// `machine` (the home machine when `None`). An empty or half-made folder from an earlier try
+    /// is finished; any other folder there is refused. Replies [`Reply::Created`].
+    #[serde(rename = "project.create")]
+    ProjectCreate {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<MachineId>,
+    },
+    /// Makes a repository for the project on its machine's forge (GitHub through `gh`), adds it
+    /// as `origin` and pushes. Refused when the folder isn't a repository or has an `origin`
+    /// already. Replies [`Reply::Published`].
+    #[serde(rename = "git.publish")]
+    GitPublish {
+        project: ProjectId,
+        /// The repository's name, `name` or `owner/name`; the project's folder name when `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// Private unless `false`.
+        #[serde(default = "private")]
+        private: bool,
+    },
+    /// Whose accounts a publish of the project can land under: its machine's GitHub sign-in
+    /// and the organizations it belongs to. Replies [`Reply::PublishOwners`].
+    #[serde(rename = "git.publish_owners")]
+    GitPublishOwners { project: ProjectId },
+}
+
+/// The most organizations `git.publish_owners` lists.
+pub const MAX_OWNERS: usize = 50;
+
+fn private() -> bool {
+    true
+}
+
+/// The longest name a new project or a published repository may have.
+pub const MAX_PROJECT_NAME: usize = 100;
+
+/// The folder a new project called `name` gets: lower case, words joined by `-`, only letters,
+/// digits, `.`, `_` and `-`; `None` when nothing usable is left.
+pub fn project_slug(name: &str) -> Option<String> {
+    let mut slug = String::new();
+    for c in name.trim().chars() {
+        match c {
+            c if c.is_ascii_alphanumeric() => slug.push(c.to_ascii_lowercase()),
+            '.' | '_' | '-' => slug.push(c),
+            c if c.is_whitespace() && !slug.ends_with('-') => slug.push('-'),
+            _ => {}
+        }
+    }
+    let slug = slug.trim_matches(['-', '.']).to_owned();
+    (!slug.is_empty() && slug.len() <= MAX_PROJECT_NAME).then_some(slug)
 }
 
 impl Command {
@@ -398,6 +458,8 @@ impl Command {
                 | Command::CloneList { .. }
                 | Command::CloneRepos { .. }
                 | Command::GitRestorePlan { .. }
+                // New and publish (N1)
+                | Command::GitPublishOwners { .. }
         )
     }
 
@@ -408,6 +470,8 @@ impl Command {
             | Command::CloneList { machine }
             | Command::CloneCancel { machine, .. }
             | Command::CloneRepos { machine, .. } => machine.as_ref(),
+            // New and publish (N1)
+            Command::ProjectCreate { machine, .. } => machine.as_ref(),
             _ => None,
         }
     }
@@ -423,6 +487,11 @@ impl Command {
             | Command::GitRestore { thread, .. }
             | Command::GitRestoreUndo { thread, .. } => Target::Thread(thread),
             Command::GitInit { project } => Target::Project(project),
+            // New and publish (N1)
+            Command::GitPublish { project, .. } | Command::GitPublishOwners { project } => {
+                Target::Project(project)
+            }
+            Command::ProjectCreate { .. } => Target::Home,
             Command::CloneStart { .. }
             | Command::CloneList { .. }
             | Command::CloneCancel { .. }
@@ -455,6 +524,32 @@ pub enum Reply {
     RestorePlan { plan: RestorePlan },
     #[serde(rename = "repo.restored")]
     Restored { restored: Restored },
+    // New and publish (N1)
+    #[serde(rename = "repo.created")]
+    Created {
+        project: crate::Project,
+        /// What was left undone, in a sentence: no first commit when git has no name and email
+        /// for its author.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    #[serde(rename = "repo.published")]
+    Published {
+        /// The new repository's web address.
+        url: String,
+    },
+    #[serde(rename = "repo.publish_owners")]
+    PublishOwners {
+        /// The machine's GitHub sign-in, where a repository lands by default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        login: Option<String>,
+        /// Organizations it belongs to, at most [`MAX_OWNERS`].
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        orgs: Vec<String>,
+        /// Why there is nowhere to publish (no `gh`, or not signed in), when that is so.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
 }
 
 /// The name a clone of `url` gets: its last path part, without `.git`. `None` when there is

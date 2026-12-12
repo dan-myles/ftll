@@ -512,6 +512,19 @@ impl<B: Backend> Orchestrator<B> {
             C::GitRestoreUndo { thread, kept } => R::Restored {
                 restored: self.restore_undo(&request, thread, kept).await?,
             },
+            // New and publish (N1)
+            C::ProjectCreate { name, parent, .. } => {
+                let (project, note) = self.project_create(name, parent).await?;
+                R::Created { project, note }
+            }
+            C::GitPublish {
+                project,
+                name,
+                private,
+            } => R::Published {
+                url: self.git_publish(project, name, private).await?,
+            },
+            C::GitPublishOwners { .. } => self.publish_owners().await,
         };
         Ok(Reply::Repo(reply))
     }

@@ -386,6 +386,10 @@ pub const SCENES: &[Scene] = &[
     ("snooze-custom", crate::organize::scenes::snooze),
     ("snooze-custom-refused", crate::organize::scenes::snooze_refused),
     ("thread-copy-menu", crate::organize::scenes::copy_menu),
+    // New and publish (N1)
+    ("new-project", crate::create::scenes::new_project),
+    ("publish", crate::create::scenes::publish),
+    ("published", crate::create::scenes::published),
 ];
 
 /// The moment fixture activity is stamped from, in ms.

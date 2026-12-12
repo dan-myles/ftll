@@ -35,6 +35,8 @@ pub mod approvals;
 pub mod chrome;
 pub mod composer;
 pub mod copy;
+// New and publish (N1)
+pub mod create;
 // Files panel
 pub mod files;
 // Thread extras (U4)

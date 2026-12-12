@@ -39,6 +39,8 @@ pub mod clone;
 pub mod config;
 // BYOK (K1)
 pub mod credentials;
+// New and publish (N1)
+pub mod create;
 pub mod deferred;
 pub mod doctor;
 pub mod executor;

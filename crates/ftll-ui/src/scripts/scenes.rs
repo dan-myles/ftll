@@ -40,7 +40,7 @@ fn machine(id: &str, name: &str) -> FleetMachine {
     }
 }
 
-fn fleet(s: &mut State) {
+pub(crate) fn fleet(s: &mut State) {
     s.store.fleet = Some(Fleet {
         commander: "studio".into(),
         home: Some(MachineId("studio".into())),

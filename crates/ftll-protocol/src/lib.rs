@@ -204,7 +204,9 @@ use serde::{Deserialize, Serialize};
 /// 59: self-update: `update.machine`, `update.apply`, `update.opencode` and `update.app`,
 /// `Reply::AppBundle`, `Fleet::software`, `BackendHealth::supported`, and machines announcing
 /// their build in `software`.
-pub const PROTOCOL_VERSION: u32 = 59;
+/// 60: N1, new and publish: `project.create` (`Reply::Created`), `git.publish`
+/// (`Reply::Published`) and `git.publish_owners` (`Reply::PublishOwners`).
+pub const PROTOCOL_VERSION: u32 = 60;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

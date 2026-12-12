@@ -199,6 +199,15 @@ fn home() -> Option<PathBuf> {
 }
 
 impl<B: Backend> Orchestrator<B> {
+    // New and publish (N1)
+    /// Where a clone or a new project goes when the app names no folder.
+    pub(crate) fn clone_parent(&self) -> Option<PathBuf> {
+        self.clones
+            .config()
+            .parent
+            .or_else(|| home().map(|h| h.join(DEFAULT_PARENT)))
+    }
+
     /// Ends jobs a satellite that stopped left running, and removes their folders. Before the
     /// satellite serves anything.
     pub async fn recover_clones(&self) {
@@ -526,7 +535,7 @@ impl<B: Backend> Orchestrator<B> {
     }
 
     /// A cloned folder as a project, as `project.add` makes one.
-    async fn add_cloned(&self, path: &Path) -> Result<ftll_protocol::ProjectId, RpcError> {
+    pub(crate) async fn add_cloned(&self, path: &Path) -> Result<ftll_protocol::ProjectId, RpcError> {
         let path = crate::projects::resolve(&path.to_string_lossy())?;
         self.with(move |inner, live| {
             if let Some(existing) = inner.store.project_by_path(&path).map_err(internal)? {

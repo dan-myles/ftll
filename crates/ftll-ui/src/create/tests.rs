@@ -1,0 +1,213 @@
+//! New project and Publish driven like a user.
+
+use std::sync::{Arc, Mutex};
+
+use ftll_client::{Outbox, Update};
+use ftll_protocol::repo::{Command as RepoCommand, Reply as RepoReply};
+use ftll_protocol::{Command, ErrorCode, Reply, RequestId, RpcError, ThreadId};
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+use crate::app::{self, State};
+use crate::{scenes, view};
+
+#[derive(Default)]
+struct Recorder(Mutex<Vec<Command>>);
+
+impl Outbox for Recorder {
+    fn send(&self, command: Command) -> RequestId {
+        let mut sent = self.0.lock().unwrap();
+        sent.push(command);
+        RequestId(format!("r{}", sent.len()))
+    }
+    fn watch(&self, _: ThreadId) {}
+    fn unwatch(&self, _: ThreadId) {}
+}
+
+impl Recorder {
+    /// What was sent, with its request id, but the composer's catalog fetches.
+    fn take(&self) -> Vec<(RequestId, Command)> {
+        // Ids are as `send` numbered them: the list is only ever cleared whole.
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (RequestId(format!("r{}", i + 1)), c.clone()))
+            .filter(|(_, c)| {
+                matches!(
+                    c,
+                    Command::Repo(_) | Command::ThreadCreate { .. } | Command::Placement(_)
+                )
+            })
+            .collect()
+    }
+}
+
+fn runtime() -> (Runtime<State>, Arc<Recorder>) {
+    let recorder = Arc::new(Recorder::default());
+    let mut state = State::default();
+    scenes::streaming(&mut state);
+    state.outbox = Some(recorder.clone());
+    let env = Env {
+        system_dark: true,
+        scale: 2.0,
+    };
+    let mut rt = Runtime::new(state, view, (1180.0, 1000.0), env);
+    rt.on_key = Some(app::on_key);
+    rt.poll = Some(app::poll);
+    rt.frame(0.0);
+    recorder.0.lock().unwrap().clear();
+    (rt, recorder)
+}
+
+fn frame(rt: &mut Runtime<State>) {
+    rt.frame(1.0 / 60.0);
+}
+
+fn key(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
+    frame(rt);
+}
+
+fn reply(rt: &mut Runtime<State>, request: RequestId, reply: Result<RepoReply, RpcError>) {
+    rt.update(move |s: &mut State, _| {
+        s.apply(match reply.clone() {
+            Ok(reply) => Update::Replied {
+                request: request.clone(),
+                reply: Reply::Repo(reply),
+            },
+            Err(error) => Update::Failed {
+                request: request.clone(),
+                command: None,
+                error,
+            },
+        })
+    });
+    frame(rt);
+}
+
+fn run(rt: &mut Runtime<State>, action: &str) {
+    let index = crate::keys::find(action).expect("a palette action");
+    rt.update(move |s: &mut State, tx| {
+        s.run_action(index, tx);
+    });
+    frame(rt);
+}
+
+#[test]
+fn a_new_project_is_named_made_on_its_machine_and_opens_a_thread_in_it() {
+    let (mut rt, recorder) = runtime();
+    run(&mut rt, super::NEW);
+    assert!(rt.find("new-project").is_some());
+    key(&mut rt, Key::Text("Weather station".into()));
+    assert!(rt.find("new-project-lands").is_some(), "it says where it goes");
+    key(&mut rt, Key::Enter);
+    let sent = recorder.take();
+    assert_eq!(
+        sent.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>(),
+        [Command::Repo(RepoCommand::ProjectCreate {
+            name: "Weather station".into(),
+            parent: None,
+            machine: None,
+        })]
+    );
+    let request = sent[0].0.clone();
+
+    // Refused: it says why and stays to fix it.
+    reply(
+        &mut rt,
+        request.clone(),
+        Err(RpcError::new(
+            ErrorCode::Conflict,
+            "/Users/you/Developer/weather-station is already there. Pick another name or folder",
+        )),
+    );
+    assert!(rt.find("new-project-error").is_some());
+
+    // Again, made: the dialog goes and a thread starts in the new project.
+    recorder.0.lock().unwrap().clear();
+    key(&mut rt, Key::Enter);
+    let request = recorder.take()[0].0.clone();
+    let mut project = rt.state.store.shell.projects[0].clone();
+    project.id = "p-weather".into();
+    reply(&mut rt, request, Ok(RepoReply::Created { project, note: None }));
+    assert!(rt.find("new-project").is_none());
+    assert!(
+        recorder.take().iter().any(
+            |(_, c)| matches!(c, Command::ThreadCreate { project, .. } if project.0 == "p-weather")
+                || matches!(c, Command::Placement(_))
+        ),
+        "a thread is started in the new project"
+    );
+}
+
+#[test]
+fn publish_says_whose_account_it_lands_under_before_it_sends_and_shows_where_it_went() {
+    let (mut rt, recorder) = runtime();
+    let project = rt.state.store.shell.projects[0].clone();
+    recorder.0.lock().unwrap().clear();
+    let folder = project.path.rsplit('/').next().unwrap().to_owned();
+    rt.click(&format!("project-menu-{}", project.id));
+    frame(&mut rt);
+    rt.click("menu-project-publish");
+    frame(&mut rt);
+    assert_eq!(
+        rt.state.create.publish.as_ref().map(|p| p.name.text.clone()),
+        Some(folder.clone())
+    );
+
+    // It asks the machine whose accounts there are, and holds Publish until it knows.
+    let sent = recorder.take();
+    assert_eq!(
+        sent.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>(),
+        [Command::Repo(RepoCommand::GitPublishOwners {
+            project: project.id.clone(),
+        })]
+    );
+    assert!(rt.find("publish-under-asking").is_some());
+    key(&mut rt, Key::Enter);
+    assert_eq!(
+        recorder.take().len(),
+        1,
+        "nothing published while the account is unknown"
+    );
+    reply(
+        &mut rt,
+        sent[0].0.clone(),
+        Ok(RepoReply::PublishOwners {
+            login: Some("dan-myles".into()),
+            orgs: vec!["acme".into()],
+            why: None,
+        }),
+    );
+    assert!(
+        rt.find("publish-owner-dan-myles").is_some(),
+        "the sign-in is named before Publish"
+    );
+
+    // Under the organization, in public.
+    rt.click("publish-owner-acme");
+    frame(&mut rt);
+    rt.click("publish-private-Public");
+    frame(&mut rt);
+    recorder.0.lock().unwrap().clear();
+    key(&mut rt, Key::Enter);
+    let sent = recorder.take();
+    assert_eq!(
+        sent.iter().map(|(_, c)| c.clone()).collect::<Vec<_>>(),
+        [Command::Repo(RepoCommand::GitPublish {
+            project: project.id.clone(),
+            name: Some(format!("acme/{folder}")),
+            private: false,
+        })]
+    );
+    let url = format!("https://github.com/acme/{folder}");
+    reply(&mut rt, sent[0].0.clone(), Ok(RepoReply::Published { url }));
+    assert!(rt.find("publish-done").is_some());
+    assert!(rt.find("publish-url").is_some());
+    key(&mut rt, Key::Enter);
+    assert!(rt.find("publish-done").is_none(), "Return closes it");
+}
