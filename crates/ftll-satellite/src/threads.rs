@@ -40,6 +40,7 @@ pub fn new_thread(
         workspace: None,
         // Git actions
         pr: None,
+        issue: None,
         // Commander: a satellite's threads are its own.
         machine: None,
         runtime_mode: Default::default(),

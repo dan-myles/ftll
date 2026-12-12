@@ -35,7 +35,9 @@ its machine: `prs` (`filter`: open, review_requested, mine, closed; `query` in G
 (`number`) reads one with its checks, reviews, comments and files, `pr_diff` (`number`) its diff, and `pr_act` \
 (`number`, `act`: comment with `body`; review with `verdict` approve, request_changes or comment and `body`; \
 merge with `method` squash, merge or rebase, `head` the commit reviewed and `delete_branch`; labels or reviewers \
-with `add` and `remove`; close; reopen; ready) acts on one. `clone` (`url`, optional `parent`, `machine`) \
+with `add` and `remove`; close; reopen; ready) acts on one. Its issues the same way: `issues` (`filter`: open, \
+assigned, created, closed; `query`), `issue` (`number`), and `issue_act` (`number`, `act`: comment with `body`; \
+close with `reason` completed or not_planned; reopen; labels or assignees with `add` and `remove`). `clone` (`url`, optional `parent`, `machine`) \
 clones a repository on a machine as a new project, in the background: `clones` shows its progress, \
 `clone_cancel` (`job`) stops it, `repos` lists the machine's GitHub repositories. `init` makes the project's \
 folder a git repository. `scripts` (`thread`) lists the repository's own scripts (ftll.json or t3.json) and \

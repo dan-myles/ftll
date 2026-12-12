@@ -25,7 +25,20 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .px(space::X5)
         .gap(space::X3)
         .center_y()
-        .child(text::line(th, "Pull requests", text::UI_STRONG).color(th.ink))
+        // Issues (N3): the project's pull requests or its issues.
+        .child(parts::segmented_on(
+            th,
+            "pulls-kind",
+            &["Pull requests", "Issues"],
+            usize::from(s.pulls.kind == super::Kind::Issues),
+            |s: &mut State, i| {
+                s.pulls_kind(if i == 1 {
+                    super::Kind::Issues
+                } else {
+                    super::Kind::Pulls
+                })
+            },
+        ))
         .children(s.pulls_project_name().map(|name| {
             text::clipped(th, name.to_owned(), text::UI)
                 .key("pulls-project")
@@ -42,6 +55,10 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
 
 /// The screen, filling the main column.
 pub fn view(s: &State, th: &Theme) -> El {
+    // Issues (N3)
+    if s.pulls.kind == super::Kind::Issues {
+        return super::issues_view::view(s, th);
+    }
     row()
         .key("pulls")
         .role("main")
@@ -71,7 +88,7 @@ fn reviewer_seat(s: &mut State) -> &mut rune::TextEdit {
 }
 
 /// A one-line field in a well; Return runs `submit`.
-fn line_field(
+pub(super) fn line_field(
     th: &Theme,
     key: &str,
     label: &str,
@@ -104,7 +121,7 @@ fn line_field(
 }
 
 /// A sentence in the middle of an empty column.
-fn note(th: &Theme, key: &str, fact: &str, sentence: &str) -> El {
+pub(super) fn note(th: &Theme, key: &str, fact: &str, sentence: &str) -> El {
     col()
         .key(key.to_owned())
         .w_full()
@@ -224,7 +241,7 @@ fn list(s: &State, th: &Theme) -> El {
         )
 }
 
-fn state_word(state: PrState) -> &'static str {
+pub(super) fn state_word(state: PrState) -> &'static str {
     match state {
         PrState::Open => "Open",
         PrState::Draft => "Draft",
@@ -871,7 +888,7 @@ fn conversation(s: &State, th: &Theme) -> El {
         .children(r.state.is_open().then(|| composer(s, th)))
 }
 
-fn fact(th: &Theme, key: &str, name: &str, value: El) -> El {
+pub(super) fn fact(th: &Theme, key: &str, name: &str, value: El) -> El {
     row()
         .key(key.to_owned())
         .w_full()

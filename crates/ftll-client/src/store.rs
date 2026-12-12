@@ -233,6 +233,12 @@ impl Shell {
                     t.resume_at = *resume;
                 }
             }
+            // Issues (N3): in place, without moving the thread up.
+            Event::ThreadIssueSet { thread, issue } => {
+                if let Some(t) = self.threads.iter_mut().find(|t| &t.id == thread) {
+                    t.issue = issue.clone();
+                }
+            }
             // Commander: its subjects reach the app on streams of their own.
             Event::Machine(_)
             | Event::Placement(_)
@@ -410,6 +416,8 @@ impl ThreadView {
             Event::ThreadPrUnlinked { .. } => self.thread.pr = None,
             // Resume at reset (U6)
             Event::ThreadResumeSet { resume, .. } => self.thread.resume_at = *resume,
+            // Issues (N3)
+            Event::ThreadIssueSet { issue, .. } => self.thread.issue = issue.clone(),
             // Commander: its subjects reach the app on streams of their own.
             Event::Machine(_)
             | Event::Placement(_)

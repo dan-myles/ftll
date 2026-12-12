@@ -254,7 +254,9 @@ impl Keep {
             | Event::ThreadPermissionRevoked { thread, .. }
             | Event::ThreadPrLinked { thread, .. }
             | Event::ThreadPrUpdated { thread, .. }
-            | Event::ThreadPrUnlinked { thread } => thread,
+            | Event::ThreadPrUnlinked { thread }
+            // Issues (N3)
+            | Event::ThreadIssueSet { thread, .. } => thread,
             _ => return None,
         };
         let index = cached(s).filter(|i| i.version == structure(s))?;

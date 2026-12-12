@@ -87,6 +87,7 @@ fn shell(threads: usize) -> State {
                     updated_at: n as i64,
                     workspace: None,
                     pr: None,
+                    issue: None,
                     sidebar: Default::default(),
                     machine: None,
                     resume_at: None,

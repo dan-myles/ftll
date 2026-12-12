@@ -11,6 +11,9 @@
 //! - [`view`]: how the screen draws.
 //! - [`scenes`]: snapshots of each state, for `--snap`.
 
+// Issues (N3)
+pub mod issues;
+pub mod issues_view;
 pub mod keys;
 pub mod scenes;
 #[cfg(test)]
@@ -100,11 +103,21 @@ pub struct MergeAsk {
     pub delete_branch: bool,
 }
 
+/// Which of a project's lists the screen shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum Kind {
+    #[default]
+    Pulls,
+    Issues,
+}
+
 /// The Pull requests screen.
 #[derive(Default)]
 pub struct Pulls {
     /// The project whose pull requests take the main column.
     pub open: Option<ProjectId>,
+    pub kind: Kind,
+    pub issues: issues::IssuesUi,
     pub filter: Filter,
     pub query: TextEdit,
     /// The search the list answers, to tell when the field has moved on.
@@ -183,13 +196,39 @@ impl State {
         self.hub.automations.open = false;
         self.queue.open = None;
         if self.pulls.open.as_ref() != Some(&project) {
+            let kind = self.pulls.kind;
             self.pulls = Pulls {
                 filter: self.pulls.filter,
+                kind,
                 ..Pulls::default()
             };
         }
         self.pulls.open = Some(project);
-        self.pulls_list();
+        match self.pulls.kind {
+            Kind::Pulls => self.pulls_list(),
+            Kind::Issues => self.issues_list(),
+        }
+    }
+
+    /// Shows the project's pull requests or its issues, reading the list the first time.
+    pub fn pulls_kind(&mut self, kind: Kind) {
+        if self.pulls.kind == kind {
+            return;
+        }
+        self.pulls.kind = kind;
+        match kind {
+            Kind::Pulls if !self.pulls.listed && self.pulls.listing.is_none() => self.pulls_list(),
+            Kind::Issues if !self.pulls.issues.listed && self.pulls.issues.listing.is_none() => {
+                self.issues_list()
+            }
+            _ => {}
+        }
+    }
+
+    /// The issues of the selected thread's project: what the palette's action opens.
+    pub fn open_issues_here(&mut self) {
+        self.pulls.kind = Kind::Issues;
+        self.open_pulls_here();
     }
 
     /// The selected thread's project, else the first one: what the palette's action opens.
@@ -208,6 +247,8 @@ impl State {
         self.pulls.listing = None;
         self.pulls.viewing = None;
         self.pulls.diffing = None;
+        self.pulls.issues.listing = None;
+        self.pulls.issues.viewing = None;
     }
 
     /// The project's name, for the bar.

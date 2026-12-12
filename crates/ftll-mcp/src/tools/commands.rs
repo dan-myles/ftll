@@ -88,6 +88,8 @@ pub const ROWS: &[Row] = &[
     row("thread", "queued_move", "queue.move"),
     row("thread", "retry_delivery", "delivery.retry"),
     row("thread", "discard_delivery", "delivery.discard"),
+    // Issues (N3)
+    row("thread", "link_issue", "issue.link"),
     // project
     row("project", "list", "project.list"),
     row("project", "add", "placement.project_add"),
@@ -112,6 +114,15 @@ pub const ROWS: &[Row] = &[
     row("project", "pr", "pr.view"),
     row("project", "pr_diff", "pr.diff"),
     row("project", "pr_act", "pr.act"),
+    // Issues (N3)
+    with(
+        "project",
+        "issues",
+        "issue.list",
+        r#"{"filter":"open","query":"","limit":30}"#,
+    ),
+    row("project", "issue", "issue.view"),
+    row("project", "issue_act", "issue.act"),
     // Projects and scripts (U5)
     row("project", "clone", "clone.start"),
     row("project", "clones", "clone.list"),

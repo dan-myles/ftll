@@ -209,6 +209,10 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         Event::ThreadPrUnlinked { thread } => {
             place_thread(tx, thread.as_str(), |t| t.pr = None)?;
         }
+        // Issues (N3): not activity.
+        Event::ThreadIssueSet { thread, issue } => {
+            place_thread(tx, thread.as_str(), |t| t.issue = issue.clone())?;
+        }
         // Resume at reset (U6): not activity.
         Event::ThreadResumeSet { thread, resume } => {
             place_thread(tx, thread.as_str(), |t| t.resume_at = *resume)?;

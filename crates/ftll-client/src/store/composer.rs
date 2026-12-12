@@ -82,6 +82,7 @@ mod tests {
             project_config: Default::default(),
             runtime_mode: Default::default(),
             pr: Default::default(),
+            issue: None,
             resume_at: None,
             forked_from: None,
         };

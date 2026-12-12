@@ -386,6 +386,9 @@ pub enum Command {
     // Pull requests (N3)
     #[serde(untagged)]
     Pulls(crate::pulls::Command),
+    // Issues (N3)
+    #[serde(untagged)]
+    Issues(crate::issues::Command),
 }
 
 impl Command {
@@ -669,4 +672,7 @@ pub enum Reply {
     // Pull requests (N3)
     #[serde(untagged)]
     Pulls(crate::pulls::Reply),
+    // Issues (N3)
+    #[serde(untagged)]
+    Issues(crate::issues::Reply),
 }

@@ -132,7 +132,7 @@ impl State {
         self.limits_update(&update);
         // Pull requests (N3): the screen's lists, pages, diffs and acts. It says their failures
         // itself, so they don't also take the banner.
-        let pulls_failed = self.pulls_update(&update);
+        let pulls_failed = self.pulls_update(&update) | self.issues_update(&update);
         if let Update::Replied {
             request,
             reply: Reply::Thread { thread },

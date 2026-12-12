@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 use ftll_protocol::git::{Forge as ForgeState, PrChecks, PrInfo, PrReview, PrState, ThreadPr};
 // Pull requests (N3)
 use ftll_protocol::pulls::{self, Act, Filter};
+// Issues (N3)
+use ftll_protocol::issues;
 use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -223,6 +225,31 @@ pub trait Forge: Send + Sync {
 
     /// The organizations the signed-in account belongs to, at most `limit`.
     fn orgs(&self, limit: usize) -> BoxFuture<'_, Result<Vec<String>, ForgeError>>;
+
+    // Issues (N3)
+    /// The issues `filter` and `query` pick, most recently updated first.
+    fn issue_list<'a>(
+        &'a self,
+        dir: &'a Path,
+        filter: issues::Filter,
+        query: &'a str,
+        limit: u32,
+    ) -> BoxFuture<'a, Result<Vec<issues::Row>, ForgeError>>;
+
+    /// Issue `number` as its page shows it (`me` left for the caller).
+    fn issue_page<'a>(
+        &'a self,
+        dir: &'a Path,
+        number: u64,
+    ) -> BoxFuture<'a, Result<issues::View, ForgeError>>;
+
+    /// Does `act` to issue `number`.
+    fn issue_act<'a>(
+        &'a self,
+        dir: &'a Path,
+        number: u64,
+        act: &'a issues::Act,
+    ) -> BoxFuture<'a, Result<(), ForgeError>>;
 }
 
 /// GitHub through `gh`.
@@ -435,6 +462,34 @@ impl Forge for Gh {
                 .map(str::to_owned)
                 .collect())
         })
+    }
+
+    // Issues (N3)
+    fn issue_list<'a>(
+        &'a self,
+        dir: &'a Path,
+        filter: issues::Filter,
+        query: &'a str,
+        limit: u32,
+    ) -> BoxFuture<'a, Result<Vec<issues::Row>, ForgeError>> {
+        Box::pin(super::issues::list(self, dir, filter, query, limit))
+    }
+
+    fn issue_page<'a>(
+        &'a self,
+        dir: &'a Path,
+        number: u64,
+    ) -> BoxFuture<'a, Result<issues::View, ForgeError>> {
+        Box::pin(super::issues::page(self, dir, number))
+    }
+
+    fn issue_act<'a>(
+        &'a self,
+        dir: &'a Path,
+        number: u64,
+        act: &'a issues::Act,
+    ) -> BoxFuture<'a, Result<(), ForgeError>> {
+        Box::pin(super::issues::act(self, dir, number, act))
     }
 }
 

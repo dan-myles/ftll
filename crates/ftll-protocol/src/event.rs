@@ -93,6 +93,13 @@ pub enum Event {
     },
     #[serde(rename = "thread.pr_unlinked")]
     ThreadPrUnlinked { thread: ThreadId },
+    // Issues (N3)
+    /// The issue the thread works on, or none.
+    #[serde(rename = "thread.issue_set")]
+    ThreadIssueSet {
+        thread: ThreadId,
+        issue: Option<crate::issues::ThreadIssue>,
+    },
     // Resume at reset (U6)
     /// The thread's machine resumes it at `resume`'s time, or no longer (`None`).
     #[serde(rename = "thread.resume_set")]
@@ -249,6 +256,8 @@ impl Event {
             | Event::ThreadPrUnlinked { thread } => Some(thread),
             // Resume at reset (U6)
             Event::ThreadResumeSet { thread, .. } => Some(thread),
+            // Issues (N3)
+            Event::ThreadIssueSet { thread, .. } => Some(thread),
             Event::ThreadConfigured { thread, .. }
             | Event::ThreadUsage { thread, .. }
             | Event::ItemsRemoved { thread, .. }

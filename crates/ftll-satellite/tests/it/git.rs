@@ -925,6 +925,11 @@ mod actions {
         echo "https://github.com/o/app/pull/12"
         exit 0 ;;
       "pr list") cat "$d/list.json"; exit 0 ;;
+      "issue view")
+        if [ -f "$d/issue.json" ]; then cat "$d/issue.json"; exit 0; fi
+        echo "Could not resolve to an issue or pull request with the number of $3." >&2; exit 1 ;;
+      "issue list") cat "$d/issues.json"; exit 0 ;;
+      "issue close"|"issue comment"|"issue edit"|"issue reopen") exit 0 ;;
       "pr diff") cat "$d/diff.txt"; exit 0 ;;
       "pr merge"|"pr comment"|"pr review"|"pr edit"|"pr close"|"pr reopen"|"pr ready") exit 0 ;;
       "api --method=DELETE") exit 0 ;;
@@ -1976,6 +1981,82 @@ mod actions {
     }
 
     // Pull requests (N3)
+    // Issues (N3)
+    /// Issues through `gh`: an assigned filter and a search as single arguments, a close with its
+    /// reason, and linking one to a thread: the link reads the issue (an unknown one is refused,
+    /// nothing recorded), lands in the shell, and is replaced and unlinked like a pull request's.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn issues_list_act_and_link_to_a_thread_through_gh() {
+        use ftll_protocol::issues::{self, Act, Filter, Reason};
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (work, _upstream) = repo(root.path());
+        let gh = FakeGh::new(root.path());
+        std::fs::write(
+            gh.dir.join("issues.json"),
+            r#"[{"number":4,"title":"Crash on start","author":{"login":"ana"},"state":"OPEN","labels":[],"assignees":[{"login":"me"}]}]"#,
+        )
+        .unwrap();
+        let daemon = daemon(data.path(), &gh.bin()).await;
+        let mut client = Client::connect(daemon.addr).await;
+        let project = project(&mut client, &work).await;
+        let listed = client
+            .command(Command::Issues(issues::Command::List {
+                project: project.id.clone(),
+                filter: Filter::Assigned,
+                query: "-label:wip crash".into(),
+                limit: 20,
+            }))
+            .await;
+        let Ok(Reply::Issues(issues::Reply::List { rows, .. })) = listed else {
+            panic!("{listed:?}")
+        };
+        assert_eq!(
+            (rows[0].number, rows[0].assignees.as_slice()),
+            (4, ["me".to_owned()].as_slice())
+        );
+        assert!(
+            gh.calls()
+                .iter()
+                .any(|c| c.contains("--assignee=@me") && c.ends_with("--search=-label:wip crash")),
+            "{:?}",
+            gh.calls()
+        );
+        let closed = client
+            .command(Command::Issues(issues::Command::Act {
+                project: project.id.clone(),
+                number: 4,
+                act: Act::Close {
+                    reason: Reason::NotPlanned,
+                },
+            }))
+            .await;
+        assert_eq!(closed, Ok(Reply::Accepted));
+        assert_eq!(gh.count("issue close 4 --reason=not planned"), 1);
+
+        let thread = thread_in(&mut client, &project, WorkspaceChoice::Local).await;
+        let link = |number| {
+            Command::Issues(issues::Command::Link {
+                thread: thread.id.clone(),
+                number,
+            })
+        };
+        // No such issue: refused, and nothing linked.
+        let refused = client.command(link(Some(4))).await;
+        assert_eq!(refused.map_err(|e| e.code), Err(ErrorCode::Conflict));
+        std::fs::write(
+            gh.dir.join("issue.json"),
+            r#"{"number":4,"title":"Crash on start","state":"OPEN","url":"https://github.com/o/app/issues/4","body":"Steps","comments":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(client.command(link(Some(4))).await, Ok(Reply::Accepted));
+        let linked = stored(&daemon, &thread.id).await.issue.expect("linked");
+        assert_eq!((linked.number, linked.title.as_str()), (4, "Crash on start"));
+        assert_eq!(client.command(link(None)).await, Ok(Reply::Accepted));
+        assert!(stored(&daemon, &thread.id).await.issue.is_none());
+        daemon.stop();
+    }
+
     /// The Pull requests screen's reads against GitHub itself, through the real `gh` signed in
     /// on this machine: the merged pull requests of the clone at `FTLL_GH_READ_REPO`, the newest
     /// one's page and its diff. Read-only: it never sends `pr.act`. Run it by hand with

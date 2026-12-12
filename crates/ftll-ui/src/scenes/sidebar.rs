@@ -48,6 +48,7 @@ fn thread(
         updated_at: super::SCENE_EPOCH + at * 7 * 60_000,
         workspace: None,
         pr: None,
+        issue: None,
         sidebar: ThreadSidebar {
             shelf,
             unread,

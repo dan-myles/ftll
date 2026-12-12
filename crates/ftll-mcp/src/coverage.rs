@@ -316,6 +316,8 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("machines.show", Action("machine", "list")),
     // Pull requests (N3)
     ("pulls.show", Action("project", "prs")),
+    // Issues (N3)
+    ("issues.show", Action("project", "issues")),
     ("machines.pair", TRUST),
     // SSH bootstrap (P2): the sheet that sends `machine.ssh_add`, excluded above.
     (

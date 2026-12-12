@@ -59,6 +59,8 @@ pub const SCENES: &[Scene] = &[
     ("pulls-files", crate::pulls::scenes::files),
     ("pulls-review", crate::pulls::scenes::review_requested),
     ("pulls-no-gh", crate::pulls::scenes::no_gh),
+    ("issues", crate::pulls::scenes::issues),
+    ("issues-close", crate::pulls::scenes::issues_close),
     // Restyle: Settings' Texture Off, which draws a flat well where the empty state's band was.
     ("empty-texture-off", empty_texture_off),
     ("projects", projects),
@@ -461,6 +463,7 @@ pub(crate) fn thread(id: &str, project: &str, title: &str, status: ThreadStatus)
         sidebar: Default::default(),
         workspace: None,
         pr: None,
+        issue: None,
         machine: None,
         runtime_mode: Default::default(),
         grants: Vec::new(),

@@ -876,6 +876,7 @@ mod tests {
                 sidebar: Default::default(),
                 workspace: None,
                 pr: None,
+                issue: None,
                 machine: None,
                 resume_at: None,
                 forked_from: None,

@@ -211,6 +211,13 @@ impl MachineCommand {
             C::GitPrResolve { project, .. } => Target::Project(project),
             // Pull requests (N3)
             C::Pulls(command) => Target::Project(command.project()),
+            // Issues (N3): a link acts on its thread, the rest on the project.
+            C::Issues(crate::issues::Command::Link { thread, .. }) => Target::Thread(thread),
+            C::Issues(
+                crate::issues::Command::List { project, .. }
+                | crate::issues::Command::View { project, .. }
+                | crate::issues::Command::Act { project, .. },
+            ) => Target::Project(project),
             // Files panel
             C::Files(command) => match command.scope() {
                 crate::files::Scope::Thread(thread) => Target::Thread(thread),

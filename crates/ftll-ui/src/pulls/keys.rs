@@ -5,14 +5,30 @@ use crate::app::State;
 use crate::keys::actions::{Action, Group};
 
 pub const SHOW: &str = "pulls.show";
+pub const ISSUES: &str = "issues.show";
 
 /// The pull requests slice of [`crate::keys::actions::AREAS`].
-pub const ACTIONS: &[Action] = &[Action {
-    id: SHOW,
-    title: "Pull requests",
-    group: Group::Threads,
-    keys: &[],
-    when: Some("connected"),
-    palette: true,
-    run: |s: &mut State, _| s.open_pulls_here(),
-}];
+pub const ACTIONS: &[Action] = &[
+    Action {
+        id: SHOW,
+        title: "Pull requests",
+        group: Group::Threads,
+        keys: &[],
+        when: Some("connected"),
+        palette: true,
+        run: |s: &mut State, _| {
+            s.pulls.kind = super::Kind::Pulls;
+            s.open_pulls_here()
+        },
+    },
+    // Issues (N3)
+    Action {
+        id: ISSUES,
+        title: "Issues",
+        group: Group::Threads,
+        keys: &[],
+        when: Some("connected"),
+        palette: true,
+        run: |s: &mut State, _| s.open_issues_here(),
+    },
+];

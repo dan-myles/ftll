@@ -32,6 +32,7 @@
 //! - [`transfer`]: moving a thread to another machine.
 //! - [`visual`]: agents' visuals: what `ftll_visual` posts, and rendering it on the commander.
 //! - [`pulls`]: reviewing a project's pull requests through the user's `gh` on its machine.
+//! - [`issues`]: a project's issues, and the issue a thread works on.
 //!
 //! Events carry a [`Seq`] from the daemon's log, so a client that reconnects asks for everything
 //! after the last one it saw instead of starting over.
@@ -62,6 +63,8 @@ pub mod placement;
 pub mod provider;
 // Pull requests (N3)
 pub mod pulls;
+// Issues (N3)
+pub mod issues;
 // Outbox and the decision queue
 pub mod queue;
 // Projects and scripts
@@ -206,7 +209,9 @@ use serde::{Deserialize, Serialize};
 /// their build in `software`.
 /// 60: N1, new and publish: `project.create` (`Reply::Created`), `git.publish`
 /// (`Reply::Published`) and `git.publish_owners` (`Reply::PublishOwners`).
-pub const PROTOCOL_VERSION: u32 = 60;
+/// 61: issues (N3): `issue.list`, `issue.view`, `issue.act` and `issue.link` with their replies,
+/// `Thread::issue` and the `thread.issue_set` event.
+pub const PROTOCOL_VERSION: u32 = 61;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

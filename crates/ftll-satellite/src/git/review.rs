@@ -421,7 +421,7 @@ pub fn patches(text: &str, cut: bool) -> (Vec<Patch>, bool) {
 
 impl<B: Backend> Orchestrator<B> {
     /// The project's folder, resolved, for `gh` to run in.
-    async fn pulls_dir(&self, project: ProjectId) -> Result<PathBuf, RpcError> {
+    pub(super) async fn pulls_dir(&self, project: ProjectId) -> Result<PathBuf, RpcError> {
         let found = self
             .read(move |store| store.project(&project))
             .await

@@ -137,6 +137,7 @@ impl Origin {
                     sidebar: Default::default(),
                     workspace: Default::default(),
                     pr: None,
+                    issue: None,
                     machine: None,
                     runtime_mode: Default::default(),
                     grants: Vec::new(),

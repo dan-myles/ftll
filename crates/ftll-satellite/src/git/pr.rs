@@ -151,7 +151,7 @@ impl Prs {
         *lock(&self.paused_until) = None;
     }
 
-    fn thread_lock(&self, thread: &ThreadId) -> Arc<tokio::sync::Mutex<()>> {
+    pub(crate) fn thread_lock(&self, thread: &ThreadId) -> Arc<tokio::sync::Mutex<()>> {
         let mut locks = lock(&self.locks);
         locks.retain(|_, l| Arc::strong_count(l) > 1);
         locks.entry(thread.clone()).or_default().clone()

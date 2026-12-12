@@ -123,6 +123,7 @@ fn thread_meta(n: usize) -> Thread {
         updated_at: 1_700_000_000_000 + n as i64 * 61_000,
         workspace: None,
         pr: None,
+        issue: None,
         sidebar: Default::default(),
         machine: None,
         resume_at: None,

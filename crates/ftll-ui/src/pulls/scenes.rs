@@ -252,3 +252,101 @@ pub fn no_gh(s: &mut State) {
         ),
     });
 }
+
+// Issues (N3)
+pub fn issue_rows() -> Vec<ftll_protocol::issues::Row> {
+    use ftll_protocol::issues::{IssueState, Row as IssueRow};
+    let issue = |number: u64, title: &str, author: &str, labels: &[&str], hours: i64| IssueRow {
+        number,
+        title: title.into(),
+        author: Some(author.into()),
+        state: IssueState::Open,
+        updated: NOW - hours * 3_600_000,
+        labels: labels
+            .iter()
+            .map(|name| Label {
+                name: (*name).into(),
+                color: "d73a4a".into(),
+            })
+            .collect(),
+        assignees: Vec::new(),
+    };
+    vec![
+        IssueRow {
+            assignees: vec!["you".into()],
+            ..issue(
+                42,
+                "The sidebar flickers when a swarm wakes",
+                "ana",
+                &["bug", "ui"],
+                2,
+            )
+        },
+        issue(41, "Pairing over Tailscale asks twice", "bo", &["fleet"], 6),
+        issue(39, "Search misses words in tool output", "cy", &[], 30),
+        issue(36, "Export a thread as markdown", "you", &["idea"], 90),
+    ]
+}
+
+pub fn issue_page() -> ftll_protocol::issues::View {
+    use ftll_protocol::issues::{Comment, View as IssueView};
+    IssueView {
+        row: issue_rows().remove(0),
+        url: "https://github.com/o/ftll/issues/42".into(),
+        body: "When a swarm's orchestrator wakes, every row in the sidebar redraws for a frame.\n\n\
+               1. Open two swarms\n2. Let one wake on a timer\n"
+            .into(),
+        comments: vec![Comment {
+            id: "IC1".into(),
+            author: Some("bo".into()),
+            body: "Seen it too, only with the L frame on.".into(),
+            at: NOW - 3_600_000,
+        }],
+        me: Some("you".into()),
+    }
+}
+
+/// The Issues half, its list and first page read, one thread already working on it.
+pub fn issues(s: &mut State) {
+    use ftll_protocol::issues::{Reply as IssueReply, ThreadIssue};
+    list(s);
+    s.pulls.kind = super::Kind::Issues;
+    if let Some(t) = s
+        .store
+        .shell
+        .threads
+        .iter_mut()
+        .find(|t| t.id.as_str() == "t-stream")
+    {
+        t.issue = Some(ThreadIssue {
+            number: 42,
+            url: "https://github.com/o/ftll/issues/42".into(),
+            title: "The sidebar flickers when a swarm wakes".into(),
+        });
+    }
+    let id = RequestId("issues-list".into());
+    s.pulls.issues.listing = Some(id.clone());
+    reply(
+        s,
+        &id,
+        Reply::Issues(IssueReply::List {
+            rows: issue_rows(),
+            me: Some("you".into()),
+        }),
+    );
+    let id = RequestId("issues-view".into());
+    s.pulls.issues.viewing = Some(id.clone());
+    reply(
+        s,
+        &id,
+        Reply::Issues(IssueReply::View {
+            view: Box::new(issue_page()),
+        }),
+    );
+    s.notice = None;
+}
+
+pub fn issues_close(s: &mut State) {
+    issues(s);
+    s.pulls.issues.closing = true;
+}

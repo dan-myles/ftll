@@ -217,6 +217,7 @@ fn store(path: &std::path::Path, threads: &[(ThreadId, SessionId)]) -> Store {
             sidebar: Default::default(),
             workspace: None,
             pr: None,
+            issue: None,
             machine: None,
             runtime_mode: Default::default(),
             grants: Vec::new(),

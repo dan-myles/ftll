@@ -254,3 +254,88 @@ fn a_review_and_a_merge_hold_the_page_until_github_answers() {
     assert!(rt.state.store.last_error.is_none());
     assert!(rt.state.pulls.merge.is_some(), "the card stays to try again");
 }
+
+// Issues (N3)
+#[test]
+fn an_issue_starts_a_linked_thread_and_closes_with_its_reason() {
+    use ftll_protocol::issues::{Act, Command as Issue, Reason};
+    let (mut rt, recorder) = runtime(scenes::issues);
+    let issues_sent = |recorder: &Recorder| -> Vec<(RequestId, Issue)> {
+        recorder
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(id, c)| match c {
+                Command::Issues(i) => Some((id.clone(), i.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    // The thread already on it is listed on its page and opens from there.
+    assert!(rt.find("issues-thread-t-stream").is_some());
+
+    press(&mut rt, "issues-close");
+    press(&mut rt, "issues-close-not-planned");
+    let (close, command) = issues_sent(&recorder).pop().unwrap();
+    assert!(matches!(
+        command,
+        Issue::Act {
+            number: 42,
+            act: Act::Close {
+                reason: Reason::NotPlanned
+            },
+            ..
+        }
+    ));
+    // Held while it's on its way: no second close, no thread start.
+    assert!(rt.find("issues-start").is_none());
+    answer(&mut rt, &close, Ok(Reply::Accepted));
+    assert!(!rt.state.pulls.issues.closing);
+
+    // Start a thread: a new thread in the project, then its link, with the brief in its composer.
+    press(&mut rt, "issues-start");
+    let (create, command) = {
+        let sent = recorder.sent.lock().unwrap();
+        sent.last().cloned().unwrap()
+    };
+    let Command::ThreadCreate { title, .. } = command else {
+        panic!("a thread.create, got {command:?}")
+    };
+    assert_eq!(
+        title.as_deref(),
+        Some("#42 The sidebar flickers when a swarm wakes")
+    );
+    // The button is gone while it's made; the action itself refuses a second one too.
+    assert!(rt.find("issues-start").is_none());
+    rt.update(|s, _| s.issues_start_thread());
+    let creates = recorder
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, c)| matches!(c, Command::ThreadCreate { .. }))
+        .count();
+    assert_eq!(creates, 1, "a second press while it's made sends nothing");
+    let mut made = rt.state.store.shell.threads[0].clone();
+    made.id = "t-new".into();
+    answer(&mut rt, &create, Ok(Reply::Thread { thread: made }));
+    let (_, link) = issues_sent(&recorder).pop().unwrap();
+    assert_eq!(
+        link,
+        Issue::Link {
+            thread: "t-new".into(),
+            number: Some(42)
+        }
+    );
+    assert_eq!(rt.state.selected.as_ref().map(|t| t.as_str()), Some("t-new"));
+    assert!(
+        rt.state
+            .composer
+            .draft
+            .text
+            .starts_with("Work on issue #42: The sidebar flickers when a swarm wakes"),
+        "{}",
+        rt.state.composer.draft.text
+    );
+}

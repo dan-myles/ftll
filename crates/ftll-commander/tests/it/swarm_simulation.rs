@@ -70,6 +70,7 @@ fn thread(id: &ThreadId, title: &str) -> Thread {
         sidebar: Default::default(),
         workspace: None,
         pr: None,
+        issue: None,
         machine: None,
         runtime_mode: Default::default(),
         grants: Vec::new(),
