@@ -234,7 +234,8 @@ use serde::{Deserialize, Serialize};
 /// 78: N3, idle compaction delay in the satellite settings.
 /// 79: N3, revocable artifact.share links.
 /// 80: N3, the opt-in Slack Socket Mode bridge.
-pub const PROTOCOL_VERSION: u32 = 80;
+/// 81: N3, optional named swarm filter on pr.list.
+pub const PROTOCOL_VERSION: u32 = 81;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

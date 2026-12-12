@@ -302,6 +302,9 @@ pub enum Command {
         project: ProjectId,
         #[serde(default)]
         filter: Filter,
+        /// The commander narrows the newest MAX_LIST matches to this named swarm's linked PRs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        captain: Option<crate::captain::CaptainId>,
         #[serde(default)]
         query: String,
         limit: u32,

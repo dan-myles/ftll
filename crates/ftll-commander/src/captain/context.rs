@@ -123,7 +123,8 @@ fn captain_block(core: &Core, row: &super::Row, thread: &ThreadId) -> crate::Res
          {runs_on}. Each one finishing, failing or waiting on the user wakes you with a batch naming it. Track \
          work as Board tasks labelled {} (project_board). Your Drive (captain_drive): AGENTS.md is your own \
          rules, CREW.md goes to every one of your threads each turn, NOTES.md holds your plan, and skills/, \
-         reports/, handoffs/ the rest.\n",
+         reports/, handoffs/ the rest. To coordinate with another named swarm in this project, call \
+         ftll_swarm (peers), then ftll_thread (read or send) with its current thread.\n",
         super::wire::label(&row.id)
     ));
     if let Some((_, rules)) = drive::current(conn, &row.id, AGENTS)?.filter(|(_, t)| !t.trim().is_empty()) {

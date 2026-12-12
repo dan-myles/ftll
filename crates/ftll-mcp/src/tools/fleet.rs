@@ -32,7 +32,7 @@ pub const PROJECT_SPEC: ToolSpec = spec(
 `archive`, `trust` change one; `identity` sets its display `name` and `icon` (omit to clear); `models` and `slash_commands` list what its agent harness offers, `usage_limits` the \
 account's allowance; `worktrees` \
 lists its git worktrees; `resolve_pr` looks up a pull request. Its pull requests on GitHub, through `gh` on \
-its machine: `prs` (`filter`: open, review_requested, mine, closed; `query` in GitHub's search syntax), `pr` \
+its machine: `prs` (`filter`: open, review_requested, mine, closed; `query` in GitHub's search syntax, optional `captain` id for a named swarm's linked PRs among the first 100 matches), `pr` \
 (`number`) reads one with its checks, reviews, comments and files, `pr_diff` (`number`) its diff, and `pr_act` \
 (`number`, `act`: comment with `body`; review with `verdict` approve, request_changes or comment and `body`; \
 merge with `method` squash, merge or rebase, `head` the commit reviewed and `delete_branch`; labels or reviewers \
@@ -61,9 +61,9 @@ fn project_schema() -> Value {
             }}
         }),
         &[
-            "project", "path", "machine", "model", "pinned", "archived", "trust", "pr",
-            // Projects and scripts (U5)
-            "thread", "url", "parent", "job", "query", "script",
+            "project", "path", "machine", "model", "pinned", "archived", "trust", "pr", "captain", "query",
+            "filter", "limit", "number", // Projects and scripts (U5)
+            "thread", "url", "parent", "job", "script",
         ],
     )
 }
@@ -72,13 +72,14 @@ fn project_schema() -> Value {
 
 pub const SWARM: &str = "swarm";
 pub const SWARM_TYPED: &[&str] = &[
-    "list", // Batches (H10)
+    "list", "peers", // Batches (H10)
     "launch", "status", "cancel", "report",
 ];
 pub const SWARM_SPEC: ToolSpec = spec(
     SWARM,
     "Swarms: a project's standing orchestrator, its inbox and wake loop. `list` shows every project's \
-swarm, its state and what waits for it. `enable` (with `project`, optional `goal` and `machine`), `disable`, \
+swarm, its state and what waits for it. A named swarm's orchestrator uses `peers` to find other named \
+swarms in its project. Use their current `thread` with ftll_thread read or send. `enable` (with `project`, optional `goal` and `machine`), `disable`, \
 `configure` (`settings`), `wake` (look at its inbox now) and `reset` (clear a tripped breaker) need a device \
 that may operate. Named swarms are a project's other standing orchestrators, each with its own threads and \
 Drive, by `captain` id: `create_named` (`captain`, `project`, `name`, optional `settings`, `runs_on`), \

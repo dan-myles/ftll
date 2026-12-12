@@ -240,6 +240,39 @@ async fn answer(
             let reply = forward(commander, &machine, id, Command::Repo(command), delivery).await?;
             Ok(clones_on(reply, &machine))
         }
+        // Named swarms (N3). Apply the user's limit after intersecting with the swarm.
+        Command::Pulls(ftll_protocol::pulls::Command::List {
+            project,
+            filter,
+            query,
+            limit,
+            captain: Some(captain),
+        }) => {
+            use ftll_protocol::pulls;
+            let for_project = project.clone();
+            let linked = commander
+                .read(move |core| crate::captain::linked_pulls(core, &for_project, &captain))
+                .await?;
+            if linked.is_empty() {
+                return Ok(Reply::Pulls(pulls::Reply::List {
+                    rows: Vec::new(),
+                    me: None,
+                }));
+            }
+            let list = Command::Pulls(pulls::Command::List {
+                project,
+                filter,
+                query,
+                limit: pulls::MAX_LIST,
+                captain: None,
+            });
+            let mut reply = routed(commander, id, list, delivery).await?;
+            if let Reply::Pulls(pulls::Reply::List { rows, .. }) = &mut reply {
+                rows.retain(|row| linked.contains(&row.number));
+                rows.truncate(limit.clamp(1, pulls::MAX_LIST) as usize);
+            }
+            Ok(reply)
+        }
         // Settings and providers
         Command::Settings(command) => crate::settings::command(commander, id, command).await,
         Command::Provider(command) => crate::settings::provider(commander, id, command).await,

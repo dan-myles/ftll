@@ -108,6 +108,32 @@ fn page_of(number: u64) -> Reply {
 }
 
 #[test]
+fn a_swarm_narrows_the_current_search_and_replaces_an_outstanding_list() {
+    let (mut rt, recorder) = runtime(scenes::swarm);
+    press(&mut rt, "pulls-swarm");
+    press(&mut rt, "pulls-swarm-all");
+    let (first, command) = recorder.last();
+    assert!(matches!(command, Pr::List { captain: None, .. }));
+    type_into(&mut rt, "pulls-search", "label:ui");
+    press(&mut rt, "pulls-swarm");
+    let id = crate::captains::scenes::ID;
+    press(&mut rt, &format!("pulls-swarm-{id}"));
+    assert!(
+        matches!(recorder.last().1, Pr::List { captain: Some(ref c), ref query, .. }
+        if c.as_str() == id && query == "label:ui")
+    );
+    answer(
+        &mut rt,
+        &first,
+        Ok(Reply::Pulls(pulls::Reply::List {
+            rows: scenes::rows(),
+            me: None,
+        })),
+    );
+    assert!(rt.state.pulls.rows.is_empty());
+}
+
+#[test]
 fn filters_search_and_a_pick_drop_replies_a_newer_request_replaced() {
     let (mut rt, recorder) = runtime(scenes::list);
     press(&mut rt, "pulls-filter-Needs my review");

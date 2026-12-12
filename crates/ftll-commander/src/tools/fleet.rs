@@ -75,6 +75,7 @@ impl AgentTool for FleetTool {
             }
             match (self.name, action) {
                 (SWARM, "list") => swarms(act).await,
+                (SWARM, "peers") => peers(act).await,
                 // Batches (H10)
                 (SWARM, "launch") => crate::swarm::tool::launch(act, &arguments).await,
                 (SWARM, "status") => crate::swarm::tool::status(act, &arguments).await,
@@ -93,6 +94,52 @@ impl AgentTool for FleetTool {
                 .into(),
             }
         })
+    }
+}
+
+/// Return only the current orchestrator of each other active swarm in this project.
+/// Read and send still check the target in the thread tool, including its hop and rate bounds.
+async fn peers(act: &Act) -> Done {
+    let denied = || ToolResult::error("Only a named swarm's current orchestrator can list its peers.");
+    let Some(caller) = act.agent.thread() else {
+        return denied().into();
+    };
+    let thread = caller.id().clone();
+    let project = caller.project().clone();
+    let result = act
+        .commander
+        .read(move |core| -> crate::Result<Option<Value>> {
+            let conn = core.conn();
+            let args = [project.as_str(), thread.as_str()];
+            let active: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM captains WHERE project=?1 AND thread=?2 AND archived=0)",
+                args,
+                |row| row.get(0),
+            )?;
+            if !active {
+                return Ok(None);
+            }
+            let mut query = conn.prepare(
+                "SELECT id, name, thread FROM captains
+                 WHERE project = ?1 AND archived = 0 AND thread IS NOT NULL AND thread <> ?2
+                 ORDER BY name, id LIMIT 101",
+            )?;
+            let rows = query.query_map(args, |r| {
+                let captain: String = r.get(0)?;
+                let name: String = r.get(1)?;
+                let thread: String = r.get(2)?;
+                Ok(json!({ "captain": captain, "name": name, "thread": thread }))
+            })?;
+            let mut peers = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+            let more = peers.len() > 100;
+            peers.truncate(100);
+            Ok(Some(json!({ "peers": peers, "more": more })))
+        })
+        .await;
+    match result {
+        Ok(Some(list)) => ToolResult::json(&list).into(),
+        Ok(None) => denied().into(),
+        Err(e) => failed(e),
     }
 }
 

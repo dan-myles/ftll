@@ -448,9 +448,13 @@ impl<B: Backend> Orchestrator<B> {
             Command::List {
                 project,
                 filter,
+                captain,
                 query,
                 limit,
             } => {
+                if captain.is_some() {
+                    return Err(bad("Only the commander can filter by swarm."));
+                }
                 if !query_ok(&query) {
                     return Err(bad(format!(
                         "A search is at most {MAX_QUERY} characters on one line"

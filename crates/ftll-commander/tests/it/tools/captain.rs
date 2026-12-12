@@ -392,6 +392,64 @@ async fn a_named_swarm_runs_its_threads_where_it_says_hears_them_and_hands_them_
     assert_eq!(veteran_context.role, Role::Captain);
     assert!(veteran_context.planner());
 
+    // Two standing orchestrators in one project can find each other after a promotion,
+    // read the existing conversation and send a message with the link's attribution.
+    let (listed, error) = agent(&mut app, &commander, &lead, "swarm", json!({"action":"peers"})).await;
+    assert!(!error, "{listed}");
+    let listed = json_of(&listed);
+    assert_eq!(
+        listed["peers"],
+        json!([{"captain":triage,"name":"Triage","thread":veteran.id}])
+    );
+    let (read, error) = agent(
+        &mut app,
+        &commander,
+        &lead,
+        "thread",
+        json!({"action":"read","thread":veteran.id}),
+    )
+    .await;
+    assert!(!error && read.contains("still here"), "{read}");
+    let (sent, error) = agent(
+        &mut app,
+        &commander,
+        &lead,
+        "thread",
+        json!({"action":"send","thread":veteran.id,"text":"Review the release notes."}),
+    )
+    .await;
+    assert!(!error, "{sent}");
+    until("the other swarm receives an attributed message", async || {
+        let thread = veteran.id.clone();
+        let snapshot = one
+            .orchestrator
+            .read(move |s| s.thread_snapshot(&thread))
+            .await
+            .unwrap()
+            .unwrap();
+        snapshot
+            .items
+            .iter()
+            .any(|item| {
+                matches!(
+                    &item.body, TurnItemBody::UserMessage { text, .. }
+                        if text.contains(lead_id.as_str()) && text.contains("Review the release notes.")
+                )
+            })
+            .then_some(())
+    })
+    .await;
+    let outsider = create(&mut app, &project, "sat-1").await;
+    let (_, error) = agent(
+        &mut app,
+        &commander,
+        &outsider,
+        "swarm",
+        json!({"action":"peers","caller":lead_id}),
+    )
+    .await;
+    assert!(error, "a thread cannot claim its former orchestrator's identity");
+
     // Deleting it removes its thread from its machine; demoting the first keeps its thread.
     let veteran_session = {
         let thread = veteran.id.clone();

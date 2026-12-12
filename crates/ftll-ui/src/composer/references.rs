@@ -108,6 +108,7 @@ impl State {
 
     fn request_pulls(&mut self, project: ProjectId, filter: pulls::Filter) {
         let request = self.send(Command::Pulls(pulls::Command::List {
+            captain: None,
             project: project.clone(),
             filter,
             query: String::new(),

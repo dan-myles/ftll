@@ -57,6 +57,8 @@ pub const SCENES: &[Scene] = &[
     ("pulls", crate::pulls::scenes::list),
     ("pulls-approved", crate::pulls::scenes::approved),
     ("pulls-saved", crate::pulls::scenes::saved),
+    ("pulls-swarm", crate::pulls::scenes::swarm),
+    ("pulls-swarm-menu", crate::pulls::scenes::swarm_menu),
     ("pulls-merge", crate::pulls::scenes::merge),
     ("pulls-checks", crate::pulls::scenes::checks),
     ("pulls-files", crate::pulls::scenes::files),

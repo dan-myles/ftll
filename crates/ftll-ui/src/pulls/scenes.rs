@@ -185,6 +185,19 @@ pub fn list(s: &mut State) {
     s.notice = None;
 }
 
+pub fn swarm(s: &mut State) {
+    list(s);
+    let captain = crate::captains::scenes::captain();
+    s.pulls.captain = Some(captain.id.clone());
+    s.store.hubs.captains = vec![captain];
+    s.pulls.rows.truncate(2);
+}
+
+pub fn swarm_menu(s: &mut State) {
+    swarm(s);
+    s.pulls.choose_swarm = true;
+}
+
 pub fn merge(s: &mut State) {
     list(s);
     s.pulls.merge = Some(MergeAsk {

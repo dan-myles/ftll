@@ -556,3 +556,25 @@ fn a_named_swarms_wake_loop_holds_its_invariants_under_restarts_gaps_lost_replie
         failures.iter().take(3).cloned().collect::<Vec<_>>().join("\n\n")
     );
 }
+
+#[test]
+fn swarm_pull_requests_include_the_lead_and_drop_released_workers_across_restart() {
+    let mut world = World::new(100);
+    let lead = world.lead().unwrap();
+    let worker = world.launch();
+    let link = |thread, number| Event::ThreadPrLinked {
+        thread,
+        pr: ftll_protocol::git::ThreadPr {
+            number,
+            ..Default::default()
+        },
+    };
+    world.append(vec![link(lead, 4), link(worker.clone(), 7)]);
+    world.deliver_all();
+    let linked = |w: &mut World| captain::linked_pulls(w.core(), &PROJECT.into(), &id()).unwrap();
+    assert_eq!(linked(&mut world), HashSet::from([4, 7]));
+    world.release(&worker, false);
+    world.restart();
+    assert_eq!(linked(&mut world), HashSet::from([4]));
+    assert!(captain::linked_pulls(world.core(), &"another".into(), &id()).is_err());
+}

@@ -1045,6 +1045,7 @@ async fn the_app_inserts_a_real_pull_reference_without_sending() {
         let Reply::Pulls(pulls::Reply::List { rows, .. }) = command(
             &mut client,
             Command::Pulls(pulls::Command::List {
+                captain: None,
                 project: project.id.clone(),
                 filter,
                 query: String::new(),

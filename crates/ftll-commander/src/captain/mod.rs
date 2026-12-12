@@ -281,6 +281,45 @@ pub fn crew(core: &Core, captain: &CaptainId, limit: usize) -> crate::Result<Vec
         .collect())
 }
 
+/// Current crew plus every orchestrator session. Ask the authoritative mirror for each
+/// link, including threads on other machines. Never match a PR number across projects.
+pub fn linked_pulls(core: &Core, project: &ProjectId, captain: &CaptainId) -> Result<HashSet<u64>, RpcError> {
+    let conn = core.conn();
+    if !load(conn, captain)
+        .map_err(internal)?
+        .is_some_and(|row| row.project == *project)
+    {
+        return Err(bad("Choose a swarm in this project."));
+    }
+    let mut query = conn
+        .prepare(
+            "SELECT thread FROM captain_sessions WHERE captain=?1
+         UNION SELECT thread FROM captain_crew WHERE captain=?1 AND member=1
+         UNION SELECT c.thread FROM tool_children c JOIN captain_sessions s ON s.thread=c.parent
+            WHERE s.captain=?1 AND NOT EXISTS (SELECT 1 FROM captain_crew k WHERE k.thread=c.thread)
+         LIMIT 4097",
+        )
+        .map_err(internal)?;
+    let ids = query
+        .query_map([captain.as_str()], |r| Ok(ThreadId(r.get(0)?)))
+        .map_err(internal)?;
+    let mut numbers = HashSet::new();
+    for (i, id) in ids.enumerate() {
+        if i == 4096 {
+            return Err(bad(
+                "This swarm has too many threads to filter its pull requests.",
+            ));
+        }
+        if let Some(thread) = mirrored(core, &id.map_err(internal)?)
+            && thread.project == *project
+            && let Some(pr) = thread.pr
+        {
+            numbers.insert(pr.number);
+        }
+    }
+    Ok(numbers)
+}
+
 /// `captain`'s open issues: Board tasks with its label, not done or cancelled.
 fn issues(conn: &rusqlite::Connection, row: &Row) -> crate::Result<u32> {
     let n: i64 = conn.query_row(

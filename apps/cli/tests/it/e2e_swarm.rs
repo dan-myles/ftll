@@ -280,6 +280,69 @@ async fn real() -> Real {
 }
 
 #[tokio::test]
+#[ignore = "needs opencode and the e2e gateway"]
+async fn two_real_named_swarms_find_read_and_message_each_other() {
+    use super::e2e_delegate::finished;
+    use ftll_protocol::RunOutcome;
+    let mut fleet = real().await;
+    let auth = local_auth(&fleet._root.path().join("commander"));
+    let client = &mut fleet.client;
+    let follow = RequestId("peer-chats".into());
+    assert_eq!(
+        client.request_as(follow.clone(), Request::SubscribeHub).await,
+        Ok(Reply::Subscribed)
+    );
+    let leads = [CaptainId("planning".into()), CaptainId("checking".into())];
+    for captain in &leads {
+        let create = Command::Captain(named::Command::Create {
+            captain: captain.clone(),
+            project: fleet.project.id.clone(),
+            name: captain.as_str().to_owned(),
+            settings: Box::new(Settings {
+                model: Some(fleet.model.clone()),
+                ..Settings::default()
+            }),
+            runs_on: RunsOn::Any,
+        });
+        assert_eq!(command(client, create).await, Reply::Accepted);
+    }
+    let (sender, receiver) = tokio::time::timeout(SETTLES, async {
+        loop {
+            let hubs = next_hubs(client, &follow).await;
+            let lead = |id| hubs.captain(id).and_then(|c| c.thread.clone());
+            if let (Some(one), Some(two)) = (lead(&leads[0]), lead(&leads[1])) {
+                break (one, two);
+            }
+        }
+    })
+    .await
+    .expect("both orchestrators started");
+    command(
+        client,
+        Command::MessageSend {
+            thread: sender.clone(),
+            text: "Call ftll_swarm with action peers. Use the checking swarm's thread with ftll_thread \
+                   action send and text 'Reply with the numerical answer to 27 + 19. Use no tools.' \
+                   Then use ftll_thread wait and read on that thread. Reply with its answer alone. \
+                   Do not start any threads or use other tools."
+                .into(),
+            attachments: Vec::new(),
+            delivery: Default::default(),
+        },
+    )
+    .await;
+    let (one, two) = tokio::join!(
+        finished(fleet.addr, &auth, &sender),
+        finished(fleet.addr, &auth, &receiver),
+    );
+    for reply in [one, two] {
+        assert_eq!(reply.outcome, RunOutcome::Completed);
+        assert!(reply.said.contains("46"), "expected the peer's answer");
+    }
+    println!("Both orchestrators reported the same answer through their existing threads.");
+}
+
+#[tokio::test]
 #[ignore = "needs opencode 2.x on PATH, and network access for a hosted model"]
 async fn a_real_webhook_launches_a_batch_from_its_body() {
     use ftll_protocol::automation::{self as auto, Action, BatchAction, Draft, Trigger};

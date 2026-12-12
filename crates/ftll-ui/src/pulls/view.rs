@@ -143,6 +143,58 @@ fn row_mark(p: &Pulls, checks: PrChecks) -> Option<Status> {
     }
 }
 
+fn swarm_filter(s: &State, th: &Theme) -> Option<El> {
+    let p = &s.pulls;
+    let project = p.open.as_ref()?;
+    let swarms = s
+        .store
+        .hubs
+        .captains
+        .iter()
+        .filter(|c| &c.project == project && !c.archived);
+    if p.captain.is_none() && swarms.clone().next().is_none() {
+        return None;
+    }
+    let label = match &p.captain {
+        None => "All pull requests",
+        Some(id) => s.captain(id).map_or("Unavailable swarm", |c| &c.name),
+    };
+    let mut filter = col().w_full().gap(space::X1).child(
+        row()
+            .w_full()
+            .center_y()
+            .gap(space::X2)
+            .child(text::line(th, "Swarm", text::UI).color(th.ink3))
+            .child(
+                parts::picker(th, label)
+                    .key("pulls-swarm")
+                    .on_press(|s: &mut State| s.pulls.choose_swarm = !s.pulls.choose_swarm),
+            ),
+    );
+    if p.choose_swarm {
+        let choices = col()
+            .w_full()
+            .max_h(size::ROW * 5.0)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .child(
+                parts::menu_row(th, "All pull requests", p.captain.is_none(), false, None)
+                    .key("pulls-swarm-all")
+                    .on_press(|s: &mut State| s.pulls_swarm(None)),
+            )
+            .children(swarms.map(|c| {
+                let id = c.id.clone();
+                parts::menu_row(th, &c.name, p.captain.as_ref() == Some(&id), false, None)
+                    .key(format!("pulls-swarm-{id}"))
+                    .on_press(move |s: &mut State| s.pulls_swarm(Some(id.clone())))
+            }));
+        filter = filter.child(choices);
+    } else if p.captain.is_some() {
+        filter = filter
+            .child(text::line(th, "Linked threads in the first 100 matches", text::FIGURE).color(th.ink3));
+    }
+    Some(filter)
+}
+
 fn list(s: &State, th: &Theme) -> El {
     let p = &s.pulls;
     let on = Filter::ALL.iter().position(|f| *f == p.filter).unwrap_or(0);
@@ -172,7 +224,8 @@ fn list(s: &State, th: &Theme) -> El {
             query_seat,
             State::pulls_list,
         ))
-        .child(super::saved::controls(s, th));
+        .child(super::saved::controls(s, th))
+        .children(swarm_filter(s, th));
     let now = s.sidebar.now();
     let body = if p.views.open || p.views.sorting {
         super::saved::views(s, th)
@@ -191,6 +244,11 @@ fn list(s: &State, th: &Theme) -> El {
             Filter::ReviewRequested => "Nobody is waiting on your review.",
             Filter::Mine => "You have no open pull requests here.",
             Filter::Closed => "No closed pull requests.",
+        };
+        let sentence = if p.captain.is_some() {
+            "No pull requests linked to this swarm in the first 100 matches. Try a narrower search."
+        } else {
+            sentence
         };
         note(th, "pulls-list-empty", "Nothing here", sentence)
     } else {

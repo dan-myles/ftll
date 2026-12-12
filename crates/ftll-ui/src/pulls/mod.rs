@@ -120,6 +120,8 @@ pub struct Pulls {
     pub kind: Kind,
     pub issues: issues::IssuesUi,
     pub filter: Filter,
+    pub captain: Option<ftll_protocol::captain::CaptainId>,
+    pub choose_swarm: bool,
     pub query: TextEdit,
     pub views: saved::Menu,
     /// The search the list answers, to tell when the field has moved on.
@@ -275,9 +277,20 @@ impl State {
         self.pulls.listing = self.send(Command::Pulls(Pr::List {
             project,
             filter: self.pulls.filter,
+            captain: self.pulls.captain.clone(),
             query,
             limit: LIMIT,
         }));
+    }
+
+    pub fn pulls_swarm(&mut self, captain: Option<ftll_protocol::captain::CaptainId>) {
+        self.pulls.choose_swarm = false;
+        if captain != self.pulls.captain {
+            self.pulls.captain = captain;
+            self.pulls.rows.clear();
+            self.pulls.listed = false;
+            self.pulls_list();
+        }
     }
 
     pub fn pulls_filter(&mut self, filter: Filter) {

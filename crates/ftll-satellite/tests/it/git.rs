@@ -2045,6 +2045,7 @@ mod actions {
 
         let listed = client
             .command(Command::Pulls(pulls::Command::List {
+                captain: None,
                 project: project.clone(),
                 filter: Filter::ReviewRequested,
                 query: "fix -label:wip".into(),
@@ -2449,6 +2450,7 @@ mod actions {
         let project = project(&mut client, Path::new(&clone)).await.id;
         let listed = client
             .command(Command::Pulls(pulls::Command::List {
+                captain: None,
                 project: project.clone(),
                 filter: Filter::Closed,
                 query: "is:merged".into(),
