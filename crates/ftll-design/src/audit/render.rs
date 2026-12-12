@@ -161,16 +161,19 @@ pub fn lint(th: &Theme, elements: &[ElementInfo], viewport: (f32, f32), specimen
         if e.exiting {
             continue;
         }
-        // Forms are nested inside a floating shell. The palette and pickers are
-        // themselves floats and can still blur. A translucent form lets the
-        // underlying transcript show through between its fields.
-        if e.role == "dialog"
-            && let Some((_, shell)) = ancestors(e)
-                .into_iter()
-                .find(|(_, parent)| matches!(Surface::of(parent), Some(Surface::Float | Surface::SolidFloat)))
-            && (shell.fill.a < 0.999 || shell.backdrop_blur > 0.0)
+        // Check the shell directly. A sharp image behind a form is just as
+        // visible between the fields as behind a palette or a picker.
+        if matches!(
+            Surface::of(e),
+            Some(Surface::Float | Surface::SolidFloat | Surface::Toast)
+        ) && e.fill.a < 0.999
+            && !(th.blur
+                && !th.solid
+                && classify(e) == Blurred::Transient
+                && near_rgb(e.fill, th.float)
+                && near(e.fill.a, th.float.a))
         {
-            problem(e, "has a translucent dialog background".into());
+            problem(e, "has translucent glass without its rated tint and blur".into());
         }
         if Surface::of(e) == Some(Surface::Card) && !e.moving && (e.fill.a < 0.999 || e.opacity < 0.999) {
             problem(e, "is a content card drawn translucent; cards are opaque".into());

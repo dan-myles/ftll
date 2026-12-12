@@ -504,6 +504,7 @@ impl Engine {
 #[derive(Default)]
 pub struct Dither {
     engine: Option<Engine>,
+    frost: super::frost::Frost,
     reveals: Reveals,
     /// GPU cost probe (`FTLL_DITHER_BENCH=1`): replays the first frame's slots and prints their
     /// cost once.
@@ -526,18 +527,22 @@ impl<S: 'static> Compositor<S> for Dither {
             let mut engine = Engine::new(f.device, f.device_key());
             engine.pipe(f.device, f.format);
             self.engine = Some(engine);
+            self.frost = super::frost::Frost::new(f.device, f.format);
         }
         self.reveals.begin(f.dt);
         let specs = REGISTRY.with(|r| r.borrow().clone());
         let Some(engine) = self.engine.as_mut() else {
             return;
         };
-        let (device, queue, clear) = (f.device, f.queue, f.rt.clear_color());
+        let (device, queue) = (f.device, f.queue);
         f.ui.set_fade_stops(f.rt.fade_stops());
         f.ui.prepare(device, queue, &mut f.rt.text.atlas, &f.rt.instances, f.size);
         let reveals = &mut self.reveals;
         let mut drawn: Vec<([f32; FLOATS], f32)> = Vec::new();
-        f.ui.draw_with(f.encoder, f.target, clear, &mut |pass, site| {
+        self.frost.draw(f, &mut |phase, site| {
+            let rune::render::EffectPhase::Draw(pass) = phase else {
+                return;
+            };
             let Some(spec) = specs.get(&site.mark) else { return };
             let (age, progress) = reveals.draw(site.mark, spec.reveal);
             // A drift that stopped holds the place its last tick left it at.
@@ -576,6 +581,7 @@ impl<S: 'static> Compositor<S> for Dither {
 
     fn release_gpu(&mut self) {
         self.engine = None;
+        self.frost = Default::default();
     }
 
     fn animating(&self) -> bool {

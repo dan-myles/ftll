@@ -284,12 +284,21 @@ control when it fits. Let the control wrap below the explanation when space runs
 
 ### Sheets and dialogs
 
-Use `glass::sheet` over a scrim for a modal sheet. Its fill is opaque so fields always
-sit on a uniform ground, even over a patch or image. Put the action in the title, with a
-brief consequence or destination below. Keep the final actions together below a rule
+Use `glass::sheet` over a scrim for a modal sheet. Keep fields opaque. The palette,
+menus, pickers and sheets share a 12 pt blur, a fine top highlight and a soft shadow.
+Only one can blur at a time, including during dismissal. Other panels and all panels
+under Reduce Transparency use a solid fill.
+
+Rune downsamples the area under the panel. Keep a single GPU copy of the filtered
+rectangle, up to four megapixels. Reuse it when the controls above it change. Refresh
+it when the print, text, marks, clip or geometry underneath change. Live images and
+untracked effects use Rune's own blur each time. Dismissal releases the copy.
+
+Put the action in the title, with a brief consequence or destination below.
+Keep the final actions together below a rule
 using `parts::sheet_actions`. Leave Cancel on the left of the commit action. For a
 destructive confirmation, spell out the verb and keep Escape bound to Cancel.
-The palette, menus and pickers can blur. Menus and pickers use the smaller card radius.
+Menus and pickers use the smaller card radius.
 
 ## 19. Turns and the composer
 
@@ -490,7 +499,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Right panel | its tabs' pill slides as the swarm's does | `parts::panel_tabs` |
 | Edit project | The highlight follows the chosen icon. An invalid name shows a hint beside the label so the field and Save stay under the pointer. | `project-identity-edit`, `organize::identity` |
 | Start a batch | Help for each result type replaces the previous text. The button keeps its width while the request runs. | `batch-start`, `captains::swarm::start` |
-| Palette, menus, sheets | Menus float in and out. Batch and project dialogs rise over a fading scrim. Their glass stays at full opacity through the closing wipe so the words behind them stay out of view. | `widgets::solid_sheet` |
+| Palette, menus, sheets | Menus float in and out. Batch and project dialogs rise over a fading scrim. The closing wipe keeps the same frost until the sheet disappears. | `widgets::text_sheet` |
 | Onboarding | The drag strip follows the panel as the cover gives way to the steps. Going back brings Get started back at once. Each step rises 16 pt on `GLIDE` as the old step clears. The highlight slides to the next ledger row. Its second line cross-fades as the result comes in. | `motion::stage_in`, `onboarding::view::ledger` |
 | Home | a thread new to the home rises in; one that moves between sections (it starts waiting on you, it stops running) is one row flying to its new place: each section keys its own rows (`home-running-thread-…`) and the thread is matched, so the row leaving never shares a key with the row arriving; the headline's count rolls | `home::row_for`, `home::swarm_row`, `motion::count` |
 | Backdrop | unchanged: no life at rest. A drifting backdrop would burn frames for decoration; the dream band is where the machine layer is alive | |
@@ -506,8 +515,8 @@ Left as they are, each with its reason (follow-ups):
   40 pt before it rises. It needs a collapse that fades and closes in one move (Rune, then the
   transcript).
 - **A sheet leaving** uses `FLOAT_OUT`. The scrim leaves a little sooner on `EXIT`.
-  Modal sheets and confirmations have an opaque fill throughout the transition. The command
-  palette can still blur the page behind it.
+  Keep the sheet's tint and blur steady through the wipe. A confirmation over an open
+  sheet uses a solid fill so the two never compete for the blur.
 
 Checked against Rune `dev` 247b3eb (2026-12-11, 1,081 commits past our rev) with a probe crate
 outside the workspace, both revs alike: an inserted virtual row moves the rows under it 48 pt in

@@ -314,6 +314,7 @@ pub fn view(b: Backdrop, frost: Frost, th: &Theme, width: f32, height: f32) -> E
         .role("presentation")
         .absolute(0.0, top)
         .size(w as f32 * px, h as f32 * px)
+        .mark(super::frost::print_mark(&p))
         .pixels(&p)
         .opacity(if th.texture == super::Texture::Quiet {
             0.45

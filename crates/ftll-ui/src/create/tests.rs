@@ -102,6 +102,17 @@ fn a_new_project_is_named_made_on_its_machine_and_opens_a_thread_in_it() {
     let (mut rt, recorder) = runtime();
     run(&mut rt, super::NEW);
     assert!(rt.find("new-project").is_some());
+    for reduced in [false, true, false] {
+        rt.set_system_reduced_transparency(reduced);
+        rt.frame(1.0);
+        let shell = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(super::GLASS))
+            .unwrap();
+        assert_eq!(shell.backdrop_blur > 0.0, !reduced);
+        assert_eq!(shell.fill.a == 1.0, reduced);
+    }
     key(&mut rt, Key::Text("Weather station".into()));
     assert!(rt.find("new-project-lands").is_some(), "it says where it goes");
     key(&mut rt, Key::Enter);

@@ -5,6 +5,7 @@
 pub mod backdrop;
 pub mod dither;
 pub mod elevation;
+mod frost;
 pub mod glass;
 pub mod icon;
 pub mod logo;
@@ -151,7 +152,7 @@ pub mod radius {
 /// Backdrop blur, Gaussian sigma in points. One strength, for things that float over moving
 /// content: the palette, menus, pickers, dialogs, toasts. Nothing persistent blurs.
 pub mod blur {
-    pub const FLOAT: f32 = 24.0;
+    pub const FLOAT: f32 = 12.0;
 }
 
 /// How much of a role colour shows where it tints rather than fills: the only alphas the parts
@@ -504,9 +505,9 @@ impl Theme {
             text_select: ink.alpha(0.2),
             add_bg: ok.alpha(0.12),
             del_bg: fail.alpha(0.12),
-            scrim: oklcha(0.10, 0.0, 0.0, 0.50),
+            scrim: oklcha(0.10, 0.0, 0.0, 0.32),
             rail: oklcha(0.0, 0.0, 0.0, 0.16),
-            float: swatch("#1a2932").alpha(0.96),
+            float: swatch("#1a2932").alpha(0.64),
             shadow: Color::BLACK,
             dither_lo: oklcha(0.56, 0.025, 75.0, 0.55),
             dither_hi: oklcha(0.82, 0.07, 72.0, 0.85),
@@ -537,7 +538,7 @@ impl Theme {
             line_strong: ink.alpha(0.17),
             ink,
             ink2: swatch("#3c525b"),
-            ink3: swatch("#536972"),
+            ink3: swatch("#496069"),
             signal,
             signal_mark: swatch("#b67100"),
             on_signal: swatch("#150c00"),
@@ -555,9 +556,9 @@ impl Theme {
             text_select: ink.alpha(0.2),
             add_bg: ok.alpha(0.11),
             del_bg: fail.alpha(0.10),
-            scrim: oklcha(0.30, 0.01, 85.0, 0.20),
+            scrim: oklcha(0.30, 0.01, 85.0, 0.16),
             rail: oklcha(0.30, 0.01, 85.0, 0.035),
-            float: swatch("#ffffff").alpha(0.96),
+            float: swatch("#ffffff").alpha(0.64),
             shadow: oklch(0.30, 0.02, 85.0),
             dither_lo: oklcha(0.60, 0.03, 75.0, 0.50),
             dither_hi: oklcha(0.55, 0.10, 55.0, 0.75),

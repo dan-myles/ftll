@@ -796,7 +796,7 @@ fn the_palette_over_the_side_panel_keeps_one_transient_blur() {
     let blurs = |rt: &Runtime<G>| {
         rt.elements()
             .iter()
-            .filter(|e| e.backdrop_blur >= 24.0 && e.opacity > 0.0)
+            .filter(|e| e.backdrop_blur > 0.0 && e.opacity > 0.0)
             .filter_map(|e| e.key.clone())
             .collect::<Vec<_>>()
     };
@@ -876,7 +876,7 @@ fn the_palette_opens_into_its_query() {
 fn floats_blurring(rt: &Runtime<G>) -> Vec<String> {
     rt.elements()
         .iter()
-        .filter(|e| e.backdrop_blur >= 24.0 && e.opacity > 0.0)
+        .filter(|e| e.backdrop_blur > 0.0 && e.opacity > 0.0)
         .filter_map(|e| e.key.clone())
         .collect()
 }

@@ -5,7 +5,7 @@
 //!   radius, no shadow, no blur.
 //! - `Card` is opaque `raised` with a hairline: decisions, tables, the composer, the approval.
 //! - `Float` is the only glass: the palette, menus, pickers, dialogs and toasts, which float over
-//!   moving content. It blurs at σ 24, one at a time.
+//!   moving content. It blurs at σ 12, one at a time.
 
 use rune::{El, ElementInfo, SystemMaterial, Transition};
 
@@ -150,7 +150,7 @@ pub fn approval(th: &Theme, e: El) -> El {
 }
 
 fn floating(th: &Theme, e: El, s: Surface, r: f32) -> El {
-    let th = if s == Surface::SolidFloat {
+    let th = if s == Surface::SolidFloat || !th.blur {
         th.solid(true)
     } else {
         *th
@@ -160,7 +160,17 @@ fn floating(th: &Theme, e: El, s: Surface, r: f32) -> El {
         .radius(r)
         .fill(th.float)
         .border(1.0, th.line_strong);
-    let e = if th.blur { e.backdrop_blur(blur::FLOAT) } else { e };
+    let e = if th.blur {
+        e.backdrop_blur(blur::FLOAT).child(
+            rune::el()
+                .role("presentation")
+                .pin(Some(r), Some(0.5), Some(r), None)
+                .h(0.5)
+                .fill(rune::Color::WHITE.alpha(if th.dark { 0.27 } else { 0.95 })),
+        )
+    } else {
+        e
+    };
     elevation::lift(&th, e, Lift::Three)
 }
 
@@ -175,10 +185,9 @@ pub fn float(th: &Theme, e: El) -> El {
     floating(th, e, Surface::Float, radius::FLOAT)
 }
 
-/// A modal sheet over a scrim. Keep its fields on a uniform ground even
-/// above a high-contrast message, image or patch.
+/// A modal sheet. The panel softens the page below it, and fields keep their opaque wells.
 pub fn sheet(th: &Theme, e: El) -> El {
-    floating(th, e, Surface::SolidFloat, radius::FLOAT)
+    floating(th, e, Surface::Float, radius::FLOAT)
 }
 
 /// Menus and pickers.

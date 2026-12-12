@@ -22,6 +22,7 @@ enum Probe {
     ElementBlur,
     BlurTransition { shown: bool },
     BareFloatTint,
+    SharpForm,
     OneBar,
     ExitingFloat { second: bool },
     SpillInScroll,
@@ -44,6 +45,9 @@ fn view(p: &Probe, _: &mut Cx<Probe>) -> El {
     let bar = |key: &str, w: f32, h: f32| glass::bar(&th, el().key(key.to_string()).size(w, h));
     let field = |id: u32, spec: Spec| dither::slot(&th, id, spec).absolute(0.0, 0.0).size(400.0, 200.0);
     match *p {
+        Probe::SharpForm => glass::sheet(&th, el().key("sheet").size(240.0, 120.0))
+            .backdrop_blur(0.0)
+            .child(el().role("dialog").size(200.0, 100.0)),
         Probe::BlurredBar => bar("bar", 200.0, 30.0).backdrop_blur(blur::FLOAT),
         Probe::TextOverDither => el()
             .size(400.0, 200.0)
@@ -304,6 +308,11 @@ fn element_blur_is_caught_at_rest_and_on_entry_frames() {
 
 #[test]
 fn the_float_tint_without_its_blur_is_caught() {
+    assert_caught(
+        Probe::SharpForm,
+        WINDOW,
+        "translucent glass without its rated tint and blur",
+    );
     assert_caught(Probe::BareFloatTint, WINDOW, "has the float tint but no blur");
 }
 
