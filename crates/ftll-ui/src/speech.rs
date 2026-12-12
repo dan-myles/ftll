@@ -286,8 +286,10 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     s.speech.reading = None;
-    // The turn's end row draws Read aloud again.
+    // The turn's end row draws Read aloud again. Motion (A1): Stop gives way to it as motion,
+    // though no input caused it.
     s.transcript.epoch += 1;
+    tx.animated();
     true
 }
 

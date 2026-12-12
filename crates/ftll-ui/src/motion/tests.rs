@@ -720,6 +720,8 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 };
             }
         }),
+        // Read aloud (N2): Read aloud becoming Stop, and back.
+        ("read-aloud", "read", |s, _| s.read_aloud("r1".into())),
         ("pulls-merge", "delete-branch", |s, _| {
             if let Some(ask) = &mut s.pulls.merge {
                 ask.delete_branch = !ask.delete_branch;

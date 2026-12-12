@@ -1389,6 +1389,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Self-update (U6) | a machine's Update gives way to Updating in place as it is pressed; the card loses it when the fleet reports the machine on the commander's build (a beat on `Fleet`) | `machines::update` |
 | Regions (N2, F6) | focus moves region to region and Rune's focus ring goes with it; the transcript draws its ring inside its edges | `a11y::step_region` |
 | New project and Publish (N1) | GitHub's answers are beats (`motion::ui_beat`): whose account fills in after "Under", which stays put (the value is a screen of its own, so "Checking…" never shows through the choice); Publish's form and its published result are screens, the sheet resizing around them; a refusal rises in | `create::view` (screen, enter), `motion-publish` |
+| Read aloud (N2) | Read aloud and Stop cross-fade their glyph in place, as any icon button does when it changes what it does (`parts::icon_button_at`); a reading ending gives Stop back to Read aloud as motion, though no input caused it. Dictate has no state of its own: the system runs dictation | `speech` |
 | Quote (N2) | the toolbar over a settled selection floats in as a menu does (`FLOAT_IN`) and out when let go; the chip it leaves joins the composer's | `thread::quote` |
 | Diagrams and math (N2) | a Mermaid diagram draws with its message, in place. Display math lands at once when its off-thread render finishes (a follow-up, below) | |
 | Right panel | its tabs' pill slides as the swarm's does | `parts::panel_tabs` |
@@ -1450,7 +1451,7 @@ largest step). A Rune bump fixes neither of the first two; they need a change in
   Pull requests tabs, filter, merge method, merge and close cards and another pull request, the
   Quote toolbar and chip, New project and Publish sending, refused, published and finding whose
   account, Issues against Pull requests with its close card and another issue, F6 from region to
-  region, and a machine's Update becoming Updating, each done and undone under the gate: no snap, blink or pop.
+  region, a machine's Update becoming Updating, and Read aloud becoming Stop, each done and undone under the gate: no snap, blink or pop.
 - `under_reduce_motion_nothing_travels`: every scripted scene and every common moment under
   Reduce Motion, frame by frame: nothing's box or scale changes on two frames in a row (a cut
   changes it on one), so each change cross-fades or cuts. The same check finds the right panel's

@@ -689,5 +689,7 @@ pub fn icon_button_at(th: &Theme, i: &'static rune::Icon, label: &str, side: f32
             }),
         th.hover,
     )
-    .child(glyph)
+    // Motion (A1): a button that changes what it does (Read aloud becoming Stop) cross-fades its
+    // glyph in place, as send and stop do.
+    .child(motion::swap("glyph", label, glyph))
 }
