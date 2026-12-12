@@ -69,6 +69,7 @@ fn in_worktree(mut t: Thread, name: &str) -> Thread {
         path: format!("/Users/you/.ftll/worktrees/ftll/{name}"),
         worktree: true,
         parked: None,
+        repositories: Vec::new(),
     }));
     t
 }

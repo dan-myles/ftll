@@ -833,6 +833,7 @@ impl<B: Backend> Orchestrator<B> {
                     path: path.to_string_lossy().into_owned(),
                     worktree: true,
                     parked: None,
+                    repositories: Vec::new(),
                 })
             }
             (Some(_), None) => return Err(bad("the move has no bundle for the thread's files")),

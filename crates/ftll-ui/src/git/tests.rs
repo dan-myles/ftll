@@ -414,6 +414,7 @@ fn a_new_thread_moves_to_a_new_worktree_keeping_its_draft() {
         path: "/Users/you/.ftll/worktrees/ftll/thread-1".into(),
         worktree: true,
         parked: None,
+        repositories: Vec::new(),
     }));
     reply(&mut rt, &id, Reply::Thread { thread });
     assert_eq!(rt.state.selected, Some("t-new".into()));
@@ -467,6 +468,7 @@ fn alone_in_a_worktree(s: &mut State) {
         path: "/Users/you/.ftll/worktrees/ftll/sqlite".into(),
         worktree: true,
         parked: None,
+        repositories: Vec::new(),
     }));
 }
 

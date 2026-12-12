@@ -208,6 +208,7 @@ pub async fn prepare(
                 path: wanted.to_string_lossy().into_owned(),
                 worktree: true,
                 parked: None,
+                repositories: Vec::new(),
             })
         }
         WorkspaceChoice::NewWorktree { base } => {
@@ -246,6 +247,7 @@ pub async fn prepare(
                 path: path.to_string_lossy().into_owned(),
                 worktree: true,
                 parked: None,
+                repositories: Vec::new(),
             })
         }
         // Git actions
@@ -271,6 +273,7 @@ pub async fn prepare(
                 path: path.to_string_lossy().into_owned(),
                 worktree: true,
                 parked: None,
+                repositories: Vec::new(),
             })
         }
     };

@@ -420,6 +420,74 @@ path is the guaranteed one and the import is the upgrade.
 - **Not built.** Cloning a checkout on the destination when it has none (refused, saying so);
   commands queued in the outbox for the source while it moved go there and are refused.
 
+### 2.4.1 Several repositories in one thread
+
+Design for multi-repository projects. A project can group checkouts that are already
+registered on a satellite. For example, the Store project can put its own repository at
+`apps/shop` and the Inventory project at `services/stock`. A new thread gets a private
+folder containing both Git worktrees. OpenCode, the terminal and the file browser open
+at that folder. Edits in the two repositories belong to one turn.
+
+**What the user chooses.** Settings › Worktrees stores an ordered list of project IDs
+and relative folders for a project. The first entry names the project itself. The
+commander sends this setting through the existing machine settings bundle. Removing the
+setting restores ordinary single-repository creation. A thread keeps the layout it
+started with, even after the setting changes. A move uses those same IDs to find local
+checkouts on the destination. A path on one machine never chooses a checkout on another.
+
+**Creating a thread.** A layout holds two to eight distinct repositories. The satellite
+requires a checkout for every member, verifies that each is a repository root with a
+commit, and rejects duplicate Git common directories. Folder names are relative,
+case-insensitively unique, and cannot overlap, leave the root or name Git metadata.
+The satellite holds the repository locks in canonical common-directory order. It
+prepares one worktree per member from that checkout's HEAD under an FTLL-owned root.
+The request ID identifies the root and the branches across retries. A partial set
+cannot start a session. Only the complete set goes into `thread.created`. An old thread
+without a layout keeps its current checkout and its single-repository behavior.
+
+**Git and history.** The root is a container. Status counts and diffs cover every
+member and prefix paths with the member folder. Branches, commits, remotes and pull
+requests belong to individual repositories. An operation that requires one repository
+must have an unambiguous target. No operation should silently choose a different
+repository because a member is missing. The satellite checks each registered worktree
+against the corresponding project's Git common directory before use.
+
+**Checkpoints and rollback.** Capture each member with a temporary index, including
+untracked files and respecting its ignore rules. Pin each tree in its own repository.
+Publish the ordered set in one SQLite checkpoint row only after every capture succeeds.
+A restore plan covers the entire set. Its confirmation identifies the exact current
+trees and layout. After taking the thread and repository locks, recheck every member
+and reject the whole request if anything has changed. Save the trees being replaced
+as one undo record. Prepare the restored contents in a private sibling of the root,
+preserving the worktree links, ignored files and real indexes. Publish by exchanging
+the two directories on the same filesystem. A failed preparation leaves the original
+root in place. Record the operation before publication so recovery can distinguish a
+completed exchange from an unstarted one and never repeat it. Undo follows the same
+path. A filesystem without atomic exchange must refuse the operation before changing
+any member. Existing open file descriptors can still refer to the old directory.
+
+**Moving.** Use the freeze, import, switch and release sequence in §2.4 once for the
+whole thread. Export a bounded set of bundles with member IDs, heads, edits and
+checkpoint history. Check the full set and its prerequisites on the destination
+before making any worktree visible. Record a successful import with the session,
+history and all member paths in one transaction. Before the switch, a failed move
+abandons only the destination's own preparation and thaws the original. After the
+switch, the destination owns the entire set. A retried release only finishes cleanup
+on the source.
+
+**Cleanup.** An archived thread is eligible only if every worktree belongs to it,
+is clean, has a recoverable branch, and is unused. Unmanaged files in the container
+block removal. Record the full branch set and park the root as a unit. Retire the
+parked worktrees under a private name, keeping the branches. Recovery finishes
+interrupted retirement before reuse. Reopening recreates every member before the
+thread can accept work. Never remove an original project checkout.
+
+**Evidence.** Exercise two real local Git repositories with custom folders and
+identically named files. Test missing and dirty members, stale plans, repeat requests,
+crashes around publication and ownership changes, and a refused move to an incomplete
+destination. A gateway run must edit both repositories in one turn, show both paths
+in the restore plan and restore both originals.
+
 ### 2.5 Lanes and blobs
 
 A lane is a second connection to the commander, opened with a single-use ticket from `lane.open`

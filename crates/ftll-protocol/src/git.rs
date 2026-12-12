@@ -26,6 +26,63 @@ pub const DIFF_INLINE_BYTES: usize = 1024 * 1024;
 /// The largest diff a satellite reads.
 pub const DIFF_MAX_BYTES: usize = 64 * 1024 * 1024;
 
+/// One registered checkout and its location under a thread's root. Only the satellite
+/// resolves the project ID to a machine path.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Repository {
+    pub project: crate::ProjectId,
+    pub folder: String,
+}
+
+/// Maximum number of Git worktrees a thread can own.
+pub const MAX_REPOSITORIES: usize = 8;
+
+/// Check a configured layout before saving it and again before using it on another
+/// machine. An empty list disables grouping. Ordinary workspaces carry no members.
+pub fn check_layout(owner: &crate::ProjectId, members: &[Repository]) -> Result<(), &'static str> {
+    if members.is_empty() {
+        return Ok(());
+    }
+    if !(2..=MAX_REPOSITORIES).contains(&members.len()) {
+        return Err("Choose between two and eight repositories");
+    }
+    if &members[0].project != owner {
+        return Err("The first repository must be this project");
+    }
+    let mut paths = Vec::<String>::new();
+    for (i, member) in members.iter().enumerate() {
+        if member.project.as_str().is_empty()
+            || member.project.as_str().len() > 256
+            || members[..i].iter().any(|m| m.project == member.project)
+        {
+            return Err("Choose a distinct project for each repository");
+        }
+        // Use the same portable spelling for path comparisons, Git patch headers
+        // and file browsing. Reject aliases instead of normalizing user input.
+        if member.folder.len() > 192
+            || member.folder.split('/').any(|part| {
+                part.is_empty()
+                    || part.ends_with('.')
+                    || part.eq_ignore_ascii_case(".git")
+                    || !part
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+            })
+        {
+            return Err(
+                "Use relative folders like apps/shop with letters, digits, dots, dashes or underscores",
+            );
+        }
+        let path = format!("{}/", member.folder.to_ascii_lowercase());
+        if paths.iter().any(|p| path.starts_with(p) || p.starts_with(&path)) {
+            return Err("Repository folders cannot overlap");
+        }
+        paths.push(path);
+    }
+    Ok(())
+}
+
 /// Where a thread works, fixed when it is made.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Workspace {
@@ -38,6 +95,10 @@ pub struct Workspace {
     /// machine makes it again from that branch when the thread is unarchived or given work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parked: Option<String>,
+    /// Ordered layout fixed at creation. When populated, `path` contains these
+    /// worktrees and is not itself a Git checkout.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repositories: Vec<Repository>,
 }
 
 /// Where `thread.create` should put a new thread.
@@ -474,5 +535,50 @@ mod tests {
             line,
             r#"{"command":"git.diff","thread":"t1","diff":{"kind":"uncommitted"}}"#
         );
+    }
+}
+
+#[cfg(test)]
+mod layouts {
+    use super::*;
+
+    #[test]
+    fn layouts_round_trip_and_reject_aliases_before_resolving_machine_paths() {
+        let mut root: Workspace = serde_json::from_str(r#"{"path":"/w","worktree":true}"#).unwrap();
+        assert!(root.repositories.is_empty());
+        let owner = crate::ProjectId::from("shop");
+        let mut layout = vec![
+            Repository {
+                project: owner.clone(),
+                folder: "apps/shop".into(),
+            },
+            Repository {
+                project: "inventory".into(),
+                folder: "apps/stock".into(),
+            },
+        ];
+        check_layout(&owner, &layout).unwrap();
+        root.repositories.clone_from(&layout);
+        let copy: Workspace = serde_json::from_slice(&serde_json::to_vec(&root).unwrap()).unwrap();
+        assert_eq!(root, copy);
+        assert!(check_layout(&layout[1].project, &layout).is_err());
+        for folder in [
+            "apps",
+            "apps/Shop",
+            "APPS/shop/db",
+            "../db",
+            ".git/db",
+            "/db",
+            "a//b",
+            "a/./b",
+            r"a\b",
+            "C:/db",
+        ] {
+            layout[1].folder = folder.into();
+            assert!(check_layout(&owner, &layout).is_err(), "{folder}");
+        }
+        layout[1].folder = "stock".into();
+        layout[1].project = owner.clone();
+        assert!(check_layout(&owner, &layout).is_err());
     }
 }
