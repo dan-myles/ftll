@@ -202,10 +202,39 @@ fn publish_says_whose_account_it_lands_under_before_it_sends_and_shows_where_it_
             project: project.id.clone(),
             name: Some(format!("acme/{folder}")),
             private: false,
+            approved_hooks: None,
         })]
     );
+    let request = sent[0].0.clone();
+    rt.update(move |s, _| {
+        s.apply(Update::Replied {
+            request,
+            reply: Reply::PushHooks {
+                hooks: ftll_protocol::git::PushHooks {
+                    project: "p-ftll".into(),
+                    thread: None,
+                    destination: "origin/main".into(),
+                    names: vec![".git/hooks/pre-push".into()],
+                    digest: "a".repeat(64),
+                },
+            },
+        })
+    });
+    frame(&mut rt);
+    key(&mut rt, Key::Enter);
+    assert_eq!(recorder.take().len(), 1);
+    rt.click("git-hook-allow");
+    frame(&mut rt);
+    let sent = recorder.take();
+    assert!(matches!(
+        &sent[1].1,
+        Command::Repo(RepoCommand::GitPublish {
+            approved_hooks: Some(_),
+            ..
+        })
+    ));
     let url = format!("https://github.com/acme/{folder}");
-    reply(&mut rt, sent[0].0.clone(), Ok(RepoReply::Published { url }));
+    reply(&mut rt, sent[1].0.clone(), Ok(RepoReply::Published { url }));
     assert!(rt.find("publish-done").is_some());
     assert!(rt.find("publish-url").is_some());
     key(&mut rt, Key::Enter);

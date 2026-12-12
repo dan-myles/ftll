@@ -212,6 +212,7 @@ fn command_scope(command: &Command) -> Scope {
         Command::Artifact(_) => Scope::Read,
         // Projects and scripts: reading scripts, clones, repositories and a restore's plan needs
         // `read`; running scripts, cloning, pulling and restoring files is operating.
+        Command::Repo(ftll_protocol::repo::Command::GitHookPreview { .. }) => Scope::Operate,
         Command::Repo(command) if command.is_read() => Scope::Read,
         Command::Repo(_) => Scope::Operate,
         // Dreaming (H8): the list is reading; starting, configuring and reverting are the user's.

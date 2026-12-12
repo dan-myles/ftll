@@ -184,8 +184,32 @@ async fn a_new_project_is_a_repository_with_a_readme_and_publish_makes_and_pushe
         project: project.id.clone(),
         name: None,
         private: true,
+        approved_hooks: None,
     };
-    let url = send(&mut client, "p1", publish()).await;
+    // A pending approval must precede even the fake forge's create call.
+    let hook = folder.join(".git/hooks/pre-push");
+    git(&folder, &["config", "core.hooksPath", ".git/hooks"]);
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let Ok(Reply::PushHooks { hooks }) = client.command(Command::Repo(publish())).await else {
+        panic!("expected an approval before publishing")
+    };
+    assert!(git(&folder, &["remote"]).is_empty());
+    assert!(
+        !std::fs::read_to_string(tools.join("calls"))
+            .unwrap()
+            .contains("repo create")
+    );
+    let mut approved = publish();
+    let repo::Command::GitPublish { approved_hooks, .. } = &mut approved else {
+        unreachable!()
+    };
+    *approved_hooks = Some(ftll_protocol::git::HookApproval {
+        digest: hooks.digest,
+        choice: ftll_protocol::git::HookChoice::Skip,
+    });
+    let url = send(&mut client, "p1", approved).await;
+    std::fs::remove_file(hook).unwrap();
     assert_eq!(
         url,
         Ok(repo::Reply::Published {

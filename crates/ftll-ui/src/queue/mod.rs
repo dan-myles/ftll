@@ -33,6 +33,7 @@ const NOTE_PREFIX: &str = "queue-";
 
 #[derive(Default)]
 pub struct QueueUi {
+    pub remember_hooks: bool,
     /// The entry open in the main column, by key, or [`BRIEF`].
     pub open: Option<String>,
     /// The open entry as a thread's request: its own item for an approval or the harness's
@@ -121,6 +122,7 @@ impl State {
             && !present.contains(open.as_str())
         {
             // Answered, here or elsewhere: the next decision, or back to where you were.
+            self.queue.remember_hooks = false;
             self.queue.open = queue.entries.first().map(|e| e.key.clone());
             self.queue.error = None;
         }
@@ -206,6 +208,8 @@ impl State {
     /// Opens entry `key` in the main column.
     pub fn open_entry(&mut self, key: String) {
         if self.queue.open.as_ref() != Some(&key) {
+            self.queue.remember_hooks = false;
+            self.git.actions.hook_preview = None;
             self.queue.error = None;
         }
         self.machines.open = false;
@@ -225,6 +229,7 @@ impl State {
         let open = self.queue.open.as_deref().filter(|k| *k != BRIEF);
         self.queue.item = open.and_then(|key| entry(self, key)).and_then(|e| match &e.item {
             Some(item) => Some((**item).clone()),
+            None if e.push_hooks.is_some() => None,
             None => synthetic(e),
         });
     }

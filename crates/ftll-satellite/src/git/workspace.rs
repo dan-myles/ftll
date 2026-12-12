@@ -20,6 +20,7 @@ use crate::store::Outcome;
 #[derive(Debug, Clone)]
 pub struct Target {
     pub thread: ThreadId,
+    pub project: ftll_protocol::ProjectId,
     /// The folder git runs in, symlinks resolved.
     pub dir: PathBuf,
     pub worktree: bool,
@@ -64,6 +65,7 @@ pub async fn resolve(thread: &Thread, project: &Project) -> Result<Target, RpcEr
     let Some(workspace) = &thread.workspace else {
         return Ok(Target {
             thread: thread.id.clone(),
+            project: project.id.clone(),
             repo: project_common.is_some(),
             common: project_common.unwrap_or_else(|| root.clone()),
             dir: root,
@@ -101,6 +103,7 @@ pub async fn resolve(thread: &Thread, project: &Project) -> Result<Target, RpcEr
     }
     Ok(Target {
         thread: thread.id.clone(),
+        project: project.id.clone(),
         dir,
         worktree: true,
         common: common.unwrap_or_default(),

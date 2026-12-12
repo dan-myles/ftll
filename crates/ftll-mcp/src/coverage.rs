@@ -114,6 +114,10 @@ about their machines, as pairing is; agents see the machines with `machine list`
     ),
     ("config.secret_set", SECRET),
     (
+        "git.hook_preview",
+        Excluded("a private preview for the person deciding whether to run code"),
+    ),
+    (
         "config.apply",
         Excluded("the commander's own command to a satellite"),
     ),

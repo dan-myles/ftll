@@ -36,6 +36,19 @@ pub fn publish(s: &mut State) {
     publish_with(s, None);
 }
 
+pub fn publish_hooks(s: &mut State) {
+    publish(s);
+    if let Some(dialog) = &mut s.create.publish {
+        dialog.hooks = Some(ftll_protocol::git::PushHooks {
+            project: "p-ftll".into(),
+            thread: None,
+            destination: "origin/main".into(),
+            names: vec![".git/hooks/pre-push".into()],
+            digest: "a".repeat(64),
+        });
+    }
+}
+
 pub fn published(s: &mut State) {
     publish_with(s, Some("https://github.com/you/ftll"));
 }

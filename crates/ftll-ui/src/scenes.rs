@@ -186,6 +186,9 @@ pub const SCENES: &[Scene] = &[
     // Git actions
     ("git-actions-menu", crate::git::actions_scenes::menu),
     ("git-actions-no-gh", crate::git::actions_scenes::no_gh),
+    ("git-push-preview", crate::git::actions_scenes::push_preview),
+    ("git-push-inbox", crate::queue::scenes::push_hooks),
+    ("git-push-hooks", crate::git::actions_scenes::push_hooks),
     ("git-actions-sheet", crate::git::actions_scenes::sheet),
     (
         "git-actions-sheet-writing",
@@ -410,6 +413,7 @@ pub const SCENES: &[Scene] = &[
     // New and publish (N1)
     ("new-project", crate::create::scenes::new_project),
     ("publish", crate::create::scenes::publish),
+    ("publish-hooks", crate::create::scenes::publish_hooks),
     ("published", crate::create::scenes::published),
 ];
 

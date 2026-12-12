@@ -126,6 +126,9 @@ pub struct Question {
     pub answer: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered_at: Option<Millis>,
+    // Push hooks (N3)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_hooks: Option<Box<crate::git::PushHooks>>,
 }
 
 /// Tool commands a client sends its commander.

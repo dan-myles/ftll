@@ -339,11 +339,134 @@ fn branch_line(s: &State, opens_pr: bool) -> Option<String> {
     })
 }
 
+pub(crate) fn hook_prompt(
+    s: &State,
+    th: &Theme,
+    hooks: &ftll_protocol::git::PushHooks,
+    running: bool,
+    remember: (bool, impl Fn(&mut State) + 'static),
+    cancel: impl Fn(&mut State) + 'static,
+    approve: impl Fn(&mut State, ftll_protocol::git::HookChoice) + Clone + 'static,
+) -> El {
+    use ftll_protocol::git::HookChoice;
+    let mut list = col()
+        .key("git-push-hooks")
+        .gap(space::X2)
+        .max_h(space::X6 * 10.0)
+        .scroll(rune::ScrollSpec { stick_bottom: false });
+    for (i, name) in hooks.names.iter().enumerate() {
+        let index = i as u32;
+        let preview = s
+            .git
+            .actions
+            .hook_preview
+            .as_ref()
+            .filter(|(d, j, _)| *d == hooks.digest && *j == index);
+        let icon = if preview.is_some() {
+            &icon::CHEVRON_DOWN
+        } else {
+            &icon::CHEVRON_RIGHT
+        };
+        let request = hooks.clone();
+        list = list.child(
+            row()
+                .key(format!("git-hook-{i}"))
+                .role("button")
+                .label(name.clone())
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .child(icon::small(icon, th.ink2))
+                .child(text::para(th, name.clone(), text::CODE).color(th.ink).shrink())
+                .on_press(move |s: &mut State| s.toggle_hook(request.clone(), index)),
+        );
+        if let Some((_, _, text)) = preview {
+            list = list.child(
+                text::para(th, text.clone(), text::CODE)
+                    .key("git-hook-preview")
+                    .pl(space::X6)
+                    .color(th.ink2),
+            );
+        }
+    }
+    let (always, toggle) = remember;
+    let button = |choice: HookChoice, key: &'static str, tone| {
+        let approve = approve.clone();
+        parts::Button::new(if choice == HookChoice::Always {
+            "Allow"
+        } else {
+            choice.label()
+        })
+        .tone(tone)
+        .look(if running { Look::Disabled } else { Look::Rest })
+        .build(th)
+        .key(key)
+        .on_press(move |s: &mut State| approve(s, choice))
+    };
+    col()
+        .gap(space::X3)
+        .child(
+            text::para(
+                th,
+                format!(
+                    "Git runs these hooks when you push to {}. Expand a hook to inspect it.",
+                    hooks.destination
+                ),
+                text::UI,
+            )
+            .color(th.ink2),
+        )
+        .child(list)
+        .child(
+            row()
+                .gap(space::X2)
+                .center_y()
+                .child(
+                    parts::switch(th, "git-hook-always", always)
+                        .label(HookChoice::Always.label())
+                        .checked(always)
+                        .on_press(move |s: &mut State| {
+                            if !running {
+                                toggle(s);
+                            }
+                        }),
+                )
+                .child(
+                    text::para(th, HookChoice::Always.label(), text::UI)
+                        .color(th.ink)
+                        .shrink(),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .pt(space::X2)
+                .child(button(HookChoice::Skip, "git-hook-skip", Tone::Quiet))
+                .child(el().grow(1.0))
+                .child(theme::button(th, "git-sheet-cancel", "Cancel", Tone::Quiet).on_press(cancel))
+                .child(button(
+                    if always {
+                        HookChoice::Always
+                    } else {
+                        HookChoice::Once
+                    },
+                    "git-hook-allow",
+                    Tone::Primary,
+                )),
+        )
+}
+
 fn sheet(s: &State, th: &Theme) -> El {
     let th = glass::admitted(th, s.git.actions.admission.sheet);
     let th = &th;
     let panel = s.git.actions.sheet.as_ref().map(|sheet| {
-        let title = sheet.action.label();
+        let title = if sheet.hooks.is_some() {
+            "Run Git hooks for this push?"
+        } else {
+            sheet.action.label()
+        };
         let writing = sheet.writing;
         let hint = if writing { "Writing" } else { "" };
         let mut body = col()
@@ -355,6 +478,27 @@ fn sheet(s: &State, th: &Theme) -> El {
             .gap(space::X3)
             .modal(true, |s: &mut State| s.close_sheet())
             .child(text::para(th, title, text::TITLE).color(th.ink));
+        if let Some(hooks) = &sheet.hooks {
+            let body = body.child(hook_prompt(
+                s,
+                th,
+                hooks,
+                sheet.running,
+                (sheet.remember_hooks, |s| {
+                    if let Some(sheet) = &mut s.git.actions.sheet {
+                        sheet.remember_hooks = !sheet.remember_hooks;
+                    }
+                }),
+                State::close_sheet,
+                |s, choice| s.submit_sheet(Some(choice)),
+            ));
+            return glass::float(
+                th,
+                el().key(SHEET_GLASS)
+                    .on_mount(|s: &mut State, _: &mut Tx| admit_sheet(s)),
+            )
+            .child(body);
+        }
         if let Some(line) = branch_line(s, sheet.action.opens_pr()) {
             body = body.child(
                 row()
@@ -475,7 +619,7 @@ fn sheet(s: &State, th: &Theme) -> El {
                 .pt(space::X2)
                 .gap(space::X2)
                 .center_y()
-                .child(again)
+                .children((sheet.action != ftll_protocol::git::GitAction::Push).then_some(again))
                 .child(el().grow(1.0))
                 .child(
                     theme::button_keys(th, "git-sheet-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))

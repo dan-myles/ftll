@@ -167,6 +167,30 @@ fn new_project(s: &State, th: &Theme) -> Option<El> {
 
 fn publish(s: &State, th: &Theme) -> Option<El> {
     let dialog = s.create.publish.as_ref()?;
+    if let Some(hooks) = &dialog.hooks {
+        return Some(motion::screen(
+            col()
+                .key("publish")
+                .role("dialog")
+                .label("Publish to GitHub")
+                .w(size::DIALOG)
+                .gap(space::X4)
+                .child(text::para(th, "Run Git hooks when publishing?", text::TITLE).color(th.ink))
+                .child(crate::git::actions_view::hook_prompt(
+                    s,
+                    th,
+                    hooks,
+                    dialog.sending.is_some(),
+                    (dialog.remember_hooks, |s| {
+                        if let Some(dialog) = &mut s.create.publish {
+                            dialog.remember_hooks = !dialog.remember_hooks;
+                        }
+                    }),
+                    State::close_new_publish,
+                    |s, choice| s.publish_with_hooks(Some(choice)),
+                )),
+        ));
+    }
     let project = s
         .store
         .shell

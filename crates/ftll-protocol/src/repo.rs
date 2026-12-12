@@ -416,11 +416,21 @@ pub enum Command {
         /// Private unless `false`.
         #[serde(default = "private")]
         private: bool,
+        // Push hooks (N3)
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approved_hooks: Option<crate::git::HookApproval>,
     },
     /// Whose accounts a publish of the project can land under: its machine's GitHub sign-in
     /// and the organizations it belongs to. Replies [`Reply::PublishOwners`].
     #[serde(rename = "git.publish_owners")]
     GitPublishOwners { project: ProjectId },
+    // Push hooks (N3)
+    /// Fetch a bounded preview by index. No client-supplied path is read.
+    #[serde(rename = "git.hook_preview")]
+    GitHookPreview {
+        hooks: crate::git::PushHooks,
+        index: u32,
+    },
 }
 
 /// The most organizations `git.publish_owners` lists.
@@ -460,6 +470,7 @@ impl Command {
                 | Command::GitRestorePlan { .. }
                 // New and publish (N1)
                 | Command::GitPublishOwners { .. }
+                | Command::GitHookPreview { .. }
         )
     }
 
@@ -486,6 +497,10 @@ impl Command {
             | Command::GitRestorePlan { thread, .. }
             | Command::GitRestore { thread, .. }
             | Command::GitRestoreUndo { thread, .. } => Target::Thread(thread),
+            Command::GitHookPreview { hooks, .. } => match &hooks.thread {
+                Some(thread) => Target::Thread(thread),
+                None => Target::Project(&hooks.project),
+            },
             Command::GitInit { project } => Target::Project(project),
             // New and publish (N1)
             Command::GitPublish { project, .. } | Command::GitPublishOwners { project } => {
@@ -503,6 +518,9 @@ impl Command {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply")]
 pub enum Reply {
+    // Push hooks (N3)
+    #[serde(rename = "git.hook_preview")]
+    GitHookPreview { text: String },
     #[serde(rename = "repo.scripts")]
     Scripts { scripts: Scripts },
     #[serde(rename = "repo.script_run")]

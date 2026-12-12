@@ -361,6 +361,7 @@ impl<B: Backend> Orchestrator<B> {
         action: GitAction,
         commit: Option<CommitMessage>,
         pr: Option<PrText>,
+        approved_hooks: Option<ftll_protocol::git::HookApproval>,
     ) -> Outcome {
         let commit = match (action.commits(), commit) {
             (true, Some(message)) => {
@@ -394,11 +395,15 @@ impl<B: Backend> Orchestrator<B> {
         let repo = self.git.repo_lock(&target.common);
         let _held = repo.lock().await;
         let mut done = GitActionDone::default();
-        let result = self.run_steps(&target, action, commit, pr, &mut done).await;
+        let result = self
+            .run_steps(&target, action, commit, pr, approved_hooks.as_ref(), &mut done)
+            .await;
         self.git.watch.refresh(&target.dir);
-        result
-            .map(|()| Reply::GitActionDone { done: done.clone() })
-            .map_err(|error| partly_done(&done, error))
+        match result {
+            Ok(Some(hooks)) => Ok(Reply::PushHooks { hooks }),
+            Ok(None) => Ok(Reply::GitActionDone { done }),
+            Err(error) => Err(partly_done(&done, error)),
+        }
     }
 
     async fn run_steps(
@@ -407,10 +412,27 @@ impl<B: Backend> Orchestrator<B> {
         action: GitAction,
         commit: Option<CommitMessage>,
         pr: Option<PrText>,
+        approved_hooks: Option<&ftll_protocol::git::HookApproval>,
         done: &mut GitActionDone,
-    ) -> Result<(), RpcError> {
+    ) -> Result<Option<ftll_protocol::git::PushHooks>, RpcError> {
         let dir = &target.dir;
         let mut status = ops::status(dir, target.worktree).await;
+        // Ask before staging or committing. Release the lock while the user decides.
+        if action.pushes() {
+            let (remote, branch, tracked) = push_target(&status)?;
+            if !tracked || status.ahead > 0 || (commit.is_some() && status.changed() > 0) {
+                let plan = super::hooks::inspect(
+                    dir,
+                    &target.project,
+                    Some(&target.thread),
+                    format!("{remote}/{branch}"),
+                )
+                .await?;
+                if let Some(hooks) = plan.request(self, approved_hooks).await? {
+                    return Ok(Some(hooks));
+                }
+            }
+        }
         if let Some(message) = commit {
             if status.conflicted > 0 {
                 return Err(conflict("Resolve the merge conflicts before committing"));
@@ -440,7 +462,7 @@ impl<B: Backend> Orchestrator<B> {
             }
         }
         if !action.pushes() {
-            return Ok(());
+            return Ok(None);
         }
         let (remote, on_remote, tracked) = push_target(&status)?;
         if tracked && status.behind > 0 {
@@ -450,18 +472,29 @@ impl<B: Backend> Orchestrator<B> {
         }
         if !tracked || status.ahead > 0 {
             let refspec = format!("HEAD:refs/heads/{on_remote}");
+            // A commit hook or another process may have changed the hook set.
+            let plan = super::hooks::inspect(
+                dir,
+                &target.project,
+                Some(&target.thread),
+                format!("{remote}/{on_remote}"),
+            )
+            .await?;
+            if plan.request(self, approved_hooks).await?.is_some() {
+                return Err(conflict("Push hooks changed. Review them before pushing again."));
+            }
             let mut args = vec!["push", "--porcelain"];
             if !tracked {
                 args.push("--set-upstream");
             }
             args.extend([remote.as_str(), refspec.as_str()]);
-            git(dir, args).deadline(SLOW).output().await.map_err(git_error)?;
+            plan.push(dir, args, approved_hooks).await?;
             done.pushed = Some(format!("{remote}/{on_remote}"));
             status = ops::status(dir, target.worktree).await;
         } else if action == GitAction::Push {
             return Err(conflict("There is nothing to push"));
         }
-        let Some(text) = pr else { return Ok(()) };
+        let Some(text) = pr else { return Ok(None) };
         let base = status
             .base
             .as_deref()
@@ -501,7 +534,7 @@ impl<B: Backend> Orchestrator<B> {
             }
         };
         done.pr = Some(self.pr_link(&target.thread, &detail).await?);
-        Ok(())
+        Ok(None)
     }
 }
 

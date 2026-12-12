@@ -324,7 +324,7 @@ fn upgrading_a_database_indexes_what_it_already_holds() {
     // Back to legacy schema 3, as a database from before search (and before subjects) was.
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute_batch(
-        "DROP TABLE search; DROP TABLE search_docs; DROP TABLE search_titles; DROP TABLE message_refs; DROP TABLE git_checkpoints; DROP TABLE git_pr_marks; DROP TABLE git_pr_wakes; DROP TABLE clone_jobs; DROP TABLE git_restores;
+        "DROP TABLE search; DROP TABLE search_docs; DROP TABLE search_titles; DROP TABLE message_refs; DROP TABLE git_checkpoints; DROP TABLE git_pr_marks; DROP TABLE git_pr_wakes; DROP TABLE clone_jobs; DROP TABLE git_restores; DROP TABLE push_hook_approvals;
          DROP TABLE schema_versions; DROP TABLE thread_composer;
          DROP TRIGGER item_blobs; DROP TABLE queue_attachments; DROP TABLE queue; DROP TABLE usage;
          DROP TABLE outbox; DROP TABLE session_starts; DROP TABLE attachment_blobs;

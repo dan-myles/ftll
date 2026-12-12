@@ -104,6 +104,32 @@ pub fn sheet(s: &mut State) {
     s.git.actions.sheet = Some(sheet_of(GitAction::CommitPushPr));
 }
 
+pub fn push_hooks(s: &mut State) {
+    base(s, ready());
+    let mut sheet = sheet_of(GitAction::CommitPushPr);
+    sheet.hooks = Some(ftll_protocol::git::PushHooks {
+        project: "p-ftll".into(),
+        thread: Some("t-stream".into()),
+        destination: "origin/ftll/outbox-answers".into(),
+        names: vec![
+            ".husky/pre-push".into(),
+            "hook.validate.command (pre-push)".into(),
+        ],
+        digest: "a".repeat(64),
+    });
+    s.git.actions.sheet = Some(sheet);
+}
+
+pub fn push_preview(s: &mut State) {
+    push_hooks(s);
+    s.git.actions.sheet.as_mut().unwrap().remember_hooks = true;
+    s.git.actions.hook_preview = Some((
+        "a".repeat(64),
+        0,
+        "#!/bin/sh\ncargo fmt --all --check && cargo test".into(),
+    ));
+}
+
 pub fn sheet_writing(s: &mut State) {
     base(s, ready());
     let mut sheet = Sheet::new(THREAD.into(), GitAction::Commit);

@@ -220,6 +220,10 @@ pub enum Command {
         commit: Option<CommitMessage>,
         #[serde(default)]
         pr: Option<PrText>,
+        // Push hooks (N3)
+        /// The digest from a PushHooks reply, after the user agrees to this push.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approved_hooks: Option<crate::git::HookApproval>,
     },
     /// Whether this machine can work with pull requests ([`Reply::Forge`]).
     #[serde(rename = "git.forge")]
@@ -514,6 +518,10 @@ pub enum Reply {
     },
     PullRequest {
         pr: PrInfo,
+    },
+    // Push hooks (N3)
+    PushHooks {
+        hooks: crate::git::PushHooks,
     },
     // Commander
     /// The answer to [`crate::machine::Command::List`].

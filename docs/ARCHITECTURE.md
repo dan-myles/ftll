@@ -385,6 +385,14 @@ beside an agent using git in the same checkout. What git prints is read by pure 
   (nothing to commit, nothing to push, a pull request already open for the branch), so a retry
   after a crash finishes the action and a second click can't double it. An action that opens a
   pull request is refused before it commits when `gh` isn't ready.
+- **Push hooks** (`git/hooks.rs`). Before a combined action commits, or Publish creates a repository,
+  the satellite checks executable push hooks and configured hook commands. The app asks in the
+  action sheet. For a thread's Git tool below Full access, the commander waits for the user's
+  decision in the Inbox. A client with operate access can expand a hook to read a bounded preview.
+  The satellite checks the digest again before the push. Always stores each approved fingerprint
+  against the project on that satellite. Skip applies to this push only. Git runs approved file
+  copies in a temporary directory, so scripts that depend on adjacent files need those files in
+  the checkout or the supported Husky layout.
 - **Pull requests** (`git/forge.rs`, `git/pr.rs`). GitHub through the user's own `gh` (or
   `FTLL_GH`), behind a `Forge` trait. A thread's pull request is `Thread::pr`, changed only by
   `thread.pr_linked`, `thread.pr_updated` and `thread.pr_unlinked`, so the commander's mirror

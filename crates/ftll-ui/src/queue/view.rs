@@ -247,9 +247,35 @@ fn source(s: &State, e: &Entry) -> String {
 fn decision(s: &State, th: &Theme, e: &Entry) -> El {
     let key = e.key.clone();
     // A request reads as its card does in its thread: the same card, the same buttons and keys.
-    let card = match s.queue.item.as_ref() {
-        Some(item) => crate::approvals::item(item, s, th).unwrap_or_else(|| notice(s, th, e)),
-        None => notice(s, th, e),
+    let card = if let Some(hooks) = &e.push_hooks {
+        let decline = key.clone();
+        let answer = key.clone();
+        col()
+            .gap(space::X3)
+            .child(text::para(th, "Run Git hooks for this push?", text::TITLE).color(th.ink))
+            .child(crate::git::actions_view::hook_prompt(
+                s,
+                th,
+                hooks,
+                s.queue.sent.iter().any(|(k, _)| k == &key),
+                (s.queue.remember_hooks, |s| {
+                    s.queue.remember_hooks = !s.queue.remember_hooks
+                }),
+                move |s| s.dismiss_entry(&decline),
+                move |s, choice| {
+                    s.answer_entry(
+                        &answer,
+                        ftll_protocol::queue::Answer::Text {
+                            text: choice.label().into(),
+                        },
+                    )
+                },
+            ))
+    } else {
+        match s.queue.item.as_ref() {
+            Some(item) => crate::approvals::item(item, s, th).unwrap_or_else(|| notice(s, th, e)),
+            None => notice(s, th, e),
+        }
     };
     let detail = (e.kind == Kind::Notice && !e.detail.is_empty())
         .then(|| crate::thread::markdown::view(th, &e.detail, false, None));

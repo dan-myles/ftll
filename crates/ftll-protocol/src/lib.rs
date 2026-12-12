@@ -219,7 +219,8 @@ use serde::{Deserialize, Serialize};
 /// 66: diagnostics (N3/S5): `machine.diagnose` and its `Diagnosis`; settings page `diagnostics`.
 /// 67: optional local OpenTelemetry export (`diagnostics.otlp_endpoint`).
 /// 68: N2, optional follow-up drafts (`thread.suggest` and `Reply::Suggestion`).
-pub const PROTOCOL_VERSION: u32 = 68;
+/// 69: push hooks (N3): `git.action` and `git.publish` decisions, Inbox details and `git.hook_preview`.
+pub const PROTOCOL_VERSION: u32 = 69;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

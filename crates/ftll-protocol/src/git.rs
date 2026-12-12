@@ -402,6 +402,43 @@ pub struct PrInfo {
     pub files: u32,
 }
 
+// Push hooks (N3)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HookChoice {
+    Once,
+    Always,
+    Skip,
+}
+
+impl HookChoice {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Once => "Allow once",
+            Self::Always => "Always allow these hooks in this project",
+            Self::Skip => "Push without hooks",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct HookApproval {
+    pub digest: String,
+    pub choice: HookChoice,
+}
+
+/// A push that needs a decision. Paths and config keys are safe to show in the Inbox.
+/// Only an explicit preview asks the satellite for script or command text.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PushHooks {
+    pub destination: String,
+    pub project: crate::ProjectId,
+    pub thread: Option<crate::ThreadId>,
+    pub names: Vec<String>,
+    /// Binds one retry to the destination and the files and settings just inspected.
+    pub digest: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

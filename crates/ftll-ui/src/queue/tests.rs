@@ -248,3 +248,18 @@ fn notifications_and_the_badge_follow_the_queue_once_each() {
         }))
     );
 }
+
+#[test]
+fn push_hooks_in_the_inbox_answer_only_the_open_request() {
+    let (mut rt, sent, _) = runtime(super::scenes::push_hooks);
+    press(&mut rt, "git-hook-allow");
+    assert_eq!(
+        answers(&sent),
+        vec![(
+            "ask:push:test".into(),
+            Answer::Text {
+                text: "Allow once".into()
+            }
+        )]
+    );
+}

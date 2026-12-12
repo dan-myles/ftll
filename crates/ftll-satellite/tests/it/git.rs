@@ -1112,6 +1112,7 @@ mod actions {
                 action,
                 commit,
                 pr,
+                approved_hooks: None,
             })
             .await
     }
@@ -1136,6 +1137,121 @@ mod actions {
         daemon.orchestrator.pr_sync(thread, true).await.unwrap();
         idle(daemon, thread).await;
         daemon.orchestrator.pr_deliver().await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn push_hooks_require_the_current_files_and_configuration_before_any_step() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (work, upstream) = repo(root.path());
+        let gh = FakeGh::new(root.path());
+        let daemon = daemon(data.path(), &gh.bin()).await;
+        let mut client = Client::connect(daemon.addr).await;
+        let project = project(&mut client, &work).await;
+        let thread = thread_in(&mut client, &project, WorkspaceChoice::Local).await;
+        sh(&work, &["config", "core.hooksPath", ".checks"]);
+        let hook = ".checks/pre-push";
+        write(&work, hook, "#!/bin/sh\necho first >> .git/ran\n");
+        std::fs::set_permissions(work.join(hook), std::fs::Permissions::from_mode(0o700)).unwrap();
+        sh(&work, &["config", "hook.record.event", "reference-transaction"]);
+        sh(
+            &work,
+            &["config", "hook.record.command", "echo private >> .git/record"],
+        );
+        use ftll_protocol::git::{HookApproval, HookChoice};
+        let approve = |digest, choice| Some(HookApproval { digest, choice });
+        let push = |approved_hooks| Command::GitAction {
+            thread: thread.id.clone(),
+            action: GitAction::CommitPush,
+            commit: commit("With checks"),
+            pr: None,
+            approved_hooks,
+        };
+        let Ok(Reply::PushHooks { hooks }) = client.command(push(None)).await else {
+            panic!("expected hooks")
+        };
+        assert_eq!(hooks.destination, "origin/main");
+        assert!(hooks.names.iter().any(|n| n.ends_with(hook)));
+        assert!(hooks.names.iter().any(|n| n.contains("hook.record.command")));
+        assert!(!format!("{hooks:?}").contains("echo private"));
+        let preview = Command::Repo(ftll_protocol::repo::Command::GitHookPreview {
+            hooks: hooks.clone(),
+            index: 0,
+        });
+        let Ok(Reply::Repo(ftll_protocol::repo::Reply::GitHookPreview { text })) =
+            client.command(preview.clone()).await
+        else {
+            panic!("expected preview")
+        };
+        assert_eq!(text, "echo private >> .git/record");
+        write(&work, hook, "#!/bin/sh\necho second >> .git/ran\n");
+        assert!(
+            client
+                .command(push(approve(hooks.digest, HookChoice::Once)))
+                .await
+                .is_err()
+        );
+        let Ok(Reply::PushHooks { hooks }) = client.command(push(None)).await else {
+            panic!("expected hooks")
+        };
+        assert!(client.command(preview).await.is_err());
+        sh(&work, &["config", "hook.record.command", "true"]);
+        assert!(
+            client
+                .command(push(approve(hooks.digest, HookChoice::Once)))
+                .await
+                .is_err()
+        );
+        assert_eq!(remote_log(&work, "HEAD").trim(), "first");
+        assert!(!work.join(".git/ran").exists());
+        let Ok(Reply::PushHooks { hooks }) = client.command(push(None)).await else {
+            panic!("expected hooks")
+        };
+        let result = client
+            .command(push(approve(hooks.digest, HookChoice::Once)))
+            .await;
+        assert!(matches!(result, Ok(Reply::GitActionDone { .. })), "{result:?}");
+        assert_eq!(
+            std::fs::read_to_string(work.join(".git/ran")).unwrap(),
+            "second\n"
+        );
+        assert!(remote_log(&upstream, "main").starts_with("With checks"));
+        write(&work, "README.md", "again");
+        let Ok(Reply::PushHooks { hooks }) = client.command(push(None)).await else {
+            panic!("once expired")
+        };
+        assert!(matches!(
+            client
+                .command(push(approve(hooks.digest, HookChoice::Skip)))
+                .await,
+            Ok(Reply::GitActionDone { .. })
+        ));
+        assert_eq!(
+            std::fs::read_to_string(work.join(".git/ran")).unwrap(),
+            "second\n"
+        );
+        write(&work, "README.md", "remember");
+        let Ok(Reply::PushHooks { hooks }) = client.command(push(None)).await else {
+            panic!("skip expired")
+        };
+        assert!(matches!(
+            client
+                .command(push(approve(hooks.digest, HookChoice::Always)))
+                .await,
+            Ok(Reply::GitActionDone { .. })
+        ));
+        write(&work, "README.md", "approved");
+        assert!(matches!(
+            client.command(push(None)).await,
+            Ok(Reply::GitActionDone { .. })
+        ));
+        write(&work, hook, "#!/bin/sh\nexit 1\n");
+        assert!(matches!(
+            client.command(push(None)).await,
+            Ok(Reply::PushHooks { .. })
+        ));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

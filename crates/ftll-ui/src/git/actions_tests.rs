@@ -260,3 +260,80 @@ fn without_gh_the_menu_says_why_and_a_push_needs_no_sheet() {
     ));
     assert!(rt.state.git.actions.sheet.is_none());
 }
+
+#[test]
+fn push_hooks_need_an_explicit_press_and_keep_the_edited_message() {
+    let (mut rt, sent) = runtime(actions_scenes::sheet);
+    press(&mut rt, "git-sheet-run");
+    let (run, first) = sent.last(|c| matches!(c, Command::GitAction { .. }));
+    let hooks = ftll_protocol::git::PushHooks {
+        project: "p-ftll".into(),
+        thread: Some("t-stream".into()),
+        destination: "origin/topic".into(),
+        names: vec![".git/hooks/pre-push".into()],
+        digest: "a".repeat(64),
+    };
+    reply(&mut rt, &run, Reply::PushHooks { hooks: hooks.clone() });
+    assert!(rt.find("git-push-hooks").is_some());
+    press(&mut rt, "git-hook-0");
+    let (read, _) = sent.last(|c| {
+        matches!(
+            c,
+            Command::Repo(ftll_protocol::repo::Command::GitHookPreview { .. })
+        )
+    });
+    reply(
+        &mut rt,
+        &read,
+        Reply::Repo(ftll_protocol::repo::Reply::GitHookPreview {
+            text: "cargo test".into(),
+        }),
+    );
+    assert!(rt.find("git-hook-preview").is_some());
+    press(&mut rt, "git-hook-0");
+    assert!(rt.find("git-hook-preview").is_none());
+    rt.update(|s, _| s.run_sheet());
+    assert_eq!(sent.last(|c| matches!(c, Command::GitAction { .. })).0, run);
+    press(&mut rt, "git-hook-allow");
+    let (_, second) = sent.last(|c| matches!(c, Command::GitAction { .. }));
+    let mut expected = first;
+    if let Command::GitAction { approved_hooks, .. } = &mut expected {
+        *approved_hooks = Some(ftll_protocol::git::HookApproval {
+            digest: hooks.digest,
+            choice: ftll_protocol::git::HookChoice::Once,
+        });
+    }
+    assert_eq!(second, expected);
+    for (key, expected) in [
+        ("git-hook-always", ftll_protocol::git::HookChoice::Always),
+        ("git-hook-skip", ftll_protocol::git::HookChoice::Skip),
+    ] {
+        let (mut rt, sent) = runtime(actions_scenes::push_hooks);
+        assert!(!rt.state.git.actions.sheet.as_ref().unwrap().remember_hooks);
+        press(&mut rt, key);
+        if key == "git-hook-always" {
+            assert!(rt.state.git.actions.sheet.as_ref().unwrap().remember_hooks);
+            assert!(
+                sent.sent
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .all(|(_, c)| !matches!(c, Command::GitAction { .. }))
+            );
+            press(&mut rt, "git-hook-allow");
+        }
+        let (_, action) = sent.last(|c| matches!(c, Command::GitAction { .. }));
+        assert!(matches!(action, Command::GitAction { approved_hooks: Some(a), .. } if a.choice == expected));
+    }
+    let (mut rt, sent) = runtime(actions_scenes::push_hooks);
+    press(&mut rt, "git-sheet-cancel");
+    assert!(rt.state.git.actions.sheet.is_none());
+    assert!(
+        !sent
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, c)| matches!(c, Command::GitAction { .. }))
+    );
+}

@@ -130,6 +130,28 @@ fn scope_name(scope: Scope) -> &'static str {
 /// Whether `act`'s agent may send `command`: the same scope the app's device would need, and for
 /// a thread's agent, a target within its reach.
 pub async fn allow(act: &Act, command: &Command) -> Result<(), ToolResult> {
+    // A tool may ask for a push, but only a client or the Inbox can approve its hooks.
+    let answers_push = match command {
+        Command::Tool(ftll_protocol::tool::Command::Answer { question, .. }) => {
+            question.as_str().starts_with("push:")
+        }
+        Command::Queue(ftll_protocol::queue::Command::Answer { entry, .. }) => entry.starts_with("ask:push:"),
+        _ => false,
+    };
+    if answers_push
+        || matches!(
+            command,
+            Command::GitAction {
+                approved_hooks: Some(_),
+                ..
+            } | Command::Repo(ftll_protocol::repo::Command::GitPublish {
+                approved_hooks: Some(_),
+                ..
+            })
+        )
+    {
+        return Err(ToolResult::error("Only the user can approve Git push hooks."));
+    }
     let need = crate::auth::required(&Request::Command(command.clone()));
     let caller = match &act.agent {
         Agent::Outside(outside) => {
@@ -226,7 +248,47 @@ pub async fn run(act: &Act, command: Command, step: &str) -> Done {
         return Done::fresh(result);
     }
     let changes = crate::auth::required(&Request::Command(command.clone())) != Scope::Read;
-    match router::command(&act.commander, act.derived(step), command, Delivery::Now).await {
+    let retry = matches!(
+        &command,
+        Command::GitAction { .. } | Command::Repo(ftll_protocol::repo::Command::GitPublish { .. })
+    )
+    .then(|| command.clone());
+    let mut reply = router::command(&act.commander, act.derived(step), command, Delivery::Now).await;
+    if let Ok(Reply::PushHooks { hooks }) = &reply
+        && let Some(mut command) = retry
+    {
+        let Some(caller) = act.agent.thread() else {
+            return Done::fresh(ToolResult::error(
+                "This push would run Git hooks. Review and push in FTLL.",
+            ));
+        };
+        let choice = if caller.thread.runtime_mode == ftll_protocol::RuntimeMode::FullAccess {
+            ftll_protocol::git::HookChoice::Once
+        } else {
+            match super::ask::approve_push(act, caller, hooks).await {
+                Ok(choice) => choice,
+                Err(error) => return Done::kept(error),
+            }
+        };
+        match &mut command {
+            Command::GitAction { approved_hooks, .. }
+            | Command::Repo(ftll_protocol::repo::Command::GitPublish { approved_hooks, .. }) => {
+                *approved_hooks = Some(ftll_protocol::git::HookApproval {
+                    digest: hooks.digest.clone(),
+                    choice,
+                })
+            }
+            _ => unreachable!(),
+        }
+        reply = router::command(
+            &act.commander,
+            act.derived("approved-push"),
+            command,
+            Delivery::Now,
+        )
+        .await;
+    }
+    match reply {
         Ok(reply) => {
             let result = rendered(&reply);
             if changes {

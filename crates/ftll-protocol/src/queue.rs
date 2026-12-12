@@ -79,6 +79,9 @@ pub struct Entry {
     /// It can only be answered in its thread (a question with several parts).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_thread: bool,
+    // Push hooks (N3)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_hooks: Option<crate::git::PushHooks>,
     /// Approvals: the request it answers, and whether "always" is offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<ApprovalId>,
@@ -287,6 +290,7 @@ mod tests {
             recommended: None,
             other: false,
             in_thread: false,
+            push_hooks: None,
             approval: None,
             notify: false,
             failed: None,

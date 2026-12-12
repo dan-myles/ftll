@@ -82,6 +82,8 @@ pub struct Publish {
     /// `name` or `owner/name`; starts as the project's folder name.
     pub name: TextEdit,
     pub private: bool,
+    pub hooks: Option<ftll_protocol::git::PushHooks>,
+    pub remember_hooks: bool,
     pub sending: Option<RequestId>,
     pub error: Option<String>,
     /// The new repository's address, once published.
@@ -190,6 +192,8 @@ impl State {
             project,
             name,
             private: true,
+            hooks: None,
+            remember_hooks: false,
             sending: None,
             error: None,
             url: None,
@@ -212,10 +216,14 @@ impl State {
     }
 
     pub fn submit_publish(&mut self) {
+        self.publish_with_hooks(None);
+    }
+
+    pub(super) fn publish_with_hooks(&mut self, approve: Option<ftll_protocol::git::HookChoice>) {
         let Some(dialog) = &self.create.publish else {
             return;
         };
-        if !dialog.ready() {
+        if !dialog.ready() || approve.is_some() != dialog.hooks.is_some() {
             return;
         }
         let name = dialog.full_name();
@@ -223,6 +231,12 @@ impl State {
             project: dialog.project.clone(),
             name,
             private: dialog.private,
+            approved_hooks: dialog.hooks.as_ref().zip(approve).map(|(h, choice)| {
+                ftll_protocol::git::HookApproval {
+                    digest: h.digest.clone(),
+                    choice,
+                }
+            }),
         };
         let request = self.send(Command::Repo(command));
         if let Some(dialog) = &mut self.create.publish {
@@ -266,6 +280,7 @@ impl State {
                     .filter(|d| d.sending.as_ref() == Some(request))
                 {
                     dialog.sending = None;
+                    dialog.hooks = None;
                     dialog.error = Some(sentence(&message));
                 }
                 if let Some(dialog) = self
@@ -282,6 +297,21 @@ impl State {
     }
 
     fn new_publish_replied(&mut self, request: &RequestId, reply: &Reply) {
+        if let Some(dialog) = self
+            .create
+            .publish
+            .as_mut()
+            .filter(|d| d.sending.as_ref() == Some(request))
+        {
+            dialog.hooks = None;
+            if let Reply::PushHooks { hooks } = reply {
+                dialog.sending = None;
+                self.git.actions.hook_preview = None;
+                dialog.remember_hooks = false;
+                dialog.hooks = Some(hooks.clone());
+                return;
+            }
+        }
         let Reply::Repo(reply) = reply else { return };
         match reply {
             RepoReply::Created { project, note }

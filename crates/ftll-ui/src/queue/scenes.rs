@@ -29,6 +29,7 @@ fn entry(key: &str, kind: Kind, minutes_ago: i64, title: &str) -> Entry {
         recommended: None,
         other: false,
         in_thread: false,
+        push_hooks: None,
         approval: None,
         notify: true,
         failed: None,
@@ -198,6 +199,26 @@ pub fn question(s: &mut State) {
     base(s);
     with_queue(s, queue(entries()));
     s.open_entry("notice:n:merge".into());
+}
+
+pub fn push_hooks(s: &mut State) {
+    base(s);
+    let mut ask = entry(
+        "ask:push:test",
+        Kind::Question,
+        1,
+        "Run Git hooks for the push to origin/main?",
+    );
+    ask.thread = Some("t-proto".into());
+    ask.push_hooks = Some(ftll_protocol::git::PushHooks {
+        project: "p-ftll".into(),
+        thread: ask.thread.clone(),
+        destination: "origin/main".into(),
+        names: vec![".git/hooks/pre-push".into()],
+        digest: "a".repeat(64),
+    });
+    with_queue(s, queue(vec![ask]));
+    s.open_entry("ask:push:test".into());
 }
 
 fn brief() -> Brief {

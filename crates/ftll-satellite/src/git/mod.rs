@@ -29,6 +29,8 @@ pub mod review;
 pub mod issues;
 // Cleanup (N3)
 pub mod cleanup;
+// Push hooks (N3)
+pub(crate) mod hooks;
 // Projects and scripts
 pub mod pull;
 pub mod restore;
@@ -273,7 +275,8 @@ impl<B: Backend> Orchestrator<B> {
                 action,
                 commit,
                 pr,
-            } => self.git_action(thread, action, commit, pr).await,
+                approved_hooks,
+            } => self.git_action(thread, action, commit, pr, approved_hooks).await,
             command @ (Command::GitForge { .. }
             | Command::GitPrLink { .. }
             | Command::GitPrUnlink { .. }

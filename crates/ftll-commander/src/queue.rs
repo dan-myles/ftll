@@ -259,6 +259,7 @@ fn bare(key: String, kind: Kind, at: Millis, title: String) -> Entry {
         recommended: None,
         other: false,
         in_thread: false,
+        push_hooks: None,
         approval: None,
         notify: false,
         failed: None,
@@ -416,7 +417,8 @@ fn entries(core: &Core, now: Millis) -> crate::Result<(Vec<Entry>, Option<Millis
         );
         entry.swarm = crate::hub::pm_project(conn, &question.thread)?.is_some();
         entry.options = question.options.clone();
-        entry.other = true;
+        entry.other = question.push_hooks.is_none();
+        entry.push_hooks = question.push_hooks.map(|hooks| *hooks);
         entry.thread = Some(question.thread);
         entry.machine = Some(question.machine);
         entry.project = Some(question.project);

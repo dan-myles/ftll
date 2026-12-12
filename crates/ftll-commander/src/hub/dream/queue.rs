@@ -71,6 +71,7 @@ pub fn entries(core: &Core) -> crate::Result<Vec<Entry>> {
                 recommended: Some(0),
                 other: false,
                 in_thread: false,
+                push_hooks: None,
                 approval: None,
                 notify: false,
                 failed: None,

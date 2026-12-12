@@ -50,6 +50,7 @@ impl Handler for AskTool {
                         asked_at: ftll_store::now(),
                         answer: None,
                         answered_at: None,
+                        push_hooks: None,
                     };
                     let id = question.id.clone();
                     match ctx
@@ -107,6 +108,69 @@ async fn wait(ctx: &Ctx, id: QuestionId, asked_now: bool, limit: Duration) -> Do
     }
 }
 
+// Push hooks (N3)
+/// Use the durable Inbox and its answer signal. The model never supplies the decision.
+/// A replay after a restart reads the same answer and the satellite's same action receipt.
+pub(super) async fn approve_push(
+    act: &super::agent::Act,
+    caller: &super::Caller,
+    hooks: &ftll_protocol::git::PushHooks,
+) -> Result<ftll_protocol::git::HookChoice, ToolResult> {
+    use ftll_protocol::git::HookChoice;
+    let choices = [HookChoice::Once, HookChoice::Skip, HookChoice::Always];
+    let id = QuestionId(format!("push:{}:{}", act.request, hooks.digest));
+    let ask = Question {
+        id: id.clone(),
+        thread: caller.id().clone(),
+        machine: caller.machine.clone(),
+        project: caller.project().clone(),
+        text: format!(
+            "Run Git hooks for the push to {}?\n{}",
+            hooks.destination,
+            hooks.names.join("\n")
+        ),
+        options: std::iter::once("Decline".into())
+            .chain(choices.map(|choice| choice.label().to_owned()))
+            .collect(),
+        asked_at: ftll_store::now(),
+        answer: None,
+        answered_at: None,
+        push_hooks: Some(Box::new(hooks.clone())),
+    };
+    let failed = |e: crate::Error| ToolResult::error(e.to_string());
+    let mut answers = act.commander.tools().answers.subscribe();
+    act.commander
+        .with(move |inner| asked(&mut inner.core, ask))
+        .await
+        .map_err(failed)?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(WAIT_SECS);
+    loop {
+        let key = id.clone();
+        let request = act
+            .commander
+            .read(move |core| question(core, &key))
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| ToolResult::error("The push request is missing."))?;
+        if let Some(answer) = request.answer {
+            return choices
+                .into_iter()
+                .find(|choice| choice.label() == answer)
+                .ok_or_else(|| ToolResult::error("The user declined the push."));
+        }
+        if !matches!(
+            tokio::time::timeout_at(deadline, answers.changed()).await,
+            Ok(Ok(()))
+        ) {
+            let _ = act
+                .commander
+                .with(move |inner| answer(&mut inner.core, &id, "Expired".into()))
+                .await;
+            return Err(ToolResult::error("Push approval expired. Nothing was pushed."));
+        }
+    }
+}
+
 /// Records `question` unless it is already recorded.
 fn asked(core: &mut Core, question: Question) -> crate::Result<()> {
     let known: bool = core
@@ -130,6 +194,7 @@ fn asked(core: &mut Core, question: Question) -> crate::Result<()> {
         )?;
         Ok(())
     })?;
+    core.queue_signal().bump();
     tracing::info!(question = %id, %thread, "an agent asked the user a question");
     Ok(())
 }
@@ -195,6 +260,7 @@ pub(crate) fn answer(core: &mut Core, id: &QuestionId, answer: String) -> Result
         Ok(())
     })
     .map_err(internal)?;
+    core.queue_signal().bump();
     Ok(true)
 }
 

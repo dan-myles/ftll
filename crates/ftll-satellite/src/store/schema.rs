@@ -153,6 +153,14 @@ pub const SATELLITE: Subject = Subject {
         "
     ALTER TABLE sessions ADD COLUMN mark TEXT;
     ",
+        // 9 (N3): remember only the fingerprints of hooks approved for this project.
+        "
+    CREATE TABLE push_hook_approvals (
+        project TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        PRIMARY KEY (project, hash)
+    );
+    ",
     ],
     // Legacy 1 had sessions; 3 added item keys; 4 added message refs.
     legacy: &[0, 1, 1, 2, 3],

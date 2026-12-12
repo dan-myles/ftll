@@ -521,8 +521,10 @@ impl<B: Backend> Orchestrator<B> {
                 project,
                 name,
                 private,
-            } => R::Published {
-                url: self.git_publish(project, name, private).await?,
+                approved_hooks,
+            } => return self.git_publish(project, name, private, approved_hooks).await,
+            C::GitHookPreview { hooks, index } => R::GitHookPreview {
+                text: self.hook_preview(hooks, index).await?,
             },
             C::GitPublishOwners { .. } => self.publish_owners().await,
         };

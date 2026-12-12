@@ -126,7 +126,8 @@ impl<B: Backend> Orchestrator<B> {
         project: ProjectId,
         name: Option<String>,
         private: bool,
-    ) -> Result<String, RpcError> {
+        approved_hooks: Option<ftll_protocol::git::HookApproval>,
+    ) -> crate::store::Outcome {
         let id = project.clone();
         let project = self
             .read(move |store| store.project(&id))
@@ -176,6 +177,17 @@ impl<B: Backend> Orchestrator<B> {
                 origin.unwrap_or_default()
             )));
         }
+        // Ask before creating anything on the forge. A resumed publish checks again.
+        let has_commits = git(&root, ["rev-parse", "--verify", "--quiet", "HEAD"])
+            .output()
+            .await
+            .is_ok();
+        if has_commits {
+            let plan = publish_hooks(&root, &project.id).await?;
+            if let Some(hooks) = plan.request(self, approved_hooks.as_ref()).await? {
+                return Ok(ftll_protocol::Reply::PushHooks { hooks });
+            }
+        }
         let forge = self.git.forge();
         let url = match &origin {
             // An earlier publish made it and died before the push.
@@ -185,20 +197,31 @@ impl<B: Backend> Orchestrator<B> {
                 .await
                 .map_err(crate::git::pr::forge_error)?,
         };
-        let has_commits = git(&root, ["rev-parse", "--verify", "--quiet", "HEAD"])
-            .output()
-            .await
-            .is_ok();
         if has_commits {
-            git(&root, ["push", "--quiet", "--set-upstream", "origin", "HEAD"])
-                .deadline(crate::git::actions::SLOW)
-                .output()
-                .await
-                .map_err(git_error)?;
+            let plan = publish_hooks(&root, &project.id).await?;
+            if plan.request(self, approved_hooks.as_ref()).await?.is_some() {
+                return Err(conflict(
+                    "Push hooks changed. Review them before publishing again.",
+                ));
+            }
+            plan.push(
+                &root,
+                vec!["push", "--quiet", "--set-upstream", "origin", "HEAD"],
+                approved_hooks.as_ref(),
+            )
+            .await?;
         }
         self.git.watch.refresh(&root);
-        Ok(url)
+        Ok(ftll_protocol::Reply::Repo(repo::Reply::Published { url }))
     }
+}
+
+async fn publish_hooks(root: &Path, project: &ProjectId) -> Result<crate::git::hooks::Plan, RpcError> {
+    let branch = git(root, ["symbolic-ref", "--short", "HEAD"])
+        .output()
+        .await
+        .map_err(git_error)?;
+    crate::git::hooks::inspect(root, project, None, format!("origin/{}", branch.trim_end())).await
 }
 
 impl<B: Backend> Orchestrator<B> {

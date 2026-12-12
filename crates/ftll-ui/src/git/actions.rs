@@ -224,6 +224,9 @@ pub struct Sheet {
     /// Why the action failed; the sheet stays open to fix it.
     pub error: Option<String>,
     pub running: bool,
+    /// No step has run yet. The next press must explicitly approve this exact push.
+    pub hooks: Option<ftll_protocol::git::PushHooks>,
+    pub remember_hooks: bool,
     /// What the fields held when the draft was asked for: a field changed since is the user's.
     asked: [String; 4],
 }
@@ -243,6 +246,8 @@ impl Sheet {
             unwritten: None,
             error: None,
             running: false,
+            hooks: None,
+            remember_hooks: false,
             asked: Default::default(),
         }
     }
@@ -297,6 +302,7 @@ pub struct Said {
 
 #[derive(Debug, Clone)]
 enum Pending {
+    HookPreview { digest: String, index: u32 },
     Message { thread: ThreadId, generation: u64 },
     Run { thread: ThreadId, generation: u64 },
     Forge { thread: ThreadId },
@@ -309,6 +315,7 @@ enum Pending {
 #[derive(Debug, Default)]
 pub struct Actions {
     pub menu: bool,
+    pub hook_preview: Option<(String, u32, String)>,
     pub sheet: Option<Sheet>,
     pub work: Option<Work>,
     /// Whether each thread's machine can open pull requests, as last asked.
@@ -459,6 +466,7 @@ impl State {
                         action,
                         commit: None,
                         pr: None,
+                        approved_hooks: None,
                     },
                     Pending::Run {
                         thread: thread.clone(),
@@ -525,6 +533,7 @@ impl State {
             return;
         }
         self.git.actions.sheet = None;
+        self.git.actions.hook_preview = None;
         self.git.actions.generation += 1;
     }
 
@@ -536,10 +545,48 @@ impl State {
 
     /// Runs the sheet's action with what its fields hold now.
     pub fn run_sheet(&mut self) {
+        self.submit_sheet(None);
+    }
+
+    pub(super) fn toggle_hook(&mut self, hooks: ftll_protocol::git::PushHooks, index: u32) {
+        let digest = hooks.digest.clone();
+        if self
+            .git
+            .actions
+            .hook_preview
+            .take()
+            .is_some_and(|(d, i, _)| d == digest && i == index)
+        {
+            return;
+        }
+        let sent = self.actions_send(
+            Command::Repo(ftll_protocol::repo::Command::GitHookPreview { hooks, index }),
+            Pending::HookPreview {
+                digest: digest.clone(),
+                index,
+            },
+        );
+        self.git.actions.hook_preview = Some((
+            digest,
+            index,
+            if sent.is_some() {
+                "Reading…"
+            } else {
+                "Disconnected"
+            }
+            .into(),
+        ));
+    }
+
+    pub(super) fn submit_sheet(&mut self, approve: Option<ftll_protocol::git::HookChoice>) {
         let Some(sheet) = &self.git.actions.sheet else {
             return;
         };
-        if sheet.running || !sheet.ready() {
+        if sheet.running
+            || !sheet.ready()
+            || approve.is_some() != sheet.hooks.is_some()
+            || self.selected.as_ref() != Some(&sheet.thread)
+        {
             return;
         }
         let commit = sheet.action.commits().then(|| CommitMessage {
@@ -556,6 +603,12 @@ impl State {
             action: sheet.action,
             commit,
             pr,
+            approved_hooks: sheet.hooks.as_ref().zip(approve).map(|(h, choice)| {
+                ftll_protocol::git::HookApproval {
+                    digest: h.digest.clone(),
+                    choice,
+                }
+            }),
         };
         let pending = Pending::Run {
             thread: sheet.thread.clone(),
@@ -687,6 +740,18 @@ impl State {
         };
         let a = &mut self.git.actions;
         match pending {
+            Pending::HookPreview { digest, index } => {
+                if let Some((d, i, text)) = &mut a.hook_preview
+                    && *d == digest
+                    && *i == index
+                {
+                    *text = match reply {
+                        Ok(Reply::Repo(ftll_protocol::repo::Reply::GitHookPreview { text })) => text.clone(),
+                        Err(message) => message,
+                        _ => "Could not read the hook.".into(),
+                    };
+                }
+            }
             Pending::Forge { thread } => match reply {
                 Ok(Reply::Forge { forge }) => {
                     a.forge.insert(thread, forge.clone());
@@ -738,6 +803,28 @@ impl State {
                     .as_ref()
                     .is_some_and(|s| s.thread == thread && s.generation == generation && s.running);
                 match reply {
+                    Ok(Reply::PushHooks { hooks }) => {
+                        if self.selected.as_ref() != Some(&thread) {
+                            if in_sheet {
+                                a.sheet = None;
+                            }
+                            return;
+                        }
+                        if !in_sheet {
+                            if a.sheet.is_some() || a.generation != generation {
+                                return;
+                            }
+                            let mut sheet = Sheet::new(thread, GitAction::Push);
+                            sheet.generation = generation;
+                            a.sheet = Some(sheet);
+                        }
+                        a.hook_preview = None;
+                        if let Some(sheet) = &mut a.sheet {
+                            sheet.running = false;
+                            sheet.remember_hooks = false;
+                            sheet.hooks = Some(hooks.clone());
+                        }
+                    }
                     Ok(Reply::GitActionDone { done }) => {
                         if in_sheet {
                             a.sheet = None;
@@ -752,6 +839,7 @@ impl State {
                     Err(message) if in_sheet => {
                         if let Some(sheet) = &mut a.sheet {
                             sheet.running = false;
+                            sheet.hooks = None;
                             sheet.error = Some(message);
                         }
                     }
