@@ -137,6 +137,8 @@ pub const SCENES: &[Scene] = &[
     // N2: the Quote toolbar over a selected passage.
     ("quote", crate::thread::scenes::quote),
     ("quote-chip", crate::thread::scenes::quote_chip),
+    // N2: F6 brought the keyboard to the transcript.
+    ("focus-transcript", crate::a11y::scene_transcript_focused),
     // S3: a long unbroken line breaks inside its bubble.
     ("long-line", crate::thread::scenes::long_line),
     ("tools", crate::thread::scenes::tools),

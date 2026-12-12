@@ -298,6 +298,23 @@ macro_rules! jump {
 }
 
 const NAVIGATION: &[Action] = &[
+    // N2: F6 moves the keyboard between the window's regions.
+    key_only(action(
+        "focus.nextRegion",
+        "Next region",
+        Group::Navigation,
+        &["f6"],
+        None,
+        |s, tx| crate::a11y::step_region(s, tx, 1),
+    )),
+    key_only(action(
+        "focus.previousRegion",
+        "Previous region",
+        Group::Navigation,
+        &["shift+f6"],
+        None,
+        |s, tx| crate::a11y::step_region(s, tx, -1),
+    )),
     action(
         "thread.next",
         "Next thread",

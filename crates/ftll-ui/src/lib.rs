@@ -27,6 +27,8 @@
 //! - [`onboarding`]: the first run, and Settings' "Set up again".
 //! - [`scenes`]: named states for headless snapshots.
 
+// N2: announcements, the window title, F6 regions.
+pub mod a11y;
 pub mod app;
 // Self-update (U6)
 pub mod app_update;

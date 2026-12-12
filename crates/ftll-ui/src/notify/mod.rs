@@ -163,6 +163,7 @@ pub fn inbox_count(s: &State) -> u32 {
 /// Looks at `thread` again and posts what changed since last time.
 fn observe(
     n: &mut Notify,
+    a11y: &mut crate::a11y::A11y,
     looking_at: Option<&ThreadId>,
     shell: &ftll_client::Shell,
     thread: &Thread,
@@ -175,6 +176,23 @@ fn observe(
     let Some(kind) = change(before, now) else {
         return;
     };
+    // N2: a screen reader hears it, the open thread plainly and others when they'd notify.
+    {
+        let quiet = matches!(
+            thread.sidebar.shelf,
+            Shelf::Snoozed { .. } | Shelf::Settled | Shelf::Archived
+        );
+        let archived = shell
+            .projects
+            .iter()
+            .any(|p| p.id == thread.project && p.sidebar.archived);
+        a11y.changed(
+            kind,
+            looking_at == Some(&thread.id),
+            &thread.title,
+            !quiet && !archived,
+        );
+    }
     // Outbox and the decision queue: with a commander's queue, approvals and questions notify
     // from it; a thread finishing or failing keeps quiet while notifications are held.
     if queue.is_some() && matches!(kind, Kind::Approval | Kind::Question)
@@ -249,6 +267,7 @@ impl State {
                 for thread in &shell.threads {
                     observe(
                         &mut self.notify,
+                        &mut self.a11y,
                         looking_at,
                         shell,
                         thread,
@@ -259,6 +278,7 @@ impl State {
             Touch::Thread(id) => match shell.thread(&id) {
                 Some(thread) => observe(
                     &mut self.notify,
+                    &mut self.a11y,
                     looking_at,
                     shell,
                     thread,
@@ -271,6 +291,8 @@ impl State {
             Touch::Other => {}
         }
         self.sync_badge();
+        // N2: the window's title may say something else now.
+        self.a11y.touch();
     }
 
     /// Puts the Inbox's count on the icon when it changed.

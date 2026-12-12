@@ -336,7 +336,25 @@ fn hash(v: &impl std::hash::Hash) -> u64 {
     h.finish()
 }
 
+/// N2: what F6 focuses in the transcript. Not the scroller itself: a focusable scroller would
+/// take presses meant for what lies over its edges (a swarm page's split grip).
+pub const FOCUS_ANCHOR: &str = "transcript-focus";
+
+/// A point at the transcript's corner that only F6 reaches: not a press, not Tab.
+fn focus_anchor() -> El {
+    rune::el()
+        .key(FOCUS_ANCHOR)
+        .label("Transcript")
+        .absolute(0.0, 0.0)
+        .size(1.0, 1.0)
+        .focusable(true)
+        .keyboard_focus_only()
+        .tab_index(-1)
+        .no_focus_ring()
+}
+
 fn transcript(s: &State, th: &Theme) -> El {
+    let ring = ftll_design::theme::FOCUS_RING;
     let scroller = col()
         .key("transcript")
         .grow(1.0)
@@ -350,7 +368,12 @@ fn transcript(s: &State, th: &Theme) -> El {
         .scroll_anchor()
         .on_at_bottom(|s: &mut State, at| s.transcript.at_bottom = at)
         // N2: a settled selection gets the Quote toolbar.
-        .on_selection_change(quote::on_selection);
+        .on_selection_change(quote::on_selection)
+        // N2: F6 lands on the anchor below, and the transcript draws the ring: inside its edges,
+        // rounded, since drawn outside the frame would clip it to a stray corner.
+        .focus_ring_for(FOCUS_ANCHOR, ring.0, -space::X2, th.ink.alpha(ring.2))
+        .focus_ring_radius(theme::radius::CARD)
+        .child(focus_anchor());
     let placeholder = |fact: &str, sentence: &str| {
         col()
             .key("transcript-empty")

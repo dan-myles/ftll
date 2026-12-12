@@ -274,6 +274,9 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("thread.close", VIEW),
     ("thread.archive", Action("thread", "organize")),
     ("thread.undo", Action("thread", "organize")),
+    // N2: keyboard focus inside the person's window.
+    ("focus.nextRegion", VIEW),
+    ("focus.previousRegion", VIEW),
     ("thread.next", VIEW),
     ("thread.previous", VIEW),
     ("thread.jump.1", VIEW),

@@ -51,6 +51,8 @@ pub struct State {
     pub palette: crate::palette::Palette,
     pub keys: crate::keys::Keys,
     pub notify: crate::notify::Notify,
+    // N2: announcements, the window title, F6 regions.
+    pub a11y: crate::a11y::A11y,
     // Hub core
     pub hub: crate::hub::HubUi,
     // Onboarding
