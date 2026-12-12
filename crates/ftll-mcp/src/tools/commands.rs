@@ -99,6 +99,8 @@ pub const ROWS: &[Row] = &[
     row("project", "add", "placement.project_add"),
     row("project", "scratch", "scratch.create"),
     row("project", "promote", "project.promote"),
+    // Session import (N1)
+    row("project", "import", "thread.import"),
     row("project", "pin", "project.pin"),
     row("project", "archive", "project.archive"),
     row("project", "trust", "project.trust.set"),

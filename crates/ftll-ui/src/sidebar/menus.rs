@@ -283,6 +283,10 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
             if pinned { "Unpin project" } else { "Pin project" },
             move |s: &mut State, _: &mut Tx| s.pin_project(pin.clone(), !pinned),
         ),
+        Entry::item("menu-project-import", "Import conversation…", {
+            let project = id.clone();
+            move |s: &mut State, tx: &mut Tx| s.pick_conversation(project.clone(), tx)
+        }),
         // New and publish (N1): the project's repository made on GitHub.
         Entry::item("menu-project-publish", "Publish to GitHub…", {
             let project = id.clone();

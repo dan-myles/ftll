@@ -439,3 +439,58 @@ fn a_thread_joins_a_group_from_its_menu_and_the_groups_menu_renames_and_ungroups
     ungrouped.sort();
     assert_eq!(ungrouped, [("t-hero".into(), None), ("t-idle".into(), None)]);
 }
+
+#[test]
+fn import_waits_for_confirmation_and_attaches_the_export_only_to_the_new_draft() {
+    let (mut rt, recorder) = runtime();
+    rt.update(|s, _| super::import::scene(s));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, "import-cancel");
+    assert!(rt.find("import-conversation").is_none());
+    rt.update(|s, _| super::import::scene(s));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, "import-attach");
+    press(&mut rt, "import-save");
+    let request = {
+        let sent = recorder.0.lock().unwrap();
+        let imports: Vec<_> = sent
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| matches!(c, Command::ThreadImport { .. }))
+            .collect();
+        assert_eq!(imports.len(), 1);
+        let (
+            idx,
+            Command::ThreadImport {
+                messages, project, ..
+            },
+        ) = imports[0]
+        else {
+            panic!("import")
+        };
+        assert_eq!(project.as_str(), "p-ftll");
+        assert_eq!(messages.len(), 3);
+        RequestId(format!("r{}", idx + 1))
+    };
+    let thread = scenes::thread(
+        "imported",
+        "p-ftll",
+        "Reconnect",
+        ftll_protocol::ThreadStatus::Idle,
+    );
+    rt.state.apply(ftll_client::Update::Replied {
+        request,
+        reply: ftll_protocol::Reply::Thread { thread },
+    });
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.state.selected, Some("imported".into()));
+    assert_eq!(rt.state.composer.attachments[0].name, "conversation.txt");
+    assert!(
+        !recorder
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| matches!(c, Command::MessageSend { .. }))
+    );
+}

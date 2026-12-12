@@ -284,7 +284,10 @@ async fn routed(
             commander.read(move |core| core.thread_machine(&thread)).await?
         }
         Target::Project(project) => {
-            if matches!(command, Command::ThreadCreate { .. }) {
+            if matches!(
+                command,
+                Command::ThreadCreate { .. } | Command::ThreadImport { .. }
+            ) {
                 return thread_create(commander, id, command, &Place::Auto, delivery).await;
             }
             if matches!(command, Command::ProjectAttach { .. }) {
@@ -324,7 +327,7 @@ async fn thread_create(
     on: &Place,
     delivery: Delivery,
 ) -> Result<Reply, RpcError> {
-    let Command::ThreadCreate { project, .. } = &command else {
+    let (Command::ThreadCreate { project, .. } | Command::ThreadImport { project, .. }) = &command else {
         return Err(internal("not a thread.create"));
     };
     let (project, on) = (project.clone(), on.clone());

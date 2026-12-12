@@ -16,7 +16,9 @@
 pub mod app_update;
 pub mod connection;
 pub mod device;
+// Session import (N1)
 pub mod local;
+pub mod session_file;
 // Fleet UI
 pub mod remote;
 pub mod store;

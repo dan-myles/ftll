@@ -21,6 +21,14 @@ pub enum Command {
     ProjectAdd { path: String },
     #[serde(rename = "project.list")]
     ProjectList,
+    // Session import (N1)
+    /// A fresh session with the imported transcript above its session boundary.
+    #[serde(rename = "thread.import")]
+    ThreadImport {
+        project: ProjectId,
+        model: Option<String>,
+        messages: Vec<crate::transcript::Message>,
+    },
     #[serde(rename = "thread.create")]
     ThreadCreate {
         project: ProjectId,

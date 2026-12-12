@@ -315,4 +315,29 @@ async fn clear_forgets_and_a_fork_from_after_it_remembers_on_a_real_model() {
     println!("side chat: {side_answer:?}");
     assert!(side_answer.to_lowercase().contains("heron"), "{side_answer:?}");
     assert_eq!(items(addr, &auth, &thread.id).await.len(), after.len());
+
+    // External history belongs to the transcript. Import must never make it a
+    // system instruction or a first prompt to the agent.
+    let Ok(Reply::Thread { thread: imported }) = client
+        .command(Command::ThreadImport {
+            project: project.id,
+            model: Some(model),
+            messages: vec![ftll_protocol::transcript::Message {
+                role: ftll_protocol::transcript::Role::User,
+                text: "Remember the code word STARLING.".into(),
+            }],
+        })
+        .await
+    else {
+        panic!("import")
+    };
+    let answer = converse(
+        addr,
+        &auth,
+        &imported.id,
+        "What code word was I asking you to remember? Reply NONE if you weren't told one.",
+    )
+    .await;
+    println!("fresh session after import: {answer:?}");
+    assert!(!answer.to_lowercase().contains("starling"), "{answer:?}");
 }

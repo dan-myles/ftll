@@ -22,6 +22,11 @@ pub enum LocalFile {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceEvent {
+    // Session import (N1)
+    SessionFile {
+        request: ftll_protocol::RequestId,
+        result: Result<crate::session_file::Conversation, String>,
+    },
     /// The answer to [`Device::read`] for `request`.
     Read {
         request: u64,
@@ -71,6 +76,10 @@ impl Budget {
 
 /// What the UI asks of its own machine. [`LocalDevice`] is the real one; tests record calls.
 pub trait Device: Send + Sync {
+    // Session import (N1)
+    fn session_file(&self, _request: ftll_protocol::RequestId, _path: PathBuf) -> Result<(), String> {
+        Err("This device can't read session files.".into())
+    }
     /// Read `path` into the draft's `budget`; the answer arrives as [`DeviceEvent::Read`] with
     /// `request`.
     fn read(&self, request: u64, path: PathBuf, budget: Budget);
@@ -89,6 +98,7 @@ pub trait Device: Send + Sync {
 }
 
 enum Op {
+    SessionFile(ftll_protocol::RequestId, PathBuf),
     Read(u64, PathBuf, Budget),
     Save(String),
     // Organize (N1)
@@ -201,6 +211,12 @@ impl LocalDevice {
                 on_event(DeviceEvent::BundledBuild(crate::app_update::bundled_build()));
                 for op in rx {
                     match op {
+                        Op::SessionFile(request, path) => {
+                            on_event(DeviceEvent::SessionFile {
+                                request,
+                                result: crate::session_file::read(&path),
+                            });
+                        }
                         Op::Read(request, path, budget) => {
                             let result = read_local(&path, &budget);
                             on_event(DeviceEvent::Read {
@@ -233,6 +249,12 @@ impl LocalDevice {
 }
 
 impl Device for LocalDevice {
+    fn session_file(&self, request: ftll_protocol::RequestId, path: PathBuf) -> Result<(), String> {
+        self.ops
+            .send(Op::SessionFile(request, path))
+            .map_err(|_| "The file reader stopped.".into())
+    }
+
     fn read(&self, request: u64, path: PathBuf, budget: Budget) {
         let _ = self.ops.send(Op::Read(request, path, budget));
     }

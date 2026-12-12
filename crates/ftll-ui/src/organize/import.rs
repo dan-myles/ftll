@@ -1,0 +1,344 @@
+//! Pick a local export, review just its conversation, and confirm the target project
+//! before any of the file's contents leave this device.
+
+use crate::State;
+use crate::theme::{self, Theme, parts::Tone, radius, size, space, text};
+use ftll_client::{Update, session_file::Conversation};
+use ftll_protocol::{Command, LogId, ProjectId, Reply, RequestId, ThreadId, transcript::Role};
+use rune::{El, FileDialogOptions, Tx, col, row};
+
+#[derive(Debug, Default)]
+pub struct Import {
+    reading: Option<(RequestId, Target)>,
+    pub(super) preview: Option<Preview>,
+    sending: Option<(RequestId, Target, Option<String>)>,
+}
+
+#[derive(Debug)]
+struct Target {
+    project: ProjectId,
+    log: Option<LogId>,
+    selected: Option<ThreadId>,
+    draft: u64,
+}
+
+impl Target {
+    fn new(s: &State, project: ProjectId) -> Self {
+        Self {
+            project,
+            log: s.store.log.clone(),
+            selected: s.selected.clone(),
+            draft: s.composer.generation,
+        }
+    }
+
+    fn current(&self, s: &State) -> bool {
+        self.log == s.store.log
+            && self.selected == s.selected
+            && self.draft == s.composer.generation
+            && s.store.shell.projects.iter().any(|p| p.id == self.project)
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Preview {
+    target: Target,
+    conversation: Conversation,
+    history: String,
+    source: String,
+    starts: Vec<usize>,
+    page: usize,
+    attach: bool,
+}
+
+const PAGE_CHARS: usize = 1800;
+
+impl Preview {
+    fn new(target: Target, conversation: Conversation) -> Self {
+        let path = &conversation.path;
+        let shown = if path.chars().count() > 48 {
+            let start = path.chars().take(20).collect::<String>();
+            let tail = path.char_indices().rev().nth(23).map_or(0, |(at, _)| at);
+            format!("{start}…{}", &path[tail..])
+        } else {
+            path.clone()
+        };
+        let count = conversation.messages.len();
+        let suffix = if count == 1 { "message" } else { "messages" };
+        let source = format!("{} session · {shown} · {count} {suffix}", conversation.agent);
+        let messages = conversation
+            .messages
+            .iter()
+            .map(|m| {
+                let who = match m.role {
+                    Role::User => "User",
+                    Role::Assistant => "Assistant",
+                };
+                format!("{who}\n{}", m.text)
+            })
+            .collect::<Vec<_>>();
+        let history = messages.join("\n\n");
+        // A frame only lays out the current page, including on large imports.
+        let mut starts: Vec<_> = history
+            .char_indices()
+            .step_by(PAGE_CHARS)
+            .map(|(i, _)| i)
+            .collect();
+        starts.push(history.len());
+        Self {
+            target,
+            source,
+            conversation,
+            history,
+            starts,
+            page: 0,
+            attach: false,
+        }
+    }
+}
+
+impl State {
+    pub(crate) fn pick_conversation(&mut self, project: ProjectId, tx: &mut Tx) {
+        self.sidebar.menu = None;
+        if self.organize.import.sending.is_some() {
+            self.notice = Some("Wait for the current import to finish.".into());
+            return;
+        }
+        let target = Target::new(self, project);
+        let id = ftll_client::new_request_id();
+        self.organize.import.reading = Some((id.clone(), target));
+        tx.open_file(
+            FileDialogOptions {
+                title: "Choose a Claude Code, Codex, Pi or ACP session file".into(),
+                ..Default::default()
+            },
+            move |s: &mut State, picked, _| {
+                if !s
+                    .organize
+                    .import
+                    .reading
+                    .as_ref()
+                    .is_some_and(|(r, t)| r == &id && t.current(s))
+                {
+                    return;
+                }
+                let result = match (picked, &s.device) {
+                    (Ok(Some(path)), Some(device)) => device.session_file(id.clone(), path),
+                    (Ok(None), _) => {
+                        s.organize.import.reading = None;
+                        return;
+                    }
+                    (Err(error), _) => Err(format!("Could not choose a session file. {error}")),
+                    (_, None) => Err("The file reader isn't available.".into()),
+                };
+                if let Err(error) = result {
+                    s.organize.import.reading = None;
+                    s.notice = Some(error);
+                }
+            },
+        );
+    }
+
+    pub(crate) fn session_file_read(&mut self, request: &RequestId, result: Result<Conversation, String>) {
+        let Some((_, target)) = self.organize.import.reading.take_if(|(id, _)| id == request) else {
+            return;
+        };
+        if !target.current(self) || self.organize.dialog() {
+            return;
+        }
+        match result {
+            Ok(conversation) => self.organize.import.preview = Some(Preview::new(target, conversation)),
+            Err(why) => self.notice = Some(why),
+        }
+    }
+
+    fn submit_import(&mut self) {
+        let Some(preview) = self.organize.import.preview.take() else {
+            return;
+        };
+        if !preview.target.current(self) || self.organize.import.sending.is_some() {
+            return;
+        }
+        let command = Command::ThreadImport {
+            project: preview.target.project.clone(),
+            model: None,
+            messages: preview.conversation.messages,
+        };
+        if let Some(id) = self.send(command) {
+            self.organize.import.sending =
+                Some((id, preview.target, preview.attach.then_some(preview.history)));
+        }
+    }
+
+    pub(crate) fn import_update(&mut self, update: &Update) {
+        let request = match update {
+            Update::Failed { request, .. } | Update::Replied { request, .. } => request,
+            _ => return,
+        };
+        let Some((_, target, history)) = self.organize.import.sending.take_if(|(r, ..)| r == request) else {
+            return;
+        };
+        let Update::Replied {
+            reply: Reply::Thread { thread },
+            ..
+        } = update
+        else {
+            return;
+        };
+        if thread.project != target.project || !target.current(self) {
+            return;
+        }
+        // Never replace a draft. The imported thread is also available in the sidebar.
+        if self.has_unsent_draft() {
+            self.notice =
+                Some("Imported the conversation. Open it from the sidebar when you're ready.".into());
+            return;
+        }
+        self.open_thread(thread.id.clone());
+        if let Some(text) = history {
+            let id = self.composer.next_id();
+            self.composer.attachments.push(crate::composer::Pending::bytes(
+                id,
+                "conversation.txt".into(),
+                "text/plain".into(),
+                text,
+            ));
+        }
+    }
+}
+
+pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
+    let preview = s.organize.import.preview.as_ref()?;
+    let name = s
+        .store
+        .shell
+        .projects
+        .iter()
+        .find(|p| p.id == preview.target.project)
+        .map_or("project", |p| p.name.as_str());
+    let page = preview.page;
+    let words = preview.history[preview.starts[page]..preview.starts[page + 1]].to_owned();
+    let pages = preview.starts.len() - 1;
+    let change = |step: isize| {
+        move |s: &mut State| {
+            if let Some(p) = &mut s.organize.import.preview {
+                p.page = p.page.saturating_add_signed(step).min(pages.saturating_sub(1));
+            }
+        }
+    };
+    let navigation = (pages > 1).then(|| {
+        row()
+            .gap(space::X2)
+            .center_y()
+            .child(
+                theme::button(th, "import-prev", "Previous", Tone::Quiet)
+                    .disabled(page == 0)
+                    .on_press(change(-1)),
+            )
+            .child(text::line(th, format!("{} of {pages}", page + 1), text::FIGURE).color(th.ink2))
+            .child(
+                theme::button(th, "import-next", "Next", Tone::Quiet)
+                    .disabled(page + 1 >= pages)
+                    .on_press(change(1)),
+            )
+    });
+    let file = col()
+        .key(format!("session-preview-{page}"))
+        .h(size::MENU)
+        .w_full()
+        .fill(th.well)
+        .radius(radius::CONTROL)
+        .px(space::X3)
+        .py(space::X3)
+        .scroll(Default::default())
+        .child(text::para(th, words, text::UI).color(th.ink));
+    let busy = s.has_unsent_draft();
+    let hint = if busy {
+        "Your current draft will stay open. Finish it before importing if you want to attach this conversation."
+    } else {
+        "The agent starts fresh. It sees the imported text only if you send the attachment."
+    };
+    let switch = theme::parts::switch(th, "import-attach", preview.attach && !busy)
+        .disabled(busy)
+        .label("Attach to first draft")
+        .checked(preview.attach && !busy)
+        .on_press(|s: &mut State| {
+            if let Some(p) = &mut s.organize.import.preview {
+                p.attach = !p.attach;
+            }
+        });
+    let attach = col()
+        .w_full()
+        .gap(space::X1)
+        .child(
+            row()
+                .w_full()
+                .gap(space::X2)
+                .center_y()
+                .child(
+                    text::line(th, "Attach to first draft", text::UI_STRONG)
+                        .color(th.ink)
+                        .grow(1.0),
+                )
+                .child(switch),
+        )
+        .child(text::para(th, hint, text::UI).color(th.ink2));
+    let buttons = row()
+        .w_full()
+        .justify_end()
+        .gap(space::X2)
+        .child(theme::button(th, "import-cancel", "Cancel", Tone::Quiet).on_press(State::close_organize))
+        .child(
+            theme::button(th, "import-save", "Import", Tone::Primary)
+                .disabled(!preview.target.current(s))
+                .on_press(State::submit_import),
+        );
+    Some(
+        col()
+            .key("import-conversation")
+            .role("dialog")
+            .label("Import conversation")
+            .w(size::DIALOG)
+            .gap(space::X3)
+            .child(text::clipped(th, format!("Import conversation into {name}"), text::TITLE).color(th.ink))
+            .child(text::para(th, preview.source.clone(), text::UI).color(th.ink2))
+            .children(preview.conversation.shortened.then(|| {
+                text::para(
+                    th,
+                    "Only the most recent messages fit. Earlier messages will be left out.",
+                    text::UI,
+                )
+                .color(th.ink2)
+            }))
+            .child(file)
+            .children(navigation)
+            .child(attach)
+            .child(buttons),
+    )
+}
+
+pub fn scene(s: &mut State) {
+    use ftll_protocol::transcript::Message;
+    crate::composer::scenes::idle(s);
+    let target = Target::new(s, "p-ftll".into());
+    let conversation = Conversation {
+        agent: "Claude Code",
+        path: "~/.claude/projects/ftll/abc.jsonl".into(),
+        shortened: false,
+        messages: vec![
+            Message {
+                role: Role::User,
+                text: "What survives a disconnect?".into(),
+            },
+            Message {
+                role: Role::Assistant,
+                text: "The event log keeps every completed write. When the window reconnects it requests the events after its last cursor.".into(),
+            },
+            Message {
+                role: Role::User,
+                text: "Let's add a test for two disconnects in a row.".into(),
+            },
+        ],
+    };
+    s.organize.import.preview = Some(Preview::new(target, conversation));
+}

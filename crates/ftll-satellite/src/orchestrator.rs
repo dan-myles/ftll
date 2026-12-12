@@ -9,6 +9,8 @@
 //! - In-memory maps change only after the commit that makes them true.
 
 mod composer;
+// Session import (N1)
+mod import;
 // Resume at reset (U6)
 pub mod resume;
 
@@ -565,12 +567,15 @@ impl<B: Backend> Orchestrator<B> {
                 })
                 .await
             }
-            Command::ThreadCreate {
-                project,
-                title,
-                model,
-                workspace,
-            } => {
+            command @ (Command::ThreadCreate { .. } | Command::ThreadImport { .. }) => {
+                let (project, title, model, workspace, history) = match command {
+                    Command::ThreadCreate { project, title, model, workspace } => (project, title, model, workspace, Vec::new()),
+                    Command::ThreadImport { project, model, messages } => {
+                        let title = import::title(&messages)?;
+                        (project, Some(title), model, WorkspaceChoice::Local, messages)
+                    }
+                    _ => unreachable!("thread creation"),
+                };
                 let project = self
                     .read(move |store| store.project(&project).map(|found| found.ok_or(project)))
                     .await
@@ -637,9 +642,7 @@ impl<B: Backend> Orchestrator<B> {
                         thread: thread.clone(),
                     };
                     let batch = Batch {
-                        events: vec![Event::ThreadCreated {
-                            thread: thread.clone(),
-                        }],
+                        events: import::creation(&thread, history),
                         session: Some((thread.id.clone(), backend_id, session.clone())),
                         fresh: true,
                         receipt: Some((request, reply.clone())),

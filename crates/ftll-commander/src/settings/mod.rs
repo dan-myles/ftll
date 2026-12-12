@@ -189,29 +189,28 @@ pub async fn thread_create(
     command: ftll_protocol::Command,
     machine: &MachineId,
 ) -> Result<ftll_protocol::Command, RpcError> {
-    let ftll_protocol::Command::ThreadCreate {
-        project,
-        title,
-        model,
-        workspace,
-    } = command
-    else {
-        return Ok(command);
+    use ftll_protocol::Command;
+    let mut command = command;
+    let (project, model) = match &mut command {
+        Command::ThreadCreate { project, model, .. } | Command::ThreadImport { project, model, .. } => {
+            (project, model)
+        }
+        _ => return Ok(command),
     };
     let values = commander
         .read(|core| store::load(core.conn()))
         .await
         .map_err(internal)?;
-    let model = model.or_else(|| {
-        let resolved = values.resolve("models.default", Some(machine), Some(&project));
+    *model = model.take().or_else(|| {
+        let resolved = values.resolve("models.default", Some(machine), Some(project));
         matches!(resolved.from, Some(Level::Project { .. }))
             .then(|| resolved.value.as_str().map(str::to_owned))
             .flatten()
     });
-    if let Some(model) = &model
+    if let Some(model) = model.as_ref()
         && let Some((provider, _)) = model.split_once('/')
     {
-        let disabled = values.resolve("providers.disabled", Some(machine), Some(&project));
+        let disabled = values.resolve("providers.disabled", Some(machine), Some(project));
         let off = disabled
             .value
             .as_array()
@@ -222,12 +221,7 @@ pub async fn thread_create(
             )));
         }
     }
-    Ok(ftll_protocol::Command::ThreadCreate {
-        project,
-        title,
-        model,
-        workspace,
-    })
+    Ok(command)
 }
 
 // MCP assignments

@@ -416,6 +416,7 @@ pub const SCENES: &[Scene] = &[
     ("thread-copy-menu", crate::organize::scenes::copy_menu),
     ("sidebar-working", crate::organize::scenes::working),
     ("sidebar-groups", crate::organize::scenes::groups),
+    ("import-conversation", crate::organize::import::scene),
     ("group-dialog", crate::organize::scenes::group_dialog),
     // New and publish (N1)
     ("new-project", crate::create::scenes::new_project),

@@ -150,6 +150,7 @@ impl MachineCommand {
             C::DefaultRuntimeModeSet { .. } => Target::Home,
             C::ProjectList => Target::Commander,
             C::ThreadCreate { project, .. }
+            | C::ThreadImport { project, .. }
             | C::ProjectPromote { project }
             | C::ProjectPin { project, .. }
             | C::ProjectArchive { project, .. }

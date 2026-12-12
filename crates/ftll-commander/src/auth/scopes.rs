@@ -74,6 +74,7 @@ fn command_scope(command: &Command) -> Scope {
         | Command::AttachmentRead { .. } => Scope::Read,
         Command::ProjectAdd { .. }
         | Command::ThreadCreate { .. }
+        | Command::ThreadImport { .. }
         | Command::MessageSend { .. }
         | Command::RunInterrupt { .. }
         | Command::ApprovalRespond { .. }

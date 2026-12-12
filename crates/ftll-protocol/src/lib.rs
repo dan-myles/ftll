@@ -74,6 +74,8 @@ pub mod settings;
 pub mod setup;
 pub mod shell;
 pub mod sidebar;
+// Session import (N1)
+pub mod transcript;
 // Batches (H10)
 pub mod swarm;
 pub mod terminal;
@@ -222,7 +224,8 @@ use serde::{Deserialize, Serialize};
 /// 69: push hooks (N3): `git.action` and `git.publish` decisions, Inbox details and `git.hook_preview`.
 /// 70: N1, `thread.side_chat` and the side chat marker on `ForkOrigin`.
 /// 71: dream code drift, `files.exist` and its `files.missing` reply.
-pub const PROTOCOL_VERSION: u32 = 71;
+/// 72: N1, import user and assistant text with `thread.import`.
+pub const PROTOCOL_VERSION: u32 = 72;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

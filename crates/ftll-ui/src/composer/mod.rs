@@ -178,6 +178,20 @@ impl Composer {
 }
 
 impl State {
+    /// Opening another thread or replacing the composer would discard this work.
+    pub(crate) fn has_unsent_draft(&self) -> bool {
+        !self.composer.draft.text.is_empty()
+            || !self.composer.attachments.is_empty()
+            || self.composer.reading()
+            || !self.composer.contexts.is_empty()
+            || !self.composer.mentions.is_empty()
+            || self.composer.editing.is_some()
+            || self
+                .selected
+                .as_ref()
+                .is_some_and(|id| !self.scripts.review.of(id).is_empty())
+    }
+
     pub(crate) fn current_thread(&self) -> Option<&Thread> {
         let id = self.selected.as_ref()?;
         match self.store.threads.get(id) {
@@ -391,6 +405,7 @@ impl State {
             return;
         };
         match event {
+            DeviceEvent::SessionFile { request, result } => self.session_file_read(&request, result),
             DeviceEvent::PrefsLoaded(json) => self.composer.prefs = Prefs::parse(json.as_deref()),
             // Organize (N1): what installing the ftll command did.
             DeviceEvent::Cli(outcome) => self.cli_installed(outcome),

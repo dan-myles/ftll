@@ -261,7 +261,9 @@ pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
         return Vec::new();
     }
     let th = glass::admitted(th, s.organize.admission);
-    let content = custom_snooze(s, &th).or_else(|| group_dialog(s, &th));
+    let content = custom_snooze(s, &th)
+        .or_else(|| group_dialog(s, &th))
+        .or_else(|| super::import::dialog(s, &th));
     vec![widgets::sheet(
         &th,
         "organize-dialog",

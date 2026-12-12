@@ -100,6 +100,7 @@ impl State {
         // Sidebar & thread management
         self.sidebar_update(&update);
         self.side_chat_update(&update);
+        self.import_update(&update);
         // Commander: a message its machine couldn't take now.
         self.offline_update(&update);
         // Fleet UI: answers to pairing, approval, revocation and renames.

@@ -81,3 +81,55 @@ async fn a_fork_is_exactly_its_prefix_links_back_and_one_from_before_a_clear_is_
     .await;
     daemon.stop();
 }
+
+#[tokio::test]
+async fn imported_history_is_readable_but_cannot_rewind_the_fresh_session() {
+    use ftll_protocol::transcript::{Message, Role};
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(data.path()).await;
+    let mut client = Client::connect(daemon.addr).await;
+    let project = add_project(&mut client, folder.path()).await;
+    let import = |messages| Command::ThreadImport {
+        project: project.id.clone(),
+        model: None,
+        messages,
+    };
+    assert_eq!(
+        client.command(import(Vec::new())).await.unwrap_err().code,
+        ErrorCode::BadRequest
+    );
+    let Reply::Thread { thread } = client
+        .command(import(vec![
+            Message {
+                role: Role::User,
+                text: "Where are the tests?".into(),
+            },
+            Message {
+                role: Role::Assistant,
+                text: "In tests/it.".into(),
+            },
+        ]))
+        .await
+        .unwrap()
+    else {
+        panic!("thread")
+    };
+    let snapshot = transcript(&daemon, &thread.id).await;
+    assert_eq!(snapshot.items.len(), 3);
+    assert!(
+        matches!(&snapshot.items[1].body, TurnItemBody::AssistantMessage { text, .. } if text == "In tests/it.")
+    );
+    assert!(daemon.backend.prompts.lock().unwrap().is_empty());
+    let refused = client
+        .command(Command::ThreadRewind {
+            thread: thread.id.clone(),
+            item: snapshot.items[0].id.clone(),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Unsupported);
+    converse(&mut client, &daemon, &thread.id, "say continued").await;
+    assert_eq!(transcript(&daemon, &thread.id).await.items.len(), 5);
+    daemon.stop();
+}

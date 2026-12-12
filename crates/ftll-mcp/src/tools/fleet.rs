@@ -27,7 +27,8 @@ pub const PROJECT_TYPED: &[&str] = &[];
 pub const PROJECT_SPEC: ToolSpec = spec(
     PROJECT,
     "The user's projects. `list` lists them with their checkouts; `add` adds a folder on a `machine` \
-(with `project`, as another checkout of that project); `scratch` makes a scratch thread; `promote`, `pin`, \
+(with `project`, as another checkout of that project); `scratch` makes a scratch thread; `import` creates a thread with `messages` (user and assistant text, up to 512 messages and 256 KB in total) above a fresh session. The model does not see that history automatically. \
+ `promote`, `pin`, \
 `archive`, `trust` change one; `models` and `slash_commands` list what its agent harness offers, `usage_limits` the \
 account's allowance; `worktrees` \
 lists its git worktrees; `resolve_pr` looks up a pull request. Its pull requests on GitHub, through `gh` on \
@@ -50,7 +51,13 @@ fn project_schema() -> Value {
     commands::schema(
         PROJECT,
         PROJECT_TYPED,
-        json!({}),
+        json!({
+            "messages": {"type":"array", "minItems":1, "maxItems":512, "items":{
+                "type":"object", "required":["role","text"], "properties":{
+                    "role":{"type":"string","enum":["user","assistant"]}, "text":{"type":"string"}
+                }
+            }}
+        }),
         &[
             "project", "path", "machine", "model", "pinned", "archived", "trust", "pr",
             // Projects and scripts (U5)
