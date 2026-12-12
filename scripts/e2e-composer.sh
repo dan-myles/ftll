@@ -5,4 +5,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 opencode --version
-exec cargo test -p ftll-cli --test it e2e_composer:: -- --ignored --nocapture
+# The separate picker check needs a desktop build and GitHub read access.
+if [[ "${1:-}" == "--pulls" ]]; then
+    cargo build -p ftll-desktop -p ftll-cli
+    exec cargo test -p ftll-cli --test it e2e_composer::the_app_inserts_a_real_pull_reference_without_sending -- --exact --ignored --nocapture
+fi
+exec cargo test -p ftll-cli --test it e2e_composer:: -- --ignored --nocapture --skip the_app_inserts_a_real_pull_reference_without_sending

@@ -380,6 +380,7 @@ pub const SCENES: &[Scene] = &[
     ("composer-suggestion", crate::composer::scenes::suggestion),
     ("composer-idle", crate::composer::scenes::idle),
     ("composer-pr", crate::composer::scenes::pull_reference),
+    ("composer-pr-history", crate::composer::scenes::past_pulls),
     ("composer-mention", crate::composer::scenes::mention),
     // `$` skills (U6)
     ("composer-skills", crate::composer::scenes::skills),

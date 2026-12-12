@@ -1,7 +1,7 @@
-//! Pull request mentions. One bounded read per open menu. Filtering stays on the device,
-//! so typing a title never sends draft text to the forge.
+//! Pull request mentions. Prefer open pulls, then fall back to recent history if none are open.
+//! Filter on the device so typing a title never sends draft text to the forge.
 
-use ftll_protocol::{Command, Reply, RequestId, pulls};
+use ftll_protocol::{Command, ProjectId, Reply, RequestId, git::PrState, pulls};
 
 use super::{Asked, Popover};
 use crate::app::State;
@@ -11,6 +11,7 @@ pub struct Reference {
     pub number: u64,
     pub title: String,
     pub author: Option<String>,
+    pub state: PrState,
     head: String,
 }
 
@@ -46,6 +47,7 @@ impl References {
                 .map(|r| Reference {
                     number: r.number,
                     title: r.title.clone(),
+                    state: r.state,
                     author: r.author.clone(),
                     head: r.head.clone(),
                 }),
@@ -95,31 +97,53 @@ impl State {
                 number: pr.number,
                 title: pr.title.clone(),
                 author: None,
+                state: pr.state,
                 head: pr.head.clone(),
             });
             refs.filter();
         }
-        refs.request = self.send(Command::Pulls(pulls::Command::List {
-            project,
-            filter: pulls::Filter::Open,
+        self.composer.popover = Popover::Pulls(refs);
+        self.request_pulls(project, pulls::Filter::Open);
+    }
+
+    fn request_pulls(&mut self, project: ProjectId, filter: pulls::Filter) {
+        let request = self.send(Command::Pulls(pulls::Command::List {
+            project: project.clone(),
+            filter,
             query: String::new(),
             limit: pulls::MAX_LIST,
         }));
-        if let Some(id) = &refs.request {
-            self.composer.asked.insert(id.clone(), Asked::Pulls);
-        } else {
-            refs.failed = true;
+        if let Some(id) = &request {
+            self.composer
+                .asked
+                .insert(id.clone(), Asked::Pulls(project, filter));
         }
-        self.composer.popover = Popover::Pulls(refs);
+        if let Popover::Pulls(refs) = &mut self.composer.popover {
+            refs.failed = request.is_none();
+            refs.request = request;
+        }
     }
 
-    pub(super) fn pull_references_arrived(&mut self, request: &RequestId, reply: Option<&Reply>) {
+    pub(super) fn pull_references_arrived(
+        &mut self,
+        request: &RequestId,
+        project: ProjectId,
+        filter: pulls::Filter,
+        reply: Option<&Reply>,
+    ) {
+        if self.current_project().as_ref() != Some(&project) {
+            return;
+        }
         if let Popover::Pulls(refs) = &mut self.composer.popover
             && refs.request.as_ref() == Some(request)
         {
             refs.request = None;
             if let Some(Reply::Pulls(pulls::Reply::List { rows, .. })) = reply {
-                refs.loaded(rows);
+                if rows.is_empty() && filter == pulls::Filter::Open {
+                    self.request_pulls(project, pulls::Filter::Closed);
+                } else {
+                    refs.loaded(rows);
+                }
             } else {
                 refs.failed = true;
             }

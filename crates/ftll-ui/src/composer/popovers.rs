@@ -420,7 +420,11 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     format!("reference-{}", pr.number),
                     at == refs.selected,
                     title,
-                    pr.author.clone(),
+                    match pr.state {
+                        ftll_protocol::git::PrState::Merged => Some("Merged".into()),
+                        ftll_protocol::git::PrState::Closed => Some("Closed".into()),
+                        _ => pr.author.clone(),
+                    },
                     at,
                 ));
             }

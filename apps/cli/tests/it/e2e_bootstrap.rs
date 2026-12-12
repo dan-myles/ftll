@@ -28,7 +28,7 @@ const FTLL: &str = env!("CARGO_BIN_EXE_ftll");
 /// How long the orchestrator gets to delegate the task and its worker to finish it.
 const WORK: Duration = Duration::from_secs(600);
 
-fn git(folder: &std::path::Path, args: &[&str]) {
+pub(super) fn git(folder: &std::path::Path, args: &[&str]) {
     let status = Process::new("git")
         .args(args)
         .current_dir(folder)

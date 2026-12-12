@@ -33,31 +33,10 @@ impl Drop for Up {
 }
 
 async fn start(data: &std::path::Path) -> (Up, Client) {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let child = Process::new(env!("CARGO_BIN_EXE_ftll"))
-        .args([
-            "up",
-            "--port",
-            &port.to_string(),
-            "--data-dir",
-            data.to_str().unwrap(),
-        ])
-        .env("RUST_LOG", "warn")
-        // The file keychain, never the real one (an endpoint's key, S4's e2e).
-        .env(ftll_testkit::fleet::KEYCHAIN.0, ftll_testkit::fleet::KEYCHAIN.1)
-        .stdin(Stdio::null())
-        .spawn()
-        .expect("ftll up starts");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err() {
-        assert!(Instant::now() < deadline, "ftll up never listened");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let addr = ([127, 0, 0, 1], port).into();
+    use ftll_testkit::fleet::{UP_LISTENING, spawn};
+    let mut command = Process::new(env!("CARGO_BIN_EXE_ftll"));
+    command.args(["up", "--port", "0", "--data-dir"]).arg(data);
+    let (child, addr) = spawn(command, UP_LISTENING, "ftll up").expect("ftll up starts");
     let up = Up(child, addr, data.to_owned());
     let client = up.connect().await;
     (up, client)
@@ -954,4 +933,120 @@ name a file path. Then use the read tool to read that file and reply with exactl
     println!("  {limits:?}");
     assert!(matches!(limits, Reply::UsageLimits { .. }));
     drop(up);
+}
+
+/// A read-only GitHub check with the real app, commander and satellite. The
+/// disposable repository needs only an origin. No checkout, push or PR write.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "build ftll-desktop beside ftll and sign in to gh with read access to dan-myles/ftll"]
+async fn the_app_inserts_a_real_pull_reference_without_sending() {
+    use ftll_protocol::pulls;
+    let data = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    super::e2e_bootstrap::git(repo.path(), &["init", "-b", "main"]);
+    super::e2e_bootstrap::git(
+        repo.path(),
+        &["remote", "add", "origin", "https://github.com/dan-myles/ftll.git"],
+    );
+    let (up, mut client) = start(data.path()).await;
+    let Reply::Project { project } = command(
+        &mut client,
+        Command::ProjectAdd {
+            path: repo.path().canonicalize().unwrap().to_str().unwrap().into(),
+        },
+    )
+    .await
+    else {
+        panic!("a project")
+    };
+    let thread = new_thread(&mut client, &project).await;
+    let mut pulls = Vec::new();
+    for filter in [pulls::Filter::Open, pulls::Filter::Closed] {
+        let Reply::Pulls(pulls::Reply::List { rows, .. }) = command(
+            &mut client,
+            Command::Pulls(pulls::Command::List {
+                project: project.id.clone(),
+                filter,
+                query: String::new(),
+                limit: pulls::MAX_LIST,
+            }),
+        )
+        .await
+        else {
+            panic!("a pull list")
+        };
+        println!("pr.list {filter:?} returned {} rows", rows.len());
+        if !rows.is_empty() {
+            pulls = rows;
+            break;
+        }
+    }
+    let pr = pulls.first().expect("at least one real PR");
+    let number = pr.number;
+    let script = serde_json::json!([
+        {"t": 0.1, "key": format!("thread-{}", thread.id), "wait_s": 60},
+        {"t": 0.2, "focus_key": "composer-input", "wait_s": 60},
+        {"t": 0.3, "type": "type", "text": "Review #", "every": 0.005},
+        {"t": 0.4, "type": "move", "key": format!("reference-{number}"), "wait_s": 60},
+        {"t": 0.5, "type": "mark", "name": "listed"},
+        {"t": 0.7, "key": format!("reference-{number}")},
+        {"t": 0.9, "type": "mark", "name": "picked"}
+    ]);
+    let out = data.path().join("check");
+    std::fs::create_dir(&out).unwrap();
+    std::fs::write(out.join("script.json"), script.to_string()).unwrap();
+    let desktop = std::path::Path::new(env!("CARGO_BIN_EXE_ftll")).with_file_name("ftll-desktop");
+    let mut app = tokio::process::Command::new(desktop);
+    app.current_dir(&out)
+        .args([
+            "--realtime",
+            "--script",
+            "script.json",
+            "--tree",
+            "tree.json",
+            "--tree-at",
+            "mark:listed",
+            "--snap",
+            "picked.png",
+            "--size",
+            "1180x760",
+            "--at",
+            "mark:picked",
+        ])
+        .env("FTLL_PORT", up.1.port().to_string())
+        .env("FTLL_DATA_DIR", data.path())
+        .env("FTLL_KEYCHAIN", "file")
+        .kill_on_drop(true);
+    let status = tokio::time::timeout(Duration::from_secs(200), app.status())
+        .await
+        .expect("desktop finished")
+        .unwrap();
+    if let Some(keep) = std::env::var_os("FTLL_KEEP_UI_RUN") {
+        std::fs::create_dir_all(&keep).unwrap();
+        for name in ["picked.png", "tree.json", "tree.0.json"] {
+            let _ = std::fs::copy(out.join(name), std::path::Path::new(&keep).join(name));
+        }
+    }
+    assert!(status.success());
+    let elements = |name: &str| {
+        let tree: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(out.join(name)).unwrap()).unwrap();
+        tree["elements"].as_array().unwrap().clone()
+    };
+    let key = format!("reference-{number}");
+    assert!(elements("tree.0.json").iter().any(|row| row["key"] == key));
+    let picked = elements("tree.json");
+    let input = picked.iter().find(|row| row["key"] == "composer-input").unwrap();
+    assert_eq!(input["text"], format!("Review #{number} "));
+    let state = snapshot(&mut client, &thread.id).await;
+    assert!(state.runs.is_empty() && state.queue.is_empty());
+    assert!(
+        !state
+            .items
+            .iter()
+            .any(|i| matches!(i.body, TurnItemBody::UserMessage { .. }))
+    );
+    println!(
+        "Picked #{number} from dan-myles/ftll. Draft contains Review #{number}. No message, run or queue entry."
+    );
 }

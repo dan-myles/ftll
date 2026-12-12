@@ -55,7 +55,7 @@ enum Asked {
     Models(ProjectId),
     Commands(ProjectId),
     Files,
-    Pulls,
+    Pulls(ProjectId, ftll_protocol::pulls::Filter),
     /// A `thread.create` whose new thread gets the default variant.
     NewThread,
     /// A message sent from the field, kept so a refusal can put it back.
@@ -280,7 +280,9 @@ impl State {
             (Asked::Commands(project), Some(Reply::SlashCommands { commands })) => {
                 self.composer.commands.insert(project, commands.clone());
             }
-            (Asked::Pulls, reply) => self.pull_references_arrived(request, reply),
+            (Asked::Pulls(project, filter), reply) => {
+                self.pull_references_arrived(request, project, filter, reply)
+            }
             (Asked::Files, Some(Reply::Files { files })) => {
                 self.composer.popover.found(request, files.clone())
             }

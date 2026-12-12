@@ -142,10 +142,27 @@ pub fn suggestion(s: &mut State) {
 }
 
 pub fn pull_reference(s: &mut State) {
+    pull_menu(s, &crate::pulls::scenes::rows());
+}
+
+pub fn past_pulls(s: &mut State) {
+    use ftll_protocol::git::PrState;
+    let mut rows = crate::pulls::scenes::rows();
+    for row in &mut rows {
+        row.state = if row.number == 94 {
+            PrState::Closed
+        } else {
+            PrState::Merged
+        };
+    }
+    pull_menu(s, &rows);
+}
+
+fn pull_menu(s: &mut State, rows: &[ftll_protocol::pulls::Row]) {
     idle(s);
     s.composer.set_draft("Check the release notes against #9");
     let mut refs = super::references::References::new(s.composer.draft.text.find('#').unwrap(), "9");
-    refs.loaded(&crate::pulls::scenes::rows());
+    refs.loaded(rows);
     s.composer.popover = Popover::Pulls(refs);
 }
 

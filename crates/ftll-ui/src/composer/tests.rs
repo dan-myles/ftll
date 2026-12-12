@@ -1082,9 +1082,27 @@ fn hash_filters_recent_pulls_without_sending_on_pick() {
         s.apply(Update::Replied {
             request,
             reply: Reply::Pulls(pulls::Reply::List {
-                rows: crate::pulls::scenes::rows(),
+                rows: Vec::new(),
                 me: None,
             }),
+        })
+    });
+    let (request, command) = recorder.last();
+    assert!(matches!(
+        command,
+        Command::Pulls(pulls::Command::List {
+            filter: pulls::Filter::Closed,
+            ..
+        })
+    ));
+    rt.update(move |s: &mut State, _| {
+        let mut rows = crate::pulls::scenes::rows();
+        for row in &mut rows {
+            row.state = ftll_protocol::git::PrState::Merged;
+        }
+        s.apply(Update::Replied {
+            request,
+            reply: Reply::Pulls(pulls::Reply::List { rows, me: None }),
         })
     });
     rt.frame(1. / 60.);
