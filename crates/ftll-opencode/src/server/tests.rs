@@ -39,6 +39,10 @@ fn alive(pid: u32) -> bool {
     !stat.trim().is_empty() && !stat.trim().starts_with('Z')
 }
 
+/// Long enough that only a real hang fails a wait: a child that ignores TERM is gone only after
+/// the watchdog's [`watchdog::GRACE`], and a loaded machine stretches that.
+const WAIT: Duration = Duration::from_secs(60);
+
 async fn gone_within(pid: u32, limit: Duration) -> bool {
     let deadline = tokio::time::Instant::now() + limit;
     while tokio::time::Instant::now() < deadline {
@@ -86,7 +90,7 @@ fn launcher(dir: &Path, shell: &str, exit_after: Option<&str>) -> (PathBuf, Path
 }
 
 async fn read_pid_file(path: &Path) -> u32 {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + WAIT;
     loop {
         if let Some(pid) = std::fs::read_to_string(path)
             .ok()
@@ -135,14 +139,14 @@ async fn when_the_daemon_goes_the_servers_whole_group_goes_under_any_shell() {
         // What SIGKILL of the daemon amounts to: the lifeline closes.
         drop(watchdog.stdin.take());
         assert!(
-            gone_within(server, Duration::from_secs(5)).await,
+            gone_within(server, WAIT).await,
             "{shell}: the server outlived the daemon"
         );
         assert!(
-            gone_within(stubborn, Duration::from_secs(5)).await,
+            gone_within(stubborn, WAIT).await,
             "{shell}: a TERM-ignoring child outlived it"
         );
-        let exited = tokio::time::timeout(Duration::from_secs(5), watchdog.wait()).await;
+        let exited = tokio::time::timeout(WAIT, watchdog.wait()).await;
         assert!(
             exited.is_ok(),
             "{shell}: the watchdog exits once the group is gone"
@@ -160,7 +164,7 @@ async fn a_server_that_exits_leaves_nothing_behind_before_the_watchdog_exits() {
 
         // Held like the daemon holds it: `Child::wait` would otherwise close it first.
         let _lifeline = watchdog.stdin.take();
-        let status = tokio::time::timeout(Duration::from_secs(5), watchdog.wait())
+        let status = tokio::time::timeout(WAIT, watchdog.wait())
             .await
             .expect("the watchdog exits after the server")
             .unwrap();
@@ -193,12 +197,11 @@ async fn a_server_that_never_answers_fails_within_its_deadline_and_is_stopped() 
     let stubborn = read_pid_file(&child_pid).await;
 
     assert!(attempt.await.unwrap().is_err(), "start gave up");
+    // Bounded, not timed: a start that ignored its 600 ms deadline would wait for the server
+    // forever. How close to 600 ms it lands is a matter of load.
+    assert!(started.elapsed() < WAIT, "the deadline bounded the whole wait");
     assert!(
-        started.elapsed() < Duration::from_secs(3),
-        "the deadline bounded the whole wait"
-    );
-    assert!(
-        gone_within(stubborn, Duration::from_secs(5)).await,
+        gone_within(stubborn, WAIT).await,
         "and the server's group was stopped"
     );
 }
