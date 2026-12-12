@@ -1744,7 +1744,7 @@ pub fn calls_naming(messages: &[Value], child: &str) -> usize {
 
 /// The card a child's recovered work goes under when more than one call named it.
 pub fn shared_card(child: &str) -> String {
-    format!("reused:{child}")
+    format!("{}{child}", ftll_backend::SHARED_CARD_PREFIX)
 }
 
 /// When a run's prompt was made: the last of its stored messages, newest first.

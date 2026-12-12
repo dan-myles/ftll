@@ -26,7 +26,7 @@ use crate::held::HeldStore;
 
 /// How long a child's work waits for a card to claim it before it goes under a stand-in card.
 pub const UNCLAIMED_AFTER: Duration = Duration::from_secs(5);
-pub(super) const STAND_IN_PREFIX: &str = "unclaimed:";
+pub(super) use ftll_backend::UNCLAIMED_CARD_PREFIX as STAND_IN_PREFIX;
 
 /// What a stand-in card shows.
 #[derive(Debug, Default)]

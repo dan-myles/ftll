@@ -960,5 +960,5 @@ impl Mapper {
 
 /// Whether `key` is a call's own card, not a stand-in or a recovery card.
 pub(super) fn is_call_card(key: &str) -> bool {
-    !key.starts_with(super::claims::STAND_IN_PREFIX) && !key.starts_with("reused:")
+    !key.starts_with(super::claims::STAND_IN_PREFIX) && !key.starts_with(ftll_backend::SHARED_CARD_PREFIX)
 }

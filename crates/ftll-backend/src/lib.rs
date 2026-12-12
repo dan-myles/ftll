@@ -37,6 +37,12 @@ pub struct BackendEvent {
     pub kind: BackendEventKind,
 }
 
+/// Fallback subagent card keys, suffixed with the child session ID. They
+/// may fill a missing parent but never replace a known call. A shared
+/// recovery card supersedes an unclaimed card for the same child.
+pub const UNCLAIMED_CARD_PREFIX: &str = "unclaimed:";
+pub const SHARED_CARD_PREFIX: &str = "reused:";
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum BackendEventKind {
     /// Add or replace the item the backend calls `key`. `key` is stable for the item's life.

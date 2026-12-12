@@ -26,7 +26,7 @@ use ftll_backend::{
 use ftll_protocol::git::WorkspaceChoice;
 use ftll_protocol::{
     Command, ErrorCode, Event, EventRecord, ItemStatus, LogId, Reply, RequestId, RpcError, RunId, RunOutcome,
-    Thread, ThreadId, TurnItem, TurnItemBody,
+    Thread, ThreadId, TurnItem, TurnItemBody, TurnItemId,
 };
 use tokio::sync::{broadcast, mpsc, oneshot};
 
@@ -997,6 +997,32 @@ fn find_slot(
     inner.store.slot(&slot_key.0, &slot_key.1).map_err(internal)
 }
 
+/// After a restart the mapper can forget a tool's call while the stored
+/// item still knows it. A shared recovery card can replace only the same
+/// child's unclaimed card. A specific call can still correct a guess.
+fn resolve_parent(
+    inner: &Inner,
+    new_keys: &[((ThreadId, String), Slot)],
+    thread: &ThreadId,
+    parent: Option<String>,
+    previous: Option<&TurnItemId>,
+) -> Result<Option<TurnItemId>, RpcError> {
+    let Some(key) = parent else { return Ok(None) };
+    if let Some(previous) = previous {
+        if key.starts_with(ftll_backend::UNCLAIMED_CARD_PREFIX) {
+            return Ok(None);
+        }
+        if let Some(child) = key.strip_prefix(ftll_backend::SHARED_CARD_PREFIX) {
+            let guess = format!("{}{child}", ftll_backend::UNCLAIMED_CARD_PREFIX);
+            let unclaimed = find_slot(inner, new_keys, &(thread.clone(), guess))?;
+            if unclaimed.is_none_or(|slot| slot.id != *previous) {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(find_slot(inner, new_keys, &(thread.clone(), key))?.map(|slot| slot.id))
+}
+
 /// Applies backend events. The same item can arrive more than once (read back after a dropped
 /// stream, then live), so items are found by their backend key, and a closed item neither reopens
 /// nor grows.
@@ -1077,13 +1103,10 @@ fn apply_backend(
                     }
                     _ => body,
                 };
-                // Transcript: the parent's key may land in this batch or an earlier one.
-                let parent = match parent {
-                    Some(key) => find_slot(inner, &new_keys, &(thread.clone(), key))?.map(|slot| slot.id),
-                    None => None,
-                };
                 let slot_key = (thread.clone(), key);
                 let mut known = find_slot(inner, &new_keys, &slot_key)?;
+                let previous = known.as_ref().and_then(|slot| slot.parent.as_ref());
+                let parent = resolve_parent(inner, &new_keys, &thread, parent, previous)?;
                 // Idle compaction (N3): update the existing divider in place.
                 if known.is_none()
                     && parent.is_none()

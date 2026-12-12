@@ -1936,3 +1936,10 @@ fn a_steer_taken_after_server_death_keeps_its_run() {
 fn a_replay_keeps_answered_approvals_with_their_tools() {
     clean(crate::simulation::random(17749));
 }
+
+/// Two calls used the same child before the daemon restarted. The shared
+/// recovery card must not take a tool already shown under the first call.
+#[test]
+fn a_reused_child_keeps_its_known_call_after_restart() {
+    clean(crate::simulation::random(21507));
+}
