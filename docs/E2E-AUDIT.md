@@ -6,11 +6,11 @@ priority. The five unranked rows are included once each.
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
-| CORE | 101 | 11 | 0 | 112 |
-| IMP | 30 | 51 | 0 | 81 |
+| CORE | 105 | 7 | 0 | 112 |
+| IMP | 31 | 50 | 0 | 81 |
 | NICE | 26 | 31 | 0 | 57 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 162 | 93 | 0 | 255 |
+| Total | 167 | 88 | 0 | 255 |
 
 ## How to read the table
 
@@ -67,7 +67,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Fork thread from a response](PARITY.md#L39) | IMP | a | `e2e_two_satellites::extras` verifies fork ancestry, recall and the clear boundary. |
 | [Side chats (`/side`, `/btw`, "Ask in side chat" on a selection)](PARITY.md#L40) | NICE | a | `e2e_two_satellites::extras` checks side-chat recall and unchanged parent history. Window behavior has Runtime coverage. |
 | [Search threads across environments (title, branch, PR, message contents)](PARITY.md#L41) | CORE | a | Live `scripts/e2e/sidebar.sh` searched for quartz and verified the gateway reply in app and a thread title on sat-docs, including both location labels. Branch and PR queries were outside this run. |
-| [Find in current thread (mod+f)](PARITY.md#L42) | IMP | b | `thread::tests` searches hidden and folded text and jumps to a hit. |
+| [Find in current thread (mod+f)](PARITY.md#L42) | IMP | a | Live `scripts/e2e-transcript.sh --gateway` used Cmd+F to jump from a new reply to a case-insensitive match inside closed details in the first imported reply. |
 | [Move thread to another project/folder](PARITY.md#L43) | NICE | a | `e2e_two_satellites::extras` moves the transcript to another project and checks the new session. |
 | [Copy thread reference / ID / path / branch](PARITY.md#L44) | NICE | b | `organize::tests` checks the link, ID, worktree and branch copy actions. |
 | [Thread details panel (branch, PR, usage, context window, servers, tasks)](PARITY.md#L45) | IMP | b | `details::tests` opens details by key and follows the fork link. |
@@ -80,9 +80,9 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
-| [Virtualized message timeline](PARITY.md#L50) | CORE | b | `thread::tests` checks how many of 2,000 calls mount in the viewport. |
-| [Markdown (GFM tables, task lists, links, details)](PARITY.md#L51) | CORE | b | thread markdown tests parse details and links. The markdown scene shows tables and lists. |
-| [Syntax-highlighted code blocks with copy](PARITY.md#L52) | CORE | b | `thread::tests` copies huge and truncated code lines. |
+| [Virtualized message timeline](PARITY.md#L50) | CORE | a | Live `scripts/e2e-transcript.sh --gateway` mounted 15 of 246 items at the end and 12 at the first exchange. Each viewport excluded the other end. |
+| [Markdown (GFM tables, task lists, links, details)](PARITY.md#L51) | CORE | a | Live `scripts/e2e-transcript.sh --gateway` displayed table cells, a task and a details disclosure after import. Find revealed the hidden body. |
+| [Syntax-highlighted code blocks with copy](PARITY.md#L52) | CORE | a | Live `scripts/e2e-transcript.sh --gateway` displayed the Rust language label and confirmed Copy code in the desktop. Runtime tests check clipboard contents. This run did not compare token colors. |
 | [Clickable file links (open in file viewer or editor)](PARITY.md#L53) | CORE | b | `thread::tests` opens changed files and rejects paths outside the project. |
 | [Mermaid diagrams, KaTeX math (opt-in)](PARITY.md#L54) | NICE | b | `thread::tests` draws a Mermaid fence and waits for math to replace the source. |
 | [Streaming assistant text (coalesced deltas)](PARITY.md#L55) | CORE | a | `e2e-first-session.sh` asserts streamed deltas, persisted text and a second reply after restart. |
@@ -92,7 +92,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Inline file-change diffs + "Open diff"](PARITY.md#L59) | CORE | b | `thread::tests` checks the changes card and Open diff intent. |
 | [Todo list / plan progress](PARITY.md#L60) | IMP | b | `todo_updates_replace_one_plan` checks the mapper. The progress view has a scene. |
 | [Images in messages (thumbnails, zoom, save)](PARITY.md#L62) | CORE | a | `e2e-composer.sh --gateway` sends an image and reads its thumbnail bytes. Zoom and decode have Runtime tests. |
-| [Errors, system notices, compaction and lifecycle dividers](PARITY.md#L63) | CORE | b | `thread::tests` checks failed-turn recovery and the idle summary divider. |
+| [Errors, system notices, compaction and lifecycle dividers](PARITY.md#L63) | CORE | a | Live `scripts/e2e-transcript.sh --gateway` displayed the import notice alongside the new gateway reply. It did not exercise errors or compaction. |
 | [Subagent cards / provider-native child work](PARITY.md#L64) | IMP | b | `thread::tests` expands a subagent card and redraws nested output. |
 | [Copy message, elapsed time, token/usage per turn](PARITY.md#L65) | IMP | b | thread items tests check duration and usage formatting. No live turn-footer copy check. |
 | [Cite/quote a selection into the composer](PARITY.md#L66) | NICE | b | `thread::tests` quotes a selection. Composer tests check the fenced context. |

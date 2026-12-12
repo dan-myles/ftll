@@ -250,3 +250,135 @@ async fn a_tool_using_run_produces_only_known_items() {
     println!("snapshot -> {out}");
     up.stop();
 }
+
+/// Put a known Markdown exchange at the beginning of a long imported history.
+/// A new gateway turn puts the desktop at the other end of the timeline.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, OpenCode and the gateway"]
+async fn find_an_imported_code_block_after_a_live_turn() {
+    use super::e2e_composer::{gateway_project, run_desktop, snapshot};
+    use super::e2e_delegate::{finished, local_auth};
+    use ftll_protocol::transcript::{Message, Role};
+    use serde_json::json;
+
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut client, project, model) = gateway_project(data.path(), folder.path()).await;
+    let markdown = r#"| Name | Status |
+| --- | --- |
+| Preview | Ready |
+
+- [x] Build complete
+
+```rust
+fn main() { println!("hello"); }
+```
+
+<details><summary>Release notes</summary>
+
+Only Saffron made the cut.
+
+</details>"#;
+    let mut messages = vec![
+        Message {
+            role: Role::User,
+            text: "Show the release report.".into(),
+        },
+        Message {
+            role: Role::Assistant,
+            text: markdown.into(),
+        },
+    ];
+    for n in 1..=120 {
+        messages.push(Message {
+            role: Role::User,
+            text: format!("Check build {n}."),
+        });
+        messages.push(Message {
+            role: Role::Assistant,
+            text: format!("Build {n} passed."),
+        });
+    }
+    let Reply::Thread { thread } = client
+        .command(Command::ThreadImport {
+            project: project.id,
+            model: Some(model),
+            messages,
+            repositories: None,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("imported history")
+    };
+    let id = thread.id;
+    client
+        .command(Command::MessageSend {
+            thread: id.clone(),
+            text: "Reply with only the word Indigo.".into(),
+            attachments: vec![],
+            delivery: Default::default(),
+        })
+        .await
+        .unwrap();
+    let answer = finished(up.1, &local_auth(&data.path().join("commander")), &id).await;
+    assert_eq!(answer.outcome, RunOutcome::Completed);
+    assert!(answer.said.contains("Indigo"));
+    let state = snapshot(&mut client, &id).await;
+    let key = |at: usize| format!("item-{}", state.items[at].id);
+    let notice = key(242);
+    assert!(matches!(state.items[242].body, TurnItemBody::SystemNotice { .. }));
+    let script = json!([
+        {"t":0.1,"key":format!("thread-{id}"),"wait_s":60},
+        {"t":0.2,"type":"move","key":notice,"wait_s":60},
+        {"t":0.3,"type":"mark","name":"before"},
+        {"t":0.4,"type":"key","cmd":true,"name":"f"},
+        {"t":0.5,"focus_key":"find-input","wait_s":60},
+        {"t":0.6,"type":"type","text":"saffron","every":0.005},
+        {"t":0.7,"type":"key","name":"Enter"},
+        {"t":0.8,"type":"move","key":key(1),"wait_s":60},
+        {"t":1.0,"key":"copy","wait_s":60},
+        {"t":1.1,"type":"move","key":"toast","wait_s":60},
+        {"t":1.2,"type":"mark","name":"after"}
+    ]);
+    let (end, first) = run_desktop(data.path(), up.1, script).await;
+    for tree in [&end, &first] {
+        let active: std::collections::HashSet<_> = tree
+            .iter()
+            .filter(|e| e["inert"] != true)
+            .filter_map(|e| e["key"].as_str())
+            .collect();
+        let mounted = (0..state.items.len())
+            .filter(|&n| active.contains(key(n).as_str()))
+            .count();
+        assert!((1..state.items.len() / 2).contains(&mounted), "{mounted} mounted");
+        println!("Desktop mounted {mounted} of {} items.", state.items.len());
+    }
+    let has = |tree: &[serde_json::Value], text: &str| {
+        tree.iter()
+            .any(|e| e["text"].as_str().is_some_and(|s| s.contains(text)))
+    };
+    assert!(!end.iter().any(|e| e["key"] == key(1)));
+    assert!(has(&end, "Imported conversation.") && has(&end, "Indigo"));
+    assert!(!first.iter().any(|e| e["key"] == notice && e["inert"] != true));
+    for text in [
+        "Preview",
+        "Ready",
+        "Build complete",
+        "Release notes",
+        "Only Saffron made the cut.",
+        "1 of 1",
+        "rust",
+        "Copied code",
+    ] {
+        assert!(has(&first, text), "missing {text}");
+    }
+    assert!(
+        first
+            .iter()
+            .any(|e| e["key"] == "copy" && e["label"] == "Copy code")
+    );
+    println!(
+        "Find opened the hidden match in the first reply. The table, task, Rust block and Copy confirmation rendered."
+    );
+}
