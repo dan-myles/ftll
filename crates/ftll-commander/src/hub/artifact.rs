@@ -24,6 +24,7 @@
 //! HTML preview and the signed browser links.
 
 pub mod page;
+pub mod share;
 pub mod tool;
 
 use ftll_protocol::hub::InboxKind;

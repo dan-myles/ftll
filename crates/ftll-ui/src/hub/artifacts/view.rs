@@ -2,7 +2,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use ftll_protocol::hub::artifact::{Anchor, Artifact, Comment, Kind};
+use ftll_protocol::hub::artifact::{Anchor, Artifact, Comment, Kind, Share};
 use ftll_protocol::hub::memory::Actor;
 use std::borrow::Cow;
 
@@ -451,13 +451,102 @@ fn head(s: &State, th: &Theme, open: &Opened, wide: bool, picker: bool) -> El {
                 .gap(space::X3)
                 .center_y()
                 .child(versions)
+                .children(
+                    matches!(shown.kind, Kind::Markdown | Kind::Html | Kind::Json).then(|| {
+                        theme::button(th, "artifact-share", "Share", Tone::Quiet).on_press(|s: &mut State| {
+                            if s.hub.artifacts.share.take().is_none() {
+                                s.artifact_share(Share::Check);
+                            }
+                        })
+                    }),
+                )
                 .children(state.map(|w| {
                     text::line(th, w, text::FIGURE)
                         .key("artifact-state")
                         .color(th.ink3)
                 })),
         )
+        .children(
+            s.hub
+                .artifacts
+                .share
+                .as_ref()
+                .map(|panel| sharing(th, panel, now)),
+        )
         .children(tasks)
+}
+
+fn sharing(th: &Theme, panel: &super::SharePanel, now: i64) -> El {
+    let generation = panel.generation.clone();
+    let mut area = col().w_full().gap(space::X2);
+    if panel.pending.is_some() {
+        return area.child(text::line(th, "Checking link…", text::UI).color(th.ink2));
+    }
+    if let Some(error) = panel.error.as_deref() {
+        return area
+            .child(text::para(th, error.to_owned(), text::UI).color(th.ink))
+            .child(
+                theme::button(th, "share-check", "Check again", Tone::Quiet)
+                    .on_press(|s: &mut State| s.artifact_share(Share::Check)),
+            );
+    }
+    if let Some(url) = panel.link.clone()
+        && let Some(end) = panel.expires
+        && end > now
+    {
+        let until = crate::hub::automation::view::until(now, end);
+        let who = if url.starts_with("http://127.")
+            || url.starts_with("http://[::1]")
+            || url.starts_with("http://localhost:")
+        {
+            "This link works only on the commander."
+        } else {
+            "Anyone on this network with the link can read this version."
+        };
+        area = area
+            .child(
+                text::para(
+                    th,
+                    format!("{who} Expires {until} or when the commander restarts."),
+                    text::UI,
+                )
+                .color(th.ink2),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(space::X2)
+                    .center_y()
+                    .wrap()
+                    .child(
+                        theme::button(th, "share-copy", "Copy link", Tone::Primary)
+                            .on_press_tx(move |_: &mut State, tx: &mut rune::Tx| tx.copy(url.clone())),
+                    )
+                    .child(
+                        theme::button(th, "share-revoke", "Revoke link", Tone::Quiet).on_press(
+                            move |s: &mut State| {
+                                s.artifact_share(Share::Revoke {
+                                    generation: generation.clone(),
+                                })
+                            },
+                        ),
+                    ),
+            );
+    } else {
+        let note = "Anyone who can reach the commander with this link can read this version for up to 24 hours. Check for private details. FTLL scans for common secrets.";
+        area = area
+            .child(text::para(th, note, text::UI).color(th.ink2))
+            .child(row().w_full().child(
+                theme::button(th, "share-create", "Create read-only link", Tone::Primary).on_press(
+                    move |s: &mut State| {
+                        s.artifact_share(Share::Create {
+                            generation: generation.clone(),
+                        })
+                    },
+                ),
+            ));
+    }
+    area
 }
 
 /// The passages of open, unresolved threads, in order, and which of them is the focused one.

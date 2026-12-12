@@ -202,7 +202,7 @@ pub async fn preview(
 }
 
 /// Where a browser on this machine (or the LAN, or the tailnet) reaches the commander.
-fn base(commander: &Commander) -> Result<String, RpcError> {
+pub(super) fn base(commander: &Commander) -> Result<String, RpcError> {
     let endpoint = commander.trust().advertised().ok_or_else(|| {
         RpcError::new(
             ErrorCode::Unsupported,

@@ -111,6 +111,7 @@ pub struct Commander {
     searches: crate::search::Searches,
     // Agents' visuals (V1)
     visuals: crate::visual::Visuals,
+    pub(crate) shares: crate::hub::artifact::share::Shares,
     // SSH bootstrap (P2)
     ssh: crate::ssh::Ssh,
     // Export, import, backup (P3)
@@ -189,6 +190,7 @@ impl Commander {
             queue,
             credentials: crate::credentials::Live::default(),
             // Agents' visuals (V1): renders go to the commander's blobs, beside skill files.
+            shares: Default::default(),
             visuals: crate::visual::Visuals::new(crate::blobs::Blobs::new(data.join(crate::blobs::FOLDER))),
             // SSH bootstrap (P2)
             ssh: crate::ssh::Ssh::new(&data),

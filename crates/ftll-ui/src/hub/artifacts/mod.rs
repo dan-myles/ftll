@@ -96,6 +96,7 @@ enum Asked {
     Change(ProjectId),
     /// A new comment: its draft clears once it lands.
     Comment(ProjectId, Option<u64>),
+    Share(ProjectId, String, u64),
     Preview(PicKey),
     Open,
 }
@@ -146,6 +147,16 @@ pub struct ArtifactsUi {
     waker: Option<rune::Waker>,
     fetched: Arc<Mutex<Vec<Fetched>>>,
     opening: Option<String>,
+    share: Option<SharePanel>,
+}
+
+#[derive(Default)]
+struct SharePanel {
+    generation: String,
+    link: Option<String>,
+    expires: Option<i64>,
+    pending: Option<RequestId>,
+    error: Option<String>,
 }
 
 impl std::fmt::Debug for ArtifactsUi {
@@ -354,6 +365,7 @@ impl State {
     fn artifact_reset_reader(&mut self) {
         let artifacts = &mut self.hub.artifacts;
         artifacts.open = None;
+        artifacts.share = None;
         artifacts.json = None;
         artifacts.toggled.clear();
         artifacts.quote = None;
@@ -543,6 +555,32 @@ impl State {
         }
     }
 
+    pub fn artifact_share(&mut self, share: wire::Share) {
+        let data = &self.hub.artifacts;
+        let (Some(project), Some(open)) = (data.project.clone(), data.open.as_ref()) else {
+            return;
+        };
+        if data.share.as_ref().is_some_and(|p| p.pending.is_some()) {
+            return;
+        }
+        let slug = open.artifact.slug.clone();
+        let version = open.version.version;
+        let command = wire::Command::Share {
+            project: project.clone(),
+            slug: slug.clone(),
+            version,
+            share,
+        };
+        if let Some(id) = self.send(Command::Artifact(command)) {
+            let data = &mut self.hub.artifacts;
+            data.asked
+                .insert(id.clone(), Asked::Share(project, slug, version));
+            let panel = data.share.get_or_insert_with(SharePanel::default);
+            panel.pending = Some(id);
+            panel.error = None;
+        }
+    }
+
     /// Opens the HTML version shown in the system browser, from a signed commander link.
     pub fn artifact_open_browser(&mut self, dark: bool) {
         let artifacts = &self.hub.artifacts;
@@ -642,6 +680,13 @@ impl State {
                 } else {
                     artifacts.json = None;
                 }
+                if artifacts
+                    .open
+                    .as_ref()
+                    .is_none_or(|o| o.version.version != shown.version)
+                {
+                    artifacts.share = None;
+                }
                 artifacts.open = Some(Opened {
                     artifact: artifact.clone(),
                     version: shown.clone(),
@@ -693,6 +738,34 @@ impl State {
                     .artifacts
                     .pictures
                     .insert(key, Picture::Failed(error.message.clone()));
+            }
+            (Asked::Share(p, slug, version), outcome)
+                if current(&p)
+                    && self
+                        .hub
+                        .artifacts
+                        .open
+                        .as_ref()
+                        .is_some_and(|o| o.artifact.slug == slug && o.version.version == version) =>
+            {
+                if let Some(panel) = self.hub.artifacts.share.as_mut()
+                    && panel.pending.as_ref() == Some(request)
+                {
+                    panel.pending = None;
+                    match outcome {
+                        Ok(Reply::Artifact(wire::Reply::Share {
+                            generation,
+                            link,
+                            expires,
+                        })) => {
+                            panel.generation.clone_from(generation);
+                            panel.link.clone_from(link);
+                            panel.expires = *expires;
+                        }
+                        Err(e) => panel.error = Some(e.message.clone()),
+                        _ => panel.error = Some("Could not check the link.".into()),
+                    }
+                }
             }
             (Asked::Open, Ok(Reply::Visual(VisualReply::Link { url, .. }))) => {
                 self.hub.artifacts.opening = Some(url.clone());

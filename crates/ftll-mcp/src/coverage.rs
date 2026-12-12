@@ -192,6 +192,10 @@ answers in the Inbox",
         "visual.open",
         Excluded("opening a visual in the person's own browser"),
     ),
+    (
+        "artifact.share",
+        Excluded("only an admin client can grant or revoke a bearer link to the local network"),
+    ),
     // Artifacts (H5): agents read an HTML artifact's source with `read`; these show it to the person.
     (
         "artifact.preview",

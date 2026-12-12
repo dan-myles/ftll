@@ -432,6 +432,73 @@ async fn agents_publish_versions_and_the_user_reviews_them() {
         http.get(forged).send().await.unwrap().status(),
         reqwest::StatusCode::FORBIDDEN
     );
+    // A share has its own unguessable URL, fixed version and lifecycle. A late retry
+    // of Create cannot restore access after another device revokes it.
+    let share = |share| wire::Command::Share {
+        project: project.id.clone(),
+        slug: "login-plan".into(),
+        version: 1,
+        share,
+    };
+    let Reply::Artifact(wire::Reply::Share {
+        generation,
+        link: None,
+        ..
+    }) = artifact(&mut app, share(wire::Share::Check)).await.unwrap()
+    else {
+        panic!("new share")
+    };
+    let create = share(wire::Share::Create { generation });
+    let Reply::Artifact(wire::Reply::Share {
+        generation,
+        link: Some(link),
+        ..
+    }) = artifact(&mut app, create.clone()).await.unwrap()
+    else {
+        panic!("grant")
+    };
+    assert_eq!(
+        http.get(&link).send().await.unwrap().text().await.unwrap(),
+        plan_v1
+    );
+    assert_eq!(
+        http.post(&link).send().await.unwrap().status(),
+        reqwest::StatusCode::METHOD_NOT_ALLOWED
+    );
+    artifact(&mut app, share(wire::Share::Revoke { generation }))
+        .await
+        .unwrap();
+    assert!(artifact(&mut app, create).await.is_err());
+    assert_eq!(
+        http.get(&link).send().await.unwrap().status(),
+        reqwest::StatusCode::NOT_FOUND
+    );
+
+    let (published, error) = agent(
+        &mut app,
+        &commander,
+        &worker,
+        "project_artifact",
+        publish("password = synthetic-test-value", "test"),
+    )
+    .await;
+    assert!(!error, "{published}");
+    let private = |share| wire::Command::Share {
+        project: project.id.clone(),
+        slug: "login-plan".into(),
+        version: json_of(&published)["version"].as_u64().unwrap(),
+        share,
+    };
+    let Reply::Artifact(wire::Reply::Share { generation, .. }) =
+        artifact(&mut app, private(wire::Share::Check)).await.unwrap()
+    else {
+        panic!("check")
+    };
+    let refused = artifact(&mut app, private(wire::Share::Create { generation }))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("secret") && !refused.contains("synthetic-test-value"));
+
     // Markdown isn't a page.
     let refused = artifact(
         &mut app,

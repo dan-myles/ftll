@@ -190,6 +190,38 @@ fn the_artifacts_tab_reads_switches_versions_and_reviews() {
     );
     assert!(rt.find("artifact-text").is_some() && rt.find("artifact-comment-1").is_some());
 
+    press(&mut rt, "artifact-share");
+    let check = sent(&recorder).last().unwrap().0.clone();
+    reply(
+        &mut rt,
+        check,
+        wire::Reply::Share {
+            generation: "first".into(),
+            link: None,
+            expires: None,
+        },
+    );
+    press(&mut rt, "share-create");
+    let (create, command) = sent(&recorder).last().cloned().unwrap();
+    assert!(
+        matches!(command, wire::Command::Share {version:2,share:wire::Share::Create {generation},..} if generation == "first")
+    );
+    reply(
+        &mut rt,
+        create,
+        wire::Reply::Share {
+            generation: "second".into(),
+            link: Some("http://local/shared/example".into()),
+            expires: Some(i64::MAX / 2),
+        },
+    );
+    press(&mut rt, "share-copy");
+    press(&mut rt, "share-revoke");
+    let (revoke, command) = sent(&recorder).last().cloned().unwrap();
+    assert!(
+        matches!(command, wire::Command::Share {version:2,share:wire::Share::Revoke {generation},..} if generation == "second")
+    );
+
     // An older version; the newest's answer arriving again late is not shown over it.
     press(&mut rt, "artifact-older");
     let older = id_of(&recorder, |c| {
@@ -209,6 +241,20 @@ fn the_artifacts_tab_reads_switches_versions_and_reviews() {
     assert_eq!(
         rt.state.hub.artifacts.open.as_ref().map(|o| o.version.version),
         Some(1)
+    );
+
+    reply(
+        &mut rt,
+        revoke,
+        wire::Reply::Share {
+            generation: "third".into(),
+            link: None,
+            expires: None,
+        },
+    );
+    assert!(
+        rt.find("share-create").is_none(),
+        "a late reply belongs to version 2"
     );
 
     // A selected passage becomes the next comment's quote.

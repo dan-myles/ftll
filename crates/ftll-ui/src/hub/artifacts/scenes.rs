@@ -318,3 +318,17 @@ pub fn empty(s: &mut State) {
         ..ArtifactsUi::default()
     };
 }
+
+pub fn share(s: &mut State) {
+    markdown(s);
+    s.hub.artifacts.share = Some(super::SharePanel::default());
+}
+
+pub fn shared(s: &mut State) {
+    markdown(s);
+    s.hub.artifacts.share = Some(super::SharePanel {
+        link: Some("http://studio.local/shared/example".into()),
+        expires: Some(s.sidebar.now() + 86_400_000),
+        ..Default::default()
+    });
+}

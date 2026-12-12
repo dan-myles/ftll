@@ -232,7 +232,8 @@ use serde::{Deserialize, Serialize};
 /// 76: `files.exist` can check a cited identifier in a file and report inconclusive checks.
 /// 77: N1, project names and icons via `project.identity` and `ProjectSidebar::icon`.
 /// 78: N3, idle compaction delay in the satellite settings.
-pub const PROTOCOL_VERSION: u32 = 78;
+/// 79: N3, revocable artifact.share links.
+pub const PROTOCOL_VERSION: u32 = 79;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

@@ -451,6 +451,11 @@ pub async fn command(
         ));
     }
     match command {
+        Command::Share {
+            slug, version, share, ..
+        } => {
+            return super::share::command(commander, id, project, slug, version, share).await;
+        }
         Command::Preview {
             slug,
             version,
@@ -571,7 +576,10 @@ pub async fn command(
                     },
                 )
                 .map(changed),
-                Command::Read { .. } | Command::Preview { .. } | Command::Open { .. } => {
+                Command::Share { .. }
+                | Command::Read { .. }
+                | Command::Preview { .. }
+                | Command::Open { .. } => {
                     unreachable!("answered above")
                 }
             }

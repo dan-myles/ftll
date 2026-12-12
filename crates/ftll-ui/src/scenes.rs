@@ -273,6 +273,8 @@ pub const SCENES: &[Scene] = &[
     ("hub-memory-edit", crate::hub::memory::scenes::edit),
     // Artifacts (H5)
     ("hub-artifacts", crate::hub::artifacts::scenes::markdown),
+    ("hub-artifacts-share", crate::hub::artifacts::scenes::share),
+    ("hub-artifacts-shared", crate::hub::artifacts::scenes::shared),
     ("hub-artifacts-expanded", crate::hub::artifacts::scenes::expanded),
     ("hub-artifacts-picker", crate::hub::artifacts::scenes::picker),
     ("hub-artifacts-json", crate::hub::artifacts::scenes::json),

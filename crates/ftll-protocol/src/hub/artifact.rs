@@ -447,6 +447,16 @@ pub fn occurrence_at(kind: Kind, text: &str, quote: &str, at: usize) -> u32 {
     n as u32
 }
 
+/// Only an admin client can make or revoke a read-only link. A mutation names the
+/// generation it saw, so a delayed request cannot re-open a revoked link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum Share {
+    Check,
+    Create { generation: String },
+    Revoke { generation: String },
+}
+
 /// Artifact commands a client sends its commander. Each changes something only as the user.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command")]
@@ -523,6 +533,14 @@ pub enum Command {
         dark: bool,
         width: u32,
     },
+    // Share one immutable version (N3)
+    #[serde(rename = "artifact.share")]
+    Share {
+        project: ProjectId,
+        slug: String,
+        version: u64,
+        share: Share,
+    },
     /// A signed link to an HTML version as a page, for the system browser: read-only, working
     /// for [`LINK_TTL`], refused (403) after. Replies [`crate::visual::Reply::Link`].
     #[serde(rename = "artifact.open")]
@@ -546,6 +564,7 @@ impl Command {
             | Command::Comment { project, .. }
             | Command::Resolve { project, .. }
             | Command::Preview { project, .. }
+            | Command::Share { project, .. }
             | Command::Open { project, .. } => project,
         }
     }
@@ -558,6 +577,7 @@ impl Command {
                 | Command::Tag { .. }
                 | Command::Comment { .. }
                 | Command::Resolve { .. }
+                | Command::Share { .. }
         )
     }
 }
@@ -567,6 +587,12 @@ impl Command {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply")]
 pub enum Reply {
+    #[serde(rename = "artifact.share")]
+    Share {
+        generation: String,
+        link: Option<String>,
+        expires: Option<crate::Millis>,
+    },
     #[serde(rename = "artifact.listing")]
     Listing {
         project: ProjectId,
