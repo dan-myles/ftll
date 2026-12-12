@@ -237,7 +237,8 @@ use serde::{Deserialize, Serialize};
 /// 81: N3, optional named swarm filter on pr.list.
 /// 82: N3, per-result review and durable follow-up stages for batches and automations.
 /// 83: Diagnostics describes the local collector's resource metrics.
-pub const PROTOCOL_VERSION: u32 = 83;
+/// 84: N2, GitHub stacks, inline review threads and pull request guides.
+pub const PROTOCOL_VERSION: u32 = 84;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

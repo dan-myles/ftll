@@ -148,10 +148,51 @@ pub enum Mergeable {
     Unknown,
 }
 
+/// GitHub orders a stack from its base to the newest layer.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Stack {
+    pub number: u64,
+    pub base: String,
+    pub layers: Vec<Layer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Layer {
+    pub number: u64,
+    pub head: String,
+    pub state: PrState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// An outdated comment has no current line. It still belongs in the conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LineComment {
+    pub id: u64,
+    pub at: Millis,
+    pub parent: Option<u64>,
+    pub author: Option<String>,
+    pub path: String,
+    pub side: Side,
+    pub line: Option<u32>,
+    pub body: String,
+}
+
 /// One pull request, as its page shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct View {
     pub row: Row,
+    #[serde(default)]
+    pub stack: Option<Stack>,
+    #[serde(default)]
+    pub inline: Vec<LineComment>,
+    #[serde(default)]
+    pub notes: Vec<String>,
     pub url: String,
     pub body: String,
     /// The head commit it was read at: what a merge names.
@@ -212,6 +253,21 @@ impl Method {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case")]
 pub enum Act {
+    /// Reply to an existing review thread by its top-level comment id.
+    LineReply {
+        parent: u64,
+        body: String,
+    },
+    /// Post a comment on the selected side of the reviewed commit.
+    LineComment {
+        head: String,
+        path: String,
+        side: Side,
+        line: u32,
+        #[serde(default)]
+        start: Option<u32>,
+        body: String,
+    },
     Comment {
         body: String,
     },
@@ -266,8 +322,34 @@ impl Act {
             })
         };
         match self {
-            Act::Comment { body } if body.trim().is_empty() => Some("The comment is empty".into()),
-            Act::Comment { body } | Act::Review { body, .. } if body.len() > MAX_BODY => {
+            Act::LineComment {
+                head,
+                path,
+                line,
+                start,
+                ..
+            } if !(7..=64).contains(&head.len())
+                || !head.bytes().all(|b| b.is_ascii_hexdigit())
+                || path.is_empty()
+                || path.len() > 4096
+                || path.chars().any(char::is_control)
+                || *line == 0
+                || start.is_some_and(|n| n == 0 || n >= *line) =>
+            {
+                Some("Choose lines in the reviewed diff.".into())
+            }
+            Act::LineReply { parent: 0, .. } => Some("Choose a review thread.".into()),
+            Act::LineReply { body, .. } | Act::LineComment { body, .. } | Act::Comment { body }
+                if body.trim().is_empty() =>
+            {
+                Some("The comment is empty".into())
+            }
+            Act::LineReply { body, .. }
+            | Act::LineComment { body, .. }
+            | Act::Comment { body }
+            | Act::Review { body, .. }
+                if body.len() > MAX_BODY =>
+            {
                 Some(format!("Over {MAX_BODY} characters"))
             }
             Act::Review {
@@ -291,7 +373,15 @@ impl Act {
     }
 }
 
-/// Pull request commands. Reading needs `read`; acting needs `operate`.
+/// One reading stop. The satellite only accepts paths in the patch it supplied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stop {
+    pub path: String,
+    pub title: String,
+    pub note: String,
+}
+
+/// Pull request commands. Reading needs `read`. Acting and model use need `operate`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "command")]
 pub enum Command {
@@ -313,7 +403,21 @@ pub enum Command {
     View { project: ProjectId, number: u64 },
     /// Its diff against its base, a patch per file.
     #[serde(rename = "pr.diff")]
-    Diff { project: ProjectId, number: u64 },
+    Diff {
+        project: ProjectId,
+        number: u64,
+        /// When supplied, reject a patch read after the reviewed branch moved.
+        #[serde(default)]
+        head: Option<String>,
+    },
+    /// Generate a reading order and review questions without posting a review.
+    #[serde(rename = "pr.guide")]
+    Guide {
+        project: ProjectId,
+        number: u64,
+        thread: crate::ThreadId,
+        head: String,
+    },
     /// Act on it. Replies `Accepted` once GitHub took it; read the page again for its new state.
     #[serde(rename = "pr.act")]
     Act {
@@ -330,6 +434,7 @@ impl Command {
             Command::List { project, .. }
             | Command::View { project, .. }
             | Command::Diff { project, .. }
+            | Command::Guide { project, .. }
             | Command::Act { project, .. } => project,
         }
     }
@@ -337,7 +442,7 @@ impl Command {
     /// Whether it changes anything. The rest are reads: no receipt is kept, and a repeat runs
     /// again.
     pub fn changes(&self) -> bool {
-        matches!(self, Command::Act { .. })
+        matches!(self, Command::Act { .. } | Command::Guide { .. })
     }
 }
 
@@ -352,6 +457,8 @@ pub enum Reply {
     },
     #[serde(rename = "pr.view")]
     View { view: Box<View> },
+    #[serde(rename = "pr.guide")]
+    Guide { head: String, stops: Vec<Stop> },
     #[serde(rename = "pr.diff")]
     Diff {
         files: Vec<Patch>,

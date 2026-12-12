@@ -78,6 +78,8 @@ pub struct Saved {
     pub project: ProjectId,
     pub name: String,
     pub filter: Filter,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captain: Option<ftll_protocol::captain::CaptainId>,
     pub query: String,
     pub sort: Sort,
 }
@@ -121,6 +123,8 @@ impl State {
             return;
         }
         self.pulls.filter = v.filter;
+        self.pulls.captain = v.captain.clone();
+        self.pulls.choose_swarm = false;
         self.pulls.query = TextEdit::new(&v.query);
         self.pulls.views = Menu {
             sort: v.sort,
@@ -165,6 +169,7 @@ impl State {
                 project,
                 name: name.into(),
                 filter: self.pulls.filter,
+                captain: self.pulls.captain.clone(),
                 query: query.into(),
                 sort: self.pulls.views.sort,
             });
@@ -270,11 +275,21 @@ pub(super) fn views(s: &State, th: &Theme) -> El {
         .filter(|(_, v)| Some(&v.project) == p.open.as_ref())
     {
         found = true;
-        let active = v.filter == p.filter && v.query == p.query.text.trim() && v.sort == p.views.sort;
+        let active = v.captain == p.captain
+            && v.filter == p.filter
+            && v.query == p.query.text.trim()
+            && v.sort == p.views.sort;
         let label = if v.query.is_empty() {
             v.filter.name().to_owned()
         } else {
             format!("{} · {}", v.filter.name(), v.query)
+        };
+        let label = match &v.captain {
+            Some(id) => format!(
+                "{} · {label}",
+                s.captain(id).map_or("Unavailable swarm", |c| &c.name)
+            ),
+            None => label,
         };
         let button = col()
             .key(format!("pulls-view-{i}"))
@@ -329,6 +344,7 @@ pub(super) fn views(s: &State, th: &Theme) -> El {
                                 return;
                             }
                             v.filter = s.pulls.filter;
+                            v.captain = s.pulls.captain.clone();
                             v.sort = s.pulls.views.sort;
                             v.query = query.into();
                             s.finish_view_edit();

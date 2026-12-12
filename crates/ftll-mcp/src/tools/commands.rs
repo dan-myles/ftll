@@ -123,6 +123,7 @@ pub const ROWS: &[Row] = &[
     row("project", "pr", "pr.view"),
     row("project", "pr_diff", "pr.diff"),
     row("project", "pr_act", "pr.act"),
+    row("project", "pr_guide", "pr.guide"),
     // Issues (N3)
     with(
         "project",

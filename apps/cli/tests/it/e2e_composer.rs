@@ -1149,3 +1149,89 @@ async fn desktop_trees(
     let tree = |name: &str| serde_json::from_slice(&std::fs::read(out.join(name)).unwrap()).unwrap();
     Ok((tree("tree.0.json"), tree("tree.json")))
 }
+
+/// The real app and daemon read a merged PR, save and reopen the search, ask
+/// OpenCode for a guide, then open its diff. No GitHub write action is used.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, the e2e gateway and read access to dan-myles/ftll"]
+async fn the_app_reviews_a_merged_pull_without_posting() {
+    let data = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    super::e2e_bootstrap::git(repo.path(), &["init", "-b", "main"]);
+    super::e2e_bootstrap::git(
+        repo.path(),
+        &["remote", "add", "origin", "https://github.com/dan-myles/ftll.git"],
+    );
+    let (up, mut client) = start(data.path()).await;
+    let model = add_gateway(&up).expect("the e2e gateway is required");
+    let Reply::Project { project } = command(
+        &mut client,
+        Command::ProjectAdd {
+            path: repo.path().canonicalize().unwrap().to_str().unwrap().into(),
+        },
+    )
+    .await
+    else {
+        panic!("project")
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let Reply::Models { models, .. } = command(
+            &mut client,
+            Command::ModelList {
+                project: project.id.clone(),
+            },
+        )
+        .await
+        else {
+            panic!("models")
+        };
+        if models.iter().any(|m| m.id == model) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "gateway model unavailable");
+    }
+    let thread = new_thread_on(&mut client, &project, &model).await;
+    let script = serde_json::json!([
+        {"t":0.1,"key":format!("thread-{}",thread.id),"wait_s":60},
+        {"t":0.2,"type":"move","key":"transcript-empty","wait_s":60},
+        {"t":0.3,"type":"key","cmd":true,"name":"k"},
+        {"t":0.4,"focus_key":"palette-query","wait_s":60},
+        {"t":0.5,"type":"type","text":"Pull requests","every":0.005},
+        {"t":0.7,"key":"palette-action-pulls.show","wait_s":60},
+        {"t":0.8,"key":"pulls-filter-Closed","wait_s":60},
+        {"t":0.9,"focus_key":"pulls-search","wait_s":60},
+        {"t":1.0,"type":"type","text":"is:merged \"save searches\"","every":0.005},
+        {"t":1.2,"key":"pulls-views","wait_s":60},
+        {"t":1.3,"focus_key":"pulls-view-name","wait_s":60},
+        {"t":1.4,"type":"type","text":"Saved reviews","every":0.005},
+        {"t":1.6,"key":"pulls-view-save","wait_s":60},
+        {"t":1.7,"key":"pulls-view-0","wait_s":60},
+        {"t":1.8,"key":"pull-186","wait_s":60},
+        {"t":1.9,"key":"pulls-tab-Guide","wait_s":60},
+        {"t":2.0,"key":"pulls-guide-write","wait_s":60},
+        {"t":2.1,"type":"move","key":"pulls-guide-note","wait_s":150},
+        {"t":2.3,"type":"mark","name":"before"},
+        {"t":2.4,"key":"pulls-guide-open","wait_s":60},
+        {"t":2.5,"type":"move","key":"pulls-diff","wait_s":60},
+        {"t":2.8,"type":"mark","name":"after"}
+    ]);
+    let (guide, diff) = run_desktop(data.path(), up.1, script).await;
+    for key in ["pull-186", "pulls-guide-title", "pulls-guide-note"] {
+        let item = guide
+            .iter()
+            .find(|item| item["key"] == key)
+            .expect("a real guide stop");
+        if key != "pull-186" {
+            let words = item["text"].as_str().expect("guide text");
+            assert!(!words.trim().is_empty());
+            println!("{key} {words}");
+        }
+    }
+    assert!(diff.iter().any(|item| item["key"] == "pulls-diff"));
+    let state = snapshot(&mut client, &thread.id).await;
+    assert!(state.runs.is_empty() && state.queue.is_empty());
+    println!(
+        "Saved search opened dan-myles/ftll #186. OpenCode wrote a guide, Open diff reached Files. No thread runs or queued messages."
+    );
+}

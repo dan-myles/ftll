@@ -3,7 +3,7 @@
 //! Conversation, Checks and Files tabs). Every value comes from the design tokens.
 
 use ftll_protocol::git::{PrChecks, PrReview, PrState};
-use ftll_protocol::pulls::{CheckOutcome, Filter, Mergeable, Method, Verdict};
+use ftll_protocol::pulls::{Act, CheckOutcome, Filter, Mergeable, Method, Verdict};
 use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::{Pulls, Tab};
@@ -345,6 +345,7 @@ fn page(s: &State, th: &Theme) -> El {
             .child(match p.tab {
                 Tab::Conversation => conversation(s, th),
                 Tab::Checks => checks(s, th),
+                Tab::Guide => super::guide::view(s, th),
                 Tab::Files => el(),
             }),
     };
@@ -377,12 +378,19 @@ fn files_page(s: &State, th: &Theme) -> El {
     } else if p.diff_of.is_none() {
         note(th, "pulls-diff-loading", "Loading", "Reading the diff on GitHub.")
     } else {
+        let colors = *th;
         let view = kit::diff_view(
             th,
             DIFF,
             |s: &State| &s.pulls.diff,
             |s: &mut State| &mut s.pulls.diff,
         )
+        .on_comment(|s: &mut State, range, tx: &mut Tx| {
+            if s.pulls.start_line(range) {
+                tx.focus("pulls-inline-body", false);
+            }
+        })
+        .annotation(move |s: &State, note| super::lines::annotation(s, &colors, note))
         .focusable(true)
         .scroll_bar(true)
         .build(s, &kit::kit(th));
@@ -514,6 +522,12 @@ fn header(s: &State, th: &Theme) -> El {
         .gap(space::X3)
         .child(title)
         .child(summary)
+        .children(super::stack::layers(p, th))
+        .children(
+            view.notes
+                .iter()
+                .map(|note| text::para(th, note.clone(), text::UI).color(th.ink2)),
+        )
         .child(labels(s, th));
     // Motion (A1): the merge and close cards open in place, pushing the page down.
     if let Some(ask) = p.merge {
@@ -755,7 +769,7 @@ fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
             .hit()
             .gap(space::X2)
             .center_y()
-            .child(parts::switch(th, "pulls-delete-switch", delete))
+            .child(parts::switch(th, "pulls-delete-switch", delete).label("Delete the branch on GitHub"))
             .child(text::line(th, format!("Delete {} on GitHub", view.row.head), text::UI).color(th.ink2))
             .on_press(|s: &mut State| {
                 if let Some(ask) = &mut s.pulls.merge {
@@ -890,9 +904,33 @@ fn conversation(s: &State, th: &Theme) -> El {
         PrReview::None => "No decision yet",
     };
     let requested = if view.requested.is_empty() {
-        "Nobody asked".to_owned()
+        text::line(th, "Nobody asked", text::UI).color(th.ink2)
     } else {
-        view.requested.join(", ")
+        row()
+            .flex_wrap()
+            .shrink()
+            .center_y()
+            .gap(space::X2)
+            .children(view.requested.iter().map(|login| {
+                let mut entry = row()
+                    .center_y()
+                    .gap(space::X1)
+                    .child(text::clipped(th, login.clone(), text::UI).color(th.ink).shrink());
+                if r.state.is_open() && !p.busy() {
+                    let name = login.clone();
+                    entry = entry.child(
+                        parts::icon_button(th, &icon::X, &format!("Cancel review request for {login}"))
+                            .key(format!("pulls-unrequest-{login}"))
+                            .on_press(move |s: &mut State| {
+                                s.pulls_act(Act::Reviewers {
+                                    add: vec![],
+                                    remove: vec![name.clone()],
+                                })
+                            }),
+                    );
+                }
+                entry
+            }))
     };
     let facts = glass::card(th, col().key("pulls-facts").w_full())
         .child(fact(
@@ -901,15 +939,7 @@ fn conversation(s: &State, th: &Theme) -> El {
             "Review",
             text::line(th, review, text::UI).color(th.ink),
         ))
-        .child(
-            fact(
-                th,
-                "pulls-fact-requested",
-                "Waiting on",
-                text::clipped(th, requested, text::UI).color(th.ink).shrink(),
-            )
-            .border_sides(glass::TOP, th.line),
-        );
+        .child(fact(th, "pulls-fact-requested", "Waiting on", requested).border_sides(glass::TOP, th.line));
     // Asking for a review sits under the facts, not inside their card.
     let ask = r.state.is_open().then(|| {
         line_field(
@@ -964,6 +994,27 @@ fn conversation(s: &State, th: &Theme) -> El {
         .child(col().w_full().gap(space::X2).child(facts).children(ask))
         .child(body)
         .child(remarks)
+        .children(view.inline.iter().map(|c| {
+            let where_ = c
+                .line
+                .map_or_else(|| "outdated".to_owned(), |n| format!("line {n}"));
+            col()
+                .w_full()
+                .gap(space::X1)
+                .child(
+                    text::clipped(
+                        th,
+                        format!(
+                            "{} · {} · {where_}",
+                            c.author.as_deref().unwrap_or("Someone"),
+                            c.path
+                        ),
+                        text::UI_STRONG,
+                    )
+                    .color(th.ink2),
+                )
+                .child(text::para(th, c.body.clone(), text::UI).color(th.ink))
+        }))
         .children(r.state.is_open().then(|| composer(s, th)))
 }
 

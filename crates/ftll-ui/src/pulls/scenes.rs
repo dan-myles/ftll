@@ -98,6 +98,9 @@ pub fn page() -> View {
     first.review = PrReview::ChangesRequested;
     View {
         row: first,
+        stack: None,
+        inline: vec![],
+        notes: vec![],
         url: "https://github.com/o/ftll/pull/96".into(),
         body: "Overview counts were folded from the whole history on every change. They now come from \
                running totals kept with each write, and from the indexes the inbox already has.\n\n\
@@ -242,7 +245,7 @@ pub fn files(s: &mut State) {
                     "diff --git a/crates/ftll-commander/src/hub/overview.rs b/crates/ftll-commander/src/hub/overview.rs\n\
                      --- a/crates/ftll-commander/src/hub/overview.rs\n\
                      +++ b/crates/ftll-commander/src/hub/overview.rs\n\
-                     @@ -10,7 +10,8 @@ pub fn counts(store: &Store, hub: &HubId) -> Counts {\n\
+                     @@ -10,3 +10,4 @@ pub fn counts(store: &Store, hub: &HubId) -> Counts {\n\
                      -    let events = store.history(hub)?;\n\
                      -    events.iter().fold(Counts::default(), Counts::add)\n\
                      +    // One row per hub, kept with each write.\n\
@@ -399,9 +402,83 @@ pub fn saved(s: &mut State) {
     .map(|(name, filter, query, sort)| Saved {
         project: PROJECT.into(),
         name: name.into(),
+        captain: None,
         filter,
         query: query.into(),
         sort,
     })
     .collect();
+}
+
+pub fn stack(s: &mut State) {
+    list(s);
+    let page = s.pulls.page.as_mut().unwrap();
+    page.row.base = "feat/95".into();
+    page.stack = Some(pulls::Stack {
+        number: 8,
+        base: "main".into(),
+        layers: [
+            (93, PrState::Merged),
+            (95, PrState::Open),
+            (96, PrState::Open),
+            (97, PrState::Draft),
+        ]
+        .into_iter()
+        .map(|(number, state)| pulls::Layer {
+            number,
+            head: format!("feat/{number}"),
+            state,
+        })
+        .collect(),
+    });
+    s.pulls.stack_open = true;
+}
+
+pub fn inline(s: &mut State) {
+    use rune_kit::diff::{LineRange, LineRef, Side};
+    files(s);
+    s.pulls.page.as_mut().unwrap().inline.push(pulls::LineComment {
+        id: 7,
+        at: NOW - 900_000,
+        parent: None,
+        author: Some("ana".into()),
+        path: "crates/ftll-commander/src/hub/overview.rs".into(),
+        side: pulls::Side::Right,
+        line: Some(10),
+        body: "Do we update this count on rollback too?".into(),
+    });
+    s.pulls
+        .start_line(LineRange::line(0, LineRef::new(Side::New, 11)));
+}
+
+pub fn tour(s: &mut State) {
+    files(s);
+    s.selected = Some("t-sqlite".into());
+    s.pulls.tab = Tab::Guide;
+    let mut patches = s.pulls.diff.files().to_vec();
+    patches.push(rune_kit::diff::FileDiff::from_texts(
+        "crates/ftll-store/src/hub.rs",
+        "",
+        "fn update_totals(tx: &Transaction, hub: &HubId) {\n    tx.increment(hub);\n}\n",
+    ));
+    s.pulls.guide = super::guide::Guide::from_files(&patches);
+    s.pulls.diff.set_files(patches);
+}
+
+pub fn written() -> Reply {
+    Reply::Pulls(pulls::Reply::Guide {
+        head:page().head_oid,
+        stops:vec![pulls::Stop{
+            path:"crates/ftll-commander/src/hub/overview.rs".into(),
+            title:"Read the totals before tracing writes".into(),
+            note:"The overview now reads a single row per hub. What does a hub show before its first write, or when a transaction rolls back?".into(),
+        }],
+    })
+}
+
+pub fn guide(s: &mut State) {
+    tour(s);
+    let id = RequestId("review-guide".into());
+    s.pulls.guide.writing = Some(id.clone());
+    reply(s, &id, written());
 }

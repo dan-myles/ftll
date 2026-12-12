@@ -12,11 +12,14 @@
 //! - [`scenes`]: snapshots of each state, for `--snap`.
 
 // Issues (N3)
+mod guide;
 pub mod issues;
 pub mod issues_view;
 pub mod keys;
+mod lines;
 pub mod saved;
 pub mod scenes;
+mod stack;
 #[cfg(test)]
 mod tests;
 pub mod view;
@@ -39,16 +42,18 @@ pub enum Tab {
     Conversation,
     Checks,
     Files,
+    Guide,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Conversation, Tab::Checks, Tab::Files];
+    pub const ALL: [Tab; 4] = [Tab::Conversation, Tab::Checks, Tab::Files, Tab::Guide];
 
     pub fn name(self) -> &'static str {
         match self {
             Tab::Conversation => "Conversation",
             Tab::Checks => "Checks",
             Tab::Files => "Files",
+            Tab::Guide => "Guide",
         }
     }
 }
@@ -56,6 +61,7 @@ impl Tab {
 /// What an act on its way is, for the page's line and to clear its field once it's done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Acting {
+    LineComment,
     Comment,
     Review(Verdict),
     Merge,
@@ -69,6 +75,7 @@ pub enum Acting {
 impl Acting {
     fn of(act: &Act) -> Self {
         match act {
+            Act::LineComment { .. } | Act::LineReply { .. } => Acting::LineComment,
             Act::Comment { .. } => Acting::Comment,
             Act::Review { verdict, .. } => Acting::Review(*verdict),
             Act::Merge { .. } => Acting::Merge,
@@ -83,13 +90,13 @@ impl Acting {
     /// What the page says while it's on its way.
     pub fn doing(self) -> &'static str {
         match self {
-            Acting::Comment => "Commenting",
+            Acting::LineComment | Acting::Comment => "Commenting",
             Acting::Review(Verdict::Approve) => "Approving",
             Acting::Review(Verdict::RequestChanges) => "Requesting changes",
             Acting::Review(Verdict::Comment) => "Reviewing",
             Acting::Merge => "Merging",
             Acting::Labels => "Changing labels",
-            Acting::Reviewers => "Asking for reviews",
+            Acting::Reviewers => "Updating reviewers",
             Acting::Close => "Closing",
             Acting::Reopen => "Reopening",
             Acting::Ready => "Marking ready",
@@ -140,6 +147,9 @@ pub struct Pulls {
     pub tab: Tab,
     // Files
     pub diff: DiffState,
+    pub line: lines::Draft,
+    pub guide: guide::Guide,
+    pub stack_open: bool,
     /// The pull request and head the diff is of.
     pub diff_of: Option<(u64, String)>,
     pub diffing: Option<RequestId>,
@@ -251,6 +261,7 @@ impl State {
         self.pulls.listing = None;
         self.pulls.viewing = None;
         self.pulls.diffing = None;
+        self.pulls.guide.writing = None;
         self.pulls.issues.listing = None;
         self.pulls.issues.viewing = None;
     }
@@ -305,6 +316,8 @@ impl State {
     /// Opens pull request `number` at the right and reads its page.
     pub fn pulls_select(&mut self, number: u64) {
         if self.pulls.number != Some(number) {
+            self.pulls.reset_diff();
+            self.pulls.stack_open = false;
             self.pulls.number = Some(number);
             self.pulls.page = None;
             self.pulls.page_error = None;
@@ -327,7 +340,7 @@ impl State {
 
     pub fn pulls_tab(&mut self, tab: Tab) {
         self.pulls.tab = tab;
-        if tab == Tab::Files {
+        if matches!(tab, Tab::Files | Tab::Guide) {
             self.pulls_diff();
         }
     }
@@ -345,6 +358,7 @@ impl State {
         self.pulls.diffing = self.send(Command::Pulls(Pr::Diff {
             project,
             number: at.0,
+            head: Some(at.1),
         }));
     }
 
@@ -435,6 +449,10 @@ impl State {
             _ => return false,
         };
         let failed = outcome.is_err();
+        if self.pulls.guide.writing.as_ref() == Some(request) {
+            self.pulls.guide_reply(outcome);
+            return failed;
+        }
         let p = &self.pulls;
         let ours = [&p.listing, &p.viewing, &p.diffing]
             .into_iter()
@@ -477,9 +495,16 @@ impl State {
                         p.merge = None;
                         p.confirm_close = false;
                     }
+                    if p.page.as_ref().is_some_and(|old| old.head_oid != view.head_oid) {
+                        p.reset_diff();
+                        p.merge = None;
+                    }
                     p.page = Some(view.clone());
+                    if p.diff_of.is_some() {
+                        p.anchors();
+                    }
                     p.page_error = None;
-                    if p.tab == Tab::Files {
+                    if matches!(p.tab, Tab::Files | Tab::Guide) {
                         self.pulls_diff();
                     }
                 }
@@ -496,8 +521,10 @@ impl State {
                     let (parsed, missing) = files_of(files);
                     p.diff = DiffState::new(parsed);
                     p.diff_of = Some((page.row.number, page.head_oid.clone()));
+                    p.anchors();
                     p.diff_cut = *cut;
                     p.diff_missing = missing;
+                    p.guide = guide::Guide::from_files(p.diff.files());
                 }
                 Ok(_) => {}
                 Err(message) => p.diff_error = Some(message),
@@ -508,19 +535,24 @@ impl State {
             };
             match outcome {
                 Ok(_) => {
+                    if p.number != Some(number) {
+                        self.pulls_list();
+                        return failed;
+                    }
                     p.done = Some(match acting {
-                        Acting::Comment => "Comment posted",
+                        Acting::Comment | Acting::LineComment => "Comment posted",
                         Acting::Review(Verdict::Approve) => "Approved",
                         Acting::Review(Verdict::RequestChanges) => "Changes requested",
                         Acting::Review(Verdict::Comment) => "Review posted",
                         Acting::Merge => "Merged",
                         Acting::Labels => "Labels changed",
-                        Acting::Reviewers => "Review requested",
+                        Acting::Reviewers => "Reviewers updated",
                         Acting::Close => "Closed",
                         Acting::Reopen => "Reopened",
                         Acting::Ready => "Ready for review",
                     });
                     match acting {
+                        Acting::LineComment => p.clear_line(),
                         Acting::Comment | Acting::Review(_) => p.reply = TextEdit::default(),
                         Acting::Labels => p.label = TextEdit::default(),
                         Acting::Reviewers => p.reviewer = TextEdit::default(),

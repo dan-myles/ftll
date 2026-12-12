@@ -224,6 +224,9 @@ pub fn page_of(json: &str) -> Result<(pulls::View, bool), ForgeError> {
     row.checks = summary;
     let open = row.state.is_open();
     let view = pulls::View {
+        stack: None,
+        inline: vec![],
+        notes: vec![],
         url: page.url,
         body: page.body.unwrap_or_default(),
         head_oid: page.head_ref_oid.unwrap_or_default(),
@@ -296,8 +299,29 @@ pub(super) async fn page(gh: &Gh, dir: &Path, number: u64) -> Result<(pulls::Vie
     let number = number.to_string();
     let fields = format!("--json={PAGE_FIELDS}");
     let out = gh.run(Some(dir), &["pr", "view", &number, &fields]).await?;
-    page_of(&out)
+    let (mut view, same) = page_of(&out)?;
+    let (stack, comments) = tokio::join!(
+        details::stack(gh, dir, view.row.number),
+        details::comments(gh, dir, view.row.number),
+    );
+    match stack {
+        Ok(stack) => view.stack = stack,
+        Err(error) => view.notes.push(format!("Couldn’t load the stack. {error}")),
+    }
+    match comments {
+        Ok(comments) => {
+            if comments.len() == 100 {
+                view.notes.push("Showing the latest 100 line comments.".into());
+            }
+            view.inline = comments;
+        }
+        Err(error) => view.notes.push(format!("Couldn’t load line comments. {error}")),
+    }
+    Ok((view, same))
 }
+
+mod details;
+mod guide;
 
 pub(super) async fn diff(gh: &Gh, dir: &Path, number: u64) -> Result<(String, bool), ForgeError> {
     let number = number.to_string();
@@ -337,6 +361,42 @@ pub(super) async fn act(
             .collect()
     };
     let owned: Vec<String> = match act {
+        Act::LineReply { parent, body } => vec![
+            "api".into(),
+            "--method=POST".into(),
+            format!("repos/{{owner}}/{{repo}}/pulls/{number}/comments/{parent}/replies"),
+            format!("--raw-field=body={body}"),
+        ],
+        Act::LineComment {
+            head,
+            path,
+            side,
+            line,
+            start,
+            body,
+        } => {
+            let side = match side {
+                pulls::Side::Left => "LEFT",
+                pulls::Side::Right => "RIGHT",
+            };
+            let mut args = vec![
+                "api".into(),
+                "--method=POST".into(),
+                format!("repos/{{owner}}/{{repo}}/pulls/{number}/comments"),
+                format!("--raw-field=commit_id={head}"),
+                format!("--raw-field=path={path}"),
+                format!("--raw-field=side={side}"),
+                format!("--field=line={line}"),
+                format!("--raw-field=body={body}"),
+            ];
+            if let Some(start) = start {
+                args.extend([
+                    format!("--field=start_line={start}"),
+                    format!("--raw-field=start_side={side}"),
+                ]);
+            }
+            args
+        }
         Act::Comment { body } => vec!["pr".into(), "comment".into(), n, format!("--body={body}")],
         Act::Review { verdict, body } => {
             let verdict = match verdict {
@@ -419,6 +479,22 @@ pub fn patches(text: &str, cut: bool) -> (Vec<Patch>, bool) {
     )
 }
 
+async fn verify_head(
+    forge: &dyn super::forge::Forge,
+    dir: &Path,
+    number: u64,
+    head: &str,
+) -> Result<(), RpcError> {
+    let current = forge.view(dir, &number.to_string()).await.map_err(forge_error)?;
+    if !current.is_some_and(|pr| pr.number == number && pr.head_oid.as_deref() == Some(head)) {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "The pull request changed. Refresh it before reviewing the diff.",
+        ));
+    }
+    Ok(())
+}
+
 impl<B: Backend> Orchestrator<B> {
     /// The project's folder, resolved, for `gh` to run in.
     pub(super) async fn pulls_dir(&self, project: ProjectId) -> Result<PathBuf, RpcError> {
@@ -473,14 +549,27 @@ impl<B: Backend> Orchestrator<B> {
                 view.me = me;
                 Reply::View { view: Box::new(view) }
             }
-            Command::Diff { project, number } => {
+            Command::Diff {
+                project,
+                number,
+                head,
+            } => {
                 let dir = self.pulls_dir(project).await?;
                 let (text, cut) = forge.diff(&dir, number).await.map_err(forge_error)?;
+                if let Some(head) = head {
+                    verify_head(forge.as_ref(), &dir, number, &head).await?;
+                }
                 let (files, cut) = tokio::task::spawn_blocking(move || patches(&text, cut))
                     .await
                     .map_err(|e| RpcError::new(ErrorCode::Internal, e.to_string()))?;
                 Reply::Diff { files, cut }
             }
+            Command::Guide {
+                project,
+                number,
+                thread,
+                head,
+            } => self.review_guide(project, number, thread, head).await?,
             Command::Act { project, number, act } => {
                 if let Some(why) = act.invalid() {
                     return Err(bad(why));
@@ -490,13 +579,21 @@ impl<B: Backend> Orchestrator<B> {
                 let held = self.git.repo_lock(&dir.join(format!(".ftll-pr-{number}")));
                 let _held = held.lock().await;
                 let branch = match &act {
+                    Act::LineComment { head, .. } => {
+                        verify_head(forge.as_ref(), &dir, number, head).await?;
+                        None
+                    }
                     Act::Merge {
                         delete_branch: true, ..
                     } => {
-                        let (page, same_repo) = forge.page(&dir, number).await.map_err(forge_error)?;
+                        let page = forge
+                            .view(&dir, &number.to_string())
+                            .await
+                            .map_err(forge_error)?
+                            .ok_or_else(|| not_found("that pull request"))?;
                         // Only a branch in this repository, and never the base itself.
-                        (same_repo && page.row.head != page.row.base && !page.row.head.is_empty())
-                            .then_some(page.row.head)
+                        (page.same_repo && page.head != page.base && !page.head.is_empty())
+                            .then_some(page.head)
                     }
                     _ => None,
                 };

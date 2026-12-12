@@ -218,6 +218,7 @@ impl MachineCommand {
             | C::AttachmentRead { thread, .. } => Target::Thread(thread),
             C::GitPrResolve { project, .. } => Target::Project(project),
             // Pull requests (N3)
+            C::Pulls(crate::pulls::Command::Guide { thread, .. }) => Target::Thread(thread),
             C::Pulls(command) => Target::Project(command.project()),
             // Issues (N3): a link acts on its thread, the rest on the project.
             C::Issues(crate::issues::Command::Link { thread, .. }) => Target::Thread(thread),

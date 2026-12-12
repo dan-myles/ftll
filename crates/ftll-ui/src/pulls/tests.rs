@@ -201,6 +201,14 @@ fn filters_search_and_a_pick_drop_replies_a_newer_request_replaced() {
 #[test]
 fn a_review_and_a_merge_hold_the_page_until_github_answers() {
     let (mut rt, recorder) = runtime(scenes::list);
+    press(&mut rt, "pulls-unrequest-bo");
+    let (remove, command) = recorder.last();
+    assert!(matches!(command, Pr::Act {act: Act::Reviewers {remove, ..}, ..} if remove == ["bo"]));
+    answer(
+        &mut rt,
+        &remove,
+        Err(RpcError::new(ErrorCode::Conflict, "Already reviewed")),
+    );
     // An empty comment never leaves.
     let before = recorder.pulls().len();
     press(&mut rt, "pulls-comment");
@@ -390,7 +398,7 @@ fn an_issue_starts_a_linked_thread_and_closes_with_its_reason() {
 
 #[test]
 fn a_saved_view_survives_relaunch_and_replaces_the_list_without_losing_a_review() {
-    let (mut rt, _) = runtime(scenes::list);
+    let (mut rt, _) = runtime(scenes::swarm);
     press(&mut rt, "pulls-filter-Mine");
     type_into(&mut rt, "pulls-search", "label:perf");
     press(&mut rt, "pulls-sort");
@@ -405,6 +413,10 @@ fn a_saved_view_survives_relaunch_and_replaces_the_list_without_losing_a_review(
     press(&mut rt, "pulls-views");
     press(&mut rt, "pulls-view-0");
     assert!(matches!(calls.last().1, Pr::List { filter: Filter::Mine, query, .. } if query == "label:perf"));
+    assert_eq!(
+        rt.state.pulls.captain.as_ref().unwrap().as_str(),
+        crate::captains::scenes::ID
+    );
     assert_eq!(rt.state.pulls.views.sort, super::saved::Sort::Updated);
     assert_eq!(rt.state.pulls.reply.text, "One more test");
     assert_eq!(rt.state.pulls.number, Some(96));
@@ -412,4 +424,78 @@ fn a_saved_view_survives_relaunch_and_replaces_the_list_without_losing_a_review(
     press(&mut rt, "pulls-edit-0");
     press(&mut rt, "pulls-view-delete");
     assert!(rt.state.keys.remembered.pull_views.is_empty());
+}
+
+#[test]
+fn stack_navigation_discards_the_old_patch_and_line_comments_name_the_reviewed_head() {
+    let (mut rt, calls) = runtime(scenes::stack);
+    press(&mut rt, "pulls-tab-Files");
+    let (old, _) = calls.last();
+    press(&mut rt, "pulls-layer-95");
+    let (new, _) = calls.last();
+    answer(&mut rt, &new, Ok(page_of(95)));
+    answer(
+        &mut rt,
+        &old,
+        Ok(Reply::Pulls(pulls::Reply::Diff {
+            files: vec![],
+            cut: false,
+        })),
+    );
+    assert!(rt.state.pulls.diff_of.is_none());
+    assert!(matches!(calls.last().1, Pr::Diff { number: 95, .. }));
+    let (mut rt, calls) = runtime(scenes::inline);
+    assert!(rt.find("pulls-note-7").is_some());
+    type_into(&mut rt, "pulls-inline-body", "How is this indexed?");
+    press(&mut rt, "pulls-inline-post");
+    let (id, cmd) = calls.last();
+    assert!(
+        matches!(cmd,Pr::Act{number:96,act:Act::LineComment{ref head,ref path,line:11,side:pulls::Side::Right,ref body,..},..}
+        if head==&scenes::page().head_oid && path.ends_with("overview.rs") && body=="How is this indexed?")
+    );
+    answer(&mut rt, &id, Ok(Reply::Accepted));
+    assert!(rt.state.pulls.line.range.is_none());
+    let (mut rt, calls) = runtime(scenes::inline);
+    press(&mut rt, "pulls-inline-cancel");
+    press(&mut rt, "pulls-reply-7");
+    type_into(&mut rt, "pulls-inline-body", "Yes, in the same transaction.");
+    press(&mut rt, "pulls-inline-post");
+    assert!(
+        matches!(calls.last().1,Pr::Act{number:96,act:Act::LineReply{parent:7,body},..} if body.starts_with("Yes,"))
+    );
+}
+
+#[test]
+fn the_guide_opens_the_reviewed_file_and_drops_a_late_rewrite() {
+    let (mut rt, calls) = runtime(scenes::tour);
+    press(&mut rt, "pulls-guide-write");
+    let (request, command) = calls.last();
+    assert!(
+        matches!(command,Pr::Guide{number:96,head,thread,..} if head==scenes::page().head_oid && thread.0=="t-sqlite")
+    );
+    assert!(held(&rt, "pulls-guide-write"));
+    answer(&mut rt, &request, Ok(scenes::written()));
+    assert!(rt.find("pulls-guide-note").is_some());
+    press(&mut rt, "pulls-guide-mark");
+    press(&mut rt, "pulls-guide-next");
+    assert!(rt.find("pulls-guide-note").is_none());
+    press(&mut rt, "pulls-guide-open");
+    assert_eq!(rt.state.pulls.tab, super::Tab::Files);
+    assert_eq!(rt.state.pulls.diff.selection().unwrap().file, 1);
+    assert!(
+        rt.state
+            .pulls
+            .diff
+            .selected_text()
+            .unwrap()
+            .contains("update_totals")
+    );
+    press(&mut rt, "pulls-tab-Guide");
+    press(&mut rt, "pulls-guide-back");
+    press(&mut rt, "pulls-guide-write");
+    let (late, _) = calls.last();
+    press(&mut rt, "pull-95");
+    answer(&mut rt, &late, Ok(scenes::written()));
+    assert!(rt.find("pulls-guide-note").is_none());
+    assert!(rt.state.pulls.guide.writing.is_none());
 }

@@ -969,7 +969,10 @@ mod actions {
       "issue close"|"issue comment"|"issue edit"|"issue reopen") exit 0 ;;
       "pr diff") cat "$d/diff.txt"; exit 0 ;;
       "pr merge"|"pr comment"|"pr review"|"pr edit"|"pr close"|"pr reopen"|"pr ready") exit 0 ;;
-      "api --method=DELETE") exit 0 ;;
+      "api --method=DELETE"|"api --method=POST") exit 0 ;;
+      "api repos/{owner}/{repo}/stacks?pull_request=12") echo '[{"number":3}]'; exit 0 ;;
+      "api repos/{owner}/{repo}/stacks/3") echo '{"number":3,"base":{"ref":"main"},"pull_requests":[{"number":10,"head":{"ref":"base"},"state":"closed","merged_at":"2026-01-01"},{"number":12,"head":{"ref":"feat/x"},"state":"open"}]}'; exit 0 ;;
+      "api repos/{owner}/{repo}/pulls/12/comments"*) echo '[{"id":20,"user":{"login":"pat"},"path":"pr.txt","line":1,"side":"RIGHT","body":"Why?"}]'; exit 0 ;;
     esac
     echo "unknown command $*" >&2
     exit 1
@@ -2041,7 +2044,9 @@ mod actions {
         gh.view(&pr_json("OPEN", PASSING, "APPROVED", ""));
         let daemon = daemon(data.path(), &gh.bin()).await;
         let mut client = Client::connect(daemon.addr).await;
-        let project = project(&mut client, &work).await.id;
+        let checkout = project(&mut client, &work).await;
+        let thread = thread_in(&mut client, &checkout, WorkspaceChoice::Local).await;
+        let project = checkout.id;
 
         let listed = client
             .command(Command::Pulls(pulls::Command::List {
@@ -2084,18 +2089,102 @@ mod actions {
             (Some("me"), "0123456789")
         );
 
-        let diffed = client
-            .command(Command::Pulls(pulls::Command::Diff {
+        let stack = view.stack.unwrap();
+        assert_eq!(stack.layers[0].state, PrState::Merged);
+        assert_eq!(stack.layers[1].number, 12);
+        assert_eq!(view.inline[0].line, Some(1));
+        let comment = |head: &str| {
+            Command::Pulls(pulls::Command::Act {
                 project: project.clone(),
                 number: 12,
+                act: Act::LineComment {
+                    head: head.into(),
+                    path: "pr.txt".into(),
+                    side: pulls::Side::Right,
+                    line: 1,
+                    start: None,
+                    body: "@notes".into(),
+                },
+            })
+        };
+        assert_eq!(
+            client.command(comment("abcdef0123")).await.unwrap_err().code,
+            ErrorCode::Conflict
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                client
+                    .command_with(
+                        RequestId("inline-12".into()),
+                        comment(&view.head_oid),
+                        Default::default()
+                    )
+                    .await,
+                Ok(Reply::Accepted)
+            );
+        }
+        assert_eq!(gh.count("api --method=POST"), 1);
+        assert!(
+            gh.calls()
+                .iter()
+                .any(|c| c.contains("--field=line=1 --raw-field=body=@notes"))
+        );
+        let posted = client
+            .command(Command::Pulls(pulls::Command::Act {
+                project: project.clone(),
+                number: 12,
+                act: Act::LineReply {
+                    parent: 20,
+                    body: "@file".into(),
+                },
             }))
             .await;
+        assert_eq!(posted, Ok(Reply::Accepted));
+        assert_eq!(
+            gh.count(
+                "api --method=POST repos/{owner}/{repo}/pulls/12/comments/20/replies --raw-field=body=@file"
+            ),
+            1
+        );
+        let patch = |head: &str| {
+            Command::Pulls(pulls::Command::Diff {
+                project: project.clone(),
+                number: 12,
+                head: Some(head.into()),
+            })
+        };
+        assert_eq!(
+            client.command(patch("abcdef0123")).await.unwrap_err().code,
+            ErrorCode::Conflict
+        );
+        let diffed = client.command(patch(&view.head_oid)).await;
         let Ok(Reply::Pulls(pulls::Reply::Diff { files, cut })) = diffed else {
             panic!("{diffed:?}")
         };
         assert!(!cut);
         assert_eq!(files[0].path, "pr.txt");
         assert!(files[0].patch.as_deref().is_some_and(|p| p.contains("+hi")));
+
+        daemon.backend.texts.lock().unwrap().push_back(r#"[{"file":42,"title":"Invented","note":"Skip this"},{"file":1,"title":"Greeting","note":"Does hi need punctuation?"}]"#.into());
+        let guide = Command::Pulls(pulls::Command::Guide {
+            project: project.clone(),
+            number: 12,
+            head: view.head_oid.clone(),
+            thread: thread.id,
+        });
+        for _ in 0..2 {
+            let written = client
+                .command_with(RequestId("guide-12".into()), guide.clone(), Default::default())
+                .await;
+            assert!(
+                matches!(written,Ok(Reply::Pulls(pulls::Reply::Guide {stops,..})) if stops.len()==1 && stops[0].path=="pr.txt")
+            );
+        }
+        assert_eq!(
+            *daemon.backend.text_models.lock().unwrap(),
+            [Some("scripted/fast".to_owned())]
+        );
+        assert!(daemon.backend.generated.lock().unwrap()[0].contains("+hi"));
 
         let merge = Command::Pulls(pulls::Command::Act {
             project: project.clone(),
@@ -2505,8 +2594,19 @@ mod actions {
         }
         assert_eq!(view.row.number, number);
         assert!(!view.head_oid.is_empty());
+        println!(
+            "stack {:?}, {} line comments, notes {:?}",
+            view.stack,
+            view.inline.len(),
+            view.notes
+        );
+        assert!(view.notes.is_empty(), "{:?}", view.notes);
         let diffed = client
-            .command(Command::Pulls(pulls::Command::Diff { project, number }))
+            .command(Command::Pulls(pulls::Command::Diff {
+                project,
+                number,
+                head: Some(view.head_oid.clone()),
+            }))
             .await;
         let Ok(Reply::Pulls(pulls::Reply::Diff { files, cut })) = diffed else {
             panic!("{diffed:?}")
