@@ -496,6 +496,32 @@ fn the_common_moments_spring_without_snapping() {
                 crate::widgets::MenuAt::Below(format!("thread-menu-{id}")),
             ));
         }),
+        // Hub finish (H11): the Threads tab, and For me against All activity.
+        ("hub", "threads-tab", |s, _| {
+            let on = !s.hub.threads.shown;
+            s.show_threads(on)
+        }),
+        ("hub", "for-me", |s, _| {
+            let all = !s.hub.all_activity;
+            s.show_all_activity(all)
+        }),
+        // Thread extras (U4): an image opened full size, and closed.
+        ("images", "zoom", |s, _| {
+            if s.transcript.zoomed.is_some() {
+                s.transcript.zoom(None);
+            } else {
+                s.transcript.zoom(Some(crate::thread::scenes::LOGO.into()));
+            }
+        }),
+        // Organize (N1): Snooze until…, opened over a thread and closed.
+        ("sidebar", "snooze-dialog", |s, _| {
+            if s.organize.dialog() {
+                s.close_organize();
+            } else {
+                let id = s.store.shell.threads[1].id.clone();
+                s.ask_custom_snooze(id);
+            }
+        }),
         ("home", "open-thread", |s, _| {
             let id = s.store.shell.threads[0].id.clone();
             s.open_thread(id)

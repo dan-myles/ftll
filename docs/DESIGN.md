@@ -1400,8 +1400,9 @@ largest step). A Rune bump fixes neither of the first two; they need a change in
   steps (pixel marks, live dither, status verbs), which carry `MotionIntent::STEP`/`CUT` or are
   allowed with their reason.
 - `the_common_moments_spring_without_snapping`: the palette, the right panel, the sidebar folding,
-  Settings, the Inbox and Threads views, opening a thread, the model picker and a row's menu, each
-  done and undone under the gate: no snap, blink or pop.
+  Settings, the Inbox and Threads views, opening a thread, the model picker, a row's menu, a
+  swarm's Threads tab, For me against All activity, an image zoomed, and Snooze until…, each done
+  and undone under the gate: no snap, blink or pop.
 - `motion_holds_the_frame_budget` (release): CPU per frame at 120 Hz over each script, three
   runs each, the median run's p99 under 8 ms (§8's budget). Wall clock on a shared machine: one
   run the scheduler stalls shows the stall, not the frame.
