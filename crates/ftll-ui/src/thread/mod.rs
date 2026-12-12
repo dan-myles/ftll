@@ -549,6 +549,10 @@ fn transcript(s: &State, th: &Theme) -> El {
                         }
                     },
                 )
+                // Rune otherwise keeps at least 32 rows at the tail, even when just a few
+                // tall replies fill the viewport. Each tool update lays those rows out again.
+                // Keep three quarters of a screen in reserve and refill with a quarter left.
+                .virtual_overscan(0.75, 0.25)
                 .virtual_rows_version(timeline.version)
                 .virtual_rows_append_only(),
         )

@@ -566,8 +566,14 @@ fn opening_two_thousand_tool_calls_mounts_only_what_is_on_screen() {
         "opening 2,000 calls: {took:.3} ms; {mounted} mounted, {} elements",
         rt.elements().len()
     );
-    assert!(mounted < 200, "{mounted} calls mounted");
-    assert!(rt.find("line-tool1999").is_some(), "the latest call is on screen");
+    let viewport = rect_of(&rt, "transcript");
+    let line = rect_of(&rt, "line-tool1999");
+    assert!(inside(line, viewport), "the latest call is on screen");
+    let screen = (viewport[3] / line[3]).ceil() as usize;
+    assert!(
+        mounted <= 2 * screen,
+        "{mounted} calls mounted for {screen} visible lines"
+    );
 }
 
 /// Review item 13, for subagents: an open card's work is rows too.
