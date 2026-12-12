@@ -737,6 +737,15 @@ impl Store {
         Ok(status.and_then(|s| serde_json::from_value(serde_json::Value::String(s)).ok()))
     }
 
+    /// Only the most recent completed turn can ask for a suggested next prompt.
+    pub fn can_suggest(&self, thread: &ThreadId, run: &RunId) -> Result<bool> {
+        Ok(self.conn().query_row(
+            "SELECT id = ?2 AND status = 'completed' FROM runs WHERE thread = ?1 ORDER BY rowid DESC LIMIT 1",
+            params![thread.as_str(), run.as_str()],
+            |row| row.get(0),
+        ).optional()?.unwrap_or(false))
+    }
+
     pub fn session_from(&self, thread: &ThreadId) -> Result<Option<u64>> {
         let ordinal: Option<i64> = self
             .conn()

@@ -265,6 +265,9 @@ pub enum Command {
         model: Option<String>,
         variant: Option<String>,
     },
+    // N2: generate a draft without starting a turn or changing session history.
+    #[serde(rename = "thread.suggest")]
+    ThreadSuggest { thread: ThreadId, run: RunId },
     /// Summarize the conversation so far to free the context window. Runs like a message.
     #[serde(rename = "thread.compact")]
     ThreadCompact { thread: ThreadId },
@@ -602,6 +605,10 @@ pub enum Reply {
         models: Vec<ModelInfo>,
         /// `provider/model` the backend uses when a thread names none.
         default: Option<String>,
+    },
+    // N2: no suggestion if the run is stale or there is no useful next message.
+    Suggestion {
+        text: Option<String>,
     },
     SlashCommands {
         commands: Vec<SlashCommand>,

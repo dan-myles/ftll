@@ -21,6 +21,8 @@ pub enum SendKey {
 #[serde(default)]
 pub struct Prefs {
     pub send_key: SendKey,
+    /// N2: one model request after a completed turn in the open thread.
+    pub suggestions: bool,
     /// What sending does while the agent works; the other is one modifier away.
     pub follow_up: FollowUp,
     /// `provider/model` for new threads, `None` for the backend's default.
@@ -85,6 +87,7 @@ mod tests {
     fn prefs_round_trip_and_survive_a_bad_file() {
         let prefs = Prefs {
             send_key: SendKey::ModEnter,
+            suggestions: true,
             follow_up: FollowUp::Steer,
             default_model: Some("opencode/flash".into()),
             default_variant: Some("high".into()),

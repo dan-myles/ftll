@@ -48,6 +48,10 @@ pub const COMMANDS: &[(&str, Cover)] = &[
     ("project.attach", Action("project", "add")),
     ("thread.create", Action("thread", "launch")),
     ("placement.thread_create", Action("thread", "launch")),
+    (
+        "thread.suggest",
+        Excluded("predicts the person's next message for their private draft and uses model quota"),
+    ),
     ("message.send", Action("thread", "send")),
     ("run.interrupt", Action("thread", "interrupt")),
     ("thread.shelve", Action("thread", "organize")),
@@ -345,6 +349,10 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("composer.pickModel", Action("thread", "configure")),
     ("composer.pickEffort", Action("thread", "configure")),
     ("composer.queue", Action("thread", "send")),
+    (
+        "composer.toggleSuggestions",
+        Excluded("a device preference that opts the person into model usage"),
+    ),
     ("composer.steer", Action("thread", "steer")),
     // N2: an agent starts a thread with `thread launch` and its prompt, not through a link.
     (

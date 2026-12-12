@@ -167,6 +167,7 @@ impl MachineCommand {
             | C::ApprovalRespond { thread, .. }
             | C::ThreadRename { thread, .. }
             | C::ThreadRegenerateTitle { thread }
+            | C::ThreadSuggest { thread, .. }
             | C::ThreadShelve { thread, .. }
             | C::ThreadRestore { thread, .. }
             | C::ThreadMarkRead { thread, .. }

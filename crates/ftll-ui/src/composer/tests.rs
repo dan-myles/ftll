@@ -1051,3 +1051,69 @@ fn the_running_send_disc_says_whether_return_queues_or_steers() {
     rt.frame(1.0 / 60.0);
     assert_eq!(label(&rt).as_deref(), Some("Steer"));
 }
+
+#[test]
+fn a_suggestion_waits_for_acceptance_and_cannot_replace_typing() {
+    use ftll_client::Topic;
+    use ftll_protocol::{Event, EventRecord, RunOutcome, Seq, StreamItem};
+    let (mut rt, recorder) = runtime(scenes::idle);
+    let finish = |s: &mut State, seq| {
+        s.apply(Update::Stream {
+            topic: Topic::Thread("t-sqlite".into()),
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(seq),
+                at: 0,
+                event: Event::RunFinished {
+                    thread: "t-sqlite".into(),
+                    run: "r1".into(),
+                    outcome: RunOutcome::Completed,
+                },
+            }),
+        })
+    };
+    let answer = |s: &mut State, _: &mut rune::Tx| {
+        s.apply(Update::Replied {
+            request: "suggest-r1".into(),
+            reply: Reply::Suggestion {
+                text: Some("Add a recovery test.".into()),
+            },
+        })
+    };
+    rt.update(move |s: &mut State, _| finish(s, 10));
+    assert!(
+        !recorder
+            .commands()
+            .iter()
+            .any(|c| matches!(c, Command::ThreadSuggest { .. }))
+    );
+    rt.update(move |s: &mut State, _| {
+        s.toggle_suggestions();
+        finish(s, 11);
+    });
+    assert!(matches!(recorder.last().1, Command::ThreadSuggest { .. }));
+    rt.update(answer);
+    rt.frame(1. / 60.);
+    assert!(rt.state.composer.draft.text.is_empty());
+    assert!(rt.find("use-suggestion").is_some());
+    typed(&mut rt, "x");
+    assert_eq!(rt.state.composer.draft.text, "x");
+    assert!(rt.find("use-suggestion").is_none());
+    rt.update(move |s: &mut State, _| {
+        s.composer.set_draft("");
+        finish(s, 12);
+    });
+    rt.update(answer);
+    rt.frame(1. / 60.);
+    press(&mut rt, Key::Tab, Mods::default());
+    assert_eq!(rt.state.composer.draft.text, "Add a recovery test.");
+    assert!(rt.find("use-suggestion").is_none());
+    assert!(sends(&recorder).is_empty());
+    rt.update(move |s: &mut State, _| {
+        s.composer.set_draft("");
+        finish(s, 13);
+    });
+    typed(&mut rt, "mine");
+    rt.update(answer);
+    assert_eq!(rt.state.suggested_text(), None);
+    assert_eq!(rt.state.composer.draft.text, "mine");
+}

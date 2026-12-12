@@ -64,6 +64,15 @@ pub const COMPOSER: &[Action] = &[
         palette: true,
         run: |s, _| send_as(s, FollowUp::Steer),
     },
+    Action {
+        id: "composer.toggleSuggestions",
+        title: "Toggle next prompt suggestions (uses model quota)",
+        group: Group::Composer,
+        keys: &[],
+        when: None,
+        palette: true,
+        run: |s, _| s.toggle_suggestions(),
+    },
     // N2: prompt links.
     Action {
         id: PROMPT_LINK,

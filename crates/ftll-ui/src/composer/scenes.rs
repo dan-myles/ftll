@@ -132,6 +132,15 @@ pub fn idle(s: &mut State) {
     open(s, ThreadStatus::Idle);
 }
 
+pub fn suggestion(s: &mut State) {
+    idle(s);
+    s.composer.prefs.suggestions = true;
+    s.composer.suggestion = super::suggestion::Suggestion::Ready {
+        run: "r1".into(),
+        text: "Show me how the store recovers from a failed write.".into(),
+    };
+}
+
 pub fn mention(s: &mut State) {
     open(s, ThreadStatus::Idle);
     s.composer.draft = TextEdit::new("Compare the projections with @proj");

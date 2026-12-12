@@ -665,6 +665,7 @@ impl<B: Backend> Orchestrator<B> {
             | Command::FileSearch { .. }
             | Command::ThreadConfigure { .. }
             | Command::ThreadCompact { .. }
+            | Command::ThreadSuggest { .. }
             | Command::ThreadClear { .. }
             | Command::ThreadRewind { .. }
             | Command::SlashCommandRun { .. }

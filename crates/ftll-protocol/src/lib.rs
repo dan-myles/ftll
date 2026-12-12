@@ -218,7 +218,8 @@ use serde::{Deserialize, Serialize};
 /// 65: N1, thread groups: `thread.group_set` (command and event) and `Thread::group`.
 /// 66: diagnostics (N3/S5): `machine.diagnose` and its `Diagnosis`; settings page `diagnostics`.
 /// 67: optional local OpenTelemetry export (`diagnostics.otlp_endpoint`).
-pub const PROTOCOL_VERSION: u32 = 67;
+/// 68: N2, optional follow-up drafts (`thread.suggest` and `Reply::Suggestion`).
+pub const PROTOCOL_VERSION: u32 = 68;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

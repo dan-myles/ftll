@@ -19,6 +19,7 @@ mod popovers;
 pub mod prefs;
 mod queue;
 pub mod scenes;
+mod suggestion;
 #[cfg(test)]
 mod tests;
 
@@ -104,6 +105,7 @@ pub struct Composer {
     /// it as a file.
     pub mentions: Vec<String>,
     pub popover: Popover,
+    suggestion: suggestion::Suggestion,
     pub picker: Option<Picker>,
     pub recall: Option<Recall>,
     /// A queued message being edited in the field; sending saves it back to the queue.
@@ -133,6 +135,7 @@ impl Composer {
     /// Replaces the draft, caret at its end, keeping the field's focus.
     pub fn set_draft(&mut self, text: impl Into<String>) {
         let focused = self.draft.focused;
+        self.suggestion = Default::default();
         self.draft = TextEdit::new(text);
         self.draft.focused = focused;
     }
@@ -144,6 +147,7 @@ impl Composer {
 
     /// Ends the current draft: reads still on their way for it are dropped when they arrive.
     fn next_draft(&mut self) {
+        self.suggestion = Default::default();
         self.generation += 1;
         self.reading.clear();
         self.budget = None;

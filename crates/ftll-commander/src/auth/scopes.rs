@@ -79,6 +79,7 @@ fn command_scope(command: &Command) -> Scope {
         | Command::ApprovalRespond { .. }
         | Command::ThreadRename { .. }
         | Command::ThreadRegenerateTitle { .. }
+        | Command::ThreadSuggest { .. }
         | Command::ThreadShelve { .. }
         | Command::ThreadRestore { .. }
         | Command::ThreadReorder { .. }

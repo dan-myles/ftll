@@ -29,6 +29,9 @@ pub fn too_long(s: &State) -> bool {
 /// The field's placeholder (DESIGN §11.1): what to do here, never key help (that is the send
 /// button's tooltip).
 fn placeholder(s: &State) -> String {
+    if let Some(next) = s.suggested_text() {
+        return next.to_owned();
+    }
     if s.composer.editing.is_some() {
         return "Edit the queued message".into();
     }
@@ -66,7 +69,7 @@ pub fn send_help(s: &State) -> String {
 }
 
 pub fn field(s: &State, th: &Theme) -> El {
-    text_input(&s.composer.draft, th.text(text::READ))
+    let field = text_input(&s.composer.draft, th.text(text::READ))
         // Spellcheck (U6)
         .spellcheck(crate::settings::spellcheck(s))
         .key("composer-input")
@@ -83,12 +86,30 @@ pub fn field(s: &State, th: &Theme) -> El {
         .on_input_change(|s: &mut State, _| s.draft_changed())
         .on_input_key(key)
         .on_input_paste(|s: &mut State, content, _| s.paste(content))
-        .on_submit(|s: &mut State, _| s.send_message())
+        .on_submit(|s: &mut State, _| s.send_message());
+    if s.suggested_text().is_none() {
+        return field;
+    }
+    // The placeholder stays ghosted and editable from the first keystroke. The
+    // hint has its own column so even a long prediction cannot run underneath it.
+    rune::row()
+        .w_full()
+        .center_y()
+        .pr(space::X2)
+        .child(field.grow(1.0).shrink().min_w(0.0))
+        .child(
+            super::quiet_chip(th, "use-suggestion", "Tab to use", th.ink2)
+                .label("Use suggested prompt, Tab")
+                .on_press_tx(|s: &mut State, tx: &mut Tx| {
+                    s.use_suggestion();
+                    tx.focus("composer-input", false);
+                }),
+        )
 }
 
 /// Keys the field handles before the editor: the popover's, the opposite send, history, stash.
 fn key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    if popovers::key(s, key) {
+    if s.suggestion_key(key) || popovers::key(s, key) {
         return true;
     }
     match &key.key {
@@ -115,6 +136,7 @@ fn key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
 impl State {
     /// After every edit: end a recall the user typed over, and open or close the popovers.
     pub(crate) fn draft_changed(&mut self) {
+        self.composer.suggestion = Default::default();
         if self
             .composer
             .recall

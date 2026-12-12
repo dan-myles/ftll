@@ -593,6 +593,45 @@ impl<B: Backend> Orchestrator<B> {
                 })
                 .await
             }
+            // N2: this read never holds a thread's send gate across model I/O.
+            Command::ThreadSuggest { thread, run } => {
+                let backend = self.backend()?;
+                if !backend.capabilities().generate_text {
+                    return Err(unsupported(backend.id(), "suggest a next prompt"));
+                }
+                let session = self.session(&thread).await?;
+                if !self
+                    .read(move |store| store.can_suggest(&thread, &run))
+                    .await
+                    .map_err(internal)?
+                {
+                    return Ok(Reply::Suggestion { text: None });
+                }
+                let prompt = concat!(
+                    "Predict one short next message the user might type in this conversation. ",
+                    "Write only the user's words, in their language, under 160 characters. ",
+                    "Never suggest permission, approval, or a slash command. If the task is finished ",
+                    "or there is no clear next step, return NONE.",
+                );
+                let generated = tokio::time::timeout(
+                    std::time::Duration::from_secs(15),
+                    backend.generate_text(&session, prompt, None),
+                )
+                .await;
+                let text = match generated {
+                    Ok(Ok(reply)) => {
+                        let line = reply.trim().trim_matches('"').trim();
+                        (!line.is_empty()
+                            && !line.eq_ignore_ascii_case("NONE")
+                            && !line.starts_with('/')
+                            && !line.chars().any(char::is_control)
+                            && line.chars().count() <= 160)
+                            .then(|| line.to_owned())
+                    }
+                    _ => None,
+                };
+                Ok(Reply::Suggestion { text })
+            }
             Command::ThreadCompact { thread } => {
                 let _gate = self.enter(&thread).await;
                 self.compact(request, thread).await

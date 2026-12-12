@@ -536,3 +536,52 @@ async fn models_and_workspace_files_come_from_the_daemon() {
         other => panic!("expected files, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn next_prompt_replays_one_generation_and_skips_a_stale_turn() {
+    let Setup {
+        daemon,
+        mut client,
+        thread,
+        ..
+    } = setup().await;
+    let Reply::MessageSent { run, .. } = client
+        .command(send(&thread, "review", Delivery::Queue))
+        .await
+        .unwrap()
+    else {
+        panic!("sent")
+    };
+    events_until(&mut client, |e| matches!(e, Event::RunFinished { .. })).await;
+    daemon
+        .backend
+        .texts
+        .lock()
+        .unwrap()
+        .push_back("Add a test.".into());
+    let ask = Command::ThreadSuggest {
+        thread: thread.id.clone(),
+        run,
+    };
+    for _ in 0..2 {
+        let result = client
+            .request_as("prediction".into(), Request::Command(ask.clone()))
+            .await
+            .unwrap();
+        assert_eq!(
+            result,
+            Reply::Suggestion {
+                text: Some("Add a test.".into())
+            }
+        );
+    }
+    client
+        .command(send(&thread, "another turn", Delivery::Queue))
+        .await
+        .unwrap();
+    assert_eq!(
+        client.command(ask).await.unwrap(),
+        Reply::Suggestion { text: None }
+    );
+    assert_eq!(daemon.backend.generated.lock().unwrap().len(), 1);
+}

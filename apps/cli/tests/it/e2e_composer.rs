@@ -851,6 +851,25 @@ async fn the_composer_gaps_on_the_gateway() {
     .await;
     let seen = watch(&mut client, 1).await.expect("a run");
     seen.print("image");
+    // N2: generation must leave the actual session history alone.
+    let before = snapshot(&mut client, &thread.id).await;
+    let run = before.runs.last().unwrap().id.clone();
+    let Reply::Suggestion { text } = command(
+        &mut client,
+        Command::ThreadSuggest {
+            thread: thread.id.clone(),
+            run,
+        },
+    )
+    .await
+    else {
+        panic!("a next prompt or none")
+    };
+    assert!(text.is_none_or(|s| !s.is_empty() && s.chars().count() <= 160));
+    let after = snapshot(&mut client, &thread.id).await;
+    assert_eq!(after.runs, before.runs);
+    assert_eq!(after.items, before.items);
+    println!("next prompt checked, no new turn or transcript item");
     let sent = snapshot(&mut client, &thread.id)
         .await
         .items

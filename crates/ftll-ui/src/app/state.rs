@@ -211,7 +211,12 @@ impl State {
                 }
             ),
         );
+        // N2: only a newly completed turn on the open thread can request a suggestion.
+        let finished = self.suggestion_update(&update);
         self.store.apply(update);
+        if let Some(run) = finished {
+            self.suggest_after(run);
+        }
         if pulls_failed {
             self.store.last_error = None;
         }
