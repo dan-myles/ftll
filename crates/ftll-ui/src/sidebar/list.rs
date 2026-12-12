@@ -61,7 +61,7 @@ pub enum Item {
 }
 
 /// The list, flattened: built from [`Layout`] once per change to what it holds.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Index {
     pub items: Vec<Item>,
     pub keys: Vec<String>,
@@ -81,6 +81,8 @@ pub struct Index {
     pub settled: Vec<usize>,
     /// What it was built from ([`structure`]).
     pub version: u64,
+    /// The Inbox's decision rows change independently of the threads below them.
+    queue_version: u64,
     /// Each thread row's height without a drag's drop line, found once when the list is built:
     /// Rune asks every row's height whenever the rows change, and a moved row keeps its own.
     pub heights: Vec<f32>,
@@ -160,8 +162,10 @@ pub fn structure(s: &State) -> u64 {
     for o in &s.orchestrators {
         (&o.id, o.waits()).hash(&mut h);
     }
-    // Outbox and the decision queue: every snapshot moves it.
-    s.queue.version.hash(&mut h);
+    // The first snapshot replaces the fallback Inbox. Later snapshots only replace its decisions.
+    if sidebar.view == View::Inbox {
+        s.store.queue.is_some().hash(&mut h);
+    }
     // Hub core: a swarm's orchestrator threads show as its Swarms row, not in the list.
     let mut hidden: Vec<&ThreadId> = sidebar.hidden.iter().collect();
     hidden.sort();
@@ -654,7 +658,13 @@ pub fn waiting_on_you(s: &State) -> usize {
 pub fn index(s: &State) -> Rc<Index> {
     let version = structure(s);
     let cache = &s.sidebar.list;
-    if let Some(index) = cache.0.borrow().as_ref().filter(|i| i.version == version) {
+    if let Some(index) = cache.0.borrow_mut().as_mut().filter(|i| i.version == version) {
+        if s.sidebar.view == View::Inbox
+            && let Some(queue) = &s.store.queue
+            && index.queue_version != s.queue.version
+        {
+            Rc::make_mut(index).replace_decisions(queue, s.queue.version);
+        }
         return Rc::clone(index);
     }
     let previous = cache.0.borrow().clone();
@@ -701,13 +711,6 @@ fn build(s: &State, version: u64, previous: Option<&Index>) -> Index {
     if s.sidebar.view == View::Inbox
         && let Some(queue) = &s.store.queue
     {
-        // Outbox and the decision queue
-        if queue.brief.is_some() {
-            push(&mut index, Item::QueueBrief, "row-queue-brief".into());
-        }
-        for (i, e) in queue.entries.iter().enumerate() {
-            push(&mut index, Item::QueueEntry(i), format!("row-queue-{}", e.key));
-        }
         let failed: Vec<&Thread> = layout
             .inbox
             .iter()
@@ -730,9 +733,7 @@ fn build(s: &State, version: u64, previous: Option<&Index>) -> Index {
                 );
             }
         }
-        if index.items.is_empty() {
-            push(&mut index, Item::InboxEmpty, "row-inbox-empty".into());
-        }
+        index.replace_decisions(queue, s.queue.version);
         return index;
     }
     if s.sidebar.view == View::Inbox {
@@ -876,6 +877,34 @@ fn build(s: &State, version: u64, previous: Option<&Index>) -> Index {
 }
 
 impl Index {
+    /// Keep the failed threads, keyboard order and folds. Only the brief and decisions precede
+    /// Failed. An empty Inbox has one placeholder in their place.
+    fn replace_decisions(&mut self, queue: &ftll_protocol::queue::Queue, version: u64) {
+        let end = self
+            .items
+            .iter()
+            .position(|i| matches!(i, Item::InboxFailed))
+            .unwrap_or(self.items.len());
+        let mut rows = Vec::with_capacity(queue.entries.len() + 1);
+        if queue.brief.is_some() {
+            rows.push((Item::QueueBrief, "row-queue-brief".to_owned()));
+        }
+        for (i, e) in queue.entries.iter().enumerate() {
+            rows.push((Item::QueueEntry(i), format!("row-queue-{}", e.key)));
+        }
+        if rows.is_empty() && end == self.items.len() {
+            rows.push((Item::InboxEmpty, "row-inbox-empty".to_owned()));
+        }
+        // Thread heights are filled after the initial build. On an update shift them with the rows.
+        if !self.heights.is_empty() {
+            self.heights.splice(..end, std::iter::repeat_n(0.0, rows.len()));
+        }
+        self.items
+            .splice(..end, rows.iter().map(|(item, _)| item.clone()));
+        self.keys.splice(..end, rows.into_iter().map(|(_, key)| key));
+        self.queue_version = version;
+    }
+
     /// The thread `step` rows from `from` in the list's order: the first or last with none.
     pub fn step(&self, from: Option<&ThreadId>, step: isize) -> Option<ThreadId> {
         let last = self.order.len().checked_sub(1)?;
@@ -936,8 +965,9 @@ pub fn view(s: &State, th: &Theme, key: &'static str) -> El {
     // A selected thread the list doesn't hold names no row, which reveals nothing.
     let selected = s.selected.as_ref().map(|id| format!("row-thread-{id}"));
     // The rows' heights move with the drag's drop line and the rows' second lines.
+    let rows = (index.version, index.queue_version);
     let heights = (
-        index.version,
+        rows,
         s.sidebar.drag.as_ref().map(threads::Dragging::position),
         s.sidebar.bare,
     );
@@ -954,7 +984,7 @@ pub fn view(s: &State, th: &Theme, key: &'static str) -> El {
             },
             move |s: &State, i| row(s, &theme, i),
         )
-        .virtual_rows_version(index.version)
+        .virtual_rows_version(rows)
         .virtual_row_heights(|s: &State, i| index_of(s).and_then(|x| x.height(s, i)))
         .virtual_row_heights_version(heights)
         .reveal_selected(true)

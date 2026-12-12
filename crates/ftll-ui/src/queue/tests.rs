@@ -92,6 +92,13 @@ fn queue_now(rt: &mut Runtime<State>, change: impl FnOnce(&mut Queue)) {
         })
     });
     rt.frame(1.0 / 60.0);
+    // The Inbox replaces just the queue above Failed. Compare it with a complete layout
+    // through insertions, a brief appearing, removals and replacements of the same length.
+    let current = crate::sidebar::list::index(&rt.state);
+    let fresh = crate::sidebar::list::built_fresh(&rt.state);
+    assert_eq!(current.keys, fresh.keys);
+    assert_eq!(current.heights, fresh.heights);
+    assert_eq!(current.order, fresh.order);
 }
 
 #[test]
@@ -220,6 +227,11 @@ fn notifications_and_the_badge_follow_the_queue_once_each() {
             .contains(&"queue-notice:n:loud".to_owned())
     );
     assert_eq!(notes.badges.lock().unwrap().last(), Some(&6));
+    queue_now(&mut rt, |q| q.entries.reverse());
+    assert!(
+        rt.find("thread-t-copy").is_some(),
+        "Failed stays below the decisions"
+    );
 
     // The brief, read and put away; do not disturb from Settings.
     queue_now(&mut rt, |q| {

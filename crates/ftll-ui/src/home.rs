@@ -21,6 +21,8 @@ pub fn view(s: &State, th: &Theme) -> El {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (
         crate::sidebar::list::index(s).version,
+        // The commander can change the headline count without changing any thread.
+        crate::queue::total(s),
         // A thread's status or title changes without moving the list's rows.
         s.store.shell.seq,
         crate::theme::key(th),

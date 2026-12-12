@@ -455,6 +455,9 @@ fn report() {
     // A thread's status changing over 50,000 threads, on a thread's page.
     let mut rt = opened(50_000, 10);
     emit_spread("thread.event", 50_000, &mut events(&mut rt));
+    emit_spread("queue.event", 50_000, &mut decisions(&mut rt));
+    open_inbox(&mut rt);
+    emit_spread("inbox.event", 50_000, &mut decisions(&mut rt));
     // A swarm's page over 50,000 threads, 5,000 of them its own: the overview, its Threads tab,
     // and the tab with Settled open.
     for (metric, tab, settled) in [
@@ -715,6 +718,57 @@ fn events_on(rt: &mut Runtime<State>, thread: impl Fn(u64) -> u64) -> Vec<Durati
             started.elapsed()
         })
         .collect()
+}
+
+fn open_inbox(rt: &mut Runtime<State>) {
+    rt.update(|s, tx| s.show_view(ftll_ui::sidebar::View::Inbox, tx));
+    rt.frame(FRAME);
+    rt.settle_all();
+}
+
+/// Decisions arrive and leave while the user reads a thread, with either sidebar open.
+fn decisions(rt: &mut Runtime<State>) -> Vec<Duration> {
+    let mut fixture = State::default();
+    ftll_ui::queue::scenes::inbox(&mut fixture);
+    let queue = fixture.store.queue.unwrap();
+    (0..120)
+        .map(|i| {
+            let mut next = queue.clone();
+            next.entries.truncate(i % (queue.entries.len() + 1));
+            next.total = next.entries.len() as u32;
+            let update = Update::Stream {
+                topic: Topic::Queue,
+                item: StreamItem::Queue(Box::new(next)),
+            };
+            let started = Instant::now();
+            rt.update(move |s, tx| ftll_ui::motion::apply(s, update, tx));
+            rt.frame(FRAME);
+            started.elapsed()
+        })
+        .collect()
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::"
+)]
+fn a_decision_arriving_over_fifty_thousand_threads_paints_within_a_frame() {
+    let _alone = budget_alone();
+    let mut rt = opened(50_000, 10);
+    let best = |metric: &str, rt: &mut Runtime<State>| {
+        (0..3)
+            .map(|_| emit_spread(metric, 50_000, &mut decisions(rt)).1)
+            .min()
+            .unwrap()
+    };
+    let threads = best("queue.event", &mut rt);
+    open_inbox(&mut rt);
+    let inbox = best("inbox.event", &mut rt);
+    assert!(
+        threads.max(inbox) < Duration::from_micros(8_333),
+        "best p99 with Threads {threads:?}, with Inbox {inbox:?}"
+    );
 }
 
 /// Frames that rebuild the page: the pointer moving over the index.

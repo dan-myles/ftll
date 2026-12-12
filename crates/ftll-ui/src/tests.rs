@@ -284,17 +284,28 @@ fn home_lists_what_waits_and_runs_and_opens_a_thread() {
         labelled(&rt, &format!("Inbox, {waits} waiting")),
         "the rail's badge"
     );
-    let headline = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.key.as_deref() == Some("home-headline"))
-        // Motion (A1): the headline rolls, so its label is the words.
-        .and_then(|e| e.text.or(e.label));
+    let headline = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("home-headline"))
+            // Motion (A1): the headline rolls, so its label is the words.
+            .and_then(|e| e.text.or(e.label))
+    };
     assert_eq!(
-        headline.as_deref(),
+        headline(&rt).as_deref(),
         Some(format!("{waits} waiting on you").as_str()),
         "the home's headline"
     );
+    // A queue snapshot takes over the count without changing the thread list.
+    let threads = crate::sidebar::list::index(&rt.state);
+    rt.update(|s, _| crate::queue::scenes::swarm_ask(s));
+    rt.frame(1.0 / 60.0);
+    assert_eq!(headline(&rt).as_deref(), Some("1 waiting on you"));
+    assert!(labelled(&rt, "Inbox, 1 waiting"));
+    assert!(std::rc::Rc::ptr_eq(
+        &threads,
+        &crate::sidebar::list::index(&rt.state)
+    ));
     press(&mut rt, "home-waiting-thread-t-stage");
     assert_eq!(rt.state.selected, Some("t-stage".into()));
 }
