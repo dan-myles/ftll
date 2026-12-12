@@ -553,6 +553,14 @@ impl Backend for Scripted {
         "scripted"
     }
 
+    fn new_message_ref(&self) -> MessageRef {
+        ftll_backend::message_ref()
+    }
+
+    // What the script can't do. Its capabilities still claim compacting and slash commands for the
+    // composer's tests, which only look at what the satellite offers, not at these answers.
+    ftll_backend::unsupported!(commands, usage_limits, run_command, compact, withdraw);
+
     // Fleet UI
     async fn version(&self) -> ftll_backend::Result<String> {
         Ok("scripted 1".into())

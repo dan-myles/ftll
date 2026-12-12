@@ -424,6 +424,11 @@ pub struct Models {
 }
 
 /// One agent harness, such as OpenCode.
+///
+/// No method has a default: a backend writes every one, and one it can't do it names in
+/// [`unsupported!`]. So a backend that wraps another (the satellite's `Deferred`) can't miss a
+/// method added later and answer "unsupported" in its place: it doesn't build until it forwards
+/// it or says it can't.
 pub trait Backend: Send + Sync + 'static {
     /// Short stable id used in threads and settings, such as `"opencode"`.
     fn id(&self) -> &'static str;
@@ -433,9 +438,7 @@ pub trait Backend: Send + Sync + 'static {
     // Fleet UI
     /// The harness's version, asked of it now: whether it answers is the machine's backend
     /// health on the Machines screen. Fails when it doesn't answer.
-    fn version(&self) -> impl Future<Output = Result<String>> + Send {
-        async { Err(BackendError::Other("this backend reports no version".into())) }
-    }
+    fn version(&self) -> impl Future<Output = Result<String>> + Send;
 
     fn start_session(&self, request: StartSession) -> impl Future<Output = Result<SessionId>> + Send;
 
@@ -453,9 +456,7 @@ pub trait Backend: Send + Sync + 'static {
     ) -> impl Future<Output = Result<()>> + Send;
 
     /// A fresh id for a message about to be sent, in the backend's own format.
-    fn new_message_ref(&self) -> MessageRef {
-        MessageRef(format!("msg_{}", uuid_like()))
-    }
+    fn new_message_ref(&self) -> MessageRef;
 
     /// Stops `run`, if it is still the one going, and every subagent still working under the
     /// session; anything else (an ended run, a later one) is left alone.
@@ -490,26 +491,17 @@ pub trait Backend: Send + Sync + 'static {
     // Composer
 
     /// The models a session in `directory` can run.
-    fn models(&self, directory: &str) -> impl Future<Output = Result<Models>> + Send {
-        let _ = directory;
-        async { Err(unsupported(self.id(), "listing models")) }
-    }
+    fn models(&self, directory: &str) -> impl Future<Output = Result<Models>> + Send;
 
     /// Run the session's next messages with `config`.
     fn configure(
         &self,
         session: &SessionId,
         config: SessionConfig,
-    ) -> impl Future<Output = Result<()>> + Send {
-        let _ = (session, config);
-        async { Err(unsupported(self.id(), "changing a session's model")) }
-    }
+    ) -> impl Future<Output = Result<()>> + Send;
 
     /// The backend's own slash commands in `directory`. See [`Capabilities::slash_commands`].
-    fn commands(&self, directory: &str) -> impl Future<Output = Result<Vec<SlashCommand>>> + Send {
-        let _ = directory;
-        async { Err(unsupported(self.id(), "slash commands")) }
-    }
+    fn commands(&self, directory: &str) -> impl Future<Output = Result<Vec<SlashCommand>>> + Send;
 
     // Usage limits (U6)
     /// The account's allowance for work in `directory`, `None` when there is none to report. See
@@ -517,10 +509,7 @@ pub trait Backend: Send + Sync + 'static {
     fn usage_limits(
         &self,
         directory: &str,
-    ) -> impl Future<Output = Result<Option<ftll_protocol::composer::UsageLimits>>> + Send {
-        let _ = directory;
-        async { Err(unsupported(self.id(), "usage limits")) }
-    }
+    ) -> impl Future<Output = Result<Option<ftll_protocol::composer::UsageLimits>>> + Send;
 
     /// Run slash command `name` as the daemon's run `run`. See [`Capabilities::slash_commands`].
     fn run_command(
@@ -529,64 +518,37 @@ pub trait Backend: Send + Sync + 'static {
         run: &RunId,
         name: &str,
         arguments: &str,
-    ) -> impl Future<Output = Result<()>> + Send {
-        let _ = (session, run, name, arguments);
-        async { Err(unsupported(self.id(), "slash commands")) }
-    }
+    ) -> impl Future<Output = Result<()>> + Send;
 
     /// Summarize the session's history to free its context window, as the daemon's run `run`. See
     /// [`Capabilities::compact`].
-    fn compact(&self, session: &SessionId, run: &RunId) -> impl Future<Output = Result<()>> + Send {
-        let _ = (session, run);
-        async { Err(unsupported(self.id(), "compacting")) }
-    }
+    fn compact(&self, session: &SessionId, run: &RunId) -> impl Future<Output = Result<()>> + Send;
 
     /// Take back `message` if the backend holds it and its agent hasn't taken it: the user stopped
     /// or gave up on a message that may still wait there, and nothing should run it behind their
     /// back. Answers once asked; what became of it shows in the session.
-    fn withdraw(&self, session: &SessionId, message: &MessageRef) -> impl Future<Output = Result<()>> + Send {
-        let _ = (session, message);
-        async { Err(unsupported(self.id(), "withdrawing messages")) }
-    }
+    fn withdraw(&self, session: &SessionId, message: &MessageRef) -> impl Future<Output = Result<()>> + Send;
 
     /// Drop `message` and everything after it from the session's history, leaving files alone.
     /// See [`Capabilities::rewind`].
-    fn rewind(&self, session: &SessionId, message: &MessageRef) -> impl Future<Output = Result<()>> + Send {
-        let _ = (session, message);
-        async { Err(unsupported(self.id(), "rewinding")) }
-    }
+    fn rewind(&self, session: &SessionId, message: &MessageRef) -> impl Future<Output = Result<()>> + Send;
 
     // Sidebar & thread management. Every harness has sessions it can title, copy and delete, so
     // these are methods; one that can't says so instead of pretending.
 
     /// Delete the session and everything the backend keeps for it.
-    fn delete_session(&self, session: &SessionId) -> impl Future<Output = Result<()>> + Send {
-        let _ = session;
-        async { Err(unsupported(self.id(), "deleting sessions")) }
-    }
+    fn delete_session(&self, session: &SessionId) -> impl Future<Output = Result<()>> + Send;
 
     /// A new session with `session`'s history up to `at`. Fails rather than guess when the session
     /// holds messages `at` doesn't name.
-    fn fork_session(
-        &self,
-        session: &SessionId,
-        at: ForkPoint,
-    ) -> impl Future<Output = Result<Forked>> + Send {
-        let _ = (session, at);
-        async { Err(unsupported(self.id(), "forking sessions")) }
-    }
+    fn fork_session(&self, session: &SessionId, at: ForkPoint)
+    -> impl Future<Output = Result<Forked>> + Send;
 
     /// Tell the backend the session's title, so its own titling doesn't replace the user's.
-    fn set_title(&self, session: &SessionId, title: &str) -> impl Future<Output = Result<()>> + Send {
-        let _ = (session, title);
-        async { Err(unsupported(self.id(), "session titles")) }
-    }
+    fn set_title(&self, session: &SessionId, title: &str) -> impl Future<Output = Result<()>> + Send;
 
     /// A short title for the session, written by its model from the conversation so far.
-    fn generate_title(&self, session: &SessionId) -> impl Future<Output = Result<String>> + Send {
-        let _ = session;
-        async { Err(unsupported(self.id(), "generating titles")) }
-    }
+    fn generate_title(&self, session: &SessionId) -> impl Future<Output = Result<String>> + Send;
 
     // Git actions
 
@@ -599,10 +561,7 @@ pub trait Backend: Send + Sync + 'static {
         session: &SessionId,
         prompt: &str,
         model: Option<&str>,
-    ) -> impl Future<Output = Result<String>> + Send {
-        let _ = (session, prompt, model);
-        async { Err(unsupported(self.id(), "generating text")) }
-    }
+    ) -> impl Future<Output = Result<String>> + Send;
 
     // Hub core
 
@@ -617,24 +576,16 @@ pub trait Backend: Send + Sync + 'static {
         &self,
         session: &SessionId,
         context: Option<&ftll_protocol::hub::Context>,
-    ) -> impl Future<Output = Result<()>> + Send {
-        let _ = (session, context);
-        async { Err(unsupported(self.id(), "session context")) }
-    }
+    ) -> impl Future<Output = Result<()>> + Send;
 
     // Settings and providers. Every harness has model providers and logins, so these are
     // methods; one that can't list or change them says so.
 
     /// The providers the harness knows, whether each is signed in, and its models.
-    fn providers(&self) -> impl Future<Output = Result<Providers>> + Send {
-        async { Err(unsupported(self.id(), "listing providers")) }
-    }
+    fn providers(&self) -> impl Future<Output = Result<Providers>> + Send;
 
     /// One step of the harness's own sign-in flow. Credentials stay in the harness's store.
-    fn sign_in(&self, step: SignInStep) -> impl Future<Output = Result<SignInOutcome>> + Send {
-        let _ = step;
-        async { Err(unsupported(self.id(), "signing in to providers")) }
-    }
+    fn sign_in(&self, step: SignInStep) -> impl Future<Output = Result<SignInOutcome>> + Send;
 
     /// Use or remove one of a provider's accounts. Only ever on the user's word.
     fn account(
@@ -642,40 +593,184 @@ pub trait Backend: Send + Sync + 'static {
         provider: &str,
         account: &str,
         action: ftll_protocol::provider::AccountAction,
-    ) -> impl Future<Output = Result<()>> + Send {
-        let _ = (provider, account, action);
-        async { Err(unsupported(self.id(), "provider accounts")) }
-    }
+    ) -> impl Future<Output = Result<()>> + Send;
 
     // BYOK (K1)
     /// One operation on the harness's credential store ([`Capabilities::credentials`]). Values
     /// pass through and are never logged.
-    fn credentials(&self, op: CredentialOp) -> impl Future<Output = Result<CredentialAnswer>> + Send {
-        let _ = op;
-        async { Err(unsupported(self.id(), "credentials")) }
-    }
+    fn credentials(&self, op: CredentialOp) -> impl Future<Output = Result<CredentialAnswer>> + Send;
 
     // Thread transfer (H9). Every harness keeps sessions a thread can take along, or at least
     // start afresh with a brief, so these are methods; one that can't says so.
 
     /// The session whole, in the harness's own format, for [`Backend::import_session`] on another
     /// machine ([`Capabilities::session_transfer`]).
-    fn export_session(&self, session: &SessionId) -> impl Future<Output = Result<Vec<u8>>> + Send {
-        let _ = session;
-        async { Err(unsupported(self.id(), "exporting sessions")) }
-    }
+    fn export_session(&self, session: &SessionId) -> impl Future<Output = Result<Vec<u8>>> + Send;
 
     /// A session from another machine: the exported one when it can be imported, else a fresh one
     /// whose agent gets the brief as standing instructions. Importing the same export again gives
     /// the same session.
-    fn import_session(&self, request: ImportSession) -> impl Future<Output = Result<ImportedSession>> + Send {
-        let _ = request;
-        async { Err(unsupported(self.id(), "importing sessions")) }
-    }
+    fn import_session(&self, request: ImportSession) -> impl Future<Output = Result<ImportedSession>> + Send;
 }
 
-fn unsupported(backend: &'static str, feature: &'static str) -> BackendError {
+/// For [`unsupported!`]: its signatures name protocol types from any crate.
+#[doc(hidden)]
+pub use ftll_protocol as __protocol;
+
+/// The error a backend gives for a feature it lacks.
+pub fn unsupported(backend: &'static str, feature: &'static str) -> BackendError {
     BackendError::Unsupported { backend, feature }
+}
+
+/// A message id for a backend with no format of its own: `msg_` and 32 hex digits.
+pub fn message_ref() -> MessageRef {
+    MessageRef(format!("msg_{}", uuid_like()))
+}
+
+/// [`Backend`] methods a backend can't do, named one by one inside its `impl Backend`: each
+/// answers [`BackendError::Unsupported`] (`version` answers that it reports none). Naming them
+/// is the point: a method added to the trait later breaks every backend's build until each says
+/// what it does with it.
+///
+/// ```ignore
+/// impl Backend for Mine {
+///     // …the methods it does…
+///     ftll_backend::unsupported!(compact, rewind, export_session, import_session);
+/// }
+/// ```
+#[macro_export]
+macro_rules! unsupported {
+    ($($method:ident),+ $(,)?) => {
+        $($crate::unsupported!(@one $method);)+
+    };
+    (@one version) => {
+        async fn version(&self) -> $crate::Result<String> {
+            Err($crate::BackendError::Other("this backend reports no version".into()))
+        }
+    };
+    (@one models) => {
+        async fn models(&self, _directory: &str) -> $crate::Result<$crate::Models> {
+            Err($crate::unsupported(self.id(), "listing models"))
+        }
+    };
+    (@one configure) => {
+        async fn configure(&self, _session: &$crate::SessionId, _config: $crate::SessionConfig) -> $crate::Result<()> {
+            Err($crate::unsupported(self.id(), "changing a session's model"))
+        }
+    };
+    (@one commands) => {
+        async fn commands(&self, _directory: &str) -> $crate::Result<Vec<$crate::__protocol::SlashCommand>> {
+            Err($crate::unsupported(self.id(), "slash commands"))
+        }
+    };
+    (@one usage_limits) => {
+        async fn usage_limits(
+            &self,
+            _directory: &str,
+        ) -> $crate::Result<Option<$crate::__protocol::composer::UsageLimits>> {
+            Err($crate::unsupported(self.id(), "usage limits"))
+        }
+    };
+    (@one run_command) => {
+        async fn run_command(
+            &self,
+            _session: &$crate::SessionId,
+            _run: &$crate::__protocol::RunId,
+            _name: &str,
+            _arguments: &str,
+        ) -> $crate::Result<()> {
+            Err($crate::unsupported(self.id(), "slash commands"))
+        }
+    };
+    (@one compact) => {
+        async fn compact(&self, _session: &$crate::SessionId, _run: &$crate::__protocol::RunId) -> $crate::Result<()> {
+            Err($crate::unsupported(self.id(), "compacting"))
+        }
+    };
+    (@one withdraw) => {
+        async fn withdraw(&self, _session: &$crate::SessionId, _message: &$crate::MessageRef) -> $crate::Result<()> {
+            Err($crate::unsupported(self.id(), "withdrawing messages"))
+        }
+    };
+    (@one rewind) => {
+        async fn rewind(&self, _session: &$crate::SessionId, _message: &$crate::MessageRef) -> $crate::Result<()> {
+            Err($crate::unsupported(self.id(), "rewinding"))
+        }
+    };
+    (@one delete_session) => {
+        async fn delete_session(&self, _session: &$crate::SessionId) -> $crate::Result<()> {
+            Err($crate::unsupported(self.id(), "deleting sessions"))
+        }
+    };
+    (@one fork_session) => {
+        async fn fork_session(&self, _session: &$crate::SessionId, _at: $crate::ForkPoint) -> $crate::Result<$crate::Forked> {
+            Err($crate::unsupported(self.id(), "forking sessions"))
+        }
+    };
+    (@one set_title) => {
+        async fn set_title(&self, _session: &$crate::SessionId, _title: &str) -> $crate::Result<()> {
+            Err($crate::unsupported(self.id(), "session titles"))
+        }
+    };
+    (@one generate_title) => {
+        async fn generate_title(&self, _session: &$crate::SessionId) -> $crate::Result<String> {
+            Err($crate::unsupported(self.id(), "generating titles"))
+        }
+    };
+    (@one generate_text) => {
+        async fn generate_text(
+            &self,
+            _session: &$crate::SessionId,
+            _prompt: &str,
+            _model: Option<&str>,
+        ) -> $crate::Result<String> {
+            Err($crate::unsupported(self.id(), "generating text"))
+        }
+    };
+    (@one set_context) => {
+        async fn set_context(
+            &self,
+            _session: &$crate::SessionId,
+            _context: Option<&$crate::__protocol::hub::Context>,
+        ) -> $crate::Result<()> {
+            Err($crate::unsupported(self.id(), "session context"))
+        }
+    };
+    (@one providers) => {
+        async fn providers(&self) -> $crate::Result<$crate::Providers> {
+            Err($crate::unsupported(self.id(), "listing providers"))
+        }
+    };
+    (@one sign_in) => {
+        async fn sign_in(&self, _step: $crate::SignInStep) -> $crate::Result<$crate::SignInOutcome> {
+            Err($crate::unsupported(self.id(), "signing in to providers"))
+        }
+    };
+    (@one account) => {
+        async fn account(
+            &self,
+            _provider: &str,
+            _account: &str,
+            _action: $crate::__protocol::provider::AccountAction,
+        ) -> $crate::Result<()> {
+            Err($crate::unsupported(self.id(), "provider accounts"))
+        }
+    };
+    (@one credentials) => {
+        async fn credentials(&self, _op: $crate::CredentialOp) -> $crate::Result<$crate::CredentialAnswer> {
+            Err($crate::unsupported(self.id(), "credentials"))
+        }
+    };
+    (@one export_session) => {
+        async fn export_session(&self, _session: &$crate::SessionId) -> $crate::Result<Vec<u8>> {
+            Err($crate::unsupported(self.id(), "exporting sessions"))
+        }
+    };
+    (@one import_session) => {
+        async fn import_session(&self, _request: $crate::ImportSession) -> $crate::Result<$crate::ImportedSession> {
+            Err($crate::unsupported(self.id(), "importing sessions"))
+        }
+    };
 }
 
 /// 32 hex digits from the clock and a counter: unique within a process, for backends with no id
@@ -693,4 +788,97 @@ fn uuid_like() -> String {
     )]
     let nanos = nanos as u64;
     format!("{nanos:016x}{:016x}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A backend that can only start sessions: every other method is named as unsupported, which
+    /// compiles only while [`unsupported!`] covers every method that may be left out.
+    struct Bare;
+
+    impl Backend for Bare {
+        fn id(&self) -> &'static str {
+            "bare"
+        }
+
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::default()
+        }
+
+        async fn start_session(&self, _request: StartSession) -> Result<SessionId> {
+            Ok(SessionId("s".into()))
+        }
+
+        async fn send(&self, _: &SessionId, _: &RunId, _: &MessageRef, _: Prompt) -> Result<()> {
+            Ok(())
+        }
+
+        fn new_message_ref(&self) -> MessageRef {
+            message_ref()
+        }
+
+        async fn interrupt(&self, _: &SessionId, _: &RunId) -> Result<()> {
+            Ok(())
+        }
+
+        async fn answer_approval(&self, _: &SessionId, _: &ApprovalId, _: ApprovalDecision) -> Result<()> {
+            Ok(())
+        }
+
+        async fn answer_question(&self, _: &SessionId, _: &ApprovalId, _: Option<Answers>) -> Result<()> {
+            Ok(())
+        }
+
+        async fn prepare_session(&self, _: &SessionId) -> Result<()> {
+            Ok(())
+        }
+
+        crate::unsupported!(
+            version,
+            models,
+            configure,
+            commands,
+            usage_limits,
+            run_command,
+            compact,
+            withdraw,
+            rewind,
+            delete_session,
+            fork_session,
+            set_title,
+            generate_title,
+            generate_text,
+            set_context,
+            providers,
+            sign_in,
+            account,
+            credentials,
+            export_session,
+            import_session,
+        );
+    }
+
+    #[tokio::test]
+    async fn a_method_named_unsupported_says_which_feature_and_backend() {
+        let bare = Bare;
+        let session = SessionId("s".into());
+        assert!(matches!(
+            bare.compact(&session, &RunId("r".into())).await,
+            Err(BackendError::Unsupported {
+                backend: "bare",
+                feature: "compacting"
+            })
+        ));
+        assert!(matches!(
+            bare.usage_limits("/tmp").await,
+            Err(BackendError::Unsupported {
+                feature: "usage limits",
+                ..
+            })
+        ));
+        assert!(matches!(bare.version().await, Err(BackendError::Other(_))));
+        assert!(bare.new_message_ref().0.starts_with("msg_"));
+    }
 }

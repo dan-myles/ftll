@@ -56,6 +56,34 @@ impl Backend for Encoding {
     async fn prepare_session(&self, _: &SessionId) -> Result<()> {
         Ok(())
     }
+
+    fn new_message_ref(&self) -> ftll_backend::MessageRef {
+        ftll_backend::message_ref()
+    }
+
+    ftll_backend::unsupported!(
+        version,
+        models,
+        configure,
+        commands,
+        usage_limits,
+        run_command,
+        compact,
+        withdraw,
+        rewind,
+        delete_session,
+        fork_session,
+        set_title,
+        generate_title,
+        generate_text,
+        set_context,
+        providers,
+        sign_in,
+        account,
+        credentials,
+        export_session,
+        import_session
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -130,6 +130,33 @@ impl Backend for Mock {
     async fn rewind(&self, _: &SessionId, _: &MessageRef) -> Result<()> {
         Ok(())
     }
+
+    fn new_message_ref(&self) -> ftll_backend::MessageRef {
+        ftll_backend::message_ref()
+    }
+
+    ftll_backend::unsupported!(
+        version,
+        models,
+        configure,
+        commands,
+        usage_limits,
+        run_command,
+        compact,
+        withdraw,
+        delete_session,
+        fork_session,
+        set_title,
+        generate_title,
+        generate_text,
+        set_context,
+        providers,
+        sign_in,
+        account,
+        credentials,
+        export_session,
+        import_session
+    );
 }
 
 struct Setup {
