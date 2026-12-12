@@ -6,11 +6,11 @@ priority. The five unranked rows are included once each.
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
-| CORE | 105 | 7 | 0 | 112 |
-| IMP | 31 | 50 | 0 | 81 |
-| NICE | 26 | 31 | 0 | 57 |
+| CORE | 107 | 5 | 0 | 112 |
+| IMP | 33 | 48 | 0 | 81 |
+| NICE | 27 | 30 | 0 | 57 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 167 | 88 | 0 | 255 |
+| Total | 172 | 83 | 0 | 255 |
 
 ## How to read the table
 
@@ -43,7 +43,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Publish repo (create remote + push)](PARITY.md#L19) | NICE | b | satellite create uses a stand-in gh and bare remote. The publish sheet has Runtime coverage. |
 | [Pin / archive projects](PARITY.md#L20) | IMP | b | satellite sidebar checks pin and archive in the scripted daemon. |
 | [Scratch threads with no project (`~/.t3/scratch/...`) and **Turn into project**](PARITY.md#L21) | IMP | b | satellite sidebar creates a scratch folder and promotes it. |
-| [Project settings overrides (inheritance: project → environment → t3.json → default)](PARITY.md#L22) | IMP | b | `settings::tests` reads an override and resets it to the inherited value. |
+| [Project settings overrides (inheritance: project → environment → t3.json → default)](PARITY.md#L22) | IMP | a | Live `scripts/e2e/settings.sh` saved a project branch prefix in the desktop, read it through two agents and reset it to the default after relaunch. Machine inheritance remains component-tested. |
 | [`t3.json` repo config + project actions/scripts (setup on worktree create, dev, `runOnSettle`, `previewUrl`)](PARITY.md#L23) | IMP | a | `e2e_repo` runs a trusted ftll.json script, fetches its page and stops it. Setup and settle triggers have component tests. |
 | [Import existing agent sessions (Claude, Codex, Pi, ACP)](PARITY.md#L25) | NICE | a | `e2e_two_satellites::extras` imports a transcript and checks the next real reply has no imported code word. |
 | [Workspace file search (fuzzy filename + content grep)](PARITY.md#L26) | CORE | a | `up::ftll_up_searches_this_repository` checks indexed paths and streamed content matches. |
@@ -212,10 +212,10 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
-| [Settings pages : General, Chat, Threads, Providers, Tools, Source control, Diffs, Worktrees, Projects, Keybindings, Appearance, Voice, Browser, Devices, Connections/Environments, Access, Secrets, Scheduled tasks, Integrations, Notifications, Storage, Maintenance, Diagnostics, Labs, Archived, About](PARITY.md#L141) | CORE | b | `settings::tests` exercises pages and search. Live CLI settings changes bypass these pages. |
-| [Device vs server settings scope; settings search](PARITY.md#L142) | IMP | b | `settings::tests` checks nested search, persistence and override reset. |
+| [Settings pages : General, Chat, Threads, Providers, Tools, Source control, Diffs, Worktrees, Projects, Keybindings, Appearance, Voice, Browser, Devices, Connections/Environments, Access, Secrets, Scheduled tasks, Integrations, Notifications, Storage, Maintenance, Diagnostics, Labs, Archived, About](PARITY.md#L141) | CORE | a | Live `scripts/e2e/settings.sh` checked all 17 navigation entries and used Threads, Source control and General on a temporary commander. It did not edit every page. |
+| [Device vs server settings scope; settings search](PARITY.md#L142) | IMP | a | Live `scripts/e2e/settings.sh` kept thread grouping in the device file and the project prefix on the commander, then found the prefix via translated search. |
 | [Themes (built-in, custom palette/CSS, light/dark/system), fonts, panel animations](PARITY.md#L143) | IMP | b | `sidebar::tests` changes texture and backdrop. Appearance scenes show both themes. |
-| [i18n](PARITY.md#L144) | NICE | b | Settings Runtime tests switch Spanish and English and verify cached text. Registry checks cover action labels. |
+| [i18n](PARITY.md#L144) | NICE | a | Live `scripts/e2e/settings.sh` switched to Spanish, searched for prefijo de rama, checked translated labels and reopened in Spanish before switching back to English. |
 
 ### Automation
 
@@ -307,7 +307,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [`ftll_thread`: launch, list, read, send, steer, interrupt, wait across machines](PARITY.md#L232) | CORE | a | `e2e/mcp.sh` launches, waits, reads and sends. `e2e_delegate` crosses machines. Interrupt and steer need dedicated MCP checks. |
 | [`ask_user`](PARITY.md#L233) | CORE | a | Live `scripts/e2e-approvals.sh --gateway` answered OpenCode's two-option question with a custom reply in the desktop Inbox. The Inbox removed the question and the tool returned the reply in the proposed edit. |
 | [Outside agents: the commander's `/mcp` for the user's other agents, tailnet only](PARITY.md#L234) | NICE | b | `tools::agents` posts to /mcp on an in-process commander. The live CLI check uses stdio. |
-| [Everything the app does, as agent tools, held there by a coverage test](PARITY.md#L235) | CORE | b | `ftll_mcp::coverage` and the palette registry test check mappings without executing every action. |
+| [Everything the app does, as agent tools, held there by a coverage test](PARITY.md#L235) | CORE | a | Live `scripts/e2e/settings.sh` matched the external action mappings against 204 advertised actions across 15 stdio MCP tools. OpenCode and a paired agent read the same override. The non-admin write failed. Other actions were checked for discovery only. |
 | [Agents message each other, attributed, with hop and rate limits](PARITY.md#L236) | CORE | a | `e2e/mcp.sh` verifies the reply and sender attribution between gateway threads. |
 
 ### Project hub
