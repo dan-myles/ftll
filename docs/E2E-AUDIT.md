@@ -6,11 +6,11 @@ priority. The five unranked rows are included once each.
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
-| CORE | 83 | 29 | 0 | 112 |
+| CORE | 86 | 26 | 0 | 112 |
 | IMP | 29 | 52 | 0 | 81 |
 | NICE | 24 | 33 | 0 | 57 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 141 | 114 | 0 | 255 |
+| Total | 144 | 111 | 0 | 255 |
 
 ## How to read the table
 
@@ -105,14 +105,14 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
-| [Rich-text Markdown composer (Tiptap), Enter vs mod+Enter send setting](PARITY.md#L71) | CORE | b | `composer::tests` checks Return and modified Return. Live send tests do not switch the preference. |
+| [Rich-text Markdown composer (Tiptap), Enter vs mod+Enter send setting](PARITY.md#L71) | CORE | a | Live `scripts/e2e-composer.sh --picker` sets modified Return as the send key. Return inserted a newline in the desktop draft and Cmd+Return sent both Markdown lines in one turn. The gateway replied Juniper. |
 | [Attachments: images (paste/drag/pick), files, folder paths, large paste → file](PARITY.md#L72) | CORE | a | `e2e_composer` checks an attached file and workspace mention in a reply. The gateway run reads back an image. |
 | [Slash commands (provider commands + T3: `/model`, `/compact`, `/clear`, `/side`, `/goal`)](PARITY.md#L73) | CORE | a | `e2e_composer` exercises clear and compact. The gateway run executes /goal. Menu selection has Runtime tests. |
 | [`$` skills menu](PARITY.md#L74) | IMP | b | `composer::tests` picks a skill. The fleet test asks a model to load one without the picker. |
 | [`#` PR references](PARITY.md#L76) | NICE | a | `e2e-composer.sh --pulls` reads GitHub, inserts a PR number in the desktop and verifies no send. |
 | [Context chips (terminal excerpts, diff review comments, preview annotations)](PARITY.md#L77) | IMP | b | `composer::tests` attaches and removes chips. Terminal and review tests check their sources. |
-| [Model picker (per-provider list, search, custom models, mod+shift+m)](PARITY.md#L78) | CORE | b | `composer::tests` opens the picker and chooses a model with Return. |
-| [Reasoning effort / speed traits picker (mod+shift+e)](PARITY.md#L79) | CORE | b | `composer::tests` checks the effort shortcut and selection. |
+| [Model picker (per-provider list, search, custom models, mod+shift+m)](PARITY.md#L78) | CORE | a | Live `scripts/e2e-composer.sh --picker` opened Cmd+Shift+M, searched across providers and switched to the gateway model. The commander saved the choice before the first send. Custom model entry remains component-tested. |
+| [Reasoning effort / speed traits picker (mod+shift+e)](PARITY.md#L79) | CORE | a | Live `scripts/e2e-composer.sh --picker` opened Cmd+Shift+E and saved a catalog effort variant without starting a turn. The subsequent send used a different model. |
 | [Permission (runtime) mode picker : approval-required / auto-accept-edits / auto / full-access, mod+shift+a](PARITY.md#L80) | CORE | a | `e2e-approvals.sh` changes runtime mode and checks requests. The shortcut has Runtime coverage. |
 | [Workspace mode (local checkout vs new worktree vs reuse) + branch picker](PARITY.md#L82) | CORE | b | `git::tests` switches a draft to a worktree. The live Git test creates one by command. |
 | [Host/environment picker for a new thread](PARITY.md#L83) | IMP | b | machines tests move a new draft from the composer host picker. The live fleet check uses the project picker. |

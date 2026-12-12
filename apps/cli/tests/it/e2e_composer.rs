@@ -1246,3 +1246,117 @@ async fn the_app_reviews_a_merged_pull_without_posting() {
         "Saved search opened dan-myles/ftll #186. OpenCode wrote a guide, Open diff reached Files. No thread runs or queued messages."
     );
 }
+
+/// Configure a model with variants without sending it any data. Switch to
+/// the gateway for the turn and check how the saved Return preference behaves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, the gateway and a catalog model with effort variants"]
+async fn choose_effort_then_send_multiline_markdown_on_the_gateway() {
+    use serde_json::json;
+
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut client, project, gateway) = gateway_project(data.path(), folder.path()).await;
+    let Reply::Models { models, .. } = client
+        .command(Command::ModelList {
+            project: project.id.clone(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("models")
+    };
+    let choice = models
+        .iter()
+        .find(|m| !m.variants.is_empty() && m.id != gateway)
+        .expect("a second model with effort variants");
+    let variant = &choice.variants[0];
+    let thread = new_thread_on(&mut client, &project, &choice.id).await;
+    let key = format!("thread-{}", thread.id);
+    let script = json!([
+        {"t":0.1,"key":key,"wait_s":60},
+        {"t":0.2,"type":"move","key":"effort-chip","wait_s":60},
+        {"t":0.3,"type":"key","name":"e","cmd":true,"shift":true},
+        {"t":0.4,"type":"move","key":format!("effort-{variant}"),"wait_s":60},
+        {"t":0.5,"type":"mark","name":"before"},
+        {"t":0.6,"key":format!("effort-{variant}")},
+        {"t":0.7,"type":"key","name":"m","cmd":true,"shift":true},
+        {"t":0.8,"focus_key":"model-search","wait_s":60},
+        {"t":0.9,"type":"type","text":gateway,"every":0.002},
+        {"t":1.1,"type":"move","key":format!("model-{gateway}"),"wait_s":60},
+        {"t":1.2,"type":"mark","name":"after"}
+    ]);
+    let (efforts, filtered) = run_desktop(data.path(), up.1, script).await;
+    assert!(efforts.iter().any(|e| e["key"] == "effort-Default"));
+    assert!(filtered.iter().any(|e| e["key"] == "picker-provider-e2e-gateway"));
+    assert!(
+        !filtered
+            .iter()
+            .any(|e| e["key"] == format!("model-{}", choice.id))
+    );
+    let saved = snapshot(&mut up.connect().await, &thread.id).await;
+    assert_eq!(saved.thread.variant.as_ref(), Some(variant));
+    assert!(saved.runs.is_empty());
+    println!(
+        "Selected {variant} on {}. The model search narrowed the catalog to {gateway}.",
+        choice.id
+    );
+
+    std::fs::write(
+        data.path().join("prefs.json"),
+        r#"{"composer":{"send_key":"mod_enter"}}"#,
+    )
+    .unwrap();
+    let script = json!([
+        {"t":0.1,"key":key,"wait_s":60},
+        {"t":0.2,"type":"move","key":"effort-chip","wait_s":60},
+        {"t":0.3,"type":"key","name":"m","cmd":true,"shift":true},
+        {"t":0.4,"focus_key":"model-search","wait_s":60},
+        {"t":0.5,"type":"type","text":gateway,"every":0.002},
+        {"t":0.7,"key":format!("model-{gateway}"),"wait_s":60},
+        {"t":0.8,"type":"mark","name":"before"},
+        {"t":0.9,"focus_key":"composer-input","wait_s":60},
+        {"t":1.0,"type":"mark","name":"after"}
+    ]);
+    run_desktop(data.path(), up.1, script).await;
+    let saved = snapshot(&mut up.connect().await, &thread.id).await;
+    assert_eq!(saved.thread.model.as_ref(), Some(&gateway));
+    assert!(saved.runs.is_empty());
+    let script = json!([
+        {"t":0.1,"key":key,"wait_s":60},
+        {"t":0.2,"type":"move","key":"transcript-empty","wait_s":60},
+        {"t":0.3,"focus_key":"composer-input","wait_s":60},
+        {"t":0.9,"type":"type","text":"# Test","every":0.003},
+        {"t":1.0,"type":"key","name":"Enter"},
+        {"t":1.1,"type":"type","text":"Reply with just Juniper.","every":0.003},
+        {"t":1.3,"type":"mark","name":"before"},
+        {"t":1.4,"type":"key","name":"Enter","cmd":true},
+        {"t":1.5,"type":"move","key":"transcript-items","wait_s":60},
+        {"t":1.6,"type":"mark","name":"after"}
+    ]);
+    let (draft, sent) = run_desktop(data.path(), up.1, script).await;
+    let expected = "# Test\nReply with just Juniper.";
+    assert!(
+        draft
+            .iter()
+            .any(|e| e["key"] == "composer-input" && e["text"] == expected)
+    );
+    assert!(
+        sent.iter()
+            .any(|e| e["key"] == "composer-input" && e["text"].as_str().unwrap_or_default().is_empty())
+    );
+    let result = watch(&mut client, 1).await.expect("a gateway turn");
+    let [(users, answer, outcome)] = result.runs.as_slice() else {
+        panic!("one turn")
+    };
+    assert_eq!(users, &[expected]);
+    assert_eq!(*outcome, Some(RunOutcome::Completed));
+    assert!(answer.contains("Juniper"), "{answer}");
+    let saved = snapshot(&mut up.connect().await, &thread.id).await;
+    assert_eq!(saved.thread.model, Some(gateway));
+    assert_eq!(saved.runs.len(), 1);
+    assert!(saved.queue.is_empty());
+    println!(
+        "Return inserted a newline. Modified Return sent one Markdown message and the gateway replied Juniper."
+    );
+}

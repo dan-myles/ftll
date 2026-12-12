@@ -5,14 +5,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 opencode --version
+export FTLL_KEYCHAIN=file
+picker=choose_effort_then_send_multiline_markdown_on_the_gateway
 case "${1:-}" in
+    --picker) check="e2e_composer::$picker" ;;
     --gateway) check=e2e_composer::the_composer_gaps_on_the_gateway ;;
     --move) check=routing::the_app_moves_after_each_accepted_send ;;
     --pulls) check=e2e_composer::the_app_inserts_a_real_pull_reference_without_sending ;;
     --review) check=e2e_composer::the_app_reviews_a_merged_pull_without_posting ;;
     *)
         # Run the gateway checks by default when this machine has the test account.
-        skip=(--skip the_app_inserts_a_real_pull_reference_without_sending --skip the_app_reviews_a_merged_pull_without_posting)
+        skip=(--skip "$picker" --skip the_app_inserts_a_real_pull_reference_without_sending --skip the_app_reviews_a_merged_pull_without_posting)
         if [[ -f "$HOME/.ftll-coord/secrets/e2e-gateway.env" ]]; then
             cargo build -p ftll-desktop -p ftll-cli
         else
