@@ -348,8 +348,11 @@ impl Inner {
                 // Another commander: nothing the old one said holds.
                 s.deselect();
                 s.store = ftll_client::Store::default();
+                s.first_contact = home::FirstContact::New;
                 s.sidebar.tabs.clear();
             }
+            s.machines.fixed_commander = window_config.launch.is_none() && window_config.remote.is_none();
+            s.machines.commander_route = Some(home::route(&window_config));
             s.windows.connect(window_config);
             match started {
                 Ok(client) => s.outbox = Some(Arc::new(client)),

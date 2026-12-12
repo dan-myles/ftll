@@ -62,6 +62,11 @@ pub trait Outbox: Send + Sync {
         let _ = (id, delivery);
         self.send(command);
     }
+    /// Interrupt the current dial, backoff or stalled subscription. A test outbox
+    /// without a connection cannot retry.
+    fn reconnect(&self) -> bool {
+        false
+    }
     /// Follow a thread's transcript until [`Outbox::unwatch`].
     fn watch(&self, thread: ThreadId);
     fn unwatch(&self, thread: ThreadId);
@@ -164,6 +169,7 @@ enum Op {
 /// A handle to a running connection. Dropping every handle closes it.
 #[derive(Clone)]
 pub struct Client {
+    retry: mpsc::Sender<()>,
     ops: mpsc::UnboundedSender<Op>,
     /// Dropped with the last handle, which stops the connection wherever it is.
     _alive: Arc<oneshot::Sender<()>>,
@@ -177,6 +183,7 @@ impl Client {
     /// Connects on a background thread and reports through `on_update` from that thread.
     pub fn start(config: ClientConfig, on_update: impl Fn(Update) + Send + 'static) -> std::io::Result<Self> {
         let (ops, rx) = mpsc::unbounded_channel();
+        let (retry, retries) = mpsc::channel(1);
         let (alive, stop) = oneshot::channel();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -188,11 +195,12 @@ impl Client {
             // frame, and waking a task is a queue push where waking `block_on` is a driver unpark.
             .spawn(move || {
                 runtime.block_on(async move {
-                    let _ = tokio::spawn(run(config, rx, stop, sink)).await;
+                    let _ = tokio::spawn(run(config, rx, stop, retries, sink)).await;
                 })
             })?;
         Ok(Self {
             ops,
+            retry,
             _alive: Arc::new(alive),
         })
     }
@@ -230,6 +238,13 @@ impl Client {
 }
 
 impl Outbox for Client {
+    fn reconnect(&self) -> bool {
+        match self.retry.try_send(()) {
+            Ok(()) | Err(mpsc::error::TrySendError::Full(())) => true,
+            Err(mpsc::error::TrySendError::Closed(())) => false,
+        }
+    }
+
     // Files panel
     fn grep(&self, scope: Scope, query: GrepQuery) -> Option<RequestId> {
         let id = new_request_id();
@@ -287,6 +302,7 @@ async fn run(
     config: ClientConfig,
     ops: mpsc::UnboundedReceiver<Op>,
     mut stop: oneshot::Receiver<()>,
+    mut retries: mpsc::Receiver<()>,
     sink: Sink,
 ) {
     let launched = Arc::new(AtomicBool::new(false));
@@ -324,12 +340,25 @@ async fn run(
         let reconnect = Reconnect::new(dialer.clone(), link.clone()).backoff(BACKOFF);
         let report = report(reconnect.status(), sink.clone());
         tokio::pin!(report);
+        // Let Reconnect close a live link before redialling. Keep the session,
+        // including the cursors and the ids of every unanswered command.
+        let mut retry = false;
+        let shutdown = async {
+            tokio::select! {
+                _ = &mut stop => {},
+                request = retries.recv() => retry = request.is_some(),
+            }
+        };
         let stopped = tokio::select! {
             biased;
             _ = &mut report => unreachable!("reporting never ends"),
-            stopped = reconnect.run(&mut session, &cursor, async { let _ = (&mut stop).await; }) => stopped,
+            stopped = reconnect.run(&mut session, &cursor, shutdown) => stopped,
         };
         match stopped {
+            Stopped::Shutdown if retry => {
+                session.links.send_replace(None);
+                continue;
+            }
             Stopped::Shutdown => return,
             Stopped::Refused(refusal) => {
                 emit(
@@ -341,6 +370,7 @@ async fn run(
                 tokio::select! {
                     _ = &mut stop => return,
                     _ = tokio::time::sleep(REFUSED_WAIT) => {}
+                    _ = retries.recv() => {}
                 }
             }
         }

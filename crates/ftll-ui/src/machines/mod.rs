@@ -80,6 +80,9 @@ pub struct Machines {
     /// The last thing that went wrong, said on the screen.
     pub error: Option<String>,
     pub connector: Option<Arc<dyn Connector + Send + Sync>>,
+    /// Transport and public target, never a pairing link or credentials.
+    pub(crate) commander_route: Option<String>,
+    pub(crate) fixed_commander: bool,
     // Dogfood follow-ups (F3)
     /// Who can reach the commander.
     pub reach: reach::Reach,

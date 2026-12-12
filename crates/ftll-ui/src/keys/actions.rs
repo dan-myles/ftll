@@ -145,7 +145,7 @@ const THREADS: &[Action] = &[
         "Add project",
         Group::Threads,
         &[],
-        None,
+        Some("shellReady"),
         |_, tx| crate::sidebar::choose_project(tx),
     ),
     action(

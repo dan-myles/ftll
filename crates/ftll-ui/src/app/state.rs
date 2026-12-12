@@ -13,6 +13,7 @@ use crate::composer::{self, Composer};
 #[derive(Default)]
 pub struct State {
     pub store: Store,
+    pub(crate) first_contact: crate::home::FirstContact,
     /// `None` until connected (and always in headless scenes).
     pub outbox: Option<Arc<dyn Outbox>>,
     pub selected: Option<ThreadId>,

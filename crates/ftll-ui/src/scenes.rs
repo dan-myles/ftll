@@ -11,6 +11,7 @@ use crate::app::State;
 
 // Sidebar & thread management
 mod sidebar;
+mod states;
 pub use sidebar::statuses as sidebar_statuses;
 // Design hill-climb: the benchmark scene, judged at `hill::WINDOW`.
 pub mod hill;
@@ -53,6 +54,8 @@ pub const SCENES: &[Scene] = &[
     ("ob-machines-pairing", crate::onboarding::scenes::machines_pairing),
     ("ob-done", crate::onboarding::scenes::done),
     ("empty", empty),
+    ("state-connecting", states::connecting),
+    ("state-unavailable", states::unavailable),
     // Pull requests (N3)
     ("pulls", crate::pulls::scenes::list),
     ("pulls-approved", crate::pulls::scenes::approved),

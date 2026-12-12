@@ -187,6 +187,7 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
 /// Runs at the start of every frame with the app clock in seconds. True when state changed.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     // Sidebar & thread management
+    let contact = crate::home::poll(s, now, tx);
     let sidebar = sidebar::poll(s, now, tx);
     // Transcript: finished image decodes.
     let thread = thread::poll(s, now, tx);
@@ -237,7 +238,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     // Self-update (U6): a failed fetch, or the new app opening.
     let app_update = crate::app_update::poll(s, tx);
-    links
+    contact
+        || links
         || windows
         || app_update
         || visuals
@@ -263,6 +265,14 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
 /// One line about the connection or the last failure, when there is something to say.
 fn banner(s: &State, th: &Theme) -> Option<El> {
     let message = match (&s.store.connection, &s.notice, &s.store.last_error) {
+        (Connection::Disconnected { .. }, _, _)
+            if s.store.shell.seq.is_none()
+                && s.selected.is_none()
+                && !s.sidebar.settings
+                && !s.machines.open =>
+        {
+            return None;
+        }
         (Connection::Disconnected { reason }, _, _) => reason.clone(),
         // Commander: a message for an offline machine, with its one action.
         _ if s.offline.unsent.is_some() => return crate::offline::banner(s, th),

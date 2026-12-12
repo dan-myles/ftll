@@ -19,6 +19,8 @@ pub enum Flag {
     MachinesOpen,
     /// The app is connected to its commander.
     Connected,
+    /// The commander has sent this window its first shell snapshot.
+    ShellReady,
     /// The app runs on macOS.
     IsMac,
     // Hub core
@@ -39,7 +41,7 @@ pub enum Flag {
 }
 
 impl Flag {
-    pub const ALL: [Flag; 15] = [
+    pub const ALL: [Flag; 16] = [
         Flag::ThreadOpen,
         Flag::ThreadRunning,
         Flag::ThreadWaiting,
@@ -48,6 +50,7 @@ impl Flag {
         Flag::SettingsOpen,
         Flag::MachinesOpen,
         Flag::Connected,
+        Flag::ShellReady,
         Flag::IsMac,
         Flag::SwarmOpen,
         Flag::SwarmOn,
@@ -69,6 +72,7 @@ impl Flag {
             Flag::SettingsOpen => "settingsOpen",
             Flag::MachinesOpen => "machinesOpen",
             Flag::Connected => "connected",
+            Flag::ShellReady => "shellReady",
             Flag::IsMac => "isMac",
             Flag::SwarmOpen => "swarmOpen",
             Flag::SwarmOn => "swarmOn",
@@ -123,6 +127,7 @@ impl Context {
             Flag::Connected,
             matches!(s.store.connection, ftll_client::Connection::Connected { .. }) && s.outbox.is_some(),
         );
+        set(Flag::ShellReady, s.store.shell.seq.is_some());
         set(Flag::IsMac, cfg!(target_os = "macos"));
         // Hub core
         let swarm = s.swarm_facts();

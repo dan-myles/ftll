@@ -12,6 +12,7 @@ use crate::view;
 struct Recorder {
     sent: Mutex<Vec<Command>>,
     watched: Mutex<Vec<ThreadId>>,
+    retries: Mutex<usize>,
 }
 
 impl Outbox for Recorder {
@@ -26,6 +27,11 @@ impl Outbox for Recorder {
     }
 
     fn unwatch(&self, _: ThreadId) {}
+
+    fn reconnect(&self) -> bool {
+        *self.retries.lock().unwrap() += 1;
+        true
+    }
 }
 
 fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
@@ -56,6 +62,37 @@ fn an_empty_app_says_how_to_start() {
         rt.find("add-project").is_some(),
         "the + beside Threads adds a project"
     );
+}
+
+#[test]
+fn a_pending_snapshot_never_offers_an_empty_project_list() {
+    let (mut rt, recorder) = runtime(|_| {});
+    rt.poll = Some(crate::app::poll);
+    rt.frame(0.0);
+    for step in 0..=6 {
+        rt.update(|s, _| s.apply(Update::Connecting));
+        rt.frame(1.0);
+        assert!(rt.find("first-contact").is_some());
+        assert!(rt.find("empty").is_none() && rt.find("empty-browse").is_none());
+        assert!(rt.find("add-project").is_none());
+        if step < 4 {
+            assert!(rt.find("retry-commander").is_none());
+        }
+    }
+    press(&mut rt, "switch-commander");
+    assert!(rt.state.machines.connect.is_some());
+    rt.update(|s, _| s.close_connect());
+    rt.frame(0.0);
+    rt.settle_all();
+    press(&mut rt, "retry-commander");
+    assert_eq!(*recorder.retries.lock().unwrap(), 1);
+    assert!(rt.find("retry-commander").is_none());
+    rt.update(|s, _| scenes::empty(s));
+    rt.frame(0.0);
+    rt.settle_all();
+    assert!(rt.find("empty-browse").is_some());
+    assert!(rt.find("first-contact").is_none());
+    assert!(rt.next_wake().is_none());
 }
 
 #[test]
@@ -176,10 +213,8 @@ fn a_wiped_daemon_clears_the_selection() {
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.selected, None);
     assert!(rt.state.store.shell.threads.is_empty());
-    assert!(
-        rt.find("empty").is_some(),
-        "the empty state shows instead of a stale thread"
-    );
+    assert!(rt.find("first-contact").is_some());
+    assert!(rt.find("empty").is_none(), "the new log has no snapshot yet");
 }
 
 // Design hill-climb

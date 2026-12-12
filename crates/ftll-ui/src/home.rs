@@ -14,8 +14,137 @@ use crate::theme::{self, Status, Theme, glass, icon, motion, parts, size, space,
 /// Threads listed in each section before the rest are left to the sidebar.
 const LISTED: usize = 5;
 
+/// One deadline covers all automatic reconnects until the first project list.
+#[derive(Default, PartialEq)]
+pub(crate) enum FirstContact {
+    #[default]
+    New,
+    Waiting(f64),
+    Unreachable,
+}
+
+const CONTACT_WAKE: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"ftllhome"));
+const CONTACT_WAIT: f64 = 5.0;
+
+pub(crate) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    if s.store.shell.seq.is_some() {
+        if let FirstContact::Waiting(_) = s.first_contact {
+            tx.cancel_wake(CONTACT_WAKE);
+        }
+        s.first_contact = FirstContact::New;
+        return false;
+    }
+    match s.first_contact {
+        FirstContact::New if s.outbox.is_some() => {
+            let due = now + CONTACT_WAIT;
+            tx.wake_at_key(CONTACT_WAKE, due);
+            s.first_contact = FirstContact::Waiting(due);
+        }
+        FirstContact::Waiting(due) if now >= due => {
+            s.first_contact = FirstContact::Unreachable;
+            return true;
+        }
+        _ => {}
+    }
+    false
+}
+
+/// A configured target doesn't tell us which network carried a packet. Name the
+/// transport we actually dial, and recognise a Tailscale DNS name when present.
+pub(crate) fn route(config: &ftll_client::ClientConfig) -> String {
+    if let Some(remote) = &config.remote {
+        let endpoint = &remote.commander;
+        let via = match endpoint.rsplit_once(':') {
+            None => "iroh",
+            Some((host, _)) if host.to_ascii_lowercase().ends_with(".ts.net") => "Tailscale",
+            _ => "TLS",
+        };
+        return format!("{via} · {endpoint}");
+    }
+    let via = if config.addr.ip().is_loopback() {
+        "This machine"
+    } else {
+        "TCP"
+    };
+    format!("{via} · {}", config.addr)
+}
+
+fn contact(s: &State, th: &Theme) -> El {
+    let target = match &s.store.connection {
+        ftll_client::Connection::Connected { machine } => machine.to_string(),
+        _ if s.first_contact == FirstContact::Unreachable => "the commander".into(),
+        _ => s
+            .machines
+            .connector
+            .as_ref()
+            .and_then(|c| c.remote())
+            .unwrap_or_else(|| "the commander".into()),
+    };
+    let failed = s.first_contact == FirstContact::Unreachable;
+    let title = if failed {
+        format!("Can’t reach {target}")
+    } else {
+        format!("Connecting to {target}…")
+    };
+    let mut body = col()
+        .key("first-contact")
+        .role("status")
+        .label(title.clone())
+        .w_full()
+        .max_w(size::MEASURE)
+        .gap(space::X3)
+        .child(parts::dish(if failed { th.ink3 } else { th.action }))
+        .child(text::para(th, title, text::TITLE).color(th.ink).wrap_anywhere());
+    if failed {
+        let reason = match &s.store.connection {
+            ftll_client::Connection::Disconnected { reason } => reason.as_str(),
+            _ => "The project list hasn’t arrived. FTLL will keep trying.",
+        };
+        body = body
+            .child(text::para(th, reason, text::READ).color(th.ink2).wrap_anywhere())
+            .children(s.machines.commander_route.as_ref().map(|route| {
+                text::para(th, route.clone(), text::UI)
+                    .key("commander-route")
+                    .color(th.ink3)
+                    .wrap_anywhere()
+            }))
+            .child(
+                row()
+                    .items_center()
+                    .gap(space::X2)
+                    .pt(space::X2)
+                    .child(
+                        theme::button(th, "retry-commander", "Try again", Tone::Primary).on_press(
+                            |s: &mut State| {
+                                if s.store.shell.seq.is_none()
+                                    && s.first_contact == FirstContact::Unreachable
+                                    && s.outbox.as_ref().is_some_and(|outbox| outbox.reconnect())
+                                {
+                                    s.first_contact = FirstContact::New;
+                                }
+                            },
+                        ),
+                    )
+                    .children((!s.machines.fixed_commander).then(|| {
+                        theme::button(
+                            th,
+                            "switch-commander",
+                            "Connect to another commander…",
+                            Tone::Quiet,
+                        )
+                        .on_press(State::open_connect)
+                    })),
+            );
+    }
+    body
+}
+
 /// The home, under a bar to hold the window by.
 pub fn view(s: &State, th: &Theme) -> El {
+    // The name and the deadline can change without a shell event.
+    if s.store.shell.seq.is_none() {
+        return build(s, th);
+    }
     // Rebuilt when what it lists can change, never per frame: the shell, the swarms, the minute.
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -38,7 +167,9 @@ pub fn view(s: &State, th: &Theme) -> El {
 
 fn build(s: &State, th: &Theme) -> El {
     let shell = &s.store.shell;
-    let body = if shell.projects.is_empty() {
+    let body = if shell.seq.is_none() {
+        contact(s, th)
+    } else if shell.projects.is_empty() {
         start(th)
     } else {
         overview(s, th)

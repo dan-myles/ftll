@@ -174,9 +174,11 @@ async fn a_daemon_that_never_answers_the_handshake_times_out_and_a_dropped_clien
     assert!(reason.contains("handshake"), "got {reason:?}");
 
     let (updates, received) = mpsc::channel();
+    // A separate listener makes each accept proof of a new dial by this client.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let stuck = Client::start(
         ClientConfig {
-            addr,
+            addr: silent.local_addr().unwrap(),
             launch: None,
             name: "test".into(),
             handshake_timeout: Duration::from_secs(600),
@@ -192,6 +194,13 @@ async fn a_daemon_that_never_answers_the_handshake_times_out_and_a_dropped_clien
         received.recv_timeout(Duration::from_secs(5)),
         Ok(Update::Connecting)
     );
+    let accept = || tokio::time::timeout(Duration::from_secs(60), silent.accept());
+    let _first = accept().await.unwrap().unwrap();
+    assert!(stuck.reconnect());
+    let _second = accept()
+        .await
+        .expect("retry interrupts a ten-minute handshake")
+        .unwrap();
     drop(stuck);
     drop(client);
     // The connection thread drops its callback, and so this channel's sender, once it exits.

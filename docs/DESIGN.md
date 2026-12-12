@@ -230,6 +230,12 @@ a restart would try and how to prepare for it. A failed start still offers the i
 
 ### Home and Inbox
 
+Before the first project list arrives, show a still dish and the name of the commander.
+After five seconds show the connection method and public address. Offer Try again and,
+where pairing is available, Connect to another commander. Automatic reconnects keep the same deadline.
+Only a confirmed empty list offers the folder picker. Keep a cached thread readable if
+the link drops later.
+
 Lead with the number of decisions waiting, the number of agents working or “All quiet”.
 Set New thread beside the headline where it fits. Keep failures separate from decisions.
 Home, the dock and Inbox share the waiting count from the sidebar index. Show up to five
