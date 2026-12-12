@@ -350,6 +350,9 @@ async fn ftll_up_sends_spans_to_a_receiver_on_this_machine_once_set() {
     up.stop();
 }
 
+#[cfg(unix)]
+mod git;
+
 // Loadouts (unit C6): the CLI against a real `ftll up`.
 #[path = "up/loadout.rs"]
 mod loadout;
@@ -700,10 +703,20 @@ async fn gateway_inbox_approves_a_local_push_and_saves_a_private_answer() {
 
 #[cfg(unix)]
 async fn gateway_thread(data: &Path, folder: &Path) -> (Up, Client, ftll_protocol::Thread) {
+    gateway_thread_with(data, folder, |_| {}).await
+}
+
+#[cfg(unix)]
+async fn gateway_thread_with(
+    data: &Path,
+    folder: &Path,
+    configure: impl FnOnce(&mut Process),
+) -> (Up, Client, ftll_protocol::Thread) {
     use super::e2e_board::{add_gateway, gateway};
     let endpoint = gateway().expect("e2e gateway");
     let up = Up::start_with(data, |command| {
         command.env("FTLL_KEYCHAIN", "file");
+        configure(command);
     })
     .unwrap();
     let commander = data.join("commander");

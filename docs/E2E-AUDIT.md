@@ -6,11 +6,11 @@ priority. The five unranked rows are included once each.
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
-| CORE | 79 | 33 | 0 | 112 |
-| IMP | 27 | 54 | 0 | 81 |
+| CORE | 80 | 32 | 0 | 112 |
+| IMP | 29 | 52 | 0 | 81 |
 | NICE | 24 | 33 | 0 | 57 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 135 | 120 | 0 | 255 |
+| Total | 138 | 117 | 0 | 255 |
 
 ## How to read the table
 
@@ -144,15 +144,15 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
 | [Branch status / ahead-behind / refresh](PARITY.md#L101) | CORE | a | `e2e_git` requires a worktree status update. Bare-upstream ahead and behind counts have component tests. |
-| [List/create/switch branches](PARITY.md#L102) | CORE | b | satellite git and Rune branch picker tests cover creation, switching and dirty refusal. |
+| [List/create/switch branches](PARITY.md#L102) | CORE | a | `e2e/git-branches.sh` creates and lists a branch through `ftll up`, checks that a dirty switch preserves the edit, then switches to main after committing. |
 | [Per-thread worktrees (create/remove, branch naming prefix or LLM)](PARITY.md#L103) | CORE | a | `e2e_git` verifies the worktree path, isolation of the edit and its turn diff. |
-| [Git actions: commit / push / create PR / commit+push / commit+push+PR with AI-written messages](PARITY.md#L104) | CORE | a | `up::gateway_inbox` checks a push to a local bare remote. Combined commit and PR actions use component tests with a stand-in gh. |
+| [Git actions: commit / push / create PR / commit+push / commit+push+PR with AI-written messages](PARITY.md#L104) | CORE | a | `e2e/git-branches.sh` asks the gateway for both drafts and verifies the combined action’s commit on a local bare remote and the title sent to a stand-in `gh`. |
 | [Pull (incl. auto fast-forward default branch), git init](PARITY.md#L105) | IMP | b | satellite repo checks fast-forward and refusal to merge. |
 | [Diff pane: turn diff, uncommitted, branch vs base, commits (last 100); unified/split; find](PARITY.md#L106) | CORE | a | `e2e_git` reads the changed file in a turn diff. Other sources and pane controls have Runtime tests. |
 | [Inline review comments on diff/file lines → composer](PARITY.md#L107) | IMP | b | `scripts::tests` queues review comments in the composer and sends them once. |
 | [Checkpoints per turn + restore](PARITY.md#L108) | IMP | a | `e2e_repo` previews a restore, removes the turn’s file and undoes the restore. |
-| [PR checkout as a thread ("Work on PR")](PARITY.md#L109) | IMP | b | satellite git uses a stand-in forge to check the worktree head. Rune checks the tab. |
-| [Linked PRs per thread, PR status sync, watch/babysit PR (CI wakes the agent)](PARITY.md#L110) | IMP | b | satellite `git::actions` watches simulated status changes, retries and follow-ups. |
+| [PR checkout as a thread ("Work on PR")](PARITY.md#L109) | IMP | a | `e2e/git-branches.sh` opens the local forge’s PR as a second thread and compares the worktree HEAD with the pushed commit. |
+| [Linked PRs per thread, PR status sync, watch/babysit PR (CI wakes the agent)](PARITY.md#L110) | IMP | a | `e2e/git-branches.sh` changes a stand-in check from passing to failing and observes the PR update and automatic follow-up on the watched thread. |
 | [Full PR review UI (list, filters, saved views, diff, comments, checks, reviewers, labels, merge, stacks, review guides)](PARITY.md#L111) | NICE | a | `e2e-composer.sh --review` opens a saved search, generates a guide and opens the diff for #186. Stack and write tests use a stand-in gh. |
 | [Issues (GitHub/GitLab/Linear/Jira), link to threads](PARITY.md#L113) | NICE | b | `issues_list_act_and_link_to_a_thread_through_gh` uses a scripted forge. Rune checks the linked thread. |
 | [Storage/worktree cleanup rules](PARITY.md#L114) | NICE | b | satellite git covers cleanup eligibility and restart at removal. |
