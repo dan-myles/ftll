@@ -377,6 +377,8 @@ pub type Known = (SessionId, Option<String>);
 /// Where a session's events have been accounted up to; kept after its task is evicted.
 #[derive(Debug, Clone, Default)]
 struct Mark {
+    /// Calls the cursor can pass before their children finish or their reads return.
+    children: Vec<Claim>,
     /// The newest stored message accounted for.
     cursor: Option<String>,
     /// Durable events up to this sequence number are accounted for.
@@ -397,7 +399,10 @@ impl Mark {
     /// and title are what the first read-back after a start reads again.)
     fn encode(&self) -> Option<String> {
         let cursor = self.cursor.as_ref()?;
-        Some(serde_json::json!({ "cursor": cursor, "markers": self.markers }).to_string())
+        Some(
+            serde_json::json!({ "cursor": cursor, "markers": self.markers, "children": self.children })
+                .to_string(),
+        )
     }
 
     /// A mark [`Mark::encode`] made, or an empty one (a session nothing in which is told yet: all
@@ -411,6 +416,14 @@ impl Mark {
         }
         let value: Value = serde_json::from_str(mark).ok()?;
         Some(Self {
+            children: value
+                .get("children")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .take(MAX_RECOVERED_CHILDREN)
+                .filter_map(|claim| serde_json::from_value(claim.clone()).ok())
+                .collect(),
             cursor: Some(value.get("cursor")?.as_str()?.to_owned()),
             markers: u32::try_from(value.get("markers")?.as_u64()?).ok()?,
             ..Self::default()
@@ -1258,12 +1271,19 @@ fn kind_of(event: &Value) -> &str {
 
 impl Session {
     fn new(shared: &Arc<Shared>, session: &SessionId, mark: Mark, inbox: mpsc::WeakSender<Input>) -> Self {
+        let mut mapper = Mapper::for_root(&session.0, shared.held.clone());
+        for claim in &mark.children {
+            mapper.restore_claim(&session.0, claim);
+        }
+        for child in mapper.take_adopted() {
+            shared.claim(child, session);
+        }
         Session {
             id: session.clone(),
             shared: Arc::downgrade(shared),
             inbox,
             sink: shared.sink.clone(),
-            mapper: Mapper::for_root(&session.0, shared.held.clone()),
+            mapper,
             coalescer: Coalescer::default(),
             connected: *shared.connected.borrow(),
             server: *shared.servers.borrow(),
@@ -1415,6 +1435,10 @@ impl Session {
         if self.applying {
             return;
         }
+        self.mark.children = self
+            .mapper
+            .exact_claims(|child| self.children.contains_key(child));
+        self.mark.children.truncate(MAX_RECOVERED_CHILDREN);
         let Some(mark) = self.mark.encode() else {
             return;
         };

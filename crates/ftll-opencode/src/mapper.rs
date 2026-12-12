@@ -137,6 +137,12 @@ struct Child {
     last_seen: Option<String>,
 }
 
+impl Child {
+    fn unfinished(&self) -> bool {
+        !self.done || self.dirty || !self.periods.cards.is_empty()
+    }
+}
+
 /// What binds a child to its card. A real card always replaces a stand-in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Binding {
@@ -767,13 +773,33 @@ impl Mapper {
         out
     }
 
+    /// Only a call naming its child can establish a durable parent. A stand-in
+    /// must still yield to the real card after a restart.
+    pub fn exact_claims(&self, reading: impl Fn(&str) -> bool) -> Vec<Claim> {
+        let mut claims: Vec<_> = self
+            .children
+            .iter()
+            .filter(|(id, child)| child.binding == Binding::Exact && (child.unfinished() || reading(id)))
+            .map(|(id, child)| Claim {
+                child: id.clone(),
+                card: child.card.clone(),
+            })
+            .collect();
+        claims.sort_by(|a, b| a.child.cmp(&b.child));
+        claims
+    }
+
+    pub fn restore_claim(&mut self, root: &str, claim: &Claim) {
+        self.bind_child(&claim.child, &claim.card, root, Binding::Exact);
+    }
+
     /// Children a gap may have hidden work of, each with the card it is reported under: those
     /// still going, and those a gap came for while they ran.
     pub fn unfinished_children(&self) -> Vec<Claim> {
         let mut out: Vec<Claim> = self
             .children
             .iter()
-            .filter(|(_, child)| !child.done || child.dirty || !child.periods.cards.is_empty())
+            .filter(|(_, child)| child.unfinished())
             .map(|(id, child)| Claim {
                 child: id.clone(),
                 card: child.card.clone(),
@@ -1669,7 +1695,7 @@ pub fn recover(messages: &[Value], permissions: &[Value], active: bool) -> Recov
 }
 
 /// A subagent card that names its child session by its call's `metadata.sessionID`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Claim {
     pub child: String,
     pub card: String,

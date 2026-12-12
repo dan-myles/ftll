@@ -708,7 +708,8 @@ impl Mapper {
                 }
             }
         }
-        info.done = true;
+        // A queued prompt can still start after its parent died.
+        info.done = !pending;
         let (status, result) = ended.unwrap_or((ItemStatus::Failed, None));
         out.extend(self.settle_child(child, status));
         let Some(info) = self.children.get_mut(child) else {

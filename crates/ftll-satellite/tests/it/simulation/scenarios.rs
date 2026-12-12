@@ -1898,3 +1898,12 @@ fn stopping_a_waiting_replay_checks_the_original_outcome() {
         clean(crate::simulation::random_moves(seed));
     }
 }
+
+/// The parent checkpoint passed the call before the daemon restarted.
+/// A child can still have queued work or a read in flight at that point.
+#[test]
+fn a_checkpoint_keeps_the_parent_of_unfinished_child_work() {
+    for seed in [2843, 3852, 4065, 4366, 7369] {
+        clean(crate::simulation::random(seed));
+    }
+}
