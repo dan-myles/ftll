@@ -18,6 +18,7 @@
 
 // Agent questions (U6)
 pub mod files;
+pub mod managed;
 pub mod policy;
 pub mod project_config;
 
@@ -126,6 +127,7 @@ impl Gates {
 /// deciding a request and a mode change can't interleave.
 #[derive(Default)]
 pub struct Allowed {
+    max_runtime_mode: Option<RuntimeMode>,
     to_answer: Vec<Queued>,
     /// Requests let through whose settling the backend hasn't echoed yet: until it does, what it
     /// says of them shows nothing. Each stays until its echo comes or its reply fails.
@@ -145,6 +147,13 @@ pub struct Allowed {
 pub const ANSWERED_KEPT: usize = 4096;
 
 impl Allowed {
+    pub(crate) fn with_limit(max_runtime_mode: Option<RuntimeMode>) -> Self {
+        Self {
+            max_runtime_mode,
+            ..Self::default()
+        }
+    }
+
     /// Takes `id` to let through, unless as many are already waiting for their echo as are kept.
     fn admit(&mut self, id: &ApprovalId) -> bool {
         if self.answered.len() >= ANSWERED_KEPT {
@@ -402,6 +411,7 @@ pub fn arrived(
     if item.status == ItemStatus::Running
         && stored.is_none()
         && let Ok(Some(owner)) = store.thread(thread)
+        && managed::check(allowed.max_runtime_mode, owner.runtime_mode).is_ok()
         && verdict(&owner, item) == Verdict::Allow
         && let Some(id) = item.body.request()
         && allowed.admit(id)
@@ -925,6 +935,7 @@ impl<B: Backend> Orchestrator<B> {
         let Some((thread, project)) = found else {
             return Ok(());
         };
+        managed::check(self.options.max_runtime_mode, thread.runtime_mode)?;
         if !thread.project_config || project.trust == ProjectTrust::Trusted {
             return Ok(());
         }
@@ -961,6 +972,7 @@ impl<B: Backend> Orchestrator<B> {
 
     /// A mode is FTLL's own state: it takes effect from the next request the agent makes.
     pub(crate) async fn set_runtime_mode(&self, thread: ThreadId, mode: RuntimeMode) -> Outcome {
+        managed::check(self.options.max_runtime_mode, mode)?;
         self.with(move |inner, live| {
             let stored = inner
                 .store
@@ -1067,6 +1079,7 @@ impl<B: Backend> Orchestrator<B> {
     }
 
     pub(crate) async fn set_default_runtime_mode(&self, mode: RuntimeMode) -> Outcome {
+        managed::check(self.options.max_runtime_mode, mode)?;
         self.with(move |inner, live| {
             if inner.store.default_runtime_mode().map_err(internal)? != mode {
                 let batch = Batch {

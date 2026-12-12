@@ -25,6 +25,8 @@ use crate::{projects, threads};
 /// How the daemon looks after threads on its own.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
+    /// System policy loaded before the backend starts.
+    pub max_runtime_mode: Option<ftll_protocol::RuntimeMode>,
     /// Where scratch threads get their folders. `None` refuses `scratch.create`.
     pub scratch_dir: Option<PathBuf>,
     /// Settle a thread nobody touched for this long. `None` never does.
@@ -717,6 +719,7 @@ impl<B: Backend> Orchestrator<B> {
             .map_err(internal)?;
         let snapshot = snapshot.ok_or_else(|| not_found(format!("thread {source}")))?;
         let original = snapshot.thread;
+        crate::approvals::managed::check(self.options.max_runtime_mode, original.runtime_mode)?;
         if original.sidebar.can.predates_forks {
             return Err(unsupported(PREDATES_FORKS));
         }

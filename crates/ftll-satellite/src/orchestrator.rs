@@ -324,6 +324,13 @@ impl<B: Backend> Orchestrator<B> {
             });
         }
         events.extend(approvals::expire_all(&store)?);
+        // A saved default may predate this machine's policy. Existing threads keep their
+        // selected mode and cannot dispatch until the user chooses a permitted one.
+        if let Some(max) = options.max_runtime_mode
+            && approvals::managed::check(Some(max), store.default_runtime_mode()?).is_err()
+        {
+            events.push(Event::DefaultRuntimeModeSet { mode: max });
+        }
         if !events.is_empty() {
             store.append(Batch {
                 events,
@@ -347,7 +354,7 @@ impl<B: Backend> Orchestrator<B> {
                 active: HashMap::new(),
                 ordinals: HashMap::new(),
                 retitle: Vec::new(),
-                allowed: approvals::Allowed::default(),
+                allowed: approvals::Allowed::with_limit(options.max_runtime_mode),
             })),
             live: broadcast::channel(LIVE_BUFFER).0,
             backend,

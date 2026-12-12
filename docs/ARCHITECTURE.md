@@ -493,6 +493,24 @@ request names a scope, never a path to the folder: the satellite resolves the th
 - **Open in** (`editors`): the installed editors (app bundles on macOS, commands on `PATH`
   elsewhere), and opening a file at a line with each editor's own convention.
 
+### Managed permission modes
+
+An administrator can install a system policy file on each satellite. On macOS the path is
+`/Library/Application Support/FTLL/policy.json`, on Linux `/etc/ftll/policy.json` and on Windows
+`C:\Program Files\FTLL\policy.json`. Keep the file and directory writable only by administrators.
+Restart the satellite after changing it.
+
+```json
+{"schemaVersion":1,"limits":{"maxRuntimeMode":"auto-accept-edits"}}
+```
+
+The modes in order are `approval-required`, `auto-accept-edits`, `auto` and `full-access`. An
+absent file leaves them all available. An invalid or unreadable file prevents startup. A lower
+cap reduces a higher saved default. A thread already above the cap keeps its setting and cannot
+run or fork until the user lowers it. Moves to a satellite with a stricter cap require the
+same change before import. The cap applies to modes only. Existing grants still apply in
+permitted modes.
+
 ## Backends
 
 A backend reports events about its own sessions (`BackendEvent`): an item upserted by a stable key,

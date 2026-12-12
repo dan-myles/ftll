@@ -335,6 +335,7 @@ where
     F: Future<Output = std::io::Result<Option<Arc<B>>>>,
     D: ftll_link::Dialer + 'static,
 {
+    let max_runtime_mode = approvals::managed::read(approvals::managed::PATH.as_ref()).await?;
     std::fs::create_dir_all(&config.data_dir)?;
     // One satellite per data folder. Held for its life; the OS releases it however we exit.
     let lock = std::fs::File::create(config.data_dir.join(config::LOCK))?;
@@ -390,6 +391,7 @@ where
     let sessions = store.session_marks().map_err(std::io::Error::other)?;
     let backend = start(sessions, sink).await?;
     let options = manage::Options {
+        max_runtime_mode,
         scratch_dir: Some(config.data_dir.join(config::SCRATCH)),
         // Agent questions (U6)
         question_files: Some(config.data_dir.join(config::QUESTION_FILES)),

@@ -361,6 +361,7 @@ async fn scratch_threads_get_a_folder_that_can_become_a_project() {
         title_retry: None,
         keep_merged: false,
         question_files: None,
+        max_runtime_mode: None,
         doctor: None,
     };
     let daemon = Daemon::start_with(data.path(), options).await;
@@ -809,6 +810,7 @@ async fn an_empty_scratch_folder_goes_with_its_last_thread_and_a_used_one_stays(
         title_retry: None,
         keep_merged: false,
         question_files: None,
+        max_runtime_mode: None,
         doctor: None,
     };
     let daemon = Daemon::start_with(data.path(), options).await;

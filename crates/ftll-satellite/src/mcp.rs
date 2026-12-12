@@ -192,6 +192,15 @@ impl<B: Backend> Host<B> {
                 "FTLL's tools work only in FTLL threads, and this session is none of them.",
             );
         };
+        if let Some(max) = self.orchestrator.options.max_runtime_mode {
+            let id = caller.clone();
+            let Ok(Some(thread)) = self.orchestrator.read(move |store| store.thread(&id)).await else {
+                return ToolResult::error("Cannot check the calling thread's permission mode.");
+            };
+            if let Err(error) = crate::approvals::managed::check(Some(max), thread.runtime_mode) {
+                return ToolResult::error(error.message);
+            }
+        }
         // Artifacts (H5): a file to publish goes up first, and the call names its blob.
         let upload = match ftll_mcp::tools::artifact::upload_path(&call.tool, &call.arguments) {
             Some(path) => {

@@ -1586,3 +1586,74 @@ async fn a_card_shown_after_a_failed_reply_still_ends_after_a_retry() {
     let after = snapshot(&daemon, &thread).await;
     assert_eq!(cards(&after), [("per_a".to_owned(), ItemStatus::Failed)]);
 }
+
+#[tokio::test]
+async fn managed_policy_caps_defaults_and_stops_existing_threads_until_lowered() {
+    use ftll_satellite::approvals::managed;
+    let (data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let policy = data.path().join("policy.json");
+    assert_eq!(managed::read(&policy).await.unwrap(), None);
+    let daemon = Daemon::start(data.path()).await;
+    let mut client = Client::connect(daemon.addr).await;
+    let full = Command::DefaultRuntimeModeSet {
+        mode: RuntimeMode::FullAccess,
+    };
+    assert_eq!(client.command(full.clone()).await, Ok(Reply::Accepted));
+    let old = thread_in(&mut client, folder.path()).await;
+    assert_eq!(old.runtime_mode, RuntimeMode::FullAccess);
+    drop(client);
+    daemon.stop();
+
+    std::fs::write(
+        &policy,
+        r#"{"schemaVersion":1,"limits":{"maxRuntimeMode":"auto","oops":1}}"#,
+    )
+    .unwrap();
+    assert!(managed::read(&policy).await.is_err());
+    std::fs::write(
+        &policy,
+        r#"{"schemaVersion":1,"limits":{"maxRuntimeMode":"auto-accept-edits"}}"#,
+    )
+    .unwrap();
+    let options = ftll_satellite::manage::Options {
+        max_runtime_mode: managed::read(&policy).await.unwrap(),
+        ..Default::default()
+    };
+    let daemon = Daemon::start_with(data.path(), options).await;
+    let mut client = Client::connect(daemon.addr).await;
+    let new = thread_in(&mut client, folder.path()).await;
+    assert_eq!(new.runtime_mode, RuntimeMode::AutoAcceptEdits);
+    let set = |mode| Command::ThreadRuntimeModeSet {
+        thread: old.id.clone(),
+        mode,
+    };
+    let prompt = || Command::MessageSend {
+        thread: old.id.clone(),
+        text: "hello".into(),
+        attachments: Vec::new(),
+        delivery: ftll_protocol::composer::Delivery::Queue,
+    };
+    let fork = Command::ThreadFork {
+        thread: old.id.clone(),
+        item: None,
+    };
+    let side_chat = Command::ThreadSideChat {
+        thread: old.id.clone(),
+    };
+    for command in [full, set(RuntimeMode::Auto), prompt(), fork, side_chat] {
+        let error = client.command(command).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Forbidden, "{error}");
+        assert!(error.message.contains("auto-accept-edits"));
+    }
+    let before = snapshot(&daemon, &old).await;
+    assert!(before.items.is_empty());
+    assert_eq!(before.thread.runtime_mode, RuntimeMode::FullAccess);
+    assert_eq!(
+        client.command(set(RuntimeMode::ApprovalRequired)).await,
+        Ok(Reply::Accepted)
+    );
+    assert!(matches!(
+        client.command(prompt()).await,
+        Ok(Reply::MessageSent { .. })
+    ));
+}

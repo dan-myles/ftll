@@ -801,6 +801,8 @@ impl<B: Backend> Orchestrator<B> {
         if manifest.version != VERSION || manifest.transfer != transfer {
             return Err(bad("the manifest is for another move or another FTLL"));
         }
+        // A move cannot install a mode the destination would refuse on a new thread.
+        crate::approvals::managed::check(self.options.max_runtime_mode, manifest.thread.runtime_mode)?;
         let (project_id, id) = (manifest.thread.project.clone(), manifest.thread.id.clone());
         let (project, existing) = self
             .read(move |store| -> crate::store::Result<_> {
