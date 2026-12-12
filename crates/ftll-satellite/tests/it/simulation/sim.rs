@@ -98,10 +98,6 @@ pub enum Action {
 
 pub struct Report {
     pub violations: Vec<String>,
-    /// What the checks let pass because a fault touched the run (a server died, or ftlld
-    /// restarted): how the run ended, and which run its work shows in. S2's to get exact. The run
-    /// still ended, and its transcript holds together: nothing doubled, nothing lost.
-    pub relaxed: Vec<String>,
     /// What happened, for the determinism check.
     pub trace: Vec<String>,
 }
@@ -567,7 +563,6 @@ impl Sim {
                 }
             }
             Action::Restart => {
-                self.check.faults += 1;
                 self.restart().await;
             }
             // Thread transfer (H9)
@@ -759,9 +754,6 @@ impl Sim {
             Action::StreamDown => lock(&self.world).stream_down(),
             Action::StreamUp => lock(&self.world).stream_up(),
             Action::ServerDown => {
-                if lock(&self.world).server_up {
-                    self.check.faults += 1;
-                }
                 lock(&self.world).server_down();
             }
             Action::ServerUp => World::server_up(&self.world),
@@ -1291,12 +1283,7 @@ impl Sim {
         violations.extend(self.check.violations.clone());
         let mut trace = std::mem::take(&mut lock(&self.world).trace);
         trace.extend(std::mem::take(&mut self.check.trace));
-        let relaxed = std::mem::take(&mut self.check.relaxed);
-        Report {
-            violations,
-            relaxed,
-            trace,
-        }
+        Report { violations, trace }
     }
 
     // Thread transfer (H9)
@@ -1838,10 +1825,7 @@ impl Sim {
         let mut unnamed: BTreeMap<String, usize> = BTreeMap::new();
         // Which execution each run is: no two share one.
         let mut owners: BTreeMap<RunId, usize> = BTreeMap::new();
-        let mut killed: Vec<(usize, RunId, Option<RunOutcome>, bool, bool)> = Vec::new();
-        // Runs a fault touched, and the labels let pass for them; see `Report::relaxed`.
-        let mut touched_runs: BTreeSet<RunId> = BTreeSet::new();
-        let mut relaxed: Vec<String> = Vec::new();
+        let mut killed: Vec<(usize, RunId, Option<RunOutcome>, bool)> = Vec::new();
         for (index, execution) in w.executions.iter().enumerate() {
             let replies: Vec<&TurnItem> = items
                 .iter()
@@ -1891,13 +1875,7 @@ impl Sim {
                             && found[0].status == ItemStatus::Completed
                     };
                     if *finished && !shown {
-                        // See `subagent_checks`: unseen before a restart, it may be history.
-                        (if execution.before_restart {
-                            &mut relaxed
-                        } else {
-                            &mut out
-                        })
-                        .push(format!("execution {index}'s tool {id} shows as {found:?}"));
+                        out.push(format!("execution {index}'s tool {id} shows as {found:?}"));
                     }
                 }
                 continue;
@@ -1993,9 +1971,6 @@ impl Sim {
             // one reads what is stored as history (a follow-up: keep each session's cursor).
             let unseen = execution.before_restart && run.is_none() && replies.is_empty();
             if restarted || execution.restart_killed || (execution.before_restart && unsent) || unseen {
-                // A restart touched it: the runs it shows in are a fault path's too.
-                touched_runs.extend(run.iter().cloned());
-                touched_runs.extend(landed.iter().cloned());
                 // Still an interrupted period with nothing that names its run. S4: whatever run it
                 // had, the new daemon, which never knew that run, reads the period back from the
                 // session's checkpoint and may tell it as a run of OpenCode's own, ended as the
@@ -2015,8 +1990,7 @@ impl Sim {
                         })
                     });
                     for joined in joined.collect::<Vec<_>>() {
-                        periods.entry(joined.clone()).or_insert(ending);
-                        touched_runs.insert(joined);
+                        periods.entry(joined).or_insert(ending);
                     }
                 }
                 continue;
@@ -2035,23 +2009,15 @@ impl Sim {
                     periods.insert(run.clone(), ending);
                 }
             }
-            // A fault touched it: how its run is labelled is S2's (it must still end).
-            let touched = execution.faulted
-                || run.as_ref().is_some_and(|run| self.check.faulted.contains(run))
-                || joined
-                    .as_ref()
-                    .is_some_and(|run| self.check.faulted.contains(run));
-            if touched {
-                touched_runs.extend(run.iter().cloned());
-                touched_runs.extend(joined.iter().cloned());
-                // And the run its work shows in, if that is another.
-                touched_runs.extend(landed.iter().cloned());
-            }
             if let (Some(joined), Some(ending)) = (&joined, execution.ending) {
                 periods.insert(joined.clone(), ending);
                 let end = self.check.ends.get(joined).and_then(|e| e.first());
-                if !fits(ending, end) {
-                    (if touched { &mut relaxed } else { &mut out }).push(format!(
+                // The daemon can restart before it records the joined run's end.
+                // Its work is read back into a different run, checked below.
+                let restarted = execution.before_restart
+                    && matches!(end, Some(RunOutcome::Interrupted { reason }) if reason == RESTARTED);
+                if !restarted && !fits(ending, end) {
+                    out.push(format!(
                         "run {joined} joined execution {index}, which ended {ending:?}, but it ended {end:?}"
                     ));
                 }
@@ -2083,7 +2049,7 @@ impl Sim {
                     }
                     // S4: as its replies and tools, an ask the dead daemon showed may stay.
                     if run.is_some() && item.run != run && !stayed(item) {
-                        (if touched { &mut relaxed } else { &mut out }).push(format!(
+                        out.push(format!(
                             "execution {index}'s ask {ask} landed in run {:?}, not {run:?}",
                             item.run
                         ));
@@ -2102,7 +2068,7 @@ impl Sim {
             }
             for item in &replies {
                 if run.is_some() && item.run != run && !stayed(item) {
-                    (if touched { &mut relaxed } else { &mut out }).push(format!(
+                    out.push(format!(
                         "execution {index}'s reply landed in run {:?}, not {run:?}",
                         item.run
                     ));
@@ -2125,7 +2091,7 @@ impl Sim {
                     && item.run != run
                     && !stayed(item)
                 {
-                    (if touched { &mut relaxed } else { &mut out }).push(format!(
+                    out.push(format!(
                         "execution {index}'s tool {id} landed in run {:?}, not {run:?}",
                         item.run
                     ));
@@ -2140,13 +2106,7 @@ impl Sim {
                         && found[0].status == ItemStatus::Completed
                 };
                 if *finished && !shown {
-                    // Unseen before an ftlld restart, it may be history to the new daemon.
-                    (if execution.before_restart {
-                        &mut relaxed
-                    } else {
-                        &mut out
-                    })
-                    .push(format!("execution {index}'s tool {id} shows as {found:?}"));
+                    out.push(format!("execution {index}'s tool {id} shows as {found:?}"));
                 }
             }
             match execution.ending {
@@ -2164,7 +2124,7 @@ impl Sim {
                     let withdrew = run.as_ref().is_some_and(|run| withdrew.contains(run))
                         && matches!(outcome, Some(RunOutcome::Interrupted { .. }));
                     if run.is_some() && !continued && !withdrew && outcome != Some(&RunOutcome::Completed) {
-                        (if touched { &mut relaxed } else { &mut out }).push(format!(
+                        out.push(format!(
                             "execution {index} completed but its run {run:?} ended {outcome:?}"
                         ));
                     }
@@ -2177,21 +2137,20 @@ impl Sim {
                 Some(Ending::Interrupted) => {
                     if run.is_some() && !continued && !matches!(outcome, Some(RunOutcome::Interrupted { .. }))
                     {
-                        (if touched { &mut relaxed } else { &mut out }).push(format!(
+                        out.push(format!(
                             "execution {index} was interrupted but its run ended {outcome:?}"
                         ));
                     }
                 }
                 Some(Ending::Killed) => {
-                    // Its run has to end, and fail: a later period of its session is another run
-                    // (seed 973, relaxed until S2).
+                    // Its run has to end, and fail: a later period of its session is another run.
                     if let Some(run) = &run {
-                        killed.push((index, run.clone(), outcome.cloned(), continued, touched));
+                        killed.push((index, run.clone(), outcome.cloned(), continued));
                     }
                 }
                 Some(Ending::Failed) => {
                     if run.is_some() && !continued && !matches!(outcome, Some(RunOutcome::Failed { .. })) {
-                        (if touched { &mut relaxed } else { &mut out }).push(format!(
+                        out.push(format!(
                             "execution {index} failed but its run {run:?} ended {outcome:?}"
                         ));
                     }
@@ -2199,15 +2158,14 @@ impl Sim {
                 None => out.push(format!("execution {index} never ended")),
             }
         }
-        for (index, run, outcome, continued, touched) in killed {
+        for (index, run, outcome, continued) in killed {
             match outcome {
                 None => out.push(format!(
                     "execution {index} died with its server and its run {run} never ended"
                 )),
                 Some(RunOutcome::Failed { .. }) => {}
                 Some(_) if continued => {}
-                // Composer: a run a restart touched is labelled as a fault path's (S2).
-                outcome => (if touched { &mut relaxed } else { &mut out }).push(format!(
+                outcome => out.push(format!(
                     "execution {index} died with its server but its run ended {outcome:?}"
                 )),
             }
@@ -2242,24 +2200,14 @@ impl Sim {
             match periods.get(run) {
                 Some(Ending::Interrupted) => {}
                 _ if withdrew.contains(run) => {}
-                Some(ending) => (if touched_runs.contains(run) || self.check.faulted.contains(run) {
-                    &mut relaxed
-                } else {
-                    &mut out
-                })
-                .push(format!(
+                Some(ending) => out.push(format!(
                     "run {run} ended Interrupted ({reason}) but its period was {ending:?}"
                 )),
                 None if stops.contains(run) => {}
                 None => match unnamed.get_mut(&session) {
                     // A period stopped before it wrote anything: this run is one of those.
                     Some(left) if *left > 0 => *left -= 1,
-                    _ => (if self.check.faulted.contains(run) || touched_runs.contains(run) {
-                        &mut relaxed
-                    } else {
-                        &mut out
-                    })
-                    .push(format!(
+                    _ => out.push(format!(
                         "run {run} ended Interrupted ({reason}) with no Stop for it and no interrupted period"
                     )),
                 },
@@ -2276,23 +2224,15 @@ impl Sim {
             // failed already (unconfirmed, then found pending) leaves that end.
             let failed_first = !stops.contains(run) && matches!(end, Some(RunOutcome::Failed { .. }));
             if w.withdrawn.contains(text)
+                // Retry keeps the text and moves the item to the new run. A period that
+                // actually took it is checked against that run's outcome above.
+                && !prompted.contains(text)
                 && !failed_first
                 && !matches!(end, Some(RunOutcome::Interrupted { .. }))
             {
-                // Withdrawn with no Stop for its run: FTLL cleaning up after a fault (a prompt in
-                // doubt, found pending), so how the run ends is a fault path's label.
-                // So is a replay OpenCode had no record of: replays follow faults.
-                let replayed =
-                    matches!(end, Some(RunOutcome::Failed { message }) if message.contains("no record"));
-                let faulted = touched_runs.contains(run)
-                    || self.check.faulted.contains(run)
-                    || !stops.contains(run)
-                    || replayed;
-                (if faulted { &mut relaxed } else { &mut out })
-                    .push(format!("run {run}'s prompt was withdrawn but it ended {end:?}"));
+                out.push(format!("run {run}'s prompt was withdrawn but it ended {end:?}"));
             }
         }
-        self.check.relaxed.extend(relaxed);
         let mut approvals: BTreeMap<String, usize> = BTreeMap::new();
         for item in &items {
             if let TurnItemBody::ApprovalRequest { approval, .. } = &item.body {
@@ -2313,9 +2253,7 @@ impl Sim {
                 ));
             }
         }
-        let (problems, relaxed) = subagent_checks(&w, &items);
-        out.extend(problems);
-        self.check.relaxed.extend(relaxed);
+        out.extend(subagent_checks(&w, &items));
         // Nothing FTLL sent is left for OpenCode to run unseen.
         let abandoned = w.inbox_prompts();
         if !abandoned.is_empty() {
@@ -2346,14 +2284,6 @@ struct Checker {
     trace: Vec<String>,
     /// Ids in order of first appearance, so traces compare across runs.
     names: BTreeMap<String, usize>,
-    /// Server deaths and ftlld restarts so far.
-    faults: u64,
-    /// The fault count when each run started.
-    started_at: BTreeMap<RunId, u64>,
-    /// Runs going when a fault happened.
-    faulted: BTreeSet<RunId>,
-    /// See [`Report::relaxed`].
-    relaxed: Vec<String>,
 }
 
 impl Checker {
@@ -2367,7 +2297,6 @@ impl Checker {
             self.after = record.seq.0;
             match record.event {
                 Event::RunStarted { run } => {
-                    self.started_at.insert(run.id.clone(), self.faults);
                     self.threads.insert(run.id.clone(), run.thread.clone());
                     let n = self.name(&run.id.0);
                     // `FTLL_SIM_IDS` shows the run's id, as failures name it; off, a seed's trace is
@@ -2379,9 +2308,6 @@ impl Checker {
                     }
                 }
                 Event::RunFinished { run, outcome, .. } => {
-                    if self.started_at.get(&run).is_some_and(|at| *at < self.faults) {
-                        self.faulted.insert(run.clone());
-                    }
                     let n = self.name(&run.0);
                     self.trace.push(format!("run {n} ended {outcome:?}"));
                     let ends = self.ends.entry(run.clone()).or_default();
@@ -2544,19 +2470,8 @@ fn fits(ending: Ending, end: Option<&RunOutcome>) -> bool {
 ///   lost, under the card of a call it served (or that named the child while it ran) or under the
 ///   shared "used more than once" card of that child.
 /// - Nothing is left under a stand-in card once everything has settled.
-fn subagent_checks(w: &World, items: &[TurnItem]) -> (Vec<String>, Vec<String>) {
-    let mut strict = Vec::new();
-    // Composer: work from before an ftlld restart that the dead daemon never read is history to
-    // the new one (a follow-up: keep each session's cursor), so its cards and children's work may
-    // be missing or labelled as a fault path's. Let pass as S2's, as runs a restart touched are.
-    let mut relaxed = Vec::new();
-    let restarted = |e: usize| w.executions[e].before_restart;
-    // A child session some call of a period from before an ftlld restart used.
-    let restarted_child = |child: &str| {
-        w.calls
-            .values()
-            .any(|call| call.child == child && w.executions[call.caller].before_restart)
-    };
+fn subagent_checks(w: &World, items: &[TurnItem]) -> Vec<String> {
+    let mut out = Vec::new();
     let card_of = |call: &str| -> Vec<&TurnItem> {
         let description = format!("call {call}");
         items
@@ -2578,11 +2493,6 @@ fn subagent_checks(w: &World, items: &[TurnItem]) -> (Vec<String>, Vec<String>) 
         .map(|item| &item.id)
         .collect();
     for (id, call) in &w.calls {
-        let out = if restarted(call.caller) || call.served_by.is_some_and(restarted) {
-            &mut relaxed
-        } else {
-            &mut strict
-        };
         let cards = card_of(id);
         let [card] = cards.as_slice() else {
             // A call its period's stop cut short, whose events a gap took, may show nothing, as
@@ -2649,12 +2559,6 @@ fn subagent_checks(w: &World, items: &[TurnItem]) -> (Vec<String>, Vec<String>) 
         if !execution.child {
             continue;
         }
-        // Or a child serving a call made before the restart: the new daemon never saw that card.
-        let out = if execution.before_restart || restarted_child(&execution.session) {
-            &mut relaxed
-        } else {
-            &mut strict
-        };
         // Its calls: those whose prompt it took, or that named its child while it ran. And, as
         // OpenCode's admitted prompts carry no call id, calls that named its child before it
         // started and whose prompt it hadn't taken yet: their order of naming is all that pairs
@@ -2734,21 +2638,8 @@ fn subagent_checks(w: &World, items: &[TurnItem]) -> (Vec<String>, Vec<String>) 
         if let Some(parent) = &item.parent
             && stand_ins.contains(&parent)
         {
-            // The stand-in for a child whose call was made before the restart: see above.
-            let child = items
-                .iter()
-                .find(|card| &card.id == parent)
-                .and_then(|card| match &card.body {
-                    TurnItemBody::Subagent { session, .. } => Some(session.clone()),
-                    _ => None,
-                });
-            let out = if child.is_some_and(|child| restarted_child(&child)) {
-                &mut relaxed
-            } else {
-                &mut strict
-            };
             out.push(format!("item {} is still under a stand-in card", item.id));
         }
     }
-    (strict, relaxed)
+    out
 }

@@ -180,9 +180,6 @@ pub struct Execution {
     /// Composer: it existed when ftlld restarted, so the new daemon learns of it only from a replay
     /// of its message that went out.
     pub before_restart: bool,
-    /// A server died while it ran, or it took a message a dying server held: how its run is
-    /// labelled may be off (S2), though the run must still end and its transcript hold together.
-    pub faulted: bool,
     /// Transcript: a child session's period.
     pub child: bool,
     /// Approvals: asks by id, with the tool each asked for.
@@ -356,8 +353,6 @@ pub struct World {
     /// on its way to the session's task, which may decide on a start before reading it.
     announcements: u64,
     pub read_through: u64,
-    /// Messages a server held untaken when it died.
-    pub faulted_texts: BTreeSet<String>,
 }
 
 pub type Shared = Arc<Mutex<World>>;
@@ -424,7 +419,6 @@ impl World {
             starts_into_open: Vec::new(),
             announcements: 0,
             read_through: 0,
-            faulted_texts: BTreeSet::new(),
         };
         (Arc::new(Mutex::new(world)), receiver)
     }
@@ -572,14 +566,9 @@ impl World {
         // Shells die with their server, and reports not yet delivered with them.
         self.shells.clear();
         self.reports.clear();
-        for session in self.sessions.values() {
-            self.faulted_texts
-                .extend(session.inbox.iter().filter(|e| e.user).map(|e| e.text.clone()));
-        }
         for session in self.sessions.values_mut() {
             if let Some(index) = session.running.take() {
                 let execution = &mut self.executions[index];
-                execution.faulted = true;
                 if execution.ending.is_none() {
                     execution.ending = Some(Ending::Killed);
                 }
@@ -944,7 +933,6 @@ impl World {
             self_started: false,
             restart_killed: false,
             before_restart: false,
-            faulted: false,
         });
         let plan = self.plan(index);
         self.executions[index].plan = plan;
@@ -1207,12 +1195,10 @@ impl World {
             .messages
             .push(json!({ "id": entry.id, "type": kind, "text": entry.text, "time": { "created": now } }));
         self.serve(entry.call.as_deref(), index);
-        let faulted = entry.user && self.faulted_texts.contains(&entry.text);
         let execution = &mut self.executions[index];
         execution.self_started |= !execution.took && !entry.user;
         execution.took = true;
         if entry.user {
-            execution.faulted |= faulted;
             execution.asked_first |= !execution.asks.is_empty();
             execution.prompts.push(entry.text.clone());
             self.took(&session, &entry.text);

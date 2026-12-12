@@ -16,8 +16,7 @@
 //! one, and `FTLL_SIM_SEED` runs a single seed, say one a failure printed. `FTLL_SIM_ALL=1` prints
 //! every failing seed's violations, not just the first five. `FTLL_SIM_THREADS` sets how many seeds
 //! run at once (a third of the machine's cores by default). `FTLL_SIM_DUMP` writes every failure
-//! to a file; `FTLL_SIM_RELAXED` collects the run-outcome labels let pass because a fault touched
-//! the run (S2's backlog); `FTLL_SIM_IDS` shows run ids in the trace, as failures name them;
+//! to a file. `FTLL_SIM_IDS` shows run ids in the trace, as failures name them.
 //! `FTLL_SIM_TRACE` gives every failure its history, for one that only shows under load.
 
 mod rng;
@@ -92,32 +91,9 @@ fn env(name: &str) -> Option<u64> {
     std::env::var(name).ok().and_then(|v| v.parse().ok())
 }
 
-/// `FTLL_SIM_RELAXED` names a file that collects, per seed, the run-outcome labels let pass
-/// because a fault touched the run (see `Report::relaxed`): S2's backlog.
-fn note_relaxed(seed: u64, relaxed: &[String]) {
-    let Ok(path) = std::env::var("FTLL_SIM_RELAXED") else {
-        return;
-    };
-    if relaxed.is_empty() {
-        return;
-    }
-    let mut lines = format!("seed {seed}:\n");
-    for label in relaxed {
-        lines.push_str(&format!("  {label}\n"));
-    }
-    let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
-    if let Ok(mut file) = file {
-        use std::io::Write;
-        let _ = file.write_all(lines.as_bytes());
-    }
-}
-
 fn run_seed(seed: u64, history: fn(u64) -> Report) -> Result<(), String> {
     match std::panic::catch_unwind(|| history(seed)) {
-        Ok(report) if report.violations.is_empty() => {
-            note_relaxed(seed, &report.relaxed);
-            Ok(())
-        }
+        Ok(report) if report.violations.is_empty() => Ok(()),
         // One seed asked for by name, or `FTLL_SIM_TRACE` set: show its whole history.
         Ok(report) if env("FTLL_SIM_SEED") == Some(seed) || std::env::var_os("FTLL_SIM_TRACE").is_some() => {
             Err(format!(

@@ -1853,3 +1853,27 @@ fn seed_48538_a_steer_whose_withdrawal_died_is_withdrawn_again() {
 fn seed_24224_work_before_a_replay_it_took_ends_as_its_period() {
     clean(crate::simulation::random(24224));
 }
+
+/// A stopped replay disappears from the inbox during a gap (33), a later send must
+/// wait for the old inbox entry to be withdrawn (184), and an explicit Retry can
+/// still complete in its own run (132). Check the labels even across these faults.
+#[test]
+fn a_stopped_replay_stays_stopped_until_an_explicit_retry() {
+    for report in [
+        crate::simulation::random(33),
+        crate::simulation::random_moves(184),
+        crate::simulation::random(132),
+    ] {
+        clean(report);
+    }
+}
+
+/// A retry wakes an empty inbox after the original server died (1137). A joined
+/// run still open at daemon restart ends interrupted, even when the new daemon
+/// recovers the original period as failed (1343).
+#[test]
+fn a_replay_preserves_the_outcome_of_work_before_restart() {
+    for seed in [1137, 1343] {
+        clean(crate::simulation::random(seed));
+    }
+}

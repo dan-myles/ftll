@@ -1691,6 +1691,7 @@ impl Session {
             || self.mapper.next_deadline().is_some()
             || !self.steers.is_empty()
             || !self.withdrawing.is_empty()
+            || !self.withdrawals_out.is_empty()
     }
 
     /// Keeps this task while a subagent of it may still work or ask, after its parent went idle.
@@ -1789,6 +1790,9 @@ impl Session {
         self.connected
             && self.period.is_none()
             && self.owed.is_none()
+            // A replay stopped before dispatch can still be in the old server's durable
+            // inbox. A new prompt would wake both if it beat the withdrawal there.
+            && self.withdrawals_out.is_empty()
             && !self.held
             && self.interrupts == 0
             && self.sweeps == 0
@@ -2024,7 +2028,11 @@ impl Session {
 
     fn withdraw_id(&mut self, id: String) {
         let Some(api) = self.api() else { return };
-        self.withdrawals_out.insert(id.clone());
+        // A read can still see the prompt while its withdrawal is in flight. Keep
+        // one request per id so an earlier answer can't release a later send.
+        if !self.withdrawals_out.insert(id.clone()) {
+            return;
+        }
         let call = api.cancel_prompt(self.id.clone(), id.clone());
         self.spawn(call, move |result| Input::Withdrawn { id, result });
     }
@@ -3664,6 +3672,12 @@ impl Session {
                         });
                     let after_death =
                         |m: &Value| death.is_some_and(|death| created(m).is_some_and(|at| at > death));
+                    // A retry of an already taken prompt can wake an empty inbox. Its
+                    // only new message is an idle marker. The earlier work still
+                    // belongs to this run, but that marker can't make it succeed.
+                    let late_idle = newer
+                        .first()
+                        .is_some_and(|m| crate::mapper::is_idle(m) && after_death(m));
                     into_dead |= newer.iter().any(|m| {
                         after_death(m)
                             && matches!(kind(m).as_deref(), Some("user" | "synthetic" | "assistant"))
@@ -3720,7 +3734,7 @@ impl Session {
                             }
                         }
                     }
-                    if died || into_dead {
+                    if died || into_dead || late_idle {
                         recovered.outcome = Some(RunOutcome::Failed {
                             message: "OpenCode stopped before this run finished.".into(),
                         });
@@ -3745,6 +3759,10 @@ impl Session {
                         self.decide_backend();
                     }
                 }
+                // For a stopped replay the ordinary withdrawal check in apply_read needs
+                // to see the prompt. Absence after admission is how it confirms the Stop
+                // when the cancellation event fell in a stream gap.
+                None if start && self.prompt.as_ref().is_some_and(|prompt| prompt.stop) => {}
                 None if start => {
                     let message = "OpenCode has no record of the message".to_owned();
                     self.end_prompt(
