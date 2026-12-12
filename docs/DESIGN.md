@@ -1303,7 +1303,8 @@ motion for them (`Tx::animated`):
 
 Not beats: streamed text (it has its own word reveal), usage, settings, snapshots, a first value,
 and a run finishing (§20.5). Scenes play beats from a scripted `motion::Feed` (`motion-sidebar`,
-`motion-inbox`, `motion-thread`, `motion-approval`, `motion-pulls`), through the same path; a
+`motion-inbox`, `motion-thread`, `motion-approval`, `motion-pulls`, `motion-publish`), through the
+same path; a
 `Step::Answer` replies to the request the app is waiting on, as its machine would.
 
 ### 20.4 Dreaming and batches (for H8 and H10)
@@ -1370,6 +1371,8 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Segmented controls | the selection is one pill under the segments that springs to the segment picked on `SNAP` (every one of them: the Board's view and sort, Settings' pickers, the Pull requests filter and merge method). Each segment is as wide as its name in bold, so picking one never resizes the others; one element moving, not a hand-over, so a long slide starts from where the pill was drawn | `parts::segmented_on`, `parts::segmented_with` |
 | Tab strips | the selected tab's rule is one element under the strip that springs to the tab picked; tabs keep their bold width | `parts::tabs`, `parts::tabs_within` |
 | Pull requests (N3) | the filter's pill and the tabs' rule slide; the Conversation, Checks and Files tabs keep one header between them; the merge and close cards unfold; an act on its way holds the page's buttons in place, dimmed, until GitHub answers and the page is read again, so a merged pull request never offers Merge again for a moment; the answer's words cross-fade ("Approving" to "Approved"), the review lands in the conversation, the cards close as the state turns Merged, and a merged pull request leaves the open list, each as a beat (`motion::ui_beat`) | `pulls::view`, `motion::unfold`, `motion::ui_beat` |
+| New project and Publish (N1) | GitHub's answers are beats (`motion::ui_beat`): whose account fills in after "Under", which stays put (the value is a screen of its own, so "Checking…" never shows through the choice); Publish's form and its published result are screens, the sheet resizing around them; a refusal rises in | `create::view` (screen, enter), `motion-publish` |
+| Quote (N2) | the toolbar over a settled selection floats in as a menu does (`FLOAT_IN`) and out when let go; the chip it leaves joins the composer's | `thread::quote` |
 | Diagrams and math (N2) | a Mermaid diagram draws with its message, in place. Display math lands at once when its off-thread render finishes (a follow-up, below) | |
 | Right panel | its tabs' pill slides as the swarm's does | `parts::panel_tabs` |
 | Palette, menus, sheets | unchanged: `FLOAT_IN` and `FLOAT_OUT` already speak the language | |
@@ -1427,8 +1430,9 @@ largest step). A Rune bump fixes neither of the first two; they need a change in
 - `the_common_moments_spring_without_snapping`: the palette, the right panel, the sidebar folding,
   Settings, the Inbox and Threads views, opening a thread, the model picker, a row's menu, a
   swarm's Threads tab, For me against All activity, an image zoomed, Snooze until…, and the
-  Pull requests tabs, filter, merge method, merge and close cards and another pull request, each
-  done and undone under the gate: no snap, blink or pop.
+  Pull requests tabs, filter, merge method, merge and close cards and another pull request, the
+  Quote toolbar and chip, and New project and Publish sending, refused, published and finding
+  whose account, each done and undone under the gate: no snap, blink or pop.
 - `a_pill_and_a_tab_rule_sit_exactly_under_what_they_mark`: a segmented control's pill and a tab
   strip's rule land on what they mark, at rest and after a pick.
 - `motion_holds_the_frame_budget` (release): CPU per frame at 120 Hz over each script, three

@@ -587,6 +587,63 @@ fn the_common_moments_spring_without_snapping() {
                 };
             }
         }),
+        // Quote (N2): the toolbar over a settled selection, and the chip it leaves in the
+        // composer.
+        ("diagrams", "quote-toolbar", |s, tx| {
+            if s.transcript.quoting {
+                s.transcript.quoting = false;
+                tx.clear_text_selection();
+            } else {
+                s.transcript.select_once = Some(("item-a1/b0".into(), 4.."The reconnect path".len()));
+            }
+        }),
+        ("quote-chip", "chip", |s, _| {
+            use crate::composer::context::Source;
+            match s.composer.contexts.iter().find(|c| c.source == Source::Quote) {
+                Some(c) => {
+                    let id = c.id;
+                    s.remove_context(id)
+                }
+                None => s.add_context(Source::Quote, "reconnect path".into()),
+            }
+        }),
+        // New project and Publish (N1): sending, refused, published, and whose account.
+        ("new-project", "sending", |s, _| {
+            if let Some(d) = &mut s.create.new {
+                d.sending = match d.sending {
+                    Some(_) => None,
+                    None => Some(ftll_protocol::RequestId("new".into())),
+                };
+            }
+        }),
+        ("new-project", "error", |s, _| {
+            if let Some(d) = &mut s.create.new {
+                d.error = match d.error {
+                    Some(_) => None,
+                    None => Some("A folder by that name is already there.".into()),
+                };
+            }
+        }),
+        ("publish", "published", |s, _| {
+            if let Some(d) = &mut s.create.publish {
+                d.url = match d.url {
+                    Some(_) => None,
+                    None => Some("https://github.com/you/ftll".into()),
+                };
+            }
+        }),
+        ("publish", "owners", |s, _| {
+            use crate::create::Owners;
+            if let Some(d) = &mut s.create.publish {
+                d.owners = match d.owners {
+                    Owners::Asking(_) => Owners::Known {
+                        login: Some("you".into()),
+                        orgs: vec!["acme".into(), "weather-labs".into()],
+                    },
+                    _ => Owners::Asking(None),
+                };
+            }
+        }),
         ("pulls-merge", "delete-branch", |s, _| {
             if let Some(ask) = &mut s.pulls.merge {
                 ask.delete_branch = !ask.delete_branch;

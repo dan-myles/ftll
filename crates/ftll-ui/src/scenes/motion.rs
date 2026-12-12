@@ -506,3 +506,41 @@ fn pulls_approved(view: &mut ftll_protocol::pulls::View) {
 fn pulls_merged(view: &mut ftll_protocol::pulls::View) {
     view.row.state = ftll_protocol::git::PrState::Merged;
 }
+
+/// Publish (N1): the sheet asks whose account the repository lands under, and the answer fills
+/// it in; Publish is pressed, and GitHub's answer turns the form into the published result.
+pub fn publish(s: &mut State) {
+    crate::scenes::streaming(s);
+    s.outbox = Some(std::sync::Arc::new(Asked::default()));
+    let project = s.store.shell.projects[0].id.clone();
+    s.open_publish(project);
+    s.motion.play(Feed::new(vec![
+        (0.4, Step::Answer(publish_owners)),
+        (1.2, Step::Act(crate::app::State::submit_publish)),
+        (2.2, Step::Answer(published)),
+    ]));
+}
+
+fn publish_owners(s: &State) -> Option<Update> {
+    let crate::create::Owners::Asking(Some(request)) = s.create.publish.as_ref()?.owners.clone() else {
+        return None;
+    };
+    Some(Update::Replied {
+        request,
+        reply: ftll_protocol::Reply::Repo(ftll_protocol::repo::Reply::PublishOwners {
+            login: Some("you".into()),
+            orgs: vec!["acme".into(), "weather-labs".into()],
+            why: None,
+        }),
+    })
+}
+
+fn published(s: &State) -> Option<Update> {
+    let request = s.create.publish.as_ref()?.sending.clone()?;
+    Some(Update::Replied {
+        request,
+        reply: ftll_protocol::Reply::Repo(ftll_protocol::repo::Reply::Published {
+            url: "https://github.com/you/ftll".into(),
+        }),
+    })
+}

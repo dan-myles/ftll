@@ -91,6 +91,8 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
 /// listed again while Settings shows them (a backup taken: its row rises in, "Backing up" gives
 /// the button back). The first listing lands at once.
 ///
+/// New project and Publish (N1): GitHub's answer to the open sheet.
+///
 /// Pull requests (N3): an act answered, done or refused ("Approving" gives way to "Approved",
 /// the buttons come back), and the page and list read again after it (the review lands in the
 /// conversation, a merged pull request leaves the open list). A page or list read fresh, for
@@ -106,6 +108,11 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
         _ => return false,
     };
     if p.acting.as_ref().is_some_and(|(id, ..)| id == request) {
+        return true;
+    }
+    // New project and Publish (N1): the answer the open sheet waits on (whose account, published,
+    // created, or why not) changes the sheet in place or closes it.
+    if create_waits_on(s, request) {
         return true;
     }
     let Some(reply) = reply else {
@@ -126,6 +133,15 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
         Reply::Backup(_) => s.settings.backups.status.is_some(),
         _ => false,
     }
+}
+
+/// Whether New project or Publish waits on `request`.
+fn create_waits_on(s: &State, request: &ftll_protocol::RequestId) -> bool {
+    let new = s.create.new.as_ref().and_then(|d| d.sending.as_ref());
+    let publish = s.create.publish.as_ref();
+    new == Some(request)
+        || publish.and_then(|d| d.sending.as_ref()) == Some(request)
+        || publish.is_some_and(|d| d.owners == crate::create::Owners::Asking(Some(request.clone())))
 }
 
 /// What the app keeps for motion: a scene's scripted feed.

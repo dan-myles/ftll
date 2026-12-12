@@ -4,7 +4,7 @@ use rune::{El, Key, KeyEvent, Tx, col, row, text_input};
 
 use crate::app::State;
 use crate::theme::parts::{self, Keys, Look, Tone};
-use crate::theme::{self, Status, Theme, glass, radius, size, space, text};
+use crate::theme::{self, Status, Theme, glass, motion, radius, size, space, text};
 use crate::widgets;
 
 fn field(th: &Theme, edit: &rune::TextEdit, key: &str, label: &str, placeholder: &str, code: bool) -> El {
@@ -31,8 +31,9 @@ fn labelled(th: &Theme, label: &str, child: El) -> El {
 }
 
 fn error_line(th: &Theme, key: &str, error: Option<&String>) -> Option<El> {
+    // Motion (A1): why it couldn't rises in where the sheet says it.
     error.map(|error| {
-        row()
+        motion::enter(row())
             .key(key.to_owned())
             .w_full()
             .gap(space::X2)
@@ -175,7 +176,8 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
         .map_or_else(|| "this project".to_owned(), |p| p.name.clone());
     if let Some(url) = &dialog.url {
         let open = url.clone();
-        return Some(
+        // Motion (A1): the result is a screen: it fades in and the form goes at once.
+        return Some(motion::screen(
             col()
                 .key("publish-done")
                 .role("dialog")
@@ -219,7 +221,7 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
                         .key("publish-close")
                         .on_press(State::close_new_publish),
                 ])),
-        );
+        ));
     }
     let name = field(
         th,
@@ -262,7 +264,7 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
         .build(th)
         .key("publish-go")
         .on_press(State::submit_publish);
-    Some(
+    Some(motion::screen(
         col()
             .key("publish")
             .role("dialog")
@@ -287,42 +289,46 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
                     .on_press(State::close_new_publish),
                 go,
             ])),
-    )
+    ))
 }
 
 /// Whose account the repository lands under, said before Publish: the sign-in, or a choice of
 /// it and its organizations; while asked, that it's being checked; without `gh`, why not.
 fn under(th: &Theme, dialog: &super::Publish) -> El {
     use super::Owners;
-    let line = |key: &str, words: String, color| {
-        row()
+    let words = |key: &str, words: String, color| {
+        text::para(th, words, text::UI)
             .key(key.to_owned())
-            .w_full()
-            .gap(space::X3)
-            .center_y()
-            .child(text::line(th, "Under", text::UI).color(th.ink2))
-            .child(text::para(th, words, text::UI).color(color).grow(1.0).shrink())
+            .color(color)
+            .grow(1.0)
+            .shrink()
     };
-    match &dialog.owners {
-        Owners::Asking(_) => line(
+    let mut more = None;
+    let value = match &dialog.owners {
+        // Motion (A1): without `gh` there is nowhere to publish, said in its own line.
+        Owners::Unavailable(why) => {
+            return motion::screen(
+                row()
+                    .key("publish-under-missing")
+                    .w_full()
+                    .gap(space::X2)
+                    .center_y()
+                    .child(parts::mark(th, Status::Failed))
+                    .child(
+                        text::para(th, why.clone(), text::UI)
+                            .color(th.ink)
+                            .grow(1.0)
+                            .shrink(),
+                    ),
+            );
+        }
+        Owners::Asking(_) => words(
             "publish-under-asking",
             "Checking this machine's GitHub sign-in…".into(),
             th.ink3,
         ),
-        Owners::Unavailable(why) => row()
-            .key("publish-under-missing")
-            .w_full()
-            .gap(space::X2)
-            .center_y()
-            .child(parts::mark(th, Status::Failed))
-            .child(
-                text::para(th, why.clone(), text::UI)
-                    .color(th.ink)
-                    .grow(1.0)
-                    .shrink(),
-            ),
-        Owners::Known { login, orgs } if orgs.is_empty() => line(
-            "publish-under",
+        Owners::Known { login, orgs } if orgs.is_empty() => words(
+            "publish-under-login",
             login
                 .clone()
                 .unwrap_or_else(|| "this machine's GitHub account".into()),
@@ -340,32 +346,34 @@ fn under(th: &Theme, dialog: &super::Publish) -> El {
                 .chain(orgs.iter().take(super::OWNER_CHOICES).cloned().map(Some))
                 .collect();
             let labels: Vec<&str> = names.iter().map(String::as_str).collect();
-            let more = (orgs.len() > super::OWNER_CHOICES).then(|| {
-                text::para(th, "Type owner/name for another organization.", text::UI)
-                    .key("publish-under-more")
-                    .color(th.ink3)
-            });
-            col()
-                .key("publish-under")
-                .w_full()
-                .gap(space::X2)
-                .child(
-                    row()
-                        .w_full()
-                        .gap(space::X3)
-                        .center_y()
-                        .child(text::line(th, "Under", text::UI).color(th.ink2))
-                        .child(parts::segmented_with(
-                            th,
-                            "publish-owner",
-                            &labels,
-                            on,
-                            move |s: &mut State, i| s.set_publish_owner(picks[i].clone()),
-                        )),
+            more = (orgs.len() > super::OWNER_CHOICES).then(|| {
+                motion::appear(
+                    text::para(th, "Type owner/name for another organization.", text::UI)
+                        .key("publish-under-more")
+                        .color(th.ink3),
                 )
-                .children(more)
+            });
+            parts::segmented_with(th, "publish-owner", &labels, on, move |s: &mut State, i| {
+                s.set_publish_owner(picks[i].clone())
+            })
         }
-    }
+    };
+    // Motion (A1): "Under" stays where it is; what follows it is a screen of its own, so
+    // "Checking…" gives way to the choice without the two showing through each other.
+    col()
+        .key("publish-under")
+        .w_full()
+        .gap(space::X2)
+        .child(
+            row()
+                .key("publish-under-line")
+                .w_full()
+                .gap(space::X3)
+                .center_y()
+                .child(text::line(th, "Under", text::UI).color(th.ink2))
+                .child(motion::screen(value)),
+        )
+        .children(more)
 }
 
 /// The dialogs, over the window, while one is open or its glass is leaving.

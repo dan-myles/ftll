@@ -74,6 +74,9 @@ pub fn overlay(s: &State, th: &Theme, cx: &mut Cx<State>) -> Option<El> {
             ),
             th.hover,
         ))
+        // Motion (A1): it floats in over the selection as a menu does, and out when let go.
+        .transition(motion::float_in(th))
+        .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
         .child(text::line(th, "Quote", text::UI_STRONG).color(th.ink))
         .on_press_tx(|s: &mut State, tx: &mut Tx| s.quote_selection(tx)),
     )
