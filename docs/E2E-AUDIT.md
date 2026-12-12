@@ -1,0 +1,437 @@
+# End-to-end evidence
+
+This audit covers every row marked `done` in [PARITY.md](PARITY.md). The initial inventory used
+`4737b1c61`. Each feature links to its source row. Mixed priorities count under their first
+priority. The five unranked rows are included once each.
+
+| Priority | a · Real end to end | b · Component only | c · None found | Total |
+| --- | ---: | ---: | ---: | ---: |
+| CORE | 77 | 34 | 1 | 112 |
+| IMP | 27 | 54 | 0 | 81 |
+| NICE | 24 | 32 | 0 | 56 |
+| Unranked | 5 | 0 | 0 | 5 |
+| Total | 133 | 120 | 1 | 254 |
+
+## How to read the table
+
+- **a** means a real desktop, CLI, daemon or OpenCode run exercises the feature and checks an outcome.
+  For a feature with several actions the last column says which path ran and what remains.
+- **b** means the strongest check found was a Rune Runtime test, unit test, simulation or
+  component integration test. A scene, a recording or a mocked transport alone cannot prove the full path.
+- **c** means no behavioral check was found for the feature. An implementation reference alone does not count.
+
+This is an inventory of existing evidence, not a fresh pass of every test. A named live test
+identifies executable coverage. It does not establish that it ran on the current commit.
+Some older tests can skip a model step on quota exhaustion. A skip supplies no proof for that step.
+
+Module names such as `e2e_board` refer to [CLI integration tests](../apps/cli/tests/it).
+Shell commands are relative to [scripts](../scripts). Run an ignored CLI test with
+`cargo test -p ftll-cli --test it MODULE::TEST -- --exact --ignored --nocapture`.
+Use an isolated data and config directory and `FTLL_KEYCHAIN=file`. Use the gateway key helper
+at run time, a stand-in for GitHub writes and local fixtures for Slack.
+
+## Feature evidence
+
+### Projects
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Add project from folder](PARITY.md#L15) | CORE | a | `e2e-onboarding.sh` adds a Git folder and checks the satellite database. |
+| [Project list/sidebar grouping](PARITY.md#L16) | CORE | b | sidebar layout tests check pinned project order, grouping and collapse. |
+| [New project (git init + README)](PARITY.md#L17) | NICE | b | `create::tests` and satellite create exercise init, README and the first thread separately. |
+| [Clone repo (URL or host picker), background clone](PARITY.md#L18) | IMP | a | `e2e_repo` clones octocat/Hello-World through the project tool and opens a thread. |
+| [Publish repo (create remote + push)](PARITY.md#L19) | NICE | b | satellite create uses a stand-in gh and bare remote. The publish sheet has Runtime coverage. |
+| [Pin / archive projects](PARITY.md#L20) | IMP | b | satellite sidebar checks pin and archive in the scripted daemon. |
+| [Scratch threads with no project (`~/.t3/scratch/...`) and **Turn into project**](PARITY.md#L21) | IMP | b | satellite sidebar creates a scratch folder and promotes it. |
+| [Project settings overrides (inheritance: project → environment → t3.json → default)](PARITY.md#L22) | IMP | b | `settings::tests` reads an override and resets it to the inherited value. |
+| [`t3.json` repo config + project actions/scripts (setup on worktree create, dev, `runOnSettle`, `previewUrl`)](PARITY.md#L23) | IMP | a | `e2e_repo` runs a trusted ftll.json script, fetches its page and stops it. Setup and settle triggers have component tests. |
+| [Import existing agent sessions (Claude, Codex, Pi, ACP)](PARITY.md#L25) | NICE | a | `e2e_two_satellites::extras` imports a transcript and checks the next real reply has no imported code word. |
+| [Workspace file search (fuzzy filename + content grep)](PARITY.md#L26) | CORE | a | `up::ftll_up_searches_this_repository` checks indexed paths and streamed content matches. |
+
+### Threads / sessions
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Create thread (draft route, first send creates it)](PARITY.md#L27) | CORE | a | `e2e-first-session.sh` creates the thread, sends a message and receives a streamed reply. |
+| [Thread view routing](PARITY.md#L28) | CORE | a | `e2e-composer.sh --move` selects threads and checks the destination title and transcripts. |
+| [Rename thread / regenerate title (LLM)](PARITY.md#L29) | CORE | a | satellite `e2e_sidebar` regenerates a title with OpenCode. F2 rename has Runtime coverage. |
+| [Auto-generated titles](PARITY.md#L30) | CORE | a | satellite `e2e_sidebar` waits for OpenCode to replace the default title. |
+| [Archive / unarchive, archived list](PARITY.md#L31) | CORE | b | `sidebar::tests` archives and undoes. Satellite sidebar checks archived sends. |
+| [Delete thread](PARITY.md#L32) | CORE | a | satellite `e2e_sidebar` deletes the session and checks OpenCode returns 404. |
+| [Pin / reorder (drag) threads](PARITY.md#L33) | IMP | b | `sidebar::tests` drags a row and checks the new order. |
+| [Settle (done) / unsettle, auto-settle after N days or PR merge](PARITY.md#L34) | IMP | b | satellite `git::actions` follows a simulated merge. Sidebar tests cover manual changes. |
+| [Snooze / wake with presets and custom time](PARITY.md#L35) | NICE | b | `organize::tests` types a wake time. Satellite sidebar checks waking on activity. |
+| [Undo sidebar actions (5 s toast, mod+z)](PARITY.md#L36) | NICE | b | `sidebar::tests` checks early Undo and toast expiry. |
+| [Status indicators (running / needs approval / needs input / failed / unread), mark unread](PARITY.md#L37) | CORE | b | `sidebar::tests` checks unread state across opens and windows. Status fixtures cover the badges. |
+| ["Working" section and thread groups (beta)](PARITY.md#L38) | NICE | b | `organize::tests` exercises Working and named groups. |
+| [Fork thread from a response](PARITY.md#L39) | IMP | a | `e2e_two_satellites::extras` verifies fork ancestry, recall and the clear boundary. |
+| [Side chats (`/side`, `/btw`, "Ask in side chat" on a selection)](PARITY.md#L40) | NICE | a | `e2e_two_satellites::extras` checks side-chat recall and unchanged parent history. Window behavior has Runtime coverage. |
+| [Search threads across environments (title, branch, PR, message contents)](PARITY.md#L41) | CORE | b | commander search checks two mirrors including an offline machine. Live `e2e_sidebar` searches only one. |
+| [Find in current thread (mod+f)](PARITY.md#L42) | IMP | b | `thread::tests` searches hidden and folded text and jumps to a hit. |
+| [Move thread to another project/folder](PARITY.md#L43) | NICE | a | `e2e_two_satellites::extras` moves the transcript to another project and checks the new session. |
+| [Copy thread reference / ID / path / branch](PARITY.md#L44) | NICE | b | `organize::tests` checks the link, ID, worktree and branch copy actions. |
+| [Thread details panel (branch, PR, usage, context window, servers, tasks)](PARITY.md#L45) | IMP | b | `details::tests` opens details by key and follows the fork link. |
+| [Pop-out thread window (desktop beta)](PARITY.md#L46) | NICE | b | windows tests cover independent window state and subscriptions. |
+| [Next/previous thread, jump 1-9](PARITY.md#L47) | IMP | b | `sidebar::tests` exercises digit and bracket navigation. |
+| [Restart continuation (resume active threads after crash or update)](PARITY.md#L48) | IMP | b | `sidebar::tests` checks Resume. `e2e_composer` covers crash reconciliation without pressing Resume. |
+| [Session restart / `/clear` (fresh provider session in the same thread)](PARITY.md#L49) | IMP | a | `e2e_two_satellites::extras` clears a session and checks the old code word is gone. |
+
+### Chat transcript rendering
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Virtualized message timeline](PARITY.md#L50) | CORE | b | `thread::tests` checks how many of 2,000 calls mount in the viewport. |
+| [Markdown (GFM tables, task lists, links, details)](PARITY.md#L51) | CORE | b | thread markdown tests parse details and links. The markdown scene shows tables and lists. |
+| [Syntax-highlighted code blocks with copy](PARITY.md#L52) | CORE | b | `thread::tests` copies huge and truncated code lines. |
+| [Clickable file links (open in file viewer or editor)](PARITY.md#L53) | CORE | b | `thread::tests` opens changed files and rejects paths outside the project. |
+| [Mermaid diagrams, KaTeX math (opt-in)](PARITY.md#L54) | NICE | b | `thread::tests` draws a Mermaid fence and waits for math to replace the source. |
+| [Streaming assistant text (coalesced deltas)](PARITY.md#L55) | CORE | a | `e2e-first-session.sh` asserts streamed deltas, persisted text and a second reply after restart. |
+| [Reasoning/thinking display](PARITY.md#L56) | CORE | b | `thread::tests` folds and unfolds reasoning. |
+| [Tool-call activity log (commands with live output, file reads, searches, web search, MCP/dynamic tools) grouped and expandable](PARITY.md#L57) | CORE | a | `e2e-transcript.sh` requires a tool call and draws the resulting snapshot in Rune. Expansion has Runtime coverage. |
+| [Tool-call visibility modes (show all / hide successful / hide all / Zen)](PARITY.md#L58) | IMP | b | `thread::tests` hides successful calls and then all calls. |
+| [Inline file-change diffs + "Open diff"](PARITY.md#L59) | CORE | b | `thread::tests` checks the changes card and Open diff intent. |
+| [Todo list / plan progress](PARITY.md#L60) | IMP | b | `todo_updates_replace_one_plan` checks the mapper. The progress view has a scene. |
+| [Images in messages (thumbnails, zoom, save)](PARITY.md#L62) | CORE | a | `e2e-composer.sh --gateway` sends an image and reads its thumbnail bytes. Zoom and decode have Runtime tests. |
+| [Errors, system notices, compaction and lifecycle dividers](PARITY.md#L63) | CORE | b | `thread::tests` checks failed-turn recovery and the idle summary divider. |
+| [Subagent cards / provider-native child work](PARITY.md#L64) | IMP | b | `thread::tests` expands a subagent card and redraws nested output. |
+| [Copy message, elapsed time, token/usage per turn](PARITY.md#L65) | IMP | b | thread items tests check duration and usage formatting. No live turn-footer copy check. |
+| [Cite/quote a selection into the composer](PARITY.md#L66) | NICE | b | `thread::tests` quotes a selection. Composer tests check the fenced context. |
+| [Read aloud (TTS)](PARITY.md#L67) | NICE | b | speech tests use a stand-in voice and check start, stop and plain text. |
+| [Visual HTML renders / MCP Apps inline](PARITY.md#L68) | NICE | b | `visual::tests` rerenders static HTML. The live chart test does not exercise HTML. |
+| [Visuals in chat (HTML and charts, rendered natively)](PARITY.md#L69) | IMP | a | `e2e_visual` posts a chart through the gateway and checks both rendered PNGs. |
+| [Suggested next prompt (beta)](PARITY.md#L70) | NICE | a | `e2e-composer.sh --gateway` requires a nonempty suggestion, inserts it with Tab and counts sends. |
+
+### Composer
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Rich-text Markdown composer (Tiptap), Enter vs mod+Enter send setting](PARITY.md#L71) | CORE | b | `composer::tests` checks Return and modified Return. Live send tests do not switch the preference. |
+| [Attachments: images (paste/drag/pick), files, folder paths, large paste → file](PARITY.md#L72) | CORE | a | `e2e_composer` checks an attached file and workspace mention in a reply. The gateway run reads back an image. |
+| [Slash commands (provider commands + T3: `/model`, `/compact`, `/clear`, `/side`, `/goal`)](PARITY.md#L73) | CORE | a | `e2e_composer` exercises clear and compact. The gateway run executes /goal. Menu selection has Runtime tests. |
+| [`$` skills menu](PARITY.md#L74) | IMP | b | `composer::tests` picks a skill. The fleet test asks a model to load one without the picker. |
+| [`#` PR references](PARITY.md#L76) | NICE | a | `e2e-composer.sh --pulls` reads GitHub, inserts a PR number in the desktop and verifies no send. |
+| [Context chips (terminal excerpts, diff review comments, preview annotations)](PARITY.md#L77) | IMP | b | `composer::tests` attaches and removes chips. Terminal and review tests check their sources. |
+| [Model picker (per-provider list, search, custom models, mod+shift+m)](PARITY.md#L78) | CORE | b | `composer::tests` opens the picker and chooses a model with Return. |
+| [Reasoning effort / speed traits picker (mod+shift+e)](PARITY.md#L79) | CORE | b | `composer::tests` checks the effort shortcut and selection. |
+| [Permission (runtime) mode picker : approval-required / auto-accept-edits / auto / full-access, mod+shift+a](PARITY.md#L80) | CORE | a | `e2e-approvals.sh` changes runtime mode and checks requests. The shortcut has Runtime coverage. |
+| [Workspace mode (local checkout vs new worktree vs reuse) + branch picker](PARITY.md#L82) | CORE | b | `git::tests` switches a draft to a worktree. The live Git test creates one by command. |
+| [Host/environment picker for a new thread](PARITY.md#L83) | IMP | b | machines tests move a new draft from the composer host picker. The live fleet check uses the project picker. |
+| [Switch provider/model mid-thread (portable context handoff)](PARITY.md#L84) | IMP | a | `e2e-composer.sh --gateway` changes the model and asserts the transcript notice. |
+| [Send while running: queue vs steer; queued-message list (send now/edit/remove/reorder)](PARITY.md#L85) | CORE | a | `e2e_composer` queues and steers during runs. Editing and ordering the queue have Runtime coverage. |
+| [Stop/interrupt turn](PARITY.md#L86) | CORE | b | satellite sessions checks interruption with a queued message. |
+| [Edit from here / rewind (conversation only, or files too via checkpoint)](PARITY.md#L87) | IMP | a | `e2e_composer` rewinds and checks the removed message. `e2e_repo` separately restores files. |
+| [Prompt history recall (ArrowUp)](PARITY.md#L88) | IMP | b | `composer::tests` recalls sent prompts and returns to the draft. |
+| [Prompt stash (mod+s)](PARITY.md#L89) | NICE | b | `composer::tests` stashes and restores the draft. |
+| [Send in background / send-and-next / multi-model fan-out](PARITY.md#L90) | NICE | a | `e2e-composer.sh --move` checks both destinations. `e2e_swarm` compares two worktrees using the same gateway model twice. |
+| [`/goal` persistent goals](PARITY.md#L91) | NICE | a | `e2e-composer.sh --gateway` sets, reads and clears the session goal. |
+| [Context window / usage-limit display and resume-at-reset](PARITY.md#L92) | IMP | b | composer and satellite sidebar tests simulate a reset. The live gateway only reads limits. |
+| [Voice dictation](PARITY.md#L93) | NICE | b | speech tests check focus and the host request with a stand-in dictation service. |
+| [Prompt length validation (120k chars)](PARITY.md#L94) | NICE | b | `a_message_over_the_limit_is_held_back` checks the composer limit. |
+
+### Approvals, questions, permissions
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Inline approval requests (command/file edit) with Approve / Always allow this session / Decline / Cancel](PARITY.md#L95) | CORE | a | `e2e-approvals.sh` exercises OpenCode decisions and checks the files they permit or block. |
+| [Agent questions (user_input_request) with options, free text and file attachments](PARITY.md#L96) | CORE | a | `e2e-composer.sh --gateway` requires a real question and an answer with a file. |
+| [Subagent approvals bubbled to the parent](PARITY.md#L97) | IMP | a | `e2e-approvals.sh` step 6 checks the parent names the subagent and the approved child writes its file. |
+| [Git push-hook approval](PARITY.md#L98) | NICE | a | `up::gateway_inbox_approves_a_local_push_and_saves_a_private_answer` checks the hook and bare remote with a stand-in gh. |
+| [Secret request cards (private input) / 1Password references](PARITY.md#L99) | NICE | a | The same `up::gateway_inbox` run checks the private answer stays out of the transcript and Inbox. |
+| [Managed policy capping modes](PARITY.md#L100) | NICE | b | satellite approvals checks managed mode ceilings on existing and new threads. |
+
+### Git / source control
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Branch status / ahead-behind / refresh](PARITY.md#L101) | CORE | a | `e2e_git` requires a worktree status update. Bare-upstream ahead and behind counts have component tests. |
+| [List/create/switch branches](PARITY.md#L102) | CORE | b | satellite git and Rune branch picker tests cover creation, switching and dirty refusal. |
+| [Per-thread worktrees (create/remove, branch naming prefix or LLM)](PARITY.md#L103) | CORE | a | `e2e_git` verifies the worktree path, isolation of the edit and its turn diff. |
+| [Git actions: commit / push / create PR / commit+push / commit+push+PR with AI-written messages](PARITY.md#L104) | CORE | a | `up::gateway_inbox` checks a push to a local bare remote. Combined commit and PR actions use component tests with a stand-in gh. |
+| [Pull (incl. auto fast-forward default branch), git init](PARITY.md#L105) | IMP | b | satellite repo checks fast-forward and refusal to merge. |
+| [Diff pane: turn diff, uncommitted, branch vs base, commits (last 100); unified/split; find](PARITY.md#L106) | CORE | a | `e2e_git` reads the changed file in a turn diff. Other sources and pane controls have Runtime tests. |
+| [Inline review comments on diff/file lines → composer](PARITY.md#L107) | IMP | b | `scripts::tests` queues review comments in the composer and sends them once. |
+| [Checkpoints per turn + restore](PARITY.md#L108) | IMP | a | `e2e_repo` previews a restore, removes the turn’s file and undoes the restore. |
+| [PR checkout as a thread ("Work on PR")](PARITY.md#L109) | IMP | b | satellite git uses a stand-in forge to check the worktree head. Rune checks the tab. |
+| [Linked PRs per thread, PR status sync, watch/babysit PR (CI wakes the agent)](PARITY.md#L110) | IMP | b | satellite `git::actions` watches simulated status changes, retries and follow-ups. |
+| [Full PR review UI (list, filters, saved views, diff, comments, checks, reviewers, labels, merge, stacks, review guides)](PARITY.md#L111) | NICE | a | `e2e-composer.sh --review` opens a saved search, generates a guide and opens the diff for #186. Stack and write tests use a stand-in gh. |
+| [Issues (GitHub/GitLab/Linear/Jira), link to threads](PARITY.md#L113) | NICE | b | `issues_list_act_and_link_to_a_thread_through_gh` uses a scripted forge. Rune checks the linked thread. |
+| [Storage/worktree cleanup rules](PARITY.md#L114) | NICE | b | satellite git covers cleanup eligibility and restart at removal. |
+
+### Files / workspace
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [File tree + file viewer/editor in the right panel (save, syntax highlight, md/html/csv/pdf/zip/office previews)](PARITY.md#L115) | IMP | b | files tests cover lazy loads, path checks and stale saves. The live search test reads one file only. |
+| [Right panel with tabs (Browser, Terminal, Files, Diff, PR, Linked items, Device, Side chat), reopen closed tab](PARITY.md#L116) | IMP | b | panel tests switch tabs, reopen and check persistence. |
+
+### Terminal
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Integrated PTY terminals per thread (drawer), multiple tabs, splits, server-side scrollback (5k lines / 8 MiB), persists across reconnect](PARITY.md#L117) | CORE | a | PARITY records a terminal through ftll up on 2026-12-11. Splits, replay and selection have component coverage. |
+| [Terminal excerpt → composer context](PARITY.md#L118) | NICE | b | `terminal::tests` selects output and adds it to the draft. |
+| [Run project scripts in terminals; dev-server port discovery + stop](PARITY.md#L119) | IMP | a | `e2e_repo` checks HTTP on the discovered port and verifies Stop closes it. |
+
+### Editor integration
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| ["Open in" editor picker (Cursor, VS Code(+Insiders/VSCodium), Zed, JetBrains family, Trae, Kiro, Antigravity, file manager, …) with a favorite shortcut](PARITY.md#L120) | CORE | b | files editors tests check line arguments. The picker has a scene. |
+
+### Providers, models, accounts
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Provider instances (several per driver), enable/disable per environment or project](PARITY.md#L124) | CORE | a | `e2e-settings.sh` disables and resets a provider. `e2e_two_satellites::accounts` uses a commander endpoint on a satellite. |
+| [Provider status/health probe, refresh, install/update CLI, sign in/out flows](PARITY.md#L125) | CORE | a | `e2e-settings.sh` lists providers and cancels sign-in. `e2e-onboarding.sh` uses a stand-in installer. No completed OAuth sign-in. |
+| [Model catalog per provider + custom models](PARITY.md#L126) | CORE | a | `e2e-settings.sh` adds a custom model and checks it on the same OpenCode process. |
+| [OpenCode specifics : managed local `opencode serve` vs external server URL+password; 1.x via `@opencode-ai/sdk`, 2.x via `@opencode/client` (`/api/event` SSE); `/compact`; approvals with "Allow once" vs "Allow for workspace"; **Auto** behaves like Supervised](PARITY.md#L127) | CORE | a | `e2e_composer` runs managed OpenCode and compaction. `e2e-approvals.sh` covers decisions. External attach needs separate proof. |
+| [MCP servers for agents (settings.json `mcpServers`, OAuth sign-in, gateway)](PARITY.md#L128) | IMP | a | `e2e_two_satellites::loadouts` tests a real stdio server through Executor. OAuth remains separate. |
+| [Text-generation model (titles, commit and PR text)](PARITY.md#L129) | IMP | a | `e2e-settings.sh` checks the selected title model in OpenCode config. Commit and PR drafting have component coverage. |
+| [Usage & cost dashboard, limits, custom pricing](PARITY.md#L130) | NICE | a | `up::gateway_usage_counts_two_turns_and_reprices_them_in_settings` checks counts and repricing. |
+| [T3-delegated subagents (`delegate_task` MCP tool across providers, worktrees, machines)](PARITY.md#L132) | NICE | b | `tools::agents` checks delegate output schemas. The live MCP script calls launch and wait, not delegate. |
+| [Idle compaction / context handoff on overflow](PARITY.md#L133) | NICE | a | `up::gateway_idle_compacts_a_cached_turn_and_keeps_the_conversation` verifies one summary and recall. |
+
+### Notifications
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Desktop/web notifications on completion or when input is needed (snooze-aware)](PARITY.md#L134) | CORE | a | PARITY records a bundled app notification for a live OpenCode approval. Snooze has Runtime coverage. |
+| [Dock/taskbar badge](PARITY.md#L135) | IMP | b | `notify::tests` checks the count. No observation of a changed system badge. |
+| [Screen-reader announcements / window-title status](PARITY.md#L136) | NICE | b | a11y tests check announcements and title changes in Rune. |
+
+### Keybindings & command palette
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Command palette (mod+k): threads, projects, actions, settings, themes, port forwards; `>` for actions only](PARITY.md#L138) | CORE | a | `e2e-composer.sh --review` uses the desktop palette to open Pull requests. |
+| [Configurable keybindings (`~/.t3/userdata/keybindings.json`, `when` clauses, settings UI)](PARITY.md#L139) | IMP | b | `keys::tests` checks saved rebindings and conflicts. |
+| [Keyboard focus navigation (F6 regions)](PARITY.md#L140) | NICE | b | a11y tests exercise forward and reverse region focus. |
+
+### Settings & appearance
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Settings pages : General, Chat, Threads, Providers, Tools, Source control, Diffs, Worktrees, Projects, Keybindings, Appearance, Voice, Browser, Devices, Connections/Environments, Access, Secrets, Scheduled tasks, Integrations, Notifications, Storage, Maintenance, Diagnostics, Labs, Archived, About](PARITY.md#L141) | CORE | b | `settings::tests` exercises pages and search. Live CLI settings changes bypass these pages. |
+| [Device vs server settings scope; settings search](PARITY.md#L142) | IMP | b | `settings::tests` checks nested search, persistence and override reset. |
+| [Themes (built-in, custom palette/CSS, light/dark/system), fonts, panel animations](PARITY.md#L143) | IMP | b | `sidebar::tests` changes texture and backdrop. Appearance scenes show both themes. |
+
+### Automation
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Outside agents over MCP (`/mcp` server exposing thread tools) + `t3 thread` CLI](PARITY.md#L147) | NICE | a | `agent::an_outside_agent_works_through_ftll_mcp_serve_and_ftll_call` covers the CLI and stdio. |
+| [Prompt links (prefilled draft URLs)](PARITY.md#L149) | NICE | b | `prompt_links::tests` checks a prefilled draft without sending. |
+
+### Desktop app
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Bundled server lifecycle (spawn/own the local server, WSL backend on Windows)](PARITY.md#L150) | CORE | a | `bundle-macos.sh --check` starts the bundled daemon on clean data and connects the bundled desktop. |
+| [Deep links (`t3code://pair` etc.), default-browser handler](PARITY.md#L152) | NICE | b | `organize::tests` queues a thread link and prefills pairing. OS dispatch lacks a live check. |
+| [App menu, window state, quit-hold (Cmd+Q hold/double), spellcheck, context menus](PARITY.md#L153) | IMP | b | keys tests check quit confirmation and menus. Placement and spellcheck need desktop proof. |
+| [`t3` CLI shim install / Add to PATH](PARITY.md#L154) | NICE | a | PARITY records a manual CLI shim check in a throwaway home. Palette tests use a stand-in. |
+
+### Persistence, ops, diagnostics
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [SQLite event store + projections + migrations; V1→V2 migration](PARITY.md#L156) | CORE | a | `up::ftll_up_moves_a_satellite_from_before_the_commander_and_keeps_its_threads` checks a database upgrade. |
+| [Background service (`t3 up`), `t3 doctor`, `t3 trace`, diagnostics UI, resource telemetry](PARITY.md#L157) | NICE | a | `up::a_machine_diagnosed_from_the_app_says_what_ftll_doctor_says` compares both paths. |
+| [Server self-update / provider update with progress](PARITY.md#L158) | IMP | a | update tests swap a satellite build and roll back a broken one. Service and app swaps remain untested live. |
+| [Welcome/onboarding (detect, install and sign in agents)](PARITY.md#L159) | IMP | a | `e2e-onboarding.sh` drives the desktop through install, import, project and pairing with a stand-in npm. |
+| [Telemetry opt-out, OTLP export](PARITY.md#L160) | NICE | a | `up::ftll_up_sends_spans_to_a_receiver_on_this_machine_once_set` checks local export. Opt-out has component coverage. |
+
+### Multi-machine
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Environment catalog: connect to many machines at once, aggregated views](PARITY.md#L161) | — | a | `e2e/two-satellites.sh` receives replies from two machines through one commander. |
+| [LAN pairing (one-time URL/QR)](PARITY.md#L162) | — | a | reach checks live LAN pairing. `e2e/machines-ui.sh` pairs a third satellite. |
+| [Desktop-managed SSH (push runtime, forward ports)](PARITY.md#L164) | — | a | ssh uses real FTLL processes with a stand-in ssh and isolated remote home. |
+| [Pairing auth with scoped session tokens, revocation, device approval](PARITY.md#L167) | — | a | trust checks device approval, scoped refusals and live revocation. |
+| [Thread transfer to another machine (git bundle)](PARITY.md#L169) | — | a | `e2e/move.sh` checks the destination checkout and conversation after transfer. |
+
+### Commander links
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Transports: in-memory, TCP, and stdio for `ssh host ftll satellite --stdio`](PARITY.md#L180) | CORE | a | up, satellite and ssh exercise memory, TCP and stdio transports with real binaries. |
+| [Symmetric framing: either side sends requests, replies, notifications; ids correlate; bounded frames; per-request deadlines with cancel](PARITY.md#L181) | CORE | b | link framing and behavior tests cover correlation, bounds and cancellation. Live calls alone do not assert those guarantees. |
+| [`Hello` handshake with role, protocol version and machine name; refusals; `Authenticator` seam for C3](PARITY.md#L182) | CORE | a | satellite checks the handshake name on a child process. trust checks rejection. |
+| [Reconnect with jittered exponential backoff and a resume hook given the last cursor](PARITY.md#L183) | CORE | a | fleet verifies reconnect and resume after a process restart. Jitter is component-tested. |
+| [Lanes: single-use tickets on the control link, binary frames, credit flow control per direction, control frames first](PARITY.md#L184) | CORE | b | link behavior and lane_load check tickets, credits and control priority. |
+| [The app and the satellite speak the link: requests, replies and subscriptions as link frames, `Hello.role` checked, `Welcome` names machine and log; an app still on JSON lines is told to update](PARITY.md#L185) | CORE | a | satellite and routing exercise handshakes, commands and subscriptions against child binaries. |
+| [App reconnect on the link: resume shell and threads from cursors, resend unanswered commands under their ids, `Reconnect`'s backoff](PARITY.md#L186) | CORE | a | `fleet::an_app_resumes_after_its_satellite_is_killed_and_restarted` checks resumed state. |
+| [Blobs on lanes between app and satellite: `blob.put` (hash-checked, staged, atomic) and `blob.get`](PARITY.md#L187) | CORE | b | testkit blobs verifies put and get. The live loadout test transfers skills through the commander. |
+
+### Commander
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Satellites dial out; link over memory, TCP+TLS, SSH stdio](PARITY.md#L188) | CORE | a | up, trust and ssh test satellite registration through local, TLS and stdio routes. |
+| [Lanes: relayed terminal, blob and tail streams with backpressure](PARITY.md#L189) | CORE | a | PARITY records a live relayed terminal on 2026-12-11. Backpressure has link tests. |
+| [Commander and satellite roles in one `ftll` binary; `ftll up` runs both](PARITY.md#L202) | CORE | a | `up::ftll_up_is_a_commander_with_its_satellite_beside_it` checks the two roles. |
+| [Machine registry with live status, load and config drift](PARITY.md#L203) | CORE | a | `e2e_two_satellites::loadouts` takes a satellite offline, observes drift and waits for convergence. |
+| [Pairing links and QR, device tokens, scopes, approval, revocation](PARITY.md#L204) | CORE | a | trust checks single use, device approval, scope and revocation. QR rendering has separate coverage. |
+| [Mirror of every satellite's thread log; threads readable while a machine is offline](PARITY.md#L205) | CORE | a | commander compares mirrored events with the satellite log after a killed process returns. |
+| [Routed commands with `now` / `when_online` delivery and a per-machine outbox](PARITY.md#L206) | CORE | a | `routing::a_queued_send_survives_a_commander_restart_and_runs_once_when_its_satellite_is_back` checks delivery. |
+| [Logical projects with checkouts on several machines](PARITY.md#L207) | CORE | a | `e2e_delegate` attaches two checkouts to one project and verifies the child on the other satellite. |
+| [Placement: pick a machine for a new thread by capacity and checkout](PARITY.md#L208) | IMP | b | commander routing tests exercise automatic placement. Live fleet scripts explicitly select machines. |
+| [Machines screen: status, route, load, backend, drift; pair, approve, revoke, rename](PARITY.md#L209) | CORE | a | `e2e/machines-ui.sh` pairs a new satellite in the desktop and receives a reply from it. |
+| [New-thread machine picker, machine badge and offline state on threads](PARITY.md#L210) | CORE | a | `e2e/machines-ui.sh` chooses sat-3 for a new thread and verifies its reply on screen. |
+| ["Connect to a commander…": the app pairs with a commander on another machine from a pasted link](PARITY.md#L211) | CORE | a | `trust::an_app_pairs_from_a_pasted_link_and_connects_pinned` verifies a pasted link. |
+| [Thread transfer between satellites (git bundle, session export, handoff brief)](PARITY.md#L212) | IMP | a | `e2e/move.sh` verifies commits, an uncommitted edit and recall. transfer checks a crash mid-move. |
+| [Central MCP config pushed to every satellite's OpenCode](PARITY.md#L213) | CORE | a | `e2e_two_satellites::loadouts` checks MCP availability on both OpenCode servers. |
+| [Central skills pushed to satellites](PARITY.md#L214) | CORE | a | `e2e_two_satellites::loadouts` checks installed skills and asks a model for a skill’s word. |
+| [Secret store with `secret://` references, resolved at push](PARITY.md#L215) | IMP | a | `e2e_two_satellites::loadouts` checks runtime resolution and scans the disposable data for plaintext. |
+| [Loadouts: named bundles that extend each other, include/exclude, assigned globally, per project and per machine, with revisions](PARITY.md#L216) | CORE | a | `e2e_two_satellites::loadouts` assigns, changes and resyncs a fleet loadout. |
+| [Import existing setups: Claude Code, OpenCode, Codex, Cursor](PARITY.md#L217) | IMP | a | `up::loadout` and `e2e-onboarding.sh` exercise a throwaway import and inspect what reached the satellite. |
+| [deadbolt references for secrets (`deadbolt://…`), resolved on each satellite](PARITY.md#L218) | NICE | b | `tools::loadouts` uses a fake deadbolt. The actual helper was unavailable. |
+| [Executor as the one MCP server every machine gets, run on the commander](PARITY.md#L219) | IMP | a | `e2e_two_satellites::loadouts::executor_on_a_real_fleet` checks registration and a tool call. |
+| [MCP catalog on the commander: add, test, import, register with Executor](PARITY.md#L220) | IMP | a | `executor_on_a_real_fleet` tests a catalog entry and finds it through Executor. |
+| [Agent profiles (`ftll-captain` read-only planner) pushed as OpenCode agents](PARITY.md#L221) | IMP | a | `e2e/hub.sh` reads the planner rules from OpenCode and verifies both denies. |
+| [Decision queue: Outbox, approvals, questions and alerts from every machine](PARITY.md#L222) | CORE | a | `e2e/outbox-ui.sh` answers a question in the desktop. `up::gateway_inbox` exercises a push approval. |
+| [`ftll service install` (launchd, systemd user unit)](PARITY.md#L223) | IMP | a | PARITY records a disposable launchd install and restart on 2026-12-11. |
+| [`ftll machines add --ssh` (push binary, join, install service)](PARITY.md#L224) | IMP | a | ssh tests push, join and relink through a local ssh stand-in. The actual remote login remains untested. |
+| [`ftll doctor`](PARITY.md#L225) | NICE | a | satellite doctor tests inspect data, port and OpenCode status through the CLI. |
+| [Export and import of commander state; move a commander without two running](PARITY.md#L226) | IMP | b | commander `tools::transfer` checks bundles, move refusal and restore recovery without the CLI. |
+| [Tailscale `whois` auto-approval of tailnet peers](PARITY.md#L227) | NICE | b | auth and settings tests use a fake tailscale. No real tailnet was available. |
+
+### MCP tools
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [`ftll` MCP server on every session, caller identity from the link](PARITY.md#L231) | CORE | a | `e2e/delegate.sh --stand-in` runs OpenCode and its MCP client with a local model stand-in. |
+| [`ftll_thread`: launch, list, read, send, steer, interrupt, wait across machines](PARITY.md#L232) | CORE | a | `e2e/mcp.sh` launches, waits, reads and sends. `e2e_delegate` crosses machines. Interrupt and steer need dedicated MCP checks. |
+| [`ask_user`](PARITY.md#L233) | CORE | b | commander `tools::ask_user_waits_for_the_users_answer` uses a scripted agent. |
+| [Outside agents: the commander's `/mcp` for the user's other agents, tailnet only](PARITY.md#L234) | NICE | b | `tools::agents` posts to /mcp on an in-process commander. The live CLI check uses stdio. |
+| [Everything the app does, as agent tools, held there by a coverage test](PARITY.md#L235) | CORE | b | `ftll_mcp::coverage` and the palette registry test check mappings without executing every action. |
+| [Agents message each other, attributed, with hop and rate limits](PARITY.md#L236) | CORE | a | `e2e/mcp.sh` verifies the reply and sender attribution between gateway threads. |
+
+### Project hub
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Enable, open and cleanly turn off a hub per project; entry points in sidebar, palette, settings](PARITY.md#L237) | CORE | a | `e2e/hub.sh` enables a swarm and gets an answer. Turning it off has component coverage. |
+| [Project manager thread with model picker](PARITY.md#L238) | CORE | a | `e2e/hub.sh` configures the orchestrator model and verifies its reply. The picker has Runtime coverage. |
+| [Event inbox, coalescing and the wake loop](PARITY.md#L239) | CORE | a | `e2e_bootstrap` checks wake summaries and the Board result. Coalescing has simulation coverage. |
+| [Circuit breaker (hourly budget, tight loop, consecutive failures) with reset](PARITY.md#L240) | CORE | b | hub_simulation trips the tight-loop breaker and checks the alert. |
+| [Session rotation with a brief, model fallback and failure alert](PARITY.md#L241) | IMP | b | hub_simulation checks the rotation brief at turn 41. |
+| [Per-turn project context injection, capped, zero cost for non-hub projects](PARITY.md#L242) | CORE | a | `e2e/hub.sh` reads the bounded instruction entry from OpenCode. |
+| [Delegation charter: Board first, workers in worktrees](PARITY.md#L243) | IMP | b | `tools::hub` checks the charter. Bootstrap reaches review but does not assert worktree placement. |
+| [Worker model preferences (implementation, review) applied to delegations](PARITY.md#L244) | IMP | b | `tools::federation` checks implementation and review model choices. |
+| [Overview tab: metrics, active threads, workers, Outbox on top](PARITY.md#L245) | CORE | a | `e2e/outbox-ui.sh` opens the overview. `e2e_bootstrap` observes worker metrics and a wake. |
+| [Threads tab: Waiting on you, Working, Idle, Reminder set, Settled](PARITY.md#L246) | IMP | b | `hub::tests` groups a swarm’s threads. |
+| [PM thread view filter (All activity / For me), folded inbox cards](PARITY.md#L247) | IMP | b | `hub::tests` checks folded background work and filter changes. |
+| [Hubs section in the sidebar, user-ordered, with status and unread counts](PARITY.md#L248) | IMP | b | `hub::tests` drags swarm rows and checks unread counts. |
+| [Resizable hub split panes; PM chat beside the hub](PARITY.md#L249) | IMP | b | `hub::tests` drags the split beside the orchestrator. |
+| [Custom project icon and quick rename in hub views](PARITY.md#L250) | NICE | b | `hub::tests` edits the project name and icon without moving the folder. |
+| [Several projects on one repository](PARITY.md#L251) | NICE | b | satellite git registers two worktrees of one repository with independent metadata. |
+| [Bootstrap a hub in one call (goal, instructions, memory, artifacts, tasks), idempotent](PARITY.md#L252) | IMP | a | `e2e_bootstrap` verifies the goal, wake and task result. Replay has component coverage. |
+| [Self-project bootstrap from a thread](PARITY.md#L253) | NICE | a | `e2e_bootstrap` starts setup through an agent thread. The draft shortcut has Runtime coverage. |
+| [Cross-project PM messages with hop cap, dedupe and opt-out; `list_hubs`](PARITY.md#L254) | IMP | b | `tools::federation` checks listing, opt-out, deduplication and the hop limit. |
+| [Usage tagged by role (PM, dream, worker, delegate)](PARITY.md#L255) | NICE | b | `tools::hub` checks role totals. `e2e_bootstrap` prints usage without asserting role attribution. |
+
+### Memory
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Memory files with revisions, actors, `expected_revision`, revert](PARITY.md#L256) | CORE | a | `e2e/memory.sh` compares an agent’s fact revision with the file on disk. Revert has component coverage. |
+| [Facts vs laws: `INSTRUCTIONS.md` human-signed, `facts/`, `topics/`, `episodic/`](PARITY.md#L257) | CORE | a | `e2e_dream` checks a revised fact and untouched INSTRUCTIONS.md. Explicit refusal has component coverage. |
+| [Provisional habits: propose, probation, keep, dismiss, promote, prune stale](PARITY.md#L258) | IMP | b | `tools::memory` checks probation and user-signed promotion. The Memory tab tests press Promote. |
+| [Open user requests `R-n` that only the commander closes or reopens](PARITY.md#L259) | IMP | b | `tools::memory` checks request creation and refuses an agent’s attempt to erase it. |
+| [Memory search and paged reads](PARITY.md#L260) | CORE | c | Ordinary reads exist, but no check found for searching across memory or fetching a later page by line. |
+| [Memory tab: rendered Markdown, history, revert](PARITY.md#L261) | CORE | b | `hub::memory::tests` reads, opens history and reverts. |
+| [Disk safety: path, symlink and size limits on memory files](PARITY.md#L262) | IMP | b | `tools::memory` refuses invalid paths and symlinks. Memory crash tests check revision recovery. |
+
+### Dreaming
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Dream runs as a dedicated read-only worker with revision-checked tools](PARITY.md#L263) | CORE | a | `e2e/dream.sh` runs a dedicated worker and reads back its revised facts. |
+| [Triggers: manual, idle, nightly at a set time](PARITY.md#L264) | CORE | a | `e2e_dream` starts a manual run. Idle and nightly schedules have component coverage. |
+| [`dream_inputs` coverage and `dream_finish` with proposed tasks and habits](PARITY.md#L265) | CORE | b | `tools::dream` checks coverage, proposed tasks and habits. The live run checks only revised facts. |
+| [Dream run list, per-run revisions, revert a run; `partial` on time cap](PARITY.md#L266) | IMP | b | `hub::dreams::tests` and hub_simulation cover history, revert and a partial run at the cap. |
+| [Code-drift check on memory citations](PARITY.md#L267) | NICE | a | `e2e_dream` moves code and checks the corrected citation and revision. |
+
+### Board
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Tasks: statuses, `#seq`, priority, labels, dependencies, unblocking](PARITY.md#L268) | CORE | a | `e2e_board` creates task #1 and tracks it to review. Blockers and labels have simulation coverage. |
+| [Leases: claim, renew, release, expiry event](PARITY.md#L269) | CORE | a | `e2e_board` checks that handoff releases the lease. Renewal and expiry have component tests. |
+| [In-review state until landed; linked branch, head SHA, PR](PARITY.md#L270) | IMP | a | `e2e/board.sh` checks InReview, branch, commit and round. |
+| [Review-round cap with a human-only grant](PARITY.md#L271) | IMP | b | board_simulation and `hub::board::tests` cover the cap and human grant. |
+| [Tasks link artifacts, shown on the task and the artifact](PARITY.md#L272) | IMP | b | `tools::artifact` and `hub::board::tests` check links in both directions. |
+| [Channels and posts (note, status, decision, handoff, question, review), mentions](PARITY.md#L273) | IMP | a | `e2e_board` sends a post and checks the mentioned worker receives a notice. Other channel controls need coverage. |
+| [Peer notices between workers with hop and rate limits](PARITY.md#L274) | NICE | a | `e2e_board` checks the first hop between gateway workers. Rate limits have component tests. |
+| [Board tab: Tasks and Posts views, faceted label filter, sort, pagination](PARITY.md#L275) | CORE | b | `hub::board::tests` filters, sorts and opens task pages. |
+| [Board grooming: stale, duplicate-label and reprioritize suggestions](PARITY.md#L276) | NICE | b | grooming tests check duplicate-label heuristics. No live check of stale or urgent suggestions. |
+
+### Outbox
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [`notify_user` at four levels, with dedupe](PARITY.md#L277) | CORE | a | `e2e/outbox.sh` gets a notice from the orchestrator and returns an answer. Dedupe has component tests. |
+| [Questions with 2 to 6 options, a recommended one, free-text Other](PARITY.md#L278) | CORE | a | `e2e/outbox-ui.sh` selects and submits the recommended answer. Free text has separate coverage. |
+| [Answers return to the asker; cleared on every device](PARITY.md#L279) | CORE | a | `e2e/outbox-ui.sh` checks the saved answer and a single wake. `e2e/outbox.sh` follows the reply. |
+| [Attention policy: mode, digest interval, dedupe window](PARITY.md#L280) | IMP | b | protocol outbox tests check notification modes. Digest timing and deduplication need a live check. |
+| [Quiet hours with timezone; do-not-disturb with pause-until](PARITY.md#L281) | IMP | b | hub_simulation exercises quiet hours and do-not-disturb expiry. |
+| [Catch-up brief on return](PARITY.md#L282) | IMP | b | hub_simulation checks the brief after a pause and its dismissal. |
+| [Desktop notifications and dock badge for attention and urgent](PARITY.md#L283) | CORE | b | queue tests check notification and badge changes without observing the desktop host. |
+
+### Artifacts
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Versioned artifacts: publish, history, pin, archive, restore, tags](PARITY.md#L286) | CORE | a | `e2e/artifact.sh` checks both published versions and thread attribution. Pin and archive have component tests. |
+| [Kinds: markdown, json, image, code_ref, file_ref rendered natively](PARITY.md#L287) | CORE | b | `hub::artifacts::tests` checks layouts for the different kinds using fixture data. |
+| [Publish from an agent by upload or inline](PARITY.md#L288) | CORE | a | `e2e/artifact.sh` publishes inline, then uploads a file as the next version. |
+| [Comments anchored to a text range or the document; reply, resolve](PARITY.md#L289) | IMP | b | `tools::artifact` and `hub::artifacts::tests` exercise anchored comments, replies and resolution. |
+| [Artifacts tab with expanded review view](PARITY.md#L290) | CORE | b | `hub::artifacts::tests` opens, switches versions and reviews. |
+| [HTML artifacts: open in the system browser from a signed commander URL](PARITY.md#L291) | IMP | b | `tools::artifact` tests signed HTML URLs and invalid requests on an in-process commander. |
+| [LAN or tailnet share link served by the commander, read-only, revocable, secret scan before sharing](PARITY.md#L294) | NICE | a | `up::gateway_share_serves_one_version_until_revoke_or_restart` checks HTTP, revocation, restart and secret refusal. |
+
+### Automations
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Timers: once, interval, fixed time with weekdays and timezone](PARITY.md#L296) | CORE | a | `e2e/automation.sh` fires an interval and checks the resulting reply. Fixed times have scheduler tests. |
+| [Follow-up timers set by agents, cancel-on-event](PARITY.md#L297) | IMP | b | `tools::automation` checks follow-ups and event cancellation. |
+| [Pause, resume in place, edit; missed timers fire once](PARITY.md#L298) | IMP | b | scheduler_simulation covers restart, pause and missed fires. |
+| [Triggers: thread and task events, PR status, webhook](PARITY.md#L299) | IMP | a | `e2e_swarm` posts a webhook and checks the batch results. Other event triggers have component tests. |
+| [Actions: wake an orchestrator, start a thread from a template, launch a swarm](PARITY.md#L300) | CORE | a | `e2e_automation` checks a template thread. `e2e_swarm` checks a webhook-launched batch. |
+| [Automation tab with a schedule editor](PARITY.md#L301) | IMP | b | `hub::automation::tests` edits a schedule and checks its preview and command. |
+| [Durable multi-stage workflows in code](PARITY.md#L302) | NICE | a | `e2e_swarm` restarts the commander between work and review and checks the combined report. |
+
+### Captains
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Create a captain: name, project, host, model, access](PARITY.md#L303) | CORE | a | `e2e/captain-ui.sh` creates a named swarm and checks the saved project, name and machine. |
+| [Promote a thread to a captain; demote, archive, delete](PARITY.md#L304) | IMP | b | `tools::captain` exercises lifecycle commands with a scripted fleet. |
+| [Crew: threads a captain starts join; add, release, move between crews](PARITY.md#L305) | CORE | a | `e2e_captain` verifies the launched thread joins the crew. Reassignment has component tests. |
+| [Captain hears every crew turn end, failure and request](PARITY.md#L306) | CORE | b | `tools::captain` and captain_simulation check delivery. The live lead waits for a reply without checking each event. |
+| [Drive: `AGENTS.md`, `CREW.md`, `NOTES.md`, `skills/`, `reports/`, revisioned](PARITY.md#L307) | CORE | b | `tools::captain` and `captains::tests` exercise Drive edits and access. |
+| [`CREW.md` injected into every crew thread each turn](PARITY.md#L308) | CORE | a | `e2e_captain` reads the crew instruction entry back from OpenCode. |
+| [Issues tracked as Board tasks assigned to crew threads](PARITY.md#L309) | CORE | b | `tools::captain` checks Board issues assigned to crew threads. |
+| ["Crew runs on": any, one machine or a set; per-thread override](PARITY.md#L310) | CORE | a | `e2e/captain-ui.sh` selects a machine and `e2e_captain` verifies crew placement. Overrides have component tests. |
+| [Captain view: overview, in-progress issues, crew beside the chat, drive](PARITY.md#L311) | CORE | a | `e2e/captain-ui.sh` asserts the crew view opens. Drive and issue navigation have Runtime tests. |
+| [Read-only planner profile for PMs and captains](PARITY.md#L312) | IMP | a | `e2e_hub` and `e2e_captain` inspect shell and edit denies in OpenCode. |
+| [Captains read and message each other](PARITY.md#L313) | NICE | a | `e2e_swarm` has two named swarms find and message each other and checks both answers. |
+| [Filter PRs by captain](PARITY.md#L314) | NICE | b | Captain simulation covers linked PRs and Rune checks the swarm picker. Live PR search uses no swarm. |
+
+### Swarms
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [`swarm.launch`: items × brief × models, `max_parallel`, placement, retries](PARITY.md#L317) | CORE | a | `e2e/swarm.sh` limits concurrency and checks all four answers. Retry faults have simulation coverage. |
+| [Rollup row and view; one inbox event when the batch settles](PARITY.md#L318) | CORE | a | `e2e_swarm` checks the collected report. Exactly one Inbox event and the rollup view have component coverage. |
+| [`collect: review` starts a reviewer per result](PARITY.md#L319) | NICE | a | `e2e_swarm` checks distinct reviewer threads and the report after restart. |
+
+### Integrations
+
+| Feature | Priority | Class | Evidence and limits |
+| --- | --- | --- | --- |
+| [Slack bridge over Socket Mode with the user's own Slack app: mention a PM, bound threads, Outbox buttons, home alerts](PARITY.md#L321) | NICE | b | `slack::tests` uses a local Socket Mode fixture. Settings tests cover pickers. No live Slack calls. |
