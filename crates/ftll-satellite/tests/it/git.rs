@@ -2645,3 +2645,69 @@ mod actions {
         daemon.stop();
     }
 }
+
+#[tokio::test]
+async fn grouped_worktrees_share_a_root_and_keep_each_repository_in_status_and_diffs() {
+    let data = tempfile::tempdir().unwrap();
+    let (shop, _) = repo(&data.path().join("shop"));
+    let (stock, _) = repo(&data.path().join("stock"));
+    let daemon = daemon(data.path()).await;
+    let mut client = Client::connect(daemon.addr).await;
+    let owner = project(&mut client, &shop).await;
+    let other = project(&mut client, &stock).await;
+    let set = |id: &str| {
+        let mut settings = ftll_protocol::settings::MachineSettings::default();
+        settings.projects.entry(owner.id.clone()).or_default().insert(
+            "worktrees.repositories".into(),
+            serde_json::json!([{"project": owner.id, "folder": "apps/shop"}, {"project": id, "folder": "apps/stock"}]),
+        );
+        daemon.orchestrator.settings.set(settings);
+    };
+    set("missing");
+    assert!(
+        client
+            .command(Command::ThreadCreate {
+                project: owner.id.clone(),
+                title: None,
+                model: None,
+                workspace: WorkspaceChoice::Local
+            })
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        sh(&shop, &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        1
+    );
+    set(other.id.as_str());
+    let thread = thread_in(&mut client, &owner, None, WorkspaceChoice::Local).await;
+    let ws = thread.workspace.as_ref().unwrap();
+    assert_eq!(ws.repositories.len(), 2);
+    let root = Path::new(&ws.path);
+    daemon.orchestrator.settings.set(Default::default());
+    watch(&mut client, &thread).await;
+    status_where(&mut client, |s| {
+        s.repo && s.workspace == ws.path && s.changed() == 0
+    })
+    .await;
+    for member in &ws.repositories {
+        write(&root.join(&member.folder), "README.md", "edited\n");
+    }
+    client
+        .command(Command::GitRefresh {
+            thread: thread.id.clone(),
+        })
+        .await
+        .unwrap();
+    status_where(&mut client, |s| s.unstaged == 2).await;
+    let edits = diff(&mut client, &thread, DiffKind::Uncommitted).await;
+    assert_eq!(
+        edits.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        ["apps/shop/README.md", "apps/stock/README.md"]
+    );
+    for dir in [&shop, &stock] {
+        assert_eq!(std::fs::read_to_string(dir.join("README.md")).unwrap(), "# app\n");
+    }
+}

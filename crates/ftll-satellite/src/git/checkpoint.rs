@@ -24,8 +24,8 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 
 use super::git_error;
+use super::group::Set;
 use super::run::{self, git};
-use super::workspace::Target;
 use crate::orchestrator::{Orchestrator, internal};
 
 /// Stages the workspace at `dir` into a temporary index and returns the tree it makes.
@@ -198,9 +198,9 @@ impl<B: Backend> Orchestrator<B> {
         run: Option<RunId>,
         why: Why,
     ) -> Result<(), RpcError> {
-        let target = self.git_target(thread).await?;
+        let set = self.git_set(thread).await?;
         if why == Why::End {
-            self.git.watch.refresh(&target.dir);
+            set.refresh(&self.git);
         }
         if why == Why::Start {
             let id = thread.clone();
@@ -212,12 +212,10 @@ impl<B: Backend> Orchestrator<B> {
                 return Ok(());
             }
         }
-        let tree = capture(&target.dir).await?;
+        let _held = set.lock(&self.git).await;
+        let tree = set.capture().await?;
         let name = format!("refs/ftll/checkpoints/{}/{}", ref_safe(thread.as_str()), seq.0);
-        git(&target.dir, ["update-ref", name.as_str(), tree.as_str()])
-            .output()
-            .await
-            .map_err(git_error)?;
+        set.pin(name.as_str(), tree.as_str()).await?;
         let id = thread.clone();
         self.with(move |inner, _| {
             inner.store.conn().execute(
@@ -247,12 +245,12 @@ fn ref_safe(id: &str) -> String {
 
 /// The trees a turn's diff compares: the checkpoint before it, and its own (with `true`) or, while
 /// it runs, the workspace now (with `false`).
-pub async fn turn<B: Backend>(
+pub(crate) async fn turn<B: Backend>(
     orchestrator: &Orchestrator<B>,
-    target: &Target,
+    set: &Set,
     run: &RunId,
 ) -> Result<(String, (String, bool)), RpcError> {
-    let thread = target.thread.clone();
+    let thread = set.members[0].thread.clone();
     let wanted = run.clone();
     let (rows, status, last) = orchestrator
         .read(move |store| -> crate::store::Result<_> {
@@ -294,7 +292,7 @@ pub async fn turn<B: Backend>(
     // so far. Not for an older turn, whose "now" would hold later turns too.
     if running || last.as_ref() == Some(run) {
         let before = rows.last().map(|c| c.tree.clone()).ok_or_else(none_before)?;
-        let now = capture(&target.dir).await?;
+        let now = set.capture().await?;
         return Ok((before, (now, false)));
     }
     Err(RpcError::new(

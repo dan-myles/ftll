@@ -718,6 +718,14 @@ impl<B: Backend> Orchestrator<B> {
             .workspace
             .as_ref()
             .map_or(project.path.clone(), |w| w.path.clone());
+        if snapshot
+            .thread
+            .workspace
+            .as_ref()
+            .is_some_and(|w| !w.repositories.is_empty())
+        {
+            return Err(conflict("A move must carry all repositories in this thread"));
+        }
         let worktree = snapshot.thread.workspace.as_ref().is_some_and(|w| w.worktree);
         let staging = blobs.join("tmp");
         let git_part = export_git(Path::new(&dir), &transfer, worktree, &staging).await?;

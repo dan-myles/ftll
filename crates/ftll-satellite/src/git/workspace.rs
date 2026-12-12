@@ -72,6 +72,11 @@ pub async fn resolve(thread: &Thread, project: &Project) -> Result<Target, RpcEr
             worktree: false,
         });
     };
+    if !workspace.repositories.is_empty() {
+        return Err(bad(
+            "This action needs one repository. Use Git in the member folder.",
+        ));
+    }
     // Cleanup (N3)
     if let Some(branch) = &workspace.parked {
         return Err(RpcError::new(
@@ -161,7 +166,7 @@ pub struct Prepared {
     // Git actions
     /// The pull request a thread made for one starts linked to.
     pub pr: Option<ftll_protocol::ThreadPr>,
-    _held: Option<tokio::sync::OwnedMutexGuard<()>>,
+    pub(super) _held: Vec<tokio::sync::OwnedMutexGuard<()>>,
 }
 
 /// Makes the workspace a new thread asks for, before its backend session starts. A retry of the
@@ -179,7 +184,7 @@ pub async fn prepare(
         return Ok(Prepared {
             workspace: None,
             pr: None,
-            _held: None,
+            _held: Vec::new(),
         });
     }
     let root = canonical(Path::new(&project.path)).await.map_err(|_| {
@@ -280,7 +285,7 @@ pub async fn prepare(
     Ok(Prepared {
         workspace,
         pr,
-        _held: Some(held),
+        _held: vec![held],
     })
 }
 
@@ -468,6 +473,10 @@ pub async fn list(project: &Project, ours: Option<&Path>) -> Result<Vec<Worktree
             w.path = path.to_string_lossy().into_owned();
         }
         w.ours = ours.as_ref().is_some_and(|o| Path::new(&w.path).starts_with(o));
+    }
+    if let Some(ours) = ours {
+        let private = ours.join(".groups");
+        list.retain(|w| !Path::new(&w.path).starts_with(&private));
     }
     Ok(list)
 }

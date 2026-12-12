@@ -208,11 +208,50 @@ async fn follow_workspace<B: Backend>(
     id: RequestId,
     link: Link,
 ) {
-    let entry = match orchestrator.git_target(&thread).await {
-        Ok(target) => orchestrator
+    let entry = match orchestrator.git_set(&thread).await {
+        Ok(set) if set.members.len() > 1 => {
+            let entries: Vec<_> = set
+                .members
+                .iter()
+                .map(|target| orchestrator.git.watch.subscribe(&target.dir, true, true))
+                .collect();
+            let mut streams: Vec<_> = entries.iter().map(|e| e.status()).collect();
+            loop {
+                let values: Option<Vec<_>> = streams
+                    .iter_mut()
+                    .map(|s| s.borrow_and_update().clone())
+                    .collect();
+                if let Some(values) = values {
+                    let mut combined = GitStatus {
+                        workspace: set.root.to_string_lossy().into_owned(),
+                        repo: true,
+                        worktree: true,
+                        ..Default::default()
+                    };
+                    for value in values {
+                        combined.repo &= value.repo;
+                        combined.staged += value.staged;
+                        combined.unstaged += value.unstaged;
+                        combined.untracked += value.untracked;
+                        combined.conflicted += value.conflicted;
+                        combined.ahead += value.ahead;
+                        combined.behind += value.behind;
+                        combined.at = combined.at.max(value.at);
+                    }
+                    if !send(&link, &id, combined).await {
+                        return;
+                    }
+                }
+                let waits = streams.iter_mut().map(|rx| Box::pin(rx.changed()));
+                if futures_util::future::select_all(waits).await.0.is_err() {
+                    return;
+                }
+            }
+        }
+        Ok(set) => orchestrator
             .git
             .watch
-            .subscribe(&target.dir, target.worktree, true),
+            .subscribe(&set.members[0].dir, set.members[0].worktree, true),
         Err(_) => match orchestrator.git_workspace_dir(&thread).await {
             // Not a repository (or not any more): say so once, with no watcher on it.
             Some((dir, worktree)) => orchestrator.git.watch.subscribe(&dir, worktree, false),

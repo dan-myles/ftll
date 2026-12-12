@@ -20,6 +20,7 @@
 pub mod actions;
 pub mod checkpoint;
 pub mod forge;
+pub(crate) mod group;
 pub mod ops;
 pub mod parse;
 pub mod pr;
@@ -223,8 +224,7 @@ impl<B: Backend> Orchestrator<B> {
     pub(crate) async fn git_command(&self, command: Command) -> Outcome {
         match command {
             Command::GitRefresh { thread } => {
-                let target = self.git_target(&thread).await?;
-                self.git.watch.refresh(&target.dir);
+                self.git_set(&thread).await?.refresh(&self.git);
                 Ok(Reply::Accepted)
             }
             Command::GitRefs { thread, query, limit } => {
@@ -263,8 +263,8 @@ impl<B: Backend> Orchestrator<B> {
             }
             Command::GitWorktreeRemove { thread, force } => self.git_remove_worktree(thread, force).await,
             Command::GitDiff { thread, diff: kind } => {
-                let target = self.git_target(&thread).await?;
-                let diff = ops::diff(self, &target, kind).await?;
+                let set = self.git_set(&thread).await?;
+                let diff = ops::diff(self, &set, kind).await?;
                 Ok(Reply::Diff { diff: Box::new(diff) })
             }
             Command::GitCommits { thread, limit } => {

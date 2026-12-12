@@ -598,29 +598,40 @@ impl<B: Backend> Orchestrator<B> {
                     .read(|store| store.default_runtime_mode())
                     .await
                     .map_err(internal)?;
-                // Approvals: a project whose config loads plugins needs the user's choice first.
-                let project_config = self.project_config(&project).await?;
-                // Projects and scripts: so does one whose repo config sets worktrees up; a new
-                // worktree from the current branch starts from it brought up to date.
-                self.scripts_setup_check(&project, &workspace).await?;
-                if matches!(workspace, WorkspaceChoice::NewWorktree { base: None })
-                    && let Err(why) = self.auto_pull(&project).await
-                {
-                    tracing::debug!(project = %project.name, %why, "didn't pull the default branch");
-                }
                 let choice = (workspace.clone(), project.clone());
-                // git: a new worktree is made (or a retry's found) before the session starts in it.
-                // `prepared` holds the repository until the thread is recorded.
-                let config = self.git.config();
-                let prepared = crate::git::workspace::prepare(
-                    &request,
-                    &project,
-                    &workspace,
-                    title.as_deref(),
-                    &config,
-                    &self.git,
-                )
-                .await?;
+                let layout = self.settings.get().get(crate::git::group::SETTING, Some(&project.id));
+                let layout: Vec<ftll_protocol::git::Repository> = if layout.is_null() { Vec::new() } else {
+                    serde_json::from_value(layout).map_err(|_| crate::git::bad("Invalid project repository layout"))?
+                };
+                let (prepared, project_config) = if layout.is_empty() {
+                    // Approvals: a project whose config loads plugins needs the user's choice first.
+                    let project_config = self.project_config(&project).await?;
+                    // Projects and scripts: so does one whose repo config sets worktrees up; a new
+                    // worktree from the current branch starts from it brought up to date.
+                    self.scripts_setup_check(&project, &workspace).await?;
+                    if matches!(workspace, WorkspaceChoice::NewWorktree { base: None })
+                        && let Err(why) = self.auto_pull(&project).await
+                    {
+                        tracing::debug!(project = %project.name, %why, "didn't pull the default branch");
+                    }
+                    // git: a new worktree is made (or a retry's found) before the session starts in it.
+                    // `prepared` holds the repository until the thread is recorded.
+                    let config = self.git.config();
+                    let prepared = crate::git::workspace::prepare(
+                        &request,
+                        &project,
+                        &workspace,
+                        title.as_deref(),
+                        &config,
+                        &self.git,
+                    )
+                    .await?;
+                    (prepared, project_config)
+                } else {
+                    // The container has no project config of its own. Never load a
+                    // member's plugins or start setup scripts at the shared root.
+                    (self.prepare_group(&project, &request, &workspace, layout).await?, false)
+                };
                 let workspace = prepared.workspace.clone();
                 let directory = workspace
                     .as_ref()
@@ -666,7 +677,7 @@ impl<B: Backend> Orchestrator<B> {
                 })
                 .await;
                 // Projects and scripts: the new worktree's setup scripts start.
-                if created_reply.is_ok() {
+                if created_reply.is_ok() && created.workspace.as_ref().is_none_or(|w| w.repositories.is_empty()) {
                     self.scripts_after_create(&created, &choice.1, &choice.0);
                 }
                 created_reply

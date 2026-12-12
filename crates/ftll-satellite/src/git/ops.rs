@@ -308,14 +308,8 @@ fn short(sha: &str) -> String {
     sha.chars().take(7).collect()
 }
 
-/// A diff of `target` of `kind`.
-pub async fn diff<B: Backend>(
-    orchestrator: &Orchestrator<B>,
-    target: &Target,
-    kind: DiffKind,
-) -> Result<Diff, RpcError> {
-    let dir = &target.dir;
-    let (from, to, from_label, to_label) = match &kind {
+async fn comparison(dir: &Path, kind: &DiffKind) -> Result<(String, String, String, String), RpcError> {
+    Ok(match kind {
         DiffKind::Uncommitted => {
             let head = match rev(dir, "HEAD^{commit}").await {
                 Some(head) => head,
@@ -355,37 +349,103 @@ pub async fn diff<B: Backend>(
             let label = short(&parent);
             (parent, commit.clone(), label, short(&commit))
         }
-        DiffKind::Turn { run } => {
-            let (before, after) = super::checkpoint::turn(orchestrator, target, run).await?;
-            let to = if after.1 { "End of turn" } else { "Now" };
-            (before, after.0, "Start of turn".to_owned(), to.to_owned())
-        }
+        DiffKind::Turn { .. } => unreachable!("handled as one checkpoint set"),
+    })
+}
+
+pub(crate) async fn diff<B: Backend>(
+    orchestrator: &Orchestrator<B>,
+    set: &super::group::Set,
+    kind: DiffKind,
+) -> Result<Diff, RpcError> {
+    if set.members.len() > 1 && matches!(kind, DiffKind::Commit { .. }) {
+        return Err(bad("A commit belongs to one repository"));
+    }
+    let turn = if let DiffKind::Turn { run } = &kind {
+        let (before, after) = super::checkpoint::turn(orchestrator, set, run).await?;
+        Some((set.decode(&before)?, set.decode(&after.0)?, after.1))
+    } else {
+        None
     };
-    let text = git(
-        dir,
-        [
-            "-c",
-            "diff.suppressBlankEmpty=false",
-            "diff",
-            "--find-renames",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--submodule=short",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            from.as_str(),
-            to.as_str(),
-            "--",
-        ],
-    )
-    .cap(DIFF_MAX_BYTES)
-    .output()
-    .await
-    .map_err(|e| match e {
-        GitError::TooLarge(_) => conflict("This diff is over 64 MB; FTLL doesn't show diffs that large"),
-        other => git_error(other),
-    })?;
+    let mut text = String::new();
+    let (mut from_label, mut to_label) = (String::new(), String::new());
+    for (i, target) in set.members.iter().enumerate() {
+        let dir = &target.dir;
+        let (from, to, left, right) = if let Some((before, after, ended)) = &turn {
+            (
+                before[i].clone(),
+                after[i].clone(),
+                "Start of turn".to_owned(),
+                if *ended { "End of turn" } else { "Now" }.to_owned(),
+            )
+        } else {
+            comparison(dir, &kind).await?
+        };
+        from_label = if i > 0 && left != from_label {
+            "Base branches".into()
+        } else {
+            left
+        };
+        to_label = right;
+        let folder = set.folder(target);
+        let prefix = if folder.is_empty() {
+            String::new()
+        } else {
+            format!("{folder}/")
+        };
+        let patch = git(
+            dir,
+            [
+                "-c",
+                "diff.suppressBlankEmpty=false",
+                "diff",
+                "--find-renames",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--submodule=short",
+                &format!("--src-prefix=a/{prefix}"),
+                &format!("--dst-prefix=b/{prefix}"),
+                from.as_str(),
+                to.as_str(),
+                "--",
+            ],
+        )
+        .cap(DIFF_MAX_BYTES - text.len())
+        .output()
+        .await
+        .map_err(|e| match e {
+            GitError::TooLarge(_) => conflict("This diff is over 64 MB; FTLL doesn't show diffs that large"),
+            other => git_error(other),
+        })?;
+        if prefix.is_empty() {
+            text = patch;
+        } else {
+            // Git prefixes diff headers, but leaves rename and copy paths bare.
+            for line in patch.split_inclusive('\n') {
+                if let Some(key) = ["rename from ", "rename to ", "copy from ", "copy to "]
+                    .into_iter()
+                    .find(|k| line.starts_with(k))
+                {
+                    text.push_str(key);
+                    let path = &line[key.len()..];
+                    if let Some(quoted) = path.strip_prefix('"') {
+                        text.push('"');
+                        text.push_str(&prefix);
+                        text.push_str(quoted);
+                    } else {
+                        text.push_str(&prefix);
+                        text.push_str(path);
+                    }
+                } else {
+                    text.push_str(line);
+                }
+                if text.len() > DIFF_MAX_BYTES {
+                    return Err(conflict("This diff is over 64 MB"));
+                }
+            }
+        }
+    }
     let mut files = parse::diff(&text);
     let mut blob = None;
     if text.len() > DIFF_INLINE_BYTES {
