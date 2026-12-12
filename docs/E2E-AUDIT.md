@@ -6,11 +6,11 @@ priority. The five unranked rows are included once each.
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
-| CORE | 77 | 34 | 1 | 112 |
+| CORE | 79 | 33 | 0 | 112 |
 | IMP | 27 | 54 | 0 | 81 |
-| NICE | 24 | 32 | 0 | 56 |
+| NICE | 24 | 33 | 0 | 57 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 133 | 120 | 1 | 254 |
+| Total | 135 | 120 | 0 | 255 |
 
 ## How to read the table
 
@@ -215,6 +215,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Settings pages : General, Chat, Threads, Providers, Tools, Source control, Diffs, Worktrees, Projects, Keybindings, Appearance, Voice, Browser, Devices, Connections/Environments, Access, Secrets, Scheduled tasks, Integrations, Notifications, Storage, Maintenance, Diagnostics, Labs, Archived, About](PARITY.md#L141) | CORE | b | `settings::tests` exercises pages and search. Live CLI settings changes bypass these pages. |
 | [Device vs server settings scope; settings search](PARITY.md#L142) | IMP | b | `settings::tests` checks nested search, persistence and override reset. |
 | [Themes (built-in, custom palette/CSS, light/dark/system), fonts, panel animations](PARITY.md#L143) | IMP | b | `sidebar::tests` changes texture and backdrop. Appearance scenes show both themes. |
+| [i18n](PARITY.md#L144) | NICE | b | Settings Runtime tests switch Spanish and English and verify cached text. Registry checks cover action labels. |
 
 ### Automation
 
@@ -341,8 +342,8 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Facts vs laws: `INSTRUCTIONS.md` human-signed, `facts/`, `topics/`, `episodic/`](PARITY.md#L257) | CORE | a | `e2e_dream` checks a revised fact and untouched INSTRUCTIONS.md. Explicit refusal has component coverage. |
 | [Provisional habits: propose, probation, keep, dismiss, promote, prune stale](PARITY.md#L258) | IMP | b | `tools::memory` checks probation and user-signed promotion. The Memory tab tests press Promote. |
 | [Open user requests `R-n` that only the commander closes or reopens](PARITY.md#L259) | IMP | b | `tools::memory` checks request creation and refuses an agent’s attempt to erase it. |
-| [Memory search and paged reads](PARITY.md#L260) | CORE | c | Ordinary reads exist, but no check found for searching across memory or fetching a later page by line. |
-| [Memory tab: rendered Markdown, history, revert](PARITY.md#L261) | CORE | b | `hub::memory::tests` reads, opens history and reverts. |
+| [Memory search and paged reads](PARITY.md#L260) | CORE | a | `scripts/e2e/memory.sh --pages` found two mixed-case hits on line 2 in separate files. OpenCode followed the cursor from offset 0 to 3 and read the last word on page two through the gateway. |
+| [Memory tab: rendered Markdown, history, revert](PARITY.md#L261) | CORE | a | `scripts/e2e/memory.sh --pages` opened Rules at revision 2 in the desktop and reverted to revision 1. The rendered heading and paragraph and the commander’s revision 3 matched the original Markdown. |
 | [Disk safety: path, symlink and size limits on memory files](PARITY.md#L262) | IMP | b | `tools::memory` refuses invalid paths and symlinks. Memory crash tests check revision recovery. |
 
 ### Dreaming

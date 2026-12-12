@@ -21,7 +21,7 @@ use ftll_testkit::Client;
 const MODEL: &str = "opencode/big-pickle";
 
 /// `ftll up`, and where it listens.
-struct Up(Child, std::net::SocketAddr, std::path::PathBuf);
+pub(super) struct Up(Child, pub(super) std::net::SocketAddr, std::path::PathBuf);
 
 impl Drop for Up {
     fn drop(&mut self) {
@@ -1150,24 +1150,17 @@ async fn desktop_trees(
     Ok((tree("tree.0.json"), tree("tree.json")))
 }
 
-/// The real app and daemon read a merged PR, save and reopen the search, ask
-/// OpenCode for a guide, then open its diff. No GitHub write action is used.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs ftll-desktop, the e2e gateway and read access to dan-myles/ftll"]
-async fn the_app_reviews_a_merged_pull_without_posting() {
-    let data = tempfile::tempdir().unwrap();
-    let repo = tempfile::tempdir().unwrap();
-    super::e2e_bootstrap::git(repo.path(), &["init", "-b", "main"]);
-    super::e2e_bootstrap::git(
-        repo.path(),
-        &["remote", "add", "origin", "https://github.com/dan-myles/ftll.git"],
-    );
-    let (up, mut client) = start(data.path()).await;
+/// A disposable commander and project, ready for a turn on the gateway.
+pub(super) async fn gateway_project(
+    data: &std::path::Path,
+    folder: &std::path::Path,
+) -> (Up, Client, ftll_protocol::Project, String) {
+    let (up, mut client) = start(data).await;
     let model = add_gateway(&up).expect("the e2e gateway is required");
     let Reply::Project { project } = command(
         &mut client,
         Command::ProjectAdd {
-            path: repo.path().canonicalize().unwrap().to_str().unwrap().into(),
+            path: folder.canonicalize().unwrap().to_str().unwrap().into(),
         },
     )
     .await
@@ -1191,6 +1184,22 @@ async fn the_app_reviews_a_merged_pull_without_posting() {
         }
         assert!(Instant::now() < deadline, "gateway model unavailable");
     }
+    (up, client, project, model)
+}
+
+/// The real app and daemon read a merged PR, save and reopen the search, ask
+/// OpenCode for a guide, then open its diff. No GitHub write action is used.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, the e2e gateway and read access to dan-myles/ftll"]
+async fn the_app_reviews_a_merged_pull_without_posting() {
+    let data = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    super::e2e_bootstrap::git(repo.path(), &["init", "-b", "main"]);
+    super::e2e_bootstrap::git(
+        repo.path(),
+        &["remote", "add", "origin", "https://github.com/dan-myles/ftll.git"],
+    );
+    let (up, mut client, project, model) = gateway_project(data.path(), repo.path()).await;
     let thread = new_thread_on(&mut client, &project, &model).await;
     let script = serde_json::json!([
         {"t":0.1,"key":format!("thread-{}",thread.id),"wait_s":60},
