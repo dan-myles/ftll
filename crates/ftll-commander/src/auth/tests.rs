@@ -590,3 +590,59 @@ fn origins_come_from_the_peer() {
     assert_eq!(Origin::of("192.168.1.4:5000"), Origin::Remote);
     assert_eq!(Origin::of("stdio"), Origin::Remote);
 }
+
+/// S5: a busy commander database never refuses a join. The trust store shares the database with
+/// the rest of the commander; while another connection commits about 5,000 times a second, 500 devices
+/// pair. A read-then-write transaction that only takes the write lock at its first write sees
+/// "database is locked" as soon as a commit lands in between, whatever the busy timeout; one that
+/// takes it first waits its turn.
+#[test]
+fn devices_pair_while_the_rest_of_the_commander_writes() {
+    let f = fixture();
+    let database = f._dir.path().join("commander.sqlite");
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let commits = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let churn = {
+        let (stop, commits, database) = (stop.clone(), commits.clone(), database.clone());
+        std::thread::spawn(move || {
+            let conn = rusqlite::Connection::open(&database).unwrap();
+            conn.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+            conn.execute_batch("CREATE TABLE IF NOT EXISTS churn (n INTEGER)")
+                .unwrap();
+            while !stop.load(Ordering::SeqCst) {
+                let n = commits.load(Ordering::SeqCst);
+                conn.execute("INSERT INTO churn (n) VALUES (?1)", [n as i64])
+                    .unwrap();
+                commits.fetch_add(1, Ordering::SeqCst);
+                // Pacing a load, not waiting for anything: about 5,000 commits a second, each one
+                // a chance to land inside a pairing, with room between them for the pairings'
+                // own turns, as the commander's writers leave it.
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+        })
+    };
+    // The other connection is writing before the first pairing starts.
+    while commits.load(Ordering::SeqCst) == 0 {
+        std::thread::yield_now();
+    }
+    let before = commits.load(Ordering::SeqCst);
+    let mut refused = Vec::new();
+    for i in 0..500 {
+        let link = f.pair(Role::Satellite, Vec::new(), None);
+        if let Err(refusal) = f.redeem(&link, Role::Satellite, &format!("box-{i}"), &pairing::new_token()) {
+            refused.push(refusal.reason);
+        }
+    }
+    stop.store(true, Ordering::SeqCst);
+    churn.join().unwrap();
+    assert!(
+        commits.load(Ordering::SeqCst) > before,
+        "the other connection wrote meanwhile"
+    );
+    assert!(
+        refused.is_empty(),
+        "{} of 500 refused: {:?}",
+        refused.len(),
+        refused.first()
+    );
+}

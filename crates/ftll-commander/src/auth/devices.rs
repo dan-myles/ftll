@@ -10,7 +10,7 @@ use ftll_link::pairing::{self, Fingerprint};
 use ftll_protocol::Millis;
 use ftll_protocol::link::{Refusal, RefusalCode, Role};
 use ftll_protocol::machine::{Device, DeviceId, DeviceStatus, Scope};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use super::{Identity, scopes};
 
@@ -175,6 +175,11 @@ fn new_id() -> DeviceId {
 
 impl Devices {
     /// Opens the trust tables in the commander's database at `path`, already migrated.
+    ///
+    /// The database is shared with the rest of the commander, so every transaction here that
+    /// writes takes the write lock at its start (`BEGIN IMMEDIATE`). A deferred one that reads
+    /// first fails with "database is locked" when another connection commits in between, and
+    /// the busy timeout doesn't help it; an immediate one waits its turn (S5).
     pub fn open(path: &std::path::Path, commander_key: Option<Key>) -> Result<Self> {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -327,7 +332,10 @@ impl Devices {
         if self.by_hash(&token_hash).map_err(unavailable)?.is_some() {
             return self.login(token, role, now, fingerprint, key);
         }
-        let tx = self.conn.transaction().map_err(unavailable)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(unavailable)?;
         let code_hash = pairing::hash(code);
         let found: Option<(String, String, Millis, Option<Millis>)> = tx
             .query_row(
@@ -411,7 +419,10 @@ impl Devices {
         if role == Role::Commander {
             return Err(refused(RefusalCode::Role, "a fleet has only one commander"));
         }
-        let tx = self.conn.transaction().map_err(unavailable)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(unavailable)?;
         tx.execute(
             "DELETE FROM devices WHERE status = 'pending' AND created < ?1",
             [now.saturating_sub(PENDING_FOR)],
@@ -476,7 +487,9 @@ impl Devices {
 
     /// A new one-time code for `role` with `scopes`, valid until `expires`.
     pub fn issue(&mut self, role: Role, scopes: &[Scope], now: Millis, expires: Millis) -> Result<String> {
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             "DELETE FROM pairing_codes WHERE expires < ?1",
             [now.saturating_sub(KEEP_CODES)],
@@ -570,7 +583,9 @@ impl Devices {
         let phrase = (row.device.status == DeviceStatus::Pending)
             .then(|| self.phrase_of(&row, fingerprint))
             .flatten();
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM devices WHERE id = ?1", [id.as_str()])?;
         if let Some(key) = row.endpoint {
             tx.execute(
