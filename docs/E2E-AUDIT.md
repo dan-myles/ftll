@@ -6,11 +6,11 @@ priority. The five unranked rows are included once each.
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
-| CORE | 107 | 5 | 0 | 112 |
+| CORE | 110 | 2 | 0 | 112 |
 | IMP | 33 | 48 | 0 | 81 |
 | NICE | 27 | 30 | 0 | 57 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 172 | 83 | 0 | 255 |
+| Total | 175 | 80 | 0 | 255 |
 
 ## How to read the table
 
@@ -83,13 +83,13 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Virtualized message timeline](PARITY.md#L50) | CORE | a | Live `scripts/e2e-transcript.sh --gateway` mounted 15 of 246 items at the end and 12 at the first exchange. Each viewport excluded the other end. |
 | [Markdown (GFM tables, task lists, links, details)](PARITY.md#L51) | CORE | a | Live `scripts/e2e-transcript.sh --gateway` displayed table cells, a task and a details disclosure after import. Find revealed the hidden body. |
 | [Syntax-highlighted code blocks with copy](PARITY.md#L52) | CORE | a | Live `scripts/e2e-transcript.sh --gateway` displayed the Rust language label and confirmed Copy code in the desktop. Runtime tests check clipboard contents. This run did not compare token colors. |
-| [Clickable file links (open in file viewer or editor)](PARITY.md#L53) | CORE | b | `thread::tests` opens changed files and rejects paths outside the project. |
+| [Clickable file links (open in file viewer or editor)](PARITY.md#L53) | CORE | a | Live `scripts/e2e/file-links.sh` clicked a gateway reply linking to report.txt#L901. The Files viewer showed the expected text in chunk 7 with chunk 0 unmounted. The Runtime test checks that a pending edit survives a second link. |
 | [Mermaid diagrams, KaTeX math (opt-in)](PARITY.md#L54) | NICE | b | `thread::tests` draws a Mermaid fence and waits for math to replace the source. |
 | [Streaming assistant text (coalesced deltas)](PARITY.md#L55) | CORE | a | `e2e-first-session.sh` asserts streamed deltas, persisted text and a second reply after restart. |
 | [Reasoning/thinking display](PARITY.md#L56) | CORE | b | `thread::tests` folds and unfolds reasoning. |
 | [Tool-call activity log (commands with live output, file reads, searches, web search, MCP/dynamic tools) grouped and expandable](PARITY.md#L57) | CORE | a | `e2e-transcript.sh` requires a tool call and draws the resulting snapshot in Rune. Expansion has Runtime coverage. |
 | [Tool-call visibility modes (show all / hide successful / hide all / Zen)](PARITY.md#L58) | IMP | b | `thread::tests` hides successful calls and then all calls. |
-| [Inline file-change diffs + "Open diff"](PARITY.md#L59) | CORE | b | `thread::tests` checks the changes card and Open diff intent. |
+| [Inline file-change diffs + "Open diff"](PARITY.md#L59) | CORE | a | Live `scripts/e2e/file-links.sh` expanded the gateway write in the changes card, checked the new line and opened the turn diff for result.txt. |
 | [Todo list / plan progress](PARITY.md#L60) | IMP | b | `todo_updates_replace_one_plan` checks the mapper. The progress view has a scene. |
 | [Images in messages (thumbnails, zoom, save)](PARITY.md#L62) | CORE | a | `e2e-composer.sh --gateway` sends an image and reads its thumbnail bytes. Zoom and decode have Runtime tests. |
 | [Errors, system notices, compaction and lifecycle dividers](PARITY.md#L63) | CORE | a | Live `scripts/e2e-transcript.sh --gateway` displayed the import notice alongside the new gateway reply. It did not exercise errors or compaction. |
@@ -176,7 +176,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
-| ["Open in" editor picker (Cursor, VS Code(+Insiders/VSCodium), Zed, JetBrains family, Trae, Kiro, Antigravity, file manager, …) with a favorite shortcut](PARITY.md#L120) | CORE | b | files editors tests check line arguments. The picker has a scene. |
+| ["Open in" editor picker (Cursor, VS Code(+Insiders/VSCodium), Zed, JetBrains family, Trae, Kiro, Antigravity, file manager, …) with a favorite shortcut](PARITY.md#L120) | CORE | a | Live `scripts/e2e/file-links.sh` opened the desktop editor picker and found the file manager after following a line link. It did not launch an editor or change the favorite. |
 
 ### Providers, models, accounts
 

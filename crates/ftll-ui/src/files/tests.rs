@@ -145,6 +145,40 @@ fn content(path: &str, text: &str) -> files::Reply {
 }
 
 #[test]
+fn transcript_links_open_the_selected_checkout_without_discarding_an_edit() {
+    let (mut rt, recorder, _) = runtime();
+    let thread = rt.state.selected.clone().unwrap();
+    rt.update(|s, tx| s.open_link("src/main.rs#L901", tx));
+    frame(&mut rt);
+    assert!(rt.state.git.open && rt.state.git.tab == Tab::Files);
+    assert_eq!(rt.state.files.viewer.as_ref().unwrap().line, Some(901));
+    let (read, _) = recorder.files().into_iter().find(|(_, command)| matches!(command,
+        files::Command::Read { scope: Scope::Thread(id), path } if *id == thread && path == "src/main.rs"
+    )).expect("read the linked file in the thread's checkout");
+    assert!(rt.take_copy_request().is_none());
+    reply(&mut rt, &read, content("src/main.rs", &"// line\n".repeat(1024)));
+    frame(&mut rt);
+    assert!(rt.find("chunk-7").is_some(), "line 901 is in the eighth chunk");
+    assert!(rt.find("chunk-0").is_none());
+    press(&mut rt, "files-edit");
+    typed(&mut rt, "// draft\n");
+    rt.update(|s, tx| s.open_link("ftll-file:src/lib.rs:1", tx));
+    frame(&mut rt);
+    let viewer = rt.state.files.viewer.as_ref().unwrap();
+    assert_eq!(viewer.path, "src/main.rs");
+    assert!(viewer.edit.as_ref().unwrap().text.contains("// draft"));
+    assert!(
+        rt.state
+            .transcript
+            .toast
+            .as_deref()
+            .unwrap()
+            .contains("Save or cancel")
+    );
+    assert!(recorder.files().is_empty());
+}
+
+#[test]
 fn cmd_p_finds_a_file_and_opens_it_in_the_panel() {
     let (mut rt, recorder, _) = runtime();
     chord(&mut rt, 'p', false, false);

@@ -619,7 +619,7 @@ impl State {
 
 /// Every frame: follow the selection, load what the open tab needs, ask Go to file's query and
 /// the search's, and take finished highlights. True when anything changed.
-pub fn poll(s: &mut State) -> bool {
+pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mut changed = s.files_follow_selection();
     let showing = s.git.open && s.git.tab == Tab::Files && s.selected.is_some();
     if showing && !s.files.dirs.contains_key("") {
@@ -631,6 +631,9 @@ pub fn poll(s: &mut State) -> bool {
         s.files_find();
     }
     if showing {
+        if let Some(viewer) = &mut s.files.viewer {
+            viewer.reveal_line(tx);
+        }
         let before = s.files.search.version;
         s.files_search();
         changed |= before != s.files.search.version;

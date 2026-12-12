@@ -51,6 +51,8 @@ pub struct Viewer {
     pub file: u64,
     /// The line to show first, from 1.
     pub line: Option<u32>,
+    /// A one-shot jump once the read has supplied the code viewport.
+    jump: Option<u32>,
     pub shown: Shown,
     pub hash: String,
     pub size: u64,
@@ -110,7 +112,8 @@ impl Viewer {
             columns: 0,
             tokens: None,
             lang: rune_kit::syntax::lang_for_path(path),
-            source: false,
+            source: line.is_some(),
+            jump: line,
             image: None,
             image_bytes: None,
             image_announced: false,
@@ -118,6 +121,15 @@ impl Viewer {
             saving: None,
             save_error: None,
             version: 0,
+        }
+    }
+
+    pub(super) fn reveal_line(&mut self, tx: &mut rune::Tx) {
+        if self.text.is_some()
+            && let Some(line) = self.jump.take()
+        {
+            let row = (line.saturating_sub(1) as usize).min(self.lines().saturating_sub(1));
+            tx.scroll_to_y("files-code-scroll", row as f32 * text::CODE.line_height);
         }
     }
 

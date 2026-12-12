@@ -712,6 +712,26 @@ impl State {
             self.transcript.epoch += 1;
             return;
         };
+        // With no commander (for example a scene), keep the transcript's local fallback.
+        if let Intent::OpenFile(file) = &intent
+            && self.outbox.is_some()
+            && self.selected.is_some()
+        {
+            if self.files.viewer.as_ref().is_some_and(|v| v.edit.is_some()) {
+                self.git.open = true;
+                self.git.tab = crate::git::Tab::Files;
+                self.transcript.toast = Some(localized!(
+                    self,
+                    "Save or cancel your edit before opening another file.",
+                    "Guarda o cancela la edición antes de abrir otro archivo."
+                ));
+            } else {
+                self.transcript.toast = None;
+                self.files_open(&file.path, file.line);
+            }
+            self.transcript.epoch += 1;
+            return;
+        }
         let view = self.selected.as_ref().and_then(|id| self.store.threads.get(id));
         self.transcript.emit(intent, view, tx, self.language());
     }
