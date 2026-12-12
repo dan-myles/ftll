@@ -2,6 +2,7 @@
 //! open pull request's page (its header and actions, the merge and close cards, and the
 //! Conversation, Checks and Files tabs). Every value comes from the design tokens.
 
+use crate::i18n::Translate;
 use ftll_protocol::git::{PrChecks, PrReview, PrState};
 use ftll_protocol::pulls::{Act, CheckOutcome, Filter, Mergeable, Method, Verdict};
 use rune::{Align, El, ScrollSpec, Side, Tx, col, el, row, text_input};
@@ -29,7 +30,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .child(parts::segmented_on(
             th,
             "pulls-kind",
-            &["Pull requests", "Issues"],
+            &[th.tr("Pull requests"), th.tr("Issues")],
             usize::from(s.pulls.kind == super::Kind::Issues),
             |s: &mut State, i| {
                 s.pulls_kind(if i == 1 {
@@ -47,7 +48,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         }))
         .child(el().grow(1.0))
         .child(
-            parts::icon_button(th, &icon::X, "Close pull requests")
+            parts::icon_button(th, &icon::X, th.tr("Close pull requests"))
                 .key("pulls-close")
                 .on_press(State::close_pulls),
         )
@@ -62,7 +63,7 @@ pub fn view(s: &State, th: &Theme) -> El {
     row()
         .key("pulls")
         .role("main")
-        .label("Pull requests")
+        .label(th.tr("Pull requests"))
         .grow(1.0)
         .shrink()
         .w_full()
@@ -156,15 +157,15 @@ fn swarm_filter(s: &State, th: &Theme) -> Option<El> {
         return None;
     }
     let label = match &p.captain {
-        None => "All pull requests",
-        Some(id) => s.captain(id).map_or("Unavailable swarm", |c| &c.name),
+        None => th.tr("All pull requests"),
+        Some(id) => s.captain(id).map_or(th.tr("Unavailable swarm"), |c| &c.name),
     };
     let mut filter = col().w_full().gap(space::X1).child(
         row()
             .w_full()
             .center_y()
             .gap(space::X2)
-            .child(text::line(th, "Swarm", text::UI).color(th.ink3))
+            .child(text::line(th, th.tr("Swarm"), text::UI).color(th.ink3))
             .child(
                 parts::picker(th, label)
                     .key("pulls-swarm")
@@ -172,8 +173,9 @@ fn swarm_filter(s: &State, th: &Theme) -> Option<El> {
             ),
     );
     if p.captain.is_some() {
-        filter = filter
-            .child(text::line(th, "Linked threads in the first 100 matches", text::FIGURE).color(th.ink3));
+        filter = filter.child(
+            text::line(th, th.tr("Linked threads in the first 100 matches"), text::FIGURE).color(th.ink3),
+        );
     }
     if p.choose_swarm {
         const MENU: &str = "pulls-swarm-menu";
@@ -183,7 +185,7 @@ fn swarm_filter(s: &State, th: &Theme) -> Option<El> {
             .max_h(size::ROW * 5.0)
             .scroll(ScrollSpec { stick_bottom: false })
             .child(
-                parts::menu_row(th, "All pull requests", p.captain.is_none(), false, None)
+                parts::menu_row(th, th.tr("All pull requests"), p.captain.is_none(), false, None)
                     .key("pulls-swarm-all")
                     .on_press(|s: &mut State| s.pulls_swarm(None)),
             )
@@ -210,7 +212,7 @@ fn swarm_filter(s: &State, th: &Theme) -> Option<El> {
 fn list(s: &State, th: &Theme) -> El {
     let p = &s.pulls;
     let on = Filter::ALL.iter().position(|f| *f == p.filter).unwrap_or(0);
-    let names: Vec<&str> = Filter::ALL.iter().map(|f| f.name()).collect();
+    let names: Vec<&str> = Filter::ALL.iter().map(|f| th.tr(f.name())).collect();
     let head = col()
         .key("pulls-list-head")
         .w_full()
@@ -230,9 +232,9 @@ fn list(s: &State, th: &Theme) -> El {
         .child(line_field(
             th,
             "pulls-search",
-            "Search pull requests",
+            th.tr("Search pull requests"),
             &p.query,
-            "Search, as on GitHub",
+            th.tr("Search, as on GitHub"),
             query_seat,
             State::pulls_list,
         ))
@@ -242,27 +244,32 @@ fn list(s: &State, th: &Theme) -> El {
     let body = if p.views.open || p.views.sorting {
         super::saved::views(s, th)
     } else if let Some(error) = &p.list_error {
-        note(th, "pulls-list-error", "Couldn't read pull requests", error)
+        note(
+            th,
+            "pulls-list-error",
+            th.tr("Couldn't read pull requests"),
+            error,
+        )
     } else if !p.listed {
         note(
             th,
             "pulls-list-loading",
-            "Loading",
-            "Asking GitHub on this project's machine.",
+            th.tr("Loading"),
+            th.tr("Asking GitHub on this project's machine."),
         )
     } else if p.rows.is_empty() {
         let sentence = match p.filter {
-            Filter::Open => "No open pull requests.",
-            Filter::ReviewRequested => "Nobody is waiting on your review.",
-            Filter::Mine => "You have no open pull requests here.",
-            Filter::Closed => "No closed pull requests.",
+            Filter::Open => th.tr("No open pull requests."),
+            Filter::ReviewRequested => th.tr("Nobody is waiting on your review."),
+            Filter::Mine => th.tr("You have no open pull requests here."),
+            Filter::Closed => th.tr("No closed pull requests."),
         };
         let sentence = if p.captain.is_some() {
-            "No pull requests linked to this swarm in the first 100 matches. Try a narrower search."
+            th.tr("No pull requests linked to this swarm in the first 100 matches. Try a narrower search.")
         } else {
             sentence
         };
-        note(th, "pulls-list-empty", "Nothing here", sentence)
+        note(th, "pulls-list-empty", th.tr("Nothing here"), sentence)
     } else {
         col()
             .key("pulls-rows")
@@ -277,7 +284,7 @@ fn list(s: &State, th: &Theme) -> El {
                     meta.push_str(&format!(" · {author}"));
                 }
                 if r.state == PrState::Draft {
-                    meta.push_str(" · draft");
+                    meta.push_str(th.tr(" · draft"));
                 }
                 meta.push_str(&format!(" · {}", r.head));
                 let line = parts::two_line_row(
@@ -286,7 +293,7 @@ fn list(s: &State, th: &Theme) -> El {
                     &r.title,
                     row_mark(p, r.checks),
                     text::clipped(th, meta, text::FIGURE).color(th.ink3),
-                    Some(crate::sidebar::threads::ago(now, r.updated)),
+                    Some(crate::sidebar::threads::ago(th.language, now, r.updated)),
                 )
                 .role("button")
                 .focusable(true)
@@ -336,15 +343,25 @@ fn state_ink(th: &Theme, state: PrState) -> rune::Color {
 fn page(s: &State, th: &Theme) -> El {
     let p = &s.pulls;
     let inner = match (&p.page, &p.page_error) {
-        (_, Some(error)) => note(th, "pulls-page-error", "Couldn't read this pull request", error),
-        (None, _) if p.number.is_some() => note(th, "pulls-page-loading", "Loading", "Reading it on GitHub."),
+        (_, Some(error)) => note(
+            th,
+            "pulls-page-error",
+            th.tr("Couldn't read this pull request"),
+            error,
+        ),
+        (None, _) if p.number.is_some() => note(
+            th,
+            "pulls-page-loading",
+            th.tr("Loading"),
+            th.tr("Reading it on GitHub."),
+        ),
         // The list says why there's nothing; the page stays empty beside it.
         (None, _) if p.list_error.is_some() || p.rows.is_empty() => el(),
         (None, _) => note(
             th,
             "pulls-page-none",
-            "No pull request open",
-            "Pick one from the list.",
+            th.tr("No pull request open"),
+            th.tr("Pick one from the list."),
         ),
         (Some(_), _) if p.tab == Tab::Files => return files_page(s, th),
         (Some(_), _) => col()
@@ -386,9 +403,14 @@ fn page(s: &State, th: &Theme) -> El {
 fn files_page(s: &State, th: &Theme) -> El {
     let p = &s.pulls;
     let body = if let Some(error) = &p.diff_error {
-        note(th, "pulls-diff-error", "Couldn't read the diff", error)
+        note(th, "pulls-diff-error", th.tr("Couldn't read the diff"), error)
     } else if p.diff_of.is_none() {
-        note(th, "pulls-diff-loading", "Loading", "Reading the diff on GitHub.")
+        note(
+            th,
+            "pulls-diff-loading",
+            th.tr("Loading"),
+            th.tr("Reading the diff on GitHub."),
+        )
     } else {
         let colors = *th;
         let view = kit::diff_view(
@@ -398,7 +420,7 @@ fn files_page(s: &State, th: &Theme) -> El {
             |s: &mut State| &mut s.pulls.diff,
         )
         .on_comment(|s: &mut State, range, tx: &mut Tx| {
-            if s.pulls.start_line(range) {
+            if s.pulls.start_line(s.language(), range) {
                 tx.focus("pulls-inline-body", false);
             }
         })
@@ -410,9 +432,15 @@ fn files_page(s: &State, th: &Theme) -> El {
             let n = p.diff_missing.max(1);
             text::para(
                 th,
-                format!(
+                localized!(
+                    th,
                     "{n} {} too large to show here.",
-                    if n == 1 { "file is" } else { "files are" }
+                    "{n} {} demasiado grandes para mostrarlos aquí.",
+                    if n == 1 {
+                        th.tr("file is")
+                    } else {
+                        th.tr("files are")
+                    }
                 ),
                 text::UI,
             )
@@ -465,14 +493,15 @@ fn files_page(s: &State, th: &Theme) -> El {
 }
 
 fn header(s: &State, th: &Theme) -> El {
+    let language = th.language;
     let p = &s.pulls;
     let Some(view) = &p.page else { return el() };
     let r = &view.row;
-    let who = r.author.clone().unwrap_or_else(|| "Someone".into());
+    let who = r.author.clone().unwrap_or_else(|| language.tr("Someone").into());
     let verb = match r.state {
         PrState::Merged => "merged",
-        PrState::Closed => "proposed merging",
-        _ => "wants to merge",
+        PrState::Closed => language.tr("proposed merging"),
+        _ => language.tr("wants to merge"),
     };
     let state = row()
         .key("pulls-state")
@@ -483,7 +512,7 @@ fn header(s: &State, th: &Theme) -> El {
         .radius(radius::CHIP)
         .border(1.0, th.line)
         .child(icon::small(&icon::GIT_PULL_REQUEST, state_ink(th, r.state)))
-        .child(text::line(th, state_word(r.state), text::UI).color(th.ink));
+        .child(text::line(th, th.tr(state_word(r.state)), text::UI).color(th.ink));
     let summary = row()
         .key("pulls-summary")
         .w_full()
@@ -492,9 +521,19 @@ fn header(s: &State, th: &Theme) -> El {
         .flex_wrap()
         .child(state)
         .child(
-            text::clipped(th, format!("{who} {verb} {} into {}", r.head, r.base), text::UI)
-                .color(th.ink2)
-                .shrink(),
+            text::clipped(
+                th,
+                localized!(
+                    language,
+                    "{who} {verb} {} into {}",
+                    "{who} {verb} {} en {}",
+                    r.head,
+                    r.base
+                ),
+                text::UI,
+            )
+            .color(th.ink2)
+            .shrink(),
         )
         .child(text::line(th, format!("+{}", r.additions), text::FIGURE).color(th.ok))
         .child(text::line(th, format!("−{}", r.deletions), text::FIGURE).color(th.fail))
@@ -520,11 +559,11 @@ fn header(s: &State, th: &Theme) -> El {
                 .mt(0.0),
         )
         .child(
-            parts::icon_button(th, &icon::EXTERNAL_LINK, "Open on GitHub")
+            parts::icon_button(th, &icon::EXTERNAL_LINK, language.tr("Open on GitHub"))
                 .key("pulls-open-github")
                 .on_press_tx(move |s: &mut State, tx: &mut Tx| {
                     if tx.open_url(&url).is_err() {
-                        s.pulls.act_error = Some("Couldn't open the browser.".into());
+                        s.pulls.act_error = Some(language.tr("Couldn't open the browser.").into());
                     }
                 }),
         );
@@ -555,11 +594,11 @@ fn header(s: &State, th: &Theme) -> El {
 fn said(s: &State, th: &Theme) -> Option<El> {
     let p = &s.pulls;
     let (status, words) = if let Some((_, _, acting)) = p.acting {
-        (Status::Running, acting.doing().to_owned())
+        (Status::Running, th.tr(acting.doing()).to_owned())
     } else if let Some(error) = &p.act_error {
         (Status::Failed, error.clone())
     } else {
-        (Status::Done, p.done?.to_owned())
+        (Status::Done, th.tr(p.done?).to_owned())
     };
     Some(
         row()
@@ -599,7 +638,12 @@ fn labels(s: &State, th: &Theme) -> El {
                 motion::hover(
                     el().key(format!("pulls-unlabel-{}", label.name))
                         .role("button")
-                        .label(format!("Remove label {}", label.name))
+                        .label(localized!(
+                            th,
+                            "Remove label {}",
+                            "Quitar etiqueta {}",
+                            label.name
+                        ))
                         .hit()
                         .size(16.0, 16.0)
                         .center()
@@ -616,9 +660,9 @@ fn labels(s: &State, th: &Theme) -> El {
         out = out.child(el().w(180.0).child(line_field(
             th,
             "pulls-add-label",
-            "Add a label",
+            th.tr("Add a label"),
             &p.label,
-            "Add a label",
+            th.tr("Add a label"),
             label_seat,
             State::pulls_add_label,
         )));
@@ -668,7 +712,7 @@ fn actions(s: &State, th: &Theme) -> El {
         out = out.child(action(
             th,
             "pulls-ready",
-            "Ready for review",
+            th.tr("Ready for review"),
             Tone::Secondary,
             held,
             |s: &mut State| s.pulls_act(ftll_protocol::pulls::Act::Ready),
@@ -679,7 +723,7 @@ fn actions(s: &State, th: &Theme) -> El {
             .child(action(
                 th,
                 "pulls-close-pr",
-                "Close",
+                th.tr("Close"),
                 Tone::Quiet,
                 held,
                 |s: &mut State| {
@@ -691,7 +735,7 @@ fn actions(s: &State, th: &Theme) -> El {
                 action(
                     th,
                     "pulls-merge",
-                    "Merge…",
+                    th.tr("Merge…"),
                     if p.confirm_close || review_first(p) {
                         Tone::Secondary
                     } else {
@@ -705,7 +749,7 @@ fn actions(s: &State, th: &Theme) -> El {
         out = out.child(action(
             th,
             "pulls-reopen",
-            "Reopen",
+            th.tr("Reopen"),
             Tone::Secondary,
             held,
             |s: &mut State| s.pulls_act(ftll_protocol::pulls::Act::Reopen),
@@ -718,25 +762,30 @@ fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
     let p = &s.pulls;
     let Some(view) = &p.page else { return el() };
     const METHODS: [Method; 3] = [Method::Squash, Method::Merge, Method::Rebase];
-    let names: Vec<&str> = METHODS.iter().map(|m| m.name()).collect();
+    let names: Vec<&str> = METHODS.iter().map(|m| th.tr(m.name())).collect();
     let on = METHODS.iter().position(|m| *m == ask.method).unwrap_or(0);
     // A conflict blocks the merge and says so with its mark; the rest are plain cautions.
     let warning = match view.mergeable {
         Mergeable::Conflicting => Some((
             true,
-            format!(
+            localized!(
+                th,
                 "This branch conflicts with {}. Resolve the conflicts first.",
+                "Hay conflictos con {}. Resuélvelos primero.",
                 view.row.base
             ),
         )),
         Mergeable::Blocked => Some((
             false,
-            "Required checks or reviews are missing, so GitHub may refuse it.".to_owned(),
+            th.tr("Required checks or reviews are missing, so GitHub may refuse it.")
+                .to_owned(),
         )),
         Mergeable::Behind => Some((
             false,
-            format!(
+            localized!(
+                th,
                 "This branch is behind {}, which may need it up to date.",
+                "Esta rama está por detrás de {} y puede requerir una actualización.",
                 view.row.base
             ),
         )),
@@ -757,7 +806,13 @@ fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
     .child(
         text::line(
             th,
-            format!("Merge #{} into {}", view.row.number, view.row.base),
+            localized!(
+                th,
+                "Merge #{} into {}",
+                "Integrar #{} en {}",
+                view.row.number,
+                view.row.base
+            ),
             text::UI_STRONG,
         )
         .color(th.ink),
@@ -777,12 +832,21 @@ fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
         row()
             .key("pulls-delete-branch")
             .role("switch")
-            .label("Delete the branch on GitHub")
+            .label(th.tr("Delete the branch on GitHub"))
             .hit()
             .gap(space::X2)
             .center_y()
-            .child(parts::switch(th, "pulls-delete-switch", delete).label("Delete the branch on GitHub"))
-            .child(text::line(th, format!("Delete {} on GitHub", view.row.head), text::UI).color(th.ink2))
+            .child(
+                parts::switch(th, "pulls-delete-switch", delete).label(th.tr("Delete the branch on GitHub")),
+            )
+            .child(
+                text::line(
+                    th,
+                    localized!(th, "Delete {} on GitHub", "Eliminar {} en GitHub", view.row.head),
+                    text::UI,
+                )
+                .color(th.ink2),
+            )
             .on_press(|s: &mut State| {
                 if let Some(ask) = &mut s.pulls.merge {
                     ask.delete_branch = !ask.delete_branch;
@@ -806,7 +870,7 @@ fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
     .child(
         text::para(
             th,
-            "It merges the commits you're looking at. If the branch moved since, GitHub refuses it.",
+            th.tr("It merges the commits you're looking at. If the branch moved since, GitHub refuses it."),
             text::UI,
         )
         .color(th.ink3),
@@ -820,7 +884,7 @@ fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
             .child(action(
                 th,
                 "pulls-merge-cancel",
-                "Cancel",
+                th.tr("Cancel"),
                 Tone::Quiet,
                 held,
                 |s: &mut State| s.pulls_ask_merge(false),
@@ -829,7 +893,7 @@ fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
                 action(
                     th,
                     "pulls-merge-go",
-                    ask.method.name(),
+                    th.tr(ask.method.name()),
                     Tone::Primary,
                     held,
                     State::pulls_merge,
@@ -851,15 +915,23 @@ fn close_card(s: &State, th: &Theme) -> El {
             .center_y(),
     )
     .child(
-        text::para(th, format!("Close #{number} without merging?"), text::UI)
-            .color(th.ink)
-            .grow(1.0)
-            .shrink(),
+        text::para(
+            th,
+            localized!(
+                th,
+                "Close #{number} without merging?",
+                "¿Cerrar #{number} sin integrar?"
+            ),
+            text::UI,
+        )
+        .color(th.ink)
+        .grow(1.0)
+        .shrink(),
     )
     .child(action(
         th,
         "pulls-close-keep",
-        "Keep open",
+        th.tr("Keep open"),
         Tone::Quiet,
         held,
         |s: &mut State| s.pulls.confirm_close = false,
@@ -867,7 +939,7 @@ fn close_card(s: &State, th: &Theme) -> El {
     .child(action(
         th,
         "pulls-close-go",
-        "Close it",
+        th.tr("Close it"),
         Tone::Primary,
         held,
         |s: &mut State| s.pulls_act(ftll_protocol::pulls::Act::Close),
@@ -875,7 +947,7 @@ fn close_card(s: &State, th: &Theme) -> El {
 }
 
 fn tabs(s: &State, th: &Theme) -> El {
-    let names: Vec<&str> = Tab::ALL.iter().map(|t| t.name()).collect();
+    let names: Vec<&str> = Tab::ALL.iter().map(|t| th.tr(t.name())).collect();
     let on = Tab::ALL.iter().position(|t| *t == s.pulls.tab).unwrap_or(0);
     el().key("pulls-tabs-wrap")
         .w_full()
@@ -906,17 +978,17 @@ fn conversation(s: &State, th: &Theme) -> El {
     let now = s.sidebar.now();
     let r = &view.row;
     let body = if view.body.trim().is_empty() {
-        text::para(th, "No description.".to_owned(), text::READ).color(th.ink3)
+        text::para(th, th.tr("No description.").to_owned(), text::READ).color(th.ink3)
     } else {
         crate::thread::markdown::view(th, &view.body, false, None)
     };
     let review = match r.review {
-        PrReview::Approved => "Approved",
-        PrReview::ChangesRequested => "Changes requested",
-        PrReview::None => "No decision yet",
+        PrReview::Approved => th.tr("Approved"),
+        PrReview::ChangesRequested => th.tr("Changes requested"),
+        PrReview::None => th.tr("No decision yet"),
     };
     let requested = if view.requested.is_empty() {
-        text::line(th, "Nobody asked", text::UI).color(th.ink2)
+        text::line(th, th.tr("Nobody asked"), text::UI).color(th.ink2)
     } else {
         row()
             .flex_wrap()
@@ -931,14 +1003,22 @@ fn conversation(s: &State, th: &Theme) -> El {
                 if r.state.is_open() && !p.busy() {
                     let name = login.clone();
                     entry = entry.child(
-                        parts::icon_button(th, &icon::X, &format!("Cancel review request for {login}"))
-                            .key(format!("pulls-unrequest-{login}"))
-                            .on_press(move |s: &mut State| {
-                                s.pulls_act(Act::Reviewers {
-                                    add: vec![],
-                                    remove: vec![name.clone()],
-                                })
-                            }),
+                        parts::icon_button(
+                            th,
+                            &icon::X,
+                            &localized!(
+                                th,
+                                "Cancel review request for {login}",
+                                "Cancelar la solicitud de revisión a {login}"
+                            ),
+                        )
+                        .key(format!("pulls-unrequest-{login}"))
+                        .on_press(move |s: &mut State| {
+                            s.pulls_act(Act::Reviewers {
+                                add: vec![],
+                                remove: vec![name.clone()],
+                            })
+                        }),
                     );
                 }
                 entry
@@ -948,18 +1028,21 @@ fn conversation(s: &State, th: &Theme) -> El {
         .child(fact(
             th,
             "pulls-fact-review",
-            "Review",
+            th.tr("Review"),
             text::line(th, review, text::UI).color(th.ink),
         ))
-        .child(fact(th, "pulls-fact-requested", "Waiting on", requested).border_sides(glass::TOP, th.line));
+        .child(
+            fact(th, "pulls-fact-requested", th.tr("Waiting on"), requested)
+                .border_sides(glass::TOP, th.line),
+        );
     // Asking for a review sits under the facts, not inside their card.
     let ask = r.state.is_open().then(|| {
         line_field(
             th,
             "pulls-add-reviewer",
-            "Ask someone for a review",
+            th.tr("Ask someone for a review"),
             &p.reviewer,
-            "Ask for a review: a login or org/team",
+            th.tr("Ask for a review: a login or org/team"),
             reviewer_seat,
             State::pulls_add_reviewer,
         )
@@ -969,8 +1052,8 @@ fn conversation(s: &State, th: &Theme) -> El {
         .w_full()
         .gap(space::X4)
         .children(view.remarks.iter().map(|remark| {
-            let who = remark.author.clone().unwrap_or_else(|| "Someone".into());
-            let what = remark.verdict.map_or("commented", verdict_word);
+            let who = remark.author.clone().unwrap_or_else(|| th.tr("Someone").into());
+            let what = th.tr(remark.verdict.map_or("commented", verdict_word));
             let mark = match remark.verdict {
                 Some(Verdict::Approve) => Some(Status::Done),
                 Some(Verdict::RequestChanges) => Some(Status::Failed),
@@ -990,8 +1073,12 @@ fn conversation(s: &State, th: &Theme) -> El {
                         .child(text::line(th, what, text::UI).color(th.ink2))
                         .child(el().grow(1.0))
                         .child(
-                            text::line(th, crate::sidebar::threads::ago(now, remark.at), text::FIGURE)
-                                .color(th.ink3),
+                            text::line(
+                                th,
+                                crate::sidebar::threads::ago(th.language, now, remark.at),
+                                text::FIGURE,
+                            )
+                            .color(th.ink3),
                         ),
                 )
                 .children(
@@ -1007,9 +1094,10 @@ fn conversation(s: &State, th: &Theme) -> El {
         .child(body)
         .child(remarks)
         .children(view.inline.iter().map(|c| {
-            let where_ = c
-                .line
-                .map_or_else(|| "outdated".to_owned(), |n| format!("line {n}"));
+            let where_ = c.line.map_or_else(
+                || th.tr("outdated").to_owned(),
+                |n| localized!(th, "line {n}", "línea {n}"),
+            );
             col()
                 .w_full()
                 .gap(space::X1)
@@ -1018,7 +1106,7 @@ fn conversation(s: &State, th: &Theme) -> El {
                         th,
                         format!(
                             "{} · {} · {where_}",
-                            c.author.as_deref().unwrap_or("Someone"),
+                            c.author.as_deref().unwrap_or(th.tr("Someone")),
                             c.path
                         ),
                         text::UI_STRONG,
@@ -1049,8 +1137,8 @@ fn composer(s: &State, th: &Theme) -> El {
     let mine = matches!((&p.me, p.page.as_ref().and_then(|v| v.row.author.as_ref())), (Some(me), Some(author)) if me == author);
     let input = text_input(&p.reply, th.text(text::READ))
         .key("pulls-reply")
-        .label("Comment or review")
-        .placeholder("Leave a comment, or say what to change", th.ink3)
+        .label(th.tr("Comment or review"))
+        .placeholder(th.tr("Leave a comment, or say what to change"), th.ink3)
         .color(th.ink)
         .w_full()
         .px(space::X3)
@@ -1074,7 +1162,7 @@ fn composer(s: &State, th: &Theme) -> El {
         .child(action(
             th,
             "pulls-comment",
-            "Comment",
+            th.tr("Comment"),
             Tone::Secondary,
             held,
             |s: &mut State| s.pulls_say(None),
@@ -1082,7 +1170,7 @@ fn composer(s: &State, th: &Theme) -> El {
         .child(action(
             th,
             "pulls-request-changes",
-            "Request changes",
+            th.tr("Request changes"),
             Tone::Secondary,
             held,
             |s: &mut State| s.pulls_say(Some(Verdict::RequestChanges)),
@@ -1092,7 +1180,7 @@ fn composer(s: &State, th: &Theme) -> El {
         buttons = buttons.child(action(
             th,
             "pulls-approve",
-            "Approve",
+            th.tr("Approve"),
             if p.merge.is_none() && !p.confirm_close && review_first(p) {
                 Tone::Primary
             } else {
@@ -1111,22 +1199,23 @@ fn composer(s: &State, th: &Theme) -> El {
 }
 
 fn checks(s: &State, th: &Theme) -> El {
+    let language = th.language;
     let Some(view) = &s.pulls.page else { return el() };
     if view.checks.is_empty() {
         return note(
             th,
             "pulls-checks-none",
-            "No checks",
-            "Nothing reported on this head.",
+            language.tr("No checks"),
+            language.tr("Nothing reported on this head."),
         );
     }
     let mut card = glass::card(th, col().key("pulls-checks").w_full());
     for (at, check) in view.checks.iter().enumerate() {
         let (status, word) = match check.outcome {
-            CheckOutcome::Pending => (Status::Running, "Running"),
-            CheckOutcome::Passed => (Status::Done, "Passed"),
-            CheckOutcome::Failed => (Status::Failed, "Failed"),
-            CheckOutcome::Quiet => (Status::Idle, "Skipped"),
+            CheckOutcome::Pending => (Status::Running, language.tr("Running")),
+            CheckOutcome::Passed => (Status::Done, language.tr("Passed")),
+            CheckOutcome::Failed => (Status::Failed, language.tr("Failed")),
+            CheckOutcome::Quiet => (Status::Idle, language.tr("Skipped")),
         };
         let mut line = row()
             .key(format!("pulls-check-{at}"))
@@ -1147,7 +1236,7 @@ fn checks(s: &State, th: &Theme) -> El {
             line = motion::hover(line.role("link").label(check.name.clone()).hit(), th.hover).on_press_tx(
                 move |s: &mut State, tx: &mut Tx| {
                     if tx.open_url(&url).is_err() {
-                        s.pulls.act_error = Some("Couldn't open the browser.".into());
+                        s.pulls.act_error = Some(language.tr("Couldn't open the browser.").into());
                     }
                 },
             );

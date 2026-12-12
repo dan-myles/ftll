@@ -3,6 +3,7 @@
 //! other projects' swarms. Each change is a `hub.*` command; the page shows what the commander
 //! says back.
 
+use crate::i18n::Translate;
 use ftll_protocol::hub::{self, Settings};
 use ftll_protocol::{Command, ProjectId};
 use rune::{El, row};
@@ -31,11 +32,11 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
     if projects.is_empty() {
         return vec![card(
             th,
-            "Swarms",
+            th.tr("Swarms"),
             vec![action_row(
                 th,
-                "No projects yet",
-                "Add a project folder, then start a swarm for it here or from its menu.",
+                th.tr("No projects yet"),
+                th.tr("Add a project folder, then start a swarm for it here or from its menu."),
                 rune::el(),
             )],
         )];
@@ -49,43 +50,56 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
         let about = match hub {
             Some(hub) if hub.enabled => {
                 let (_, word) = super::display(hub);
+                let word = th.tr(word);
                 let agents = hub.workers.len();
                 let model = hub.model.clone().or_else(|| hub.settings.model.clone());
                 let mut about = format!(
                     "{word} · {agents} {}",
-                    if agents == 1 { "agent" } else { "agents" }
+                    th.tr(if agents == 1 { "agent" } else { "agents" })
                 );
                 if let Some(model) = model {
                     about.push_str(&format!(" · {model}"));
                 }
                 about
             }
-            Some(_) => "Stopped. Its memory, Board and threads stay; starting it again picks them up.".into(),
-            None => {
-                "No swarm yet. An orchestrator plans toward the project's goal and launches agents.".into()
-            }
+            Some(_) => th
+                .tr("Stopped. Its memory, Board and threads stay; starting it again picks them up.")
+                .into(),
+            None => th
+                .tr("No swarm yet. An orchestrator plans toward the project's goal and launches agents.")
+                .into(),
         };
         let (open, stop, start) = (id.clone(), id.clone(), id.clone());
         let control = if on {
             row()
                 .gap(space::X2)
                 .child(
-                    theme::button(th, &format!("settings-swarm-open-{id}"), "Open", Tone::Secondary)
-                        .on_press(move |s: &mut State| {
-                            s.close_settings();
-                            s.open_hub(open.clone());
-                        }),
+                    theme::button(
+                        th,
+                        &format!("settings-swarm-open-{id}"),
+                        th.tr("Open"),
+                        Tone::Secondary,
+                    )
+                    .on_press(move |s: &mut State| {
+                        s.close_settings();
+                        s.open_hub(open.clone());
+                    }),
                 )
                 .child(
-                    theme::button(th, &format!("settings-swarm-stop-{id}"), "Stop", Tone::Quiet)
-                        .on_press(move |s: &mut State| s.stop_swarm(stop.clone())),
+                    theme::button(
+                        th,
+                        &format!("settings-swarm-stop-{id}"),
+                        th.tr("Stop"),
+                        Tone::Quiet,
+                    )
+                    .on_press(move |s: &mut State| s.stop_swarm(stop.clone())),
                 )
         } else {
             row().child(
                 theme::button(
                     th,
                     &format!("settings-swarm-start-{id}"),
-                    "Start swarm",
+                    th.tr("Start swarm"),
                     Tone::Secondary,
                 )
                 .on_press(move |s: &mut State| {
@@ -102,19 +116,24 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                 th,
                 &project.name,
                 if accepts {
-                    "Other projects' swarms may message it and set it up."
+                    th.tr("Other projects' swarms may message it and set it up.")
                 } else {
-                    "Messages from other projects' swarms are refused."
+                    th.tr("Messages from other projects' swarms are refused.")
                 },
                 parts::switch(th, &format!("settings-swarm-messages-{id}"), accepts)
-                    .label(format!("{}: take messages from other projects", project.name))
+                    .label(localized!(
+                        th,
+                        "{}: take messages from other projects",
+                        "{}: aceptar mensajes de otros proyectos",
+                        project.name
+                    ))
                     .on_press(move |s: &mut State| s.swarm_accepts_messages(toggle.clone(), !accepts)),
             ));
         }
     }
-    let mut cards = vec![card(th, "Swarms", swarms)];
+    let mut cards = vec![card(th, th.tr("Swarms"), swarms)];
     if !messages.is_empty() {
-        cards.push(card(th, "Messages from other projects", messages));
+        cards.push(card(th, th.tr("Messages from other projects"), messages));
     }
     cards
 }

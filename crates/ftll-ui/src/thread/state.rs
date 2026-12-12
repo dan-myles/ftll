@@ -1,6 +1,7 @@
 //! What the transcript remembers beyond the store: what's expanded, the tool visibility mode, the
 //! find bar, the image being viewed, and the intents it raised for other panes.
 
+use crate::i18n::Translate;
 use std::collections::HashSet;
 
 use ftll_client::ThreadView;
@@ -157,7 +158,13 @@ impl TranscriptState {
 
     /// Raises `intent` for the pane that handles it, and meanwhile does what the transcript can:
     /// opens the diff a file reference points at in this thread, or copies the path.
-    pub fn emit(&mut self, intent: Intent, view: Option<&ThreadView>, tx: &mut Tx) {
+    pub fn emit(
+        &mut self,
+        intent: Intent,
+        view: Option<&ThreadView>,
+        tx: &mut Tx,
+        language: crate::theme::Language,
+    ) {
         match &intent {
             Intent::OpenFile(file) => match view.and_then(|v| changed_file(v, &file.path)) {
                 Some((item, index)) => {
@@ -172,16 +179,30 @@ impl TranscriptState {
                         self.expanded.remove(&format!("changes-fold-{run}"));
                     }
                     tx.scroll_into_view(format!("diff-card-{item}-{index}"));
-                    self.toast = Some(format!("Changed in this thread: {}", file.label()));
+                    self.toast = Some(localized!(
+                        language,
+                        "Changed in this thread: {}",
+                        "Cambio en este hilo: {}",
+                        file.label()
+                    ));
                 }
                 None => {
                     tx.copy(file.label());
-                    self.toast = Some(format!("Copied {}", file.label()));
+                    self.toast = Some(localized!(
+                        language,
+                        "Copied {}",
+                        "Se ha copiado {}",
+                        file.label()
+                    ));
                 }
             },
             Intent::OpenDiff { path, .. } => {
                 tx.copy(path.clone());
-                self.toast = Some(format!("Copied {path}; the diff pane will open it"));
+                self.toast = Some(localized!(
+                    language,
+                    "Copied {path}; the diff pane will open it",
+                    "Se ha copiado {path}. Se abrirá en el panel de cambios."
+                ));
             }
         }
         self.epoch += 1;

@@ -756,15 +756,24 @@ fn an_undelivered_message_offers_retry_and_discard() {
 fn an_undelivered_message_says_what_is_known_and_never_offers_a_rewind() {
     use super::delivery_line;
     assert_eq!(
-        delivery_line(DeliveryState::Refused, "400 Bad Request"),
+        delivery_line(
+            crate::theme::Language::English,
+            DeliveryState::Refused,
+            "400 Bad Request"
+        ),
         ("Not delivered: 400 Bad Request".to_owned(), true)
     );
     assert_eq!(
-        delivery_line(DeliveryState::Unconfirmed, "connection reset"),
+        delivery_line(
+            crate::theme::Language::English,
+            DeliveryState::Unconfirmed,
+            "connection reset"
+        ),
         ("Delivery unconfirmed: connection reset".to_owned(), true)
     );
     assert_eq!(
         delivery_line(
+            crate::theme::Language::English,
             DeliveryState::Discarded {
                 maybe_received: false
             },
@@ -773,7 +782,11 @@ fn an_undelivered_message_says_what_is_known_and_never_offers_a_rewind() {
         ("Not sent".to_owned(), false)
     );
     assert_eq!(
-        delivery_line(DeliveryState::Discarded { maybe_received: true }, "x"),
+        delivery_line(
+            crate::theme::Language::English,
+            DeliveryState::Discarded { maybe_received: true },
+            "x"
+        ),
         (
             "Discarded. It may still have reached the agent.".to_owned(),
             false
@@ -787,7 +800,7 @@ fn an_undelivered_message_says_what_is_known_and_never_offers_a_rewind() {
         },
         DeliveryState::Discarded { maybe_received: true },
     ] {
-        let line = delivery_line(state, "e").0;
+        let line = delivery_line(crate::theme::Language::English, state, "e").0;
         assert!(!line.contains('\u{2014}'), "no em dashes: {line}");
     }
 
@@ -1019,11 +1032,11 @@ fn a_returned_message_shows_in_the_queue_with_why_it_waits() {
     }
     let first = rt.state.thread().unwrap().queue[0].clone();
     assert_eq!(
-        super::queue::note(&first, true).as_deref(),
+        super::queue::note(crate::theme::Language::English, &first, true).as_deref(),
         Some("Waiting for the agent to finish its own work.")
     );
     assert_eq!(
-        super::queue::note(&first, false),
+        super::queue::note(crate::theme::Language::English, &first, false),
         None,
         "idle, the queue's own line says why"
     );
@@ -1035,7 +1048,7 @@ fn a_returned_message_shows_in_the_queue_with_why_it_waits() {
     assert!(rt.find("queued-send-q1").is_some() && rt.find("queued-remove-q1").is_some());
     let first = rt.state.thread().unwrap().queue[0].clone();
     assert_eq!(
-        super::queue::note(&first, true).as_deref(),
+        super::queue::note(crate::theme::Language::English, &first, true).as_deref(),
         Some(
             "Waiting for the agent to finish its own work. Delivery unconfirmed. It may already have reached the agent."
         )

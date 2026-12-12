@@ -4,6 +4,7 @@ use super::{
     Pulls, Tab,
     view::{action, note},
 };
+use crate::i18n::Translate;
 use crate::{
     app::State,
     theme::{self, Theme, glass, parts::Tone, space, text},
@@ -33,7 +34,7 @@ impl Guide {
 }
 
 impl Pulls {
-    pub(super) fn guide_reply(&mut self, outcome: Result<&Reply, String>) {
+    pub(super) fn guide_reply(&mut self, language: crate::theme::Language, outcome: Result<&Reply, String>) {
         self.guide.writing = None;
         let stops = match outcome {
             Ok(Reply::Pulls(pulls::Reply::Guide { head, stops }))
@@ -57,7 +58,11 @@ impl Pulls {
             }
         }
         if notes.is_empty() {
-            self.guide.error = Some("The guide didn’t match this diff. Refresh the pull request.".into());
+            self.guide.error = Some(
+                language
+                    .tr("The guide didn’t match this diff. Refresh the pull request.")
+                    .into(),
+            );
             return;
         }
         order.extend((0..self.diff.files().len()).filter(|file| !notes.contains_key(file)));
@@ -98,22 +103,22 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
     let p = &s.pulls;
     let guide = &p.guide;
     if let Some(error) = &p.diff_error {
-        return note(th, "pulls-guide-error", "Couldn’t read the diff", error);
+        return note(th, "pulls-guide-error", th.tr("Couldn’t read the diff"), error);
     }
     let Some((_, head)) = &p.diff_of else {
         return note(
             th,
             "pulls-guide-loading",
-            "Loading",
-            "Reading the changes on GitHub.",
+            th.tr("Loading"),
+            th.tr("Reading the changes on GitHub."),
         );
     };
     let Some(&file) = guide.order.get(guide.index) else {
         return note(
             th,
             "pulls-guide-empty",
-            "No changes to review",
-            "This diff has no files.",
+            th.tr("No changes to review"),
+            th.tr("This diff has no files."),
         );
     };
     let patch = &p.diff.files()[file];
@@ -121,17 +126,19 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
     let count = guide.order.len();
     let held = guide.writing.is_some();
     let title = if held {
-        "Writing guide…"
+        th.tr("Writing guide…")
     } else if guide.notes.is_empty() {
-        "Write guide"
+        th.tr("Write guide")
     } else {
-        "Rewrite guide"
+        th.tr("Rewrite guide")
     };
     let can_write = s
         .current_thread()
         .is_some_and(|t| Some(&t.project) == p.open.as_ref());
-    let status = format!(
+    let status = localized!(
+        th,
         "{} of {count}  ·  {} reviewed  ·  {}",
+        "{} de {count}  ·  Revisados: {}  ·  {}",
         guide.index + 1,
         guide.seen.len(),
         head.chars().take(8).collect::<String>()
@@ -167,11 +174,11 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
     }
     if guide.notes.is_empty() {
         let hint = if held {
-            "Reading the diff. You can keep reviewing."
+            th.tr("Reading the diff. You can keep reviewing.")
         } else if can_write {
-            "Write guide sends excerpts from up to 20 files to the text model for a reading order and review questions."
+            th.tr("Write guide sends excerpts from up to 20 files to the text model for a reading order and review questions.")
         } else {
-            "Select a thread in this project to add a guide from its model."
+            th.tr("Select a thread in this project to add a guide from its model.")
         };
         body = body.child(
             text::para(th, hint, text::UI)
@@ -180,7 +187,7 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
         );
     } else if generated.is_none() {
         body = body.child(
-            text::line(th, "Remaining changes", text::UI_STRONG)
+            text::line(th, th.tr("Remaining changes"), text::UI_STRONG)
                 .key("pulls-guide-rest")
                 .color(th.ink2),
         );
@@ -189,7 +196,7 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
         body = body.child(
             text::para(
                 th,
-                "Some patches are unavailable. Open the pull request on GitHub for the full diff.",
+                th.tr("Some patches are unavailable. Open the pull request on GitHub for the full diff."),
                 text::UI,
             )
             .color(th.ink2),
@@ -258,7 +265,7 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
             );
         }
     } else {
-        excerpt = excerpt.child(text::line(th, "No text excerpt available", text::UI).color(th.ink2));
+        excerpt = excerpt.child(text::line(th, th.tr("No text excerpt available"), text::UI).color(th.ink2));
     }
     let seen = guide.seen.contains(&file);
     let last = guide.index + 1 == count;
@@ -269,7 +276,7 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
         .center_y()
         .flex_wrap()
         .child(
-            theme::button(th, "pulls-guide-open", "Open diff", Tone::Secondary).on_press_tx(
+            theme::button(th, "pulls-guide-open", th.tr("Open diff"), Tone::Secondary).on_press_tx(
                 move |s: &mut State, tx: &mut Tx| {
                     s.pulls_tab(Tab::Files);
                     if let Some(at) = anchor {
@@ -286,7 +293,11 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
         .child(action(
             th,
             "pulls-guide-mark",
-            if seen { "Mark unread" } else { "Mark reviewed" },
+            if seen {
+                th.tr("Mark unread")
+            } else {
+                th.tr("Mark reviewed")
+            },
             Tone::Quiet,
             false,
             move |s| {
@@ -300,7 +311,7 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
         .child(action(
             th,
             "pulls-guide-back",
-            "Previous",
+            th.tr("Previous"),
             Tone::Quiet,
             guide.index == 0,
             |s| step(s, false),
@@ -308,7 +319,11 @@ pub(super) fn view(s: &State, th: &Theme) -> El {
         .child(action(
             th,
             "pulls-guide-next",
-            if last { "Conversation" } else { "Next" },
+            if last {
+                th.tr("Conversation")
+            } else {
+                th.tr("Next")
+            },
             Tone::Secondary,
             false,
             move |s| {

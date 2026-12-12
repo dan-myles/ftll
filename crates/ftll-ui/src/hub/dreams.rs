@@ -11,6 +11,7 @@
 //!   and every run with the files it revised, what it proposed and "Revert this run".
 //! - Answers are used only while they still fit: the same swarm.
 
+use crate::i18n::Translate;
 use std::collections::HashMap;
 
 use ftll_client::Update;
@@ -231,35 +232,39 @@ impl State {
 }
 
 /// How a step reads on the card: its path and what is happening to it, or what it did.
-fn step_words(run: &Run, step: &wire::Step) -> (String, String) {
+fn step_words(th: &Theme, run: &Run, step: &wire::Step) -> (String, String) {
     let path = if step.path == wire::INPUTS {
-        "journal and activity".to_owned()
+        th.tr("journal and activity").to_owned()
     } else {
         step.path.clone()
     };
     let meta = match (step.path == wire::INPUTS, step.state) {
-        (true, StepState::Reading) => "reading".to_owned(),
-        (true, StepState::Done) => entries(run.inputs as usize),
-        (false, StepState::Reading) => "rewriting".to_owned(),
-        (false, StepState::Done) if step.before == 0 => format!("revision {} · new", step.after),
-        (false, StepState::Done) => format!(
+        (true, StepState::Reading) => th.tr("reading").to_owned(),
+        (true, StepState::Done) => entries(th, run.inputs as usize),
+        (false, StepState::Reading) => th.tr("rewriting").to_owned(),
+        (false, StepState::Done) if step.before == 0 => {
+            localized!(th, "revision {} · new", "revisión {} · nueva", step.after)
+        }
+        (false, StepState::Done) => localized!(
+            th,
             "revision {} · {}",
+            "revisión {} · {}",
             step.after,
             if step.writes == 1 {
-                "1 edit".to_owned()
+                th.tr("1 edit").to_owned()
             } else {
-                format!("{} edits", step.writes)
+                localized!(th, "{} edits", "{} cambios", step.writes)
             }
         ),
     };
     (path, meta)
 }
 
-fn entries(n: usize) -> String {
+fn entries(th: &Theme, n: usize) -> String {
     match n {
-        0 => "nothing new".into(),
-        1 => "1 entry read".into(),
-        n => format!("{n} entries read"),
+        0 => th.tr("nothing new").into(),
+        1 => th.tr("1 entry read").into(),
+        n => localized!(th, "{n} entries read", "{n} entradas leídas"),
     }
 }
 
@@ -268,33 +273,55 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 /// What an ended dream changed, in one sentence.
-fn outcome(run: &Run) -> String {
+fn outcome(th: &Theme, run: &Run) -> String {
     let files = run.revised().count();
-    let mut parts = vec![format!("{} revised", plural(files, "file", "files"))];
+    let mut parts = vec![localized!(
+        th,
+        "{} revised",
+        "Se revisaron {}",
+        plural(files, th.tr("file"), th.tr("files"))
+    )];
     if !run.tasks.is_empty() {
-        parts.push(format!("{} proposed", plural(run.tasks.len(), "task", "tasks")));
+        parts.push(localized!(
+            th,
+            "{} proposed",
+            "Propuestas: {}",
+            plural(run.tasks.len(), th.tr("task"), th.tr("tasks"))
+        ));
     }
     if !run.habits.is_empty() {
-        parts.push(format!(
+        parts.push(localized!(
+            th,
             "{} proposed",
-            plural(run.habits.len(), "habit", "habits")
+            "Propuestas: {}",
+            plural(run.habits.len(), th.tr("habit"), th.tr("habits"))
         ));
     }
     parts.join(", ")
 }
 
 /// The head of a dream, as the card and the list read it.
-fn head(run: &Run, now: i64) -> String {
+fn head(th: &Theme, run: &Run, now: i64) -> String {
     let when = |at: Option<i64>| match ago(now, at.unwrap_or(run.started)).as_str() {
-        "now" => "just now".to_owned(),
-        short => format!("{short} ago"),
+        "now" => th.tr("just now").to_owned(),
+        short => localized!(th, "{short} ago", "hace {short}"),
     };
     match run.state {
-        RunState::Starting | RunState::Running => "Dreaming".into(),
-        RunState::Finished => format!("Dreamt {}", when(run.ended)),
-        RunState::Partial => format!("Dreamt in part, {}", when(run.ended)),
-        RunState::Failed => format!("Couldn't dream, {}", when(run.ended)),
-        RunState::Reverted => format!("Reverted {}", when(run.reverted)),
+        RunState::Starting | RunState::Running => th.tr("Dreaming").into(),
+        RunState::Finished => localized!(th, "Dreamt {}", "Consolidación completada {}", when(run.ended)),
+        RunState::Partial => localized!(
+            th,
+            "Dreamt in part, {}",
+            "Consolidación parcial, {}",
+            when(run.ended)
+        ),
+        RunState::Failed => localized!(
+            th,
+            "Couldn't dream, {}",
+            "Error al consolidar, {}",
+            when(run.ended)
+        ),
+        RunState::Reverted => localized!(th, "Reverted {}", "Reversión completada {}", when(run.reverted)),
     }
 }
 
@@ -304,7 +331,7 @@ pub fn card(s: &State, th: &Theme) -> Option<El> {
     let dreams = &s.hub_of(project)?.dream;
     let run = shown(s, project, dreams)?;
     let live = run.state.live();
-    let words: Vec<(String, String)> = run.steps.iter().map(|step| step_words(run, step)).collect();
+    let words: Vec<(String, String)> = run.steps.iter().map(|step| step_words(th, run, step)).collect();
     let steps: Vec<DreamStep> = run
         .steps
         .iter()
@@ -323,21 +350,27 @@ pub fn card(s: &State, th: &Theme) -> Option<El> {
     let plan: Vec<Status> = steps.iter().map(|step| step.status).collect();
     let sentence = if live {
         match (run.state, run.inputs) {
-            (RunState::Starting, _) => "Waking a worker to fold what came in into memory.".to_owned(),
-            (_, 0) => "Reading the journal and what the swarm did since the last dream.".to_owned(),
-            (_, n) => format!(
+            (RunState::Starting, _) => th
+                .tr("Waking a worker to fold what came in into memory.")
+                .to_owned(),
+            (_, 0) => th
+                .tr("Reading the journal and what the swarm did since the last dream.")
+                .to_owned(),
+            (_, n) => localized!(
+                th,
                 "Folding {} into facts, and tightening what no longer holds.",
-                plural(n as usize, "new entry", "new entries")
+                "Incorporando {} a los hechos y corrigiendo lo obsoleto.",
+                plural(n as usize, th.tr("new entry"), th.tr("new entries"))
             ),
         }
     } else {
         match (run.state, &run.message) {
             (RunState::Failed, Some(message)) => message.clone(),
-            (RunState::Partial, Some(message)) => format!("{}. {message}", outcome(run)),
-            _ => format!("{}.", outcome(run)),
+            (RunState::Partial, Some(message)) => format!("{}. {message}", outcome(th, run)),
+            _ => format!("{}.", outcome(th, run)),
         }
     };
-    let head = head(run, s.sidebar.now());
+    let head = head(th, run, s.sidebar.now());
     Some(
         parts::dream(
             th,
@@ -355,22 +388,33 @@ pub fn card(s: &State, th: &Theme) -> Option<El> {
 }
 
 /// What starts this swarm's dreams, in words.
-fn when_words(config: &Config) -> String {
+fn when_words(th: &Theme, config: &Config) -> String {
     let mut parts = Vec::new();
     if config.nightly {
-        parts.push(format!("Nightly at {}", config.nightly_at));
+        parts.push(localized!(
+            th,
+            "Nightly at {}",
+            "Cada noche a las {}",
+            config.nightly_at
+        ));
     }
     if config.idle {
-        parts.push(format!(
+        parts.push(localized!(
+            th,
             "after {} minutes quiet with {}",
+            "tras {} minutos de inactividad con {}",
             config.idle_minutes,
-            plural(config.min_events as usize, "new entry", "new entries")
+            plural(
+                config.min_events as usize,
+                th.tr("new entry"),
+                th.tr("new entries")
+            )
         ));
     }
     if parts.is_empty() {
-        return "Only when you ask".into();
+        return th.tr("Only when you ask").into();
     }
-    let mut words = parts.join(", and ");
+    let mut words = parts.join(th.tr(", and "));
     if let Some(first) = words.get(..1) {
         words = first.to_uppercase() + &words[1..];
     }
@@ -395,9 +439,9 @@ fn run_row(s: &State, th: &Theme, run: &Run) -> El {
         RunState::Reverted => Status::Offline,
         RunState::Finished | RunState::Partial => Status::Done,
     };
-    let mut meta = vec![trigger_word(run.trigger).to_owned()];
+    let mut meta = vec![th.tr(trigger_word(run.trigger)).to_owned()];
     if !run.state.live() && run.state != RunState::Failed {
-        meta.push(outcome(run));
+        meta.push(outcome(th, run));
     }
     let revertable = matches!(run.state, RunState::Finished | RunState::Partial) && run.revised().count() > 0;
     let waiting = s.hub.dreams.busy.as_deref() == Some(&format!("revert-{id}"));
@@ -405,7 +449,11 @@ fn run_row(s: &State, th: &Theme, run: &Run) -> El {
         theme::button(
             th,
             &format!("dream-{id}-revert"),
-            if waiting { "Reverting" } else { "Revert this run" },
+            if waiting {
+                th.tr("Reverting")
+            } else {
+                th.tr("Revert this run")
+            },
             Tone::Quiet,
         )
         .on_press(move |s: &mut State| s.dream_revert(id))
@@ -418,9 +466,15 @@ fn run_row(s: &State, th: &Theme, run: &Run) -> El {
     };
     let files = run.revised().map(|step| {
         let change = if step.before == 0 {
-            format!("new, revision {}", step.after)
+            localized!(th, "new, revision {}", "nuevo, revisión {}", step.after)
         } else {
-            format!("revision {} to {}", step.before, step.after)
+            localized!(
+                th,
+                "revision {} to {}",
+                "de la revisión {} a la {}",
+                step.before,
+                step.after
+            )
         };
         row()
             .key(format!("dream-{id}-file-{}", step.path))
@@ -438,8 +492,12 @@ fn run_row(s: &State, th: &Theme, run: &Run) -> El {
     let proposals = run
         .tasks
         .iter()
-        .map(|t| format!("Task #{}: {}", t.seq, t.title))
-        .chain(run.habits.iter().map(|h| format!("Habit: {}", h.text)))
+        .map(|t| localized!(th, "Task #{}: {}", "Tarea #{}: {}", t.seq, t.title))
+        .chain(
+            run.habits
+                .iter()
+                .map(|h| localized!(th, "Habit: {}", "Hábito: {}", h.text)),
+        )
         .map(|words| text::para(th, words, text::UI).color(th.ink2));
     col()
         .key(format!("dream-{id}"))
@@ -459,7 +517,7 @@ fn run_row(s: &State, th: &Theme, run: &Run) -> El {
                         .shrink()
                         .min_w(0.0)
                         .gap(space::X1)
-                        .child(text::line(th, head(run, now), text::UI_STRONG).color(th.ink))
+                        .child(text::line(th, head(th, run, now), text::UI_STRONG).color(th.ink))
                         .child(text::line(th, meta.join(" · "), text::FIGURE).color(th.ink3)),
                 )
                 .children(action),
@@ -484,19 +542,25 @@ pub fn view(s: &State, th: &Theme) -> Vec<El> {
         theme::button(
             th,
             "dream-now",
-            if starting { "Starting" } else { "Dream now" },
+            if starting {
+                th.tr("Starting")
+            } else {
+                th.tr("Dream now")
+            },
             Tone::Secondary,
         )
         .on_press(move |s: &mut State| s.dream_now(project.clone()))
     });
-    let mut meta = when_words(&dreams.config);
+    let mut meta = when_words(th, &dreams.config);
     if dreams.waiting > 0 {
-        meta.push_str(&format!(
+        meta.push_str(&localized!(
+            th,
             " · {} waiting",
-            plural(dreams.waiting as usize, "new entry", "new entries")
+            " · {} pendientes",
+            plural(dreams.waiting as usize, th.tr("new entry"), th.tr("new entries"))
         ));
     }
-    let mut out = vec![super::memory::reader_head(th, "Dreams", meta, now_button)];
+    let mut out = vec![super::memory::reader_head(th, th.tr("Dreams"), meta, now_button)];
     let config = &dreams.config;
     out.push(
         row()
@@ -509,9 +573,9 @@ pub fn view(s: &State, th: &Theme) -> Vec<El> {
                     th,
                     "dream-nightly",
                     if config.nightly {
-                        "Stop nightly dreams"
+                        th.tr("Stop nightly dreams")
                     } else {
-                        "Dream nightly"
+                        th.tr("Dream nightly")
                     },
                     Tone::Quiet,
                 )
@@ -522,9 +586,9 @@ pub fn view(s: &State, th: &Theme) -> Vec<El> {
                     th,
                     "dream-idle",
                     if config.idle {
-                        "Stop dreams when quiet"
+                        th.tr("Stop dreams when quiet")
                     } else {
-                        "Dream when quiet"
+                        th.tr("Dream when quiet")
                     },
                     Tone::Quiet,
                 )
@@ -543,8 +607,10 @@ pub fn view(s: &State, th: &Theme) -> Vec<El> {
         out.push(super::memory::quiet(
             th,
             "dreams-empty",
-            "No dreams yet. A dream reads the journal and what the swarm did, folds it into facts and \
+            th.tr(
+                "No dreams yet. A dream reads the journal and what the swarm did, folds it into facts and \
              topics, and proposes tasks and habits for you to accept.",
+            ),
         ));
     }
     out.extend(dreams.runs.iter().map(|run| run_row(s, th, run)));

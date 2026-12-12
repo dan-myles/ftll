@@ -4,8 +4,8 @@
 //! the crate to it.
 
 pub use ftll_design::theme::{
-    Status, Texture, Theme, dither, glass, icon, motion, radius, sheet, sheet_fade, size, space, text, tint,
-    visual,
+    Language, Status, Texture, Theme, dither, glass, icon, motion, radius, sheet, sheet_fade, size, space,
+    text, tint, visual,
 };
 pub use ftll_design::{kit, parts};
 
@@ -14,7 +14,9 @@ use rune::El;
 
 /// What a memoised subtree must rebuild for when the theme changes: the appearance and every
 /// system preference that changes how a token draws.
-pub fn key(th: &Theme) -> (bool, bool, bool, u32, Texture, bool) {
+pub type ThemeKey = (bool, bool, bool, u32, Texture, bool, Language);
+
+pub fn key(th: &Theme) -> ThemeKey {
     (
         th.dark,
         th.reduced_motion,
@@ -22,6 +24,7 @@ pub fn key(th: &Theme) -> (bool, bool, bool, u32, Texture, bool) {
         th.text_scale.to_bits(),
         th.texture,
         th.capitals,
+        th.language,
     )
 }
 

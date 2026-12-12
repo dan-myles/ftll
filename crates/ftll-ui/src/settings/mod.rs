@@ -16,6 +16,7 @@
 //!   servers.
 //! - [`view`]: the screen. [`scenes`]: its named states.
 
+use crate::i18n::Translate;
 pub mod accounts;
 pub mod accounts_view;
 // Export, import, backup (P3)
@@ -167,7 +168,7 @@ pub fn waits_on(s: &State, key: &str) -> Option<&'static str> {
         "machines.tailscale_approve"
             if s.machines.reach.now() != Some(ftll_protocol::machine::Reach::Tailnet) =>
         {
-            Some("Turn on Tailscale above to use this.")
+            Some(s.tr("Turn on Tailscale above to use this."))
         }
         _ => None,
     }
@@ -386,7 +387,12 @@ impl State {
             settings::Control::Number { .. } => match text.parse::<i64>() {
                 Ok(n) => Some(Value::from(n)),
                 Err(_) => {
-                    self.settings.error = Some(format!("{} is a whole number", def.title));
+                    self.settings.error = Some(localized!(
+                        self,
+                        "{} is a whole number",
+                        "{} debe ser un número entero",
+                        def.title
+                    ));
                     return;
                 }
             },
@@ -490,14 +496,21 @@ impl State {
             Ok(_) => {}
             Err(error) if error.code == ErrorCode::Conflict => {
                 self.settings.error =
-                    Some("Settings changed somewhere else first. They show as they are now; make your change again.".into());
+                    Some(self.tr("Settings changed somewhere else first. They show as they are now; make your change again.").into());
                 self.read_settings();
             }
             Err(error) => {
                 self.settings.error = Some(match asked {
-                    Asked::Get => format!("Could not read the commander's settings: {}", error.message),
-                    Asked::Set { key, .. } => format!(
+                    Asked::Get => localized!(
+                        self,
+                        "Could not read the commander's settings: {}",
+                        "No se pudieron leer los ajustes del coordinador: {}",
+                        error.message
+                    ),
+                    Asked::Set { key, .. } => localized!(
+                        self,
                         "Could not change {}: {}",
+                        "No se pudo cambiar {}: {}",
                         settings::def(&key).map_or(key.as_str(), |def| def.title),
                         error.message
                     ),

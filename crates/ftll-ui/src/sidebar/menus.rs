@@ -1,5 +1,6 @@
 //! Context menus for a thread and a project, and the delete confirmation.
 
+use crate::i18n::Translate;
 use ftll_protocol::{Shelf, ThreadStatus};
 use rune::{El, Tx};
 
@@ -30,13 +31,13 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
         move |s: &mut State, _: &mut Tx| f(s, id.clone())
     };
     if page == MenuPage::Snooze {
-        let mut entries = vec![Entry::Heading("Snooze until…".into())];
+        let mut entries = vec![Entry::Heading(s.tr("Snooze until…").into())];
         for (key, label, hours) in [
-            ("snooze-1h", "In 1 hour", Some(1)),
-            ("snooze-3h", "In 3 hours", Some(3)),
-            ("snooze-1d", "Tomorrow", Some(24)),
-            ("snooze-1w", "Next week", Some(24 * 7)),
-            ("snooze-forever", "Until I wake it", None),
+            ("snooze-1h", s.tr("In 1 hour"), Some(1)),
+            ("snooze-3h", s.tr("In 3 hours"), Some(3)),
+            ("snooze-1d", s.tr("Tomorrow"), Some(24)),
+            ("snooze-1w", s.tr("Next week"), Some(24 * 7)),
+            ("snooze-forever", s.tr("Until I wake it"), None),
         ] {
             let id = id.clone();
             entries.push(Entry::item(key, label, move |s: &mut State, _: &mut Tx| {
@@ -47,7 +48,7 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
         entries.push(Entry::Separator);
         entries.push(Entry::item(
             "snooze-custom",
-            "Custom…",
+            s.tr("Custom…"),
             with(State::ask_custom_snooze),
         ));
         return entries;
@@ -65,29 +66,33 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
     };
     let mut entries = vec![keys(
         "thread.rename",
-        Entry::item("menu-rename", "Rename", with(State::start_rename)),
+        Entry::item("menu-rename", s.tr("Rename"), with(State::start_rename)),
     )];
     if thread.sidebar.can.generate_title {
         entries.push(Entry::item(
             "menu-regenerate",
-            "Regenerate title",
+            s.tr("Regenerate title"),
             with(State::regenerate_title),
         ));
     }
     entries.push(if thread.sidebar.unread {
-        Entry::item("menu-read", "Mark as read", with(State::mark_read))
+        Entry::item("menu-read", s.tr("Mark as read"), with(State::mark_read))
     } else {
-        Entry::item("menu-unread", "Mark as unread", with(State::mark_unread))
+        Entry::item("menu-unread", s.tr("Mark as unread"), with(State::mark_unread))
     });
     if matches!(thread.status, ThreadStatus::Interrupted | ThreadStatus::Failed) {
-        entries.push(Entry::item("menu-resume", "Resume", with(State::resume)));
+        entries.push(Entry::item("menu-resume", s.tr("Resume"), with(State::resume)));
     }
     entries.push(Entry::Separator);
     entries.push(keys(
         "thread.pin",
         Entry::item(
             "menu-pin",
-            if shelf == Shelf::Pinned { "Unpin" } else { "Pin" },
+            if shelf == Shelf::Pinned {
+                s.tr("Unpin")
+            } else {
+                s.tr("Pin")
+            },
             with(State::toggle_pin),
         ),
     ));
@@ -96,19 +101,19 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
         Entry::item(
             "menu-settle",
             if shelf == Shelf::Settled {
-                "Unsettle"
+                s.tr("Unsettle")
             } else {
-                "Settle"
+                s.tr("Settle")
             },
             with(State::toggle_settle),
         ),
     ));
     entries.push(match shelf {
-        Shelf::Snoozed { .. } => Entry::item("menu-wake", "Wake", {
+        Shelf::Snoozed { .. } => Entry::item("menu-wake", s.tr("Wake"), {
             let id = id.clone();
             move |s: &mut State, _: &mut Tx| s.shelve(id.clone(), Shelf::Active)
         }),
-        _ => Entry::item("menu-snooze", "Snooze…", |s: &mut State, _: &mut Tx| {
+        _ => Entry::item("menu-snooze", s.tr("Snooze…"), |s: &mut State, _: &mut Tx| {
             if let Some(menu) = &mut s.sidebar.menu {
                 menu.page = MenuPage::Snooze;
             }
@@ -116,9 +121,9 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
         .keep_open(),
     });
     if thread.sidebar.can.predates_forks {
-        entries.push(Entry::Heading(crate::sidebar::PREDATES_FORKS.into()));
+        entries.push(Entry::Heading(s.tr(crate::sidebar::PREDATES_FORKS).into()));
     } else if thread.sidebar.can.fork {
-        entries.push(Entry::item("menu-fork", "Fork thread", {
+        entries.push(Entry::item("menu-fork", s.tr("Fork thread"), {
             let id = id.clone();
             move |s: &mut State, _: &mut Tx| s.fork_thread(id.clone(), None)
         }));
@@ -126,26 +131,26 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
     // Thread windows (N1)
     entries.push(Entry::item(
         "menu-popout",
-        "Open in new window",
+        s.tr("Open in new window"),
         with(State::pop_out),
     ));
     entries.push(Entry::item(
         "menu-move-project",
-        "Move to project…",
+        s.tr("Move to project…"),
         with(State::choose_project),
     ));
     // Thread transfer (H9): to another machine holding the project.
     if !crate::machines::transfer::destinations(s, &id).is_empty() {
         entries.push(keys(
             "thread.move",
-            Entry::item("menu-move", "Move to machine…", with(State::ask_move)),
+            Entry::item("menu-move", s.tr("Move to machine…"), with(State::ask_move)),
         ));
     }
     if let Some(project) = scratch {
         let project = project.id.clone();
         entries.push(Entry::item(
             "menu-promote",
-            "Turn into project",
+            s.tr("Turn into project"),
             move |s: &mut State, _: &mut Tx| s.promote_scratch(project.clone()),
         ));
     }
@@ -153,16 +158,16 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
     entries.push(Entry::item(
         "menu-group",
         if thread.group.is_some() {
-            "Move to group…"
+            s.tr("Move to group…")
         } else {
-            "Add to group…"
+            s.tr("Add to group…")
         },
         with(State::ask_group),
     ));
     if thread.group.is_some() {
         entries.push(Entry::item(
             "menu-group-leave",
-            "Remove from group",
+            s.tr("Remove from group"),
             with(State::leave_group),
         ));
     }
@@ -171,7 +176,7 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
     entries.push(Entry::Separator);
     // Organize (N1): link, ID, folder and branch, on a page of their own.
     entries.push(
-        Entry::item("menu-copy", "Copy…", |s: &mut State, _: &mut Tx| {
+        Entry::item("menu-copy", s.tr("Copy…"), |s: &mut State, _: &mut Tx| {
             if let Some(menu) = &mut s.sidebar.menu {
                 menu.page = MenuPage::Copy;
             }
@@ -180,17 +185,17 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
     );
     entries.push(Entry::Separator);
     entries.push(if shelf == Shelf::Archived {
-        Entry::item("menu-unarchive", "Unarchive", {
+        Entry::item("menu-unarchive", s.tr("Unarchive"), {
             let id = id.clone();
             move |s: &mut State, _: &mut Tx| s.shelve(id.clone(), Shelf::Active)
         })
     } else {
-        Entry::item("menu-archive", "Archive", {
+        Entry::item("menu-archive", s.tr("Archive"), {
             let id = id.clone();
             move |s: &mut State, _: &mut Tx| s.shelve(id.clone(), Shelf::Archived)
         })
     });
-    entries.push(Entry::item("menu-delete", "Delete…", with(State::ask_delete)).danger());
+    entries.push(Entry::item("menu-delete", s.tr("Delete…"), with(State::ask_delete)).danger());
     entries
 }
 
@@ -208,20 +213,23 @@ fn copy_entries(s: &State, id: &ftll_protocol::ThreadId) -> Vec<Entry<State>> {
         })
     };
     let mut entries = vec![
-        Entry::Heading("Copy".into()),
+        Entry::Heading(s.tr("Copy").into()),
         keys(
             "thread.copyLink",
-            copy("menu-copy-link", "Link", crate::organize::thread_link(id)),
+            copy("menu-copy-link", s.tr("Link"), crate::organize::thread_link(id)),
         ),
-        keys("thread.copyId", copy("menu-copy-id", "Thread ID", id.to_string())),
+        keys(
+            "thread.copyId",
+            copy("menu-copy-id", s.tr("Thread ID"), id.to_string()),
+        ),
     ];
     if let Some(folder) = s.thread_folder(id) {
-        entries.push(copy("menu-copy-path", "Path", folder));
+        entries.push(copy("menu-copy-path", s.tr("Path"), folder));
     }
     if let Some(branch) = s.thread_branch(id) {
         entries.push(keys(
             "thread.copyBranch",
-            copy("menu-copy-branch", "Branch", branch),
+            copy("menu-copy-branch", s.tr("Branch"), branch),
         ));
     }
     entries
@@ -241,14 +249,14 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
             // The registry's own actions, for this project.
             Some(_) => Entry::item(
                 "menu-project-swarm",
-                "Open this project's swarm",
+                s.tr("Open this project's swarm"),
                 move |s: &mut State, tx: &mut Tx| {
                     s.run_swarm_action(project.clone(), crate::hub::keys::OPEN, tx)
                 },
             ),
             None => Entry::item(
                 "menu-project-swarm",
-                "Start a swarm for this project",
+                s.tr("Start a swarm for this project"),
                 move |s: &mut State, tx: &mut Tx| {
                     s.run_swarm_action(project.clone(), crate::hub::keys::START, tx)
                 },
@@ -260,7 +268,7 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
         let project = id.clone();
         Entry::item(
             "menu-project-named",
-            "New swarm…",
+            s.tr("New swarm…"),
             move |s: &mut State, _: &mut Tx| s.new_named_swarm(project.clone()),
         )
     });
@@ -269,7 +277,7 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
         .map(|(captain, name)| {
             Entry::item(
                 format!("menu-project-restore-{captain}"),
-                format!("Restore {name}"),
+                localized!(s, "Restore {name}", "Restaurar {name}"),
                 move |s: &mut State, _: &mut Tx| s.restore_captain(captain.clone()),
             )
         });
@@ -283,27 +291,31 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
         entries.clear();
     }
     entries.extend([
-        Entry::item("menu-project-identity", "Edit name and icon…", {
+        Entry::item("menu-project-identity", s.tr("Edit name and icon…"), {
             let project = id.clone();
             move |s: &mut State, _: &mut Tx| s.edit_identity(project.clone())
         }),
         Entry::item(
             "menu-project-pin",
-            if pinned { "Unpin project" } else { "Pin project" },
+            if pinned {
+                s.tr("Unpin project")
+            } else {
+                s.tr("Pin project")
+            },
             move |s: &mut State, _: &mut Tx| s.pin_project(pin.clone(), !pinned),
         ),
-        Entry::item("menu-project-import", "Import conversation…", {
+        Entry::item("menu-project-import", s.tr("Import conversation…"), {
             let project = id.clone();
             move |s: &mut State, tx: &mut Tx| s.pick_conversation(project.clone(), tx)
         }),
         // New and publish (N1): the project's repository made on GitHub.
-        Entry::item("menu-project-publish", "Publish to GitHub…", {
+        Entry::item("menu-project-publish", s.tr("Publish to GitHub…"), {
             let project = id.clone();
             move |s: &mut State, _: &mut Tx| s.open_publish(project.clone())
         }),
         Entry::item(
             "menu-project-copy-path",
-            "Copy path",
+            s.tr("Copy path"),
             move |_: &mut State, tx: &mut Tx| {
                 tx.copy(path.clone());
             },
@@ -312,9 +324,9 @@ fn project_entries(s: &State, id: &ftll_protocol::ProjectId) -> Vec<Entry<State>
         Entry::item(
             "menu-project-archive",
             if archived {
-                "Unarchive project"
+                s.tr("Unarchive project")
             } else {
-                "Archive project"
+                s.tr("Archive project")
             },
             move |s: &mut State, _: &mut Tx| s.archive_project(archive.clone(), !archived),
         ),
@@ -332,10 +344,14 @@ fn swarm_entries(
     if s.store.fleet.is_none() || s.captain_of_thread(id).is_some() || s.store.hubs.is_pm(id) {
         return Vec::new();
     }
-    let mut entries = vec![Entry::item("menu-make-swarm", "Make this thread a swarm…", {
-        let id = id.clone();
-        move |s: &mut State, _: &mut Tx| s.promote_to_swarm(id.clone())
-    })];
+    let mut entries = vec![Entry::item(
+        "menu-make-swarm",
+        s.tr("Make this thread a swarm…"),
+        {
+            let id = id.clone();
+            move |s: &mut State, _: &mut Tx| s.promote_to_swarm(id.clone())
+        },
+    )];
     let member = s.captain_with(id).map(|c| c.id.clone());
     for captain in s
         .store
@@ -349,9 +365,9 @@ fn swarm_entries(
         entries.push(Entry::item(
             format!("menu-swarm-{}", captain.id),
             &if joined {
-                format!("Release from {}", captain.name)
+                localized!(s, "Release from {}", "Quitar de {}", captain.name)
             } else {
-                format!("Add to {}", captain.name)
+                localized!(s, "Add to {}", "Añadir a {}", captain.name)
             },
             move |s: &mut State, _: &mut Tx| s.captain_thread(captain_id.clone(), thread.clone(), !joined),
         ));
@@ -361,17 +377,17 @@ fn swarm_entries(
 
 // Thread groups (N1)
 /// A named group's menu: rename it, or ungroup its threads.
-fn group_entries(name: &str) -> Vec<Entry<State>> {
+fn group_entries(s: &State, name: &str) -> Vec<Entry<State>> {
     let (rename, ungroup) = (name.to_owned(), name.to_owned());
     vec![
         Entry::item(
             "menu-group-rename",
-            "Rename group…",
+            s.tr("Rename group…"),
             move |s: &mut State, _: &mut Tx| s.ask_rename_group(rename.clone()),
         ),
         Entry::item(
             "menu-group-ungroup",
-            "Ungroup",
+            s.tr("Ungroup"),
             move |s: &mut State, _: &mut Tx| s.ungroup(&ungroup),
         ),
     ]
@@ -382,11 +398,11 @@ fn group_entries(name: &str) -> Vec<Entry<State>> {
 fn tools_entries(s: &State) -> Vec<Entry<State>> {
     use crate::thread::ToolVisibility;
     let current = s.transcript.timeline.mode();
-    let mut entries = vec![Entry::Heading("Tool calls".into())];
+    let mut entries = vec![Entry::Heading(s.tr("Tool calls").into())];
     for mode in ToolVisibility::ALL {
         let entry = Entry::item(
             format!("tools-{mode:?}"),
-            mode.label(),
+            s.tr(mode.label()),
             move |s: &mut State, _: &mut Tx| s.set_tool_visibility(mode),
         );
         entries.push(if mode == current { entry.hint("✓") } else { entry });
@@ -401,7 +417,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         Target::Project(id) => project_entries(s, id),
         Target::Tools => tools_entries(s),
         // Thread groups (N1)
-        Target::Group(name) => group_entries(name),
+        Target::Group(name) => group_entries(s, name),
     };
     if entries.is_empty() {
         return None;
@@ -431,7 +447,7 @@ pub fn confirm(s: &State, th: &Theme) -> Option<El> {
     if question.is_none() && !leaving {
         return None;
     }
-    let title = question.map(|title| format!("Delete “{title}”?"));
+    let title = question.map(|title| localized!(th, "Delete “{title}”?", "¿Eliminar «{title}»?"));
     let th = glass::admitted(th, s.appearance.confirm);
     Some(widgets::confirm(
         &th,
@@ -439,8 +455,8 @@ pub fn confirm(s: &State, th: &Theme) -> Option<El> {
         CONFIRM_GLASS,
         title.as_deref().map(|title| Question {
             title,
-            body: "The thread and its OpenCode session are deleted. This can't be undone.",
-            yes: ("Delete", State::confirm_delete),
+            body: th.tr("The thread and its OpenCode session are deleted. This can't be undone."),
+            yes: (th.tr("Delete"), State::confirm_delete),
             no: State::cancel_delete,
         }),
         State::admit_confirm,

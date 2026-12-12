@@ -3,6 +3,7 @@
 //! holds the project, else the least busy machine holding it) or one machine. The choice is
 //! remembered per project and offered first next time; Return takes it.
 
+use crate::i18n::Translate;
 use ftll_protocol::placement::Place;
 use ftll_protocol::{MachineId, ProjectId};
 use rune::{Current, El, Key, KeyEvent, Tx, col, el, row};
@@ -115,13 +116,15 @@ fn choice(s: &State, th: &Theme, at: usize, place: &Place, on: bool) -> El {
         Place::Auto => (
             "place-auto".to_owned(),
             // Host picker (U6): placement's word for the commander's pick (H7, H9).
-            "Any machine".to_owned(),
+            th.tr("Any machine").to_owned(),
             match super::home(s) {
-                Some(home) => format!(
+                Some(home) => localized!(
+                    th,
                     "{} when it has the project, else the least busy machine",
+                    "{} si tiene el proyecto. Si no, el equipo menos ocupado",
                     name_of(s, home)
                 ),
-                None => "The least busy machine that has the project".to_owned(),
+                None => th.tr("The least busy machine that has the project").to_owned(),
             },
             None,
             false,
@@ -131,10 +134,10 @@ fn choice(s: &State, th: &Theme, at: usize, place: &Place, on: bool) -> El {
             let offline = is_offline(s, machine);
             let runs = m.and_then(|m| m.machine.load).map_or(0, |l| l.running_runs);
             let detail = match (offline, runs) {
-                (true, _) => "Offline".to_owned(),
-                (false, 0) => "Idle".to_owned(),
-                (false, 1) => "1 run going".to_owned(),
-                (false, n) => format!("{n} runs going"),
+                (true, _) => th.tr("Offline").to_owned(),
+                (false, 0) => th.tr("Idle").to_owned(),
+                (false, 1) => th.tr("1 run going").to_owned(),
+                (false, n) => localized!(th, "{n} runs going", "{n} ejecuciones activas"),
             };
             (
                 format!("place-{machine}"),
@@ -198,14 +201,18 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         col()
             .key("place-dialog")
             .role("dialog")
-            .label("Where should it run?")
+            .label(th.tr("Where should it run?"))
             .w(size::DIALOG)
             .gap(space::X3)
-            .child(text::para(th, "Where should it run?", text::TITLE).color(th.ink))
+            .child(text::para(th, th.tr("Where should it run?"), text::TITLE).color(th.ink))
             .child(
                 text::para(
                     th,
-                    format!("A new thread in {project}. Its agent, files and git live on that machine."),
+                    localized!(
+                        th,
+                        "A new thread in {project}. Its agent, files and git live on that machine.",
+                        "Nuevo hilo en {project}. El agente, los archivos y Git estarán en ese equipo."
+                    ),
                     text::READ,
                 )
                 .color(th.ink2),
@@ -214,7 +221,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 col()
                     .key("place-choices")
                     .role("radiogroup")
-                    .label("Machine")
+                    .label(th.tr("Machine"))
                     .w_full()
                     .gap(space::X1)
                     .children(
@@ -227,12 +234,24 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             .child(
                 parts::sheet_actions(th)
                     .child(
-                        theme::button_keys(th, "place-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
-                            .on_press(State::close_picker),
+                        theme::button_keys(
+                            th,
+                            "place-cancel",
+                            th.tr("Cancel"),
+                            Tone::Quiet,
+                            Keys::Text("esc"),
+                        )
+                        .on_press(State::close_picker),
                     )
                     .child(
-                        theme::button_keys(th, "place-go", "Start thread", Tone::Primary, Keys::Return)
-                            .on_press(State::place_picked),
+                        theme::button_keys(
+                            th,
+                            "place-go",
+                            th.tr("Start thread"),
+                            Tone::Primary,
+                            Keys::Return,
+                        )
+                        .on_press(State::place_picked),
                     ),
             ),
     )

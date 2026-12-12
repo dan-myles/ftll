@@ -2,6 +2,7 @@
 //! Resume), its goal, the agents it launched, what waits to wake it, its latest wakes and its
 //! session. Panel sections and rows from `ftll-design`; amber only for what waits on you.
 
+use crate::i18n::Translate;
 use ftll_protocol::hub::WakeState;
 use ftll_protocol::{ProjectId, ThreadStatus};
 use rune::{El, ScrollSpec, col, row};
@@ -34,8 +35,8 @@ pub fn ago(now: i64, at: i64) -> String {
     }
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
+fn plural(th: &Theme, n: usize, one: &'static str, many: &'static str) -> String {
+    format!("{n} {}", th.tr(if n == 1 { one } else { many }))
 }
 
 /// A quiet line of a section: words in `ink3`, at the rows' text edge.
@@ -68,7 +69,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             .key("hub-overview")
             .px(space::X4)
             .pt(space::X5)
-            .child(text::para(th, "Starting this swarm.", text::UI).color(th.ink3));
+            .child(text::para(th, th.tr("Starting this swarm."), text::UI).color(th.ink3));
     };
     // Board: its agents asking and what on its Board waits on you, as its row counts them.
     let waiting = super::waiting(hub);
@@ -81,10 +82,14 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         .filter(|g| !g.is_empty());
     let mut standing = Vec::new();
     if hub.enabled || !hub.workers.is_empty() {
-        standing.push(plural(hub.workers.len(), "agent", "agents"));
+        standing.push(plural(th, hub.workers.len(), "agent", "agents"));
     }
     if waiting > 0 {
-        standing.push(format!("{waiting} waiting on you"));
+        standing.push(localized!(
+            th,
+            "{waiting} waiting on you",
+            "Pendientes: {waiting}"
+        ));
     }
     let head = col()
         .key("hub-head")
@@ -99,7 +104,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                 .gap(space::X2)
                 .center_y()
                 .child(parts::dish(th.action))
-                .child(text::line(th, "Goal", text::SECTION).color(th.ink2)),
+                .child(text::line(th, th.tr("Goal"), text::SECTION).color(th.ink2)),
         )
         .child(match goal {
             Some(goal) => text::para(th, goal, text::READ_STRONG)
@@ -107,7 +112,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                 .color(th.ink),
             None => text::para(
                 th,
-                "No goal yet. Tell the orchestrator what this project is working toward.",
+                th.tr("No goal yet. Tell the orchestrator what this project is working toward."),
                 text::READ,
             )
             .key("hub-goal")
@@ -126,9 +131,9 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         let stops = alert.kind.stops();
         let project = project.clone();
         let (key, words, tone) = if stops {
-            ("hub-resume", "Resume", Tone::Primary)
+            ("hub-resume", th.tr("Resume"), Tone::Primary)
         } else {
-            ("hub-dismiss", "Dismiss", Tone::Quiet)
+            ("hub-dismiss", th.tr("Dismiss"), Tone::Quiet)
         };
         sections.push(
             glass::waiting(
@@ -166,7 +171,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         th,
         "hub-agents",
         &icon::BOT,
-        "Agents",
+        th.tr("Agents"),
         Some(hub.workers.len()),
     ));
     // Hub finish (H11): the active ones first, waiting on you ahead of working.
@@ -178,6 +183,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
     });
     for worker in workers.into_iter().take(LISTED) {
         let (status, word) = status_of(worker.status);
+        let word = th.tr(word);
         let thread = worker.thread.clone();
         let meta = text::clipped(
             th,
@@ -212,25 +218,37 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         );
     }
     if hub.workers.is_empty() {
-        sections.push(quiet(th, "None yet. The orchestrator launches them as it works."));
+        sections.push(quiet(
+            th,
+            th.tr("None yet. The orchestrator launches them as it works."),
+        ));
     } else if hub.workers.len() > LISTED {
-        sections.push(quiet(th, format!("{} more", hub.workers.len() - LISTED)));
+        sections.push(quiet(
+            th,
+            localized!(th, "{} more", "{} más", hub.workers.len() - LISTED),
+        ));
     }
     // Wakes: what waits to wake it first, then the latest, newest first.
-    sections.push(parts::pane_heading(th, "hub-wakes", &icon::CLOCK, "Wakes", None));
+    sections.push(parts::pane_heading(
+        th,
+        "hub-wakes",
+        &icon::CLOCK,
+        th.tr("Wakes"),
+        None,
+    ));
     let now = s.sidebar.now();
     if let Some(first) = hub.pending.first() {
         let what = match hub.pending.len() {
             1 => first.summary.clone(),
-            n => plural(n, "event", "events"),
+            n => plural(th, n, "event", "events"),
         };
         sections.push(parts::two_line_row(
             th,
             "hub-pending",
             &what,
             None,
-            text::clipped(th, "wakes it next", text::FIGURE).color(th.ink3),
-            Some("queued".into()),
+            text::clipped(th, th.tr("wakes it next"), text::FIGURE).color(th.ink3),
+            Some(th.tr("queued").into()),
         ));
     }
     for wake in hub.wakes.iter().take(LISTED) {
@@ -239,7 +257,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         let many = wake.summaries.len() > 1 || wake.events as usize > wake.summaries.len();
         let title = match (many, wake.summaries.first()) {
             (false, Some(one)) => one.clone(),
-            _ => plural(wake.events as usize, "event", "events"),
+            _ => plural(th, wake.events as usize, "event", "events"),
         };
         let state = match wake.state {
             WakeState::Sending | WakeState::Sent => Status::Running,
@@ -249,19 +267,19 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         // Under it: what became of the wake, or, for several events, the first of them.
         let mut meta = Vec::new();
         if wake.rotation {
-            meta.push("fresh session".to_owned());
+            meta.push(th.tr("fresh session").to_owned());
         }
         match (many, wake.summaries.first()) {
             (true, Some(first)) if !open => meta.push(match wake.events as usize - 1 {
                 0 => first.clone(),
-                n => format!("{first} and {n} more"),
+                n => localized!(th, "{first} and {n} more", "{first} y {n} más"),
             }),
             _ => meta.push(
                 match wake.state {
-                    WakeState::Sending => "waking it",
-                    WakeState::Sent => "with the orchestrator",
+                    WakeState::Sending => th.tr("waking it"),
+                    WakeState::Sent => th.tr("with the orchestrator"),
                     WakeState::Done => "handled",
-                    WakeState::Failed => "didn't reach it",
+                    WakeState::Failed => th.tr("didn't reach it"),
                 }
                 .into(),
             ),
@@ -280,10 +298,16 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             sections.push(
                 motion::hover(
                     line.role("button")
-                        .label(format!(
+                        .label(localized!(
+                            th,
                             "{} events, {}",
+                            "{} eventos, {}",
                             wake.events,
-                            if open { "hide them" } else { "show them" }
+                            if open {
+                                th.tr("hide them")
+                            } else {
+                                th.tr("show them")
+                            }
                         ))
                         .hit()
                         .expanded(open),
@@ -319,7 +343,10 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         }
     }
     if hub.pending.is_empty() && hub.wakes.is_empty() {
-        sections.push(quiet(th, "Nothing yet. A finished agent wakes the orchestrator."));
+        sections.push(quiet(
+            th,
+            th.tr("Nothing yet. A finished agent wakes the orchestrator."),
+        ));
     }
     // Automations: what wakes it on a schedule or a webhook, and the ways in.
     sections.extend(super::automation::view::section(s, th, project));
@@ -330,19 +357,28 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         th,
         "hub-session",
         &icon::SERVER,
-        "Session",
+        th.tr("Session"),
         None,
     ));
     let turn = if hub.enabled {
-        format!("Turn {} of {}", hub.turns, hub.settings.rotate_turns())
+        localized!(
+            th,
+            "Turn {} of {}",
+            "Turno {} de {}",
+            hub.turns,
+            hub.settings.rotate_turns()
+        )
     } else {
-        "Not started".to_owned()
+        th.tr("Not started").to_owned()
     };
-    let place = [hub.machine.as_ref().map(|m| format!("on {m}")), hub.model.clone()]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+    let place = [
+        hub.machine.as_ref().map(|m| localized!(th, "on {m}", "en {m}")),
+        hub.model.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
     sections.push(parts::two_line_row(
         th,
         "hub-session-row",
@@ -360,7 +396,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             .and_then(|pm| s.store.shell.thread(pm))
             .and_then(|t| t.model.clone())
             .or_else(|| hub.model.clone())
-            .unwrap_or_else(|| "The machine's default".to_owned());
+            .unwrap_or_else(|| th.tr("The machine's default").to_owned());
         sections.push(
             motion::hover(
                 parts::two_line_row(
@@ -368,11 +404,15 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
                     "hub-model",
                     &model,
                     None,
-                    text::clipped(th, "Orchestrator model · change", text::FIGURE).color(th.ink3),
+                    text::clipped(th, th.tr("Orchestrator model · change"), text::FIGURE).color(th.ink3),
                     None,
                 )
                 .role("button")
-                .label(format!("Orchestrator model, {model}. Change it"))
+                .label(localized!(
+                    th,
+                    "Orchestrator model, {model}. Change it",
+                    "Modelo del orquestador, {model}. Cambiar"
+                ))
                 .focusable(true)
                 .hit(),
                 th.hover,
@@ -391,18 +431,18 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             .gap(space::X2)
             .border_sides(glass::TOP, th.line)
             .child(
-                theme::button(th, "hub-wake", "Wake now", Tone::Secondary)
+                theme::button(th, "hub-wake", th.tr("Wake now"), Tone::Secondary)
                     .on_press(move |s: &mut State| s.wake_swarm(wake.clone())),
             )
             .child(
-                theme::button(th, "hub-stop", "Stop swarm", Tone::Quiet)
+                theme::button(th, "hub-stop", th.tr("Stop swarm"), Tone::Quiet)
                     .on_press(move |s: &mut State| s.stop_swarm(stop.clone())),
             )
     });
     col()
         .key("hub-overview")
         .role("complementary")
-        .label("Swarm overview")
+        .label(th.tr("Swarm overview"))
         .h_full()
         .child(head)
         .child(
@@ -440,16 +480,16 @@ fn outbox(s: &State, th: &Theme, project: &ProjectId) -> Vec<El> {
         th,
         "hub-outbox",
         &icon::INBOX,
-        "Outbox",
+        th.tr("Outbox"),
         Some(asks.len()),
     )];
     for entry in asks.into_iter().take(LISTED) {
         let key = entry.key.clone();
         let meta = match (entry.urgent, entry.options.len()) {
             (true, 0) => "urgent".to_owned(),
-            (true, n) => format!("urgent · {n} answers"),
-            (false, 0) => "for you".to_owned(),
-            (false, n) => format!("{n} answers"),
+            (true, n) => localized!(th, "urgent · {n} answers", "urgente · {n} respuestas"),
+            (false, 0) => th.tr("for you").to_owned(),
+            (false, n) => localized!(th, "{n} answers", "{n} respuestas"),
         };
         out.push(
             motion::hover(
@@ -462,7 +502,12 @@ fn outbox(s: &State, th: &Theme, project: &ProjectId) -> Vec<El> {
                     Some(ago(now, entry.at)),
                 )
                 .role("button")
-                .label(format!("{}, {meta}. Open it in the Inbox", entry.title))
+                .label(localized!(
+                    th,
+                    "{}, {meta}. Open it in the Inbox",
+                    "{}, {meta}. Abrir en la bandeja",
+                    entry.title
+                ))
                 .focusable(true)
                 .hit(),
                 th.hover,
@@ -480,28 +525,34 @@ fn today(th: &Theme, hub: &ftll_protocol::hub::Hub) -> Vec<El> {
         return Vec::new();
     }
     let mut runs = vec![
-        plural(m.wakes_day as usize, "wake", "wakes"),
-        format!("{} finished", m.finished_day),
+        plural(th, m.wakes_day as usize, "wake", "wakes"),
+        localized!(th, "{} finished", "{} finalizadas", m.finished_day),
     ];
     if m.failed_day > 0 {
-        runs.push(format!("{} failed", m.failed_day));
+        runs.push(localized!(th, "{} failed", "{} fallidas", m.failed_day));
     }
     vec![
-        parts::pane_heading(th, "hub-today", &icon::CLOCK, "Today", None),
+        parts::pane_heading(th, "hub-today", &icon::CLOCK, th.tr("Today"), None),
         parts::two_line_row(
             th,
             "hub-today-runs",
             &runs.join(" · "),
             None,
-            text::clipped(th, "in the last 24 hours", text::FIGURE).color(th.ink3),
+            text::clipped(th, th.tr("in the last 24 hours"), text::FIGURE).color(th.ink3),
             None,
         ),
         parts::two_line_row(
             th,
             "hub-today-board",
-            &format!("{} open · {} done", m.tasks_open, m.tasks_done),
+            &localized!(
+                th,
+                "{} open · {} done",
+                "{} abiertas · {} completadas",
+                m.tasks_open,
+                m.tasks_done
+            ),
             None,
-            text::clipped(th, "tasks on its Board", text::FIGURE).color(th.ink3),
+            text::clipped(th, th.tr("tasks on its Board"), text::FIGURE).color(th.ink3),
             None,
         ),
     ]
@@ -523,18 +574,26 @@ fn spend(th: &Theme, hub: &ftll_protocol::hub::Hub) -> Vec<El> {
     if hub.metrics.usage.is_empty() {
         return Vec::new();
     }
-    let mut out = vec![parts::pane_heading(th, "hub-spend", &icon::BOT, "Spend", None)];
+    let mut out = vec![parts::pane_heading(
+        th,
+        "hub-spend",
+        &icon::BOT,
+        th.tr("Spend"),
+        None,
+    )];
     for usage in &hub.metrics.usage {
         let Some(role) = usage.role else { continue };
         let name = match role {
-            UsageRole::Orchestrator => "Orchestrator",
-            UsageRole::Worker => "Agents",
-            UsageRole::Delegate => "Their delegates",
-            UsageRole::Dream => "Dreams",
+            UsageRole::Orchestrator => th.tr("Orchestrator"),
+            UsageRole::Worker => th.tr("Agents"),
+            UsageRole::Delegate => th.tr("Their delegates"),
+            UsageRole::Dream => th.tr("Dreams"),
         };
-        let meta = format!(
+        let meta = localized!(
+            th,
             "{} · {} in · {} out",
-            plural(usage.runs as usize, "run", "runs"),
+            "{} · {} de entrada · {} de salida",
+            plural(th, usage.runs as usize, "run", "runs"),
             tokens(usage.input),
             tokens(usage.output)
         );

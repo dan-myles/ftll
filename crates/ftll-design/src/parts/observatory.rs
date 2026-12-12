@@ -67,10 +67,14 @@ pub fn console_controls(th: &Theme, e: El) -> El {
 pub fn stop(th: &Theme, named: bool) -> El {
     let button = super::send_button(th, true, false);
     if named {
+        let label = th.word("Stop");
+        let width = rune::text::measure(label, &[], th.text(text::UI_STRONG), None)
+            .0
+            .ceil();
         button
-            .w(size::SEND + space::X10)
+            .w(size::SEND + (width + space::X2).max(space::X10))
             .gap(space::X1)
-            .child(text::line(th, "Stop", text::UI_STRONG).color(th.ink))
+            .child(text::line(th, label, text::UI_STRONG).color(th.ink))
     } else {
         button
     }

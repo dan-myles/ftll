@@ -2,6 +2,7 @@
 //! things stand, one primary New thread, then what waits on you, what runs across machines and the
 //! latest threads, on the sidebar's row rhythm. With no project yet, how to start.
 
+use crate::i18n::Translate;
 use ftll_protocol::{Thread, ThreadStatus};
 use rune::{El, FileDialogOptions, ScrollSpec, Tx, col, row};
 
@@ -72,19 +73,19 @@ pub(crate) fn route(config: &ftll_client::ClientConfig) -> String {
 fn contact(s: &State, th: &Theme) -> El {
     let target = match &s.store.connection {
         ftll_client::Connection::Connected { machine } => machine.to_string(),
-        _ if s.first_contact == FirstContact::Unreachable => "the commander".into(),
+        _ if s.first_contact == FirstContact::Unreachable => th.tr("the commander").into(),
         _ => s
             .machines
             .connector
             .as_ref()
             .and_then(|c| c.remote())
-            .unwrap_or_else(|| "the commander".into()),
+            .unwrap_or_else(|| th.tr("the commander").into()),
     };
     let failed = s.first_contact == FirstContact::Unreachable;
     let title = if failed {
-        format!("Can’t reach {target}")
+        localized!(th, "Can’t reach {target}", "No se puede conectar con {target}")
     } else {
-        format!("Connecting to {target}…")
+        localized!(th, "Connecting to {target}…", "Conectando con {target}…")
     };
     let mut body = col()
         .key("first-contact")
@@ -98,12 +99,16 @@ fn contact(s: &State, th: &Theme) -> El {
     if failed {
         let reason = match &s.store.connection {
             ftll_client::Connection::Disconnected { reason } => reason.as_str(),
-            _ => "The project list hasn’t arrived. FTLL will keep trying.",
+            _ => th.tr("The project list hasn’t arrived. FTLL will keep trying."),
         };
         body = body
             .child(text::para(th, reason, text::READ).color(th.ink2).wrap_anywhere())
             .children(s.machines.commander_route.as_ref().map(|route| {
-                text::para(th, route.clone(), text::UI)
+                let route = route.strip_prefix("This machine · ").map_or_else(
+                    || route.clone(),
+                    |addr| format!("{} · {addr}", th.tr("This machine")),
+                );
+                text::para(th, route, text::UI)
                     .key("commander-route")
                     .color(th.ink3)
                     .wrap_anywhere()
@@ -114,7 +119,7 @@ fn contact(s: &State, th: &Theme) -> El {
                     .gap(space::X2)
                     .pt(space::X2)
                     .child(
-                        theme::button(th, "retry-commander", "Try again", Tone::Primary).on_press(
+                        theme::button(th, "retry-commander", th.tr("Try again"), Tone::Primary).on_press(
                             |s: &mut State| {
                                 if s.store.shell.seq.is_none()
                                     && s.first_contact == FirstContact::Unreachable
@@ -129,7 +134,7 @@ fn contact(s: &State, th: &Theme) -> El {
                         theme::button(
                             th,
                             "switch-commander",
-                            "Connect to another commander…",
+                            th.tr("Connect to another commander…"),
                             Tone::Quiet,
                         )
                         .on_press(State::open_connect)
@@ -198,16 +203,17 @@ fn build(s: &State, th: &Theme) -> El {
 
 /// No project yet: what a thread is, and the one way to begin.
 fn start(th: &Theme) -> El {
+    let language = th.language;
     col()
         .key("empty")
         .w_full()
         .max_w(size::MEASURE)
         .gap(space::X3)
-        .child(text::display(th, "Start with a project").color(th.ink))
+        .child(text::display(th, language.tr("Start with a project")).color(th.ink))
         .child(
             text::para(
                 th,
-                "Choose a folder to start a thread. Its agent can work on this machine or another one you connect.",
+                language.tr("Choose a folder to start a thread. Its agent can work on this machine or another one you connect."),
                 text::READ,
             )
             .key("detail")
@@ -215,10 +221,10 @@ fn start(th: &Theme) -> El {
         )
         .child(
             row().pt(space::X2).child(
-                theme::button(th, "empty-browse", "Choose folder…", Tone::Primary).on_press_tx(
-                    |_: &mut State, tx: &mut Tx| {
+                theme::button(th, "empty-browse", language.tr("Choose folder…"), Tone::Primary).on_press_tx(
+                    move |_: &mut State, tx: &mut Tx| {
                         let options = FileDialogOptions {
-                            title: "Add a project folder".into(),
+                            title: language.tr("Add a project folder").into(),
                             ..FileDialogOptions::default()
                         };
                         tx.open_folder(options, |s: &mut State, picked, _| {
@@ -232,8 +238,8 @@ fn start(th: &Theme) -> El {
         )
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
+fn plural(th: &Theme, n: usize, one: &'static str, many: &'static str) -> String {
+    format!("{n} {}", th.tr(if n == 1 { one } else { many }))
 }
 
 /// Where things stand, the one action, and the three lists.
@@ -303,22 +309,31 @@ fn overview(s: &State, th: &Theme) -> El {
     let (waiting_count, running_count) = (waiting.count, running.count);
     let (waiting, running) = (waiting.threads(), running.threads());
     let headline = match (waits, running_count) {
-        (0, 0) => "All quiet".to_owned(),
-        (0, n) => format!("{} working", plural(n, "agent", "agents")),
-        (n, _) => format!("{n} waiting on you"),
+        (0, 0) => th.tr("All quiet").to_owned(),
+        (0, n) => localized!(th, "{} working", "{} en curso", plural(th, n, "agent", "agents")),
+        (1, _) => localized!(th, "1 waiting on you", "1 pendiente"),
+        (n, _) => localized!(th, "{n} waiting on you", "{n} pendientes"),
     };
     let mut standing = Vec::new();
     if running_count > 0 && waiting_count > 0 {
-        standing.push(format!("{} working", plural(running_count, "agent", "agents")));
+        standing.push(localized!(
+            th,
+            "{} working",
+            "{} en curso",
+            plural(th, running_count, "agent", "agents")
+        ));
     }
     if !machines.is_empty() {
-        standing.push(format!("on {}", machines.join(" and ")));
+        standing.push(localized!(th, "on {}", "en {}", machines.join(th.tr(" and "))));
     }
     if standing.is_empty() {
-        standing.push(format!(
+        standing.push(localized!(
+            th,
             "{} in {}",
-            plural(listed, "thread", "threads"),
+            "{} en {}",
+            plural(th, listed, "thread", "threads"),
             plural(
+                th,
                 shell.projects.iter().filter(|p| !p.sidebar.archived).count(),
                 "project",
                 "projects"
@@ -353,7 +368,7 @@ fn overview(s: &State, th: &Theme) -> El {
             theme::button_keys(
                 th,
                 "home-new-thread",
-                "New thread",
+                th.tr("New thread"),
                 Tone::Primary,
                 Keys::Text("⌘N"),
             )
@@ -368,13 +383,25 @@ fn overview(s: &State, th: &Theme) -> El {
         (
             "home-waiting",
             &icon::INBOX,
-            "Waiting on you",
+            th.tr("Waiting on you"),
             &waiting,
             waiting_count,
         ),
-        ("home-running", &icon::SERVER, "Running", &running, running_count),
-        ("home-failed", &icon::X, "Failed", &failed, failed_count),
-        ("home-recent", &icon::CLOCK, "Recent", &recent, recent_count),
+        (
+            "home-running",
+            &icon::SERVER,
+            th.tr("Running"),
+            &running,
+            running_count,
+        ),
+        ("home-failed", &icon::X, th.tr("Failed"), &failed, failed_count),
+        (
+            "home-recent",
+            &icon::CLOCK,
+            th.tr("Recent"),
+            &recent,
+            recent_count,
+        ),
     ];
     for (key, glyph, name, threads, count) in sections {
         // Swarms that wait lead Waiting on you; its count is the badges' count.
@@ -395,9 +422,21 @@ fn overview(s: &State, th: &Theme) -> El {
             list = list.child(row_for(s, th, thread, now, key));
         }
         if count > LISTED {
-            list = list.child(row().w_full().min_h(size::ROW).px(space::X2).center_y().child(
-                text::line(th, format!("{} more in the sidebar", count - LISTED), text::UI).color(th.ink3),
-            ));
+            list = list.child(
+                row().w_full().min_h(size::ROW).px(space::X2).center_y().child(
+                    text::line(
+                        th,
+                        localized!(
+                            th,
+                            "{} more in the sidebar",
+                            "{} más en la barra lateral",
+                            count - LISTED
+                        ),
+                        text::UI,
+                    )
+                    .color(th.ink3),
+                ),
+            );
         }
     }
     list
@@ -440,9 +479,16 @@ fn swarm_row(th: &Theme, swarm: &crate::sidebar::orchestrators::Orchestrator) ->
     // Named swarms (H7): a named one opens its own page.
     let opens = swarm.clone();
     let why = if swarm.paused {
-        "Swarm · paused".to_owned()
+        th.tr("Swarm · paused").to_owned()
+    } else if swarm.waiting == 1 {
+        localized!(th, "Swarm · 1 waiting on you", "Enjambre · 1 pendiente")
     } else {
-        format!("Swarm · {} waiting on you", swarm.waiting)
+        localized!(
+            th,
+            "Swarm · {} waiting on you",
+            "Enjambre · {} pendientes",
+            swarm.waiting
+        )
     };
     // Motion (A1): a swarm that starts waiting on you rises into the list.
     motion::hover(
@@ -480,14 +526,14 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
         .projects
         .iter()
         .find(|p| p.id == thread.project)
-        .map_or_else(|| "Scratch".to_owned(), |p| p.name.clone());
+        .map_or_else(|| th.tr("Scratch").to_owned(), |p| p.name.clone());
     let mut meta = vec![project];
-    if let Some(words) = glance.and_then(Glance::words) {
+    if let Some(words) = glance.and_then(|g| g.words(th.language)) {
         meta.push(words.into_owned());
     } else if thread.status == ThreadStatus::Running {
         meta.push(match machine_of(s, thread) {
-            Some(m) => format!("working on {m}"),
-            None => "working".into(),
+            Some(m) => localized!(th, "working on {m}", "trabajando en {m}"),
+            None => th.tr("working").into(),
         });
     }
     let id = thread.id.clone();
@@ -502,7 +548,7 @@ fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> E
             &thread.title,
             status,
             text::clipped(th, meta.join(" · "), text::FIGURE).color(th.ink3),
-            Some(ago(now, thread.updated_at)),
+            Some(ago(th.language, now, thread.updated_at)),
         ))
         .matched(format!("home-thread-{}", thread.id))
         .role("button")

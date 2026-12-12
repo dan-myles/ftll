@@ -1,5 +1,6 @@
 //! The private field has its own command. Neither the input nor the reference is an Inbox answer.
 
+use crate::i18n::Translate;
 use ftll_protocol::{Command, config::SecretValue, queue::Entry, tool};
 use rune::{El, TextEdit, el, row, text_input};
 
@@ -46,7 +47,8 @@ impl State {
         } else {
             self.queue.error = Some((
                 key.into(),
-                "Disconnected. Reconnect and enter the value again.".into(),
+                self.tr("Disconnected. Reconnect and enter the value again.")
+                    .into(),
             ));
         }
     }
@@ -57,9 +59,9 @@ pub(super) fn card(s: &State, th: &Theme, e: &Entry, name: &str) -> El {
     let (save, submit, decline) = (e.key.clone(), e.key.clone(), e.key.clone());
     let waiting = s.queue.sent.iter().any(|(k, _)| k == &e.key);
     let label = if input.reference {
-        "1Password reference"
+        th.tr("1Password reference")
     } else {
-        "Secret value"
+        th.tr("Secret value")
     };
     let field = text_input(&input.value, th.text(text::CODE))
         .key("secret-input")
@@ -68,7 +70,7 @@ pub(super) fn card(s: &State, th: &Theme, e: &Entry, name: &str) -> El {
             if input.reference {
                 "op://vault/item/field"
             } else {
-                "Enter the secret"
+                th.tr("Enter the secret")
             },
             th.ink3,
         )
@@ -90,7 +92,7 @@ pub(super) fn card(s: &State, th: &Theme, e: &Entry, name: &str) -> El {
         .is_some_and(|q| q.one_password_available)
         .then(|| {
             let toggle = parts::switch(th, "secret-reference", input.reference)
-                .label("Read once from 1Password")
+                .label(th.tr("Read once from 1Password"))
                 .checked(input.reference)
                 .on_press(move |s: &mut State| {
                     if !waiting {
@@ -104,7 +106,7 @@ pub(super) fn card(s: &State, th: &Theme, e: &Entry, name: &str) -> El {
                 .gap(space::X2)
                 .center_y()
                 .child(toggle)
-                .child(text::line(th, "Read once from 1Password", text::UI).color(th.ink))
+                .child(text::line(th, th.tr("Read once from 1Password"), text::UI).color(th.ink))
         });
     let actions = row()
         .w_full()
@@ -113,14 +115,14 @@ pub(super) fn card(s: &State, th: &Theme, e: &Entry, name: &str) -> El {
         .child(el().grow(1.0))
         .children(super::view::open_thread(s, th, e))
         .child(
-            Button::new("Decline")
+            Button::new(th.tr("Decline"))
                 .tone(Tone::Quiet)
                 .build(th)
                 .key("secret-decline")
                 .on_press(move |s: &mut State| s.dismiss_entry(&decline)),
         )
         .child(
-            Button::new("Save to vault")
+            Button::new(th.tr("Save to vault"))
                 .tone(Tone::Primary)
                 .look(if waiting || input.value.text.is_empty() {
                     Look::Disabled
@@ -131,14 +133,21 @@ pub(super) fn card(s: &State, th: &Theme, e: &Entry, name: &str) -> El {
                 .key("secret-save")
                 .on_press(move |s: &mut State| s.save_private(&save)),
         );
-    let explanation = "FTLL encrypts this value on the commander. Configurations that use this name can access it. The agent receives only the outcome.";
+    let explanation = th.tr("FTLL encrypts this value on the commander. Configurations that use this name can access it. The agent receives only the outcome.");
     crate::approvals::waiting_request(th, format!("private-{}", e.key))
-        .child(text::para(th, format!("Add {name} to the vault?"), text::READ_STRONG).color(th.ink))
+        .child(
+            text::para(
+                th,
+                localized!(th, "Add {name} to the vault?", "¿Añadir {name} a la bóveda?"),
+                text::READ_STRONG,
+            )
+            .color(th.ink),
+        )
         .child(text::para(th, e.title.clone(), text::UI).color(th.ink))
         .child(text::para(th, explanation, text::UI).color(th.ink2))
         .children(reference)
         .child(if waiting {
-            text::line(th, "Saving…", text::UI).color(th.ink2)
+            text::line(th, th.tr("Saving…"), text::UI).color(th.ink2)
         } else {
             field
         })

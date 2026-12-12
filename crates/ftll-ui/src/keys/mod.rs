@@ -84,6 +84,7 @@ impl Scheme {
 /// What the window keeps between launches, as `window.json` holds it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Remembered {
+    pub language: crate::theme::Language,
     pub placement: Option<WindowPlacement>,
     /// The palette's recent picks, newest first ([`crate::palette::Pick::key`]).
     pub recents: Vec<String>,
@@ -155,6 +156,10 @@ impl Remembered {
             })
             .unwrap_or_default();
         Self {
+            language: match v.get("language").and_then(Value::as_str) {
+                Some("es") => crate::theme::Language::Spanish,
+                _ => crate::theme::Language::English,
+            },
             placement,
             recents,
             pull_views: crate::pulls::saved::parse(&v["pull_views"]),
@@ -179,6 +184,9 @@ impl Remembered {
         }
         if !self.pull_views.is_empty() {
             m.insert("pull_views".into(), json!(self.pull_views));
+        }
+        if self.language == crate::theme::Language::Spanish {
+            m.insert("language".into(), json!("es"));
         }
         m.insert("recents".into(), json!(self.recents));
         m.insert("scheme".into(), json!(self.scheme.name()));
@@ -214,9 +222,11 @@ pub struct Keys {
     pub keymap: Keymap,
     pub files: Option<Arc<dyn Files>>,
     /// The app, to set its menu bar when the keys or what applies change. `None` headless.
-    pub app: Option<AppHandle<State>>,
+    pub app: Option<Arc<AppHandle<State>>>,
+    /// Weak handles let a language change reach open pop-outs without keeping them alive.
+    pub(crate) windows: crate::i18n::Windows,
     /// The keys and the context the menu bar was last set for: set again only when they change.
-    menu_shown: Option<(u64, when::Context)>,
+    menu_shown: Option<(u64, when::Context, crate::theme::Language)>,
     /// The app clock at the last frame, in seconds.
     pub now: f64,
     pub quit: quit::QuitHold,
@@ -236,6 +246,7 @@ impl Default for Keys {
             keymap: Keymap::defaults(),
             files: None,
             app: None,
+            windows: Default::default(),
             menu_shown: None,
             now: 0.0,
             quit: quit::QuitHold::default(),

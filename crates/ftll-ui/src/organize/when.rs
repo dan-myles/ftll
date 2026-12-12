@@ -3,6 +3,7 @@
 //! (`tomorrow 9am`, `fri at 17:00`). Days and times are the device's own wall clock, so a day
 //! without a time wakes at 09:00, and a time already past today means tomorrow.
 
+use crate::theme::Language;
 use jiff::civil::{Date, Time, Weekday};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
@@ -14,30 +15,82 @@ const MORNING: (i8, i8) = (9, 0);
 
 /// When `text` wakes a thread, in wall-clock milliseconds, read at `now` in `zone`; or why it
 /// can't, in words for the dialog.
-pub fn parse(text: &str, now: i64, zone: &TimeZone) -> Result<i64, String> {
+pub fn parse(text: &str, now: i64, zone: &TimeZone) -> Result<i64, &'static str> {
     let text = text.trim().to_lowercase();
+    let text = text
+        .split_whitespace()
+        .map(|word| match word {
+            "hoy" => "today",
+            "mañana" => "tomorrow",
+            "lunes" => "monday",
+            "martes" => "tuesday",
+            "miércoles" | "miercoles" => "wednesday",
+            "jueves" => "thursday",
+            "viernes" => "friday",
+            "sábado" | "sabado" => "saturday",
+            "domingo" => "sunday",
+            "mediodía" | "mediodia" => "noon",
+            "medianoche" => "midnight",
+            "próxima" | "proxima" | "próximo" | "proximo" => "next",
+            "ene" | "enero" => "jan",
+            "febrero" => "feb",
+            "marzo" => "mar",
+            "abr" | "abril" => "apr",
+            "mayo" => "may",
+            "junio" => "jun",
+            "julio" => "jul",
+            "ago" | "agosto" => "aug",
+            "septiembre" | "setiembre" => "sep",
+            "octubre" => "oct",
+            "noviembre" => "nov",
+            "dic" | "diciembre" => "dec",
+            "en" => "in",
+            "día" | "días" | "dia" | "dias" => "days",
+            "hora" | "horas" => "hours",
+            "minuto" | "minutos" => "minutes",
+            "semana" => "week",
+            "semanas" => "weeks",
+            "y" => "and",
+            "a" | "las" | "la" | "de" => "at",
+            _ => word,
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
     if text.is_empty() {
-        return Err("Type when it should wake.".into());
+        return Err("Type when it should wake.");
     }
     let at = match duration(&text) {
         Some(ms) => now.saturating_add(ms),
         None => civil(&text, now, zone)?,
     };
     if at <= now {
-        return Err("That time has passed.".into());
+        return Err("That time has passed.");
     }
     if at - now > LONGEST_MS {
-        return Err("Pick a time within a year.".into());
+        return Err("Pick a time within a year.");
     }
     Ok(at)
 }
 
 /// How `at` reads in the dialog and the toast: `Fri 12 Dec, 09:00`, with the year when it's not
 /// this one.
-pub fn describe(at: i64, now: i64, zone: &TimeZone) -> String {
+pub fn describe(language: Language, at: i64, now: i64, zone: &TimeZone) -> String {
     let (Some(at), Some(now)) = (zoned(at, zone), zoned(now, zone)) else {
         return String::new();
     };
+    if language == Language::Spanish {
+        let day =
+            ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"][at.weekday().to_monday_zero_offset() as usize];
+        let month = [
+            "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
+        ][at.month() as usize - 1];
+        let year = if at.year() == now.year() {
+            String::new()
+        } else {
+            format!(" {}", at.year())
+        };
+        return format!("{day} {} {month}{year}, {}", at.day(), at.strftime("%H:%M"));
+    }
     let format = if at.year() == now.year() {
         "%a %-d %b, %H:%M"
     } else {
@@ -82,7 +135,7 @@ fn duration(text: &str) -> Option<i64> {
 }
 
 /// A day, a time, or both, in `zone`.
-fn civil(text: &str, now: i64, zone: &TimeZone) -> Result<i64, String> {
+fn civil(text: &str, now: i64, zone: &TimeZone) -> Result<i64, &'static str> {
     const UNREAD: &str = "Try 2h, 9am, tomorrow 9am, friday 17:00 or 2026-12-24.";
     let today = zoned(now, zone).ok_or(UNREAD)?;
     let words: Vec<&str> = text
@@ -104,7 +157,7 @@ fn civil(text: &str, now: i64, zone: &TimeZone) -> Result<i64, String> {
         rest => Some(time_of(&rest.join(" ")).ok_or(UNREAD)?),
     };
     let (date, time) = match (day, time) {
-        (None, None) => return Err(UNREAD.into()),
+        (None, None) => return Err(UNREAD),
         (Some(date), time) => (date, time.unwrap_or(Time::constant(MORNING.0, MORNING.1, 0, 0))),
         // A time alone: today's, or tomorrow's once today's has passed.
         (None, Some(time)) => {
@@ -116,7 +169,7 @@ fn civil(text: &str, now: i64, zone: &TimeZone) -> Result<i64, String> {
             (date.tomorrow().map_err(|_| UNREAD)?, time)
         }
     };
-    to_ms(date, time, zone).ok_or_else(|| UNREAD.into())
+    to_ms(date, time, zone).ok_or(UNREAD)
 }
 
 fn to_ms(date: Date, time: Time, zone: &TimeZone) -> Option<i64> {
@@ -257,7 +310,7 @@ mod tests {
     fn reads(text: &str) -> String {
         let (now, zone) = at();
         match parse(text, now, &zone) {
-            Ok(ms) => describe(ms, now, &zone),
+            Ok(ms) => describe(Language::English, ms, now, &zone),
             Err(error) => format!("error: {error}"),
         }
     }
@@ -274,11 +327,15 @@ mod tests {
             ("17:45", "Fri 11 Dec, 17:45"),
             ("noon", "Sat 12 Dec, 12:00"),
             ("tomorrow", "Sat 12 Dec, 09:00"),
+            ("mañana a las 9am", "Sat 12 Dec, 09:00"),
+            ("viernes 17:00", "Fri 18 Dec, 17:00"),
+            ("en 2 días", "Sun 13 Dec, 14:00"),
             ("Tomorrow at 8:15 PM", "Sat 12 Dec, 20:15"),
             ("friday", "Fri 18 Dec, 09:00"),
             ("mon 17:00", "Mon 14 Dec, 17:00"),
             ("next week", "Mon 14 Dec, 09:00"),
             ("dec 24", "Thu 24 Dec, 09:00"),
+            ("3 de enero a las 10", "Sun 3 Jan 2027, 10:00"),
             ("3 jan 10am", "Sun 3 Jan 2027, 10:00"),
             ("2027-02-01 18:30", "Mon 1 Feb 2027, 18:30"),
         ] {

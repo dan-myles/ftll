@@ -14,6 +14,7 @@
 //! ⌘⇧[ and ⌘⇧] (Ctrl+Alt+[ and ] elsewhere) move between tabs; ⌘C copies a selection, ⌘V
 //! pastes (Ctrl+Shift+C and V elsewhere), Shift+PageUp and PageDown scroll back.
 
+use crate::i18n::Translate;
 pub mod emulator;
 pub mod keys;
 pub mod scenes;
@@ -293,7 +294,7 @@ impl State {
             return;
         };
         if self.outbox.is_none() {
-            self.notice = Some("Not connected to this machine yet.".into());
+            self.notice = Some(self.tr("Not connected to this machine yet.").into());
             return;
         }
         let split = split.filter(|_| {

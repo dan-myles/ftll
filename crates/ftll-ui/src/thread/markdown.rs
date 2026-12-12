@@ -10,6 +10,7 @@
 //! optimised). It is already part of Rune, so it adds nothing to the binary; syntect would add its
 //! regex engine and bundled syntax set, tree-sitter a C grammar per language.
 
+use crate::i18n::Translate;
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -53,7 +54,7 @@ type Originals = Vec<Option<String>>;
 
 /// `line` cut to [`LONG_LINE`] grapheme clusters, or `None` when it fits. When `query` (lowercase)
 /// matches past the cut, the line shows a window around the match instead, so find can show it.
-fn cut_line(line: &str, query: Option<&str>) -> Option<String> {
+fn cut_line(th: &Theme, line: &str, query: Option<&str>) -> Option<String> {
     if line.len() <= LONG_LINE {
         return None;
     }
@@ -72,13 +73,17 @@ fn cut_line(line: &str, query: Option<&str>) -> Option<String> {
                 .map_or(line.len(), |(i, _)| at + i);
             let before = line[..start].chars().count();
             let after = line[end..].chars().count();
-            Some(format!(
+            Some(localized!(
+                th,
                 "… {before} characters … {} … {after} more characters",
+                "… {before} caracteres … {} … {after} caracteres más",
                 &line[start..end]
             ))
         }
-        _ => Some(format!(
+        _ => Some(localized!(
+            th,
             "{} … {} more characters",
+            "{} … {} caracteres más",
             &line[..cut],
             line[cut..].chars().count()
         )),
@@ -123,7 +128,7 @@ impl OpenFence<'_> {
 
 /// `src` with every line over [`LONG_LINE`] characters cut for drawing, and the original source
 /// of each code block a cut touched, so its Copy gives the block exactly as written.
-fn cut_long_lines<'a>(src: &'a str, query: Option<&str>) -> (Cow<'a, str>, Originals) {
+fn cut_long_lines<'a>(th: &Theme, src: &'a str, query: Option<&str>) -> (Cow<'a, str>, Originals) {
     let mut originals = Originals::new();
     if !src.split('\n').any(|line| line.len() > LONG_LINE) {
         return (Cow::Borrowed(src), originals);
@@ -139,7 +144,7 @@ fn cut_long_lines<'a>(src: &'a str, query: Option<&str>) -> (Cow<'a, str>, Origi
                 fence = None;
             } else {
                 open.lines.push(line);
-                if let Some(short) = cut_line(line, query.as_deref()) {
+                if let Some(short) = cut_line(th, line, query.as_deref()) {
                     open.cut = true;
                     shown.push(Cow::Owned(short));
                     continue;
@@ -163,7 +168,7 @@ fn cut_long_lines<'a>(src: &'a str, query: Option<&str>) -> (Cow<'a, str>, Origi
             shown.push(Cow::Borrowed(line));
             continue;
         }
-        shown.push(cut_line(line, query.as_deref()).map_or(Cow::Borrowed(line), Cow::Owned));
+        shown.push(cut_line(th, line, query.as_deref()).map_or(Cow::Borrowed(line), Cow::Owned));
     }
     if let Some(open) = &fence {
         open.close(&mut originals);
@@ -178,7 +183,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-type ThemeKey = (bool, bool, bool, u32, theme::Texture, bool);
+type ThemeKey = theme::ThemeKey;
 
 fn styles(th: &Theme) -> (Rc<Kit>, MarkdownStyle) {
     let key = theme::key(th);
@@ -216,7 +221,7 @@ fn styled(
     marks: Option<Marks<'_>>,
     (kit, style): (Rc<Kit>, MarkdownStyle),
 ) -> El {
-    let (shown, originals) = cut_long_lines(src, marks.map(|m| m.query));
+    let (shown, originals) = cut_long_lines(th, src, marks.map(|m| m.query));
     let src = shown.as_ref();
     let frames_key = (theme::key(th), originals.clone());
     let originals = Rc::new(originals);
@@ -250,7 +255,7 @@ fn styled(
 /// lit strongest: the comments on an artifact. A source whose long lines had to be cut for
 /// drawing is shown unlit, since the ranges no longer line up.
 pub fn view_lit(th: &Theme, src: &str, ranges: &[std::ops::Range<usize>], focus: Option<usize>) -> El {
-    let (shown, originals) = cut_long_lines(src, None);
+    let (shown, originals) = cut_long_lines(th, src, None);
     let whole = matches!(shown, Cow::Borrowed(_));
     let src = shown.as_ref();
     let frames_key = (theme::key(th), originals.clone());
@@ -493,16 +498,17 @@ fn math_height(th: &Theme, source: &str) -> f32 {
 
 /// A fenced code block with its language and a Copy button.
 fn code_card(th: &Theme, card: El, frame: &CodeFrame<'_>, originals: &Originals) -> El {
+    let language = th.language;
     // A block with a line cut for drawing copies as written.
     let source = match originals.get(frame.index) {
         Some(Some(original)) => original.clone(),
         _ => frame.source.to_owned(),
     };
-    let copy = theme::parts::icon_button_at(th, &theme::icon::COPY, "Copy code", size::CHIP)
+    let copy = theme::parts::icon_button_at(th, &theme::icon::COPY, language.tr("Copy code"), size::CHIP)
         .key("copy")
         .on_press_tx(move |s: &mut State, tx: &mut Tx| {
             tx.copy(source.clone());
-            s.transcript.toast = Some("Copied code".into());
+            s.transcript.toast = Some(language.tr("Copied code").into());
         });
     // Rune shows the source until display math renders, or permanently if it fails.
     // Keep Copy beside the source so its header doesn't push the next paragraph down.
@@ -555,7 +561,7 @@ impl State {
             Some(LinkTarget::Web(url)) => {
                 if tx.open_url(&url).is_err() {
                     tx.copy(url.clone());
-                    self.transcript.toast = Some(format!("Copied {url}"));
+                    self.transcript.toast = Some(localized!(self, "Copied {url}", "Se copió {url}"));
                 }
             }
             Some(LinkTarget::File(file)) => self.emit_intent(Intent::OpenFile(file), tx),
@@ -585,12 +591,12 @@ impl State {
             }
         };
         let Some(intent) = confined else {
-            self.transcript.toast = Some("That file is outside this project".into());
+            self.transcript.toast = Some(self.tr("That file is outside this project").into());
             self.transcript.epoch += 1;
             return;
         };
         let view = self.selected.as_ref().and_then(|id| self.store.threads.get(id));
-        self.transcript.emit(intent, view, tx);
+        self.transcript.emit(intent, view, tx, self.language());
     }
 }
 

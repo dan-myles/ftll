@@ -1,6 +1,7 @@
 //! What scripts, clones and restores draw: the bar's Scripts control and its menu, the clone
 //! dialog, the restore confirmation, and a finished turn's Restore button.
 
+use crate::i18n::Translate;
 use ftll_protocol::repo::{CloneState, Icon, ScriptRun};
 use ftll_protocol::terminal::Status as RunStatus;
 use ftll_protocol::{Run, RunId};
@@ -49,13 +50,13 @@ pub fn control(th: &Theme, info: &ScriptsInfo) -> El {
     let label = match (info.running, info.port) {
         (0, _) => "Scripts".to_owned(),
         (_, Some(port)) => format!(":{port}"),
-        (n, None) => format!("{n} running"),
+        (n, None) => localized!(th, "{n} running", "{n} en ejecución"),
     };
     let button = motion::hover(
         row()
             .key(CONTROL)
             .role("button")
-            .label("Project scripts")
+            .label(th.tr("Project scripts"))
             .focusable(true)
             .hit()
             .h(size::CONTROL)
@@ -85,12 +86,17 @@ fn icon_of(i: Icon) -> &'static rune::Icon {
 
 /// A link that opens `url` in the browser.
 fn link(th: &Theme, key: String, label: String, url: String) -> El {
+    let language = th.language;
     parts::link_chip(th, &label, true)
         .key(key)
-        .label(format!("Open {url}"))
+        .label(localized!(language, "Open {url}", "Abrir {url}"))
         .on_press_tx(move |s: &mut State, tx: &mut Tx| {
             if tx.open_url(&url).is_err() {
-                s.scripts.said = Some(format!("Couldn't open {url}"));
+                s.scripts.said = Some(localized!(
+                    language,
+                    "Couldn't open {url}",
+                    "No se pudo abrir {url}"
+                ));
             }
         })
 }
@@ -100,11 +106,11 @@ fn script_row(th: &Theme, script: &ftll_protocol::repo::Script, run: Option<&Scr
     let running = run.is_some_and(|r| r.status == RunStatus::Running);
     let action = if running {
         let id = id.clone();
-        theme::button(th, &format!("script-stop-{id}"), "Stop", Tone::Quiet)
+        theme::button(th, &format!("script-stop-{id}"), th.tr("Stop"), Tone::Quiet)
             .on_press(move |s: &mut State| s.stop_script(&id))
     } else {
         let id = id.clone();
-        theme::button(th, &format!("script-run-{id}"), "Run", Tone::Secondary)
+        theme::button(th, &format!("script-run-{id}"), th.tr("Run"), Tone::Secondary)
             .on_press(move |s: &mut State| s.run_script(&id))
     };
     let mut links = row()
@@ -131,22 +137,25 @@ fn script_row(th: &Theme, script: &ftll_protocol::repo::Script, run: Option<&Scr
             links = links.child(link(
                 th,
                 format!("script-preview-{id}"),
-                "Preview".into(),
+                th.tr("Preview").into(),
                 url.clone(),
             ));
         }
     }
     let show = run.filter(|_| running).map(|run| {
         let terminal = run.terminal.clone();
-        parts::icon_button_at(th, &icon::TERMINAL, "Show its terminal", size::CHIP)
+        parts::icon_button_at(th, &icon::TERMINAL, th.tr("Show its terminal"), size::CHIP)
             .key(format!("script-show-{id}"))
             .on_press_tx(move |s: &mut State, tx: &mut Tx| s.show_script(&terminal, tx))
     });
     let status = match run.map(|r| r.status) {
-        Some(RunStatus::Running) => Some((Status::Running, "Running".to_owned())),
-        Some(RunStatus::Exited { code: Some(0) }) => Some((Status::Done, "Finished".to_owned())),
-        Some(RunStatus::Exited { code: Some(code) }) => Some((Status::Failed, format!("Exited {code}"))),
-        Some(RunStatus::Exited { code: None }) => Some((Status::Failed, "Stopped".to_owned())),
+        Some(RunStatus::Running) => Some((Status::Running, th.tr("Running").to_owned())),
+        Some(RunStatus::Exited { code: Some(0) }) => Some((Status::Done, th.tr("Finished").to_owned())),
+        Some(RunStatus::Exited { code: Some(code) }) => Some((
+            Status::Failed,
+            localized!(th, "Exited {code}", "Terminó con código {code}"),
+        )),
+        Some(RunStatus::Exited { code: None }) => Some((Status::Failed, th.tr("Stopped").to_owned())),
         None => None,
     };
     col()
@@ -190,7 +199,7 @@ fn menu(s: &State, th: &Theme) -> Option<El> {
     match listed {
         None => {
             list = list.child(
-                text::para(th, "Reading this repository's scripts.", text::UI)
+                text::para(th, th.tr("Reading this repository's scripts."), text::UI)
                     .color(th.ink3)
                     .px(space::X2)
                     .py(space::X2),
@@ -223,7 +232,7 @@ fn menu(s: &State, th: &Theme) -> Option<El> {
                     list = list.child(
                         text::para(
                             th,
-                            "These come from the repository. They run once you trust this folder; Run asks.",
+                            th.tr("These come from the repository. They run once you trust this folder; Run asks."),
                             text::UI,
                         )
                         .key("scripts-untrusted")
@@ -236,7 +245,7 @@ fn menu(s: &State, th: &Theme) -> Option<El> {
                 let words = listed
                     .error
                     .clone()
-                    .unwrap_or_else(|| "This repository has no ftll.json. Add one at its root to name scripts; FTLL reads T3 Code's t3.json too.".into());
+                    .unwrap_or_else(|| th.tr("This repository has no ftll.json. Add one at its root to name scripts; FTLL reads T3 Code's t3.json too.").into());
                 list = list.child(
                     text::para(th, words, text::UI)
                         .color(th.ink2)
@@ -253,7 +262,7 @@ fn menu(s: &State, th: &Theme) -> Option<El> {
                 row()
                     .key("scripts-pull")
                     .role("menuitem")
-                    .label("Pull")
+                    .label(th.tr("Pull"))
                     .focusable(true)
                     .hit()
                     .w_full()
@@ -265,8 +274,8 @@ fn menu(s: &State, th: &Theme) -> Option<El> {
                 th.hover,
             )
             .child(icon::small(&icon::GIT_BRANCH, th.ink2))
-            .child(text::line(th, "Pull", text::UI).color(th.ink).grow(1.0))
-            .child(text::line(th, "fast-forward only", text::FIGURE).color(th.ink3))
+            .child(text::line(th, th.tr("Pull"), text::UI).color(th.ink).grow(1.0))
+            .child(text::line(th, th.tr("fast-forward only"), text::FIGURE).color(th.ink3))
             .on_press(|s: &mut State| s.pull()),
         )
         .children(s.scripts.said.clone().map(|said| {
@@ -317,7 +326,7 @@ fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
     }
     let field = text_input(&dialog.url, th.text(text::CODE))
         .key("clone-url")
-        .label("Repository")
+        .label(th.tr("Repository"))
         .placeholder("https://github.com/owner/name or owner/name", th.ink3)
         .color(th.ink)
         .w_full()
@@ -334,7 +343,7 @@ fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
         .on_submit(|s: &mut State, _| s.start_clone());
     let folder = text_input(&dialog.folder, th.text(text::CODE))
         .key("clone-folder")
-        .label("Folder")
+        .label(th.tr("Folder"))
         .placeholder("~/Developer", th.ink3)
         .color(th.ink)
         .w_full()
@@ -390,16 +399,17 @@ fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
             )
             .children(
                 repo.private
-                    .then(|| text::line(th, "Private", text::FIGURE).color(th.ink3)),
+                    .then(|| text::line(th, th.tr("Private"), text::FIGURE).color(th.ink3)),
             )
             .on_press(move |s: &mut State| s.pick_repo(url.clone())),
         );
     }
     let picker_note = match (&dialog.repos_why, shown) {
         (Some(why), _) => Some(why.clone()),
-        (None, 0) if dialog.repos.is_empty() => {
-            Some("Looking for your GitHub repositories on this machine.".to_owned())
-        }
+        (None, 0) if dialog.repos.is_empty() => Some(
+            th.tr("Looking for your GitHub repositories on this machine.")
+                .to_owned(),
+        ),
         _ => None,
     };
     // Machines, when there is more than one to choose from.
@@ -430,7 +440,7 @@ fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
             .w_full()
             .gap(space::X3)
             .center_y()
-            .child(text::line(th, "On", text::UI).color(th.ink2))
+            .child(text::line(th, th.tr("On"), text::UI).color(th.ink2))
             .child(parts::segmented_with(
                 th,
                 "clone-machine",
@@ -440,7 +450,7 @@ fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
             ))
     });
     let busy = dialog.starting.is_some();
-    let go = parts::Button::new("Clone")
+    let go = parts::Button::new(th.tr("Clone"))
         .tone(Tone::Primary)
         .keys(Keys::Return)
         .look(if busy {
@@ -457,14 +467,14 @@ fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
         col()
             .key("clone-dialog")
             .role("dialog")
-            .label("Clone a repository")
+            .label(th.tr("Clone a repository"))
             .w(size::DIALOG)
             .gap(space::X3)
-            .child(title(th, "Clone a repository"))
+            .child(title(th, th.tr("Clone a repository")))
             .child(
                 text::para(
                     th,
-                    "It clones on the machine you choose, then opens as a project there. Closing this keeps it going.",
+                    th.tr("It clones on the machine you choose, then opens as a project there. Closing this keeps it going."),
                     text::READ,
                 )
                 .color(th.ink2),
@@ -473,13 +483,13 @@ fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
             .child(picker)
             .children(picker_note.map(|note| text::para(th, note, text::UI).key("clone-repos-note").color(th.ink3)))
             .children(chooser)
-            .child(text::line(th, "Into", text::UI).color(th.ink2))
+            .child(text::line(th, th.tr("Into"), text::UI).color(th.ink2))
             .child(folder)
             .children(dialog.error.clone().map(|e| failed_line(th, "clone-error", e)))
             .child(
                 parts::sheet_actions(th)
                     .child(
-                        theme::button_keys(th, "clone-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
+                        theme::button_keys(th, "clone-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
                             .on_press(State::close_clone),
                     )
                     .child(go),
@@ -491,15 +501,24 @@ fn clone_progress(s: &State, th: &Theme, id: &str) -> El {
     let job = s.scripts.followed();
     let name = job
         .and_then(|j| ftll_protocol::repo::repo_name(&j.url))
-        .unwrap_or_else(|| "the repository".into());
+        .unwrap_or_else(|| th.tr("the repository").into());
     let (state, words) = match job.map(|j| j.state) {
-        Some(CloneState::Done) => (Status::Done, format!("Cloned {name}")),
-        Some(CloneState::Failed) => (Status::Failed, format!("Couldn't clone {name}")),
-        Some(CloneState::Cancelled) => (Status::Idle, format!("Stopped cloning {name}")),
-        _ => (Status::Running, format!("Cloning {name}")),
+        Some(CloneState::Done) => (Status::Done, localized!(th, "Cloned {name}", "Se clonó {name}")),
+        Some(CloneState::Failed) => (
+            Status::Failed,
+            localized!(th, "Couldn't clone {name}", "No se pudo clonar {name}"),
+        ),
+        Some(CloneState::Cancelled) => (
+            Status::Idle,
+            localized!(th, "Stopped cloning {name}", "Se detuvo la clonación de {name}"),
+        ),
+        _ => (
+            Status::Running,
+            localized!(th, "Cloning {name}", "Clonando {name}"),
+        ),
     };
     let running = job.is_none_or(|j| j.state == CloneState::Running);
-    let stage = job.map(|j| j.stage.label()).unwrap_or("Connecting");
+    let stage = job.map(|j| th.tr(j.stage.label())).unwrap_or(th.tr("Connecting"));
     let percent = job.and_then(|j| j.percent);
     let progress = percent.map_or(0.0, |p| f32::from(p) / 100.0);
     let mut body = col().key("clone-progress").w_full().gap(space::X3);
@@ -532,13 +551,20 @@ fn clone_progress(s: &State, th: &Theme, id: &str) -> El {
     }
     let buttons = if running {
         vec![
-            theme::button(th, "clone-hide", "Hide", Tone::Quiet).on_press(State::close_clone),
-            theme::button(th, "clone-stop", "Stop clone", Tone::Secondary).on_press(State::cancel_clone),
+            theme::button(th, "clone-hide", th.tr("Hide"), Tone::Quiet).on_press(State::close_clone),
+            theme::button(th, "clone-stop", th.tr("Stop clone"), Tone::Secondary)
+                .on_press(State::cancel_clone),
         ]
     } else {
         vec![
-            theme::button_keys(th, "clone-close", "Close", Tone::Secondary, Keys::Text("esc"))
-                .on_press(State::close_clone),
+            theme::button_keys(
+                th,
+                "clone-close",
+                th.tr("Close"),
+                Tone::Secondary,
+                Keys::Text("esc"),
+            )
+            .on_press(State::close_clone),
         ]
     };
     col()
@@ -576,15 +602,21 @@ fn restore_dialog(s: &State, th: &Theme) -> Option<El> {
             col()
                 .key("restore-dialog")
                 .role("dialog")
-                .label("Restore files")
+                .label(th.tr("Restore files"))
                 .w(size::DIALOG)
                 .gap(space::X3)
-                .child(title(th, "Couldn't restore these files"))
+                .child(title(th, th.tr("Couldn't restore these files")))
                 .child(failed_line(th, "restore-error", error.clone()))
                 .child(
                     parts::sheet_actions(th).child(
-                        theme::button_keys(th, "restore-close", "Close", Tone::Secondary, Keys::Text("esc"))
-                            .on_press(State::close_restore),
+                        theme::button_keys(
+                            th,
+                            "restore-close",
+                            th.tr("Close"),
+                            Tone::Secondary,
+                            Keys::Text("esc"),
+                        )
+                        .on_press(State::close_restore),
                     ),
                 ),
         );
@@ -596,22 +628,28 @@ fn restore_dialog(s: &State, th: &Theme) -> Option<El> {
             col()
                 .key("restore-dialog")
                 .role("dialog")
-                .label("Restore files")
+                .label(th.tr("Restore files"))
                 .w(size::DIALOG)
                 .gap(space::X3)
-                .child(title(th, "Nothing to restore"))
+                .child(title(th, th.tr("Nothing to restore")))
                 .child(
                     text::para(
                         th,
-                        "The files are already as they were before this turn.",
+                        th.tr("The files are already as they were before this turn."),
                         text::READ,
                     )
                     .color(th.ink2),
                 )
                 .child(
                     parts::sheet_actions(th).child(
-                        theme::button_keys(th, "restore-close", "Close", Tone::Secondary, Keys::Text("esc"))
-                            .on_press(State::close_restore),
+                        theme::button_keys(
+                            th,
+                            "restore-close",
+                            th.tr("Close"),
+                            Tone::Secondary,
+                            Keys::Text("esc"),
+                        )
+                        .on_press(State::close_restore),
                     ),
                 ),
         );
@@ -633,46 +671,70 @@ fn restore_dialog(s: &State, th: &Theme) -> Option<El> {
                 )
                 .children(
                     file.yours
-                        .then(|| text::line(th, "your edits", text::FIGURE).color(th.ink2)),
+                        .then(|| text::line(th, th.tr("your edits"), text::FIGURE).color(th.ink2)),
                 )
-                .child(text::line(th, change_word(file.change), text::FIGURE).color(th.ink3)),
+                .child(text::line(th, th.tr(change_word(file.change)), text::FIGURE).color(th.ink3)),
         );
     }
     let left = total.saturating_sub(LISTED);
     if left > 0 {
-        lines = lines.child(text::line(th, format!("and {left} more"), text::UI).color(th.ink3));
+        lines = lines.child(
+            text::line(th, localized!(th, "and {left} more", "y {left} más"), text::UI).color(th.ink3),
+        );
     }
     let n = |count: usize, one: &str, many: &str| format!("{count} {}", if count == 1 { one } else { many });
-    let mut about = format!("{} go back to before this turn.", n(total, "file", "files"));
+    let mut about = localized!(
+        th,
+        "{} go back to before this turn.",
+        "{} volverán al estado anterior al turno.",
+        n(total, th.tr("file"), th.tr("files"))
+    );
     if plan.later_turns > 0 {
-        about.push_str(&format!(
+        about.push_str(&localized!(
+            th,
             " Changes from {} after it go too.",
-            n(plan.later_turns as usize, "later turn", "later turns")
+            " También se descartarán los cambios posteriores de {}.",
+            n(
+                plan.later_turns as usize,
+                th.tr("later turn"),
+                th.tr("later turns")
+            )
         ));
     }
-    about.push_str(" Your current versions are saved; you can undo this.");
+    about.push_str(th.tr(" Your current versions are saved; you can undo this."));
     // Rewind with files (U6)
     if restore.then_edit.is_some() {
-        about.push_str(
+        about.push_str(th.tr(
             " Then the conversation goes back to before this message, and its text returns to the field.",
-        );
+        ));
     }
     // Not a warning: nothing is lost. It says which files hold the user's own edits.
     let yours = (plan.yours > 0).then(|| {
         text::para(
             th,
-            format!(
+            localized!(
+                th,
                 "{} {} your own edits since the last turn ended. {} saved too.",
-                n(plan.yours as usize, "file", "files"),
+                "{} {} cambios propios desde que terminó el último turno. {} guardados también.",
+                n(plan.yours as usize, th.tr("file"), th.tr("files")),
                 if plan.yours == 1 { "has" } else { "have" },
-                if plan.yours == 1 { "It is" } else { "They are" },
+                if plan.yours == 1 {
+                    th.tr("It is")
+                } else {
+                    th.tr("They are")
+                },
             ),
             text::UI,
         )
         .key("restore-yours")
         .color(th.ink2)
     });
-    let label = format!("Restore {}", n(total, "file", "files"));
+    let label = localized!(
+        th,
+        "Restore {}",
+        "Restaurar {}",
+        n(total, th.tr("file"), th.tr("files"))
+    );
     let go = parts::Button::new(label)
         .tone(Tone::Primary)
         .look(if restore.busy() { Look::Busy } else { Look::Rest })
@@ -683,18 +745,24 @@ fn restore_dialog(s: &State, th: &Theme) -> Option<El> {
         col()
             .key("restore-dialog")
             .role("dialog")
-            .label("Restore files to before this turn")
+            .label(th.tr("Restore files to before this turn"))
             .w(size::DIALOG)
             .gap(space::X3)
-            .child(title(th, "Restore files to before this turn?"))
+            .child(title(th, th.tr("Restore files to before this turn?")))
             .child(text::para(th, about, text::READ).color(th.ink2))
             .children(yours)
             .child(lines)
             .child(
                 parts::sheet_actions(th)
                     .child(
-                        theme::button_keys(th, "restore-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
-                            .on_press(State::close_restore),
+                        theme::button_keys(
+                            th,
+                            "restore-cancel",
+                            th.tr("Cancel"),
+                            Tone::Quiet,
+                            Keys::Text("esc"),
+                        )
+                        .on_press(State::close_restore),
                     )
                     .child(go),
             ),
@@ -745,9 +813,14 @@ pub fn on_key(s: &mut State, key: &rune::KeyEvent, _: &mut Tx) -> bool {
 /// A finished turn's Restore: what restoring its files would change, to confirm.
 pub fn restore_button(th: &Theme, run: &Run) -> El {
     let id: RunId = run.id.clone();
-    parts::icon_button_at(th, &icon::UNDO_2, "Restore files to before this turn", size::CHIP)
-        .key(format!("restore-{}", run.id))
-        .on_press(move |s: &mut State| s.review_restore(id.clone()))
+    parts::icon_button_at(
+        th,
+        &icon::UNDO_2,
+        th.tr("Restore files to before this turn"),
+        size::CHIP,
+    )
+    .key(format!("restore-{}", run.id))
+    .on_press(move |s: &mut State| s.review_restore(id.clone()))
 }
 
 /// A restore's notice: Undo restore, naming the versions it saved.
@@ -755,14 +828,19 @@ pub fn undo_restore(th: &Theme, thread: &ftll_protocol::ThreadId, notice: &str) 
     let kept = ftll_protocol::repo::restore_ref(notice)?.to_owned();
     let thread = thread.clone();
     Some(
-        theme::button(th, &format!("undo-{kept}"), "Undo restore", Tone::Quiet)
+        theme::button(th, &format!("undo-{kept}"), th.tr("Undo restore"), Tone::Quiet)
             .on_press(move |s: &mut State| s.undo_restore(thread.clone(), kept.clone())),
     )
 }
 
 /// The sidebar's Clone a repository.
 pub fn clone_button(th: &Theme) -> El {
-    parts::icon_button_at(th, &icon::GIT_BRANCH, "Clone a repository", size::ICON_BUTTON)
-        .key("clone-open")
-        .on_press(|s: &mut State| s.open_clone())
+    parts::icon_button_at(
+        th,
+        &icon::GIT_BRANCH,
+        th.tr("Clone a repository"),
+        size::ICON_BUTTON,
+    )
+    .key("clone-open")
+    .on_press(|s: &mut State| s.open_clone())
 }

@@ -193,9 +193,99 @@ pub enum Texture {
     Off,
 }
 
+/// The interface language of this window. Kept with other view preferences so
+/// deferred rows and popovers use the same language as the rest of their window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Language {
+    #[default]
+    English,
+    Spanish,
+}
+
+impl Theme {
+    /// Copy supplied by the design parts themselves. Caller-provided labels pass through unchanged.
+    pub(crate) fn word(&self, english: &'static str) -> &'static str {
+        self.language.word(english)
+    }
+}
+
+impl Language {
+    pub(crate) fn word(self, english: &'static str) -> &'static str {
+        if self == Self::English {
+            return english;
+        }
+        match english {
+            ", checks failing" => ", verificaciones fallidas",
+            ", checks passing" => ", verificaciones correctas",
+            ", checks running" => ", verificaciones en curso",
+            "Allow once" => "Permitir una vez",
+            "Allowed once" => "Permitido una vez",
+            "Always in this thread" => "Siempre en este hilo",
+            "Cancel" => "Cancelar",
+            "Command palette" => "Paleta de comandos",
+            "Copy" => "Copiar",
+            "Denied" => "Denegado",
+            "Deny" => "Denegar",
+            "Drop to attach" => "Suelta para adjuntar",
+            "Edit" => "Editar",
+            "Fork" => "Bifurcar",
+            "Message" => "Mensaje",
+            "More" => "Más",
+            "New thread with this text" => "Nuevo hilo con este texto",
+            "No longer waiting" => "Ya no está esperando",
+            "Nothing matches." => "No hay coincidencias.",
+            "Open" => "Abrir",
+            "Open beside" => "Abrir al lado",
+            "Or answer in your own words" => "O responde con tus propias palabras",
+            "Phrase" => "Frase",
+            "Pull request" => "Solicitud de cambio",
+            "QR code of the pairing link" => "Código QR del enlace de vinculación",
+            "Queued, goes in after this turn" => "En cola para después de este turno",
+            "Search" => "Buscar",
+            "Search or run" => "Buscar o ejecutar",
+            "Search threads, swarms, commands" => "Buscar hilos, enjambres o comandos",
+            "Send" => "Enviar",
+            "Send edit" => "Enviar cambio",
+            "Side panel" => "Panel lateral",
+            "Stop" => "Detener",
+            "The agent stopped waiting. Ask it again from the composer." => {
+                "El agente dejó de esperar. Vuelve a pedírselo en el cuadro de mensaje."
+            }
+            "Waiting on you" => "Pendiente de ti",
+            "You answered:" => "Respondiste:",
+            "You chose" => "Elegiste",
+            "Your answer" => "Tu respuesta",
+            "closed" => "cerrada",
+            "done" => "terminado",
+            "draft" => "borrador",
+            "failed" => "error",
+            "idle" => "inactivo",
+            "landed" => "finalizados",
+            "load, last hour" => "carga de la última hora",
+            "merged" => "integrada",
+            "of" => "de",
+            "offline" => "sin conexión",
+            "open" => "abierta",
+            "running" => "en curso",
+            "waiting" => "en espera",
+            "steps" => "pasos",
+            "writing" => "escribiendo",
+            "agent" => "agente",
+            "agents" => "agentes",
+            "paused" => "en pausa",
+            "online" => "en línea",
+            "working" => "en curso",
+            "waiting on you" => "pendientes de ti",
+            "new" => "sin leer",
+            _ => english,
+        }
+    }
+}
+
 /// The resolved tokens for one appearance and one set of system preferences.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
+    pub language: Language,
     pub dark: bool,
     /// The system asked for less motion: reveals settle at once, live dither holds one pose,
     /// label decodes are skipped, ticks jump.
@@ -385,6 +475,7 @@ impl Theme {
             blur: true,
             text_scale: 1.0,
             texture: Texture::Full,
+            language: Language::English,
             capitals: false,
             base: swatch("#10191f"),
             raised: swatch("#19262e"),
@@ -435,6 +526,7 @@ impl Theme {
             blur: true,
             text_scale: 1.0,
             texture: Texture::Full,
+            language: Language::English,
             capitals: false,
             base: swatch("#fafdfe"),
             raised: swatch("#ffffff"),

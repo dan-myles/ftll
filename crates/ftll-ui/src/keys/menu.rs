@@ -3,6 +3,7 @@
 //! Window its Minimize and Zoom; macOS gives the FTLL menu About, Hide and Quit. An item is
 //! enabled while its action applies, and set again whenever that or its keys change.
 
+use crate::i18n::Translate;
 use rune::{MenuItem, Shortcut, Tx};
 
 use super::{find, registry, when};
@@ -90,7 +91,7 @@ pub fn shown(s: &State) -> Vec<Shown> {
                     Shown {
                         menu,
                         action: Some(index),
-                        title: a.title,
+                        title: s.tr(a.title),
                         keys: s.keys.keymap.chords(index).next().map(ToString::to_string),
                         enabled: a
                             .when
@@ -115,7 +116,7 @@ fn item(shown: &Shown) -> MenuItem<State> {
         return MenuItem::separator().menu(shown.menu);
     };
     let a = registry()[index];
-    let mut item = MenuItem::with_action(a.title, move |s: &mut State, tx: &mut Tx| {
+    let mut item = MenuItem::with_action(shown.title, move |s: &mut State, tx: &mut Tx| {
         s.run_action(index, tx);
     })
     .id(format!("{}:{}", shown.menu, a.id))
@@ -135,9 +136,15 @@ fn item(shown: &Shown) -> MenuItem<State> {
 /// Sets the bar again if what it shows changed: the keys, or which actions apply.
 pub fn sync(s: &mut State) {
     let Some(app) = s.keys.app.clone() else { return };
-    let key = (s.keys.keymap.generation, when::Context::of(s));
+    let key = (s.keys.keymap.generation, when::Context::of(s), s.language());
     if s.keys.menu_shown == Some(key) {
         return;
+    }
+    if s.keys
+        .menu_shown
+        .is_none_or(|(_, _, language)| language != s.language())
+    {
+        crate::i18n::native::install(s.language());
     }
     s.keys.menu_shown = Some(key);
     // Where the platform has no menu bar (Linux) the keys still work; nothing to say.

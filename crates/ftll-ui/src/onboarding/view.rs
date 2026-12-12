@@ -3,6 +3,7 @@
 //! A mark resolves once, the panel glides to its new width and the sweep
 //! runs only during a command. Reduce Motion keeps those cues still.
 
+use crate::i18n::Translate;
 use ftll_design::theme::{mark as ftll_mark, station};
 use ftll_protocol::executor::{self, PINNED};
 use ftll_protocol::setup::{Check, Fix, Found, Step, Verdict};
@@ -132,6 +133,53 @@ fn mark_over(th: &Theme, h: f32, settled: bool) -> El {
     )
 }
 
+// Setup facts are persisted and shared. Keep their wire representation stable.
+fn fact_text(th: &Theme, fact: &str) -> String {
+    if th.language == crate::theme::Language::English {
+        return fact.to_owned();
+    }
+    for (suffix, translated) in [
+        (" is the commander", " es el coordinador"),
+        (" is ready", " está listo"),
+        (" is the first project", " es el primer proyecto"),
+        (" joined", " se ha unido"),
+        (" is connected", " está conectado"),
+        (" are connected", " están conectados"),
+    ] {
+        if let Some(name) = fact.strip_suffix(suffix) {
+            return format!("{name}{translated}");
+        }
+    }
+    if let Some(name) = fact
+        .strip_prefix("Only ")
+        .and_then(|v| v.strip_suffix(", for now"))
+    {
+        return format!("Solo {name} por ahora");
+    }
+    if let Some((count, name)) = fact.strip_prefix("Brought ").and_then(|s| s.split_once(" from "))
+        && let Some((n, _)) = count.split_once(' ')
+    {
+        return format!("Importación de {n} elementos de {name}");
+    }
+    match fact {
+        "No project yet"
+        | "No account yet"
+        | "The agent check passed"
+        | "Nothing brought over"
+        | "Tools: not set up"
+        | "Tools stay per machine"
+        | "Executor holds your tools" => crate::i18n::spanish(fact).unwrap_or(fact).to_owned(),
+        _ => fact.to_owned(),
+    }
+}
+
+fn counted(th: &Theme, n: usize, noun: &'static str) -> String {
+    if th.language == crate::theme::Language::English {
+        return count(n, noun);
+    }
+    count(n, th.tr(noun))
+}
+
 /// The ledger: the wordmark, then one row per step: settled ones with their fact, the current one
 /// lit, the rest their name alone. At the foot, how to leave and come back.
 fn ledger(s: &State, th: &Theme) -> El {
@@ -153,7 +201,7 @@ fn ledger(s: &State, th: &Theme) -> El {
             let problem = !ob.running() && (ob.error.is_some() || failed(s));
             (problem.then_some(Status::Failed), Some(lit_line(s)))
         } else {
-            (fact.map(|_| Status::Done), fact.map(str::to_owned))
+            (fact.map(|_| Status::Done), fact.map(|value| fact_text(th, value)))
         };
         let name_ink = if current || fact.is_some() {
             th.ink
@@ -175,7 +223,7 @@ fn ledger(s: &State, th: &Theme) -> El {
                     .shrink()
                     .min_w(0.0)
                     .child(
-                        text::line(th, name, if current { text::UI_STRONG } else { text::UI })
+                        text::line(th, th.tr(name), if current { text::UI_STRONG } else { text::UI })
                             .color(name_ink),
                     )
                     // Motion (A1): what the step is doing cross-fades into what it found; the same
@@ -238,7 +286,7 @@ fn ledger(s: &State, th: &Theme) -> El {
                     .gap(space::X2)
                     .center_y()
                     .child(
-                        Button::new("Set up later")
+                        Button::new(th.tr("Set up later"))
                             .tone(Tone::Quiet)
                             .build(th)
                             .key("onboarding-leave")
@@ -288,36 +336,49 @@ fn running_words(ob: &super::Onboarding) -> &'static str {
 pub fn lit_line(s: &State) -> String {
     let ob = &s.onboarding;
     if ob.running() {
-        return running_words(ob).into();
+        return s.tr(running_words(ob)).into();
     }
     if let Some(error) = &ob.error {
         return error.clone();
     }
-    let th = Theme::new(true);
+    let mut th = Theme::new(true);
+    th.language = s.language();
     if ob.connect() {
         return connect_line(s);
     }
     match ob.step {
-        Step::Commander if ob.join => "Connecting to another commander".into(),
-        Step::Commander => "Choosing the commander".into(),
+        Step::Commander if ob.join => s.tr("Connecting to another commander").into(),
+        Step::Commander => s.tr("Choosing the commander").into(),
         // The page's title says the check's outcome: ready, or what needs fixing.
         Step::Agent => agent(s, &th).1,
         Step::Import => match (&ob.scan, &ob.imported) {
-            (_, Some(imported)) => format!("Brought {}", count(imported.items.len(), "item")),
-            (Some(scan), None) if scan.found.is_empty() => "Nothing to bring over".into(),
-            (Some(scan), None) => format!("Found {}", count(scan.found.len(), "thing")),
-            (None, None) => "Choosing what to bring".into(),
+            (_, Some(imported)) => localized!(
+                s,
+                "Brought {}",
+                "Se importó {}",
+                counted(&th, imported.items.len(), "item")
+            ),
+            (Some(scan), None) if scan.found.is_empty() => s.tr("Nothing to bring over").into(),
+            (Some(scan), None) => {
+                localized!(
+                    s,
+                    "Found {}",
+                    "Se encontró {}",
+                    counted(&th, scan.found.len(), "thing")
+                )
+            }
+            (None, None) => s.tr("Choosing what to bring").into(),
         },
-        Step::Tools if executor_running(ob.executor.as_ref()) => "Executor is running".into(),
-        Step::Tools => "Choosing how tools run".into(),
+        Step::Tools if executor_running(ob.executor.as_ref()) => s.tr("Executor is running").into(),
+        Step::Tools => s.tr("Choosing how tools run").into(),
         Step::Project => match super::chosen_project(s) {
-            Some(project) => format!("{} is chosen", project.name),
-            None => "Choosing a folder".into(),
+            Some(project) => localized!(s, "{} is chosen", "Selección: {}", project.name),
+            None => s.tr("Choosing a folder").into(),
         },
-        Step::Machines if ob.waiting_for_machine() => "Waiting for a machine to join".into(),
+        Step::Machines if ob.waiting_for_machine() => s.tr("Waiting for a machine to join").into(),
         Step::Machines => ob
             .fact(Step::Machines)
-            .unwrap_or("Adding one, if you want")
+            .unwrap_or(s.tr("Adding one, if you want"))
             .into(),
         _ => String::new(),
     }
@@ -338,13 +399,12 @@ fn welcome(s: &State, th: &Theme, room: f32) -> El {
         .w_full()
         .max_w(size::GREETING)
         .gap(space::X5)
-        .child(text::para(th, "Your agents, wherever they run.", text::HERO).color(th.ink))
+        .child(text::para(th, th.tr("Your agents, wherever they run."), text::HERO).color(th.ink))
         .child(
             text::para(
                 th,
-                format!(
-                    "Start with OpenCode on {}. Add other machines whenever you like. FTLL keeps every thread here.",
-                    this_mac(&name)
+                localized!(th, "Start with OpenCode on {}. Add other machines whenever you like. FTLL keeps every thread here.", "Empieza con OpenCode en {}. Añade otros equipos cuando quieras. FTLL guarda aquí todos los hilos.",
+                    this_mac(th,&name)
                 ),
                 text::READ,
             )
@@ -352,7 +412,7 @@ fn welcome(s: &State, th: &Theme, room: f32) -> El {
         )
         .child(
             row().pt(space::X4).gap(space::X3).center_y().child(
-                Button::new(GET_STARTED)
+                Button::new(th.tr(GET_STARTED))
                     .tone(Tone::Primary)
                     .keys(Keys::Return)
                     .large()
@@ -375,11 +435,11 @@ fn welcome(s: &State, th: &Theme, room: f32) -> El {
 const GET_STARTED: &str = "Get started";
 
 /// "this Mac (stapler)", or "this Mac" before the commander has said its name.
-fn this_mac(name: &str) -> String {
-    if name == "this Mac" {
+fn this_mac(th: &Theme, name: &str) -> String {
+    if name == th.tr("this Mac") {
         name.into()
     } else {
-        format!("this Mac ({name})")
+        localized!(th, "this Mac ({name})", "este Mac ({name})")
     }
 }
 
@@ -390,7 +450,7 @@ fn foot_hint(th: &Theme) -> El {
         .gap(space::X2)
         .center_y()
         .child(parts::key_cap(th, Keys::Text("⌘,")))
-        .child(text::line(th, "You can repeat setup in Settings.", text::UI).color(th.ink3))
+        .child(text::line(th, th.tr("You can repeat setup in Settings."), text::UI).color(th.ink3))
 }
 
 /// The step's side padding: generous, and less in a narrow window.
@@ -481,10 +541,11 @@ fn stepped(s: &State, th: &Theme, step: Step, room: f32) -> El {
 
 /// The words on the step's filled button, as the view draws them.
 pub fn primary_action(s: &State) -> Option<String> {
-    let th = Theme::new(true);
+    let mut th = Theme::new(true);
+    th.language = s.language();
     let page = match s.onboarding.step {
         Step::Accounts => connect(s, &th),
-        Step::Welcome => return Some(GET_STARTED.into()),
+        Step::Welcome => return Some(s.tr(GET_STARTED).into()),
         Step::Commander => commander(s, &th),
         Step::Agent => agent(s, &th),
         Step::Import => import(s, &th),
@@ -522,7 +583,7 @@ fn foot(s: &State, th: &Theme, primary: Option<(String, bool)>) -> El {
         );
     }
     r = r.child(
-        Button::new("Back")
+        Button::new(th.tr("Back"))
             .tone(Tone::Quiet)
             .keys(Keys::Text("esc"))
             .large()
@@ -534,7 +595,7 @@ fn foot(s: &State, th: &Theme, primary: Option<(String, bool)>) -> El {
     r = r.child(el().grow(1.0));
     if ob.skippable() {
         r = r.child(
-            Button::new("Skip for now")
+            Button::new(th.tr("Skip for now"))
                 .tone(Tone::Quiet)
                 .keys(Keys::Text("⌘."))
                 .look(if busy { Look::Disabled } else { Look::Rest })
@@ -603,9 +664,11 @@ fn commander(s: &State, th: &Theme) -> Page {
                 th,
                 "commander-this",
                 !join,
-                &format!("{name} is the commander"),
-                &format!(
+                &localized!(th, "{name} is the commander", "{name} es el coordinador"),
+                &localized!(
+                    th,
                     "Everything stays in {} on this Mac. Other machines you add run threads for it.",
+                    "Todo se guarda en {} en este Mac. Los equipos que añadas ejecutarán hilos para él.",
                     s.onboarding.folder()
                 ),
             )
@@ -616,8 +679,8 @@ fn commander(s: &State, th: &Theme) -> Page {
                 th,
                 "commander-join",
                 join,
-                "Connect to a commander you already run",
-                "Paste the link its Machines screen or `ftll pair` gives, and compare the six words.",
+                th.tr("Connect to a commander you already run"),
+                th.tr("Paste the link its Machines screen or `ftll pair` gives, and compare the six words."),
             )
             .on_press(|s: &mut State| s.onboarding.join = true),
         );
@@ -629,19 +692,29 @@ fn commander(s: &State, th: &Theme) -> Page {
             "commander-facts",
             vec![
                 (
-                    "Keeps",
-                    value(th, "Projects, threads, loadouts and the keys to your tools"),
+                    th.tr("Keeps"),
+                    value(
+                        th,
+                        th.tr("Projects, threads, loadouts and the keys to your tools"),
+                    ),
                 ),
-                ("Stored in", mono(th, s.onboarding.folder())),
-                ("Listens on", value(th, "This Mac only, until you add a machine")),
+                (th.tr("Stored in"), mono(th, s.onboarding.folder())),
+                (
+                    th.tr("Listens on"),
+                    value(th, th.tr("This Mac only, until you add a machine")),
+                ),
             ],
         ))
     };
-    let action = if join { "Paste a link" } else { "Continue" };
+    let action = if join {
+        th.tr("Paste a link")
+    } else {
+        th.tr("Continue")
+    };
     (
-        "The commander",
-        format!("Make {name} the commander"),
-        "The commander holds your projects, threads and keys. Every other machine you add runs threads for it.".into(),
+        th.tr("The commander"),
+        localized!(th, "Make {name} the commander", "Usar {name} como coordinador"),
+        th.tr("The commander holds your projects, threads and keys. Every other machine you add runs threads for it.").into(),
         content,
         Some((action.into(), true)),
     )
@@ -651,7 +724,7 @@ fn commander(s: &State, th: &Theme) -> Page {
 fn check_row(th: &Theme, check: &Check) -> El {
     let mark = match check.verdict {
         Verdict::Ok => parts::mark(th, Status::Done),
-        Verdict::Note => theme::icon::info(th.ink2),
+        Verdict::Note => theme::icon::info(th.ink2).label(th.tr("Information")),
         Verdict::Fail => parts::mark(th, Status::Failed),
     };
     row()
@@ -728,41 +801,47 @@ fn staged_track(s: &State, th: &Theme, what: &str, since: f64, value: f32) -> El
 }
 
 /// What a fix is called on its button: the check's next step, which names the version.
-fn fix_name(fix: Fix, check: Option<&Check>) -> String {
+fn fix_name(th: &Theme, fix: Fix, check: Option<&Check>) -> String {
     match (fix, check.and_then(|c| c.next.as_deref())) {
         (Fix::InstallOpenCode, Some(next)) => next.trim_end_matches('.').to_owned(),
-        (Fix::InstallOpenCode, None) => "Install OpenCode".into(),
-        (Fix::RestartOpenCode, _) => "Start OpenCode again".into(),
+        (Fix::InstallOpenCode, None) => th.tr("Install OpenCode").into(),
+        (Fix::RestartOpenCode, _) => th.tr("Start OpenCode again").into(),
     }
 }
 
 fn agent(s: &State, th: &Theme) -> Page {
     let ob = &s.onboarding;
     let name = machine(s);
-    let lead = format!(
-        "FTLL runs OpenCode, a coding agent, on {name}. This checks it is there, the right version, and answering."
+    let lead = localized!(
+        th,
+        "FTLL runs OpenCode, a coding agent, on {name}. This checks it is there, the right version, and answering.",
+        "FTLL ejecuta el agente de programación OpenCode en {name}. Se comprobará que esté instalado, que tenga la versión adecuada y que responda."
     );
     let (title, content, primary) = if ob.fixing.busy() {
         let failure = ob.report.as_ref().and_then(|r| r.first_failure());
-        let what = ob.fix.map(|f| fix_name(f, failure)).unwrap_or_default();
+        let what = ob.fix.map(|f| fix_name(th, f, failure)).unwrap_or_default();
         (
-            format!("{what} on {name}"),
+            localized!(th, "{what} on {name}", "{what} en {name}"),
             col()
                 .w_full()
                 .gap(space::X5)
                 .child(running_track(s, th, &what, ob.fixing.since)),
-            Some(("Continue when it finishes".to_owned(), false)),
+            Some((th.tr("Continue when it finishes").to_owned(), false)),
         )
     } else if ob.doctor.busy() || ob.report.is_none() {
         (
-            format!("Checking OpenCode on {name}"),
+            localized!(
+                th,
+                "Checking OpenCode on {name}",
+                "Verificando OpenCode en {name}"
+            ),
             col().w_full().gap(space::X5).child(running_track(
                 s,
                 th,
-                "Running the agent check",
+                th.tr("Running the agent check"),
                 ob.doctor.since,
             )),
-            Some(("Continue".to_owned(), false)),
+            Some((th.tr("Continue").to_owned(), false)),
         )
     } else {
         let report = ob.report.as_ref().expect("checked above");
@@ -774,29 +853,35 @@ fn agent(s: &State, th: &Theme) -> Page {
             .children(report.checks.iter().map(|c| check_row(th, c)));
         match report.first_failure() {
             None => (
-                format!(
+                localized!(
+                    th,
                     "{} is ready",
+                    "{} está listo",
                     report.harness.clone().unwrap_or_else(|| "OpenCode".into())
                 ),
                 rows,
-                Some(("Continue".to_owned(), true)),
+                Some((th.tr("Continue").to_owned(), true)),
             ),
             Some(failure) => {
                 let action = match failure.fix {
-                    Some(fix) => fix_name(fix, Some(failure)),
-                    None => "Check again".to_owned(),
+                    Some(fix) => fix_name(th, fix, Some(failure)),
+                    None => th.tr("Check again").to_owned(),
                 };
                 let title = match failure.id.as_str() {
-                    "opencode" => "OpenCode needs installing".to_owned(),
-                    "server" => "OpenCode isn't answering".to_owned(),
-                    "data" => format!("FTLL can't write on {name}"),
-                    _ => "The agent check failed".to_owned(),
+                    "opencode" => th.tr("OpenCode needs installing").to_owned(),
+                    "server" => th.tr("OpenCode isn't answering").to_owned(),
+                    "data" => localized!(
+                        th,
+                        "FTLL can't write on {name}",
+                        "FTLL no puede escribir en {name}"
+                    ),
+                    _ => th.tr("The agent check failed").to_owned(),
                 };
                 (title, rows, Some((action, true)))
             }
         }
     };
-    ("The agent", title, lead, content, primary)
+    (th.tr("The agent"), title, lead, content, primary)
 }
 
 /// One found item: kept or not, what it is, where from, and any secret it names.
@@ -818,13 +903,15 @@ fn found_row(s: &State, th: &Theme, found: &Found) -> El {
         row().gap(space::X2).center_y().child(
             text::para(
                 th,
-                format!(
+                localized!(
+                    th,
                     "Looks like a secret: {}. {}",
+                    "Parece un secreto: {}. {}",
                     names.join(", "),
                     if missing {
-                        "Some have no value here; set them later in Settings."
+                        th.tr("Some have no value here; set them later in Settings.")
                     } else {
-                        "Stored encrypted on the commander, never shown."
+                        th.tr("Stored encrypted on the commander, never shown.")
                     }
                 ),
                 text::UI,
@@ -875,16 +962,18 @@ fn found_row(s: &State, th: &Theme, found: &Found) -> El {
 fn import(s: &State, th: &Theme) -> Page {
     let ob = &s.onboarding;
     let name = machine(s);
-    let label = "Your setup";
-    let lead = format!(
-        "FTLL can copy the skills, MCP servers and rules from Claude Code, OpenCode, Codex and Cursor on {name} into a loadout every machine gets. Nothing is copied until you say so."
+    let label = th.tr("Your setup");
+    let lead = localized!(
+        th,
+        "FTLL can copy the skills, MCP servers and rules from Claude Code, OpenCode, Codex and Cursor on {name} into a loadout every machine gets. Nothing is copied until you say so.",
+        "FTLL puede copiar las habilidades, los servidores MCP y las reglas de Claude Code, OpenCode, Codex y Cursor de {name} a un perfil común para todos tus equipos. Tú decides qué copiar."
     );
     let Some(scan) = &ob.scan else {
         let content = if ob.scanning.busy() {
             running_track(
                 s,
                 th,
-                "Reading Claude Code, OpenCode, Codex and Cursor",
+                th.tr("Reading Claude Code, OpenCode, Codex and Cursor"),
                 ob.scanning.since,
             )
         } else {
@@ -892,42 +981,52 @@ fn import(s: &State, th: &Theme) -> Page {
         };
         return (
             label,
-            "Bring your setup".into(),
+            th.tr("Bring your setup").into(),
             lead,
             content,
-            Some(("Continue".into(), false)),
+            Some((th.tr("Continue").into(), false)),
         );
     };
     if scan.found.is_empty() {
         let content = text::para(
             th,
-            format!("There is no Claude Code, OpenCode, Codex or Cursor setup on {name} to copy."),
+            localized!(
+                th,
+                "There is no Claude Code, OpenCode, Codex or Cursor setup on {name} to copy.",
+                "No hay ajustes de Claude Code, OpenCode, Codex ni Cursor para copiar en {name}."
+            ),
             text::READ,
         )
         .color(th.ink);
         return (
             label,
-            "Nothing to bring over".into(),
+            th.tr("Nothing to bring over").into(),
             String::new(),
             content,
-            Some(("Continue".into(), true)),
+            Some((th.tr("Continue").into(), true)),
         );
     }
     if let Some(imported) = &ob.imported {
-        let mut lines = vec![format!(
+        let mut lines = vec![localized!(
+            th,
             "Copied {} into the loadout {}, which every machine now gets.",
-            count(imported.items.len(), "item"),
+            "Se copió {} al perfil {} que recibirán todos los equipos.",
+            counted(th, imported.items.len(), "item"),
             imported.loadout
         )];
         if !imported.stored.is_empty() {
-            lines.push(format!(
+            lines.push(localized!(
+                th,
                 "{} stored encrypted on the commander.",
-                count(imported.stored.len(), "secret")
+                "{} guardados con cifrado en el coordinador.",
+                counted(th, imported.stored.len(), "secret")
             ));
         }
         if !imported.unset.is_empty() {
-            lines.push(format!(
+            lines.push(localized!(
+                th,
                 "{} {} no value here yet: set them in Settings.",
+                "{} {} valor todavía. Asígnalo en Ajustes.",
                 imported.unset.join(", "),
                 if imported.unset.len() == 1 { "has" } else { "have" }
             ));
@@ -944,10 +1043,10 @@ fn import(s: &State, th: &Theme) -> Page {
             }));
         return (
             label,
-            "Your setup is here".into(),
+            th.tr("Your setup is here").into(),
             String::new(),
             content,
-            Some(("Continue".into(), true)),
+            Some((th.tr("Continue").into(), true)),
         );
     }
     let sources: Vec<&str> = {
@@ -971,18 +1070,24 @@ fn import(s: &State, th: &Theme) -> Page {
             .child(
                 text::line(
                     th,
-                    format!("{} of {} chosen", ob.kept.len(), scan.found.len()),
+                    localized!(
+                        th,
+                        "{} of {} chosen",
+                        "{} de {} seleccionados",
+                        ob.kept.len(),
+                        scan.found.len()
+                    ),
                     text::UI,
                 )
                 .color(th.ink3),
             )
             .child(el().grow(1.0))
             .child(
-                theme::button(th, "found-select-all", "Select all", Tone::Quiet)
+                theme::button(th, "found-select-all", th.tr("Select all"), Tone::Quiet)
                     .on_press(|s: &mut State| s.keep_all(true)),
             )
             .child(
-                theme::button(th, "found-select-none", "Select none", Tone::Quiet)
+                theme::button(th, "found-select-none", th.tr("Select none"), Tone::Quiet)
                     .on_press(|s: &mut State| s.keep_all(false)),
             )
     });
@@ -992,13 +1097,13 @@ fn import(s: &State, th: &Theme) -> Page {
         let kept = group.iter().filter(|f| ob.kept.contains(&f.item)).count();
         let toggle = (!locked).then(|| {
             let (words, on) = if kept == group.len() {
-                ("Select none", false)
+                (th.tr("Select none"), false)
             } else {
-                ("Select all", true)
+                (th.tr("Select all"), true)
             };
             let name = source.to_string();
             theme::button(th, &format!("found-group-{}", slug(source)), words, Tone::Quiet)
-                .label(format!("{words} from {source}"))
+                .label(localized!(th, "{words} from {source}", "{words} de {source}"))
                 .on_press(move |s: &mut State| s.keep_group(&name, on))
         });
         list = list.child(
@@ -1009,7 +1114,14 @@ fn import(s: &State, th: &Theme) -> Page {
                 .gap(space::X2)
                 .center_y()
                 .child(text::line(th, *source, text::UI_STRONG).color(th.ink))
-                .child(text::line(th, format!("{kept} of {}", group.len()), text::FIGURE).color(th.ink3))
+                .child(
+                    text::line(
+                        th,
+                        localized!(th, "{kept} of {}", "{kept} de {}", group.len()),
+                        text::FIGURE,
+                    )
+                    .color(th.ink3),
+                )
                 .child(el().grow(1.0))
                 .children(toggle),
         );
@@ -1024,11 +1136,16 @@ fn import(s: &State, th: &Theme) -> Page {
             .child(running_track(
                 s,
                 th,
-                &format!("Copying {}", count(ob.kept.len(), "item")),
+                &localized!(
+                    th,
+                    "Copying {}",
+                    "Copiando {}",
+                    counted(th, ob.kept.len(), "item")
+                ),
                 ob.applying.since,
             ))
             .child(
-                Button::new("Stop waiting")
+                Button::new(th.tr("Stop waiting"))
                     .tone(Tone::Secondary)
                     .build(th)
                     .key("import-cancel")
@@ -1038,11 +1155,16 @@ fn import(s: &State, th: &Theme) -> Page {
     } else {
         list
     };
-    let title = format!("Found {} on {name}", count(scan.found.len(), "thing"));
+    let title = localized!(
+        th,
+        "Found {} on {name}",
+        "Se encontró {} en {name}",
+        counted(th, scan.found.len(), "thing")
+    );
     let action = if ob.kept.is_empty() {
-        "Continue without copying".to_owned()
+        th.tr("Continue without copying").to_owned()
     } else {
-        format!("Copy {}", count(ob.kept.len(), "item"))
+        localized!(th, "Copy {}", "Copiar {}", counted(th, ob.kept.len(), "item"))
     };
     (label, title, lead, content, Some((action, true)))
 }
@@ -1096,8 +1218,8 @@ fn tools(s: &State, th: &Theme) -> Page {
                 th,
                 "tools-executor",
                 use_executor,
-                "Use Executor (recommended)",
-                &format!("One MCP server everywhere. Keys stay on {name}; agents load tools on demand."),
+                th.tr("Use Executor (recommended)"),
+                &localized!(th, "One MCP server everywhere. Keys stay on {name}; agents load tools on demand.", "Un servidor MCP para todos los equipos. Las claves se quedan en {name}. Los agentes cargan las herramientas cuando las necesitan."),
             )
             .on_press(|s: &mut State| s.choose_tools(Tools::Executor)),
         )
@@ -1106,8 +1228,8 @@ fn tools(s: &State, th: &Theme) -> Page {
                 th,
                 "tools-per-machine",
                 !use_executor,
-                "Keep MCP servers per machine",
-                "Each machine runs its own servers from your loadouts.",
+                th.tr("Keep MCP servers per machine"),
+                th.tr("Each machine runs its own servers from your loadouts."),
             )
             .on_press(|s: &mut State| s.choose_tools(Tools::PerMachine)),
         );
@@ -1143,7 +1265,7 @@ fn tools(s: &State, th: &Theme) -> Page {
                 .child(staged_track(
                     s,
                     th,
-                    &format!("Installing Executor {PINNED}"),
+                    &localized!(th, "Installing Executor {PINNED}", "Instalando Executor {PINNED}"),
                     ob.installing.since,
                     value,
                 ))
@@ -1151,21 +1273,25 @@ fn tools(s: &State, th: &Theme) -> Page {
                     col()
                         .key("tools-steps")
                         .w_full()
-                        .child(step(managed, !managed, format!("Run Executor on {name}")))
+                        .child(step(
+                            managed,
+                            !managed,
+                            localized!(th, "Run Executor on {name}", "Ejecutar Executor en {name}"),
+                        ))
                         .child(step(
                             installed,
                             managed && !installed,
-                            format!("Install {PINNED} with npm"),
+                            localized!(th, "Install {PINNED} with npm", "Instalar {PINNED} con npm"),
                         ))
                         .child(step(
                             running,
                             installed && !running,
-                            "Start it and check it answers".into(),
+                            th.tr("Start it and check it answers").into(),
                         ))
                         .child(step(
                             false,
                             running,
-                            "Give every machine the executor server".into(),
+                            th.tr("Give every machine the executor server").into(),
                         )),
                 );
         } else if running {
@@ -1176,7 +1302,16 @@ fn tools(s: &State, th: &Theme) -> Page {
                     .center_y()
                     .child(parts::mark(th, Status::Done))
                     .child(
-                        text::line(th, format!("Executor is running on {name}"), text::READ).color(th.ink),
+                        text::line(
+                            th,
+                            localized!(
+                                th,
+                                "Executor is running on {name}",
+                                "Executor está en marcha en {name}"
+                            ),
+                            text::READ,
+                        )
+                        .color(th.ink),
                     ),
             );
         } else {
@@ -1205,15 +1340,17 @@ fn tools(s: &State, th: &Theme) -> Page {
         }
     }
     let action = match (use_executor, running) {
-        (false, _) => "Continue",
-        (true, true) => "Continue",
-        (true, false) => "Install and continue",
+        (false, _) => th.tr("Continue"),
+        (true, true) => th.tr("Continue"),
+        (true, false) => th.tr("Install and continue"),
     };
     (
-        "Tools",
-        "One server for every tool".into(),
-        format!(
-            "Executor keeps your MCP servers and their keys on {name}, and every machine gets one executor server that finds tools when an agent needs them."
+        th.tr("Tools"),
+        th.tr("One server for every tool").into(),
+        localized!(
+            th,
+            "Executor keeps your MCP servers and their keys on {name}, and every machine gets one executor server that finds tools when an agent needs them.",
+            "Executor guarda los servidores MCP y sus claves en {name}. Cada equipo recibe un servidor de Executor que busca herramientas cuando un agente las necesita."
         ),
         content,
         Some((action.into(), true)),
@@ -1224,11 +1361,11 @@ fn tools(s: &State, th: &Theme) -> Page {
 fn connect_line(s: &State) -> String {
     let list = s.settings.accounts.list.as_deref().unwrap_or_default();
     if let Some(flow) = &s.settings.providers.sign_in {
-        return format!("Signing in to {}", flow.name);
+        return localized!(s, "Signing in to {}", "Iniciando sesión en {}", flow.name);
     }
     match list.len() {
-        0 => "Connecting one, if you want".into(),
-        n => format!("{} connected", count(n, "account")),
+        0 => s.tr("Connecting one, if you want").into(),
+        n => localized!(s, "{} connected", "{} conectado", count(n, s.tr("account"))),
     }
 }
 
@@ -1269,22 +1406,22 @@ fn connect(s: &State, th: &Theme) -> Page {
         .children(first_model)
         .child(body);
     let primary = if list.is_empty() {
-        "Continue without one"
+        th.tr("Continue without one")
     } else {
-        "Continue"
+        th.tr("Continue")
     };
     (
-        "Accounts",
-        "Connect an account".into(),
-        "Sign in with a subscription, paste an API key or connect your own endpoint. The commander keeps it, and every machine you add gets it. OpenCode's free models work without one.".into(),
+        th.tr("Accounts"),
+        th.tr("Connect an account").into(),
+        th.tr("Sign in with a subscription, paste an API key or connect your own endpoint. The commander keeps it, and every machine you add gets it. OpenCode's free models work without one.").into(),
         content,
         Some((primary.into(), s.settings.providers.sign_in.is_none())),
     )
 }
 
-fn choose_folder(tx: &mut Tx) {
+fn choose_folder(s: &State, tx: &mut Tx) {
     let options = rune::FileDialogOptions {
-        title: "Choose a project folder".into(),
+        title: s.tr("Choose a project folder").into(),
         ..rune::FileDialogOptions::default()
     };
     tx.open_folder(options, |s: &mut State, picked, _| {
@@ -1313,15 +1450,15 @@ fn project(s: &State, th: &Theme) -> Page {
     let name = machine(s);
     let chosen = super::chosen_project(s);
     let choose = Button::new(if chosen.is_some() {
-        "Choose another"
+        th.tr("Choose another")
     } else {
-        "Choose a folder"
+        th.tr("Choose a folder")
     })
     .tone(Tone::Secondary)
     .look(if ob.adding.busy() { Look::Busy } else { Look::Rest })
     .build(th)
     .key("project-choose")
-    .on_press_tx(|_: &mut State, tx: &mut Tx| choose_folder(tx));
+    .on_press_tx(|s: &mut State, tx: &mut Tx| choose_folder(s, tx));
     let content = match &chosen {
         Some(p) => {
             let worktree = matches!(
@@ -1335,14 +1472,14 @@ fn project(s: &State, th: &Theme) -> Page {
                     th,
                     "project-facts",
                     vec![
-                        ("Project", value(th, p.name.clone())),
-                        ("Folder", mono(th, p.path.clone())),
+                        (th.tr("Project"), value(th, p.name.clone())),
+                        (th.tr("Folder"), mono(th, p.path.clone())),
                         (
-                            "New threads",
+                            th.tr("New threads"),
                             row().child(parts::segmented_on(
                                 th,
                                 "project-workspace",
-                                &["In a worktree", "In the folder"],
+                                &[th.tr("In a worktree"), th.tr("In the folder")],
                                 if worktree { 0 } else { 1 },
                                 pick_workspace,
                             )),
@@ -1353,9 +1490,9 @@ fn project(s: &State, th: &Theme) -> Page {
                     text::para(
                         th,
                         if worktree {
-                            "Each thread works in its own worktree beside the folder, so your checkout is never touched."
+                            th.tr("Each thread works in its own worktree beside the folder, so your checkout is never touched.")
                         } else {
-                            "Threads work in the folder itself, on whatever is checked out."
+                            th.tr("Threads work in the folder itself, on whatever is checked out.")
                         },
                         text::UI,
                     )
@@ -1366,13 +1503,17 @@ fn project(s: &State, th: &Theme) -> Page {
         None => col().w_full().gap(space::X4).child(row().child(choose)),
     };
     let primary = match &chosen {
-        Some(p) => format!("Use {}", p.name),
-        None => "Continue without one".into(),
+        Some(p) => localized!(th, "Use {}", "Usar {}", p.name),
+        None => th.tr("Continue without one").into(),
     };
     (
-        "First project",
-        "Where is the code?".into(),
-        format!("Pick a folder on {name}. Its first thread opens when setup ends."),
+        th.tr("First project"),
+        th.tr("Where is the code?").into(),
+        localized!(
+            th,
+            "Pick a folder on {name}. Its first thread opens when setup ends.",
+            "Elige una carpeta de {name}. El primer hilo se abrirá al terminar la configuración."
+        ),
         content,
         Some((primary, true)),
     )
@@ -1381,7 +1522,11 @@ fn project(s: &State, th: &Theme) -> Page {
 fn machines(s: &State, th: &Theme) -> Page {
     let ob = &s.onboarding;
     let name = machine(s);
-    let joined = ob.fact(Step::Machines).filter(|f| f.ends_with(" joined"));
+    let joined = ob
+        .fact(Step::Machines)
+        .filter(|f| f.ends_with(" joined"))
+        .map(|f| fact_text(th, f));
+    let joined = joined.as_deref();
     // Dogfood follow-ups (F3): a link works only where other machines can reach the commander,
     // so who can reach it comes first, and the link only once they can.
     let outside = s.machines.reach.outside();
@@ -1407,7 +1552,7 @@ fn machines(s: &State, th: &Theme) -> Page {
                     .then(|| {
                         text::para(
                             th,
-                            format!("To add a machine, let the LAN or your tailnet reach {name} above."),
+                            localized!(th, "To add a machine, let the LAN or your tailnet reach {name} above.", "Para añadir un equipo, permite arriba el acceso a {name} desde la red local o tu red de Tailscale."),
                             text::READ,
                         )
                         .key("machine-reach-needed")
@@ -1423,7 +1568,7 @@ fn machines(s: &State, th: &Theme) -> Page {
                 .gap(space::X4)
                 .child(
                     row().child(
-                        Button::new("Copy the line")
+                        Button::new(th.tr("Copy the line"))
                             .tone(Tone::Secondary)
                             .build(th)
                             .key("pairing-copy")
@@ -1437,8 +1582,7 @@ fn machines(s: &State, th: &Theme) -> Page {
                     th,
                     SLOT_PROGRESS,
                     s.appearance.pacer.tick(),
-                    &format!(
-                        "Waiting for a machine to join, {}:{:02} left",
+                    &localized!(th, "Waiting for a machine to join, {}:{:02} left", "Esperando a que se conecte un equipo. Quedan {}:{:02}",
                         figures(left / 60, 2),
                         left % 60
                     ),
@@ -1478,7 +1622,7 @@ fn machines(s: &State, th: &Theme) -> Page {
                 row()
                     .gap(space::X2)
                     .child(
-                        Button::new("Add a machine")
+                        Button::new(th.tr("Add a machine"))
                             .tone(Tone::Secondary)
                             .look(if ob.pairing_ask.busy() {
                                 Look::Busy
@@ -1494,20 +1638,22 @@ fn machines(s: &State, th: &Theme) -> Page {
             ),
     };
     (
-        "Other machines",
-        "Add another machine".into(),
-        format!(
-            "Run one line on it and it joins {name}. The link works once, for 15 minutes. You can add machines any time from Machines."
+        th.tr("Other machines"),
+        th.tr("Add another machine").into(),
+        localized!(
+            th,
+            "Run one line on it and it joins {name}. The link works once, for 15 minutes. You can add machines any time from Machines.",
+            "Ejecuta esta línea en el otro equipo para unirlo a {name}. El enlace sirve una vez durante 15 minutos. Puedes añadir más equipos cuando quieras desde Equipos."
         ),
         content,
-        Some(("Finish".into(), true)),
+        Some((th.tr("Finish").into(), true)),
     )
 }
 
 // SSH bootstrap (P2)
 /// "Add over SSH": the Machines screen's sheet, over onboarding.
 fn ssh_button(th: &Theme) -> El {
-    Button::new("Add over SSH")
+    Button::new(th.tr("Add over SSH"))
         .tone(Tone::Quiet)
         .build(th)
         .key("machine-add-ssh")
@@ -1563,20 +1709,27 @@ fn done(s: &State, th: &Theme) -> Page {
                 Some(step) => ob.fact(step),
                 None => None,
             };
-            fact.map(|f| (label.to_owned(), value(th, f.to_owned())))
+            fact.map(|f| (th.tr(label).to_owned(), value(th, fact_text(th, f))))
         })
         .collect();
     let chosen = super::chosen_project(s);
     let primary = match &chosen {
-        Some(p) => format!("Open {}", p.name),
-        None => "Open FTLL".into(),
+        Some(p) => localized!(th, "Open {}", "Abrir {}", p.name),
+        None => th.tr("Open FTLL").into(),
     };
     (
-        "Ready",
-        format!("{name} is set up"),
+        th.tr("Ready"),
+        localized!(th, "{name} is set up", "{name} está configurado"),
         match &chosen {
-            Some(p) => format!("A first thread in {} is waiting for its first message.", p.name),
-            None => "Add a project from the sidebar whenever you're ready.".into(),
+            Some(p) => localized!(
+                th,
+                "A first thread in {} is waiting for its first message.",
+                "Ya puedes enviar el primer mensaje en el hilo de {}.",
+                p.name
+            ),
+            None => th
+                .tr("Add a project from the sidebar whenever you're ready.")
+                .into(),
         },
         facts(th, "done-facts", lines),
         Some((primary, true)),

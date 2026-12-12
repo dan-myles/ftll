@@ -2,6 +2,7 @@
 //! before any of the file's contents leave this device.
 
 use crate::State;
+use crate::i18n::Translate;
 use crate::theme::{
     self, Theme, motion,
     parts::{self, Tone},
@@ -58,7 +59,7 @@ pub(super) struct Preview {
 const PAGE_CHARS: usize = 1800;
 
 impl Preview {
-    fn new(target: Target, conversation: Conversation) -> Self {
+    fn new(language: crate::theme::Language, target: Target, conversation: Conversation) -> Self {
         let path = &conversation.path;
         let shown = if path.chars().count() > 48 {
             let start = path.chars().take(20).collect::<String>();
@@ -69,14 +70,20 @@ impl Preview {
         };
         let count = conversation.messages.len();
         let suffix = if count == 1 { "message" } else { "messages" };
-        let source = format!("{} session · {shown} · {count} {suffix}", conversation.agent);
+        let suffix = language.tr(suffix);
+        let source = localized!(
+            language,
+            "{} session · {shown} · {count} {suffix}",
+            "Sesión de {} · {shown} · {count} {suffix}",
+            conversation.agent
+        );
         let messages = conversation
             .messages
             .iter()
             .map(|m| {
                 let who = match m.role {
-                    Role::User => "User",
-                    Role::Assistant => "Assistant",
+                    Role::User => language.tr("User"),
+                    Role::Assistant => language.tr("Assistant"),
                 };
                 format!("{who}\n{}", m.text)
             })
@@ -103,9 +110,10 @@ impl Preview {
 
 impl State {
     pub(crate) fn pick_conversation(&mut self, project: ProjectId, tx: &mut Tx) {
+        let language = self.keys.remembered.language;
         self.sidebar.menu = None;
         if self.organize.import.sending.is_some() {
-            self.notice = Some("Wait for the current import to finish.".into());
+            self.notice = Some(language.tr("Wait for the current import to finish.").into());
             return;
         }
         let target = Target::new(self, project);
@@ -113,7 +121,9 @@ impl State {
         self.organize.import.reading = Some((id.clone(), target));
         tx.open_file(
             FileDialogOptions {
-                title: "Choose a Claude Code, Codex, Pi or ACP session file".into(),
+                title: self
+                    .tr("Choose a Claude Code, Codex, Pi or ACP session file")
+                    .into(),
                 ..Default::default()
             },
             move |s: &mut State, picked, _| {
@@ -132,8 +142,12 @@ impl State {
                         s.organize.import.reading = None;
                         return;
                     }
-                    (Err(error), _) => Err(format!("Could not choose a session file. {error}")),
-                    (_, None) => Err("The file reader isn't available.".into()),
+                    (Err(error), _) => Err(localized!(
+                        language,
+                        "Could not choose a session file. {error}",
+                        "No se pudo elegir un archivo de sesión. {error}"
+                    )),
+                    (_, None) => Err(language.tr("The file reader isn't available.").into()),
                 };
                 if let Err(error) = result {
                     s.organize.import.reading = None;
@@ -151,7 +165,9 @@ impl State {
             return;
         }
         match result {
-            Ok(conversation) => self.organize.import.preview = Some(Preview::new(target, conversation)),
+            Ok(conversation) => {
+                self.organize.import.preview = Some(Preview::new(self.language(), target, conversation))
+            }
             Err(why) => self.notice = Some(why),
         }
     }
@@ -194,8 +210,10 @@ impl State {
         }
         // Never replace a draft. The imported thread is also available in the sidebar.
         if self.has_unsent_draft() {
-            self.notice =
-                Some("Imported the conversation. Open it from the sidebar when you're ready.".into());
+            self.notice = Some(
+                self.tr("Imported the conversation. Open it from the sidebar when you're ready.")
+                    .into(),
+            );
             return;
         }
         self.open_thread(thread.id.clone());
@@ -228,7 +246,7 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
         .projects
         .iter()
         .find(|p| p.id == preview.target.project)
-        .map_or("project", |p| p.name.as_str());
+        .map_or(th.tr("project"), |p| p.name.as_str());
     let page = preview.page;
     let words = preview.history[preview.starts[page]..preview.starts[page + 1]].to_owned();
     let pages = preview.starts.len() - 1;
@@ -243,17 +261,27 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
                 .on_press(move |s: &mut State| s.turn_preview_page(step))
         };
         // Tabular digits keep both controls fixed even when going from 9 to 10.
-        let width = rune::text::measure(&format!("{pages} of {pages}"), &[], th.text(text::FIGURE), None).0;
+        let width = rune::text::measure(
+            &localized!(th, "{pages} of {pages}", "{pages} de {pages}"),
+            &[],
+            th.text(text::FIGURE),
+            None,
+        )
+        .0;
         row()
             .gap(space::X2)
             .center_y()
-            .child(turn("import-prev", "Previous", -1, page == 0))
+            .child(turn("import-prev", th.tr("Previous"), -1, page == 0))
             .child(
-                text::line(th, format!("{} of {pages}", page + 1), text::FIGURE)
-                    .min_w(width)
-                    .color(th.ink2),
+                text::line(
+                    th,
+                    localized!(th, "{} of {pages}", "{} de {pages}", page + 1),
+                    text::FIGURE,
+                )
+                .min_w(width)
+                .color(th.ink2),
             )
-            .child(turn("import-next", "Next", 1, page + 1 >= pages))
+            .child(turn("import-next", th.tr("Next"), 1, page + 1 >= pages))
     });
     // Keep the well at full contrast even on a quick reversal.
     let file = col()
@@ -275,13 +303,13 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
         ));
     let busy = s.has_unsent_draft();
     let hint = if busy {
-        "Your current draft will stay open. Finish it before importing if you want to attach this conversation."
+        th.tr("Your current draft will stay open. Finish it before importing if you want to attach this conversation.")
     } else {
-        "The agent starts fresh. It sees the imported text only if you send the attachment."
+        th.tr("The agent starts fresh. It sees the imported text only if you send the attachment.")
     };
     let switch = theme::parts::switch(th, "import-attach", preview.attach && !busy)
         .disabled(busy)
-        .label("Attach to first draft")
+        .label(th.tr("Attach to first draft"))
         .checked(preview.attach && !busy)
         .on_press(|s: &mut State| {
             if let Some(p) = &mut s.organize.import.preview {
@@ -297,7 +325,7 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
                 .gap(space::X2)
                 .center_y()
                 .child(
-                    text::line(th, "Attach to first draft", text::UI_STRONG)
+                    text::line(th, th.tr("Attach to first draft"), text::UI_STRONG)
                         .color(th.ink)
                         .grow(1.0),
                 )
@@ -305,9 +333,11 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
         )
         .child(text::para(th, hint, text::UI).color(th.ink2));
     let buttons = parts::sheet_actions(th)
-        .child(theme::button(th, "import-cancel", "Cancel", Tone::Quiet).on_press(State::close_organize))
         .child(
-            theme::button(th, "import-save", "Import", Tone::Primary)
+            theme::button(th, "import-cancel", th.tr("Cancel"), Tone::Quiet).on_press(State::close_organize),
+        )
+        .child(
+            theme::button(th, "import-save", th.tr("Import"), Tone::Primary)
                 .disabled(!preview.target.current(s))
                 .on_press(State::submit_import),
         );
@@ -315,15 +345,26 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
         col()
             .key("import-conversation")
             .role("dialog")
-            .label("Import conversation")
+            .label(th.tr("Import conversation"))
             .w(size::DIALOG)
             .gap(space::X3)
-            .child(text::clipped(th, format!("Import conversation into {name}"), text::TITLE).color(th.ink))
+            .child(
+                text::clipped(
+                    th,
+                    localized!(
+                        th,
+                        "Import conversation into {name}",
+                        "Importar conversación en {name}"
+                    ),
+                    text::TITLE,
+                )
+                .color(th.ink),
+            )
             .child(text::para(th, preview.source.clone(), text::UI).color(th.ink2))
             .children(preview.conversation.shortened.then(|| {
                 text::para(
                     th,
-                    "Only the most recent messages fit. Earlier messages will be left out.",
+                    th.tr("Only the most recent messages fit. Earlier messages will be left out."),
                     text::UI,
                 )
                 .color(th.ink2)
@@ -361,7 +402,7 @@ fn example() -> Conversation {
 pub fn scene(s: &mut State) {
     crate::composer::scenes::idle(s);
     let target = Target::new(s, "p-ftll".into());
-    s.organize.import.preview = Some(Preview::new(target, example()));
+    s.organize.import.preview = Some(Preview::new(s.language(), target, example()));
 }
 
 pub(super) fn example_read(s: &mut State) -> ftll_client::DeviceEvent {

@@ -13,6 +13,7 @@
 //! action is a command to the commander. Results are bound to the request that asked for them,
 //! so a reply that arrives after its dialog closed changes nothing.
 
+use crate::i18n::Translate;
 pub mod dialogs;
 // Host picker (U6)
 pub mod host;
@@ -167,10 +168,10 @@ pub fn home(s: &State) -> Option<&MachineId> {
 }
 
 /// How long ago `then` was, at `now`, in a few characters: "4 min", "2 h", "3 d".
-pub fn ago(now: i64, then: i64) -> String {
+pub fn ago(language: crate::theme::Language, now: i64, then: i64) -> String {
     let minutes = (now - then).max(0) / 60_000;
     match minutes {
-        0 => "under a minute".into(),
+        0 => language.tr("under a minute").into(),
         1..60 => format!("{minutes} min"),
         60..1_440 => format!("{} h", minutes / 60),
         _ => format!("{} d", minutes / 1_440),
@@ -357,6 +358,7 @@ impl State {
     // Answers
 
     pub(crate) fn machines_update(&mut self, update: &Update) {
+        let language = self.keys.remembered.language;
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error)),
@@ -374,26 +376,52 @@ impl State {
                 };
                 match outcome {
                     Ok(Reply::Pairing { pairing }) => pair.pairing = Some(pairing.clone()),
-                    Ok(other) => pair.error = Some(format!("The commander answered {other:?}.")),
+                    Ok(other) => {
+                        pair.error = Some(localized!(
+                            language,
+                            "The commander answered {other:?}.",
+                            "El coordinador respondió {other:?}."
+                        ))
+                    }
                     Err(error) => pair.error = Some(error.message.clone()),
                 }
             }
             (Asked::Approve(_) | Asked::Revoke(_), Ok(_)) => m.error = None,
             (Asked::Approve(device), Err(error)) => {
-                m.error = Some(format!("Could not approve {device}: {}", error.message));
+                m.error = Some(localized!(
+                    language,
+                    "Could not approve {device}: {}",
+                    "No se pudo autorizar {device}: {}",
+                    error.message
+                ));
             }
             (Asked::Revoke(device), Err(error)) => {
-                m.error = Some(format!("Could not revoke {device}: {}", error.message));
+                m.error = Some(localized!(
+                    language,
+                    "Could not revoke {device}: {}",
+                    "No se pudo revocar {device}: {}",
+                    error.message
+                ));
             }
             // SSH bootstrap (P2): the steps come in the fleet; only a refusal comes here.
             (Asked::Ssh(_), Ok(_)) => {}
             (Asked::Ssh(target), Err(error)) => self.ssh_refused(&target, error.message.clone()),
             (Asked::Rename(_) | Asked::Remirror(_), Ok(_)) => m.error = None,
             (Asked::Remirror(id), Err(error)) => {
-                m.error = Some(format!("Could not mirror {id} again: {}", error.message));
+                m.error = Some(localized!(
+                    language,
+                    "Could not mirror {id} again: {}",
+                    "No se pudo volver a sincronizar {id}: {}",
+                    error.message
+                ));
             }
             (Asked::Rename(id), Err(error)) => {
-                m.error = Some(format!("Could not rename {id}: {}", error.message));
+                m.error = Some(localized!(
+                    language,
+                    "Could not rename {id}: {}",
+                    "No se pudo cambiar el nombre de {id}: {}",
+                    error.message
+                ));
             }
             // Self-update (U6): accepted, it shows as updating until it announces the new build.
             (Asked::Update(_), Ok(_)) => m.error = None,
@@ -403,11 +431,21 @@ impl State {
             }
             (Asked::Opencode(id), Err(error)) => {
                 m.installing.remove(&id);
-                m.error = Some(format!("Could not install OpenCode on {id}: {}", error.message));
+                m.error = Some(localized!(
+                    language,
+                    "Could not install OpenCode on {id}: {}",
+                    "No se pudo instalar OpenCode en {id}: {}",
+                    error.message
+                ));
             }
             (Asked::Update(id), Err(error)) => {
                 m.updating.remove(&id);
-                m.error = Some(format!("Could not update {id}: {}", error.message));
+                m.error = Some(localized!(
+                    language,
+                    "Could not update {id}: {}",
+                    "No se pudo actualizar {id}: {}",
+                    error.message
+                ));
             }
         }
     }
@@ -425,6 +463,7 @@ impl State {
     /// Pairs with the commander the pasted link names. The link is checked here first, so a
     /// typo says so at once.
     pub fn connect(&mut self) {
+        let language = self.keys.remembered.language;
         let connector = self.machines.connector.clone();
         let Some(connect) = &mut self.machines.connect else {
             return;
@@ -438,7 +477,11 @@ impl State {
             return;
         }
         let Some(connector) = connector else {
-            connect.error = Some("This app can't reach another commander from here.".into());
+            connect.error = Some(
+                language
+                    .tr("This app can't reach another commander from here.")
+                    .into(),
+            );
             return;
         };
         connect.attempts += 1;
@@ -456,7 +499,11 @@ impl State {
         match outcome {
             Ok(commander) => {
                 self.machines.connect = None;
-                self.notice = Some(format!("Connected to the commander {commander}."));
+                self.notice = Some(localized!(
+                    self,
+                    "Connected to the commander {commander}.",
+                    "Conectado al coordinador {commander}."
+                ));
             }
             Err(error) => connect.error = Some(error),
         }

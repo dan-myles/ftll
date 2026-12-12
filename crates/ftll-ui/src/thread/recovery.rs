@@ -1,5 +1,6 @@
 //! One recovery step for the latest failed turn. Never rerun a prompt on the user's behalf.
 
+use crate::i18n::Translate;
 use ftll_client::ThreadView;
 use ftll_protocol::{Millis, RunStatus, ThreadStatus, TurnItem};
 use rune::{El, Tx, col, row};
@@ -95,23 +96,23 @@ pub(super) fn view(s: &State, th: &Theme, item: &TurnItem, message: &str, curren
     let action = |label| theme::button(th, &format!("recover-{}", item.id), label, Tone::Secondary);
     let (heading, hint, next) = match kind {
         Failure::Stopped => (
-            "OpenCode stopped before it finished",
-            "FTLL restarts OpenCode automatically. Check the work so far, then ask the agent to continue."
+            th.tr("OpenCode stopped before it finished"),
+            th.tr("FTLL restarts OpenCode automatically. Check the work so far, then ask the agent to continue.")
                 .into(),
             Some(
-                action("Write a follow-up")
+                action(th.tr("Write a follow-up"))
                     .on_press_tx(|_: &mut State, tx: &mut Tx| tx.focus("composer-input", false)),
             ),
         ),
         Failure::Login | Failure::Key => (
-            "The provider refused access",
+            th.tr("The provider refused access"),
             if matches!(kind, Failure::Login) {
-                "Sign in again in Accounts."
+                th.tr("Sign in again in Accounts.")
             } else {
-                "Check the provider’s API key in Accounts."
+                th.tr("Check the provider’s API key in Accounts.")
             }
             .into(),
-            Some(action("Open Accounts").on_press(State::open_accounts_page)),
+            Some(action(th.tr("Open Accounts")).on_press(State::open_accounts_page)),
         ),
         Failure::Limit => {
             let schedule = |label: &str| {
@@ -120,26 +121,30 @@ pub(super) fn view(s: &State, th: &Theme, item: &TurnItem, message: &str, curren
             };
             let (hint, next) = if let Some(at) = current.resume {
                 (
-                    format!("Resumes at {} when the limit resets.", clock(at)),
-                    Some(schedule("Cancel resume")),
+                    localized!(th,"Resumes at {} when the limit resets.", "Se reanuda a las {} cuando se restablezca el límite.", clock(at)),
+                    Some(schedule(th.tr("Cancel resume"))),
                 )
             } else if let Some(at) = current.reset {
                 (
-                    "Your agent can continue when the limit resets.".into(),
-                    Some(schedule(&format!("Resume at {}", clock(at)))),
+                    th.tr("Your agent can continue when the limit resets.").into(),
+                    Some(schedule(&localized!(th, "Resume at {}", "Reanudar a las {}", clock(at)))),
                 )
             } else {
                 (
-                    "Try again later or choose a model from another provider.".into(),
-                    Some(action("Choose model").on_press(State::open_model_picker)),
+                    th.tr("Try again later or choose a model from another provider.").into(),
+                    Some(action(th.tr("Choose model")).on_press(State::open_model_picker)),
                 )
             };
-            ("Usage limit reached", hint, next)
+            (th.tr("Usage limit reached"), hint, next)
         }
     };
     let key = format!("error-details-{}", item.id);
     let expanded = s.transcript.is_expanded(&key);
-    let label = if expanded { "Hide details" } else { "Show details" };
+    let label = if expanded {
+        th.tr("Hide details")
+    } else {
+        th.tr("Show details")
+    };
     let details =
         super::items::quiet(th, key.clone(), label, label).on_press(move |s: &mut State| s.toggle(&key));
     Some(

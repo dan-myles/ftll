@@ -27,6 +27,11 @@
 //! - [`onboarding`]: the first run, and Settings' "Set up again".
 //! - [`scenes`]: named states for headless snapshots.
 
+// Device-local interface language (N1).
+#[macro_use]
+mod i18n;
+use i18n::Translate;
+
 // N2: announcements, the window title, F6 regions.
 pub mod a11y;
 pub mod app;
@@ -202,6 +207,7 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
     let remembered = read(ftll_client::userdata::WINDOW)
         .map(|text| keys::Remembered::parse(&text))
         .unwrap_or_default();
+    i18n::native::install(remembered.language);
     let placement = remembered.placement;
     let scheme = remembered.scheme;
     let mut notifier = platform.notifier;
@@ -235,7 +241,7 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
                 s.keys.files = Some(Arc::new(UserFiles(ftll_client::userdata::Writer::start())));
                 // Settings and providers
                 s.load_device_settings(device);
-                s.keys.app = Some(app);
+                s.register_window(app);
                 s.notify.sink = notifier;
                 s.speech.sink = speech;
                 keys::menu::sync(s);
@@ -291,7 +297,13 @@ fn connect(handle: &AppHandle<State>, config: ClientConfig) {
     });
     handle.update(move |s: &mut State, _| match device {
         Ok(device) => s.device = Some(Arc::new(device)),
-        Err(error) => s.notice = Some(format!("Could not start the file reader: {error}")),
+        Err(error) => {
+            s.notice = Some(localized!(
+                s,
+                "Could not start the file reader: {error}",
+                "No se pudo iniciar el lector de archivos: {error}"
+            ))
+        }
     });
     // Fleet UI: the connection can move to another commander, so it is the host's to restart.
     let host = Host(Arc::new(Inner {
@@ -357,7 +369,13 @@ impl Inner {
             s.windows.connect(window_config);
             match started {
                 Ok(client) => s.outbox = Some(Arc::new(client)),
-                Err(error) => s.notice = Some(format!("Could not connect: {error}")),
+                Err(error) => {
+                    s.notice = Some(localized!(
+                        s,
+                        "Could not connect: {error}",
+                        "No se pudo conectar: {error}"
+                    ))
+                }
             }
         });
     }
@@ -395,7 +413,11 @@ impl machines::Connector for Host {
                 && let Err(error) = ftll_client::remote::forget(&dir)
             {
                 inner.handle.update(move |s: &mut State, _| {
-                    s.notice = Some(format!("Could not forget the other commander: {error}"));
+                    s.notice = Some(localized!(
+                        s,
+                        "Could not forget the other commander: {error}",
+                        "No se pudo olvidar el otro coordinador: {error}"
+                    ));
                 });
             }
             inner.set_remote(None);

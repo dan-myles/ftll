@@ -2,6 +2,7 @@
 //! person reading the chat gets one quiet line: what woke it and when, with a disclosure when it
 //! woke for several events. It never runs past the column.
 
+use crate::i18n::Translate;
 use ftll_protocol::hub::parse_wake;
 use ftll_protocol::{TurnItem, TurnItemBody};
 use rune::{El, col, el, row};
@@ -31,12 +32,12 @@ pub fn item(item: &TurnItem, s: &State, th: &Theme) -> Option<El> {
     };
     let many = wake.events.len() > 1 || folded.is_some();
     let mut words = match wake.events.as_slice() {
-        [] => "Woke".to_owned(),
-        [one] => format!("Woke: {one}"),
-        all => format!("Woke for {} events", all.len()),
+        [] => th.tr("Woke").to_owned(),
+        [one] => localized!(th, "Woke: {one}", "Se activó: {one}"),
+        all => localized!(th, "Woke for {} events", "Se activó por {} eventos", all.len()),
     };
     if wake.rotation {
-        words = format!("Fresh session. {words}");
+        words = localized!(th, "Fresh session. {words}", "Sesión nueva. {words}");
     }
     let when = item.started_at.map(|at| ago(s.sidebar.now(), at));
     // Hub finish (H11): a folded turn says it was handled without you.

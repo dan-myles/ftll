@@ -6,6 +6,7 @@
 //! blocks named, not spelled out) and turns into Stop while it reads. The composer has Dictate,
 //! which focuses the field and then asks the host to start dictating into it.
 
+use crate::i18n::Translate;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -81,7 +82,7 @@ pub struct SpeechUi {
 
 /// `markdown` as words to say: fences named rather than read symbol by symbol, link targets,
 /// emphasis marks, headings' hashes and table rules left out.
-pub fn plain(markdown: &str) -> String {
+pub fn plain(locale: crate::theme::Language, markdown: &str) -> String {
     let mut out = String::new();
     let mut fence: Option<String> = None;
     let mut formula = false;
@@ -111,9 +112,9 @@ pub fn plain(markdown: &str) -> String {
             let run: String = trimmed.chars().take_while(|c| *c == mark).collect();
             let language = trimmed[run.len()..].split_whitespace().next().unwrap_or("");
             if language.is_empty() {
-                out.push_str("A code block.");
+                out.push_str(locale.tr("A code block."));
             } else {
-                out.push_str("A code block in ");
+                out.push_str(locale.tr("A code block in "));
                 out.push_str(language);
                 out.push('.');
             }
@@ -249,9 +250,9 @@ impl State {
             })
             .collect::<Vec<_>>()
             .join("\n\n");
-        let words = plain(&reply);
+        let words = plain(self.language(), &reply);
         if words.is_empty() {
-            self.transcript.toast = Some("This turn has no reply to read".into());
+            self.transcript.toast = Some(self.tr("This turn has no reply to read").into());
             return;
         }
         sink.speak(&words);
@@ -298,9 +299,9 @@ pub fn read_button(s: &State, th: &Theme, run: &RunId) -> Option<El> {
     s.speech.sink.as_ref()?;
     let reading = s.speech.reading.as_ref() == Some(run);
     let (glyph, label) = if reading {
-        (&icon::STOP, "Stop reading")
+        (&icon::STOP, th.tr("Stop reading"))
     } else {
-        (&icon::VOLUME_2, "Read aloud")
+        (&icon::VOLUME_2, th.tr("Read aloud"))
     };
     let run = run.clone();
     Some(
@@ -318,8 +319,8 @@ pub fn dictate_button(s: &State, th: &Theme) -> Option<El> {
             row()
                 .key("dictate")
                 .role("button")
-                .label("Dictate")
-                .help("Dictate")
+                .label(th.tr("Dictate"))
+                .help(th.tr("Dictate"))
                 .hit()
                 .focusable(true)
                 .size(size::PILL, size::PILL)

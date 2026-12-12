@@ -11,6 +11,7 @@
 //! "Show or hide the right panel" reopens, and the width the user dragged its left edge to.
 //! Next and previous tab move through the tabs the thread has.
 
+use crate::i18n::Translate;
 use rune::{Drag, El, Phase, Tx};
 
 use crate::app::State;
@@ -168,7 +169,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
     let grip = rune::el()
         .key("panel-grip")
         .role("separator")
-        .label("Drag to resize the panel")
+        .label(th.tr("Drag to resize the panel"))
         .absolute(0.0, 0.0)
         .w(GRIP)
         .h_full()
@@ -182,7 +183,14 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
 /// Close, a hairline, then the open tab's body.
 pub fn shell(s: &State, th: &Theme, width: f32) -> El {
     let tabs = crate::git::panel::tabs(s);
-    let specs: Vec<PanelTab> = tabs.iter().map(|t| spec(*t)).collect();
+    let specs: Vec<PanelTab> = tabs
+        .iter()
+        .map(|t| {
+            let mut tab = spec(*t);
+            tab.name = th.tr(tab.name);
+            tab
+        })
+        .collect();
     let on = tabs.iter().position(|t| *t == s.git.tab).unwrap_or(0);
     // Narrow, the tabs keep their icons and drop their names.
     let compact = width < parts::PANEL_TABS_FULL;
@@ -190,7 +198,7 @@ pub fn shell(s: &State, th: &Theme, width: f32) -> El {
         let target = tabs[n];
         tab.on_press(move |s: &mut State| s.git.tab = target)
     });
-    let close = parts::icon_button(th, &icon::X, "Close the panel, ⌘D")
+    let close = parts::icon_button(th, &icon::X, th.tr("Close the panel, ⌘D"))
         .key("panel-close")
         .on_press(|s: &mut State| s.git.open = false);
     // terminal: its own actions in the head, and its body.

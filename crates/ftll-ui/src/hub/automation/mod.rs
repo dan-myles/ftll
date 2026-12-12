@@ -10,6 +10,7 @@
 //! - [`view`]: the screen, its rows and the editor.
 //! - [`scenes`]: the list, the editor, and a paused automation.
 
+use crate::i18n::Translate;
 pub mod scenes;
 pub mod view;
 
@@ -291,10 +292,16 @@ impl Editor {
     }
 
     /// The draft the fields make, or what is missing.
-    pub fn draft(&self, keep: Option<&Automation>) -> Result<Draft, String> {
+    pub fn draft(
+        &self,
+        language: crate::theme::Language,
+        keep: Option<&Automation>,
+    ) -> Result<Draft, String> {
         let trigger = match self.when {
             When::Schedule => Trigger::Schedule {
-                schedule: self.schedule().ok_or("Say how often, as a whole number.")?,
+                schedule: self
+                    .schedule()
+                    .ok_or(language.tr("Say how often, as a whole number."))?,
             },
             When::ThreadFinished => Trigger::ThreadFinished {
                 ending: self.ending,
@@ -437,7 +444,10 @@ impl State {
     /// Opens the editor for a new automation.
     pub fn new_automation(&mut self) {
         let Some(project) = self.automation_project() else {
-            self.hub.automations.error = Some("Add a project first: an automation belongs to one.".into());
+            self.hub.automations.error = Some(
+                self.tr("Add a project first: an automation belongs to one.")
+                    .into(),
+            );
             return;
         };
         if !self.hub.automations.open {
@@ -480,7 +490,7 @@ impl State {
             .editing
             .as_ref()
             .and_then(|id| self.store.automations.get(id));
-        let draft = match editor.draft(keep) {
+        let draft = match editor.draft(self.language(), keep) {
             Ok(draft) => draft,
             Err(error) => {
                 if let Some(editor) = &mut self.hub.automations.editor {
@@ -543,6 +553,7 @@ impl State {
     /// Answers to the screen's requests. Each is bound to the request that asked: a preview for
     /// a schedule since edited, or for an editor since closed, is dropped.
     pub(crate) fn automations_update(&mut self, update: &Update) {
+        let language = self.keys.remembered.language;
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error)),
@@ -560,7 +571,11 @@ impl State {
                 }
                 editor.preview = Some(match outcome {
                     Ok(Reply::Automation(auto::Reply::Preview { preview })) => Ok(preview.clone()),
-                    Ok(other) => Err(format!("The commander answered {other:?}.")),
+                    Ok(other) => Err(localized!(
+                        language,
+                        "The commander answered {other:?}.",
+                        "El coordinador respondió {other:?}."
+                    )),
                     Err(error) => Err(sentence(&error.message)),
                 });
             }
@@ -640,16 +655,16 @@ pub fn poll(s: &mut State) -> bool {
 pub fn action_words(s: &State, action: &Action) -> String {
     match action {
         Action::StartThread { template } => match &template.machine {
-            Some(machine) => format!("starts a thread on {machine}"),
-            None => "starts a thread".into(),
+            Some(machine) => localized!(s, "starts a thread on {machine}", "inicia un hilo en {machine}"),
+            None => s.tr("starts a thread").into(),
         },
-        Action::WakeSwarm { captain: None, .. } => "wakes the swarm".into(),
+        Action::WakeSwarm { captain: None, .. } => s.tr("wakes the swarm").into(),
         Action::WakeSwarm {
             captain: Some(captain),
             ..
         } => match s.captain(captain) {
-            Some(found) => format!("wakes {}", found.name),
-            None => "wakes a named swarm".into(),
+            Some(found) => localized!(s, "wakes {}", "activa {}", found.name),
+            None => s.tr("wakes a named swarm").into(),
         },
         Action::ContinueThread { thread, .. } => {
             let title = s
@@ -658,14 +673,14 @@ pub fn action_words(s: &State, action: &Action) -> String {
                 .thread(thread)
                 .map(|t| t.title.clone())
                 .filter(|t| !t.trim().is_empty())
-                .unwrap_or_else(|| "its thread".into());
-            format!("continues {title}")
+                .unwrap_or_else(|| s.tr("its thread").into());
+            localized!(s, "continues {title}", "continúa {title}")
         }
         // Batches (H10)
         Action::LaunchSwarm(batch) => match (&batch.items_from, batch.items.len()) {
-            (Some(_), _) => "starts a batch from the webhook's items".into(),
-            (None, 1) => "starts a batch of 1".into(),
-            (None, n) => format!("starts a batch of {n}"),
+            (Some(_), _) => s.tr("starts a batch from the webhook's items").into(),
+            (None, 1) => s.tr("starts a batch of 1").into(),
+            (None, n) => localized!(s, "starts a batch of {n}", "inicia un lote de {n}"),
         },
     }
 }

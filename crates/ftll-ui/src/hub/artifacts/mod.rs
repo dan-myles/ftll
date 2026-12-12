@@ -18,6 +18,7 @@
 //! Nothing here touches a disk: pictures come as blobs from the commander and decode off the UI
 //! thread.
 
+use crate::i18n::Translate;
 pub mod json;
 pub mod scenes;
 #[cfg(test)]
@@ -609,8 +610,10 @@ impl State {
             return;
         };
         if self.store.shell.thread(&reference.thread).is_none() {
-            self.hub.artifacts.error =
-                Some("The thread that published this is gone, so its checkout can't be opened.".into());
+            self.hub.artifacts.error = Some(
+                self.tr("The thread that published this is gone, so its checkout can't be opened.")
+                    .into(),
+            );
             return;
         }
         self.select(reference.thread.clone());
@@ -619,6 +622,7 @@ impl State {
 
     /// Replies to `artifact.*`.
     pub(crate) fn artifacts_update(&mut self, update: &Update) {
+        let language = self.keys.remembered.language;
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error)),
@@ -763,7 +767,7 @@ impl State {
                             panel.expires = *expires;
                         }
                         Err(e) => panel.error = Some(e.message.clone()),
-                        _ => panel.error = Some("Could not check the link.".into()),
+                        _ => panel.error = Some(language.tr("Could not check the link.").into()),
                     }
                 }
             }
@@ -771,8 +775,12 @@ impl State {
                 self.hub.artifacts.opening = Some(url.clone());
             }
             (Asked::Open, Err(error)) => {
-                self.hub.artifacts.error =
-                    Some(format!("Couldn't open it in the browser: {}", error.message));
+                self.hub.artifacts.error = Some(localized!(
+                    language,
+                    "Couldn't open it in the browser: {}",
+                    "No se pudo abrir en el navegador: {}",
+                    error.message
+                ));
             }
             _ => {}
         }
@@ -784,7 +792,7 @@ impl State {
         let Some(receiver) = receiver else {
             self.hub.artifacts.pictures.insert(
                 key,
-                Picture::Failed("this connection can't fetch pictures".into()),
+                Picture::Failed(self.tr("this connection can't fetch pictures").into()),
             );
             return;
         };
@@ -874,7 +882,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 height,
                 scale,
             },
-            (Ok(_), None) => Picture::Failed("pictures can't be shown here".into()),
+            (Ok(_), None) => Picture::Failed(s.tr("pictures can't be shown here").into()),
             (Err(why), _) => Picture::Failed(why),
         };
         s.hub.artifacts.pictures.insert(key, picture);
@@ -893,7 +901,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if let Some(url) = s.hub.artifacts.opening.take()
         && tx.open_url(&url).is_err()
     {
-        s.hub.artifacts.error = Some("Couldn't open the browser.".into());
+        s.hub.artifacts.error = Some(s.tr("Couldn't open the browser.").into());
         changed = true;
     }
     changed

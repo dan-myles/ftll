@@ -2,6 +2,7 @@
 //! the daemon for more. Every user action is a method here, so views stay declarative and tests
 //! drive the same paths the buttons do.
 
+use crate::i18n::Translate;
 use std::sync::Arc;
 
 use ftll_client::{Device, Outbox, Store, ThreadView, Update};
@@ -278,7 +279,7 @@ impl State {
                 Some(outbox.send(command))
             }
             None => {
-                self.notice = Some("Not connected to this machine yet.".into());
+                self.notice = Some(self.tr("Not connected to this machine yet.").into());
                 None
             }
         }

@@ -1,6 +1,7 @@
 //! Organizing threads beyond the sidebar's shelves (N1): a snooze until a time the user types,
 //! and what a thread's Copy menu copies (its link, ID, folder and branch).
 
+use crate::i18n::Translate;
 pub mod identity;
 pub mod import;
 pub mod relocate;
@@ -223,7 +224,11 @@ impl State {
         let dialog = self.organize.snooze.as_ref()?;
         let zone = self.organize.zone.as_ref()?;
         let now = self.organize_now();
-        Some(when::parse(&dialog.field.text, now, zone).map(|at| (at, when::describe(at, now, zone))))
+        Some(
+            when::parse(&dialog.field.text, now, zone)
+                .map(|at| (at, when::describe(self.language(), at, now, zone)))
+                .map_err(|msg| self.tr(msg).to_owned()),
+        )
     }
 
     /// Snoozes the dialog's thread until the time typed, if it reads as one.
@@ -266,9 +271,14 @@ impl State {
         match &self.device {
             Some(device) => {
                 device.install_cli();
-                self.notice = Some("Installing the ftll command…".into());
+                self.notice = Some(self.tr("Installing the ftll command…").into());
             }
-            None => self.notice = Some("This app can't install the ftll command from here.".into()),
+            None => {
+                self.notice = Some(
+                    self.tr("This app can't install the ftll command from here.")
+                        .into(),
+                )
+            }
         }
     }
 

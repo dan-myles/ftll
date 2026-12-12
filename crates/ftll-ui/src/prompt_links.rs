@@ -8,6 +8,7 @@
 //!
 //! Copy prompt link (⌘K) makes one from the open thread's draft.
 
+use crate::i18n::Translate;
 use ftll_protocol::{ProjectId, RequestId};
 use rune::Tx;
 
@@ -30,6 +31,10 @@ pub enum Pending {
 
 /// Reads the part of a link after `ftll://new`: `?prompt=…&project=…`, percent-encoded.
 pub fn parse(rest: &str) -> Result<PromptLink, String> {
+    parse_in(crate::theme::Language::English, rest)
+}
+
+pub(crate) fn parse_in(language: crate::theme::Language, rest: &str) -> Result<PromptLink, String> {
     let query = rest
         .strip_prefix('/')
         .unwrap_or(rest)
@@ -39,33 +44,37 @@ pub fn parse(rest: &str) -> Result<PromptLink, String> {
     let mut project = None;
     for pair in query.split('&').filter(|p| !p.is_empty()) {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        let value = decode(value).ok_or("That prompt link isn't encoded properly.")?;
+        let value = decode(value).ok_or(language.tr("That prompt link isn't encoded properly."))?;
         match key {
             "prompt" if prompt.is_none() => prompt = Some(value),
             "project" if project.is_none() => project = Some(value),
-            "prompt" | "project" => return Err("This link repeats a prompt or project.".into()),
+            "prompt" | "project" => return Err(language.tr("This link repeats a prompt or project.").into()),
             // Unknown keys are left alone, so later links still open here.
             _ => {}
         }
     }
     let prompt = prompt
         .filter(|p| !p.trim().is_empty())
-        .ok_or("That prompt link has no prompt.")?;
+        .ok_or(language.tr("That prompt link has no prompt."))?;
     if prompt.chars().count() > ftll_protocol::composer::MAX_PROMPT_CHARS {
-        return Err("That prompt link's prompt is longer than a message can be.".into());
+        return Err(language
+            .tr("That prompt link's prompt is longer than a message can be.")
+            .into());
     }
     if prompt
         .chars()
         .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
     {
-        return Err("This prompt contains unsupported control characters.".into());
+        return Err(language
+            .tr("This prompt contains unsupported control characters.")
+            .into());
     }
     let project = project.map(|p| p.trim().to_owned()).filter(|p| !p.is_empty());
     if project
         .as_ref()
         .is_some_and(|p| p.len() > 256 || p.chars().any(char::is_control))
     {
-        return Err("This link has an invalid project name.".into());
+        return Err(language.tr("This link has an invalid project name.").into());
     }
     Ok(PromptLink { prompt, project })
 }
@@ -141,13 +150,15 @@ impl State {
                 Some(exact.id.clone())
             } else if let Some(found) = by_name.next() {
                 if by_name.next().is_some() {
-                    self.notice =
-                        Some("Several projects share this name. Use the project ID in the link.".into());
+                    self.notice = Some(
+                        self.tr("Several projects share this name. Use the project ID in the link.")
+                            .into(),
+                    );
                     return true;
                 }
                 Some(found.id.clone())
             } else {
-                self.notice = Some("This commander doesn't have the linked project.".into());
+                self.notice = Some(self.tr("This commander doesn't have the linked project.").into());
                 return true;
             }
         } else {
@@ -167,7 +178,7 @@ impl State {
         } else if self.opening() != before {
             self.bind_prompt(link.prompt);
         } else if self.notice.is_none() {
-            self.notice = Some("Add a project before opening a prompt link.".into());
+            self.notice = Some(self.tr("Add a project before opening a prompt link.").into());
         }
         true
     }
@@ -184,7 +195,10 @@ impl State {
                 self.composer.set_draft(prompt);
                 self.composer.draft.focused = true;
             } else {
-                self.notice = Some("The linked thread already has a draft. Your draft is unchanged.".into());
+                self.notice = Some(
+                    self.tr("The linked thread already has a draft. Your draft is unchanged.")
+                        .into(),
+                );
             }
         }
     }
@@ -198,20 +212,20 @@ impl State {
             .and_then(|id| self.store.shell.thread(id))
             .map(|t| t.project.clone());
         let Some(project) = project.filter(|_| !text.trim().is_empty()) else {
-            self.transcript.toast = Some("Write a prompt first, then copy its link".into());
+            self.transcript.toast = Some(self.tr("Write a prompt first, then copy its link").into());
             return;
         };
         if text.len() > crate::links::MAX_LINK {
-            self.transcript.toast = Some("This draft is too long for a link".into());
+            self.transcript.toast = Some(self.tr("This draft is too long for a link").into());
             return;
         }
         let url = link(&project, text);
-        if let Err(reason) = crate::links::parse(&url) {
+        if let Err(reason) = crate::links::parse_in(self.language(), &url) {
             self.transcript.toast = Some(reason);
             return;
         }
         tx.copy(url);
-        self.transcript.toast = Some("Copied a prompt link".into());
+        self.transcript.toast = Some(self.tr("Copied a prompt link").into());
     }
 }
 

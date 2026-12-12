@@ -6,6 +6,7 @@
 //! - `trust`: the choice about a project with OpenCode config of its own.
 //! - `keys`: shortcuts while a request waits or the picker is open.
 
+use crate::i18n::Translate;
 mod card;
 // Agent questions (U6)
 mod files;
@@ -207,8 +208,8 @@ fn active_question(questions: &[Question], draft: Option<&Draft>) -> Option<usiz
 /// bar shows it beside the title while the agent waits on the user.
 pub fn waiting_label(s: &State) -> Option<String> {
     let label = match s.thread()?.thread.status {
-        ThreadStatus::NeedsApproval => "Needs approval",
-        ThreadStatus::NeedsInput => "Needs your answer",
+        ThreadStatus::NeedsApproval => s.tr("Needs approval"),
+        ThreadStatus::NeedsInput => s.tr("Needs your answer"),
         _ => return None,
     };
     let count = s.pending().count();
@@ -382,7 +383,7 @@ impl State {
         };
         // Agent questions (U6): the files go with the answer, so it waits for them.
         if self.approvals.reads.waiting(&request) {
-            self.notice = Some("Wait for the files to be read, then submit.".into());
+            self.notice = Some(self.tr("Wait for the files to be read, then submit.").into());
             return;
         }
         let draft = self.approvals.drafts.get(&request);

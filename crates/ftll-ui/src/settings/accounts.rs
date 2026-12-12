@@ -12,6 +12,7 @@
 //!
 //! Every answer is bound to the request that asked; a late one for a closed sheet is dropped.
 
+use crate::i18n::Translate;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ftll_client::Update;
@@ -298,7 +299,10 @@ impl State {
             return None;
         }
         let Some(id) = self.send(Command::Account(command)) else {
-            let notice = self.notice.take().unwrap_or_else(|| "Not connected yet.".into());
+            let notice = self
+                .notice
+                .take()
+                .unwrap_or_else(|| self.tr("Not connected yet.").into());
             self.set_account_error(&asked, notice);
             return None;
         };
@@ -438,7 +442,7 @@ impl State {
     fn need_provider(&mut self) -> Option<String> {
         let provider = self.settings.accounts.provider.clone();
         if provider.is_none() {
-            self.settings.accounts.sheet_error = Some("Choose a provider first.".into());
+            self.settings.accounts.sheet_error = Some(self.tr("Choose a provider first.").into());
         }
         provider
     }
@@ -446,12 +450,13 @@ impl State {
     /// Sends the key typed for the chosen provider, and wipes the field at once: if the commander
     /// refuses it, it is pasted again.
     pub fn add_account_key(&mut self) {
+        let language = self.keys.remembered.language;
         let Some(integration) = self.need_provider() else {
             return;
         };
         let a = &mut self.settings.accounts;
         if a.key.text.trim().is_empty() {
-            a.sheet_error = Some("Paste the key first.".into());
+            a.sheet_error = Some(language.tr("Paste the key first.").into());
             return;
         }
         let key = Secret::new(a.key.text.trim());
@@ -470,6 +475,7 @@ impl State {
     }
 
     pub fn add_account_endpoint(&mut self) {
+        let language = self.keys.remembered.language;
         let a = &mut self.settings.accounts;
         let name = a.endpoint_name.text.trim().to_owned();
         let models = a
@@ -493,7 +499,7 @@ impl State {
             return;
         }
         if a.key.text.trim().is_empty() {
-            a.sheet_error = Some("Paste the endpoint's key first.".into());
+            a.sheet_error = Some(language.tr("Paste the endpoint's key first.").into());
             return;
         }
         let key = Secret::new(a.key.text.trim());
@@ -520,8 +526,10 @@ impl State {
                         .and_then(|m| m.id.clone())
                 });
                 let Some(method) = method else {
-                    self.settings.accounts.error = Some(format!(
+                    self.settings.accounts.error = Some(localized!(
+                        self,
                         "{} has no sign-in FTLL can start. Add a key instead.",
+                        "FTLL no puede iniciar sesión en {}. Añade una clave.",
                         provider_name(self, &account.integration)
                     ));
                     return;
@@ -533,8 +541,10 @@ impl State {
                     return;
                 };
                 let Some(method) = chosen_method(self).cloned() else {
-                    self.settings.accounts.sheet_error =
-                        Some("This provider has no sign-in FTLL can start. Paste a key instead.".into());
+                    self.settings.accounts.sheet_error = Some(
+                        self.tr("This provider has no sign-in FTLL can start. Paste a key instead.")
+                            .into(),
+                    );
                     return;
                 };
                 let a = &self.settings.accounts;
@@ -543,7 +553,12 @@ impl State {
                     .iter()
                     .find(|q| q.required && a.answers.get(&q.key).is_none_or(|t| t.text.trim().is_empty()))
                 {
-                    self.settings.accounts.sheet_error = Some(format!("Answer “{}” first.", missing.title));
+                    self.settings.accounts.sheet_error = Some(localized!(
+                        self,
+                        "Answer “{}” first.",
+                        "Responde primero a «{}».",
+                        missing.title
+                    ));
                     return;
                 }
                 let answers = asked
@@ -593,11 +608,11 @@ impl State {
     pub fn import_accounts(&mut self) {
         let a = &self.settings.accounts;
         let Some(machine) = a.import_from.clone() else {
-            self.settings.accounts.sheet_error = Some("Choose a machine first.".into());
+            self.settings.accounts.sheet_error = Some(self.tr("Choose a machine first.").into());
             return;
         };
         if a.picked.is_empty() {
-            self.settings.accounts.sheet_error = Some("Choose what to import first.".into());
+            self.settings.accounts.sheet_error = Some(self.tr("Choose what to import first.").into());
             return;
         }
         let command = credential::Command::Import {
@@ -855,8 +870,8 @@ pub fn summary(s: &State, account: &Account) -> String {
     if account.label != provider_name(s, &account.integration) {
         parts.push(account.label.clone());
     }
-    parts.push(kind_noun(account.kind).to_owned());
-    parts.push(state_words(account).to_owned());
+    parts.push(s.tr(kind_noun(account.kind)).to_owned());
+    parts.push(s.tr(state_words(account)).to_owned());
     parts.extend(model_of(s, account));
     let line = parts.join(", ");
     let mut chars = line.chars();

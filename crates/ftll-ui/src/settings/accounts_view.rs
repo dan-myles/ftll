@@ -3,6 +3,7 @@
 //! what the user can do with it. The add sheet's body is also onboarding's "Connect an account"
 //! step ([`add_body`] with `inline`).
 
+use crate::i18n::Translate;
 use ftll_protocol::credential::{Account, Applied, Kind, Scope, State as Standing, Where};
 use ftll_protocol::provider::Provider;
 use rune::{El, TextEdit, col, el, row, text_input};
@@ -29,27 +30,27 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             .gap(space::X2)
             .center_y()
             .child(
-                theme::button(th, "account-add", "Add account", Tone::Secondary)
+                theme::button(th, "account-add", th.tr("Add account"), Tone::Secondary)
                     .on_press(|s: &mut State| s.add_account(Path::SignIn, None)),
             )
             .child(
-                theme::button(th, "account-import", "Import from a machine", Tone::Quiet)
+                theme::button(th, "account-import", th.tr("Import from a machine"), Tone::Quiet)
                     .on_press(|s: &mut State| s.add_account(Path::Import, None)),
             ),
     );
     let Some(list) = &a.list else {
         let words = if a.loading.is_some() {
-            "Asking the commander"
+            th.tr("Asking the commander")
         } else {
-            "The commander hasn't answered"
+            th.tr("The commander hasn't answered")
         };
         out.push(super::view::card(
             th,
-            "Accounts",
+            th.tr("Accounts"),
             vec![super::view::action_row(
                 th,
                 words,
-                "Accounts show once it answers.",
+                th.tr("Accounts show once it answers."),
                 el(),
             )],
         ));
@@ -58,11 +59,13 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
     if list.is_empty() {
         out.push(super::view::card(
             th,
-            "Accounts",
+            th.tr("Accounts"),
             vec![super::view::action_row(
                 th,
-                "No accounts yet",
-                "Sign in with a subscription, paste a key or connect an endpoint. Every machine gets it.",
+                th.tr("No accounts yet"),
+                th.tr(
+                    "Sign in with a subscription, paste a key or connect an endpoint. Every machine gets it.",
+                ),
                 el(),
             )],
         ));
@@ -103,46 +106,55 @@ pub fn first_model_line(th: &Theme, line: String) -> El {
 }
 
 /// What an account's state says, and its mark: amber only when it waits on the user.
-fn standing(account: &Account) -> (Option<Status>, Option<String>) {
+fn standing(th: &Theme, account: &Account) -> (Option<Status>, Option<String>) {
     match &account.state {
         Standing::Ok => (None, None),
         Standing::Expiring => (
             None,
-            Some("Its login expires soon; a machine will refresh it.".into()),
+            Some(th.tr("Its login expires soon; a machine will refresh it.").into()),
         ),
         Standing::NeedsSignIn { reason } => (
             Some(Status::Waiting),
             Some(if reason.is_empty() {
-                "Needs signing in again.".into()
+                th.tr("Needs signing in again.").into()
             } else {
                 acc::sentence(reason)
             }),
         ),
         Standing::Rejected { reason } => (
             Some(Status::Failed),
-            Some(format!("The provider refused it: {}", acc::clause(reason))),
+            Some(localized!(
+                th,
+                "The provider refused it: {}",
+                "El proveedor ha rechazado la solicitud: {}",
+                acc::clause(reason)
+            )),
         ),
     }
 }
 
 fn account_row(s: &State, th: &Theme, a: &Account) -> El {
     let id = a.id.clone();
-    let (mark, said) = standing(a);
-    let mut meta = vec![acc::kind_words(a.kind).to_owned()];
+    let (mark, said) = standing(th, a);
+    let mut meta = vec![th.tr(acc::kind_words(a.kind)).to_owned()];
     if let Some(endpoint) = &a.endpoint {
         meta.push(endpoint.base_url.clone());
     }
     if let (Some(now), Some(used)) = (s.sidebar.clock, a.last_used_at) {
-        meta.push(format!("used {} ago", crate::machines::ago(now, used)));
+        meta.push(localized!(
+            th,
+            "used {} ago",
+            "se usó hace {}",
+            crate::machines::ago(th.language, now, used)
+        ));
     }
-    let title =
-        row()
-            .gap(space::X2)
-            .center_y()
-            .child(text::line(th, &a.label, text::UI_STRONG).color(th.ink))
-            .children(a.active.then(|| {
-                parts::chip(th, "Active", false, Look::Rest).key(format!("account-active-{}", a.id))
-            }));
+    let title = row()
+        .gap(space::X2)
+        .center_y()
+        .child(text::line(th, &a.label, text::UI_STRONG).color(th.ink))
+        .children(a.active.then(|| {
+            parts::chip(th, th.tr("Active"), false, Look::Rest).key(format!("account-active-{}", a.id))
+        }));
     let machines = row()
         .key(format!("account-machines-{}", a.id))
         .flex_wrap()
@@ -156,11 +168,11 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
             };
             let mut name = crate::machines::name_of(s, &m.machine);
             if m.active && !a.active {
-                name.push_str(", active here");
+                name.push_str(th.tr(", active here"));
             }
             row()
                 .key(format!("account-on-{}-{}", a.id, m.machine))
-                .label(format!("{name}: {}", applied_words(&m.applied)))
+                .label(format!("{name}: {}", applied_words(th, &m.applied)))
                 .gap(space::X1)
                 .center_y()
                 .child(parts::mark(th, status))
@@ -170,8 +182,10 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
         Applied::Failed { reason } => Some(
             text::para(
                 th,
-                format!(
+                localized!(
+                    th,
                     "{} couldn't take it: {}",
+                    "{} no pudo recibirla: {}",
                     crate::machines::name_of(s, &m.machine),
                     acc::clause(reason)
                 ),
@@ -187,7 +201,7 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
         theme::button(
             th,
             &format!("account-again-{}", a.id),
-            "Sign in again",
+            th.tr("Sign in again"),
             Tone::Secondary,
         )
         .on_press(move |s: &mut State| s.start_account_sign_in(Some(id.clone())))
@@ -197,7 +211,7 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
         theme::button(
             th,
             &format!("account-activate-{}", a.id),
-            "Make active",
+            th.tr("Make active"),
             Tone::Quiet,
         )
         .on_press(move |s: &mut State| s.activate_account(&id, Where::Everywhere))
@@ -208,8 +222,13 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
         .children(again)
         .children(activate)
         .child(
-            theme::button(th, &format!("account-manage-{}", a.id), "Manage", Tone::Quiet)
-                .on_press(move |s: &mut State| s.manage_account(&id)),
+            theme::button(
+                th,
+                &format!("account-manage-{}", a.id),
+                th.tr("Manage"),
+                Tone::Quiet,
+            )
+            .on_press(move |s: &mut State| s.manage_account(&id)),
         );
     // The name line carries the actions; what is said of it runs the card's width below.
     let head = row()
@@ -251,11 +270,11 @@ fn account_row(s: &State, th: &Theme, a: &Account) -> El {
         .child(details)
 }
 
-fn applied_words(applied: &Applied) -> String {
+fn applied_words(th: &Theme, applied: &Applied) -> String {
     match applied {
-        Applied::Applied => "has it".into(),
-        Applied::Pending => "on its way".into(),
-        Applied::Failed { reason } => format!("failed, {reason}"),
+        Applied::Applied => th.tr("has it").into(),
+        Applied::Pending => th.tr("on its way").into(),
+        Applied::Failed { reason } => localized!(th, "failed, {reason}", "error, {reason}"),
     }
 }
 
@@ -289,8 +308,8 @@ fn labelled(th: &Theme, name: &str, input: El) -> El {
 fn key_field(th: &Theme, edit: &TextEdit, placeholder: &str) -> El {
     labelled(
         th,
-        "Key",
-        field(th, edit, "account-key", "Key", placeholder, true)
+        th.tr("Key"),
+        field(th, edit, "account-key", th.tr("Key"), placeholder, true)
             .secure()
             .on_edit(|s: &mut State| &mut s.settings.accounts.key)
             .on_submit(|s: &mut State, _| s.submit_account_sheet()),
@@ -375,7 +394,7 @@ fn provider_picker(s: &State, th: &Theme, path: Path) -> El {
     if let Some(id) = &a.provider {
         return labelled(
             th,
-            "Provider",
+            th.tr("Provider"),
             row()
                 .key("account-provider")
                 .w_full()
@@ -389,7 +408,7 @@ fn provider_picker(s: &State, th: &Theme, path: Path) -> El {
                         .shrink(),
                 )
                 .child(
-                    theme::button(th, "account-provider-change", "Change", Tone::Quiet)
+                    theme::button(th, "account-provider-change", th.tr("Change"), Tone::Quiet)
                         .on_press(|s: &mut State| s.pick_account_provider(None)),
                 ),
         );
@@ -397,11 +416,11 @@ fn provider_picker(s: &State, th: &Theme, path: Path) -> El {
     let all = candidates(s, path);
     if s.settings.providers.catalog.is_none() {
         let words = if s.settings.providers.loading.is_some() {
-            "Asking OpenCode for its providers"
+            th.tr("Asking OpenCode for its providers")
         } else {
-            "OpenCode hasn't listed its providers"
+            th.tr("OpenCode hasn't listed its providers")
         };
-        return labelled(th, "Provider", parts::state(th, Status::Running, words));
+        return labelled(th, th.tr("Provider"), parts::state(th, Status::Running, words));
     }
     let filter = a.filter.text.trim().to_lowercase();
     let found: Vec<&Provider> = all
@@ -424,27 +443,36 @@ fn provider_picker(s: &State, th: &Theme, path: Path) -> El {
                 .on_press(move |s: &mut State| s.pick_account_provider(Some(&id)))
         }))
         .children((total > LISTED).then(|| {
-            text::line(th, format!("{} more; type to find one", total - LISTED), text::UI)
-                .color(th.ink3)
-                .px(space::X3)
-                .py(space::X1)
+            text::line(
+                th,
+                localized!(
+                    th,
+                    "{} more; type to find one",
+                    "{} más. Escribe para buscar",
+                    total - LISTED
+                ),
+                text::UI,
+            )
+            .color(th.ink3)
+            .px(space::X3)
+            .py(space::X1)
         }))
         .children((total == 0).then(|| {
-            text::line(th, "No provider matches", text::UI)
+            text::line(th, th.tr("No provider matches"), text::UI)
                 .color(th.ink3)
                 .px(space::X3)
                 .py(space::X1)
         }));
     labelled(
         th,
-        "Provider",
+        th.tr("Provider"),
         col().w_full().gap(space::X2).child(
             field(
                 th,
                 &a.filter,
                 "account-filter",
-                "Find a provider",
-                "Find a provider",
+                th.tr("Find a provider"),
+                th.tr("Find a provider"),
                 false,
             )
             .on_edit(|s: &mut State| &mut s.settings.accounts.filter),
@@ -467,7 +495,7 @@ fn sign_in_form(s: &State, th: &Theme) -> El {
     if methods.len() > 1 {
         body = body.child(labelled(
             th,
-            "How",
+            th.tr("How"),
             col()
                 .key("account-methods")
                 .role("radiogroup")
@@ -514,16 +542,15 @@ fn sign_in_form(s: &State, th: &Theme) -> El {
     }
     body.child(labelled(
         th,
-        "Name (optional)",
-        field(th, &a.label, "account-label", "Name", "Work, Personal", false)
+        th.tr("Name (optional)"),
+        field(th, &a.label, "account-label", th.tr("Name"), th.tr("Work, Personal"), false)
             .on_edit(|s: &mut State| &mut s.settings.accounts.label)
             .on_submit(|s: &mut State, _| s.submit_account_sheet()),
     ))
     .child(
         text::para(
             th,
-            format!(
-                "{} runs the sign-in in a browser. The login then goes to every machine.",
+            localized!(th, "{} runs the sign-in in a browser. The login then goes to every machine.", "{} abre el inicio de sesión en un navegador. Después se comparte la sesión con todos los equipos.",
                 home_words(s)
             ),
             text::UI,
@@ -535,8 +562,13 @@ fn sign_in_form(s: &State, th: &Theme) -> El {
 /// "OpenCode on studio", the machine that runs a sign-in.
 fn home_words(s: &State) -> String {
     match crate::machines::home(s) {
-        Some(home) => format!("OpenCode on {}", crate::machines::name_of(s, home)),
-        None => "OpenCode on the commander's machine".into(),
+        Some(home) => localized!(
+            s,
+            "OpenCode on {}",
+            "OpenCode en {}",
+            crate::machines::name_of(s, home)
+        ),
+        None => s.tr("OpenCode on the commander's machine").into(),
     }
 }
 
@@ -551,17 +583,16 @@ fn key_form(s: &State, th: &Theme) -> El {
         body = body
             .child(labelled(
                 th,
-                "Name (optional)",
-                field(th, &a.label, "account-label", "Name", &format!("{name} key"), false)
+                th.tr("Name (optional)"),
+                field(th, &a.label, "account-label", th.tr("Name"), &localized!(th, "{name} key", "Clave de {name}"), false)
                     .on_edit(|s: &mut State| &mut s.settings.accounts.label)
                     .on_submit(|s: &mut State, _| s.submit_account_sheet()),
             ))
-            .child(key_field(th, &a.key, &format!("Paste the {name} key")))
+            .child(key_field(th, &a.key, &localized!(th, "Paste the {name} key", "Pega la clave de {name}")))
             .child(
                 text::para(
                     th,
-                    format!(
-                        "A machine checks it with {name} before the commander keeps it. FTLL never shows it again."
+                    localized!(th, "A machine checks it with {name} before the commander keeps it. FTLL never shows it again.", "Un equipo comprobará la clave con {name} antes de guardarla en el coordinador. FTLL no volverá a mostrarla."
                     ),
                     text::UI,
                 )
@@ -580,40 +611,40 @@ fn endpoint_form(s: &State, th: &Theme) -> El {
         .gap(space::X4)
         .child(labelled(
             th,
-            "Name",
+            th.tr("Name"),
             field(
                 th,
                 &a.endpoint_name,
                 "endpoint-name",
-                "Name",
-                "Company gateway",
+                th.tr("Name"),
+                th.tr("Company gateway"),
                 false,
             )
             .on_edit(|s: &mut State| &mut s.settings.accounts.endpoint_name),
         ))
         .child(labelled(
             th,
-            "Base URL",
+            th.tr("Base URL"),
             field(
                 th,
                 &a.endpoint_url,
                 "endpoint-url",
-                "Base URL",
+                th.tr("Base URL"),
                 "https://gateway.example.com/v1",
                 true,
             )
             .on_edit(|s: &mut State| &mut s.settings.accounts.endpoint_url),
         ))
-        .child(key_field(th, &a.key, "Paste the endpoint's key"))
+        .child(key_field(th, &a.key, th.tr("Paste the endpoint's key")))
         .child(labelled(
             th,
-            "Models (optional)",
+            th.tr("Models (optional)"),
             field(
                 th,
                 &a.endpoint_models,
                 "endpoint-models",
-                "Models",
-                "Leave empty to ask the endpoint",
+                th.tr("Models"),
+                th.tr("Leave empty to ask the endpoint"),
                 true,
             )
             .on_edit(|s: &mut State| &mut s.settings.accounts.endpoint_models)
@@ -623,9 +654,14 @@ fn endpoint_form(s: &State, th: &Theme) -> El {
             text::para(
                 th,
                 if name.is_empty() {
-                    "Any OpenAI-compatible server: a gateway, a router or one on your network.".to_owned()
+                    th.tr("Any OpenAI-compatible server: a gateway, a router or one on your network.")
+                        .to_owned()
                 } else {
-                    format!("Agents name its models {id}/model.")
+                    localized!(
+                        th,
+                        "Agents name its models {id}/model.",
+                        "Los agentes usan {id}/modelo para sus modelos."
+                    )
                 },
                 text::UI,
             )
@@ -640,7 +676,7 @@ fn import_form(s: &State, th: &Theme) -> El {
     let from = col()
         .w_full()
         .gap(space::X1)
-        .child(text::label(th, "From").color(th.ink3))
+        .child(text::label(th, th.tr("From")).color(th.ink3))
         .child(
             row()
                 .key("import-machines")
@@ -659,7 +695,7 @@ fn import_form(s: &State, th: &Theme) -> El {
         return body.child(
             text::para(
                 th,
-                "Logins already in a machine's OpenCode come over as accounts every machine gets.",
+                th.tr("Logins already in a machine's OpenCode come over as accounts every machine gets."),
                 text::UI,
             )
             .color(th.ink3),
@@ -667,14 +703,20 @@ fn import_form(s: &State, th: &Theme) -> El {
     };
     let name = crate::machines::name_of(s, machine);
     body = match &a.local {
-        None if a.local_ask.is_some() => {
-            body.child(parts::state(th, Status::Running, &format!("Asking {name}")))
-        }
+        None if a.local_ask.is_some() => body.child(parts::state(
+            th,
+            Status::Running,
+            &localized!(th, "Asking {name}", "Consultando a {name}"),
+        )),
         None => body,
         Some(local) if local.is_empty() => body.child(
             text::para(
                 th,
-                format!("{name} has no logins of its own to bring over."),
+                localized!(
+                    th,
+                    "{name} has no logins of its own to bring over.",
+                    "{name} no tiene sesiones propias que importar."
+                ),
                 text::UI,
             )
             .color(th.ink2),
@@ -689,10 +731,10 @@ fn import_form(s: &State, th: &Theme) -> El {
                     let mut detail = format!(
                         "{}, {}",
                         acc::provider_name(s, &c.integration),
-                        acc::kind_words(c.kind)
+                        th.tr(acc::kind_words(c.kind))
                     );
                     if c.active {
-                        detail.push_str(", active there");
+                        detail.push_str(th.tr(", active there"));
                     }
                     let box_ = el()
                         .size(16.0, 16.0)
@@ -739,19 +781,19 @@ fn import_form(s: &State, th: &Theme) -> El {
 fn primary(s: &State) -> (String, bool) {
     let a = &s.settings.accounts;
     match a.path {
-        Path::SignIn => ("Sign in".into(), a.provider.is_some()),
+        Path::SignIn => (s.tr("Sign in").into(), a.provider.is_some()),
         Path::Key => (
-            "Add key".into(),
+            s.tr("Add key").into(),
             a.provider.is_some() && !a.key.text.trim().is_empty(),
         ),
         Path::Endpoint => (
-            "Add endpoint".into(),
+            s.tr("Add endpoint").into(),
             !a.endpoint_name.text.trim().is_empty() && !a.key.text.trim().is_empty(),
         ),
         Path::Import => match a.picked.len() {
-            0 => ("Import".into(), false),
-            1 => ("Import 1 login".into(), true),
-            n => (format!("Import {n} logins"), true),
+            0 => (s.tr("Import").into(), false),
+            1 => (s.tr("Import 1 login").into(), true),
+            n => (localized!(s, "Import {n} logins", "Importar {n} sesiones"), true),
         },
     }
 }
@@ -761,7 +803,7 @@ fn primary(s: &State) -> (String, bool) {
 /// the step's own filled action.
 pub fn add_body(s: &State, th: &Theme, inline: bool) -> El {
     let a = &s.settings.accounts;
-    let labels: Vec<&str> = Path::ALL.iter().map(|p| p.label()).collect();
+    let labels: Vec<&str> = Path::ALL.iter().map(|p| th.tr(p.label())).collect();
     let on = Path::ALL.iter().position(|p| *p == a.path).unwrap_or(0);
     let form = match a.path {
         Path::SignIn => sign_in_form(s, th),
@@ -792,25 +834,31 @@ pub fn add_body(s: &State, th: &Theme, inline: bool) -> El {
     let mut actions = row().w_full().pt(space::X2).gap(space::X2).center_y().child(act);
     if !inline {
         actions = actions.child(
-            theme::button_keys(th, "account-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
-                .on_press(State::close_account_sheet),
+            theme::button_keys(
+                th,
+                "account-cancel",
+                th.tr("Cancel"),
+                Tone::Quiet,
+                Keys::Text("esc"),
+            )
+            .on_press(State::close_account_sheet),
         );
     }
     let mut body = col()
         .key(if inline { "account-inline" } else { "account-sheet" })
         .role(if inline { "group" } else { "dialog" })
-        .label("Add an account")
+        .label(th.tr("Add an account"))
         .w(if inline { 0.0 } else { size::DIALOG })
         .gap(space::X4);
     if inline {
         body = body.w_full();
     } else {
         body = body
-            .child(text::line(th, "Add an account", text::TITLE).color(th.ink))
+            .child(text::line(th, th.tr("Add an account"), text::TITLE).color(th.ink))
             .child(
                 text::para(
                     th,
-                    "The commander keeps it and gives it to every machine you add.",
+                    th.tr("The commander keeps it and gives it to every machine you add."),
                     text::UI,
                 )
                 .color(th.ink3),
@@ -842,20 +890,31 @@ fn manage(s: &State, th: &Theme, account: &Account, removing: bool) -> El {
     let provider = acc::provider_name(s, &account.integration);
     if removing {
         let body = match account.kind {
-            Kind::Oauth => format!(
-                "Every machine forgets it now. Your {provider} subscription stays yours; sign out of it at {provider} too if you want."
+            Kind::Oauth => localized!(
+                th,
+                "Every machine forgets it now. Your {provider} subscription stays yours; sign out of it at {provider} too if you want.",
+                "Se eliminará de todos los equipos. Tu suscripción a {provider} se conservará. Si quieres, cierra también la sesión en {provider}."
             ),
-            Kind::Key | Kind::Endpoint => format!(
-                "Every machine forgets it now. FTLL can't revoke the key itself: revoke it at {provider} too."
+            Kind::Key | Kind::Endpoint => localized!(
+                th,
+                "Every machine forgets it now. FTLL can't revoke the key itself: revoke it at {provider} too.",
+                "Se eliminará de todos los equipos. FTLL no puede revocar la clave. Revócala también en {provider}."
             ),
         };
         return col()
             .key("account-remove")
             .role("dialog")
-            .label(format!("Remove {}", account.label))
+            .label(localized!(th, "Remove {}", "Quitar {}", account.label))
             .w(size::DIALOG)
             .gap(space::X3)
-            .child(text::para(th, format!("Remove {}?", account.label), text::TITLE).color(th.ink))
+            .child(
+                text::para(
+                    th,
+                    localized!(th, "Remove {}?", "¿Quitar {}?", account.label),
+                    text::TITLE,
+                )
+                .color(th.ink),
+            )
             .child(text::para(th, body, text::READ).color(th.ink2))
             .children(
                 s.settings
@@ -870,14 +929,14 @@ fn manage(s: &State, th: &Theme, account: &Account, removing: bool) -> El {
                         theme::button_keys(
                             th,
                             "account-remove-cancel",
-                            "Cancel",
+                            th.tr("Cancel"),
                             Tone::Quiet,
                             Keys::Text("esc"),
                         )
                         .on_press(|s: &mut State| s.ask_remove_account(false)),
                     )
                     .child(
-                        parts::Button::new("Remove")
+                        parts::Button::new(th.tr("Remove"))
                             .tone(Tone::Secondary)
                             .look(if s.settings.accounts.saving.is_some() {
                                 Look::Busy
@@ -897,15 +956,22 @@ fn manage(s: &State, th: &Theme, account: &Account, removing: bool) -> El {
         .gap(space::X2)
         .center_y()
         .child(
-            field(th, &a.rename, "account-rename", "Name", "Name", false)
-                .grow(1.0)
-                .shrink()
-                .w(0.0)
-                .on_edit(|s: &mut State| &mut s.settings.accounts.rename)
-                .on_submit(|s: &mut State, _| s.rename_account()),
+            field(
+                th,
+                &a.rename,
+                "account-rename",
+                th.tr("Name"),
+                th.tr("Name"),
+                false,
+            )
+            .grow(1.0)
+            .shrink()
+            .w(0.0)
+            .on_edit(|s: &mut State| &mut s.settings.accounts.rename)
+            .on_submit(|s: &mut State, _| s.rename_account()),
         )
         .children(renamed.then(|| {
-            theme::button(th, "account-rename-save", "Rename", Tone::Secondary)
+            theme::button(th, "account-rename-save", th.tr("Rename"), Tone::Secondary)
                 .on_press(State::rename_account)
         }));
     let fleet = acc::fleet_machines(s);
@@ -927,7 +993,7 @@ fn manage(s: &State, th: &Theme, account: &Account, removing: bool) -> El {
                 .flex_wrap()
                 .gap(space::X1)
                 .child(
-                    pill(th, "account-scope-all".into(), "Every machine", every)
+                    pill(th, "account-scope-all".into(), th.tr("Every machine"), every)
                         .on_press(|s: &mut State| s.toggle_account_machine(None)),
                 )
                 .children(fleet.iter().map(|(id, name)| {
@@ -940,9 +1006,9 @@ fn manage(s: &State, th: &Theme, account: &Account, removing: bool) -> El {
             text::para(
                 th,
                 if every {
-                    "Every machine gets it, those that join later too."
+                    th.tr("Every machine gets it, those that join later too.")
                 } else {
-                    "Only these get it. Machines it leaves forget it."
+                    th.tr("Only these get it. Machines it leaves forget it.")
                 },
                 text::UI,
             )
@@ -950,7 +1016,7 @@ fn manage(s: &State, th: &Theme, account: &Account, removing: bool) -> El {
         )
         .children((edited != was).then(|| {
             row().child(
-                theme::button(th, "account-scope-save", "Save machines", Tone::Secondary)
+                theme::button(th, "account-scope-save", th.tr("Save machines"), Tone::Secondary)
                     .on_press(State::save_account_machines),
             )
         }));
@@ -961,7 +1027,11 @@ fn manage(s: &State, th: &Theme, account: &Account, removing: bool) -> El {
         .child(if account.active {
             text::para(
                 th,
-                format!("Agents use it for {provider} everywhere a machine doesn't choose another."),
+                localized!(
+                    th,
+                    "Agents use it for {provider} everywhere a machine doesn't choose another.",
+                    "Los agentes la usarán para {provider} donde no se haya elegido otra."
+                ),
                 text::UI,
             )
             .key("account-active-note")
@@ -972,7 +1042,7 @@ fn manage(s: &State, th: &Theme, account: &Account, removing: bool) -> El {
                 theme::button(
                     th,
                     "account-activate-everywhere",
-                    "Make active everywhere",
+                    th.tr("Make active everywhere"),
                     Tone::Secondary,
                 )
                 .on_press(move |s: &mut State| s.activate_account(&id, Where::Everywhere)),
@@ -981,7 +1051,7 @@ fn manage(s: &State, th: &Theme, account: &Account, removing: bool) -> El {
         .children((!account.machines.is_empty()).then(|| {
             col()
                 .gap(space::X1)
-                .child(text::line(th, "Or on one machine", text::UI).color(th.ink3))
+                .child(text::line(th, th.tr("Or on one machine"), text::UI).color(th.ink3))
                 .child(
                     row()
                         .key("account-active-on")
@@ -1035,9 +1105,9 @@ fn manage(s: &State, th: &Theme, account: &Account, removing: bool) -> El {
                     .color(th.ink3),
                 ),
         )
-        .child(section("Name", name))
-        .child(section("Goes to", goes))
-        .child(section("Active", active))
+        .child(section(th.tr("Name"), name))
+        .child(section(th.tr("Goes to"), goes))
+        .child(section(th.tr("Active"), active))
         .children(
             a.sheet_error
                 .as_ref()
@@ -1050,12 +1120,12 @@ fn manage(s: &State, th: &Theme, account: &Account, removing: bool) -> El {
                 .gap(space::X2)
                 .center_y()
                 .child(
-                    theme::button(th, "account-remove-ask", "Remove account", Tone::Quiet)
+                    theme::button(th, "account-remove-ask", th.tr("Remove account"), Tone::Quiet)
                         .on_press(|s: &mut State| s.ask_remove_account(true)),
                 )
                 .child(el().grow(1.0))
                 .child(
-                    theme::button_keys(th, "account-done", "Done", Tone::Primary, Keys::Return)
+                    theme::button_keys(th, "account-done", th.tr("Done"), Tone::Primary, Keys::Return)
                         .on_press(State::close_account_sheet),
                 ),
         )

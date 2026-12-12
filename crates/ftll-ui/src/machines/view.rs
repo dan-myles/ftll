@@ -6,6 +6,7 @@
 //! dithered meter (the one pixel element here, and it measures something), then its facts in
 //! words: how it reaches the commander, its agent backend, its loadout.
 
+use crate::i18n::Translate;
 use ftll_protocol::link::Role;
 use ftll_protocol::machine::{Device, DeviceStatus, FleetMachine, MachineStatus, Route};
 use rune::{El, ScrollSpec, col, el, row, text_input};
@@ -32,12 +33,16 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .px(space::X5)
         .gap(space::X3)
         .center_y()
-        .child(text::line(th, "Machines", text::UI_STRONG).color(th.ink))
+        .child(text::line(th, th.tr("Machines"), text::UI_STRONG).color(th.ink))
         .children(commander.map(|name| {
-            text::clipped(th, format!("{name} is the commander"), text::UI)
-                .key("machines-commander")
-                .color(th.ink3)
-                .shrink()
+            text::clipped(
+                th,
+                localized!(th, "{name} is the commander", "{name} es el coordinador"),
+                text::UI,
+            )
+            .key("machines-commander")
+            .color(th.ink3)
+            .shrink()
         }))
 }
 
@@ -72,7 +77,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     col()
         .key("machines")
         .role("main")
-        .label("Machines")
+        .label(th.tr("Machines"))
         .grow(1.0)
         .shrink()
         .w_full()
@@ -92,8 +97,9 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
 fn head(s: &State, th: &Theme) -> El {
     let (fact, line) = match fleet(s) {
         None => (
-            "Machines".to_owned(),
-            "Waiting for the commander to list its machines.".to_owned(),
+            th.tr("Machines").to_owned(),
+            th.tr("Waiting for the commander to list its machines.")
+                .to_owned(),
         ),
         Some(f) => {
             let online = f
@@ -102,10 +108,16 @@ fn head(s: &State, th: &Theme) -> El {
                 .filter(|m| m.machine.status == MachineStatus::Online)
                 .count();
             let fact = match f.machines.len() {
-                0 => "No machines yet".to_owned(),
+                0 => th.tr("No machines yet").to_owned(),
                 1 if online == 1 => "1 machine, online".to_owned(),
-                n if online == n => format!("{n} machines, all online"),
-                n => format!("{online} of {n} machines online"),
+                n if online == n => {
+                    localized!(th, "{n} machines, all online", "{n} equipos, todos conectados")
+                }
+                n => localized!(
+                    th,
+                    "{online} of {n} machines online",
+                    "{online} de {n} equipos conectados"
+                ),
             };
             let waiting = f
                 .devices
@@ -113,26 +125,42 @@ fn head(s: &State, th: &Theme) -> El {
                 .filter(|d| d.status == DeviceStatus::Pending)
                 .count();
             let line = match waiting {
-                0 => "Pair a machine to run threads on it. Its agents, files and git stay on it.".to_owned(),
-                1 => "One device is asking to join. Compare its phrase before you let it in.".to_owned(),
-                n => format!("{n} devices are asking to join. Compare each phrase before you let it in."),
+                0 => th
+                    .tr("Pair a machine to run threads on it. Its agents, files and git stay on it.")
+                    .to_owned(),
+                1 => th
+                    .tr("One device is asking to join. Compare its phrase before you let it in.")
+                    .to_owned(),
+                n => localized!(
+                    th,
+                    "{n} devices are asking to join. Compare each phrase before you let it in.",
+                    "{n} dispositivos solicitan acceso. Compara cada frase antes de autorizarlos."
+                ),
             };
             (fact, line)
         }
     };
     let admin = fleet(s).is_some_and(|f| f.admin);
     let mut actions = row().key("machines-actions").gap(space::X2).center_y().child(
-        theme::button(th, "connect-commander", "Connect to a commander…", Tone::Quiet)
-            .on_press(State::open_connect),
+        theme::button(
+            th,
+            "connect-commander",
+            th.tr("Connect to a commander…"),
+            Tone::Quiet,
+        )
+        .on_press(State::open_connect),
     );
     if admin {
         actions = actions
             // Self-update (U6)
             .children(super::update::all(s, th))
             // SSH bootstrap (P2)
-            .child(theme::button(th, "add-ssh", "Add over SSH", Tone::Secondary).on_press(State::open_ssh))
             .child(
-                theme::button(th, "pair-machine", "Pair a machine", Tone::Primary)
+                theme::button(th, "add-ssh", th.tr("Add over SSH"), Tone::Secondary)
+                    .on_press(State::open_ssh),
+            )
+            .child(
+                theme::button(th, "pair-machine", th.tr("Pair a machine"), Tone::Primary)
                     .on_press(State::pair_machine),
             );
     }
@@ -179,8 +207,8 @@ fn waiting(s: &State, th: &Theme) -> Option<El> {
         .children(pending.into_iter().map(|device| {
             let id = device.id.clone();
             let kind = match device.role {
-                Role::Client => "an app",
-                _ => "a machine",
+                Role::Client => th.tr("an app"),
+                _ => th.tr("a machine"),
             };
             let card = col()
                 .key(format!("pending-{}", device.id))
@@ -194,21 +222,27 @@ fn waiting(s: &State, th: &Theme) -> Option<El> {
                         .center_y()
                         .child(parts::mark(th, Status::Waiting))
                         .child(text::line(th, device.name.clone(), text::UI_STRONG).color(th.ink))
-                        .child(text::line(th, format!("wants to join as {kind}"), text::UI).color(th.ink2))
+                        .child(
+                            text::line(
+                                th,
+                                localized!(th, "wants to join as {kind}", "quiere unirse como {kind}"),
+                                text::UI,
+                            )
+                            .color(th.ink2),
+                        )
                         .child(el().grow(1.0))
                         .child(
-                            theme::button(th, &format!("deny-{}", device.id), "Deny", Tone::Quiet).on_press(
-                                {
+                            theme::button(th, &format!("deny-{}", device.id), th.tr("Deny"), Tone::Quiet)
+                                .on_press({
                                     let id = id.clone();
                                     move |s: &mut State| s.ask_revoke(id.clone())
-                                },
-                            ),
+                                }),
                         )
                         .child(
                             theme::button(
                                 th,
                                 &format!("review-{}", device.id),
-                                "Compare phrase",
+                                th.tr("Compare phrase"),
                                 Tone::Primary,
                             )
                             .on_press(move |s: &mut State| s.review(id.clone())),
@@ -217,7 +251,7 @@ fn waiting(s: &State, th: &Theme) -> Option<El> {
                 .children(device.phrase.as_ref().map(|phrase| parts::phrase(th, phrase)));
             glass::waiting_edge(th, glass::card(th, card))
         }));
-    Some(section(th, "machines-waiting", "Waiting for you", cards))
+    Some(section(th, "machines-waiting", th.tr("Waiting for you"), cards))
 }
 
 fn machines(s: &State, th: &Theme, width: f32) -> Option<El> {
@@ -225,8 +259,8 @@ fn machines(s: &State, th: &Theme, width: f32) -> Option<El> {
     if f.machines.is_empty() {
         return Some(parts::empty_line(
             th,
-            "No machine has linked yet",
-            "This machine joins its own commander when FTLL starts. Pair another machine to run threads there too.",
+            th.tr("No machine has linked yet"),
+            th.tr("This machine joins its own commander when FTLL starts. Pair another machine to run threads there too."),
             el(),
         ));
     }
@@ -246,7 +280,7 @@ fn machines(s: &State, th: &Theme, width: f32) -> Option<El> {
                 .enumerate()
                 .map(|(i, m)| tile(s, th, i, m).w(tile_width)),
         );
-    Some(section(th, "machines-list", "Machines", tiles))
+    Some(section(th, "machines-list", th.tr("Machines"), tiles))
 }
 
 /// What a route is called on a tile.
@@ -288,7 +322,7 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
     let name: El = match renaming {
         Some((_, edit)) => text_input(edit, th.text(text::UI_STRONG))
             .key(format!("rename-field-{id}"))
-            .label("Machine name")
+            .label(th.tr("Machine name"))
             .color(th.ink)
             .grow(1.0)
             .shrink()
@@ -332,10 +366,15 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
             text::line(
                 th,
                 match (online, runs) {
-                    (false, _) => format!("Offline for {}", ago(s.sidebar.now(), machine.last_seen)),
-                    (true, 0) => "Idle".to_owned(),
-                    (true, 1) => "1 run going".to_owned(),
-                    (true, n) => format!("{n} runs going"),
+                    (false, _) => localized!(
+                        th,
+                        "Offline for {}",
+                        "Sin conexión desde hace {}",
+                        ago(th.language, s.sidebar.now(), machine.last_seen)
+                    ),
+                    (true, 0) => th.tr("Idle").to_owned(),
+                    (true, 1) => th.tr("1 run going").to_owned(),
+                    (true, n) => localized!(th, "{n} runs going", "{n} ejecuciones activas"),
                 },
                 text::FIGURE,
             )
@@ -343,12 +382,14 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
             .color(th.ink2),
         )
         .child(el().grow(1.0))
-        .children(online.then(|| text::line(th, "last hour", text::FIGURE).color(th.ink3)));
+        .children(online.then(|| text::line(th, th.tr("last hour"), text::FIGURE).color(th.ink3)));
     let mut facts = col().w_full().gap(space::X1);
     if online {
         // Route, backend, configuration, and (for a paired device) who approved it.
         facts = facts.min_h(4.0 * th.text(text::UI).line_height + 3.0 * space::X1);
-        let route = machine.route.map_or("Linked", route_words);
+        let route = machine
+            .route
+            .map_or(th.tr("Linked"), |route| th.tr(route_words(route)));
         facts = facts.child(fact(
             th,
             format!("machine-route-{id}"),
@@ -363,10 +404,12 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
                     th,
                     format!("machine-backend-{id}"),
                     None,
-                    format!(
+                    localized!(
+                        th,
                         "{} {}, and FTLL speaks {wanted}",
+                        "{} {} y FTLL usa {wanted}",
                         backend_name(&b.id),
-                        b.version.as_deref().unwrap_or("of an unknown version")
+                        b.version.as_deref().unwrap_or(th.tr("of an unknown version"))
                     ),
                     th.ink,
                 ),
@@ -384,8 +427,10 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
                 th,
                 format!("machine-backend-{id}"),
                 Some(Status::Failed),
-                format!(
+                localized!(
+                    th,
                     "{} isn't answering{}",
+                    "{} no responde{}",
                     backend_name(&b.id),
                     b.error.as_deref().map(|e| format!(": {e}")).unwrap_or_default()
                 ),
@@ -395,27 +440,46 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
                 th,
                 format!("machine-backend-{id}"),
                 None,
-                "No agent backend".to_owned(),
+                th.tr("No agent backend").to_owned(),
                 th.ink3,
             ),
         });
     }
     if let Some(config) = &m.config {
         let (status, words, ink) = match (&config.error, config.in_sync) {
-            (Some(error), _) => (Some(Status::Failed), format!("Loadout failed: {error}"), th.ink),
+            (Some(error), _) => (
+                Some(Status::Failed),
+                localized!(th, "Loadout failed: {error}", "Error de perfil: {error}"),
+                th.ink,
+            ),
             (None, true) => (
                 None,
-                format!("Loadout in sync, revision {}", config.wanted.0),
+                localized!(
+                    th,
+                    "Loadout in sync, revision {}",
+                    "Perfil sincronizado, revisión {}",
+                    config.wanted.0
+                ),
                 th.ink2,
             ),
             (None, false) if online => (
                 None,
-                format!("Loadout revision {} pending", config.wanted.0),
+                localized!(
+                    th,
+                    "Loadout revision {} pending",
+                    "Revisión {} del perfil pendiente",
+                    config.wanted.0
+                ),
                 th.ink,
             ),
             (None, false) => (
                 None,
-                format!("Gets loadout revision {} when it's back", config.wanted.0),
+                localized!(
+                    th,
+                    "Gets loadout revision {} when it's back",
+                    "Recibirá la revisión {} del perfil al reconectarse",
+                    config.wanted.0
+                ),
                 th.ink3,
             ),
         };
@@ -432,7 +496,7 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
             th,
             format!("machine-diverged-{id}"),
             Some(Status::Failed),
-            "Its history went backwards".to_owned(),
+            th.tr("Its history went backwards").to_owned(),
             th.ink,
         ));
     }
@@ -448,7 +512,7 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
             th,
             format!("machine-approved-{id}"),
             None,
-            format!("Let in by {by}"),
+            localized!(th, "Let in by {by}", "Autorizado por {by}"),
             th.ink3,
         ));
     }
@@ -457,7 +521,7 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
     let mut foot = row().w_full().gap(space::X1).flex_wrap().center_y();
     if admin && renaming.is_none() {
         foot = foot.child(
-            theme::button(th, &format!("rename-{id}"), "Rename", Tone::Secondary).on_press({
+            theme::button(th, &format!("rename-{id}"), th.tr("Rename"), Tone::Secondary).on_press({
                 let id = id.clone();
                 move |s: &mut State| s.start_machine_rename(id.clone())
             }),
@@ -471,7 +535,13 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
     }
     if admin && renaming.is_none() && machine.diverged.is_some() {
         foot = foot.child(
-            theme::button(th, &format!("remirror-{id}"), "Mirror again", Tone::Secondary).on_press({
+            theme::button(
+                th,
+                &format!("remirror-{id}"),
+                th.tr("Mirror again"),
+                Tone::Secondary,
+            )
+            .on_press({
                 let id = id.clone();
                 move |s: &mut State| s.ask_remirror(id.clone())
             }),
@@ -480,18 +550,18 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
     if renaming.is_some() {
         foot = foot
             .child(
-                theme::button(th, &format!("rename-cancel-{id}"), "Cancel", Tone::Quiet)
+                theme::button(th, &format!("rename-cancel-{id}"), th.tr("Cancel"), Tone::Quiet)
                     .on_press(State::cancel_machine_rename),
             )
             .child(
-                theme::button(th, &format!("rename-save-{id}"), "Save", Tone::Secondary)
+                theme::button(th, &format!("rename-save-{id}"), th.tr("Save"), Tone::Secondary)
                     .on_press(State::save_machine_rename),
             );
     }
     if let Some(device) = device.filter(|_| admin) {
         let device = device.id.clone();
         foot = foot.child(el().grow(1.0)).child(
-            theme::button(th, &format!("revoke-{id}"), "Revoke", Tone::Quiet)
+            theme::button(th, &format!("revoke-{id}"), th.tr("Revoke"), Tone::Quiet)
                 .on_press(move |s: &mut State| s.ask_revoke(device.clone())),
         );
     }
@@ -537,13 +607,15 @@ fn apps(s: &State, th: &Theme) -> Option<El> {
                 let id = device.id.clone();
                 let scopes: Vec<&str> = device.scopes.iter().map(|s| s.name()).collect();
                 let mut seen = match (device.links, device.last_seen) {
-                    (0, Some(at)) => format!("Seen {} ago", ago(now, at)),
-                    (0, None) => "Never linked".to_owned(),
-                    _ => "Linked now".to_owned(),
+                    (0, Some(at)) => {
+                        localized!(th, "Seen {} ago", "Visto hace {}", ago(th.language, now, at))
+                    }
+                    (0, None) => th.tr("Never linked").to_owned(),
+                    _ => th.tr("Linked now").to_owned(),
                 };
                 // N3/S5: who let it in when no person did.
                 if let Some(by) = &device.approved_by {
-                    seen.push_str(&format!(" · let in by {by}"));
+                    seen.push_str(&localized!(th, " · let in by {by}", " · autorizado por {by}"));
                 }
                 parts::list_row(
                     th,
@@ -563,14 +635,19 @@ fn apps(s: &State, th: &Theme) -> Option<El> {
                             .shrink(),
                         text::line(th, scopes.join(", "), text::FIGURE).color(th.ink3),
                         text::line(th, seen, text::FIGURE).color(th.ink2),
-                        theme::button(th, &format!("revoke-app-{}", device.id), "Revoke", Tone::Quiet)
-                            .on_press(move |s: &mut State| s.ask_revoke(id.clone())),
+                        theme::button(
+                            th,
+                            &format!("revoke-app-{}", device.id),
+                            th.tr("Revoke"),
+                            Tone::Quiet,
+                        )
+                        .on_press(move |s: &mut State| s.ask_revoke(id.clone())),
                     ],
                     i + 1 == count,
                 )
             })),
     );
-    Some(section(th, "machines-apps", "Apps", rows))
+    Some(section(th, "machines-apps", th.tr("Apps"), rows))
 }
 
 fn os_name(os: &str) -> &str {
@@ -595,7 +672,8 @@ pub fn rail_button(s: &State, th: &Theme) -> El {
     let base = el()
         .key("rail-machines")
         .role("button")
-        .label("Machines")
+        .help(th.tr("Machines"))
+        .label(th.tr("Machines"))
         .expanded(on)
         .focusable(true)
         .hit()

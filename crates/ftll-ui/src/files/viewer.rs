@@ -9,6 +9,7 @@
 //! source a press away), images decode off the UI thread, and binary or very large files say
 //! so and offer an editor instead.
 
+use crate::i18n::Translate;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -418,16 +419,19 @@ pub fn body(s: &State, th: &Theme, width: f32) -> El {
         return editor(th, v, edit);
     }
     match &v.shown {
-        Shown::Loading => note("Loading", "Reading the file on its machine.".into()),
-        Shown::Failed(message) => note("Couldn't open this file", message.clone()),
+        Shown::Loading => note(th.tr("Loading"), th.tr("Reading the file on its machine.").into()),
+        Shown::Failed(message) => note(th.tr("Couldn't open this file"), message.clone()),
         Shown::Binary => note(
-            "Not shown here",
-            "This file isn't text, so it can't be shown here. Open it in an editor instead.".into(),
+            th.tr("Not shown here"),
+            th.tr("This file isn't text, so it can't be shown here. Open it in an editor instead.")
+                .into(),
         ),
         Shown::TooLarge { size, limit } => note(
-            "Too large to show here",
-            format!(
+            th.tr("Too large to show here"),
+            localized!(
+                th,
                 "This file is {}, over the {} the viewer opens. Open it in an editor instead.",
+                "El archivo ocupa {} y el visor admite hasta {}. Ábrelo en un editor.",
                 bytes(*size),
                 bytes(*limit)
             ),
@@ -461,8 +465,7 @@ pub fn body(s: &State, th: &Theme, width: f32) -> El {
             let cut = (v.columns > MAX_COLUMNS).then(|| {
                 text::para(
                     th,
-                    format!(
-                        "Lines past {} characters are cut here. Open the file in an editor to see them whole.",
+                    localized!(th, "Lines past {} characters are cut here. Open the file in an editor to see them whole.", "Se recortan las líneas de más de {} caracteres. Abre el archivo en un editor para verlas completas.",
                         MAX_COLUMNS
                     ),
                     text::FIGURE,
@@ -499,9 +502,9 @@ fn image(th: &Theme, v: &Viewer) -> El {
                 .pixels_fit(picture.pixels(), SurfaceFit::Fit) // design: a file's own picture, not texture
         }
         None if v.image.as_ref().is_some_and(|i| i.error().is_some()) => {
-            text::line(th, "This image couldn't be decoded.", text::UI).color(th.ink2)
+            text::line(th, th.tr("This image couldn't be decoded."), text::UI).color(th.ink2)
         }
-        None => text::line(th, "Decoding", text::UI).color(th.ink3),
+        None => text::line(th, th.tr("Decoding"), text::UI).color(th.ink3),
     };
     col()
         .key("files-image-view")
@@ -543,8 +546,13 @@ fn editor(th: &Theme, v: &Viewer, edit: &rune::TextEdit) -> El {
                         .shrink(),
                 )
                 .child(
-                    theme::button(th, "files-reload", "Reload", crate::theme::parts::Tone::Quiet)
-                        .on_press(|s: &mut State| s.files_reload()),
+                    theme::button(
+                        th,
+                        "files-reload",
+                        th.tr("Reload"),
+                        crate::theme::parts::Tone::Quiet,
+                    )
+                    .on_press(|s: &mut State| s.files_reload()),
                 ),
         );
     }

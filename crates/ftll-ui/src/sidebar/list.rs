@@ -9,6 +9,7 @@
 //! the known heights, keeps the reader's row in place when rows come or go above it, and reveals
 //! the selected row when the selection moves.
 
+use crate::i18n::Translate;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::hash::{Hash, Hasher};
@@ -770,7 +771,7 @@ fn build(s: &State, version: u64, previous: Option<&Index>) -> Index {
                     .projects
                     .iter()
                     .find(|p| p.id == thread.project && !p.sidebar.scratch)
-                    .map_or_else(|| "Scratch".to_owned(), |p| p.name.clone());
+                    .map_or_else(|| s.tr("Scratch").to_owned(), |p| p.name.clone());
                 push(
                     &mut index,
                     Item::InboxHeader {
@@ -1074,7 +1075,7 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
             super::section_heading(s, th, *section, *count, *first, actions)
         }
         Item::Swarm(o) => orchestrators::row(s, th, &s.orchestrators[*o]),
-        Item::NoProjects => text::para(th, "Press + to add a project folder.", text::UI)
+        Item::NoProjects => text::para(th, th.tr("Press + to add a project folder."), text::UI)
             .key("no-projects")
             .color(th.ink3)
             .px(space::X2)
@@ -1083,14 +1084,14 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
             .w_full()
             .pt(if *first { 0.0 } else { space::X4 })
             .child(projects::header(s, th, &index.heads[*head])),
-        Item::InboxSwarms => orchestrators::heading(th, copy::ORCHESTRATORS_TITLE),
+        Item::InboxSwarms => orchestrators::heading(th, th.tr(copy::ORCHESTRATORS_TITLE)),
         Item::InboxHeader { project, name } => col().w_full().pt(space::X3).child(projects::section_header(
             th,
             &format!("inbox-header-{project}"),
             name,
             0,
         )),
-        Item::InboxEmpty => text::para(th, "Nothing waits on you.", text::UI)
+        Item::InboxEmpty => text::para(th, th.tr("Nothing waits on you."), text::UI)
             .key("inbox-empty")
             .color(th.ink3)
             .px(space::X2)
@@ -1098,7 +1099,7 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
         // Outbox and the decision queue
         Item::QueueBrief => crate::queue::view::brief_row(s, th),
         Item::QueueEntry(i) => crate::queue::view::row_at(s, th, *i),
-        Item::InboxFailed => orchestrators::heading(th, "Failed"),
+        Item::InboxFailed => orchestrators::heading(th, th.tr("Failed")),
     }
 }
 

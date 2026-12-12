@@ -3,6 +3,7 @@
 //! flagged on both rows; a changed row can go back to its default. What it writes is the
 //! user's `keybindings.json`, which can also be edited by hand.
 
+use crate::i18n::Translate;
 use rune::{Chord, El, Key, KeyEvent, Tx, col, el, row};
 
 use super::{Group, registry};
@@ -99,12 +100,12 @@ fn caps(s: &State, th: &Theme, action: usize) -> El {
             .key("keys-recording")
             .gap(space::X1)
             .center_y()
-            .child(text::line(th, "Press keys", text::UI).color(th.ink))
+            .child(text::line(th, th.tr("Press keys"), text::UI).color(th.ink))
             .child(parts::cursor(th, 14.0 * th.text_scale));
     }
     let chords: Vec<String> = s.keys.keymap.chords(action).map(Chord::label).collect();
     if chords.is_empty() {
-        return text::line(th, "Not bound", text::UI).color(th.ink3);
+        return text::line(th, th.tr("Not bound"), text::UI).color(th.ink3);
     }
     row()
         .gap(space::X1)
@@ -115,14 +116,17 @@ fn caps(s: &State, th: &Theme, action: usize) -> El {
 fn action_row(s: &State, th: &Theme, index: usize) -> El {
     let a = registry()[index];
     let others: Vec<usize> = s.keys.keymap.conflicts_of(index).collect();
-    let conflicts: Vec<&str> = others.iter().map(|&other| registry()[other].title).collect();
+    let conflicts: Vec<&str> = others
+        .iter()
+        .map(|&other| th.tr(registry()[other].title))
+        .collect();
     let changed = s.keys.keymap.rules.iter().any(|r| r.target() == a.id);
     let recording = s.keys.recording == Some(index);
     let mut info = col()
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .child(text::clipped(th, a.title, text::UI).color(th.ink));
+        .child(text::clipped(th, th.tr(a.title), text::UI).color(th.ink));
     // A shared key isn't a failure (the first binding wins), so it is said plainly, with the
     // one fix beside it.
     if !conflicts.is_empty() {
@@ -133,13 +137,22 @@ fn action_row(s: &State, th: &Theme, index: usize) -> El {
                 .gap(space::X2)
                 .center_y()
                 .child(
-                    text::para(th, format!("Same keys as {}", conflicts.join(", ")), text::UI)
-                        .key(format!("keys-conflict-{id}"))
-                        .color(th.ink2)
-                        .shrink(),
+                    text::para(
+                        th,
+                        localized!(
+                            th,
+                            "Same keys as {}",
+                            "Mismas teclas que {}",
+                            conflicts.join(", ")
+                        ),
+                        text::UI,
+                    )
+                    .key(format!("keys-conflict-{id}"))
+                    .color(th.ink2)
+                    .shrink(),
                 )
                 .child(
-                    parts::Button::new("Unbind the other")
+                    parts::Button::new(th.tr("Unbind the other"))
                         .tone(parts::Tone::Quiet)
                         .build(th)
                         .key(format!("keys-unbind-other-{id}"))
@@ -151,7 +164,12 @@ fn action_row(s: &State, th: &Theme, index: usize) -> El {
     let line = row()
         .key(format!("keys-{id}"))
         .role("button")
-        .label(format!("Change keys for {}", a.title))
+        .label(localized!(
+            th,
+            "Change keys for {}",
+            "Cambiar atajo de {}",
+            th.tr(a.title)
+        ))
         .focusable(true)
         .hit()
         .w_full()
@@ -170,7 +188,7 @@ fn action_row(s: &State, th: &Theme, index: usize) -> El {
     line.on_press(move |s: &mut State| s.keys.recording = Some(index))
         .child(info)
         .children(changed.then(|| {
-            parts::Button::new("Reset")
+            parts::Button::new(th.tr("Reset"))
                 .tone(parts::Tone::Quiet)
                 .build(th)
                 .key(format!("keys-reset-{id}"))
@@ -217,14 +235,18 @@ pub fn page(s: &State, th: &Theme) -> El {
     for (index, a) in registry().iter().enumerate() {
         if group != Some(a.group) {
             group = Some(a.group);
-            list = list.child(parts::list_group(th, a.group.title()));
+            list = list.child(parts::list_group(th, th.tr(a.group.title())));
         }
         list = list.child(action_row(s, th, index));
     }
     let problems = s.keys.keymap.problems.iter().map(|p| {
-        text::para(th, format!("keybindings.json: {p}"), text::UI)
-            .color(th.fail)
-            .w_full()
+        text::para(
+            th,
+            format!("keybindings.json: {}", p.message(th.language)),
+            text::UI,
+        )
+        .color(th.fail)
+        .w_full()
     });
     col()
         .key("keys-page")
@@ -234,8 +256,10 @@ pub fn page(s: &State, th: &Theme) -> El {
         .child(
             text::para(
                 th,
-                "Press an action, then its new keys. Backspace leaves it unbound, esc keeps what it had. \
+                th.tr(
+                    "Press an action, then its new keys. Backspace leaves it unbound, esc keeps what it had. \
                  The same list is in keybindings.json in FTLL's data folder.",
+                ),
                 text::UI,
             )
             .color(th.ink3),

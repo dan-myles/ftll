@@ -16,7 +16,7 @@ use crate::theme::{
 pub fn load_meter(th: &Theme, id: u32, load: &[f32]) -> El {
     dither::slot(th, id, Spec::bars(th, load))
         .role("img")
-        .label("load, last hour")
+        .label(th.word("load, last hour"))
         .w_full()
         .h(size::METER)
 }
@@ -39,7 +39,10 @@ pub fn thinking(th: &Theme, id: u32, tick: u64, c: Color) -> El {
         hi: c,
         ..Spec::thinking(th, tick)
     };
-    dither::slot(th, id, spec).role("img").label("writing").size(w, h)
+    dither::slot(th, id, spec)
+        .role("img")
+        .label(th.word("writing"))
+        .size(w, h)
 }
 
 /// What a busy region shows: the thinking strip and what it is doing, in sentence case. The
@@ -59,7 +62,7 @@ pub fn plan_bar(th: &Theme, steps: &[Status]) -> El {
     row()
         .key("plan")
         .role("img")
-        .label(format!("{} steps", steps.len()))
+        .label(format!("{} {}", steps.len(), th.word("steps")))
         .gap(size::PIXEL)
         .children(steps.iter().map(|s| {
             el().size(size::PLAN_PIXEL, size::PLAN_PIXEL).fill(match s {

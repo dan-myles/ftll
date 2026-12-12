@@ -1,6 +1,7 @@
 //! Navigate GitHub's stack even when a layer isn't in the current search.
 use super::Pulls;
 use crate::app::State;
+use crate::i18n::Translate;
 use crate::theme::{Theme, motion, radius, space, text};
 use rune::{El, col, row};
 
@@ -8,8 +9,10 @@ pub(super) fn layers(p: &Pulls, th: &Theme) -> Option<El> {
     let page = p.page.as_ref()?;
     let stack = page.stack.as_ref()?;
     let current = stack.layers.iter().position(|l| l.number == page.row.number)?;
-    let title = format!(
+    let title = localized!(
+        th,
         "Stack #{} · {} of {} · onto {}",
+        "Serie #{} · {} de {} · sobre {}",
         stack.number,
         current + 1,
         stack.layers.len(),

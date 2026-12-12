@@ -27,7 +27,7 @@ pub fn qr(th: &Theme, link: &str, module: f32) -> Option<El> {
     let mut square = el()
         .key("pairing-qr")
         .role("img")
-        .label("QR code of the pairing link")
+        .label(th.word("QR code of the pairing link"))
         .size(side, side)
         .fill(ground)
         .radius(radius::PIXEL);
@@ -59,7 +59,7 @@ pub fn phrase(th: &Theme, words: &str) -> El {
     col()
         .key("pairing-phrase")
         .role("group")
-        .label(format!("Phrase: {}", words.join(" ")))
+        .label(format!("{}: {}", th.word("Phrase"), words.join(" ")))
         .gap(space::X1)
         .children(words.chunks(3).map(|three| {
             row().gap(space::X3).children(three.iter().map(|word| {

@@ -1,5 +1,6 @@
 //! The organize dialogs over the window: Snooze until a time the user types.
 
+use crate::i18n::Translate;
 use rune::{El, Key, KeyEvent, Tx, col, row, text_input};
 
 use crate::app::State;
@@ -16,11 +17,11 @@ fn custom_snooze(s: &State, th: &Theme) -> Option<El> {
         .store
         .shell
         .thread(&dialog.thread)
-        .map_or_else(|| "this thread".to_owned(), |t| format!("“{}”", t.title));
+        .map_or_else(|| th.tr("this thread").to_owned(), |t| format!("“{}”", t.title));
     let field = text_input(&dialog.field, th.text(text::UI))
         .key("snooze-custom-field")
-        .label("Wake time")
-        .placeholder("2h, tomorrow 9am, friday 17:00", th.ink3)
+        .label(th.tr("Wake time"))
+        .placeholder(th.tr("2h, tomorrow 9am, friday 17:00"), th.ink3)
         .color(th.ink)
         .w_full()
         .px(space::X3)
@@ -47,10 +48,14 @@ fn custom_snooze(s: &State, th: &Theme) -> Option<El> {
                 .center_y()
                 .child(theme::icon::small(&theme::icon::CLOCK, th.ink2))
                 .child(
-                    text::para(th, format!("Wakes {wakes}"), text::UI)
-                        .color(th.ink)
-                        .grow(1.0)
-                        .shrink(),
+                    text::para(
+                        th,
+                        localized!(th, "Wakes {wakes}", "Se reactivará {wakes}"),
+                        text::UI,
+                    )
+                    .color(th.ink)
+                    .grow(1.0)
+                    .shrink(),
                 ),
         ),
         Some(Err(why)) if typed => Some(
@@ -72,9 +77,9 @@ fn custom_snooze(s: &State, th: &Theme) -> Option<El> {
     let examples = EXAMPLES.iter().fold(
         row().key("snooze-custom-examples").gap(space::X2).wrap(),
         |row, example| {
-            let text = (*example).to_owned();
+            let text = th.tr(example).to_owned();
             row.child(
-                parts::Button::new(*example)
+                parts::Button::new(th.tr(example))
                     .tone(Tone::Quiet)
                     .build(th)
                     .key(format!("snooze-example-{}", example.replace(' ', "-")))
@@ -88,7 +93,7 @@ fn custom_snooze(s: &State, th: &Theme) -> Option<El> {
         },
     );
     let ready = matches!(reading, Some(Ok(_)));
-    let snooze = parts::Button::new("Snooze")
+    let snooze = parts::Button::new(th.tr("Snooze"))
         .tone(Tone::Secondary)
         .keys(Keys::Return)
         .look(if ready { Look::Rest } else { Look::Disabled })
@@ -99,14 +104,14 @@ fn custom_snooze(s: &State, th: &Theme) -> Option<El> {
         col()
             .key("snooze-custom")
             .role("dialog")
-            .label("Snooze until")
+            .label(th.tr("Snooze until"))
             .w(size::DIALOG)
             .gap(space::X3)
-            .child(text::para(th, "Snooze until…", text::TITLE).color(th.ink))
+            .child(text::para(th, th.tr("Snooze until…"), text::TITLE).color(th.ink))
             .child(
                 text::para(
                     th,
-                    format!("{title} leaves the list until then. A question, an approval or a failure wakes it sooner."),
+                    localized!(th, "{title} leaves the list until then. A question, an approval or a failure wakes it sooner.", "{title} dejará de aparecer en la lista hasta entonces. Se reactivará antes si hay una pregunta, una solicitud de aprobación o un error."),
                     text::READ,
                 )
                 .color(th.ink2),
@@ -117,7 +122,7 @@ fn custom_snooze(s: &State, th: &Theme) -> Option<El> {
             .child(
                 parts::sheet_actions(th)
                     .child(
-                        theme::button_keys(th, "snooze-custom-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
+                        theme::button_keys(th, "snooze-custom-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
                             .on_press(State::close_organize),
                     )
                     .child(snooze),
@@ -135,20 +140,28 @@ fn group_dialog(s: &State, th: &Theme) -> Option<El> {
             let t = s.store.shell.thread(thread);
             let current = t.and_then(|t| t.group.clone());
             let title = if current.is_some() {
-                "Move to group"
+                th.tr("Move to group")
             } else {
-                "Add to group"
+                th.tr("Add to group")
             };
-            let name = t.map_or_else(|| "This thread".to_owned(), |t| format!("“{}”", t.title));
+            let name = t.map_or_else(|| th.tr("This thread").to_owned(), |t| format!("“{}”", t.title));
             (
                 title,
-                format!("{name} lists under its group, with threads from any project or machine."),
+                localized!(
+                    th,
+                    "{name} lists under its group, with threads from any project or machine.",
+                    "{name} aparecerá en su grupo junto a hilos de cualquier equipo o proyecto."
+                ),
                 current,
             )
         }
         GroupFor::Rename(old) => (
-            "Rename group",
-            format!("Every thread in {old} moves to the new name."),
+            th.tr("Rename group"),
+            localized!(
+                th,
+                "Every thread in {old} moves to the new name.",
+                "Todos los hilos de {old} pasarán al nuevo nombre."
+            ),
             None,
         ),
     };
@@ -174,7 +187,7 @@ fn group_dialog(s: &State, th: &Theme) -> Option<El> {
                         parts::chip(th, &name, false, Look::Rest)
                             .key(format!("group-pick-{}", name.to_lowercase().replace(' ', "-")))
                             .role("button")
-                            .label(format!("Join {name}"))
+                            .label(localized!(th, "Join {name}", "Unirse a {name}"))
                             .focusable(true)
                             .hit(),
                         th.hover,
@@ -185,12 +198,12 @@ fn group_dialog(s: &State, th: &Theme) -> Option<El> {
     });
     let field = text_input(&dialog.field, th.text(text::UI))
         .key("group-field")
-        .label("Group name")
+        .label(th.tr("Group name"))
         .placeholder(
             if joining.is_some() {
-                "New group"
+                th.tr("New group")
             } else {
-                "Group name"
+                th.tr("Group name")
             },
             th.ink3,
         )
@@ -211,13 +224,17 @@ fn group_dialog(s: &State, th: &Theme) -> Option<El> {
         .ok()
         .flatten()
         .is_some();
-    let go = parts::Button::new(if joining.is_some() { "Add" } else { "Rename" })
-        .tone(Tone::Secondary)
-        .keys(Keys::Return)
-        .look(if typed { Look::Rest } else { Look::Disabled })
-        .build(th)
-        .key("group-go")
-        .on_press(State::submit_group);
+    let go = parts::Button::new(if joining.is_some() {
+        th.tr("Add")
+    } else {
+        th.tr("Rename")
+    })
+    .tone(Tone::Secondary)
+    .keys(Keys::Return)
+    .look(if typed { Look::Rest } else { Look::Disabled })
+    .build(th)
+    .key("group-go")
+    .on_press(State::submit_group);
     let error = dialog.error.as_ref().map(|error| {
         text::para(th, error.clone(), text::UI)
             .key("group-error")
@@ -238,8 +255,14 @@ fn group_dialog(s: &State, th: &Theme) -> Option<El> {
             .child(
                 parts::sheet_actions(th)
                     .child(
-                        theme::button_keys(th, "group-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
-                            .on_press(State::close_organize),
+                        theme::button_keys(
+                            th,
+                            "group-cancel",
+                            th.tr("Cancel"),
+                            Tone::Quiet,
+                            Keys::Text("esc"),
+                        )
+                        .on_press(State::close_organize),
                     )
                     .child(go),
             ),

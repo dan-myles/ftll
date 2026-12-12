@@ -3,6 +3,7 @@
 //! the threads working on it, the description, the comments and a comment field. Every value
 //! comes from the design tokens.
 
+use crate::i18n::Translate;
 use ftll_protocol::issues::{Filter, IssueState, Reason};
 use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 
@@ -42,7 +43,7 @@ pub fn view(s: &State, th: &Theme) -> El {
     row()
         .key("issues")
         .role("main")
-        .label("Issues")
+        .label(th.tr("Issues"))
         .grow(1.0)
         .shrink()
         .w_full()
@@ -54,7 +55,7 @@ pub fn view(s: &State, th: &Theme) -> El {
 fn list(s: &State, th: &Theme) -> El {
     let i = &s.pulls.issues;
     let on = Filter::ALL.iter().position(|f| *f == i.filter).unwrap_or(0);
-    let names: Vec<&str> = Filter::ALL.iter().map(|f| f.name()).collect();
+    let names: Vec<&str> = Filter::ALL.iter().map(|f| th.tr(f.name())).collect();
     let head = col()
         .key("issues-list-head")
         .w_full()
@@ -74,30 +75,30 @@ fn list(s: &State, th: &Theme) -> El {
         .child(line_field(
             th,
             "issues-search",
-            "Search issues",
+            th.tr("Search issues"),
             &i.query,
-            "Search, as on GitHub",
+            th.tr("Search, as on GitHub"),
             query_seat,
             State::issues_list,
         ));
     let now = s.sidebar.now();
     let body = if let Some(error) = &i.list_error {
-        note(th, "issues-list-error", "Couldn't read issues", error)
+        note(th, "issues-list-error", th.tr("Couldn't read issues"), error)
     } else if !i.listed {
         note(
             th,
             "issues-list-loading",
-            "Loading",
-            "Asking GitHub on this project's machine.",
+            th.tr("Loading"),
+            th.tr("Asking GitHub on this project's machine."),
         )
     } else if i.rows.is_empty() {
         let sentence = match i.filter {
-            Filter::Open => "No open issues.",
-            Filter::Assigned => "Nothing is assigned to you.",
-            Filter::Created => "You have no open issues here.",
-            Filter::Closed => "No closed issues.",
+            Filter::Open => th.tr("No open issues."),
+            Filter::Assigned => th.tr("Nothing is assigned to you."),
+            Filter::Created => th.tr("You have no open issues here."),
+            Filter::Closed => th.tr("No closed issues."),
         };
-        note(th, "issues-list-empty", "Nothing here", sentence)
+        note(th, "issues-list-empty", th.tr("Nothing here"), sentence)
     } else {
         col()
             .key("issues-rows")
@@ -117,7 +118,7 @@ fn list(s: &State, th: &Theme) -> El {
                 match s.issue_threads(number).len() {
                     0 => {}
                     1 => meta.push_str(" · 1 thread"),
-                    n => meta.push_str(&format!(" · {n} threads")),
+                    n => meta.push_str(&localized!(th, " · {n} threads", " · {n} hilos")),
                 }
                 let line = parts::two_line_row(
                     th,
@@ -125,7 +126,7 @@ fn list(s: &State, th: &Theme) -> El {
                     &r.title,
                     None,
                     text::clipped(th, meta, text::FIGURE).color(th.ink3),
-                    Some(crate::sidebar::threads::ago(now, r.updated)),
+                    Some(crate::sidebar::threads::ago(th.language, now, r.updated)),
                 )
                 .role("button")
                 .focusable(true)
@@ -158,12 +159,20 @@ fn list(s: &State, th: &Theme) -> El {
 fn page(s: &State, th: &Theme) -> El {
     let i = &s.pulls.issues;
     let inner = match (&i.page, &i.page_error) {
-        (_, Some(error)) => note(th, "issues-page-error", "Couldn't read this issue", error),
-        (None, _) if i.number.is_some() => {
-            note(th, "issues-page-loading", "Loading", "Reading it on GitHub.")
-        }
+        (_, Some(error)) => note(th, "issues-page-error", th.tr("Couldn't read this issue"), error),
+        (None, _) if i.number.is_some() => note(
+            th,
+            "issues-page-loading",
+            th.tr("Loading"),
+            th.tr("Reading it on GitHub."),
+        ),
         (None, _) if i.list_error.is_some() || i.rows.is_empty() => el(),
-        (None, _) => note(th, "issues-page-none", "No issue open", "Pick one from the list."),
+        (None, _) => note(
+            th,
+            "issues-page-none",
+            th.tr("No issue open"),
+            th.tr("Pick one from the list."),
+        ),
         (Some(_), _) => col()
             .key("issues-page-body")
             .w_full()
@@ -207,7 +216,7 @@ fn removable(th: &Theme, key: String, name: &str, open: bool, remove: impl Fn(&m
             motion::hover(
                 el().key(format!("{key}-remove"))
                     .role("button")
-                    .label(format!("Remove {name}"))
+                    .label(localized!(th, "Remove {name}", "Quitar {name}"))
                     .hit()
                     .size(16.0, 16.0)
                     .center()
@@ -222,11 +231,12 @@ fn removable(th: &Theme, key: String, name: &str, open: bool, remove: impl Fn(&m
 }
 
 fn header(s: &State, th: &Theme) -> El {
+    let language = th.language;
     let i = &s.pulls.issues;
     let Some(view) = &i.page else { return el() };
     let r = &view.row;
     let open = r.state.is_open();
-    let who = r.author.clone().unwrap_or_else(|| "Someone".into());
+    let who = r.author.clone().unwrap_or_else(|| language.tr("Someone").into());
     let url = view.url.clone();
     let title = row()
         .key("issues-heading")
@@ -242,11 +252,11 @@ fn header(s: &State, th: &Theme) -> El {
         )
         .child(text::line(th, format!("#{}", r.number), text::CODE).color(th.ink2))
         .child(
-            parts::icon_button(th, &icon::EXTERNAL_LINK, "Open on GitHub")
+            parts::icon_button(th, &icon::EXTERNAL_LINK, language.tr("Open on GitHub"))
                 .key("issues-open-github")
                 .on_press_tx(move |s: &mut State, tx: &mut Tx| {
                     if tx.open_url(&url).is_err() {
-                        s.pulls.issues.act_error = Some("Couldn't open the browser.".into());
+                        s.pulls.issues.act_error = Some(language.tr("Couldn't open the browser.").into());
                     }
                 }),
         );
@@ -257,7 +267,9 @@ fn header(s: &State, th: &Theme) -> El {
         .center_y()
         .radius(radius::CHIP)
         .border(1.0, th.line)
-        .child(text::line(th, state_word(r.state), text::UI).color(if open { th.ok } else { th.ink3 }));
+        .child(
+            text::line(th, th.tr(state_word(r.state)), text::UI).color(if open { th.ok } else { th.ink3 }),
+        );
     let held = i.busy();
     let mut actions = row()
         .key("issues-actions")
@@ -272,7 +284,7 @@ fn header(s: &State, th: &Theme) -> El {
                 action(
                     th,
                     "issues-close",
-                    "Close…",
+                    language.tr("Close…"),
                     Tone::Quiet,
                     held,
                     |s: &mut State| s.pulls.issues.closing = true,
@@ -281,7 +293,7 @@ fn header(s: &State, th: &Theme) -> El {
             .child(action(
                 th,
                 "issues-start",
-                "Start a thread",
+                language.tr("Start a thread"),
                 Tone::Primary,
                 held,
                 State::issues_start_thread,
@@ -290,7 +302,7 @@ fn header(s: &State, th: &Theme) -> El {
         actions = actions.child(action(
             th,
             "issues-reopen",
-            "Reopen",
+            language.tr("Reopen"),
             Tone::Secondary,
             held,
             |s: &mut State| s.issues_act(ftll_protocol::issues::Act::Reopen),
@@ -303,9 +315,13 @@ fn header(s: &State, th: &Theme) -> El {
         .center_y()
         .child(state)
         .child(
-            text::clipped(th, format!("{who} opened it"), text::UI)
-                .color(th.ink2)
-                .shrink(),
+            text::clipped(
+                th,
+                localized!(language, "{who} opened it", "{who} la abrió"),
+                text::UI,
+            )
+            .color(th.ink2)
+            .shrink(),
         )
         .child(actions);
     let mut labels = row()
@@ -328,9 +344,9 @@ fn header(s: &State, th: &Theme) -> El {
         labels = labels.child(el().w(180.0).child(line_field(
             th,
             "issues-add-label",
-            "Add a label",
+            language.tr("Add a label"),
             &i.label,
-            "Add a label",
+            language.tr("Add a label"),
             label_seat,
             State::issues_add_label,
         )));
@@ -362,15 +378,19 @@ fn close_card(s: &State, th: &Theme) -> El {
             .center_y(),
     )
     .child(
-        text::para(th, format!("Close #{number}?"), text::UI)
-            .color(th.ink)
-            .grow(1.0)
-            .shrink(),
+        text::para(
+            th,
+            localized!(th, "Close #{number}?", "¿Cerrar #{number}?"),
+            text::UI,
+        )
+        .color(th.ink)
+        .grow(1.0)
+        .shrink(),
     )
     .child(action(
         th,
         "issues-close-keep",
-        "Keep open",
+        th.tr("Keep open"),
         Tone::Quiet,
         held,
         |s: &mut State| s.pulls.issues.closing = false,
@@ -378,7 +398,7 @@ fn close_card(s: &State, th: &Theme) -> El {
     .child(action(
         th,
         "issues-close-not-planned",
-        "Not planned",
+        th.tr("Not planned"),
         Tone::Secondary,
         held,
         |s: &mut State| s.issues_close(Reason::NotPlanned),
@@ -386,7 +406,7 @@ fn close_card(s: &State, th: &Theme) -> El {
     .child(action(
         th,
         "issues-close-done",
-        "Close as done",
+        th.tr("Close as done"),
         Tone::Primary,
         held,
         |s: &mut State| s.issues_close(Reason::Completed),
@@ -396,13 +416,13 @@ fn close_card(s: &State, th: &Theme) -> El {
 fn said(s: &State, th: &Theme) -> Option<El> {
     let i = &s.pulls.issues;
     let (status, words) = if let Some((_, _, acting)) = i.acting {
-        (Status::Running, acting.doing().to_owned())
+        (Status::Running, th.tr(acting.doing()).to_owned())
     } else if i.starting.is_some() {
-        (Status::Running, "Starting a thread".to_owned())
+        (Status::Running, th.tr("Starting a thread").to_owned())
     } else if let Some(error) = &i.act_error {
         (Status::Failed, error.clone())
     } else {
-        (Status::Done, i.done?.to_owned())
+        (Status::Done, th.tr(i.done?).to_owned())
     };
     Some(
         row()
@@ -423,7 +443,7 @@ fn conversation(s: &State, th: &Theme) -> El {
     let now = s.sidebar.now();
     let mut assignees = row().gap(space::X2).center_y().flex_wrap().justify_end();
     if r.assignees.is_empty() {
-        assignees = assignees.child(text::line(th, "Nobody", text::UI).color(th.ink3));
+        assignees = assignees.child(text::line(th, th.tr("Nobody"), text::UI).color(th.ink3));
     }
     for who in &r.assignees {
         let name = who.clone();
@@ -439,7 +459,7 @@ fn conversation(s: &State, th: &Theme) -> El {
     let mut facts = glass::card(th, col().key("issues-facts").w_full()).child(fact(
         th,
         "issues-fact-assignees",
-        "Assigned",
+        th.tr("Assigned"),
         assignees,
     ));
     facts = facts.child(
@@ -450,11 +470,11 @@ fn conversation(s: &State, th: &Theme) -> El {
             .child(fact(
                 th,
                 "issues-fact-threads",
-                "Threads",
+                th.tr("Threads"),
                 text::line(
                     th,
                     match threads.len() {
-                        0 => "None yet".to_owned(),
+                        0 => th.tr("None yet").to_owned(),
                         n => n.to_string(),
                     },
                     text::UI,
@@ -487,15 +507,15 @@ fn conversation(s: &State, th: &Theme) -> El {
         line_field(
             th,
             "issues-add-assignee",
-            "Assign someone",
+            th.tr("Assign someone"),
             &i.assignee,
-            "Assign someone: a login",
+            th.tr("Assign someone: a login"),
             assignee_seat,
             State::issues_add_assignee,
         )
     });
     let body = if view.body.trim().is_empty() {
-        text::para(th, "No description.".to_owned(), text::READ).color(th.ink3)
+        text::para(th, th.tr("No description.").to_owned(), text::READ).color(th.ink3)
     } else {
         crate::thread::markdown::view(th, &view.body, false, None)
     };
@@ -504,7 +524,7 @@ fn conversation(s: &State, th: &Theme) -> El {
         .w_full()
         .gap(space::X4)
         .children(view.comments.iter().map(|c| {
-            let who = c.author.clone().unwrap_or_else(|| "Someone".into());
+            let who = c.author.clone().unwrap_or_else(|| th.tr("Someone").into());
             col()
                 .key(format!("issues-comment-{}", c.id))
                 .w_full()
@@ -515,11 +535,15 @@ fn conversation(s: &State, th: &Theme) -> El {
                         .gap(space::X2)
                         .center_y()
                         .child(text::line(th, who, text::UI_STRONG).color(th.ink))
-                        .child(text::line(th, "commented", text::UI).color(th.ink2))
+                        .child(text::line(th, th.tr("commented"), text::UI).color(th.ink2))
                         .child(el().grow(1.0))
                         .child(
-                            text::line(th, crate::sidebar::threads::ago(now, c.at), text::FIGURE)
-                                .color(th.ink3),
+                            text::line(
+                                th,
+                                crate::sidebar::threads::ago(th.language, now, c.at),
+                                text::FIGURE,
+                            )
+                            .color(th.ink3),
                         ),
                 )
                 .child(crate::thread::markdown::view(th, &c.body, false, None))
@@ -538,8 +562,8 @@ fn composer(s: &State, th: &Theme) -> El {
     let i = &s.pulls.issues;
     let input = text_input(&i.reply, th.text(text::READ))
         .key("issues-reply")
-        .label("Comment")
-        .placeholder("Leave a comment", th.ink3)
+        .label(th.tr("Comment"))
+        .placeholder(th.tr("Leave a comment"), th.ink3)
         .color(th.ink)
         .w_full()
         .px(space::X3)
@@ -566,7 +590,7 @@ fn composer(s: &State, th: &Theme) -> El {
                 .child(action(
                     th,
                     "issues-comment",
-                    "Comment",
+                    th.tr("Comment"),
                     Tone::Secondary,
                     i.busy(),
                     State::issues_comment,

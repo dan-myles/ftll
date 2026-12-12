@@ -11,6 +11,7 @@
 //! - A reply is used only while it still answers what shows: the same project, the same file.
 //!   The hub's memory summary moving (an agent wrote) reads the list and the open file again.
 
+use crate::i18n::Translate;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
@@ -393,6 +394,7 @@ impl State {
 
     /// Answers to `memory.*`, used only while they fit what the tab shows.
     pub(crate) fn memory_update(&mut self, update: &Update) {
+        let language = self.keys.remembered.language;
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error)),
@@ -443,7 +445,9 @@ impl State {
             Err(error) => {
                 let conflict = error.code == ErrorCode::Conflict;
                 memory.error = Some(if conflict {
-                    "This changed somewhere else first. It shows as it is now.".to_owned()
+                    language
+                        .tr("This changed somewhere else first. It shows as it is now.")
+                        .to_owned()
                 } else {
                     error.message.clone()
                 });
@@ -511,24 +515,24 @@ pub fn tabs(s: &State, th: &Theme, width: f32) -> El {
         // Hub finish (H11)
         PanelTab {
             key: "swarm-threads",
-            name: "Threads",
+            name: th.tr("Threads"),
             icon: &icon::ROWS_2,
         },
         PanelTab {
             key: "swarm-memory",
-            name: "Memory",
+            name: th.tr("Memory"),
             icon: &icon::FILE_TEXT,
         },
         // Board
         PanelTab {
             key: "swarm-board",
-            name: "Board",
+            name: th.tr("Board"),
             icon: &icon::LIST_TREE,
         },
         // Artifacts (H5)
         PanelTab {
             key: "swarm-artifacts",
-            name: "Artifacts",
+            name: th.tr("Artifacts"),
             icon: &icon::FILES,
         },
     ];
@@ -542,7 +546,7 @@ pub fn tabs(s: &State, th: &Theme, width: f32) -> El {
     if batch {
         specs.push(PanelTab {
             key: "swarm-batch",
-            name: "Batch",
+            name: th.tr("Batch"),
             icon: &icon::LIST_TREE,
         });
     }
@@ -635,10 +639,10 @@ fn stem(path: &str) -> &str {
 }
 
 /// The words a file goes by in the reader's head.
-fn title(path: &str) -> String {
+fn title(th: &Theme, path: &str) -> String {
     match wire::check_path(path) {
-        Ok(Section::Rules) => "Rules".into(),
-        Ok(Section::Notes) => "Notes".into(),
+        Ok(Section::Rules) => th.tr("Rules").into(),
+        Ok(Section::Notes) => th.tr("Notes").into(),
         _ => stem(path).to_owned(),
     }
 }
@@ -670,7 +674,7 @@ pub fn list(s: &State, th: &Theme) -> El {
         pick_row(
             th,
             "memory-rules".into(),
-            "Rules",
+            th.tr("Rules"),
             picked(wire::RULES),
             None,
             Pick::File(wire::RULES.into()),
@@ -678,7 +682,7 @@ pub fn list(s: &State, th: &Theme) -> El {
         pick_row(
             th,
             "memory-habits".into(),
-            "Proposed habits",
+            th.tr("Proposed habits"),
             *pick == Pick::Habits,
             count(th, habits),
             Pick::Habits,
@@ -686,7 +690,7 @@ pub fn list(s: &State, th: &Theme) -> El {
         pick_row(
             th,
             "memory-notes".into(),
-            "Notes",
+            th.tr("Notes"),
             picked(wire::NOTES),
             None,
             Pick::File(wire::NOTES.into()),
@@ -694,7 +698,7 @@ pub fn list(s: &State, th: &Theme) -> El {
         pick_row(
             th,
             "memory-requests".into(),
-            "Your requests",
+            th.tr("Your requests"),
             *pick == Pick::Requests,
             count(th, requests),
             Pick::Requests,
@@ -703,7 +707,7 @@ pub fn list(s: &State, th: &Theme) -> El {
         pick_row(
             th,
             "memory-dreams".into(),
-            "Dreams",
+            th.tr("Dreams"),
             *pick == Pick::Dreams,
             s.hub
                 .memory
@@ -717,9 +721,9 @@ pub fn list(s: &State, th: &Theme) -> El {
     ];
     let files = listing.map(|l| l.files.as_slice()).unwrap_or_default();
     for (section, name, glyph) in [
-        (Section::Facts, "Facts", &icon::FILE_TEXT),
-        (Section::Topics, "Topics", &icon::LIST_TREE),
-        (Section::Journal, "Journal", &icon::CLOCK),
+        (Section::Facts, th.tr("Facts"), &icon::FILE_TEXT),
+        (Section::Topics, th.tr("Topics"), &icon::LIST_TREE),
+        (Section::Journal, th.tr("Journal"), &icon::CLOCK),
     ] {
         let of: Vec<&File> = files.iter().filter(|f| f.section == section).collect();
         rows.push(heading(
@@ -736,7 +740,7 @@ pub fn list(s: &State, th: &Theme) -> El {
                     .h(size::ROW)
                     .px(space::X2)
                     .center_y()
-                    .child(text::line(th, "None yet", text::UI).color(th.ink3)),
+                    .child(text::line(th, th.tr("None yet"), text::UI).color(th.ink3)),
             );
         }
         for file in of {
@@ -753,7 +757,7 @@ pub fn list(s: &State, th: &Theme) -> El {
     col()
         .key("memory-list")
         .role("navigation")
-        .label("Memory")
+        .label(th.tr("Memory"))
         .h_full()
         .px(space::X2)
         .pt(space::X4)
@@ -800,13 +804,17 @@ fn file_view(s: &State, th: &Theme, path: &str, listing: Option<&Listing>) -> Ve
     let shown = memory.file.as_ref().filter(|f| f.path == path);
     let known = listing.and_then(|l| l.files.iter().find(|f| f.path == path));
     let meta = match (shown, known) {
-        (Some(f), Some(k)) if f.revision > 0 => format!(
+        (Some(f), Some(k)) if f.revision > 0 => localized!(
+            th,
             "{path} · revision {} · {} · {}",
+            "{path} · revisión {} · {} · {}",
             f.revision,
-            by(k.actor),
+            th.tr(by(k.actor)),
             ago(now, k.at)
         ),
-        (Some(f), None) if f.revision > 0 => format!("{path} · revision {}", f.revision),
+        (Some(f), None) if f.revision > 0 => {
+            localized!(th, "{path} · revision {}", "{path} · revisión {}", f.revision)
+        }
         _ => path.to_owned(),
     };
     if let Some(editing) = memory.editing.as_ref().filter(|e| e.path == path) {
@@ -814,32 +822,37 @@ fn file_view(s: &State, th: &Theme, path: &str, listing: Option<&Listing>) -> Ve
     }
     let written = shown.is_some_and(|f| f.revision > 0);
     let history_button = written.then(|| {
-        let words = if memory.history { "Show file" } else { "History" };
+        let words = if memory.history {
+            th.tr("Show file")
+        } else {
+            th.tr("History")
+        };
         theme::button(th, "memory-history", words, Tone::Quiet)
             .on_press(|s: &mut State| s.memory_toggle_history())
     });
     let edit = (shown.is_some() && editable(path) && !memory.history).then(|| {
-        theme::button(th, "memory-edit", "Edit", Tone::Secondary).on_press(|s: &mut State| s.memory_edit())
+        theme::button(th, "memory-edit", th.tr("Edit"), Tone::Secondary)
+            .on_press(|s: &mut State| s.memory_edit())
     });
     let actions = row().gap(space::X2).children(edit).children(history_button);
-    let mut out = vec![reader_head(th, &title(path), meta, Some(actions))];
+    let mut out = vec![reader_head(th, &title(th, path), meta, Some(actions))];
     if memory.history {
         out.extend(history(s, th, shown.map(|f| f.revision).unwrap_or_default()));
         return out;
     }
     match shown {
-        None => out.push(quiet(th, "memory-loading", "Reading…")),
+        None => out.push(quiet(th, "memory-loading", th.tr("Reading…"))),
         Some(f) if f.text.trim().is_empty() => out.push(quiet(
             th,
             "memory-empty",
             match wire::check_path(path) {
                 Ok(Section::Rules) => {
-                    "No rules yet. The rules are yours: agents read them and never change them. A habit you promote lands here."
+                    th.tr("No rules yet. The rules are yours: agents read them and never change them. A habit you promote lands here.")
                 }
                 Ok(Section::Notes) => {
-                    "No notes yet. The orchestrator keeps its index here, with the requests you asked for."
+                    th.tr("No notes yet. The orchestrator keeps its index here, with the requests you asked for.")
                 }
-                _ => "Empty.",
+                _ => th.tr("Empty."),
             },
         )),
         Some(f) => {
@@ -862,15 +875,25 @@ fn file_view(s: &State, th: &Theme, path: &str, listing: Option<&Listing>) -> Ve
 /// choice between the two versions, and never a silent overwrite.
 fn editor(s: &State, th: &Theme, editing: &Editing, shown: Option<&Shown>) -> Vec<El> {
     let memory = &s.hub.memory;
-    let meta = format!("{} · from revision {}", editing.path, editing.base);
+    let meta = localized!(
+        th,
+        "{} · from revision {}",
+        "{} · desde la revisión {}",
+        editing.path,
+        editing.base
+    );
     let save = theme::button(
         th,
         "memory-save",
-        if editing.saving { "Saving…" } else { "Save" },
+        if editing.saving {
+            th.tr("Saving…")
+        } else {
+            th.tr("Save")
+        },
         Tone::Primary,
     )
     .on_press(|s: &mut State| s.memory_save(false));
-    let cancel = theme::button(th, "memory-cancel", "Cancel", Tone::Quiet)
+    let cancel = theme::button(th, "memory-cancel", th.tr("Cancel"), Tone::Quiet)
         .on_press(|s: &mut State| s.memory_cancel_edit());
     let actions = row()
         .gap(space::X2)
@@ -878,18 +901,27 @@ fn editor(s: &State, th: &Theme, editing: &Editing, shown: Option<&Shown>) -> Ve
         .child(cancel);
     let mut out = vec![reader_head(
         th,
-        &format!("Editing {}", title(&editing.path).to_lowercase()),
+        &localized!(
+            th,
+            "Editing {}",
+            "Editando {}",
+            title(th, &editing.path).to_lowercase()
+        ),
         meta,
         Some(actions),
     )];
     if editing.conflict {
         let theirs = shown.filter(|f| f.path == editing.path && f.revision > editing.base);
         let words = match theirs {
-            Some(f) => format!(
+            Some(f) => localized!(
+                th,
                 "This changed since you opened it: it is at revision {} now. Keep your edit over it, or look at the other version first.",
+                "Cambió desde que lo abriste. La revisión actual es la {}. Puedes mantener tus cambios o consultar antes la otra versión.",
                 f.revision
             ),
-            None => "This changed since you opened it. Reading the other version…".to_owned(),
+            None => th
+                .tr("This changed since you opened it. Reading the other version…")
+                .to_owned(),
         };
         let mut notice = col()
             .key("memory-conflict")
@@ -902,15 +934,15 @@ fn editor(s: &State, th: &Theme, editing: &Editing, shown: Option<&Shown>) -> Ve
             .child(text::para(th, words, text::UI).color(th.ink));
         if let Some(f) = theirs {
             let see = if editing.theirs {
-                "Hide the other version"
+                th.tr("Hide the other version")
             } else {
-                "See the other version"
+                th.tr("See the other version")
             };
             notice = notice.child(
                 row()
                     .gap(space::X2)
                     .child(
-                        theme::button(th, "memory-keep-mine", "Keep my edit", Tone::Primary)
+                        theme::button(th, "memory-keep-mine", th.tr("Keep my edit"), Tone::Primary)
                             .on_press(|s: &mut State| s.memory_save(true)),
                     )
                     .child(
@@ -931,7 +963,7 @@ fn editor(s: &State, th: &Theme, editing: &Editing, shown: Option<&Shown>) -> Ve
     out.push(
         text_input(&memory.draft, th.text(text::CODE))
             .key("memory-editor")
-            .label(format!("Text of {}", editing.path))
+            .label(localized!(th, "Text of {}", "Texto de {}", editing.path))
             .return_inserts_newline(true)
             .color(th.ink)
             .w_full()
@@ -953,22 +985,22 @@ fn history(s: &State, th: &Theme, current: u64) -> Vec<El> {
     let now = s.sidebar.now();
     let mut out = Vec::new();
     if memory.revisions.is_empty() {
-        out.push(quiet(th, "memory-history-empty", "Reading…"));
+        out.push(quiet(th, "memory-history-empty", th.tr("Reading…")));
     }
     for revision in &memory.revisions {
         let n = revision.revision;
         let open = memory.revision == Some(n);
-        let meta = format!("{} · {}", by(revision.actor), revision.note);
+        let meta = format!("{} · {}", th.tr(by(revision.actor)), revision.note);
         let line = parts::two_line_row(
             th,
             &format!("memory-revision-{n}"),
-            &format!("Revision {n}"),
+            &localized!(th, "Revision {n}", "Revisión {n}"),
             None,
             text::clipped(th, meta, text::FIGURE).color(th.ink3),
             Some(ago(now, revision.at)),
         )
         .role("button")
-        .label(format!("Revision {n}"))
+        .label(localized!(th, "Revision {n}", "Revisión {n}"))
         .hit()
         .expanded(open);
         let line = if open {
@@ -998,13 +1030,13 @@ fn history(s: &State, th: &Theme, current: u64) -> Vec<El> {
             Some((at, patch)) if *at == n => {
                 let lines = crate::thread::diff::lines(patch);
                 if lines.is_empty() {
-                    body = body.child(waiting("No change in the text."));
+                    body = body.child(waiting(th.tr("No change in the text.")));
                 }
                 for line in &lines {
                     body = body.child(crate::thread::diff::line_view(th, line));
                 }
             }
-            _ => body = body.child(waiting("Reading…")),
+            _ => body = body.child(waiting(th.tr("Reading…"))),
         }
         out.push(body);
         if n != current {
@@ -1013,7 +1045,7 @@ fn history(s: &State, th: &Theme, current: u64) -> Vec<El> {
                     theme::button(
                         th,
                         "memory-revert",
-                        &format!("Revert to revision {n}"),
+                        &localized!(th, "Revert to revision {n}", "Volver a la revisión {n}"),
                         Tone::Secondary,
                     )
                     .on_press(move |s: &mut State| s.memory_revert(n)),
@@ -1051,11 +1083,11 @@ fn requests_view(s: &State, th: &Theme, listing: Option<&Listing>) -> Vec<El> {
     let open = requests.iter().filter(|r| r.open).count();
     let mut out = vec![reader_head(
         th,
-        "Your requests",
+        th.tr("Your requests"),
         match open {
-            0 => "None open".into(),
+            0 => th.tr("None open").into(),
             1 => "1 open".into(),
-            n => format!("{n} open"),
+            n => localized!(th, "{n} open", "{n} abiertas"),
         },
         None,
     )];
@@ -1063,15 +1095,15 @@ fn requests_view(s: &State, th: &Theme, listing: Option<&Listing>) -> Vec<El> {
         out.push(quiet(
             th,
             "memory-requests-empty",
-            "What you ask the swarm for is kept here as R-1, R-2 and so on, in its notes, until you close it. Agents can't close one.",
+            th.tr("What you ask the swarm for is kept here as R-1, R-2 and so on, in its notes, until you close it. Agents can't close one."),
         ));
     }
     for request in requests.iter().rev() {
         let (id, open) = (request.id, request.open);
         let (words, tone) = if open {
-            ("Close", Tone::Secondary)
+            (th.tr("Close"), Tone::Secondary)
         } else {
-            ("Reopen", Tone::Quiet)
+            (th.tr("Reopen"), Tone::Quiet)
         };
         let action = theme::button(th, &format!("memory-request-{id}-toggle"), words, tone)
             .on_press(move |s: &mut State| s.memory_request(id, !open));
@@ -1095,12 +1127,13 @@ fn habits_view(s: &State, th: &Theme, listing: Option<&Listing>) -> Vec<El> {
     let habits = listing.map(|l| l.habits.as_slice()).unwrap_or_default();
     let mut out = vec![reader_head(
         th,
-        "Proposed habits",
-        "Rules agents proposed. They wait on probation until you keep, dismiss or promote them.".into(),
+        th.tr("Proposed habits"),
+        th.tr("Rules agents proposed. They wait on probation until you keep, dismiss or promote them.")
+            .into(),
         None,
     )];
     if habits.is_empty() {
-        out.push(quiet(th, "memory-habits-empty", "No habits proposed yet."));
+        out.push(quiet(th, "memory-habits-empty", th.tr("No habits proposed yet.")));
     }
     let order = |h: &Habit| match h.state {
         HabitState::Probation => 0,
@@ -1118,34 +1151,45 @@ fn habits_view(s: &State, th: &Theme, listing: Option<&Listing>) -> Vec<El> {
                 theme::button(
                     th,
                     &format!("memory-habit-{id}-promote"),
-                    "Promote to rules",
+                    th.tr("Promote to rules"),
                     Tone::Secondary,
                 )
                 .on_press(move |s: &mut State| s.memory_habit(id, HabitAction::Promote)),
             );
             if habit.state == HabitState::Probation {
                 actions.push(
-                    theme::button(th, &format!("memory-habit-{id}-keep"), "Keep", Tone::Quiet)
+                    theme::button(th, &format!("memory-habit-{id}-keep"), th.tr("Keep"), Tone::Quiet)
                         .on_press(move |s: &mut State| s.memory_habit(id, HabitAction::Keep)),
                 );
             }
             actions.push(
-                theme::button(th, &format!("memory-habit-{id}-dismiss"), "Dismiss", Tone::Quiet)
-                    .on_press(move |s: &mut State| s.memory_habit(id, HabitAction::Dismiss)),
+                theme::button(
+                    th,
+                    &format!("memory-habit-{id}-dismiss"),
+                    th.tr("Dismiss"),
+                    Tone::Quiet,
+                )
+                .on_press(move |s: &mut State| s.memory_habit(id, HabitAction::Dismiss)),
             );
         }
         let state = match habit.state {
-            HabitState::Probation => "on probation",
+            HabitState::Probation => th.tr("on probation"),
             HabitState::Kept => "kept",
             HabitState::Dismissed => "dismissed",
-            HabitState::Promoted => "in the rules",
-            HabitState::Pruned => "pruned, untouched too long",
+            HabitState::Promoted => th.tr("in the rules"),
+            HabitState::Pruned => th.tr("pruned, untouched too long"),
         };
         out.push(item_row(
             th,
             format!("memory-habit-{id}"),
             &habit.text,
-            format!("{state} · from {} · {}", by(habit.actor), ago(now, habit.at)),
+            localized!(
+                th,
+                "{state} · from {} · {}",
+                "{state} · de {} · {}",
+                th.tr(by(habit.actor)),
+                ago(now, habit.at)
+            ),
             actions,
         ));
     }
@@ -1195,7 +1239,7 @@ pub fn view(s: &State, th: &Theme) -> El {
     row()
         .key("memory")
         .role("region")
-        .label("Memory")
+        .label(th.tr("Memory"))
         .grow(1.0)
         .w_full()
         .h(0.0)

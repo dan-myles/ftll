@@ -1,4 +1,5 @@
 //! Anchors come from Rune's diff, never from typed filenames or line numbers.
+use crate::i18n::Translate;
 use ftll_protocol::pulls::{Act, Side as GitSide};
 use rune::{El, TextEdit, col, el, row, text_input};
 use rune_kit::diff::{Annotation, LineRange, LineRef, Side};
@@ -59,12 +60,12 @@ impl Pulls {
         self.diff.set_annotations(notes);
     }
 
-    pub(super) fn start_line(&mut self, mut range: LineRange) -> bool {
+    pub(super) fn start_line(&mut self, language: crate::theme::Language, mut range: LineRange) -> bool {
         if self.busy() || self.diff_of.is_none() || self.line.range.is_some() {
             return false;
         }
         if range.start.side != range.end.side {
-            self.act_error = Some("Select lines on one side of the diff.".into());
+            self.act_error = Some(language.tr("Select lines on one side of the diff.").into());
             return false;
         }
         if range.start.line > range.end.line {
@@ -131,12 +132,12 @@ pub(super) fn annotation(s: &State, th: &Theme, note: &Annotation) -> El {
     if note.id == FIELD {
         let field = text_input(&p.line.body, th.text(text::UI))
             .key(FIELD)
-            .label("Line comment")
+            .label(th.tr("Line comment"))
             .placeholder(
                 if p.line.parent.is_some() {
-                    "Reply to this thread"
+                    th.tr("Reply to this thread")
                 } else {
-                    "Comment on this change"
+                    th.tr("Comment on this change")
                 },
                 th.ink3,
             )
@@ -162,7 +163,7 @@ pub(super) fn annotation(s: &State, th: &Theme, note: &Annotation) -> El {
                         .child(super::view::action(
                             th,
                             "pulls-inline-cancel",
-                            "Cancel",
+                            th.tr("Cancel"),
                             Tone::Quiet,
                             held,
                             |s| s.pulls.clear_line(),
@@ -171,9 +172,9 @@ pub(super) fn annotation(s: &State, th: &Theme, note: &Annotation) -> El {
                             th,
                             "pulls-inline-post",
                             if p.line.parent.is_some() {
-                                "Post reply"
+                                th.tr("Post reply")
                             } else {
-                                "Post comment"
+                                th.tr("Post comment")
                             },
                             Tone::Secondary,
                             held,
@@ -205,18 +206,30 @@ pub(super) fn annotation(s: &State, th: &Theme, note: &Annotation) -> El {
             .w_full()
             .gap(space::X2)
             .center_y()
-            .child(text::line(th, item.author.as_deref().unwrap_or("Someone"), text::UI_STRONG).color(th.ink))
+            .child(
+                text::line(
+                    th,
+                    item.author.as_deref().unwrap_or(th.tr("Someone")),
+                    text::UI_STRONG,
+                )
+                .color(th.ink),
+            )
             .children((item.at != 0).then(|| {
-                text::line(th, crate::sidebar::threads::ago(now, item.at), text::FIGURE).color(th.ink3)
+                text::line(
+                    th,
+                    crate::sidebar::threads::ago(th.language, now, item.at),
+                    text::FIGURE,
+                )
+                .color(th.ink3)
             }));
         if item.id == c.id {
             let key = format!("pulls-reply-{root}");
             let button = if held {
-                super::view::action(th, &key, "Reply", Tone::Quiet, true, |_| {})
+                super::view::action(th, &key, th.tr("Reply"), Tone::Quiet, true, |_| {})
             } else {
-                crate::theme::button(th, &key, "Reply", Tone::Quiet).on_press_tx(
+                crate::theme::button(th, &key, th.tr("Reply"), Tone::Quiet).on_press_tx(
                     move |s: &mut State, tx: &mut rune::Tx| {
-                        if s.pulls.start_line(at) {
+                        if s.pulls.start_line(s.language(), at) {
                             s.pulls.line.parent = Some(root);
                             tx.focus(FIELD, false);
                         }

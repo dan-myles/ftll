@@ -11,6 +11,7 @@
 //! the commander you are here (`queue.seen`, at most once a minute), which after an absence makes
 //! the catch-up brief at the Inbox's top.
 
+use crate::i18n::Translate;
 mod private;
 pub mod scenes;
 #[cfg(test)]
@@ -105,9 +106,13 @@ pub fn place(s: &State, e: &Entry) -> String {
 }
 
 /// What it asks, in a line.
-pub fn ask_line(e: &Entry) -> String {
+pub fn ask_line(language: crate::theme::Language, e: &Entry) -> String {
     if let Some(name) = &e.secret_name {
-        return format!("Secret requested · {name}");
+        return localized!(
+            language,
+            "Secret requested · {name}",
+            "Se solicita un secreto · {name}"
+        );
     }
     e.title.clone()
 }
@@ -187,19 +192,23 @@ impl State {
                     Kind::Notice | Kind::Alert => NoteKind::Swarm,
                 },
                 title: if e.swarm {
-                    format!("{} asks", asker(self, &e))
+                    localized!(self, "{} asks", "{} pregunta", asker(self, &e))
                 } else {
                     asker(self, &e)
                 },
-                body: ask_line(&e),
+                body: ask_line(self.language(), &e),
             })
             .chain(digest.map(|d| Note {
                 id: format!("{NOTE_PREFIX}digest"),
                 thread: ftll_protocol::ThreadId(String::new()),
                 kind: NoteKind::Swarm,
                 title: match d.count {
-                    1 => "1 update from your swarms".to_owned(),
-                    n => format!("{n} updates from your swarms"),
+                    1 => self.tr("1 update from your swarms").to_owned(),
+                    n => localized!(
+                        self,
+                        "{n} updates from your swarms",
+                        "{n} novedades de tus enjambres"
+                    ),
                 },
                 body: d.titles.join(" · "),
             }))
@@ -241,7 +250,7 @@ impl State {
         self.queue.item = open.and_then(|key| entry(self, key)).and_then(|e| match &e.item {
             Some(item) => Some((**item).clone()),
             None if e.push_hooks.is_some() || e.secret_name.is_some() => None,
-            None => synthetic(e),
+            None => synthetic(self, e),
         });
     }
 
@@ -403,7 +412,7 @@ pub fn on_key(s: &mut State, key: &rune::KeyEvent, _: &mut rune::Tx) -> bool {
 const OWN: &str = "answer";
 
 /// A swarm's or an agent's question as a thread's question item: the same card, the same keys.
-fn synthetic(e: &Entry) -> Option<ftll_protocol::TurnItem> {
+fn synthetic(s: &State, e: &Entry) -> Option<ftll_protocol::TurnItem> {
     use ftll_protocol::{ItemStatus, QuestionOption, TurnItem, TurnItemBody, TurnItemId};
     if e.options.is_empty() && !e.other {
         return None;
@@ -415,7 +424,7 @@ fn synthetic(e: &Entry) -> Option<ftll_protocol::TurnItem> {
         .map(|(i, label)| QuestionOption {
             value: label.clone(),
             label: label.clone(),
-            description: (e.recommended == Some(i as u32)).then(|| "Recommended".to_owned()),
+            description: (e.recommended == Some(i as u32)).then(|| s.tr("Recommended").to_owned()),
         })
         .collect();
     Some(TurnItem {

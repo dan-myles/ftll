@@ -87,13 +87,13 @@ pub fn user_message(th: &Theme, body: &str, state: MessageState) -> El {
                     .gap(space::X2)
                     .justify_end()
                     .child(
-                        Button::new("Cancel")
+                        Button::new(th.word("Cancel"))
                             .tone(Tone::Quiet)
                             .keys(Keys::Text("esc"))
                             .build(th),
                     )
                     .child(
-                        Button::new("Send edit")
+                        Button::new(th.word("Send edit"))
                             .tone(Tone::Primary)
                             .keys(Keys::Return)
                             .build(th),
@@ -111,14 +111,14 @@ pub fn user_message(th: &Theme, body: &str, state: MessageState) -> El {
             c = c.child(
                 row()
                     .gap(2.0)
-                    .child(Button::new("Edit").tone(Tone::Quiet).build(th))
-                    .child(Button::new("Copy").tone(Tone::Quiet).build(th))
-                    .child(Button::new("Fork").tone(Tone::Quiet).build(th)),
+                    .child(Button::new(th.word("Edit")).tone(Tone::Quiet).build(th))
+                    .child(Button::new(th.word("Copy")).tone(Tone::Quiet).build(th))
+                    .child(Button::new(th.word("Fork")).tone(Tone::Quiet).build(th)),
             )
         }
         MessageState::Queued => {
             c = c.child(
-                line(th, "Queued, goes in after this turn", text::UI)
+                line(th, th.word("Queued, goes in after this turn"), text::UI)
                     .color(th.ink3)
                     .pr(space::X1),
             )
@@ -143,15 +143,15 @@ pub fn approval_card(
     expired: bool,
 ) -> El {
     let (state, ink) = if expired {
-        ("No longer waiting", th.ink3)
+        (th.word("No longer waiting"), th.ink3)
     } else {
-        ("Waiting on you", th.signal)
+        (th.word("Waiting on you"), th.signal)
     };
     let foot = if expired {
         row().w_full().child(
             para(
                 th,
-                "The agent stopped waiting. Ask it again from the composer.",
+                th.word("The agent stopped waiting. Ask it again from the composer."),
                 text::UI,
             )
             .color(th.ink2),
@@ -200,9 +200,10 @@ pub fn approval_card(
 /// "Allow once", "Always in this thread" and "Deny". On the focused card the first is the
 /// primary button and all three carry their keys; attach handlers with `El::on_press`.
 pub fn approval_actions(th: &Theme, focused: bool) -> Vec<El> {
-    let allow = Button::new("Allow once").tone(if focused { Tone::Primary } else { Tone::Secondary });
-    let always = Button::new("Always in this thread");
-    let deny = Button::new("Deny").tone(Tone::Quiet);
+    let allow =
+        Button::new(th.word("Allow once")).tone(if focused { Tone::Primary } else { Tone::Secondary });
+    let always = Button::new(th.word("Always in this thread"));
+    let deny = Button::new(th.word("Deny")).tone(Tone::Quiet);
     let (allow, always, deny) = if focused {
         (
             allow.keys(Keys::Return),
@@ -226,9 +227,17 @@ pub fn answered_line(th: &Theme, allowed: bool, command: &str) -> El {
         .gap(space::X2)
         .child(mark(th, if allowed { Status::Done } else { Status::Offline }))
         .child(
-            line(th, if allowed { "Allowed once" } else { "Denied" }, text::UI)
-                .color(th.ink2)
-                .w(96.0 * th.text_scale),
+            line(
+                th,
+                if allowed {
+                    th.word("Allowed once")
+                } else {
+                    th.word("Denied")
+                },
+                text::UI,
+            )
+            .color(th.ink2)
+            .w(96.0 * th.text_scale),
         )
         .child(clipped(th, command, text::CODE).color(th.ink2).grow(1.0))
         .child(line(th, "by you, just now", text::UI).color(th.ink3))
@@ -283,8 +292,8 @@ pub fn question_card(
         glass::approval(th, card)
     };
     let (chosen, typed) = match answer {
-        Answer::Chose(title) => return given("You chose", title),
-        Answer::Wrote(said) => return given("You answered:", said),
+        Answer::Chose(title) => return given(th.word("You chose"), title),
+        Answer::Wrote(said) => return given(th.word("You answered:"), said),
         Answer::Pending { chosen, typed } => (chosen.filter(|&i| i < options.len()), typed),
     };
     let row_of = |i: usize, (title, detail): (&str, &str)| {
@@ -319,14 +328,14 @@ pub fn question_card(
             ),
         )
     };
-    let own_words =
-        own_words.unwrap_or_else(|| line(th, "Or answer in your own words", text::UI).color(th.ink3));
+    let own_words = own_words
+        .unwrap_or_else(|| line(th, th.word("Or answer in your own words"), text::UI).color(th.ink3));
     let mut card = col()
         .key("question")
         .w_full()
         .padding(space::X5)
         .gap(space::X3)
-        .child(label(th, "Waiting on you", th.signal))
+        .child(label(th, th.word("Waiting on you"), th.signal))
         .child(para(th, question, text::TITLE).color(th.ink))
         .children(options.iter().enumerate().map(|(i, o)| row_of(i, *o)))
         .child(
@@ -348,10 +357,10 @@ pub fn question_card(
 pub fn question_field(th: &Theme, edit: &TextEdit) -> El {
     rune::text_input(edit, th.text(text::UI))
         .key("question-own-words")
-        .label("Your answer")
+        .label(th.word("Your answer"))
         .single_line()
         .color(th.ink)
-        .placeholder("Or answer in your own words", th.ink3)
+        .placeholder(th.word("Or answer in your own words"), th.ink3)
         .caret(th.ink, th.select)
 }
 
@@ -395,7 +404,7 @@ pub fn composer(th: &Theme, c: Composer) -> El {
             .radius(radius::CONTROL)
             .fill(th.select)
             .child(glyph(Glyph::Paperclip, th.ink2))
-            .child(line(th, "Drop to attach", text::UI_STRONG).color(th.ink));
+            .child(line(th, th.word("Drop to attach"), text::UI_STRONG).color(th.ink));
         return glass::dock(
             th,
             col().key("composer").w_full().padding(space::X2).child(target),
@@ -455,7 +464,7 @@ pub fn composer(th: &Theme, c: Composer) -> El {
 pub fn composer_field(th: &Theme, edit: &TextEdit, placeholder: &str) -> El {
     rune::text_input(edit, th.text(text::READ))
         .key("composer-field")
-        .label("Message")
+        .label(th.word("Message"))
         .color(th.ink)
         .placeholder(placeholder, th.ink3)
         .caret(th.ink, th.select)
@@ -705,7 +714,7 @@ pub fn palette_query(th: &Theme, query: &str) -> El {
             .center_y()
             .gap(space::X1)
             .child(cursor(th, h))
-            .child(line(th, "Search threads, swarms, commands", text::READ).color(th.ink3))
+            .child(line(th, th.word("Search threads, swarms, commands"), text::READ).color(th.ink3))
     } else {
         row()
             .center_y()
@@ -720,10 +729,10 @@ pub fn palette_query(th: &Theme, query: &str) -> El {
 pub fn palette_field(th: &Theme, edit: &TextEdit) -> El {
     rune::text_input(edit, th.text(text::READ))
         .key("palette-query")
-        .label("Search")
+        .label(th.word("Search"))
         .single_line()
         .color(th.ink)
-        .placeholder("Search threads, swarms, commands", th.ink3)
+        .placeholder(th.word("Search threads, swarms, commands"), th.ink3)
         .caret(th.ink, th.select)
 }
 
@@ -734,9 +743,12 @@ pub fn palette_field(th: &Theme, edit: &TextEdit) -> El {
 /// offers what `↵` does with the text.
 pub fn palette(th: &Theme, input: El, items: Vec<El>, count: usize, window: (f32, f32)) -> El {
     let hints: &[(Keys, &str)] = if count == 0 {
-        &[(Keys::Return, "New thread with this text")]
+        &[(Keys::Return, th.word("New thread with this text"))]
     } else {
-        &[(Keys::Return, "Open"), (Keys::CmdReturn, "Open beside")]
+        &[
+            (Keys::Return, th.word("Open")),
+            (Keys::CmdReturn, th.word("Open beside")),
+        ]
     };
     palette_with(th, input, items, count, window, hints)
 }
@@ -778,10 +790,11 @@ pub fn palette_with(
     let foot = if count == 0 {
         foot
     } else {
-        let results = if count == 1 {
-            "1 result".to_string()
-        } else {
-            format!("{count} results")
+        let results = match (th.language, count) {
+            (crate::theme::Language::English, 1) => "1 result".to_owned(),
+            (crate::theme::Language::English, n) => format!("{n} results"),
+            (crate::theme::Language::Spanish, 1) => "1 resultado".to_owned(),
+            (crate::theme::Language::Spanish, n) => format!("{n} resultados"),
         };
         foot.child(el().grow(1.0))
             .child(line(th, results, text::FIGURE).color(th.ink3))
@@ -794,7 +807,7 @@ pub fn palette_with(
         col()
             .key("palette")
             .role("dialog")
-            .label("Command palette")
+            .label(th.word("Command palette"))
             .w_full()
             .max_w(size::PALETTE)
             .max_h(tallest)
@@ -851,7 +864,7 @@ pub fn palette_empty(th: &Theme) -> El {
         .min_h(size::ITEM)
         .px(space::X3)
         .center_y()
-        .child(line(th, "Nothing matches.", text::UI).color(th.ink2))
+        .child(line(th, th.word("Nothing matches."), text::UI).color(th.ink2))
 }
 
 /// A menu: `Float` glass at `CARD` radius, at least 200 pt, 30 pt rows.

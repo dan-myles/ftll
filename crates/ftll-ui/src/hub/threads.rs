@@ -6,6 +6,7 @@
 //! The groups are read from the shell's threads and placements the app already holds, so the tab
 //! asks the commander for nothing.
 
+use crate::i18n::Translate;
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
@@ -155,27 +156,29 @@ fn meta(s: &State, thread: &Thread, group: Group) -> String {
     // Every thread an agent started, not only the hub's newest workers (S5).
     parts.push(
         if s.store.shell.by_agent(&thread.id) {
-            "agent"
+            s.tr("agent")
         } else {
-            "yours"
+            s.tr("yours")
         }
         .to_owned(),
     );
     if group == Group::Waiting {
         parts.push(
             if thread.status == ThreadStatus::NeedsApproval {
-                "wants approval"
+                s.tr("wants approval")
             } else {
-                "has a question"
+                s.tr("has a question")
             }
             .to_owned(),
         );
     }
     if let (Group::Reminder, Shelf::Snoozed { until }) = (group, thread.sidebar.shelf) {
         parts.push(match until {
-            Some(at) if at > s.sidebar.now() => format!("back in {}", ago(at, s.sidebar.now())),
-            Some(_) => "back soon".to_owned(),
-            None => "until woken".to_owned(),
+            Some(at) if at > s.sidebar.now() => {
+                localized!(s, "back in {}", "vuelve en {}", ago(at, s.sidebar.now()))
+            }
+            Some(_) => s.tr("back soon").to_owned(),
+            None => s.tr("until woken").to_owned(),
         });
     }
     if let Some(machine) = &thread.machine {
@@ -246,7 +249,7 @@ fn entry_view(s: &State, th: &Theme, entry: Entry) -> El {
                 th,
                 &format!("hub-threads-{}", group.key()),
                 group.glyph(),
-                group.name(),
+                th.tr(group.name()),
                 Some(count),
             );
             if !group.folded() {
@@ -264,10 +267,16 @@ fn entry_view(s: &State, th: &Theme, entry: Entry) -> El {
             motion::hover(
                 heading
                     .role("button")
-                    .label(format!(
+                    .label(localized!(
+                        th,
                         "{}, {count} threads, {}",
-                        group.name(),
-                        if open { "hide them" } else { "show them" }
+                        "{}, hilos: {count}, {}",
+                        th.tr(group.name()),
+                        if open {
+                            th.tr("hide them")
+                        } else {
+                            th.tr("show them")
+                        }
                     ))
                     .focusable(true)
                     .hit()
@@ -284,20 +293,22 @@ fn entry_view(s: &State, th: &Theme, entry: Entry) -> El {
             row()
                 .key(format!("hub-threads-more-{}", group.key()))
                 .role("button")
-                .label(format!("Show {more} more"))
+                .label(localized!(th, "Show {more} more", "Mostrar {more} más"))
                 .focusable(true)
                 .hit()
                 .w_full()
                 .min_h(size::ROW)
                 .px(space::X2)
                 .center_y()
-                .child(text::line(th, format!("{more} more"), text::UI).color(th.ink3)),
+                .child(text::line(th, localized!(th, "{more} more", "{more} más"), text::UI).color(th.ink3)),
             th.hover,
         )
         .on_press(move |s: &mut State| toggle(s, group)),
         Entry::None => quiet(
             th,
-            "No threads yet. The orchestrator's agents and your own threads in this project show here.",
+            th.tr(
+                "No threads yet. The orchestrator's agents and your own threads in this project show here.",
+            ),
         ),
     }
 }
@@ -305,7 +316,7 @@ fn entry_view(s: &State, th: &Theme, entry: Entry) -> El {
 fn thread_row(s: &State, th: &Theme, group: Group, thread: &Thread) -> El {
     let id = thread.id.clone();
     let title = if thread.title.trim().is_empty() {
-        "New thread"
+        th.tr("New thread")
     } else {
         thread.title.as_str()
     };
@@ -327,7 +338,7 @@ fn thread_row(s: &State, th: &Theme, group: Group, thread: &Thread) -> El {
     motion::hover(
         motion::enter(row)
             .role("button")
-            .label(format!("{title}, {}, {words}", group.name()))
+            .label(format!("{title}, {}, {words}", th.tr(group.name())))
             .focusable(true)
             .hit(),
         th.hover,
@@ -367,7 +378,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
     col()
         .key("hub-threads")
         .role("region")
-        .label("Threads")
+        .label(th.tr("Threads"))
         .grow(1.0)
         .shrink()
         .w_full()

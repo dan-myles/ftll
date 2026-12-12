@@ -1,6 +1,7 @@
 //! A thread in its own Rune window. Each window follows its own subscription and owns its draft.
 //! Side chats use the same window, opened on the fork returned by the satellite.
 
+use crate::i18n::Translate;
 use ftll_client::{ClientConfig, Update};
 use ftll_protocol::{Command, Reply, RequestId, ThreadId};
 use rune::WindowSpec;
@@ -90,9 +91,10 @@ impl State {
         };
         if !self.can_side_chat() {
             self.notice = Some(if self.running() {
-                "Wait for this reply to finish before starting a side chat.".into()
+                self.tr("Wait for this reply to finish before starting a side chat.")
+                    .into()
             } else {
-                "This thread can't be forked for a side chat.".into()
+                self.tr("This thread can't be forked for a side chat.").into()
             });
             return;
         }
@@ -106,7 +108,10 @@ impl State {
                 || !self.composer.mentions.is_empty()
                 || !self.scripts.review.of(&source).is_empty())
         {
-            self.notice = Some("Open a side chat first, then add files or context there.".into());
+            self.notice = Some(
+                self.tr("Open a side chat first, then add files or context there.")
+                    .into(),
+            );
             return;
         }
         let Some(request) = self.send(Command::ThreadSideChat {
@@ -179,7 +184,8 @@ impl State {
         child.speech.sink.clone_from(&self.speech.sink);
         child.sidebar.closed = true;
         child.windows.start = Some(open);
-        child.windows.opener.clone_from(&self.keys.app);
+        child.windows.opener = self.keys.app.as_deref().cloned();
+        child.keys.windows.clone_from(&self.keys.windows);
         child
     }
 
@@ -199,7 +205,7 @@ impl State {
                     parent.update(move |s, _| draft.restore(s));
                 }
                 if self.selected.is_none() {
-                    self.notice = Some("This thread is no longer available.".into());
+                    self.notice = Some(self.tr("This thread is no longer available.").into());
                 }
                 return true;
             }
@@ -241,7 +247,11 @@ impl State {
             .on_modifiers(crate::keys::quit::on_modifiers)
             .on_open_failed(|s, reason, _| {
                 if let Some(parent) = s.windows.opener.take() {
-                    let notice = format!("Could not open the thread window. {reason}");
+                    let notice = localized!(
+                        s,
+                        "Could not open the thread window. {reason}",
+                        "No se pudo abrir la ventana del hilo. {reason}"
+                    );
                     let restore = s.windows.start.take().and_then(|o| o.restore);
                     parent.update(move |s, _| {
                         if let Some(draft) = restore {
@@ -256,7 +266,7 @@ impl State {
             if let Some(config) = config.take() {
                 let app = handle.clone();
                 handle.update(move |s, _| {
-                    s.keys.app = Some(app);
+                    s.register_window(app);
                     crate::keys::menu::sync(s);
                 });
                 crate::connect(&handle, config);

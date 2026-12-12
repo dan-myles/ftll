@@ -3,6 +3,7 @@
 //! all", and a machine being updated says so until it is back on the commander's build (or back on
 //! its own after a rollback, which the commander's answer and the build it announces show).
 
+use crate::i18n::Translate;
 use ftll_protocol::machine::{Machine, MachineStatus};
 use ftll_protocol::update::build_of;
 use ftll_protocol::{Command, MachineId};
@@ -30,8 +31,10 @@ pub fn behind_words(s: &State, machine: &Machine) -> Option<String> {
     let ours = fleet(s)?.software.as_deref().and_then(build_of)?;
     let theirs = build_of(&machine.software)?;
     let short = |b: &str| b.chars().take(7).collect::<String>();
-    Some(format!(
+    Some(localized!(
+        s,
         "Build {}, the commander has {}",
+        "Versión {}, el coordinador tiene {}",
         short(theirs),
         short(ours)
     ))
@@ -122,12 +125,14 @@ pub fn button(s: &State, th: &Theme, machine: &Machine) -> Option<El> {
     }
     let id = machine.id.clone();
     if s.machines.updating.contains_key(&id) {
-        return Some(theme::button(th, &format!("update-{id}"), "Updating", Tone::Quiet).disabled(true));
+        return Some(
+            theme::button(th, &format!("update-{id}"), th.tr("Updating"), Tone::Quiet).disabled(true),
+        );
     }
     let online = machine.status == MachineStatus::Online;
     Some(
-        theme::button(th, &format!("update-{id}"), "Update", Tone::Secondary)
-            .help("Install this commander's build on it and restart it; it goes back to its own if the new one doesn't start".to_owned())
+        theme::button(th, &format!("update-{id}"), th.tr("Update"), Tone::Secondary)
+            .help(th.tr("Install this commander's build on it and restart it; it goes back to its own if the new one doesn't start").to_owned())
             .disabled(!online)
             .on_press(move |s: &mut State| s.update_machine(id.clone())),
     )
@@ -142,7 +147,7 @@ pub fn opencode_button(s: &State, th: &Theme, m: &ftll_protocol::machine::FleetM
             theme::button(
                 th,
                 &format!("opencode-{id}"),
-                &format!("Installing OpenCode {wanted}"),
+                &localized!(th, "Installing OpenCode {wanted}", "Instalando OpenCode {wanted}"),
                 Tone::Quiet,
             )
             .disabled(true),
@@ -153,7 +158,7 @@ pub fn opencode_button(s: &State, th: &Theme, m: &ftll_protocol::machine::FleetM
         theme::button(
             th,
             &format!("opencode-{id}"),
-            &format!("Install OpenCode {wanted}"),
+            &localized!(th, "Install OpenCode {wanted}", "Instalar OpenCode {wanted}"),
             Tone::Secondary,
         )
         .disabled(!online)
@@ -172,7 +177,7 @@ pub fn all(s: &State, th: &Theme) -> Option<El> {
         theme::button(
             th,
             "update-all",
-            &format!("Update {count} machines"),
+            &localized!(th, "Update {count} machines", "Actualizar {count} equipos"),
             Tone::Secondary,
         )
         .on_press(State::update_all)

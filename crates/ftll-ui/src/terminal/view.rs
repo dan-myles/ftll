@@ -7,6 +7,7 @@
 //! emulator's to page through; nothing here grows with it. The cursor and selection are drawn
 //! over the rows. Nothing blinks, so an idle terminal draws no frames.
 
+use crate::i18n::Translate;
 use ftll_design::theme::terminal::{self as tokens, Palette};
 use ftll_protocol::terminal::Size;
 use rune::{Drag, El, Key, KeyEvent, Phase, Tx, WheelEvent, col, el, row};
@@ -47,20 +48,20 @@ fn empty(th: &Theme, loaded: bool) -> El {
         .padding(space::X5)
         .gap(space::X2);
     if !loaded {
-        return body.child(text::line(th, "Starting a terminal", text::UI).color(th.ink3));
+        return body.child(text::line(th, th.tr("Starting a terminal"), text::UI).color(th.ink3));
     }
-    body.child(text::line(th, "No terminal", text::UI_STRONG).color(th.ink))
+    body.child(text::line(th, th.tr("No terminal"), text::UI_STRONG).color(th.ink))
         .child(
             text::para(
                 th,
-                "A terminal opens in this thread's folder, on its machine.",
+                th.tr("A terminal opens in this thread's folder, on its machine."),
                 text::UI,
             )
             .color(th.ink2),
         )
         .child(
             row().child(
-                theme::button(th, "terminal-start", "New terminal", Tone::Secondary)
+                theme::button(th, "terminal-start", th.tr("New terminal"), Tone::Secondary)
                     .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_new(tx)),
             ),
         )
@@ -139,7 +140,7 @@ pub fn actions(s: &State, th: &Theme) -> Vec<El> {
     let mut out = Vec::new();
     if selected {
         out.push(
-            parts::icon_button(th, &icon::MESSAGES_SQUARE, "Add the selection to the chat")
+            parts::icon_button(th, &icon::MESSAGES_SQUARE, th.tr("Add the selection to the chat"))
                 .key("terminal-excerpt")
                 .on_press_tx(|s: &mut State, tx: &mut Tx| {
                     s.terminal_excerpt();
@@ -149,17 +150,17 @@ pub fn actions(s: &State, th: &Theme) -> Vec<El> {
         );
     }
     out.push(
-        parts::icon_button(th, &icon::COLUMNS_2, "Split beside, ⌘D")
+        parts::icon_button(th, &icon::COLUMNS_2, th.tr("Split beside, ⌘D"))
             .key("terminal-split")
             .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_split(Dir::Across, tx)),
     );
     out.push(
-        parts::icon_button(th, &icon::ROWS_2, "Split below, ⌘⇧D")
+        parts::icon_button(th, &icon::ROWS_2, th.tr("Split below, ⌘⇧D"))
             .key("terminal-split-down")
             .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_split(Dir::Down, tx)),
     );
     out.push(
-        parts::icon_button(th, &icon::PLUS, "New terminal, ⌘T")
+        parts::icon_button(th, &icon::PLUS, th.tr("New terminal, ⌘T"))
             .key("terminal-new")
             .on_press_tx(|s: &mut State, tx: &mut Tx| s.terminal_new(tx)),
     );
@@ -199,11 +200,11 @@ fn node(th: &Theme, group: &Group, tree: &Node, focus: PaneId, cell: (f32, f32),
 fn status_line(th: &Theme, pane: &Pane) -> Option<El> {
     let what = match &pane.session.screen.status {
         Status::Running => return None,
-        Status::Starting => "Starting".to_owned(),
-        Status::Detached => "Reconnecting".to_owned(),
-        Status::Exited(Some(code)) => format!("Exited with code {code}"),
-        Status::Exited(None) => "Ended by a signal".to_owned(),
-        Status::Closed => "Closed".to_owned(),
+        Status::Starting => th.tr("Starting").to_owned(),
+        Status::Detached => th.tr("Reconnecting").to_owned(),
+        Status::Exited(Some(code)) => localized!(th, "Exited with code {code}", "Terminó con código {code}"),
+        Status::Exited(None) => th.tr("Ended by a signal").to_owned(),
+        Status::Closed => th.tr("Closed").to_owned(),
         Status::Failed(message) => message.clone(),
     };
     let id = pane.id;
@@ -223,12 +224,16 @@ fn status_line(th: &Theme, pane: &Pane) -> Option<El> {
                     .grow(1.0),
             )
             .children(ended.then(|| {
-                theme::button(th, &format!("terminal-dismiss-{}", id.0), "Close", Tone::Quiet).on_press_tx(
-                    move |s: &mut State, tx: &mut Tx| {
-                        s.terminal_focus(id);
-                        s.terminal_close(tx);
-                    },
+                theme::button(
+                    th,
+                    &format!("terminal-dismiss-{}", id.0),
+                    th.tr("Close"),
+                    Tone::Quiet,
                 )
+                .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                    s.terminal_focus(id);
+                    s.terminal_close(tx);
+                })
             })),
     )
 }

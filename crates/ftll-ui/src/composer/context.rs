@@ -3,6 +3,7 @@
 //! review comments are another, kept by `scripts::review`. Each goes with the message as a fenced
 //! block after its text, and can be removed before it goes.
 
+use crate::i18n::Translate;
 use rune::{El, row};
 
 use crate::app::State;
@@ -48,7 +49,7 @@ pub struct Context {
 
 impl Context {
     /// "3 lines", what the chip says of it.
-    fn summary(&self) -> String {
+    fn summary(&self, th: &Theme) -> String {
         // N2: a quote previews its own words, the start of them when long.
         if self.source == Source::Quote {
             let words = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -59,9 +60,9 @@ impl Context {
         }
         let lines = self.text.lines().count().max(1);
         if lines == 1 {
-            "1 line".to_owned()
+            th.tr("1 line").to_owned()
         } else {
-            format!("{lines} lines")
+            localized!(th, "{lines} lines", "{lines} líneas")
         }
     }
 }
@@ -132,8 +133,8 @@ pub fn chips(s: &State, th: &Theme) -> Vec<El> {
         .iter()
         .map(|context| {
             let id = context.id;
-            let label = context.source.label();
-            let summary = context.summary();
+            let label = th.tr(context.source.label());
+            let summary = context.summary(th);
             glass::well(
                 th,
                 row()
@@ -152,7 +153,12 @@ pub fn chips(s: &State, th: &Theme) -> Vec<El> {
                     row()
                         .key(format!("remove-context-{id}"))
                         .role("button")
-                        .label(format!("Remove the {} excerpt", label.to_lowercase()))
+                        .label(localized!(
+                            th,
+                            "Remove the {} excerpt",
+                            "Quitar el fragmento de {}",
+                            label.to_lowercase()
+                        ))
                         .hit()
                         .size(size::PILL, size::PILL)
                         .center()

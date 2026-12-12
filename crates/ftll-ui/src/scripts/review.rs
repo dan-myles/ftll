@@ -6,6 +6,7 @@
 //! The diff shows each comment as an annotation under its last line, by file path, so a diff
 //! that loads again (a turn ended, another kind chosen) shows them where they still apply.
 
+use crate::i18n::Translate;
 use std::collections::HashMap;
 
 use ftll_protocol::ThreadId;
@@ -251,8 +252,8 @@ pub fn annotation(s: &State, th: &Theme, a: &Annotation) -> El {
     {
         let field = text_input(&draft.field, th.text(text::UI))
             .key(DRAFT)
-            .label("Review comment")
-            .placeholder("Comment on these lines", th.ink3)
+            .label(th.tr("Review comment"))
+            .placeholder(th.tr("Comment on these lines"), th.ink3)
             .color(th.ink)
             .w_full()
             .min_h(space::X8)
@@ -276,11 +277,11 @@ pub fn annotation(s: &State, th: &Theme, a: &Annotation) -> El {
                     .gap(space::X2)
                     .justify_end()
                     .child(
-                        theme::button(th, "review-cancel", "Cancel", Tone::Quiet)
+                        theme::button(th, "review-cancel", th.tr("Cancel"), Tone::Quiet)
                             .on_press(State::review_cancel),
                     )
                     .child(
-                        theme::button(th, "review-add", "Add comment", Tone::Secondary)
+                        theme::button(th, "review-add", th.tr("Add comment"), Tone::Secondary)
                             .on_press(State::review_save),
                     ),
             );
@@ -310,7 +311,7 @@ pub fn annotation(s: &State, th: &Theme, a: &Annotation) -> El {
                 .shrink(),
         )
         .child(
-            parts::icon_button_at(th, &icon::X, "Remove comment", size::CHIP)
+            parts::icon_button_at(th, &icon::X, th.tr("Remove comment"), size::CHIP)
                 .key(format!("review-remove-{id}"))
                 .on_press(move |s: &mut State| s.review_remove(id)),
         )
@@ -324,27 +325,27 @@ pub fn chip(s: &State, th: &Theme) -> Option<El> {
     if n == 0 {
         return None;
     }
-    let label = format!("{n} {}", if n == 1 { "comment" } else { "comments" });
+    let label = format!("{n} {}", th.tr(if n == 1 { "comment" } else { "comments" }));
     Some(
         glass::well(
             th,
             row()
                 .key("review-chip")
-                .label(format!("Review, {label}"))
+                .label(localized!(th, "Review, {label}", "Revisión, {label}"))
                 .h(size::PILL)
                 .pl(space::X2)
                 .gap(space::X1 + 2.0)
                 .center_y(),
             radius::CHIP,
         )
-        .child(text::line(th, "Review", text::FIGURE).color(th.ink3))
+        .child(text::line(th, th.tr("Review"), text::FIGURE).color(th.ink3))
         .child(text::line(th, label, text::UI).color(th.ink))
         .child(
             motion::hover(
                 row()
                     .key("review-chip-clear")
                     .role("button")
-                    .label("Drop the review comments")
+                    .label(th.tr("Drop the review comments"))
                     .hit()
                     .size(size::PILL, size::PILL)
                     .center()

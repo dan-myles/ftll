@@ -13,6 +13,7 @@
 //! for them. Results are bound to their key, so a late reply for an old width or theme is kept
 //! for if it comes back and never drawn in the wrong place.
 
+use crate::i18n::Translate;
 pub mod chart;
 pub mod scenes;
 #[cfg(test)]
@@ -164,12 +165,16 @@ impl VisualUi {
         }
     }
 
-    fn failed(&self, key: &Key) -> Option<String> {
+    fn failed(&self, th: &Theme, key: &Key) -> Option<String> {
         match self.renders.get(key)? {
             Render::Failed(why) => Some(why.clone()),
-            Render::Shown { image, .. } => image
-                .error()
-                .map(|e| format!("the picture couldn't be decoded: {e}")),
+            Render::Shown { image, .. } => image.error().map(|e| {
+                localized!(
+                    th,
+                    "the picture couldn't be decoded: {e}",
+                    "no se pudo decodificar la imagen: {e}"
+                )
+            }),
             _ => None,
         }
     }
@@ -260,6 +265,7 @@ impl State {
 
     /// Replies to `visual.*`.
     pub(crate) fn visual_update(&mut self, update: &Update) {
+        let language = self.keys.remembered.language;
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error)),
@@ -281,9 +287,10 @@ impl State {
             ) => {
                 let receiver = self.outbox.as_ref().and_then(|o| o.get_blob(blob.clone()));
                 let Some(receiver) = receiver else {
-                    self.visuals
-                        .renders
-                        .insert(key, Render::Failed("this connection can't fetch pictures".into()));
+                    self.visuals.renders.insert(
+                        key,
+                        Render::Failed(language.tr("this connection can't fetch pictures").into()),
+                    );
                     return;
                 };
                 self.visuals.renders.insert(
@@ -303,7 +310,7 @@ impl State {
                         let bytes = match receiver.blocking_recv() {
                             Ok(Ok(bytes)) => Ok(bytes),
                             Ok(Err(error)) => Err(error.message),
-                            Err(_) => Err("the connection closed".into()),
+                            Err(_) => Err(language.tr("the connection closed").into()),
                         };
                         slot.lock()
                             .unwrap_or_else(PoisonError::into_inner)
@@ -316,7 +323,7 @@ impl State {
             (Asked::Render(key), Ok(_)) => {
                 self.visuals.renders.insert(
                     key,
-                    Render::Failed("the commander answered something else".into()),
+                    Render::Failed(language.tr("the commander answered something else").into()),
                 );
             }
             (Asked::Render(key), Err(error)) => {
@@ -329,7 +336,12 @@ impl State {
             }
             (Asked::Open, Ok(_)) => {}
             (Asked::Open, Err(error)) => {
-                self.visuals.note = Some(format!("Couldn't open it in the browser: {}", error.message));
+                self.visuals.note = Some(localized!(
+                    language,
+                    "Couldn't open it in the browser: {}",
+                    "No se pudo abrir en el navegador: {}",
+                    error.message
+                ));
             }
         }
     }
@@ -437,7 +449,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     announced: false,
                 }
             }
-            (Ok(_), None) => Render::Failed("pictures can't be shown here".into()),
+            (Ok(_), None) => Render::Failed(s.tr("pictures can't be shown here").into()),
             (Err(why), _) => Render::Failed(why),
         };
         s.visuals.renders.insert(key, render);
@@ -469,7 +481,7 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         match ready {
             Ok(bytes) => {
                 let options = FileDialogOptions {
-                    title: "Save visual".into(),
+                    title: s.tr("Save visual").into(),
                     file_name: Some(saving.name),
                     filters: vec![("PNG image".into(), vec!["png".into()])],
                     ..FileDialogOptions::default()
@@ -491,7 +503,13 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         });
                 });
             }
-            Err(why) => s.visuals.note = Some(format!("Couldn't save it: {why}")),
+            Err(why) => {
+                s.visuals.note = Some(localized!(
+                    s,
+                    "Couldn't save it: {why}",
+                    "No se pudo guardar: {why}"
+                ))
+            }
         }
         changed = true;
     }
@@ -502,12 +520,16 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .unwrap_or_else(PoisonError::into_inner)
         .take()
     {
-        s.visuals.note = Some(format!("Couldn't save it: {why}"));
+        s.visuals.note = Some(localized!(
+            s,
+            "Couldn't save it: {why}",
+            "No se pudo guardar: {why}"
+        ));
         changed = true;
     }
     if let Some(url) = s.visuals.opening.take() {
         if tx.open_url(&url).is_err() {
-            s.visuals.note = Some("Couldn't open the browser.".into());
+            s.visuals.note = Some(s.tr("Couldn't open the browser.").into());
         }
         changed = true;
     }
@@ -566,7 +588,7 @@ pub fn item(item: &TurnItem, s: &State, th: &Theme) -> Option<El> {
     let broken = match &source {
         Source::Html { .. } => s
             .visuals
-            .failed(&s.visual_key(&item.id, VisualUi::bucket(width), dark))
+            .failed(th, &s.visual_key(&item.id, VisualUi::bucket(width), dark))
             .is_some(),
         Source::Chart { spec, .. } => ftll_chart::Spec::checked(spec).is_err(),
     };
@@ -578,37 +600,47 @@ pub fn item(item: &TurnItem, s: &State, th: &Theme) -> Option<El> {
         };
         if !broken {
             head = head.child(
-                card_action(th, format!("visual-expand-{id}"), &icon::MAXIMIZE_2, "Expand")
-                    .on_press(move |s: &mut State| s.expand_visual(Some(a.clone()))),
+                card_action(
+                    th,
+                    format!("visual-expand-{id}"),
+                    &icon::MAXIMIZE_2,
+                    th.tr("Expand"),
+                )
+                .on_press(move |s: &mut State| s.expand_visual(Some(a.clone()))),
             );
         }
         head = head.child(
-            card_action(th, format!("visual-copy-{id}"), &icon::COPY, "Copy source")
+            card_action(th, format!("visual-copy-{id}"), &icon::COPY, th.tr("Copy source"))
                 .on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(copy.clone())),
         );
         if !broken {
             head = head
                 .child(
-                    card_action(th, format!("visual-save-{id}"), &icon::DOWNLOAD, "Save as PNG")
-                        .on_press(move |s: &mut State| s.save_visual(b.clone(), dark)),
+                    card_action(
+                        th,
+                        format!("visual-save-{id}"),
+                        &icon::DOWNLOAD,
+                        th.tr("Save as PNG"),
+                    )
+                    .on_press(move |s: &mut State| s.save_visual(b.clone(), dark)),
                 )
                 .child(
                     card_action(
                         th,
                         format!("visual-open-{id}"),
                         &icon::EXTERNAL_LINK,
-                        "Open in browser",
+                        th.tr("Open in browser"),
                     )
                     .on_press(move |s: &mut State| s.open_visual(c.clone(), dark)),
                 );
         }
     }
     let body = match item.status {
-        ItemStatus::Running => placeholder(th, &source, "Posting"),
+        ItemStatus::Running => placeholder(th, &source, th.tr("Posting")),
         ItemStatus::Failed => failed(
             th,
             &id,
-            output.as_deref().unwrap_or("The agent's call failed."),
+            output.as_deref().unwrap_or(th.tr("The agent's call failed.")),
             &source,
         ),
         ItemStatus::Completed => body(s, th, &id, &source, width, dark),
@@ -667,10 +699,18 @@ fn failed(th: &Theme, id: &TurnItemId, why: &str, source: &Source) -> El {
                 .center_y()
                 .child(parts::mark(th, Status::Failed))
                 .child(
-                    text::para(th, format!("This visual couldn't be shown: {why}"), text::UI)
-                        .color(th.ink)
-                        .grow(1.0)
-                        .shrink(),
+                    text::para(
+                        th,
+                        localized!(
+                            th,
+                            "This visual couldn't be shown: {why}",
+                            "No se pudo mostrar el gráfico: {why}"
+                        ),
+                        text::UI,
+                    )
+                    .color(th.ink)
+                    .grow(1.0)
+                    .shrink(),
                 ),
         )
         .child(glass::well(
@@ -720,9 +760,9 @@ fn body(s: &State, th: &Theme, id: &TurnItemId, source: &Source, width: f32, dar
                     );
                 if cut || full > INLINE_MAX {
                     let more = if cut {
-                        "Cut at the tallest FTLL renders. Open it in the browser to see the rest."
+                        th.tr("Cut at the tallest FTLL renders. Open it in the browser to see the rest.")
                     } else {
-                        "Expand to see all of it."
+                        th.tr("Expand to see all of it.")
                     };
                     body = col().w_full().child(body).child(
                         row()
@@ -735,10 +775,10 @@ fn body(s: &State, th: &Theme, id: &TurnItemId, source: &Source, width: f32, dar
                     );
                 }
                 body
-            } else if let Some(why) = s.visuals.failed(&key) {
+            } else if let Some(why) = s.visuals.failed(th, &key) {
                 failed(th, id, &why, source)
             } else {
-                placeholder(th, source, "Rendering")
+                placeholder(th, source, th.tr("Rendering"))
             }
         }
     }
@@ -800,7 +840,7 @@ pub fn expanded(s: &State, th: &Theme) -> Option<El> {
                         .h(h as f32 / ftll_visual_scale() * scale)
                         .pixels_fit(image.pixels(), SurfaceFit::Fit) // design: a rendered visual, not texture
                 }
-                None => placeholder(th, &source, "Rendering"),
+                None => placeholder(th, &source, th.tr("Rendering")),
             }
         }
     };
@@ -835,7 +875,7 @@ pub fn expanded(s: &State, th: &Theme) -> Option<El> {
                             .shrink(),
                     )
                     .child(
-                        action(th, "visual-close".into(), &icon::X, "Close")
+                        action(th, "visual-close".into(), &icon::X, th.tr("Close"))
                             .on_press(|s: &mut State| s.expand_visual(None)),
                     ),
             )

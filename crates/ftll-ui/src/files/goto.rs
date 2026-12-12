@@ -4,6 +4,7 @@
 //! over 100,000 files; only the answer to the query as typed now is shown, so a slow answer to
 //! an older query never replaces a newer one. Return opens the file in the Files tab.
 
+use crate::i18n::Translate;
 use ftll_protocol::files::FileMatch;
 use rune::{El, Key, KeyEvent, TextEdit, Tx};
 
@@ -198,9 +199,12 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
             .on_edit(|s: &mut State| &mut s.files.goto.query)
             .on_input_key(on_key);
         let hints: &[(Keys, &str)] = if count == 0 {
-            &[(Keys::Text("esc"), "Close")]
+            &[(Keys::Text("esc"), th.tr("Close"))]
         } else {
-            &[(Keys::Return, "Open"), (Keys::Text("↑ ↓"), "Choose")]
+            &[
+                (Keys::Return, th.tr("Open")),
+                (Keys::Text("↑ ↓"), th.tr("Choose")),
+            ]
         };
         parts::palette_with(th, input, items, count, window, hints)
             .key("goto")

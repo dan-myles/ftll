@@ -84,6 +84,22 @@ pub const SCENES: &[Scene] = &[
     ("projects", projects),
     ("streaming", streaming),
     ("demo", streaming),
+    ("es-demo", |s| {
+        streaming(s);
+        s.keys.remembered.language = crate::theme::Language::Spanish;
+    }),
+    ("es-settings", |s| {
+        crate::settings::scenes::general(s);
+        s.keys.remembered.language = crate::theme::Language::Spanish;
+    }),
+    ("es-limited", |s| {
+        states::limited(s);
+        s.keys.remembered.language = crate::theme::Language::Spanish;
+    }),
+    ("es-approval", |s| {
+        crate::approvals::scenes::approval_command(s);
+        s.keys.remembered.language = crate::theme::Language::Spanish;
+    }),
     ("hill", hill::hill),
     ("home", hill::home),
     ("hill-closed", hill::closed),

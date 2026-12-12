@@ -1323,3 +1323,112 @@ fn slack_names_page_and_save_ids_without_overwriting_manual_edits() {
         matches!(sent.last().1, Command::Settings(settings::Command::Set { key, value: Some(v), .. }) if key=="slack.team" && v=="T123")
     );
 }
+
+#[test]
+fn language_changes_live_searches_spanish_and_keeps_the_command_ids() {
+    use crate::keys::{Remembered, menu};
+    use crate::theme::Language;
+    let (mut rt, recorder, saved) = runtime(super::scenes::general);
+    let before = menu::shown(&rt.state);
+    rt.state.palette_refresh();
+    let settings = |s: &State| {
+        s.palette
+            .items
+            .iter()
+            .find(|i| i.pick.is("action:settings.open"))
+            .unwrap()
+            .label
+            .clone()
+    };
+    assert_eq!(settings(&rt.state), "Settings");
+    let count = recorder.count();
+    press(&mut rt, "interface-language-Español");
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.label.as_deref() == Some("Buscar ajustes"))
+    );
+    rt.state.palette_refresh();
+    assert_eq!(settings(&rt.state), "Ajustes");
+    let after = menu::shown(&rt.state);
+    assert!(after.iter().any(|i| i.title == "Nuevo hilo"));
+    assert!(
+        before
+            .iter()
+            .zip(&after)
+            .all(|(a, b)| a.action == b.action && a.keys == b.keys)
+    );
+    assert_eq!(recorder.count(), count);
+    let (name, saved) = saved.0.lock().unwrap().last().unwrap().clone();
+    assert_eq!(name, ftll_client::userdata::WINDOW);
+    assert_eq!(Remembered::parse(&saved).language, Language::Spanish);
+    assert_eq!(
+        Remembered::parse(r#"{"language":"unknown"}"#).language,
+        Language::English
+    );
+    rt.click("settings-search");
+    rt.paste("prefijo de rama");
+    step(&mut rt);
+    assert!(rt.find("setting-git.branch_prefix").is_some());
+    press(&mut rt, "settings-nav-general");
+    rt.click("settings-search");
+    rt.paste("idioma");
+    step(&mut rt);
+    press(&mut rt, "interface-language-English");
+    rt.state.palette_refresh();
+    assert_eq!(settings(&rt.state), "Settings");
+    assert_eq!(menu::shown(&rt.state), before);
+}
+
+#[test]
+fn switching_a_cached_thread_preserves_authored_text_and_commands() {
+    use crate::theme::Language;
+    use ftll_protocol::TurnItemBody;
+    let (mut rt, _, _) = runtime(|s| {
+        crate::scenes::streaming(s);
+        s.store.shell.projects[0].name = "Settings".into();
+        let items = &mut s
+            .store
+            .threads
+            .get_mut(s.selected.as_ref().unwrap())
+            .unwrap()
+            .items;
+        if let TurnItemBody::UserMessage { text, .. } = &mut items[0].body {
+            *text = "Send".into();
+        }
+        if let TurnItemBody::CommandExecution { command, .. } = &mut items[2].body {
+            *command = "Open".into();
+        }
+    });
+    for (lang, verb, action) in [
+        (Language::English, "Ran", "Stop"),
+        (Language::Spanish, "Ejecutó", "Detener"),
+        (Language::English, "Ran", "Stop"),
+    ] {
+        rt.update(move |s: &mut State, _| s.set_language(lang));
+        step(&mut rt);
+        let els = rt.elements();
+        for (key, en, es) in [
+            ("rail-inbox", "Inbox", "Bandeja"),
+            ("rail-threads", "Threads", "Hilos"),
+            ("rail-search", "Search", "Buscar"),
+            ("rail-machines", "Machines", "Equipos"),
+            ("rail-settings", "Settings", "Ajustes"),
+        ] {
+            let button = els.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+            let caption = if lang == Language::Spanish { es } else { en };
+            assert_eq!(button.label.as_deref(), Some(caption), "{key}");
+            assert_eq!(button.help.as_deref(), Some(caption), "{key}");
+        }
+        for text in [verb, "Settings", "Send", "Open"] {
+            assert!(
+                els.iter().any(|e| e.text.as_deref() == Some(text)),
+                "missing {text} in {lang:?}"
+            );
+        }
+        assert!(
+            els.iter().any(|e| e.label.as_deref() == Some(action)),
+            "missing {action}"
+        );
+    }
+}

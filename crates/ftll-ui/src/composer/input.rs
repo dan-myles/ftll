@@ -1,6 +1,7 @@
 //! The message field: what Return does, recalling sent prompts with ArrowUp, the stash on Cmd/Ctrl+S,
 //! the length limit, and turning the draft into a command.
 
+use crate::i18n::Translate;
 use ftll_protocol::composer::Delivery;
 use ftll_protocol::composer::MAX_PROMPT_CHARS;
 use ftll_protocol::{Attachment, Command, TurnItemBody, TurnItemId};
@@ -33,44 +34,55 @@ fn placeholder(s: &State) -> String {
         return next.to_owned();
     }
     if s.composer.editing.is_some() {
-        return "Edit the queued message".into();
+        return s.tr("Edit the queued message").into();
     }
     if s.running() {
         return match s.composer.prefs.follow_up {
-            super::prefs::FollowUp::Queue => "Queue a follow-up".into(),
-            super::prefs::FollowUp::Steer => "Steer the agent".into(),
+            super::prefs::FollowUp::Queue => s.tr("Queue a follow-up").into(),
+            super::prefs::FollowUp::Steer => s.tr("Steer the agent").into(),
         };
     }
     if s.thread().is_some_and(|v| !v.items.is_empty()) {
-        "Ask for follow-up changes".into()
+        s.tr("Ask for follow-up changes").into()
     } else {
-        "Ask anything".into()
+        s.tr("Ask anything").into()
     }
 }
 
 /// What Return does, and the other way, for the send button's tooltip.
 pub fn send_help(s: &State) -> String {
+    let enter = s.tr("Return");
+    let shift_enter = s.tr("Shift+Return");
     let send = match s.composer.prefs.send_key {
-        SendKey::Enter => "Return".to_owned(),
-        SendKey::ModEnter => format!("{}Return", mod_key()),
+        SendKey::Enter => enter.to_owned(),
+        SendKey::ModEnter => format!("{}{enter}", mod_key()),
     };
     if s.running() {
         let (now, other) = match s.composer.prefs.follow_up {
-            super::prefs::FollowUp::Queue => ("Queue", "steer"),
-            super::prefs::FollowUp::Steer => ("Steer", "queue"),
+            super::prefs::FollowUp::Queue => (s.tr("Queue"), s.tr("steer")),
+            super::prefs::FollowUp::Steer => (s.tr("Steer"), s.tr("queue")),
         };
         let opposite = match s.composer.prefs.send_key {
-            SendKey::Enter => format!("{}Return", mod_key()),
-            SendKey::ModEnter => format!("{}Shift+Return", mod_key()),
+            SendKey::Enter => format!("{}{enter}", mod_key()),
+            SendKey::ModEnter => format!("{}{shift_enter}", mod_key()),
         };
-        return format!("{now} a follow-up, {send}; {opposite} to {other}");
+        return localized!(
+            s,
+            "{now} a follow-up, {send}; {opposite} to {other}",
+            "{now} con {send}. Pulsa {opposite} para {other}"
+        );
     }
     let next = if s.composer.prefs.send_key == SendKey::Enter {
-        "Return"
+        enter
     } else {
-        "Shift+Return"
+        shift_enter
     };
-    format!("Send, {send}. Send and move on, {}{next}", mod_key())
+    localized!(
+        s,
+        "Send, {send}. Send and move on, {}{next}",
+        "Enviar con {send}. Enviar y continuar con {}{next}",
+        mod_key()
+    )
 }
 
 pub fn field(s: &State, th: &Theme) -> El {
@@ -78,7 +90,7 @@ pub fn field(s: &State, th: &Theme) -> El {
         // Spellcheck (U6)
         .spellcheck(crate::settings::spellcheck(s))
         .key("composer-input")
-        .label("Message")
+        .label(th.tr("Message"))
         .placeholder(placeholder(s), th.ink3)
         .color(th.ink)
         .w_full()
@@ -104,9 +116,9 @@ pub fn field(s: &State, th: &Theme) -> El {
     // it would fade the old placeholder through the suggestion as you type.
     let hint = s.suggested_text().map(|_| {
         motion::screen(
-            super::quiet_chip(th, "use-suggestion", "Tab to use", th.ink2)
+            super::quiet_chip(th, "use-suggestion", th.tr("Tab to use"), th.ink2)
                 .mr(space::X2)
-                .label("Use suggested prompt, Tab")
+                .label(th.tr("Use suggested prompt, Tab"))
                 .on_press_tx(|s: &mut State, tx: &mut Tx| {
                     s.use_suggestion();
                     tx.focus("composer-input", false);
@@ -290,19 +302,26 @@ impl State {
             return;
         }
         if too_long(self) {
-            self.notice = Some(format!(
-                "The message is over {MAX_PROMPT_CHARS} characters. Attach long text as a file."
+            self.notice = Some(localized!(
+                self,
+                "The message is over {MAX_PROMPT_CHARS} characters. Attach long text as a file.",
+                "El mensaje supera los {MAX_PROMPT_CHARS} caracteres. Adjunta los textos largos como archivo."
             ));
             return;
         }
         if self.composer.reading() {
-            self.notice = Some("Wait until the attached files are read, then send.".into());
+            self.notice = Some(
+                self.tr("Wait until the attached files are read, then send.")
+                    .into(),
+            );
             return;
         }
         if text.split_whitespace().next() == Some("/goal") {
             if self.running() {
-                self.notice =
-                    Some("Stop the current run or wait for it to finish before changing the goal.".into());
+                self.notice = Some(
+                    self.tr("Stop the current run or wait for it to finish before changing the goal.")
+                        .into(),
+                );
                 return;
             }
             if !self
@@ -310,7 +329,7 @@ impl State {
                 .iter()
                 .any(|c| c.name == "goal" && c.skill.is_none())
             {
-                self.notice = Some("This session has no goal command available.".into());
+                self.notice = Some(self.tr("This session has no goal command available.").into());
                 return;
             }
         }

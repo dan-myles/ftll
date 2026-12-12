@@ -8,6 +8,7 @@
 //!
 //! The title is worked out only when the shell changed or another thread opened, never per frame.
 
+use crate::i18n::Translate;
 use std::collections::VecDeque;
 
 use ftll_protocol::{ThreadId, ThreadStatus};
@@ -45,7 +46,14 @@ impl A11y {
     /// A thread changed as `kind` says. `open` is whether it is the one on screen; `title` names
     /// it otherwise. `loud` is whether a notification would go for it (not snoozed, settled or
     /// archived), which other threads need to be heard at all.
-    pub(crate) fn changed(&mut self, kind: Kind, open: bool, title: &str, loud: bool) {
+    pub(crate) fn changed(
+        &mut self,
+        language: crate::theme::Language,
+        kind: Kind,
+        open: bool,
+        title: &str,
+        loud: bool,
+    ) {
         let assertive = matches!(kind, Kind::Approval | Kind::Question | Kind::Failed);
         let how = if open && assertive {
             LiveRegion::Assertive
@@ -53,13 +61,13 @@ impl A11y {
             LiveRegion::Polite
         };
         let text = match (open, kind) {
-            (true, Kind::Approval) => "The agent waits for your approval".to_owned(),
-            (true, Kind::Question) => "The agent asks you a question".to_owned(),
-            (true, Kind::Finished) => "The agent finished".to_owned(),
-            (true, Kind::Failed) => "The run failed".to_owned(),
-            (true, Kind::Swarm) => "The swarm waits on you".to_owned(),
+            (true, Kind::Approval) => language.tr("The agent waits for your approval").to_owned(),
+            (true, Kind::Question) => language.tr("The agent asks you a question").to_owned(),
+            (true, Kind::Finished) => language.tr("The agent finished").to_owned(),
+            (true, Kind::Failed) => language.tr("The run failed").to_owned(),
+            (true, Kind::Swarm) => language.tr("The swarm waits on you").to_owned(),
             (false, _) if !loud => return,
-            (false, kind) => format!("{title}: {}", kind.words().to_lowercase()),
+            (false, kind) => format!("{title}: {}", language.tr(kind.words()).to_lowercase()),
         };
         self.say(text, how);
     }
@@ -87,15 +95,19 @@ pub fn title(s: &State) -> String {
     let mut out = match thread {
         Some(t) => {
             let name = if t.title.trim().is_empty() {
-                "New thread"
+                s.tr("New thread")
             } else {
                 t.title.trim()
             };
             match t.status {
-                ThreadStatus::Running => format!("{name}, working"),
-                ThreadStatus::NeedsApproval => format!("{name}, waits for approval"),
-                ThreadStatus::NeedsInput => format!("{name}, waits for an answer"),
-                ThreadStatus::Failed => format!("{name}, failed"),
+                ThreadStatus::Running => localized!(s, "{name}, working", "{name}, en curso"),
+                ThreadStatus::NeedsApproval => {
+                    localized!(s, "{name}, waits for approval", "{name}, espera aprobación")
+                }
+                ThreadStatus::NeedsInput => {
+                    localized!(s, "{name}, waits for an answer", "{name}, espera respuesta")
+                }
+                ThreadStatus::Failed => localized!(s, "{name}, failed", "{name}, error"),
                 ThreadStatus::Idle | ThreadStatus::Interrupted => name.to_owned(),
             }
         }
@@ -141,7 +153,10 @@ fn regions(s: &State) -> Vec<Region> {
             ftll_design::window::Frame::L => "sidebar-panel",
             _ => "sidebar",
         };
-        out.push(Region { key, name: "Sidebar" });
+        out.push(Region {
+            key,
+            name: s.tr("Sidebar"),
+        });
     }
     let thread_shown = s.selected.is_some()
         && !s.sidebar.settings
@@ -152,11 +167,11 @@ fn regions(s: &State) -> Vec<Region> {
     if thread_shown {
         out.push(Region {
             key: crate::thread::FOCUS_ANCHOR,
-            name: "Transcript",
+            name: s.tr("Transcript"),
         });
         out.push(Region {
             key: "composer-input",
-            name: "Composer",
+            name: s.tr("Composer"),
         });
         if s.git.open {
             out.push(Region {

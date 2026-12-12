@@ -1,5 +1,6 @@
 //! Every sidebar action, as methods on the app state so buttons, menus, keys and tests share them.
 
+use crate::i18n::Translate;
 use ftll_client::{Topic, Update};
 use ftll_protocol::{
     Command, Event, ProjectId, Reply, RequestId, Shelf, StreamItem, Thread, ThreadId, ThreadStatus,
@@ -173,7 +174,7 @@ impl State {
         match &self.outbox {
             Some(outbox) => Some(outbox.send(command)),
             None => {
-                self.notice = Some("Not connected to this machine yet.".into());
+                self.notice = Some(self.tr("Not connected to this machine yet.").into());
                 None
             }
         }
@@ -228,10 +229,12 @@ impl State {
                 request
             });
             let message = match undo {
-                Some(_) => shelved_message(shelf, from).to_owned(),
-                None => format!(
+                Some(_) => self.tr(shelved_message(shelf, from)).to_owned(),
+                None => localized!(
+                    self,
                     "{}. Undo is unavailable while earlier changes finish.",
-                    shelved_message(shelf, from)
+                    "{}. Podrás deshacer la acción cuando terminen los cambios anteriores.",
+                    self.tr(shelved_message(shelf, from))
                 ),
             };
             self.sidebar.toast = Some(Toast::new(&message, undo));

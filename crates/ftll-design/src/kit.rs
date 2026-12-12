@@ -336,8 +336,12 @@ pub fn diff_view<S: 'static>(
     get_mut: fn(&mut S) -> &mut DiffState,
 ) -> DiffView<S> {
     let header_th = *th;
-    DiffView::new(get, get_mut)
-        .key(key.to_string())
+    let view = DiffView::new(get, get_mut);
+    let view = match th.language {
+        crate::theme::Language::English => view,
+        crate::theme::Language::Spanish => view.labels(spanish_diff),
+    };
+    view.key(key.to_string())
         .look(diff_look(th))
         .syntax_theme(syntax_theme(th, &kit(th)))
         .code_font(th.text(text::CODE))
@@ -362,4 +366,62 @@ pub fn diff_view<S: 'static>(
                 .child(line(th, format!("+{}", f.additions()), text::CODE).color(th.ok))
                 .child(line(th, format!("−{}", f.deletions()), text::CODE).color(th.fail))
         })
+}
+
+fn spanish_diff(label: rune_kit::diff::DiffLabel<'_>) -> Option<String> {
+    use rune_kit::diff::{DiffLabel as D, FileStatus, LineKind};
+    let unchanged = |n| match n {
+        1 => "1 línea sin cambios".to_owned(),
+        _ => format!("{n} líneas sin cambios"),
+    };
+    Some(match label {
+        D::List => "Cambios".into(),
+        D::Line { kind, number, text } => {
+            let kind = match kind {
+                LineKind::Added => "añadida",
+                LineKind::Removed => "eliminada",
+                LineKind::Context => "sin cambios",
+            };
+            format!("Línea {number} {kind}: {text}")
+        }
+        D::CommentLine => "Comentar esta línea".into(),
+        D::NoNewlineAtEndOfFile => "Falta el salto de línea al final del archivo".into(),
+        D::UnchangedLines(n) | D::UnmodifiedLines(n) => unchanged(n),
+        D::UnchangedLinesBefore { count, header } => format!("{}, luego {header}", unchanged(count)),
+        D::ShowHiddenLines(1) => "Mostrar 1 línea oculta".into(),
+        D::ShowHiddenLines(n) => format!("Mostrar {n} líneas ocultas"),
+        D::ShowMoreLinesAbove(1) => "Mostrar 1 línea más arriba".into(),
+        D::ShowMoreLinesAbove(n) => format!("Mostrar {n} líneas más arriba"),
+        D::ShowMoreLinesBelow(1) => "Mostrar 1 línea más abajo".into(),
+        D::ShowMoreLinesBelow(n) => format!("Mostrar {n} líneas más abajo"),
+        D::ShowAllLines(1) => "Mostrar la línea".into(),
+        D::ShowAllLines(n) => format!("Mostrar las {n} líneas"),
+        D::ExpandFile => "Expandir archivo".into(),
+        D::CollapseFile => "Contraer archivo".into(),
+        D::FileStatus(status) => match status {
+            FileStatus::Added => "Añadido",
+            FileStatus::Deleted => "Eliminado",
+            FileStatus::Renamed => "Renombrado",
+            FileStatus::Copied => "Copiado",
+            FileStatus::Modified => "Modificado",
+        }
+        .into(),
+        D::FileSummary {
+            path,
+            renamed_from,
+            additions,
+            deletions,
+        } => {
+            let from = renamed_from
+                .map(|old| format!(", antes {old}"))
+                .unwrap_or_default();
+            format!("{path}{from}, líneas añadidas: {additions}, eliminadas: {deletions}")
+        }
+        D::BinaryFile => "No se muestra el archivo binario".into(),
+        D::MovedWithoutChanges => "Archivo trasladado sin cambios".into(),
+        D::ModeChanged => "Se ha cambiado el modo del archivo".into(),
+        D::EmptyFile => "Archivo vacío".into(),
+        D::NoChanges => "Sin cambios".into(),
+        _ => return None,
+    })
 }

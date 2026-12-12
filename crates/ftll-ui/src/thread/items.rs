@@ -1,6 +1,7 @@
 //! Every turn item that is drawn on its own: messages, reasoning, plans, subagents, dividers, and
 //! the line that ends a turn.
 
+use crate::i18n::Translate;
 use ftll_client::ThreadView;
 use ftll_protocol::{ItemStatus, Run, RunStatus, TodoStatus, TokenUsage, TurnItem, TurnItemBody};
 use rune::{El, Tx, col, el, row};
@@ -119,9 +120,9 @@ pub(super) fn view(
         } => {
             // Drawn as cards by `crate::approvals::item`; this is what a card falls back to.
             let label = match decision {
-                None => "Wants to",
-                Some(ftll_protocol::ApprovalDecision::Reject) => "Denied",
-                Some(_) => "Allowed",
+                None => th.tr("Wants to"),
+                Some(ftll_protocol::ApprovalDecision::Reject) => th.tr("Denied"),
+                Some(_) => th.tr("Allowed"),
             };
             col().key(key).w_full().child(tools::line_row(
                 s,
@@ -143,10 +144,16 @@ pub(super) fn view(
         TurnItemBody::Subagent { .. } => subagent(s, th, view, index),
         TurnItemBody::Compaction { reason, summary } => {
             let label = match item.status {
-                ItemStatus::Running => "Compacting the conversation…".to_owned(),
-                ItemStatus::Failed => "Compaction failed".to_owned(),
-                ItemStatus::Completed if reason == "idle" => "Conversation compacted after a pause".into(),
-                ItemStatus::Completed => format!("Conversation compacted ({reason})"),
+                ItemStatus::Running => th.tr("Compacting the conversation…").to_owned(),
+                ItemStatus::Failed => th.tr("Compaction failed").to_owned(),
+                ItemStatus::Completed if reason == "idle" => {
+                    th.tr("Conversation compacted after a pause").into()
+                }
+                ItemStatus::Completed => localized!(
+                    th,
+                    "Conversation compacted ({reason})",
+                    "Conversación compactada ({reason})"
+                ),
             };
             let toggle = format!("compaction-{}", item.id);
             let open = s.transcript.is_expanded(&toggle);
@@ -163,7 +170,7 @@ pub(super) fn view(
                         .w_full()
                         .px(space::X4)
                         .gap(space::X1)
-                        .child(parts::label(th, "Summary", th.ink3))
+                        .child(parts::label(th, th.tr("Summary"), th.ink3))
                         .child(markdown::summary(th, summary, marks(s, item))),
                 );
             }
@@ -196,7 +203,14 @@ fn plan(key: String, th: &Theme, todos: &[ftll_protocol::Todo]) -> El {
             .child(parts::label(th, "Plan", th.ink2))
             .child(parts::plan_bar(th, &steps))
             .child(el().grow(1.0))
-            .child(text::line(th, format!("{done} of {}", todos.len()), text::FIGURE).color(th.ink3)),
+            .child(
+                text::line(
+                    th,
+                    localized!(th, "{done} of {}", "{done} de {}", todos.len()),
+                    text::FIGURE,
+                )
+                .color(th.ink3),
+            ),
     );
     for (n, todo) in todos.iter().enumerate() {
         let active = todo.status == TodoStatus::InProgress;
@@ -279,9 +293,9 @@ fn reasoning(
     let toggle = format!("reasoning-{}", item.id);
     let open = s.transcript.is_expanded(&toggle);
     let label = match (streaming, tools::duration(item)) {
-        (true, _) => "Thinking…".to_owned(),
-        (false, Some(took)) => format!("Thought for {took}"),
-        (false, None) => "Thought".to_owned(),
+        (true, _) => th.tr("Thinking…").to_owned(),
+        (false, Some(took)) => localized!(th, "Thought for {took}", "Pensó durante {took}"),
+        (false, None) => th.tr("Thought").to_owned(),
     };
     let header = motion::hover(
         row()
@@ -345,11 +359,13 @@ fn subagent(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
     let toggle = format!("subagent-{}", item.id);
     let open = s.transcript.is_expanded(&toggle);
     let (status, state) = match item.status {
-        ItemStatus::Running => (Status::Running, "Working".to_owned()),
-        ItemStatus::Failed => (Status::Failed, "Failed".to_owned()),
+        ItemStatus::Running => (Status::Running, th.tr("Working").to_owned()),
+        ItemStatus::Failed => (Status::Failed, th.tr("Failed").to_owned()),
         ItemStatus::Completed => (
             Status::Done,
-            tools::duration(item).map_or("Done".to_owned(), |d| format!("Done in {d}")),
+            tools::duration(item).map_or(th.tr("Done").to_owned(), |d| {
+                localized!(th, "Done in {d}", "Listo en {d}")
+            }),
         ),
     };
     let agent = if agent.is_empty() {
@@ -357,11 +373,18 @@ fn subagent(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
     } else {
         agent.clone()
     };
-    let steps = format!("{state} · {count} {}", if count == 1 { "step" } else { "steps" });
+    let steps = format!(
+        "{state} · {count} {}",
+        th.tr(if count == 1 { "step" } else { "steps" })
+    );
     let header = row()
         .key(format!("subagent-header-{}", item.id))
         .role("button")
-        .label(format!("Subagent {description}"))
+        .label(localized!(
+            th,
+            "Subagent {description}",
+            "Subagente {description}"
+        ))
         .focusable(true)
         .hit()
         .w_full()
@@ -420,7 +443,7 @@ fn subagent(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
 }
 
 /// `12.4k in · 1.3k out · $0.02`.
-pub fn usage_label(usage: &TokenUsage) -> String {
+fn usage_label(language: crate::theme::Language, usage: &TokenUsage) -> String {
     let k = |n: u64| {
         if n >= 1000 {
             format!("{:.1}k", n as f64 / 1000.0)
@@ -428,8 +451,10 @@ pub fn usage_label(usage: &TokenUsage) -> String {
             n.to_string()
         }
     };
-    let mut label = format!(
+    let mut label = localized!(
+        language,
         "{} in · {} out",
+        "{} entrada · {} salida",
         k(usage.input + usage.cache_read),
         k(usage.output + usage.reasoning)
     );
@@ -440,15 +465,17 @@ pub fn usage_label(usage: &TokenUsage) -> String {
 }
 
 /// What a finished run's head says: how long it worked, or how it stopped.
-pub fn head_label(run: &Run) -> String {
+fn head_label(th: &Theme, run: &Run) -> String {
     let took = run.ended_at.map(|end| tools::format_ms(end - run.started_at));
     match (run.status, took) {
-        (RunStatus::Interrupted, Some(t)) => format!("You stopped after {t}"),
-        (RunStatus::Interrupted, None) => "You stopped this response".to_owned(),
-        (RunStatus::Failed, Some(t)) => format!("Failed after {t}"),
-        (RunStatus::Failed, None) => "Failed".to_owned(),
-        (_, Some(t)) => format!("Worked for {t}"),
-        (_, None) => "Worked".to_owned(),
+        (RunStatus::Interrupted, Some(t)) => {
+            localized!(th, "You stopped after {t}", "Detuviste la respuesta tras {t}")
+        }
+        (RunStatus::Interrupted, None) => th.tr("You stopped this response").to_owned(),
+        (RunStatus::Failed, Some(t)) => localized!(th, "Failed after {t}", "Error tras {t}"),
+        (RunStatus::Failed, None) => th.tr("Failed").to_owned(),
+        (_, Some(t)) => localized!(th, "Worked for {t}", "Trabajó durante {t}"),
+        (_, None) => th.tr("Worked").to_owned(),
     }
 }
 
@@ -457,9 +484,9 @@ pub fn head_label(run: &Run) -> String {
 pub fn turn_head(th: &Theme, run: &Run, open: bool, paused: bool) -> El {
     let key = super::timeline::turn_key(&run.id);
     let label = if paused {
-        "Paused at usage limit".into()
+        th.tr("Paused at usage limit").into()
     } else {
-        head_label(run)
+        head_label(th, run)
     };
     let ink = match run.status {
         RunStatus::Failed if paused => th.ink2,
@@ -505,6 +532,7 @@ pub fn turn_head(th: &Theme, run: &Run, open: bool, paused: bool) -> El {
 /// Under a finished run's reply: Copy, Fork from here when the thread can fork, and the run's
 /// facts in mono. A run whose head already says how long it took leaves the time out here.
 pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run, paused: bool) -> El {
+    let language = th.language;
     let headed = view
         .runs
         .iter()
@@ -520,14 +548,14 @@ pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run, paused: boo
         .usage
         .get(&run.id)
         .and_then(|&i| match &view.items[i].body {
-            TurnItemBody::Usage { usage } => Some(usage_label(usage)),
+            TurnItemBody::Usage { usage } => Some(usage_label(th.language, usage)),
             _ => None,
         });
     let mut facts: Vec<String> = Vec::new();
     let how = match run.status {
-        RunStatus::Interrupted => Some("Interrupted"),
-        RunStatus::Failed if paused => Some("Paused"),
-        RunStatus::Failed => Some("Failed"),
+        RunStatus::Interrupted => Some(language.tr("Interrupted")),
+        RunStatus::Failed if paused => Some(language.tr("Paused")),
+        RunStatus::Failed => Some(language.tr("Failed")),
         _ => None,
     };
     facts.extend(how.filter(|_| !headed).map(str::to_owned));
@@ -535,7 +563,7 @@ pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run, paused: boo
     facts.extend(usage);
     // The reply is gathered when Copy is pressed, so drawing a turn's end never scans the thread.
     let run_id = run.id.clone();
-    let copy = parts::icon_button_at(th, &icon::COPY, "Copy reply", size::CHIP)
+    let copy = parts::icon_button_at(th, &icon::COPY, language.tr("Copy reply"), size::CHIP)
         .key(format!("copy-{}", run.id))
         .on_press_tx(move |s: &mut State, tx: &mut Tx| {
             let Some(view) = s.thread() else { return };
@@ -550,11 +578,11 @@ pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run, paused: boo
                 .collect::<Vec<_>>()
                 .join("\n\n");
             if reply.is_empty() {
-                s.transcript.toast = Some("This turn has no reply to copy".into());
+                s.transcript.toast = Some(language.tr("This turn has no reply to copy").into());
                 return;
             }
             tx.copy(reply);
-            s.transcript.toast = Some("Copied the reply".into());
+            s.transcript.toast = Some(language.tr("Copied the reply").into());
         });
     let can_fork = s
         .store
@@ -579,7 +607,7 @@ pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run, paused: boo
     let last = last.filter(|item| !before_clear(item));
     let fork = can_fork.then_some(last).flatten().map(|item| {
         let thread = view.thread.id.clone();
-        parts::icon_button_at(th, &icon::GIT_FORK, "Fork from here", size::CHIP)
+        parts::icon_button_at(th, &icon::GIT_FORK, language.tr("Fork from here"), size::CHIP)
             .key(format!("fork-{}", run.id))
             .on_press(move |s: &mut State| s.fork_thread(thread.clone(), Some(item.clone())))
     });
@@ -618,9 +646,15 @@ mod tests {
             cache_write: 0,
             cost: 0.0,
         };
-        assert_eq!(usage_label(&usage), "46.5k in · 1.1k out");
         assert_eq!(
-            usage_label(&TokenUsage { cost: 0.25, ..usage }),
+            usage_label(crate::theme::Language::English, &usage),
+            "46.5k in · 1.1k out"
+        );
+        assert_eq!(
+            usage_label(
+                crate::theme::Language::English,
+                &TokenUsage { cost: 0.25, ..usage }
+            ),
             "46.5k in · 1.1k out · $0.25"
         );
     }

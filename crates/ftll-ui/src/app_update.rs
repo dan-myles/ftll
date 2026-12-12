@@ -4,6 +4,7 @@
 //! its device (`ftll_client::app_update`), which swaps the bundle and opens the new app; this one
 //! then quits. The UI never touches the bundle itself.
 
+use crate::i18n::Translate;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ftll_client::{DeviceEvent, Update};
@@ -59,6 +60,7 @@ impl State {
 
     /// The commander's bundle: fetched off the UI thread and handed to the device.
     pub(crate) fn app_update_reply(&mut self, update: &Update) {
+        let language = self.keys.remembered.language;
         let Some(asking) = self.app_update.asking.clone() else {
             return;
         };
@@ -71,7 +73,7 @@ impl State {
                 let receiver = self.outbox.as_ref().and_then(|o| o.get_blob(blob.clone()));
                 let (Some(receiver), Some(device)) = (receiver, self.device.clone()) else {
                     self.app_update.installing = false;
-                    self.notice = Some("This app can't update itself.".into());
+                    self.notice = Some(language.tr("This app can't update itself.").into());
                     return;
                 };
                 let (failed, build) = (self.app_update.failed.clone(), build.clone());
@@ -84,14 +86,19 @@ impl State {
                         }
                         Err(_) => {
                             *failed.lock().unwrap_or_else(PoisonError::into_inner) =
-                                Some("the connection closed".into())
+                                Some(language.tr("the connection closed").into())
                         }
                     });
             }
             Update::Failed { request, error, .. } if *request == asking => {
                 self.app_update.asking = None;
                 self.app_update.installing = false;
-                self.notice = Some(format!("Couldn't update the app: {}", error.message));
+                self.notice = Some(localized!(
+                    language,
+                    "Couldn't update the app: {}",
+                    "No se pudo actualizar la aplicación: {}",
+                    error.message
+                ));
             }
             _ => {}
         }
@@ -104,7 +111,11 @@ impl State {
             DeviceEvent::AppInstalled(Ok(())) => self.app_update.quit = true,
             DeviceEvent::AppInstalled(Err(error)) => {
                 self.app_update.installing = false;
-                self.notice = Some(format!("Couldn't update the app: {error}"));
+                self.notice = Some(localized!(
+                    self,
+                    "Couldn't update the app: {error}",
+                    "No se pudo actualizar la aplicación: {error}"
+                ));
             }
             other => return Some(other),
         }
@@ -122,7 +133,11 @@ pub fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .take();
     if let Some(error) = failed {
         s.app_update.installing = false;
-        s.notice = Some(format!("Couldn't update the app: {error}"));
+        s.notice = Some(localized!(
+            s,
+            "Couldn't update the app: {error}",
+            "No se pudo actualizar la aplicación: {error}"
+        ));
         return true;
     }
     if std::mem::take(&mut s.app_update.quit) {

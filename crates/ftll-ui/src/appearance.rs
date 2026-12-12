@@ -1,6 +1,7 @@
 //! What the design needs the app to remember between frames: the texture setting, the 12 fps
 //! pace of live dither and the window's one transient blur.
 
+use crate::i18n::Translate;
 use ftll_protocol::ThreadStatus;
 use rune::{Cx, Tx};
 
@@ -65,11 +66,13 @@ impl State {
             "large" => 1.12,
             _ => 1.0,
         };
-        Theme::new(dark)
+        let mut th = Theme::new(dark)
             .reduced_motion(reduced)
             .solid(cx.system_reduced_transparency())
             .text_scale(cx.system_text_scale() * scale)
-            .texture(self.appearance.texture)
+            .texture(self.appearance.texture);
+        th.language = self.keys.remembered.language;
+        th
     }
 
     /// What the bar's state label says about the selected thread, if anything.
@@ -80,11 +83,11 @@ impl State {
             .map(|v| v.thread.status)
             .or_else(|| self.store.shell.thread(id).map(|t| t.status))?;
         match status {
-            ThreadStatus::Running => Some((Status::Running, "Agent running")),
+            ThreadStatus::Running => Some((Status::Running, self.tr("Agent running"))),
             ThreadStatus::NeedsApproval | ThreadStatus::NeedsInput => {
-                Some((Status::Waiting, "Waiting on you"))
+                Some((Status::Waiting, self.tr("Waiting on you")))
             }
-            ThreadStatus::Failed => Some((Status::Failed, "Failed")),
+            ThreadStatus::Failed => Some((Status::Failed, self.tr("Failed"))),
             _ => None,
         }
     }

@@ -88,6 +88,7 @@ fn dictate_focuses_the_field_then_starts_the_systems_dictation() {
 #[test]
 fn markdown_reads_as_plain_words() {
     let said = plain(
+        crate::theme::Language::English,
         "## Plan\n\nSee [the log](https://x.dev/log) and **this** `fn`.\n\n- [ ] one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```rust\nfn main() {}\n```\n> quoted",
     );
     assert_eq!(

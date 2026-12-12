@@ -3,13 +3,14 @@
 //! editor. Long lists are virtual rows, so a folder of 5,000 entries or 2,000 matches costs a
 //! frame what is on screen.
 
+use crate::i18n::Translate;
 use std::borrow::Cow;
 
 use ftll_protocol::files::{EntryKind, GrepStop};
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, memo, row, text_input};
 
 use super::viewer::{self, Shown};
-use super::{Dir, Hit, Row};
+use super::{Dir, Hit, Row, RowNote};
 use crate::app::State;
 use crate::theme::parts::{self, Tone};
 use crate::theme::{self, Theme, glass, icon, motion, radius, size, space, text};
@@ -96,8 +97,8 @@ fn search_bar(s: &State, th: &Theme) -> El {
     let search = &s.files.search;
     let field = text_input(&search.query, th.text(text::UI))
         .key(SEARCH_FIELD)
-        .label("Search in files")
-        .placeholder("Search in files", th.ink3)
+        .label(th.tr("Search in files"))
+        .placeholder(th.tr("Search in files"), th.ink3)
         .color(th.ink)
         .w_full()
         .h(size::CONTROL)
@@ -126,7 +127,7 @@ fn search_bar(s: &State, th: &Theme) -> El {
             th,
             "files-search-case",
             "Aa",
-            "Match case",
+            th.tr("Match case"),
             search.case_sensitive,
             State::files_toggle_case,
         ))
@@ -134,7 +135,7 @@ fn search_bar(s: &State, th: &Theme) -> El {
             th,
             "files-search-regex",
             ".*",
-            "Regular expression",
+            th.tr("Regular expression"),
             search.regex,
             State::files_toggle_regex,
         ))
@@ -156,19 +157,24 @@ fn tree(s: &State, th: &Theme) -> El {
             return quiet_note(
                 th,
                 "files-loading",
-                "Loading",
-                "Listing this thread's folder.".into(),
+                th.tr("Loading"),
+                th.tr("Listing this thread's folder.").into(),
             );
         }
         Some(Dir::Failed(message)) => {
-            return quiet_note(th, "files-failed", "Couldn't list this folder", message.clone());
+            return quiet_note(
+                th,
+                "files-failed",
+                th.tr("Couldn't list this folder"),
+                message.clone(),
+            );
         }
         Some(Dir::Loaded { entries, .. }) if entries.is_empty() => {
             return quiet_note(
                 th,
                 "files-empty",
-                "No files",
-                "This thread's folder is empty.".into(),
+                th.tr("No files"),
+                th.tr("This thread's folder is empty.").into(),
             );
         }
         _ => {}
@@ -217,7 +223,19 @@ fn tree_row(th: &Theme, r: &Row) -> El {
             .h(size::ROW)
             .pl(indent + space::X4 + space::X2)
             .center_y()
-            .child(text::clipped(th, r.name.clone(), text::FIGURE).color(th.ink3));
+            .child(
+                text::clipped(
+                    th,
+                    localized!(
+                        th,
+                        "Only the first {} entries are listed",
+                        "Solo se muestran las primeras {} entradas",
+                        ftll_protocol::files::MAX_ENTRIES
+                    ),
+                    text::FIGURE,
+                )
+                .color(th.ink3),
+            );
     }
     // A folder's chevron says it opens; a file gets the same room and no icon, which would say
     // only "file" on every row.
@@ -255,11 +273,18 @@ fn tree_row(th: &Theme, r: &Row) -> El {
         None => el().size(icon::SMALL, icon::SMALL),
     })
     .child(text::clipped(th, r.name.clone(), text::UI).color(ink).shrink())
-    .children(
-        r.note
-            .clone()
-            .map(|note| text::clipped(th, note, text::FIGURE).color(th.ink3).shrink()),
-    );
+    .children(r.note.clone().map(|note| {
+        text::clipped(
+            th,
+            match note {
+                RowNote::Loading => th.tr("Loading").to_owned(),
+                RowNote::Failed(error) => error,
+            },
+            text::FIGURE,
+        )
+        .color(th.ink3)
+        .shrink()
+    }));
     match kind {
         EntryKind::Dir => line.on_press(move |s: &mut State| s.files_toggle_dir(&path)),
         EntryKind::File => line.on_press(move |s: &mut State| s.files_open(&path, None)),
@@ -274,14 +299,19 @@ fn results(s: &State, th: &Theme) -> El {
         (Some(error), ..) => error.clone(),
         (None, Some(done), _) => {
             let mut line = match found {
-                0 => "No matches".to_owned(),
+                0 => th.tr("No matches").to_owned(),
                 1 => "1 match".to_owned(),
-                n => format!("{n} matches in {} files", search.files.len()),
+                n => localized!(
+                    th,
+                    "{n} matches in {} files",
+                    "{n} coincidencias en {} archivos",
+                    search.files.len()
+                ),
             };
             match done.stopped {
-                Some(GrepStop::Matches) => line.push_str(", the first ones only"),
-                Some(GrepStop::Budget) => line.push_str(", searched for 10 s and stopped"),
-                Some(GrepStop::Lost) => line.push_str(", cut off: the machine's link dropped"),
+                Some(GrepStop::Matches) => line.push_str(th.tr(", the first ones only")),
+                Some(GrepStop::Budget) => line.push_str(th.tr(", searched for 10 s and stopped")),
+                Some(GrepStop::Lost) => line.push_str(th.tr(", cut off: the machine's link dropped")),
                 None => {}
             }
             if done.partial {
@@ -289,7 +319,7 @@ fn results(s: &State, th: &Theme) -> El {
             }
             line
         }
-        (None, None, true) => format!("Searching, {found} so far"),
+        (None, None, true) => localized!(th, "Searching, {found} so far", "Buscando, {found} hasta ahora"),
         (None, None, false) => String::new(),
     };
     let head = row()
@@ -425,7 +455,7 @@ fn hit_row(s: &State, th: &Theme, hit: Hit) -> El {
 /// The viewer's bar: back to the files, the path, then Edit (or Save and Cancel) and Open in.
 fn viewer_bar(s: &State, th: &Theme) -> El {
     let Some(v) = &s.files.viewer else { return el() };
-    let back = parts::icon_button(th, &icon::CHEVRON_LEFT, "Back to the files")
+    let back = parts::icon_button(th, &icon::CHEVRON_LEFT, th.tr("Back to the files"))
         .key("files-back")
         .on_press(|s: &mut State| s.files_close_viewer());
     let mut bar = row()
@@ -457,7 +487,11 @@ fn viewer_bar(s: &State, th: &Theme) -> El {
             theme::button(
                 th,
                 "files-markdown-source",
-                if v.source { "Preview" } else { "Source" },
+                if v.source {
+                    th.tr("Preview")
+                } else {
+                    th.tr("Source")
+                },
                 Tone::Quiet,
             )
             .on_press(|s: &mut State| {
@@ -471,14 +505,14 @@ fn viewer_bar(s: &State, th: &Theme) -> El {
         let saving = v.saving.is_some();
         bar = bar
             .child(
-                theme::button(th, "files-cancel", "Cancel", Tone::Quiet)
+                theme::button(th, "files-cancel", th.tr("Cancel"), Tone::Quiet)
                     .on_press(|s: &mut State| s.files_cancel_edit()),
             )
             .child(
                 theme::button_keys(
                     th,
                     "files-save",
-                    if saving { "Saving" } else { "Save" },
+                    if saving { th.tr("Saving") } else { th.tr("Save") },
                     Tone::Primary,
                     parts::Keys::Text("⌘S"),
                 )
@@ -487,7 +521,7 @@ fn viewer_bar(s: &State, th: &Theme) -> El {
     } else {
         if v.editable() {
             bar = bar.child(
-                parts::icon_button(th, &icon::PENCIL, "Edit this file")
+                parts::icon_button(th, &icon::PENCIL, th.tr("Edit this file"))
                     .key("files-edit")
                     .on_press_tx(|s: &mut State, tx: &mut Tx| s.files_edit(tx)),
             );
@@ -502,8 +536,13 @@ fn viewer_bar(s: &State, th: &Theme) -> El {
 fn open_in(s: &State, th: &Theme) -> Option<El> {
     let favorite = s.files_favorite()?;
     let label = match remote_machine(s) {
-        Some(machine) => format!("Open in {} on {machine}", favorite.name),
-        None => format!("Open in {}", favorite.name),
+        Some(machine) => localized!(
+            th,
+            "Open in {} on {machine}",
+            "Abrir en {} en {machine}",
+            favorite.name
+        ),
+        None => localized!(th, "Open in {}", "Abrir en {}", favorite.name),
     };
     let id = favorite.id.clone();
     let main = motion::hover(
@@ -525,7 +564,7 @@ fn open_in(s: &State, th: &Theme) -> Option<El> {
         row()
             .key("files-open-in-more")
             .role("button")
-            .label("More editors")
+            .label(th.tr("More editors"))
             .focusable(true)
             .hit()
             .h_full()
@@ -577,8 +616,8 @@ pub fn overlays(s: &State, th: &Theme, window: (f32, f32)) -> Vec<El> {
     {
         let th = glass::admitted(th, s.files.goto.admission);
         let mut entries = vec![Entry::Heading(match remote_machine(s) {
-            Some(machine) => format!("Open on {machine} in"),
-            None => "Open in".to_owned(),
+            Some(machine) => localized!(th, "Open on {machine} in", "Abrir en {machine} con"),
+            None => th.tr("Open in").to_owned(),
         })];
         for editor in editors {
             let id = editor.id.clone();

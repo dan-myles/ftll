@@ -202,7 +202,11 @@ fn a_when_clause_decides_what_a_key_does_and_a_bad_file_says_why() {
         r#"[{"key": "mod+?+", "command": "thread.pin"}, {"key": "mod+y", "command": "nope"}]"#,
     );
     assert_eq!(bad.problems.len(), 2, "{:?}", bad.problems);
-    assert!(Keymap::from_file("{").problems[0].contains("isn't JSON"));
+    assert!(
+        Keymap::from_file("{").problems[0]
+            .message(crate::theme::Language::English)
+            .contains("isn't JSON")
+    );
 }
 
 #[test]

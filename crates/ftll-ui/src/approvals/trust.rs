@@ -1,6 +1,7 @@
 //! The choice about a project with OpenCode config of its own: trust the folder, so its config
 //! runs, or run it without its config. Shown when the satellite held a new thread or a message for it.
 
+use crate::i18n::Translate;
 use ftll_protocol::{Command, ProjectTrust};
 use rune::{El, col, row};
 
@@ -40,14 +41,14 @@ pub fn card(s: &State, th: &Theme) -> Option<El> {
             .child(button(
                 th,
                 "trust-yes",
-                "Trust this folder",
+                th.tr("Trust this folder"),
                 Tone::Primary,
                 ProjectTrust::Trusted,
             ))
             .child(button(
                 th,
                 "trust-without",
-                "Run without project config",
+                th.tr("Run without project config"),
                 Tone::Secondary,
                 ProjectTrust::WithoutProjectConfig,
             )),
@@ -55,7 +56,7 @@ pub fn card(s: &State, th: &Theme) -> Option<El> {
     .child(
         text::para(
             th,
-            "Without its config, agents still get the project's AGENTS.md. Subagents get it shortly after they start.",
+            th.tr("Without its config, agents still get the project's AGENTS.md. Subagents get it shortly after they start."),
             text::UI,
         )
         .key("trust-note")

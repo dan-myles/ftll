@@ -620,7 +620,7 @@ pub fn side_overlay<S: 'static>(
         glass::float(th, inner.w_full().h_full().clip_soft(0.0))
             .key("side-overlay")
             .role("dialog")
-            .label("Side panel")
+            .label(th.word("Side panel"))
             .w(size::PANEL_MIN)
             .h_full()
             .motion(motion::GLIDE)

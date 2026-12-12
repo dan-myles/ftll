@@ -8,6 +8,7 @@
 //! - [`images`], [`find`]: thumbnails and zoom; find in thread.
 //! - [`state`]: what the transcript remembers, and the [`Intent`]s it raises for other panes.
 
+use crate::i18n::Translate;
 pub mod diff;
 pub mod find;
 pub mod images;
@@ -106,12 +107,22 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
     // Usage limits (U6): a thread set to resume when its limit resets isn't failed, and isn't
     // waiting on you either.
     let resuming = shell_thread.and_then(|thread| match s.sidebar.glance(thread)? {
-        crate::sidebar::Glance::Resuming { at } => {
-            Some(format!("Resumes at {}", crate::sidebar::threads::clock(at)))
-        }
+        crate::sidebar::Glance::Resuming { at } => Some(localized!(
+            th,
+            "Resumes at {}",
+            "Se reanuda a las {}",
+            crate::sidebar::threads::clock(at)
+        )),
         crate::sidebar::Glance::Paused => Some(s.reset_at().map_or_else(
-            || "Paused".to_owned(),
-            |at| format!("Paused until {}", crate::sidebar::threads::clock(at)),
+            || th.tr("Paused").to_owned(),
+            |at| {
+                localized!(
+                    th,
+                    "Paused until {}",
+                    "En pausa hasta las {}",
+                    crate::sidebar::threads::clock(at)
+                )
+            },
         )),
         _ => None,
     });
@@ -229,7 +240,7 @@ struct Bar {
     mode: ToolVisibility,
     /// Whether the right panel is open.
     panel: bool,
-    theme: (bool, bool, bool, u32, theme::Texture, bool),
+    theme: theme::ThemeKey,
     // git
     git: Option<crate::git::workspace::BarInfo>,
     /// Approvals: what waits on the user, drawn instead of the thread's state.
@@ -248,6 +259,7 @@ struct Bar {
 /// The thread's bar: the title, its project, its state when it has one, and icon buttons for
 /// the tool filter and Find. A drag region, a hairline below.
 fn bar(th: &Theme, b: Bar) -> El {
+    let language = th.language;
     let natural = rune::text::measure(&b.title, &[], th.text(text::READ_STRONG), None).0;
     let has_title = !b.title.is_empty();
     let filtered = b.mode != ToolVisibility::All;
@@ -298,7 +310,7 @@ fn bar(th: &Theme, b: Bar) -> El {
             )
         }))
         .children(b.side_parent.map(|(parent, title)| {
-            let label = format!("Side chat from {title}");
+            let label = localized!(language, "Side chat from {title}", "Chat paralelo de {title}");
             // Uncover the link from the title. Clear it at once when
             // opening the parent so the two names never draw together.
             theme::motion::hover(
@@ -324,7 +336,11 @@ fn bar(th: &Theme, b: Bar) -> El {
             .transition_motion(theme::motion::SNAP, rune::Anim::INSTANT)
             .on_press(move |s: &mut State| {
                 if s.store.shell.thread(&parent).is_none() {
-                    s.notice = Some(format!("\"{title}\" is gone."));
+                    s.notice = Some(localized!(
+                        language,
+                        "\"{title}\" is gone.",
+                        "«{title}» ya no está disponible."
+                    ));
                 } else {
                     s.open_thread(parent.clone());
                 }
@@ -386,7 +402,7 @@ fn bar(th: &Theme, b: Bar) -> El {
                 .map(|a| crate::git::actions_view::control(th, a).mr(space::X2)),
         )
         .child(
-            parts::icon_button(th, &icon::LIST_FILTER, "Tool calls")
+            parts::icon_button(th, &icon::LIST_FILTER, language.tr("Tool calls"))
                 .key("tool-visibility")
                 .children(filtered.then(|| {
                     // A filter is on: one ink pixel pair in the corner says so.
@@ -397,12 +413,12 @@ fn bar(th: &Theme, b: Bar) -> El {
                 .on_press(|s: &mut State| s.open_tools_menu()),
         )
         .child(
-            parts::icon_button(th, &icon::SEARCH, "Find in thread, ⌘F")
+            parts::icon_button(th, &icon::SEARCH, language.tr("Find in thread, ⌘F"))
                 .key("find-open")
                 .on_press(|s: &mut State| s.open_find()),
         )
         .child({
-            let button = parts::icon_button(th, &icon::PANEL_RIGHT, "Toggle the panel, ⌘D")
+            let button = parts::icon_button(th, &icon::PANEL_RIGHT, language.tr("Toggle the panel, ⌘D"))
                 .key("panel-toggle")
                 .on_press(|s: &mut State| {
                     let tab = s.git.tab;
@@ -424,10 +440,10 @@ fn hash(v: &impl std::hash::Hash) -> u64 {
 pub const FOCUS_ANCHOR: &str = "transcript-focus";
 
 /// A point at the transcript's corner that only F6 reaches: not a press, not Tab.
-fn focus_anchor() -> El {
+fn focus_anchor(th: &Theme) -> El {
     rune::el()
         .key(FOCUS_ANCHOR)
-        .label("Transcript")
+        .label(th.tr("Transcript"))
         .absolute(0.0, 0.0)
         .size(1.0, 1.0)
         .focusable(true)
@@ -478,7 +494,7 @@ fn transcript(s: &State, th: &Theme) -> El {
         // rounded, since drawn outside the frame would clip it to a stray corner.
         .focus_ring_for(FOCUS_ANCHOR, ring.0, -space::X2, th.ink.alpha(ring.2))
         .focus_ring_radius(theme::radius::CARD)
-        .child(focus_anchor());
+        .child(focus_anchor(th));
     let placeholder = |fact: &str, sentence: &str| {
         col()
             .key("transcript-empty")
@@ -493,7 +509,7 @@ fn transcript(s: &State, th: &Theme) -> El {
         let unavailable = s.selected.as_ref().and_then(|t| s.store.unavailable.get(t));
         let Some(reason) = unavailable else {
             return scroller.child(col().key("transcript-empty").w_full().max_w(size::MEASURE).child(
-                parts::running(th, dither::id::HOST, s.appearance.pacer.tick(), "Loading"),
+                parts::running(th, dither::id::HOST, s.appearance.pacer.tick(), th.tr("Loading")),
             ));
         };
         return scroller.child(
@@ -505,13 +521,17 @@ fn transcript(s: &State, th: &Theme) -> El {
                 .child(
                     text::para(
                         th,
-                        format!("This thread couldn't be loaded: {reason}."),
+                        localized!(
+                            th,
+                            "This thread couldn't be loaded: {reason}.",
+                            "No se pudo cargar este hilo: {reason}."
+                        ),
                         text::READ,
                     )
                     .color(th.ink2),
                 )
                 .child(
-                    theme::button(th, "retry-load", "Try again", Tone::Secondary)
+                    theme::button(th, "retry-load", th.tr("Try again"), Tone::Secondary)
                         .on_press(|s: &mut State| s.retry_load()),
                 ),
         );
@@ -524,8 +544,8 @@ fn transcript(s: &State, th: &Theme) -> El {
     }
     if view.items.is_empty() {
         return scroller.child(placeholder(
-            "Nothing here yet",
-            "Send a message to start. The agent works in this project's folder on this machine.",
+            th.tr("Nothing here yet"),
+            th.tr("Send a message to start. The agent works in this project's folder on this machine."),
         ));
     }
     let theme = *th;
@@ -585,7 +605,11 @@ fn live(s: &State, th: &Theme) -> El {
         .gap(space::X2)
         .child(memo("live-action", (theme::key(th), writing), || {
             let width = |word| rune::text::measure(word, &[], th.text(text::UI_STRONG), None).0;
-            let label = if writing { "Writing" } else { "Working" };
+            let label = if writing {
+                th.tr("Writing")
+            } else {
+                th.tr("Working")
+            };
             row()
                 .center_y()
                 .gap(space::X2)
@@ -593,7 +617,7 @@ fn live(s: &State, th: &Theme) -> El {
                 .child(
                     text::line(th, label, text::UI_STRONG)
                         .key("live-verb")
-                        .w(width("Writing").max(width("Working")).ceil())
+                        .w(width(th.tr("Writing")).max(width(th.tr("Working"))).ceil())
                         .color(th.live)
                         .motion_intent(rune::MotionIntent::CUT),
                 )
@@ -759,7 +783,7 @@ fn footer(s: &State, th: &Theme) -> El {
     if !s.transcript.at_bottom && s.thread().is_some_and(|v| !v.items.is_empty()) {
         // A secondary button normally has a transparent fill. The surface
         // behind it must stay solid even on hover and during a press.
-        let jump = theme::button(th, "jump-latest", "Jump to latest ↓", Tone::Secondary).on_press_tx(
+        let jump = theme::button(th, "jump-latest", th.tr("Jump to latest ↓"), Tone::Secondary).on_press_tx(
             |s: &mut State, tx: &mut Tx| {
                 s.transcript.pending_bottom = None;
                 s.transcript.at_bottom = true;

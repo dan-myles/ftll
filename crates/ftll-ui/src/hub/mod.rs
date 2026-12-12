@@ -11,6 +11,7 @@
 //! Every change is a `hub.*` command; what changed comes back on the stream.
 
 // Artifacts (H5)
+use crate::i18n::Translate;
 pub mod artifacts;
 // Automations
 pub mod automation;
@@ -62,11 +63,11 @@ pub fn split_width(s: &State, window: f32) -> f32 {
 /// The split's grip: the overview's right edge drags its width.
 const GRIP: f32 = 6.0;
 
-fn split_grip(width: f32, window: f32) -> El {
+fn split_grip(th: &Theme, width: f32, window: f32) -> El {
     rune::el()
         .key("hub-split-grip")
         .role("separator")
-        .label("Drag to resize the overview")
+        .label(th.tr("Drag to resize the overview"))
         .absolute(width - GRIP / 2.0, 0.0)
         .w(GRIP)
         .h_full()
@@ -382,6 +383,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .find(|p| &p.id == project)
         .and_then(|p| p.sidebar.icon);
     let (status, word) = s.hub_of(project).map_or((Status::Idle, "Starting"), display);
+    let word = th.tr(word);
     row()
         .key("hub-title")
         .h_full()
@@ -393,7 +395,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
                 row()
                     .key("hub-edit-identity")
                     .role("button")
-                    .label("Edit project name and icon")
+                    .label(th.tr("Edit project name and icon"))
                     .hit()
                     .focusable(true)
                     .center_y()
@@ -403,9 +405,13 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
                     .radius(crate::theme::radius::CONTROL)
                     .children(mark.map(|icon| crate::organize::identity::mark(icon, th)))
                     .child(
-                        text::clipped(th, format!("{name} swarm"), text::UI_STRONG)
-                            .color(th.ink)
-                            .shrink(),
+                        text::clipped(
+                            th,
+                            localized!(th, "{name} swarm", "Enjambre de {name}"),
+                            text::UI_STRONG,
+                        )
+                        .color(th.ink)
+                        .shrink(),
                     )
                     .child(crate::theme::icon::small(
                         &crate::theme::icon::CHEVRON_DOWN,
@@ -433,7 +439,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
                 .child(parts::segmented_on(
                     th,
                     "hub-filter",
-                    &["For me", "All activity"],
+                    &[th.tr("For me"), th.tr("All activity")],
                     usize::from(s.hub.all_activity),
                     |s: &mut State, i| s.show_all_activity(i == 1),
                 ))
@@ -475,7 +481,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     row()
         .key("hub")
         .role("main")
-        .label("Swarm")
+        .label(th.tr("Swarm"))
         .grow(1.0)
         .shrink()
         .w_full()
@@ -499,7 +505,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                     .h_full()
                     .border_sides(glass::RIGHT, th.line)
                     // Hub finish (H11): its right edge drags the split.
-                    .children(resizable.then(|| split_grip(width, window.0)))
+                    .children(resizable.then(|| split_grip(th, width, window.0)))
             }),
         )
         .child(
@@ -540,13 +546,15 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
                         .w_full()
                         .center()
                         .child(
-                            crate::theme::text::para(
-                                th,
+                        crate::theme::text::para(
+                            th,
+                            th.tr(
                                 "The orchestrator's chat opens once a machine with this project is online.",
-                                crate::theme::text::UI,
-                            )
-                            .color(th.ink3),
+                            ),
+                            crate::theme::text::UI,
                         )
+                        .color(th.ink3),
+                    )
                 })),
         )
 }
@@ -580,19 +588,21 @@ fn start(th: &Theme, project: &ProjectId) -> El {
                 .max_w(440.0)
                 .px(space::X6)
                 .gap(space::X3)
-                .child(text::line(th, "Start a swarm", text::TITLE).color(th.ink))
+                .child(text::line(th, th.tr("Start a swarm"), text::TITLE).color(th.ink))
                 .child(
                     text::para(
                         th,
-                        "An orchestrator plans the work toward this project's goal, launches agents on \
+                        th.tr(
+                            "An orchestrator plans the work toward this project's goal, launches agents on \
                          your machines and wakes when they finish or need you. Its chat opens here.",
+                        ),
                         text::READ,
                     )
                     .color(th.ink2),
                 )
                 .child(
                     rune::row().pt(space::X2).child(
-                        crate::theme::button(th, "hub-start", "Start swarm", parts::Tone::Primary)
+                        crate::theme::button(th, "hub-start", th.tr("Start swarm"), parts::Tone::Primary)
                             .on_press(move |s: &mut State| s.start_swarm(project.clone())),
                     ),
                 ),

@@ -1,6 +1,7 @@
 //! What opens above the field as you type: `/` lists commands (FTLL's and the backend's), `@`
 //! searches the workspace's files on the daemon, `$` lists the backend's skills (U6).
 
+use crate::i18n::Translate;
 use ftll_protocol::{FileMatch, RequestId, SlashCommand};
 use rune::{Align, El, Key, KeyEvent, Side, col, row};
 
@@ -417,11 +418,11 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         Popover::Pulls(refs) => {
             if refs.shown.is_empty() {
                 let hint = if refs.request.is_some() {
-                    "Loading pull requests…"
+                    th.tr("Loading pull requests…")
                 } else if refs.failed {
-                    "Couldn’t load pull requests"
+                    th.tr("Couldn’t load pull requests")
                 } else {
-                    "No matching recent pull requests"
+                    th.tr("No matching recent pull requests")
                 };
                 list = list.child(motion::screen(
                     text::line(th, hint, text::UI)
@@ -445,8 +446,8 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     at == refs.selected,
                     title,
                     match pr.state {
-                        ftll_protocol::git::PrState::Merged => Some("Merged".into()),
-                        ftll_protocol::git::PrState::Closed => Some("Closed".into()),
+                        ftll_protocol::git::PrState::Merged => Some(th.tr("Merged").into()),
+                        ftll_protocol::git::PrState::Closed => Some(th.tr("Closed").into()),
                         _ => pr.author.clone(),
                     },
                     at,
@@ -465,7 +466,15 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     format!("slash-{}", entry.name),
                     at == *selected,
                     title,
-                    Some(entry.description.clone()),
+                    Some(if entry.built_in {
+                        BUILT_IN
+                            .iter()
+                            .find(|(name, _)| *name == entry.name)
+                            .map(|(_, description)| th.tr(description).to_owned())
+                            .unwrap_or_default()
+                    } else {
+                        entry.description.clone()
+                    }),
                     at,
                 ));
             }
@@ -475,9 +484,13 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             let skills = skill_entries(query, s.composer_commands());
             if skills.is_empty() {
                 let hint = if s.composer_commands().iter().any(|c| c.skill.is_some()) {
-                    format!("No skills match {query:?}")
+                    localized!(
+                        th,
+                        "No skills match {query:?}",
+                        "No hay habilidades para {query:?}"
+                    )
                 } else {
-                    "This project has no skills".to_owned()
+                    th.tr("This project has no skills").to_owned()
                 };
                 list = list.child(
                     text::line(th, hint, text::UI)
@@ -507,11 +520,18 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         } => {
             if results.is_empty() {
                 let (key, hint) = if query.is_empty() {
-                    ("mention-empty", "Type to search the workspace".to_owned())
+                    ("mention-empty", th.tr("Type to search the workspace").to_owned())
                 } else if asked.is_some() {
-                    ("mention-searching", "Searching files…".to_owned())
+                    ("mention-searching", th.tr("Searching files…").to_owned())
                 } else {
-                    ("mention-empty", format!("No files match {query:?}"))
+                    (
+                        "mention-empty",
+                        localized!(
+                            th,
+                            "No files match {query:?}",
+                            "No hay archivos que coincidan con {query:?}"
+                        ),
+                    )
                 };
                 list = list.child(motion::screen(
                     text::line(th, hint, text::UI)

@@ -3,6 +3,7 @@
 //! which is a second press. Quit from the menu with the mouse or from the Dock quits at once, as
 //! does logging out.
 
+use crate::i18n::Translate;
 use std::time::Duration;
 
 use rune::{El, QuitReason, QuitResponse, Tx, row};
@@ -86,11 +87,22 @@ pub fn hint(s: &State, th: &Theme) -> Option<El> {
         row()
             .key("quit-hint")
             .role("status")
-            .label("Quit")
+            .label(th.tr("Quit"))
             .px(space::X4)
             .py(space::X3)
             .center_y()
-            .child(text::line(th, format!("Press {keys} again to quit"), text::UI).color(th.ink)),
+            .child(
+                text::line(
+                    th,
+                    localized!(
+                        th,
+                        "Press {keys} again to quit",
+                        "Pulsa {keys} otra vez para salir"
+                    ),
+                    text::UI,
+                )
+                .color(th.ink),
+            ),
     );
     Some(
         row()

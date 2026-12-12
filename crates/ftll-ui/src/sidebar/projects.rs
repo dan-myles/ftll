@@ -1,6 +1,7 @@
 //! A group of threads under its small header (a project, the scratch folders, or a time), and the
 //! quiet snoozed and settled folds at the end of the list.
 
+use crate::i18n::Translate;
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -80,7 +81,12 @@ pub const HEADER: f32 = 28.0;
 /// A group's header: the project's name, quiet, with its menu and + under the pointer; by time,
 /// the time.
 pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
-    let title = group.title();
+    let title = match &group.of {
+        Head::Scratch => th.tr("Scratch").to_owned(),
+        Head::When(w) => th.tr(w.title()).to_owned(),
+        Head::Working => th.tr("Working").to_owned(),
+        Head::Named(_) | Head::Project { .. } => group.title(),
+    };
     // Thread groups (N1): a named group's quiet label, with its menu (rename, ungroup).
     if let Head::Named(name) = &group.of {
         let (menu_name, secondary_name, key) = (name.clone(), name.clone(), group.key());
@@ -89,7 +95,12 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
         return row()
             .key(key)
             .role("group")
-            .label(format!("Group {name}, {} threads", group.len))
+            .label(localized!(
+                th,
+                "Group {name}, {}",
+                "Grupo {name}, {}",
+                thread_count(th, group.len)
+            ))
             .hit()
             .hover_group()
             .w_full()
@@ -113,7 +124,7 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
                     .shrink(),
             )
             .child(
-                icon_button(th, button_key, "Group actions", more(th.ink2))
+                icon_button(th, button_key, th.tr("Group actions"), more(th.ink2))
                     .group_opacity(0.0, 1.0)
                     .on_press(move |s: &mut State| {
                         s.sidebar.menu = Some(MenuState::new(
@@ -149,9 +160,19 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
         .center_y()
         .group_opacity(1.0, 0.0)
         .children(collapsed.then(|| text::line(th, group.len.to_string(), text::FIGURE).color(th.ink3)));
+    let threads = thread_count(th, group.len);
     let label = match waiting {
-        0 => format!("{title}, {} threads", group.len),
-        n => format!("{title}, {} threads, {n} waiting", group.len),
+        0 => format!("{title}, {threads}"),
+        1 => localized!(
+            th,
+            "{title}, {threads}, 1 waiting",
+            "{title}, {threads}, 1 pendiente"
+        ),
+        n => localized!(
+            th,
+            "{title}, {threads}, {n} waiting",
+            "{title}, {threads}, {n} pendientes"
+        ),
     };
     let toggle = id.clone();
     let h = motion::hover(
@@ -199,7 +220,7 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
                         icon_button(
                             th,
                             format!("project-menu-{project}"),
-                            "Project actions",
+                            th.tr("Project actions"),
                             more(th.ink2),
                         )
                         .on_press(move |s: &mut State| {
@@ -210,14 +231,14 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
                         }),
                     )
                     .child(
-                        icon_button(th, format!("new-thread-{project}"), "New thread", plus())
+                        icon_button(th, format!("new-thread-{project}"), th.tr("New thread"), plus())
                             .on_press(move |s: &mut State| s.new_thread(new.clone())),
                     ),
             )
         }
         _ => h.child(
             actions.child(
-                icon_button(th, "new-scratch".into(), "New scratch thread", plus())
+                icon_button(th, "new-scratch".into(), th.tr("New scratch thread"), plus())
                     .on_press(|s: &mut State| s.new_scratch_thread()),
             ),
         ),
@@ -236,8 +257,8 @@ pub fn fold(s: &State, th: &Theme, count: usize, fold: Fold) -> Option<El> {
     }
     let open = s.sidebar.open_folds.contains(&fold);
     let name = match fold {
-        Fold::Snoozed => "Snoozed",
-        Fold::Settled => "Settled",
+        Fold::Snoozed => th.tr("Snoozed"),
+        Fold::Settled => th.tr("Settled"),
     };
     let slug = name.to_lowercase();
     let head = motion::hover(
@@ -325,4 +346,12 @@ fn fold_rows(s: &State, th: &Theme, fold: Fold, slug: &str, count: usize) -> El 
 fn folded(s: &State, fold: Fold, i: usize) -> Option<&Thread> {
     let at = *list::cached(s)?.fold_places(fold).get(i)?;
     s.store.shell.threads.get(at)
+}
+
+fn thread_count(th: &Theme, n: usize) -> String {
+    if n == 1 {
+        th.tr("1 thread").to_owned()
+    } else {
+        localized!(th, "{n} threads", "{n} hilos")
+    }
 }

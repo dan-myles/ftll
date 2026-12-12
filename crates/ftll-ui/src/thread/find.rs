@@ -1,5 +1,6 @@
 //! Find in the current thread (mod+F): every item whose text holds the query, and the one shown.
 
+use crate::i18n::Translate;
 use std::collections::HashSet;
 
 use ftll_client::ThreadView;
@@ -370,14 +371,14 @@ pub fn bar(find: &Find, th: &Theme) -> El {
         .is_none_or(|(query, _)| *query != find.query.text);
     let count = match (find.hits.len(), find.query.text.trim().is_empty()) {
         (_, true) => String::new(),
-        _ if stale => "Return to search".into(),
-        (0, false) => "No results".into(),
-        (n, false) => format!("{} of {n}", find.current + 1),
+        _ if stale => th.tr("Return to search").into(),
+        (0, false) => th.tr("No results").into(),
+        (n, false) => localized!(th, "{} of {n}", "{} de {n}", find.current + 1),
     };
     let field = text_input(&find.query, th.text(text::UI))
         .key("find-input")
-        .label("Find in thread")
-        .placeholder("Find in thread", th.ink3)
+        .label(th.tr("Find in thread"))
+        .placeholder(th.tr("Find in thread"), th.ink3)
         .color(th.ink)
         .single_line()
         .grow(1.0)
@@ -406,15 +407,21 @@ pub fn bar(find: &Find, th: &Theme) -> El {
             .color(th.ink3),
     )
     .child(
-        theme::button(th, "find-prev", "Previous", Tone::Quiet)
+        theme::button(th, "find-prev", th.tr("Previous"), Tone::Quiet)
             .on_press_tx(|s: &mut State, tx| s.find_step(true, tx)),
     )
     .child(
-        theme::button_keys(th, "find-next", "Next", Tone::Quiet, Keys::Return)
+        theme::button_keys(th, "find-next", th.tr("Next"), Tone::Quiet, Keys::Return)
             .on_press_tx(|s: &mut State, tx| s.find_step(false, tx)),
     )
     .child(
-        theme::button_keys(th, "find-close", "Done", Tone::Secondary, Keys::Text("esc"))
-            .on_press(|s: &mut State| s.close_find()),
+        theme::button_keys(
+            th,
+            "find-close",
+            th.tr("Done"),
+            Tone::Secondary,
+            Keys::Text("esc"),
+        )
+        .on_press(|s: &mut State| s.close_find()),
     )
 }

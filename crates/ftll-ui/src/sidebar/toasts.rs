@@ -1,5 +1,6 @@
 //! The undo toast: one at a time, five seconds, Undo or mod+z.
 
+use crate::i18n::Translate;
 use ftll_protocol::{Command, RequestId, ThreadId};
 use rune::{El, Tx};
 
@@ -65,7 +66,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
     let toast = s.sidebar.toast.as_ref()?;
     let undo = toast.undo.is_some().then_some(widgets::ToastAction {
         key: "toast-undo",
-        label: "Undo",
+        label: th.tr("Undo"),
         act: |s: &mut State| {
             s.undo();
         },

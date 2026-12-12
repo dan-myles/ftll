@@ -146,7 +146,7 @@ const THREADS: &[Action] = &[
         Group::Threads,
         &[],
         Some("shellReady"),
-        |_, tx| crate::sidebar::choose_project(tx),
+        crate::sidebar::choose_project,
     ),
     action(
         "thread.rename",

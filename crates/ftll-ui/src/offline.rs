@@ -4,6 +4,7 @@
 //! ran after all (its machine went mid-send) runs once. The thread itself stays readable: the
 //! commander serves it from its mirror.
 
+use crate::i18n::Translate;
 use ftll_client::Update;
 use ftll_protocol::{Command, Delivery, ErrorCode, Reply, RequestId};
 use rune::{El, row};
@@ -45,7 +46,11 @@ impl State {
                 ..
             } = update
             {
-                self.notice = Some(format!("Queued. It sends when {machine} is back."));
+                self.notice = Some(localized!(
+                    self,
+                    "Queued. It sends when {machine} is back.",
+                    "En cola. Se enviará cuando {machine} vuelva a conectarse."
+                ));
             }
         }
         if let Update::Failed {
@@ -69,7 +74,7 @@ impl State {
             return;
         };
         let Some(outbox) = &self.outbox else {
-            self.notice = Some("Not connected to this machine yet.".into());
+            self.notice = Some(self.tr("Not connected to this machine yet.").into());
             self.offline.unsent = Some(unsent);
             return;
         };
@@ -154,8 +159,13 @@ pub fn scene(s: &mut State) {
 /// The banner for an unreachable message, with its one action.
 pub fn banner(s: &State, th: &Theme) -> Option<El> {
     let unsent = s.offline.unsent.as_ref()?;
-    let send = theme::button(th, "send-when-back", "Send when it's back", parts::Tone::Primary)
-        .on_press(|s: &mut State| s.send_when_back());
+    let send = theme::button(
+        th,
+        "send-when-back",
+        th.tr("Send when it's back"),
+        parts::Tone::Primary,
+    )
+    .on_press(|s: &mut State| s.send_when_back());
     Some(
         row()
             .key("banner")

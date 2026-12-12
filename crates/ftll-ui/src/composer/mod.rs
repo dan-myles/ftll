@@ -7,6 +7,7 @@
 //! - [`attachments`]: pasted, dropped and picked files and images.
 //! - [`prefs`]: the settings kept on this machine.
 
+use crate::i18n::Translate;
 mod attachments;
 // Context chips (U6)
 pub mod context;
@@ -438,7 +439,14 @@ impl State {
                         let id = self.composer.next_id();
                         self.composer.attachments.push(Pending::from_local(id, file));
                     }
-                    Err(error) => self.notice = Some(format!("Couldn't attach {}: {error}", path.display())),
+                    Err(error) => {
+                        self.notice = Some(localized!(
+                            self,
+                            "Couldn't attach {}: {error}",
+                            "No se pudo adjuntar {}: {error}",
+                            path.display()
+                        ))
+                    }
                 }
             }
         }
@@ -491,7 +499,7 @@ impl State {
         let id = if when_back {
             // Fleet UI
             let Some(outbox) = self.outbox.clone() else {
-                self.notice = Some("Not connected to this machine yet.".into());
+                self.notice = Some(self.tr("Not connected to this machine yet.").into());
                 return false;
             };
             let id = ftll_client::new_request_id();
@@ -633,9 +641,9 @@ pub fn sent_footer(item: &TurnItem, s: &State, view: &ThreadView, th: &Theme) ->
         any_file = true;
         // `$` skills (U6): a skill reads as it was written.
         let (kind, name) = match attachment.kind {
-            AttachmentKind::Skill => ("Skill", format!("${}", attachment.name)),
-            AttachmentKind::Path => ("Folder", attachment.name.clone()),
-            _ => ("File", attachment.name.clone()),
+            AttachmentKind::Skill => (th.tr("Skill"), format!("${}", attachment.name)),
+            AttachmentKind::Path => (th.tr("Folder"), attachment.name.clone()),
+            _ => (th.tr("File"), attachment.name.clone()),
         };
         files = files.child(
             glass::well(
@@ -663,7 +671,7 @@ pub fn sent_footer(item: &TurnItem, s: &State, view: &ThreadView, th: &Theme) ->
     let files = any_file.then_some(files);
     let footer = match view.undelivered.iter().find(|u| u.item == item.id) {
         Some(undelivered) => {
-            let (line, actions) = delivery_line(undelivered.state, &undelivered.error);
+            let (line, actions) = delivery_line(th.language, undelivered.state, &undelivered.error);
             let color = if actions { th.fail } else { th.ink3 };
             let mut footer = footer.child(
                 text::clipped(th, line, text::UI)
@@ -676,11 +684,11 @@ pub fn sent_footer(item: &TurnItem, s: &State, view: &ThreadView, th: &Theme) ->
                 let (retry, discard) = (id.clone(), id.clone());
                 footer = footer
                     .child(
-                        chip(th, &format!("retry-{id}"), "Retry")
+                        chip(th, &format!("retry-{id}"), th.tr("Retry"))
                             .on_press(move |s: &mut State| s.retry_delivery(retry.clone())),
                     )
                     .child(
-                        chip(th, &format!("discard-{id}"), "Discard")
+                        chip(th, &format!("discard-{id}"), th.tr("Discard"))
                             .on_press(move |s: &mut State| s.discard_delivery(discard.clone())),
                     );
             }
@@ -691,16 +699,23 @@ pub fn sent_footer(item: &TurnItem, s: &State, view: &ThreadView, th: &Theme) ->
             // Rewind with files (U6): files back to before its turn too, when it started one.
             let with_files = item.run.is_some().then(|| {
                 let id = id.clone();
-                chip(th, &format!("edit-with-files-{}", item.id), "Edit with files")
-                    .help("Put the files back as they were before this message, then edit it".to_owned())
-                    .group_opacity(0.0, 1.0)
-                    .on_press(move |s: &mut State| s.edit_from_with_files(id.clone()))
+                chip(
+                    th,
+                    &format!("edit-with-files-{}", item.id),
+                    th.tr("Edit with files"),
+                )
+                .help(
+                    th.tr("Put the files back as they were before this message, then edit it")
+                        .to_owned(),
+                )
+                .group_opacity(0.0, 1.0)
+                .on_press(move |s: &mut State| s.edit_from_with_files(id.clone()))
             });
             footer
                 .child(
                     // Quiet until the message is under the pointer: the transcript reads as the
                     // conversation, its actions there when reached for.
-                    chip(th, &format!("edit-from-{}", item.id), "Edit from here")
+                    chip(th, &format!("edit-from-{}", item.id), th.tr("Edit from here"))
                         .group_opacity(0.0, 1.0)
                         .on_press(move |s: &mut State| s.edit_from(id.clone())),
                 )
@@ -722,15 +737,31 @@ pub fn sent_footer(item: &TurnItem, s: &State, view: &ThreadView, th: &Theme) ->
 
 /// What a sent message the agent may not have says under it, and whether Retry and Discard go
 /// with it: "not delivered" only when the backend said no, "unconfirmed" when the send broke off.
-pub(crate) fn delivery_line(state: DeliveryState, error: &str) -> (String, bool) {
+pub(crate) fn delivery_line(
+    language: crate::theme::Language,
+    state: DeliveryState,
+    error: &str,
+) -> (String, bool) {
     match state {
-        DeliveryState::Refused => (format!("Not delivered: {error}"), true),
-        DeliveryState::Unconfirmed => (format!("Delivery unconfirmed: {error}"), true),
+        DeliveryState::Refused => (
+            localized!(language, "Not delivered: {error}", "No se entregó: {error}"),
+            true,
+        ),
+        DeliveryState::Unconfirmed => (
+            localized!(
+                language,
+                "Delivery unconfirmed: {error}",
+                "Entrega sin confirmar: {error}"
+            ),
+            true,
+        ),
         DeliveryState::Discarded {
             maybe_received: false,
-        } => ("Not sent".to_owned(), false),
+        } => (language.tr("Not sent").to_owned(), false),
         DeliveryState::Discarded { maybe_received: true } => (
-            "Discarded. It may still have reached the agent.".to_owned(),
+            language
+                .tr("Discarded. It may still have reached the agent.")
+                .to_owned(),
             false,
         ),
     }

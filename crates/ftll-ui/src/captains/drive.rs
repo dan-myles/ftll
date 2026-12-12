@@ -3,6 +3,7 @@
 //! transcript renders Markdown, with Edit. Saves name the revision they build on; a save the
 //! Drive moved past is refused, and the editor keeps the text and says so.
 
+use crate::i18n::Translate;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
@@ -160,6 +161,7 @@ impl State {
     }
 
     pub(crate) fn drive_update(&mut self, update: &Update) {
+        let language = self.keys.remembered.language;
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error)),
@@ -196,8 +198,10 @@ impl State {
                     editing.1 = false;
                 }
                 drive.error = Some(if error.code == ErrorCode::Conflict {
-                    "This file changed since you opened it. Copy your edit, cancel, and edit it again."
-                        .to_owned()
+                    language.tr(
+                        "This file changed since you opened it. Copy your edit, cancel, and edit it again.",
+                    )
+                    .to_owned()
                 } else {
                     error.message.clone()
                 });
@@ -262,7 +266,7 @@ pub fn view(s: &State, th: &Theme) -> El {
     row()
         .key("drive")
         .role("region")
-        .label("Drive")
+        .label(th.tr("Drive"))
         .grow(1.0)
         .w_full()
         .h(0.0)
@@ -314,23 +318,23 @@ fn reader(s: &State, th: &Theme) -> Vec<El> {
         let save = theme::button(
             th,
             "drive-save",
-            if saving { "Saving…" } else { "Save" },
+            if saving { th.tr("Saving…") } else { th.tr("Save") },
             Tone::Primary,
         )
         .on_press(|s: &mut State| s.drive_save());
-        let cancel = theme::button(th, "drive-cancel", "Cancel", Tone::Quiet)
+        let cancel = theme::button(th, "drive-cancel", th.tr("Cancel"), Tone::Quiet)
             .on_press(|s: &mut State| s.drive_cancel());
         out.push(head(
             th,
-            &format!("Editing {path}"),
-            format!("from revision {base}"),
+            &localized!(th, "Editing {path}", "Editando {path}"),
+            localized!(th, "from revision {base}", "desde la revisión {base}"),
             vec![save, cancel],
         ));
         out.extend(error(s, th));
         out.push(
             text_input(&drive.draft, th.text(text::CODE))
                 .key("drive-editor")
-                .label(format!("Text of {path}"))
+                .label(localized!(th, "Text of {path}", "Texto de {path}"))
                 .return_inserts_newline(true)
                 .color(th.ink)
                 .w_full()
@@ -346,27 +350,36 @@ fn reader(s: &State, th: &Theme) -> Vec<El> {
     let now = s.sidebar.now();
     let meta = match (shown, drive.files.iter().find(|f| f.path == path)) {
         (Some((_, revision, _)), Some(f)) if *revision > 0 => {
-            format!("revision {revision} · {} · {}", by(f.actor), ago(now, f.at))
+            localized!(
+                th,
+                "revision {revision} · {} · {}",
+                "revisión {revision} · {} · {}",
+                th.tr(by(f.actor)),
+                ago(now, f.at)
+            )
         }
-        (Some((_, revision, _)), None) if *revision > 0 => format!("revision {revision}"),
-        _ => purpose(&path).to_owned(),
+        (Some((_, revision, _)), None) if *revision > 0 => {
+            localized!(th, "revision {revision}", "revisión {revision}")
+        }
+        _ => th.tr(purpose(&path)).to_owned(),
     };
     let edit = shown.map(|_| {
-        theme::button(th, "drive-edit", "Edit", Tone::Secondary).on_press(|s: &mut State| s.drive_edit())
+        theme::button(th, "drive-edit", th.tr("Edit"), Tone::Secondary)
+            .on_press(|s: &mut State| s.drive_edit())
     });
     out.push(head(th, &path, meta, edit.into_iter().collect()));
     out.extend(error(s, th));
     match shown {
-        None => out.push(text::para(th, "Reading…", text::READ).key("drive-loading").color(th.ink3)),
+        None => out.push(text::para(th, th.tr("Reading…"), text::READ).key("drive-loading").color(th.ink3)),
         Some((_, _, text)) if text.trim().is_empty() => out.push(
             text::para(
                 th,
                 match path.as_str() {
                     wire::CREW => {
-                        "Nothing yet. What you write here reaches every one of this swarm's threads before each turn."
+                        th.tr("Nothing yet. What you write here reaches every one of this swarm's threads before each turn.")
                     }
-                    wire::AGENTS => "Nothing yet. These are the orchestrator's own rules.",
-                    _ => "Empty.",
+                    wire::AGENTS => th.tr("Nothing yet. These are the orchestrator's own rules."),
+                    _ => th.tr("Empty."),
                 },
                 text::READ,
             )

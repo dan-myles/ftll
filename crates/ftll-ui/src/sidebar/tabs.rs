@@ -2,6 +2,7 @@
 //! top tabs. The open thread's tab is lit; a tab's close button shows under the pointer (always on
 //! the open one); a press opens it, ⌘W closes the open one, and more tabs than fit scroll.
 
+use crate::i18n::Translate;
 use ftll_protocol::Thread;
 use rune::{El, col, el, row};
 
@@ -28,7 +29,7 @@ pub fn tab_row(s: &State, th: &Theme) -> El {
         row()
             .key("tab-row")
             .role("tablist")
-            .label("Open threads")
+            .label(th.tr("Open threads"))
             .h_full()
             .pl(space::X2)
             .pr(space::X3)
@@ -84,7 +85,7 @@ pub fn strip(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
                     row()
                         .key("tab-row")
                         .role("tablist")
-                        .label("Open threads")
+                        .label(th.tr("Open threads"))
                         .h_full()
                         .pl(space::X2)
                         .pr(space::X3)
@@ -143,7 +144,7 @@ fn tab(s: &State, th: &Theme, thread: &Thread) -> El {
     let close_button = projects::icon_button(
         th,
         format!("tab-close-{}", thread.id),
-        "Close tab",
+        th.tr("Close tab"),
         icon::small(&icon::X, th.ink2),
     )
     .on_press(move |s: &mut State| s.close_tab(&close));

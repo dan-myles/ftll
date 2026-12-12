@@ -1,6 +1,7 @@
 //! A file change as a compact unified diff: add and remove counts, the changed lines with their
 //! numbers, and "Open diff" for the Git pane.
 
+use crate::i18n::Translate;
 use ftll_protocol::{FilePatch, ItemStatus, TurnItem};
 use rune::{El, col, row};
 
@@ -178,10 +179,10 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
     let (added, removed) = files
         .iter()
         .fold((0, 0), |(a, d), f| (a + f.additions, d + f.deletions));
-    let noun = if files.len() == 1 { "file" } else { "files" };
+    let noun = th.tr(if files.len() == 1 { "file" } else { "files" });
     let fold = format!("changes-fold-{}", run.id);
     let folded = s.transcript.is_expanded(&fold);
-    let label = format!("Edited {} {noun}", files.len());
+    let label = localized!(th, "Edited {} {noun}", "Edición de {} {noun}", files.len());
     let mut card = col()
         .key(format!("changes-{}", run.id))
         .w_full()
@@ -249,7 +250,7 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
             // Open diff, for the diff pane: shown under the pointer.
             .children(first.map(|(item, index, patch)| {
                 let (item, path) = (item.id.clone(), patch.path.clone());
-                crate::theme::parts::icon_button_at(th, &icon::PANEL_RIGHT, "Open diff", size::CHIP)
+                crate::theme::parts::icon_button_at(th, &icon::PANEL_RIGHT, th.tr("Open diff"), size::CHIP)
                     .key(format!("open-diff-{item}-{index}"))
                     .group_opacity(0.0, 1.0)
                     .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
@@ -269,7 +270,11 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
         if let Some(key) = key {
             line = motion::hover(
                 line.role("button")
-                    .label(format!("{}, {}", file.path, if open { "open" } else { "closed" }))
+                    .label(format!(
+                        "{}, {}",
+                        file.path,
+                        th.tr(if open { "open" } else { "closed" })
+                    ))
                     .expanded(open)
                     .focusable(true)
                     .hit(),
@@ -293,9 +298,9 @@ pub fn view(s: &State, th: &Theme, item: &TurnItem, path: &str, diffs: &[FilePat
     let key = format!("item-{}", item.id);
     if diffs.is_empty() {
         let verb = match item.status {
-            ItemStatus::Running => "Editing",
-            ItemStatus::Failed => "Failed to edit",
-            ItemStatus::Completed => "Edited",
+            ItemStatus::Running => th.tr("Editing"),
+            ItemStatus::Failed => th.tr("Failed to edit"),
+            ItemStatus::Completed => th.tr("Edited"),
         };
         return col()
             .key(key)
@@ -316,8 +321,8 @@ fn file_card(s: &State, th: &Theme, item: &TurnItem, index: usize, diff: &FilePa
         quiet(
             th,
             format!("open-diff-{}-{index}", item),
-            "Open diff",
-            "Open diff",
+            th.tr("Open diff"),
+            th.tr("Open diff"),
         )
         .on_press_tx(move |s: &mut State, tx: &mut rune::Tx| {
             s.emit_intent(
@@ -389,9 +394,9 @@ fn patch_body(s: &State, th: &Theme, item: &TurnItem, index: usize, diff: &FileP
     let mut out = col().w_full().child(body);
     if all.len() > PREVIEW_LINES {
         let label = if expanded {
-            "Show less".to_owned()
+            th.tr("Show less").to_owned()
         } else {
-            format!("Show all {} lines", all.len())
+            localized!(th, "Show all {} lines", "Mostrar las {} líneas", all.len())
         };
         out = out.child(
             motion::hover(

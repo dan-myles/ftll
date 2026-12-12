@@ -7,6 +7,7 @@
 //!   subagents). Everything comes from state the app already holds; nothing here asks the machine.
 //! - [`keys`]: the actions, in the one registry.
 
+use crate::i18n::Translate;
 pub mod keys;
 pub mod scenes;
 #[cfg(test)]
@@ -46,7 +47,10 @@ impl State {
             return;
         }
         if self.has_unsent_draft() {
-            self.notice = Some("Send or put aside your draft before setting up the swarm.".into());
+            self.notice = Some(
+                self.tr("Send or put aside your draft before setting up the swarm.")
+                    .into(),
+            );
             return;
         }
         self.composer.set_draft(format!(
@@ -74,7 +78,12 @@ impl State {
     /// Opens the thread this one was forked from, at the response it was forked at.
     pub fn open_fork_origin(&mut self, origin: &ForkOrigin) {
         if self.store.shell.thread(&origin.thread).is_none() {
-            self.notice = Some(format!("\"{}\" is gone.", origin.title));
+            self.notice = Some(localized!(
+                self,
+                "\"{}\" is gone.",
+                "«{}» ya no está disponible.",
+                origin.title
+            ));
             return;
         }
         self.search_ui.reveal = origin.item.clone().map(|item| crate::search::Reveal {
@@ -129,7 +138,7 @@ pub fn body(s: &State, th: &Theme) -> El {
             .find(|m| Some(&m.machine.id) == t.machine.as_ref())
     });
     let machine_name = machine.map_or_else(
-        || "This machine".to_owned(),
+        || th.tr("This machine").to_owned(),
         |m| m.machine.display_name().to_owned(),
     );
     let server = match machine.and_then(|m| m.backend.as_ref()) {
@@ -144,17 +153,17 @@ pub fn body(s: &State, th: &Theme) -> El {
                 None => name,
             }
         }
-        Some(b) => format!("{} not answering", b.id),
+        Some(b) => localized!(th, "{} not answering", "{} no responde", b.id),
         None => t.backend.clone(),
     };
     let model = t
         .model
         .clone()
-        .unwrap_or_else(|| "The server's default model".into());
+        .unwrap_or_else(|| th.tr("The server's default model").into());
     sections.push(parts::panel_section(
         th,
         "details-runs-on",
-        "Runs on",
+        th.tr("Runs on"),
         true,
         vec![
             parts::panel_row(th, &icon::SERVER, fact(th, machine_name), tail(th, server)),
@@ -170,12 +179,17 @@ pub fn body(s: &State, th: &Theme) -> El {
     let mut work = vec![parts::panel_row(
         th,
         &icon::GIT_BRANCH,
-        fact(th, branch.unwrap_or_else(|| "No branch".into())),
+        fact(th, branch.unwrap_or_else(|| th.tr("No branch").into())),
         git.filter(|g| g.ahead + g.behind > 0)
             .and_then(|g| tail(th, format!("↑{} ↓{}", g.ahead, g.behind))),
     )];
     if let Some(pr) = &t.pr {
-        let state = format!("{:?}", pr.state).to_lowercase();
+        let state = th.tr(match pr.state {
+            ftll_protocol::git::PrState::Open => "open",
+            ftll_protocol::git::PrState::Closed => "closed",
+            ftll_protocol::git::PrState::Merged => "merged",
+            ftll_protocol::git::PrState::Draft => "draft",
+        });
         work.push(parts::panel_row(
             th,
             &icon::GIT_PULL_REQUEST,
@@ -183,7 +197,13 @@ pub fn body(s: &State, th: &Theme) -> El {
             tail(th, state),
         ));
     }
-    sections.push(parts::panel_section(th, "details-work", "Work", false, work));
+    sections.push(parts::panel_section(
+        th,
+        "details-work",
+        th.tr("Work"),
+        false,
+        work,
+    ));
 
     // What it cost, and how full the agent's context is.
     let usages: Vec<&TokenUsage> = view
@@ -201,7 +221,13 @@ pub fn body(s: &State, th: &Theme) -> El {
     let (input, output, cost) = usages.iter().fold((0, 0, 0.0), |(i, o, c), u| {
         (i + u.input + u.cache_read, o + u.output + u.reasoning, c + u.cost)
     });
-    let mut total = format!("{} in · {} out", k(input), k(output));
+    let mut total = localized!(
+        th,
+        "{} in · {} out",
+        "{} de entrada · {} de salida",
+        k(input),
+        k(output)
+    );
     if cost > 0.0 {
         total.push_str(&format!(" · ${cost:.2}"));
     }
@@ -209,7 +235,7 @@ pub fn body(s: &State, th: &Theme) -> El {
     sections.push(parts::panel_section(
         th,
         "details-usage",
-        "Usage",
+        th.tr("Usage"),
         false,
         vec![
             parts::panel_row(
@@ -221,17 +247,26 @@ pub fn body(s: &State, th: &Theme) -> El {
                         Some(ftll_protocol::composer::Usage {
                             context_tokens,
                             context_window: Some(window),
-                        }) if window > 0 => format!(
+                        }) if window > 0 => localized!(
+                            th,
                             "{} of {} tokens in context ({}%)",
+                            "{} de {} tokens en contexto ({}%)",
                             k(context_tokens),
                             k(window),
                             context_tokens * 100 / window
                         ),
-                        Some(usage) => format!("{} tokens in context", k(usage.context_tokens)),
-                        None => "Nothing in context yet".to_owned(),
+                        Some(usage) => localized!(
+                            th,
+                            "{} tokens in context",
+                            "{} tokens en contexto",
+                            k(usage.context_tokens)
+                        ),
+                        None => th.tr("Nothing in context yet").to_owned(),
                     },
                 ),
-                fresh.then(|| tail(th, "since the session was cleared")).flatten(),
+                fresh
+                    .then(|| tail(th, th.tr("since the session was cleared")))
+                    .flatten(),
             ),
             parts::panel_row(
                 th,
@@ -281,11 +316,17 @@ pub fn body(s: &State, th: &Theme) -> El {
         None => vec![parts::panel_row(
             th,
             &icon::LIST_TREE,
-            fact(th, "No tasks yet").color(th.ink2),
+            fact(th, th.tr("No tasks yet")).color(th.ink2),
             None,
         )],
     };
-    sections.push(parts::panel_section(th, "details-tasks", "Tasks", false, tasks));
+    sections.push(parts::panel_section(
+        th,
+        "details-tasks",
+        th.tr("Tasks"),
+        false,
+        tasks,
+    ));
 
     // Threads it came from and made.
     let mut related = Vec::new();
@@ -295,12 +336,20 @@ pub fn body(s: &State, th: &Theme) -> El {
             parts::panel_row(
                 th,
                 &icon::GIT_FORK,
-                fact(th, format!("Forked from {}", origin.title)),
+                fact(
+                    th,
+                    localized!(th, "Forked from {}", "Bifurcación de {}", origin.title),
+                ),
                 None,
             )
             .key("details-origin")
             .role("link")
-            .label(format!("Forked from {}", origin.title))
+            .label(localized!(
+                th,
+                "Forked from {}",
+                "Bifurcación de {}",
+                origin.title
+            ))
             .hit()
             .on_press(move |s: &mut State| s.open_fork_origin(&origin_)),
         );
@@ -318,7 +367,7 @@ pub fn body(s: &State, th: &Theme) -> El {
                 th,
                 &icon::CORNER_DOWN_RIGHT,
                 fact(th, fork.title.clone()),
-                tail(th, "fork"),
+                tail(th, th.tr("fork")),
             )
             .key(format!("details-fork-{}", fork.id))
             .role("link")
@@ -352,14 +401,14 @@ pub fn body(s: &State, th: &Theme) -> El {
         related.push(parts::panel_row(
             th,
             &icon::GIT_FORK,
-            fact(th, "No forks or subagents").color(th.ink2),
+            fact(th, th.tr("No forks or subagents")).color(th.ink2),
             None,
         ));
     }
     sections.push(parts::panel_section(
         th,
         "details-related",
-        "Related",
+        th.tr("Related"),
         false,
         related,
     ));
@@ -367,9 +416,9 @@ pub fn body(s: &State, th: &Theme) -> El {
     if s.can_bootstrap() {
         sections.push(
             col().key("details-bootstrap").w_full().px(space::X4).py(space::X3).gap(space::X2)
-                .child(crate::theme::button(th, "draft-bootstrap", "Set up project swarm…", parts::Tone::Secondary)
+                .child(crate::theme::button(th, "draft-bootstrap", th.tr("Set up project swarm…"), parts::Tone::Secondary)
                     .on_press_tx(State::draft_bootstrap))
-                .child(text::para(th, "Review the request in the composer. Sending it lets the agent start work on the project.", text::UI).color(th.ink3))
+                .child(text::para(th, th.tr("Review the request in the composer. Sending it lets the agent start work on the project."), text::UI).color(th.ink3))
         );
     }
 
@@ -380,9 +429,9 @@ pub fn body(s: &State, th: &Theme) -> El {
         th,
         "details-new-session",
         if starting {
-            "Starting a new session…"
+            th.tr("Starting a new session…")
         } else {
-            "New session"
+            th.tr("New session")
         },
         crate::theme::parts::Tone::Secondary,
     );
@@ -402,7 +451,7 @@ pub fn body(s: &State, th: &Theme) -> El {
             .child(
                 text::para(
                     th,
-                    "Starts the agent over in this thread, as /clear does. The turns so far stay in view.",
+                    th.tr("Starts the agent over in this thread, as /clear does. The turns so far stay in view."),
                     text::UI,
                 )
                 .color(th.ink3),
@@ -424,7 +473,7 @@ pub fn fork_link(s: &State, th: &Theme) -> Option<El> {
         // Its parent link is always in the bar, even away from the start.
         return None;
     }
-    let label = format!("Forked from {}", origin.title);
+    let label = localized!(th, "Forked from {}", "Bifurcación de {}", origin.title);
     Some(
         row()
             .key("fork-origin")
@@ -434,7 +483,7 @@ pub fn fork_link(s: &State, th: &Theme) -> Option<El> {
             .gap(space::X2)
             .center_y()
             .child(icon::icon(&icon::GIT_FORK, th.ink3))
-            .child(text::line(th, "Forked from", text::UI).color(th.ink3))
+            .child(text::line(th, th.tr("Forked from"), text::UI).color(th.ink3))
             .child(
                 crate::theme::motion::hover(
                     row()

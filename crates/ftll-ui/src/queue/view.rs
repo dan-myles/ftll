@@ -3,6 +3,7 @@
 //! are held, the decision page in the main column (the approval card, the question card, or a
 //! decision card), the brief's page, and do-not-disturb on the Notifications settings page.
 
+use crate::i18n::Translate;
 use ftll_protocol::queue::{Brief, Entry, Kind, Line};
 use rune::{El, ScrollSpec, col, el, memo, row};
 
@@ -41,9 +42,9 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
     );
     memo(key.clone(), version, || {
         let what = if e.urgent {
-            format!("Urgent · {}", ask_line(e))
+            localized!(th, "Urgent · {}", "Urgente · {}", ask_line(th.language, e))
         } else {
-            ask_line(e)
+            ask_line(th.language, e)
         };
         let meta = text::clipped(th, what, text::FIGURE).color(th.ink2);
         let row = parts::two_line_row(
@@ -52,7 +53,7 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
             &asker(s, e),
             Some(Status::Waiting),
             meta,
-            Some(ago(now, e.at)),
+            Some(ago(th.language, now, e.at)),
         )
         .role("button")
         .focusable(true)
@@ -67,7 +68,7 @@ pub fn row_at(s: &State, th: &Theme, i: usize) -> El {
     })
 }
 
-fn counts(brief: &Brief) -> String {
+fn counts(th: &Theme, brief: &Brief) -> String {
     [
         (brief.completed.len(), "finished"),
         (brief.blocked.len(), "waiting"),
@@ -78,7 +79,7 @@ fn counts(brief: &Brief) -> String {
     ]
     .into_iter()
     .filter(|(n, _)| *n > 0)
-    .map(|(n, word)| format!("{n} {word}"))
+    .map(|(n, word)| format!("{n} {}", th.tr(word)))
     .collect::<Vec<_>>()
     .join(" · ")
 }
@@ -109,8 +110,8 @@ pub fn brief_row(s: &State, th: &Theme) -> El {
                 .px(space::X3)
                 .py(space::X3)
                 .gap(space::X1)
-                .child(text::line(th, brief_title(brief), text::UI_STRONG).color(th.ink))
-                .child(text::para(th, counts(brief), text::FIGURE).color(th.ink2))
+                .child(text::line(th, th.tr(brief_title(brief)), text::UI_STRONG).color(th.ink))
+                .child(text::para(th, counts(th, brief), text::FIGURE).color(th.ink2))
                 .child(
                     row()
                         .w_full()
@@ -118,14 +119,14 @@ pub fn brief_row(s: &State, th: &Theme) -> El {
                         .gap(space::X2)
                         .center_y()
                         .child(
-                            Button::new("Read")
+                            Button::new(th.tr("Read"))
                                 .tone(if open { Tone::Primary } else { Tone::Secondary })
                                 .build(th)
                                 .key("queue-brief-read")
                                 .on_press(|s: &mut State| s.open_brief()),
                         )
                         .child(
-                            Button::new("Dismiss")
+                            Button::new(th.tr("Dismiss"))
                                 .tone(Tone::Quiet)
                                 .build(th)
                                 .key("queue-brief-dismiss")
@@ -141,10 +142,14 @@ pub fn inbox_head(s: &State, th: &Theme) -> Option<El> {
     let held = s.store.queue.as_ref()?.held?;
     let now = s.sidebar.now();
     let (words, dnd) = match held {
-        ftll_protocol::hub::outbox::Held::Quiet { until } => {
-            (format!("Quiet hours, {}", left(now, until)), false)
-        }
-        ftll_protocol::hub::outbox::Held::Dnd { until } => (format!("Paused for {}", left(now, until)), true),
+        ftll_protocol::hub::outbox::Held::Quiet { until } => (
+            localized!(th, "Quiet hours, {}", "Horario de silencio, {}", left(now, until)),
+            false,
+        ),
+        ftll_protocol::hub::outbox::Held::Dnd { until } => (
+            localized!(th, "Paused for {}", "En pausa durante {}", left(now, until)),
+            true,
+        ),
     };
     Some(
         row()
@@ -157,7 +162,7 @@ pub fn inbox_head(s: &State, th: &Theme) -> Option<El> {
             .child(text::clipped(th, words, text::UI).color(th.ink3).shrink())
             .child(el().grow(1.0))
             .children(dnd.then(|| {
-                Button::new("Resume")
+                Button::new(th.tr("Resume"))
                     .tone(Tone::Quiet)
                     .build(th)
                     .key("queue-resume")
@@ -172,9 +177,9 @@ pub fn inbox_head(s: &State, th: &Theme) -> Option<El> {
 pub fn bar_title(s: &State, th: &Theme) -> El {
     let total = s.store.queue.as_ref().map_or(0, |q| q.total);
     let note = match total {
-        0 => "Nothing waits on you".to_owned(),
+        0 => th.tr("Nothing waits on you").to_owned(),
         1 => "1 waiting".to_owned(),
-        n => format!("{n} waiting"),
+        n => localized!(th, "{n} waiting", "{n} pendientes"),
     };
     row()
         .key("queue-title")
@@ -183,7 +188,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .gap(space::X3)
         .center_y()
         .child(crate::theme::icon::icon(&crate::theme::icon::INBOX, th.action))
-        .child(text::line(th, "Inbox", text::READ_STRONG).color(th.ink))
+        .child(text::line(th, th.tr("Inbox"), text::READ_STRONG).color(th.ink))
         .child(text::clipped(th, note, text::UI).color(th.ink3).shrink())
 }
 
@@ -200,7 +205,7 @@ pub fn page(s: &State, th: &Theme) -> El {
     col()
         .key("queue-page")
         .role("main")
-        .label("Inbox")
+        .label(th.tr("Inbox"))
         .grow(1.0)
         .shrink()
         .w_full()
@@ -225,8 +230,15 @@ fn done(th: &Theme) -> El {
         .key("queue-done")
         .w_full()
         .gap(space::X2)
-        .child(text::display(th, "Nothing waits on you").color(th.ink))
-        .child(text::para(th, "Answers reach the thread or swarm that asked.", text::UI).color(th.ink3))
+        .child(text::display(th, th.tr("Nothing waits on you")).color(th.ink))
+        .child(
+            text::para(
+                th,
+                th.tr("Answers reach the thread or swarm that asked."),
+                text::UI,
+            )
+            .color(th.ink3),
+        )
 }
 
 /// Who asks and where, over the card: "ftll swarm asks · ftll · this-mac · 4m".
@@ -241,7 +253,7 @@ fn source(s: &State, e: &Entry) -> String {
     if !place.is_empty() {
         parts.push(place);
     }
-    parts.push(ago(s.sidebar.now(), e.at));
+    parts.push(ago(s.language(), s.sidebar.now(), e.at));
     parts.join(" · ")
 }
 
@@ -259,7 +271,7 @@ fn decision(s: &State, th: &Theme, e: &Entry) -> El {
         let decline = key.clone();
         let answer = key.clone();
         crate::approvals::waiting_request(th, format!("push-{key}"))
-            .child(text::para(th, "Run Git hooks for this push?", text::READ_STRONG).color(th.ink))
+            .child(text::para(th, th.tr("Run Git hooks for this push?"), text::READ_STRONG).color(th.ink))
             .child(crate::git::actions_view::hook_prompt(
                 s,
                 th,
@@ -310,7 +322,11 @@ fn decision(s: &State, th: &Theme, e: &Entry) -> El {
     } else if let Some(failed) = &e.failed {
         column = column.child(failure(
             th,
-            &format!("Your last answer didn't reach it: {failed}"),
+            &localized!(
+                th,
+                "Your last answer didn't reach it: {failed}",
+                "No se recibió tu última respuesta: {failed}"
+            ),
         ));
     }
     if e.secret_name.is_none()
@@ -330,7 +346,7 @@ pub(super) fn open_thread(s: &State, th: &Theme, e: &Entry) -> Option<El> {
         .clone()
         .filter(|t| !e.swarm && s.store.shell.thread(t).is_some())?;
     Some(
-        Button::new("Open thread")
+        Button::new(th.tr("Open thread"))
             .tone(Tone::Quiet)
             .build(th)
             .key("queue-open-thread")
@@ -369,7 +385,7 @@ fn notice(s: &State, th: &Theme, e: &Entry) -> El {
         );
     }
     actions.push(
-        Button::new("Dismiss")
+        Button::new(th.tr("Dismiss"))
             .tone(Tone::Quiet)
             .build(th)
             .key("queue-dismiss")
@@ -389,18 +405,20 @@ fn brief_page(s: &State, th: &Theme) -> El {
     let Some(brief) = s.store.queue.as_ref().and_then(|q| q.brief.as_ref()) else {
         return done(th);
     };
-    let span = format!(
+    let span = localized!(
+        th,
         "{} to {}",
-        ago(s.sidebar.now(), brief.from),
-        ago(s.sidebar.now(), brief.to)
+        "{} a {}",
+        ago(th.language, s.sidebar.now(), brief.from),
+        ago(th.language, s.sidebar.now(), brief.to)
     );
     let sections: [(&str, Status, &Vec<Line>); 6] = [
-        ("Waiting on you", Status::Waiting, &brief.blocked),
-        ("Failed", Status::Failed, &brief.failed),
-        ("Unread from your swarms", Status::Idle, &brief.unread),
-        ("Finished", Status::Done, &brief.completed),
-        ("Decided", Status::Done, &brief.decisions),
-        ("Merged", Status::Done, &brief.merged),
+        (th.tr("Waiting on you"), Status::Waiting, &brief.blocked),
+        (th.tr("Failed"), Status::Failed, &brief.failed),
+        (th.tr("Unread from your swarms"), Status::Idle, &brief.unread),
+        (th.tr("Finished"), Status::Done, &brief.completed),
+        (th.tr("Decided"), Status::Done, &brief.decisions),
+        (th.tr("Merged"), Status::Done, &brief.merged),
     ];
     col()
         .key("queue-brief-page")
@@ -410,9 +428,19 @@ fn brief_page(s: &State, th: &Theme) -> El {
             col()
                 .w_full()
                 .gap(space::X1)
-                .child(text::line(th, brief_title(brief), text::TITLE).color(th.ink))
+                .child(text::line(th, th.tr(brief_title(brief)), text::TITLE).color(th.ink))
                 .child(
-                    text::line(th, format!("From {span} ago · {}", counts(brief)), text::UI).color(th.ink3),
+                    text::line(
+                        th,
+                        localized!(
+                            th,
+                            "From {span} ago · {}",
+                            "Desde hace {span} · {}",
+                            counts(th, brief)
+                        ),
+                        text::UI,
+                    )
+                    .color(th.ink3),
                 ),
         )
         .children(
@@ -437,7 +465,7 @@ fn brief_page(s: &State, th: &Theme) -> El {
         )
         .child(
             row().w_full().child(
-                Button::new("Dismiss")
+                Button::new(th.tr("Dismiss"))
                     .build(th)
                     .key("queue-brief-page-dismiss")
                     .on_press(|s: &mut State| s.dismiss_brief()),
@@ -488,11 +516,15 @@ pub fn dnd_row(s: &State, th: &Theme) -> (String, El) {
         .and_then(|q| q.dnd_until)
         .filter(|u| *u > now);
     let about = match until {
-        Some(until) => format!(
+        Some(until) => localized!(
+            th,
             "Paused, {} left. The Inbox still keeps everything.",
+            "En pausa, quedan {}. La bandeja conserva todo.",
             left(now, until)
         ),
-        None => "Hold every notification for a while. The Inbox still keeps everything.".to_owned(),
+        None => th
+            .tr("Hold every notification for a while. The Inbox still keeps everything.")
+            .to_owned(),
     };
     let mut buttons = row().flex_wrap().gap(space::X2).center_y();
     for (label, minutes, key) in [
@@ -501,7 +533,7 @@ pub fn dnd_row(s: &State, th: &Theme) -> (String, El) {
         ("1 day", 1_440, "queue-pause-1440"),
     ] {
         buttons = buttons.child(
-            Button::new(label)
+            Button::new(th.tr(label))
                 .build(th)
                 .key(key)
                 .on_press(move |s: &mut State| s.pause_notifications(Some(minutes))),
@@ -509,7 +541,7 @@ pub fn dnd_row(s: &State, th: &Theme) -> (String, El) {
     }
     if until.is_some() {
         buttons = buttons.child(
-            Button::new("Resume")
+            Button::new(th.tr("Resume"))
                 .tone(Tone::Primary)
                 .build(th)
                 .key("queue-pause-off")

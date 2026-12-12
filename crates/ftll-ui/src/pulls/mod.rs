@@ -13,6 +13,7 @@
 
 // Issues (N3)
 mod guide;
+use crate::i18n::Translate;
 pub mod issues;
 pub mod issues_view;
 pub mod keys;
@@ -253,7 +254,7 @@ impl State {
             .or_else(|| self.store.shell.projects.first().map(|p| p.id.clone()));
         match project {
             Some(project) => self.open_pulls(project),
-            None => self.notice = Some("Add a project to see its pull requests.".into()),
+            None => self.notice = Some(self.tr("Add a project to see its pull requests.").into()),
         }
     }
 
@@ -444,6 +445,7 @@ impl State {
     /// Replies to the screen's requests. A reply to a request it no longer waits on is dropped.
     /// True when it was a failure of one of the screen's own requests, which it shows itself.
     pub fn pulls_update(&mut self, update: &Update) -> bool {
+        let language = self.keys.remembered.language;
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error.message.clone())),
@@ -451,7 +453,7 @@ impl State {
         };
         let failed = outcome.is_err();
         if self.pulls.guide.writing.as_ref() == Some(request) {
-            self.pulls.guide_reply(outcome);
+            self.pulls.guide_reply(language, outcome);
             return failed;
         }
         let p = &self.pulls;

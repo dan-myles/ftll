@@ -1,5 +1,6 @@
 //! Keep the five destinations on one rail, with or without the list.
 
+use crate::i18n::Translate;
 use rune::{Current, El, Tx, col, el};
 
 use super::View;
@@ -61,8 +62,9 @@ pub fn chrome(s: &State, th: &Theme, inbox: usize) -> El {
 fn buttons(s: &State, th: &Theme, inbox: usize) -> El {
     let waiting = inbox;
     let inbox_label = match waiting {
-        0 => "Inbox".to_owned(),
-        n => format!("Inbox, {n} waiting"),
+        0 => th.tr("Inbox").to_owned(),
+        1 => localized!(th, "Inbox, 1 waiting", "Bandeja, 1 pendiente"),
+        n => localized!(th, "Inbox, {n} waiting", "Bandeja, {n} pendientes"),
     };
     let inbox = button(th, s, View::Inbox, &icon::INBOX, inbox_label).children((waiting > 0).then(|| {
         el().pin(None, Some(-3.0), Some(-3.0), None)
@@ -87,7 +89,8 @@ fn buttons(s: &State, th: &Theme, inbox: usize) -> El {
         let base = el()
             .key("rail-settings")
             .role("button")
-            .label("Settings")
+            .label(th.tr("Settings"))
+            .help(th.tr("Settings"))
             .expanded(settings_on)
             .focusable(true)
             .hit()
@@ -116,9 +119,9 @@ fn buttons(s: &State, th: &Theme, inbox: usize) -> El {
             s,
             View::Threads,
             &icon::MESSAGES_SQUARE,
-            "Threads".into(),
+            th.tr("Threads").into(),
         ))
-        .child(button(th, s, View::Search, &icon::SEARCH, "Search".into()))
+        .child(button(th, s, View::Search, &icon::SEARCH, th.tr("Search").into()))
         // Fleet UI: the Machines screen.
         .child(crate::machines::view::rail_button(s, th))
         .child(el().grow(1.0))

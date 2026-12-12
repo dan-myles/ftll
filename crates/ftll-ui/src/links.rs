@@ -12,6 +12,7 @@
 //!
 //! Links come from outside the app, so each is checked before anything acts on it.
 
+use crate::i18n::Translate;
 use ftll_protocol::ThreadId;
 use rune::Tx;
 
@@ -41,16 +42,20 @@ pub fn is_ftll(url: &str) -> bool {
 
 /// What `url` asks for, or why it can't be followed.
 pub fn parse(url: &str) -> Result<Link, String> {
+    parse_in(crate::theme::Language::English, url)
+}
+
+pub(crate) fn parse_in(language: crate::theme::Language, url: &str) -> Result<Link, String> {
     let url = url.trim();
     if url.len() > MAX_LINK {
-        return Err("That link is too long to be an FTLL link.".into());
+        return Err(language.tr("That link is too long to be an FTLL link.").into());
     }
     let Some(rest) = url
         .get(..SCHEME.len())
         .filter(|s| s.eq_ignore_ascii_case(SCHEME))
         .map(|_| &url[SCHEME.len()..])
     else {
-        return Err("That isn't an ftll:// link.".into());
+        return Err(language.tr("That isn't an ftll:// link.").into());
     };
     if let Some(id) = rest.strip_prefix(THREAD) {
         let id = id.trim_end_matches('/');
@@ -62,14 +67,14 @@ pub fn parse(url: &str) -> Result<Link, String> {
         return if valid {
             Ok(Link::Thread(ThreadId(id.to_owned())))
         } else {
-            Err("That thread link is not one FTLL wrote.".into())
+            Err(language.tr("That thread link is not one FTLL wrote.").into())
         };
     }
     // N2: `ftll://new?…`, and nothing else that starts with "new".
     if let Some(query) = rest.strip_prefix(NEW)
         && (query.is_empty() || query.starts_with(['?', '/']))
     {
-        return crate::prompt_links::parse(query).map(Link::Prompt);
+        return crate::prompt_links::parse_in(language, query).map(Link::Prompt);
     }
     ftll_client::remote::check(url)?;
     Ok(Link::Pair(url.to_owned()))
@@ -86,7 +91,7 @@ pub fn on_open_url(s: &mut State, url: &str, tx: &mut Tx) {
 impl State {
     /// Follows a deep link, or says why it can't.
     pub fn follow_link(&mut self, url: &str) {
-        match parse(url) {
+        match parse_in(self.language(), url) {
             Ok(Link::Thread(thread)) => {
                 self.links_pending = Some(thread);
                 self.links_poll();
@@ -119,7 +124,10 @@ impl State {
         }
         if self.store.shell.seq.is_some() {
             self.links_pending = None;
-            self.notice = Some("That thread isn't on this commander, or it was deleted.".into());
+            self.notice = Some(
+                self.tr("That thread isn't on this commander, or it was deleted.")
+                    .into(),
+            );
             return true;
         }
         false

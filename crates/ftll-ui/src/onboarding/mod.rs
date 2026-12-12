@@ -10,6 +10,7 @@
 //! - [`view`]: the frame (the photograph panel with the ledger, the step beside it) and each step.
 //! - [`scenes`]: every step and state, for snapshots.
 
+use crate::i18n::Translate;
 pub(crate) mod view;
 
 pub mod scenes;
@@ -228,7 +229,7 @@ pub fn chosen_project(s: &State) -> Option<Project> {
 pub fn machine(s: &State) -> String {
     match &s.store.connection {
         ftll_client::Connection::Connected { machine } => machine.0.clone(),
-        _ => "this Mac".into(),
+        _ => s.tr("this Mac").into(),
     }
 }
 
@@ -236,7 +237,10 @@ impl State {
     fn ob_ask(&mut self, command: Command) -> Ask {
         let id = self.send(command);
         if id.is_none() {
-            self.onboarding.error = Some("FTLL isn't connected to this Mac's commander yet.".into());
+            self.onboarding.error = Some(
+                self.tr("FTLL isn't connected to this Mac's commander yet.")
+                    .into(),
+            );
         }
         Ask {
             id,
@@ -562,8 +566,10 @@ impl State {
     pub fn cancel_import(&mut self) {
         if self.onboarding.applying.busy() {
             self.onboarding.applying = Ask::default();
-            self.onboarding.error =
-                Some("Stopped waiting. Whatever the commander already copied stays in the loadout.".into());
+            self.onboarding.error = Some(
+                self.tr("Stopped waiting. Whatever the commander already copied stays in the loadout.")
+                    .into(),
+            );
         }
     }
 
@@ -688,6 +694,7 @@ impl State {
     }
 
     fn onboarding_replied(&mut self, request: &RequestId, reply: &Reply) {
+        let language = self.keys.remembered.language;
         let ob = &mut self.onboarding;
         if ob.state.is(request) {
             ob.state = Ask::default();
@@ -730,12 +737,11 @@ impl State {
                     ob.executor = Some(status.clone());
                     if status.state == executor::State::Unreachable {
                         ob.installing = Ask::default();
-                        ob.error = Some(
-                            status
-                                .detail
-                                .clone()
-                                .unwrap_or_else(|| "Executor is installed, but it isn't answering.".into()),
-                        );
+                        ob.error = Some(status.detail.clone().unwrap_or_else(|| {
+                            language
+                                .tr("Executor is installed, but it isn't answering.")
+                                .into()
+                        }));
                     } else {
                         self.install_executor();
                     }

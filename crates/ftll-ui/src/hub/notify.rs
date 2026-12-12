@@ -3,6 +3,7 @@
 //! asking), never on first sight, never while you're looking at its page with the window in
 //! front. Clicking it opens the swarm's page. When it stops waiting, its notification goes.
 
+use crate::i18n::Translate;
 use ftll_protocol::{ProjectId, ThreadId};
 
 use crate::app::State;
@@ -36,6 +37,7 @@ impl State {
         for hub in self.store.hubs.hubs.iter().filter(|hub| hub.enabled) {
             present.insert(hub.project.clone());
             let (status, word) = super::display(hub);
+            let word = self.tr(word);
             let waits = status == Status::Waiting;
             match self.hub.seen.insert(hub.project.clone(), waits) {
                 Some(false) if waits && looking_at.as_ref() != Some(&hub.project) => {
@@ -50,7 +52,7 @@ impl State {
                         id: note_id(&hub.project),
                         thread: hub.pm.clone().unwrap_or_else(|| ThreadId(String::new())),
                         kind: Kind::Swarm,
-                        title: format!("{name} swarm"),
+                        title: localized!(self, "{name} swarm", "Enjambre de {name}"),
                         body: word.to_owned(),
                     });
                 }

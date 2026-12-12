@@ -3,6 +3,7 @@
 //! chat with Issues and Drive as tabs over it. Parts from `ftll-design`; amber only for what waits
 //! on you.
 
+use crate::i18n::Translate;
 use ftll_protocol::captain::{Captain, RunsOn};
 use ftll_protocol::hub::WakeState;
 use ftll_protocol::{MachineId, ThreadStatus};
@@ -49,6 +50,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         return rune::el();
     };
     let (status, word) = super::display(captain);
+    let word = th.tr(word);
     row()
         .key("hub-title")
         .h_full()
@@ -90,7 +92,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         Tab::Chat => col().key("hub-chat-waiting").grow(1.0).w_full().center().child(
             text::para(
                 th,
-                "Its chat opens once a machine with this project is online.",
+                th.tr("Its chat opens once a machine with this project is online."),
                 text::UI,
             )
             .color(th.ink3),
@@ -99,7 +101,7 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
     row()
         .key("hub")
         .role("main")
-        .label("Swarm")
+        .label(th.tr("Swarm"))
         .grow(1.0)
         .shrink()
         .w_full()
@@ -131,12 +133,12 @@ fn tabs(s: &State, th: &Theme) -> El {
         },
         PanelTab {
             key: "named-issues",
-            name: "Issues",
+            name: th.tr("Issues"),
             icon: &icon::LIST_TREE,
         },
         PanelTab {
             key: "named-drive",
-            name: "Drive",
+            name: th.tr("Drive"),
             icon: &icon::FILE_TEXT,
         },
     ];
@@ -151,7 +153,7 @@ fn tabs(s: &State, th: &Theme) -> El {
     if batch {
         specs.push(PanelTab {
             key: "named-batch",
-            name: "Batch",
+            name: th.tr("Batch"),
             icon: &icon::LIST_TREE,
         });
     }
@@ -194,12 +196,20 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
         .as_deref()
         .map(str::trim)
         .filter(|g| !g.is_empty());
-    let mut standing = vec![plural(captain.crew.len(), "agent", "agents")];
+    let mut standing = vec![plural(captain.crew.len(), th.tr("agent"), th.tr("agents"))];
     if captain.issues > 0 {
-        standing.push(plural(captain.issues as usize, "open issue", "open issues"));
+        standing.push(plural(
+            captain.issues as usize,
+            th.tr("open issue"),
+            th.tr("open issues"),
+        ));
     }
     if waiting > 0 {
-        standing.push(format!("{waiting} waiting on you"));
+        standing.push(localized!(
+            th,
+            "{waiting} waiting on you",
+            "Pendientes: {waiting}"
+        ));
     }
     let head = col()
         .key("hub-head")
@@ -208,12 +218,16 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
         .pt(space::X5)
         .pb(space::X2)
         .gap(space::X2)
-        .child(text::line(th, "Goal", text::FIGURE).color(th.ink3))
+        .child(text::line(th, th.tr("Goal"), text::FIGURE).color(th.ink3))
         .child(match goal {
             Some(goal) => text::para(th, goal, text::READ).key("hub-goal").color(th.ink),
-            None => text::para(th, "No goal yet. Tell it in its chat what it's for.", text::READ)
-                .key("hub-goal")
-                .color(th.ink3),
+            None => text::para(
+                th,
+                th.tr("No goal yet. Tell it in its chat what it's for."),
+                text::READ,
+            )
+            .key("hub-goal")
+            .color(th.ink3),
         })
         .child(
             text::line(th, standing.join(" · "), text::FIGURE)
@@ -224,9 +238,9 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
     if let Some(alert) = &captain.alert {
         let id = captain.id.clone();
         let (key, words, tone) = if alert.kind.stops() {
-            ("hub-resume", "Resume", Tone::Primary)
+            ("hub-resume", th.tr("Resume"), Tone::Primary)
         } else {
-            ("hub-dismiss", "Dismiss", Tone::Quiet)
+            ("hub-dismiss", th.tr("Dismiss"), Tone::Quiet)
         };
         sections.push(
             glass::waiting(
@@ -262,11 +276,12 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
         th,
         "named-agents",
         &icon::BOT,
-        "Agents",
+        th.tr("Agents"),
         Some(captain.crew.len()),
     ));
     for worker in captain.crew.iter().take(LISTED) {
         let (status, word) = status_of(worker.status);
+        let word = th.tr(word);
         let thread = worker.thread.clone();
         let meta = text::clipped(
             th,
@@ -301,37 +316,40 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
         );
     }
     if captain.crew.is_empty() {
-        sections.push(quiet(th, "None yet. It launches them as it works."));
+        sections.push(quiet(th, th.tr("None yet. It launches them as it works.")));
     } else if captain.crew.len() > LISTED {
-        sections.push(quiet(th, format!("{} more", captain.crew.len() - LISTED)));
+        sections.push(quiet(
+            th,
+            localized!(th, "{} more", "{} más", captain.crew.len() - LISTED),
+        ));
     }
     // Wakes: what waits to wake it, then the latest.
     sections.push(parts::pane_heading(
         th,
         "named-wakes",
         &icon::CLOCK,
-        "Wakes",
+        th.tr("Wakes"),
         None,
     ));
     let now = s.sidebar.now();
     if let Some(first) = captain.pending.first() {
         let what = match captain.pending.len() {
             1 => first.summary.clone(),
-            n => plural(n, "event", "events"),
+            n => plural(n, th.tr("event"), th.tr("events")),
         };
         sections.push(parts::two_line_row(
             th,
             "named-pending",
             &what,
             None,
-            text::clipped(th, "wakes it next", text::FIGURE).color(th.ink3),
-            Some("queued".into()),
+            text::clipped(th, th.tr("wakes it next"), text::FIGURE).color(th.ink3),
+            Some(th.tr("queued").into()),
         ));
     }
     for wake in captain.wakes.iter().take(LISTED) {
         let title = match (wake.events, wake.summaries.first()) {
             (1, Some(one)) => one.clone(),
-            (n, _) => plural(n as usize, "event", "events"),
+            (n, _) => plural(n as usize, th.tr("event"), th.tr("events")),
         };
         let state = match wake.state {
             WakeState::Sending | WakeState::Sent => Status::Running,
@@ -339,10 +357,10 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
             WakeState::Failed => Status::Failed,
         };
         let meta = match wake.state {
-            WakeState::Sending => "waking it",
-            WakeState::Sent => "with the orchestrator",
+            WakeState::Sending => th.tr("waking it"),
+            WakeState::Sent => th.tr("with the orchestrator"),
             WakeState::Done => "handled",
-            WakeState::Failed => "didn't reach it",
+            WakeState::Failed => th.tr("didn't reach it"),
         };
         sections.push(parts::two_line_row(
             th,
@@ -354,18 +372,24 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
         ));
     }
     if captain.pending.is_empty() && captain.wakes.is_empty() {
-        sections.push(quiet(th, "Nothing yet. An agent finishing or asking wakes it."));
+        sections.push(quiet(
+            th,
+            th.tr("Nothing yet. An agent finishing or asking wakes it."),
+        ));
     }
     // Where it runs.
     sections.push(parts::pane_heading(
         th,
         "named-session",
         &icon::SERVER,
-        "Runs on",
+        th.tr("Runs on"),
         None,
     ));
     let place = [
-        captain.machine.as_ref().map(|m| format!("on {m}")),
+        captain
+            .machine
+            .as_ref()
+            .map(|m| localized!(th, "on {m}", "en {m}")),
         captain.model.clone(),
     ]
     .into_iter()
@@ -375,7 +399,13 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
     sections.push(parts::two_line_row(
         th,
         "named-session-row",
-        &format!("Turn {} of {}", captain.turns, captain.settings.rotate_turns()),
+        &localized!(
+            th,
+            "Turn {} of {}",
+            "Turno {} de {}",
+            captain.turns,
+            captain.settings.rotate_turns()
+        ),
         None,
         text::clipped(
             th,
@@ -392,9 +422,14 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
     sections.push(parts::two_line_row(
         th,
         "named-runs-on",
-        "Its agents",
+        th.tr("Its agents"),
         None,
-        text::clipped(th, format!("on {}", runs_on(&captain.runs_on)), text::FIGURE).color(th.ink3),
+        text::clipped(
+            th,
+            localized!(th, "on {}", "en {}", runs_on(&captain.runs_on)),
+            text::FIGURE,
+        )
+        .color(th.ink3),
         None,
     ));
     let (wake, archive, demote, delete) = (
@@ -415,11 +450,11 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
             row()
                 .gap(space::X2)
                 .child(
-                    theme::button(th, "named-wake", "Wake now", Tone::Secondary)
+                    theme::button(th, "named-wake", th.tr("Wake now"), Tone::Secondary)
                         .on_press(move |s: &mut State| s.wake_captain(wake.clone())),
                 )
                 .child(
-                    theme::button(th, "named-archive", "Archive", Tone::Quiet)
+                    theme::button(th, "named-archive", th.tr("Archive"), Tone::Quiet)
                         .on_press(move |s: &mut State| s.archive_captain(archive.clone())),
                 ),
         )
@@ -427,7 +462,7 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
             row()
                 .gap(space::X2)
                 .child(
-                    theme::button(th, "named-demote", "Make it a thread", Tone::Quiet)
+                    theme::button(th, "named-demote", th.tr("Make it a thread"), Tone::Quiet)
                         .on_press(move |s: &mut State| s.demote_captain(demote.clone())),
                 )
                 .child(
@@ -435,9 +470,9 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
                         th,
                         "named-delete",
                         if confirm {
-                            "Delete it and its chat"
+                            th.tr("Delete it and its chat")
                         } else {
-                            "Delete…"
+                            th.tr("Delete…")
                         },
                         if confirm { Tone::Primary } else { Tone::Quiet },
                     )
@@ -447,7 +482,7 @@ fn overview(s: &State, th: &Theme, captain: &Captain) -> El {
     col()
         .key("hub-overview")
         .role("complementary")
-        .label("Swarm overview")
+        .label(th.tr("Swarm overview"))
         .h_full()
         .child(head)
         .child(

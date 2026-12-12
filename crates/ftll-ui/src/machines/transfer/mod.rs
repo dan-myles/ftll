@@ -8,6 +8,7 @@
 //! Each fleet update is a beat (A1), so the line and the sidebar row's machine change on the
 //! design's springs rather than snapping.
 
+use crate::i18n::Translate;
 use ftll_protocol::transfer::{self, Carried, Move, Step};
 use ftll_protocol::{Command, MachineId, ThreadId};
 use rune::{Current, El, Key, KeyEvent, Tx, col, el, row};
@@ -55,12 +56,12 @@ pub fn live(s: &State) -> bool {
 fn doing(m: &Move, s: &State) -> String {
     let (from, to) = (name_of(s, &m.from), name_of(s, &m.to));
     match m.step {
-        Step::Freezing => format!("Pausing it on {from}"),
-        Step::Exporting => "Packing its conversation and work".into(),
-        Step::Carrying => format!("Copying to {to}"),
-        Step::Importing => format!("Unpacking on {to}"),
-        Step::Switching => format!("Switching it over to {to}"),
-        Step::CleaningUp => format!("Clearing it off {from}"),
+        Step::Freezing => localized!(s, "Pausing it on {from}", "Pausando en {from}"),
+        Step::Exporting => s.tr("Packing its conversation and work").into(),
+        Step::Carrying => localized!(s, "Copying to {to}", "Copiando a {to}"),
+        Step::Importing => localized!(s, "Unpacking on {to}", "Desempaquetando en {to}"),
+        Step::Switching => localized!(s, "Switching it over to {to}", "Cambiando a {to}"),
+        Step::CleaningUp => localized!(s, "Clearing it off {from}", "Limpiando {from}"),
         Step::Done | Step::Failed => String::new(),
     }
 }
@@ -69,7 +70,7 @@ impl State {
     /// Asks where `thread` moves. Says so instead when no other machine has its project.
     pub fn ask_move(&mut self, thread: ThreadId) {
         if destinations(self, &thread).is_empty() {
-            self.transcript.toast = Some("No other machine has a checkout of this project.".into());
+            self.transcript.toast = Some(self.tr("No other machine has a checkout of this project.").into());
             return;
         }
         let at = destinations(self, &thread)
@@ -150,10 +151,10 @@ fn choice(s: &State, th: &Theme, at: usize, machine: &MachineId, on: bool) -> El
     let offline = is_offline(s, machine);
     let runs = m.and_then(|m| m.machine.load).map_or(0, |l| l.running_runs);
     let detail = match (offline, runs) {
-        (true, _) => "Offline".to_owned(),
-        (false, 0) => "Idle".to_owned(),
-        (false, 1) => "1 run going".to_owned(),
-        (false, n) => format!("{n} runs going"),
+        (true, _) => th.tr("Offline").to_owned(),
+        (false, 0) => th.tr("Idle").to_owned(),
+        (false, 1) => th.tr("1 run going").to_owned(),
+        (false, n) => localized!(th, "{n} runs going", "{n} ejecuciones activas"),
     };
     let name = name_of(s, machine);
     let mut r = row()
@@ -202,33 +203,43 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
     let working = thread.status.is_running();
     let choices = destinations(s, &mover.thread);
     let what = match &here {
-        Some(here) => format!(
+        Some(here) => localized!(
+            th,
             "“{}” leaves {here} with its conversation, its branch and its uncommitted changes. It takes no new work until it lands.",
+            "«{}» saldrá de {here} con la conversación, la rama y los cambios sin confirmar. No aceptará trabajo durante el traslado.",
             thread.title
         ),
-        None => format!(
+        None => localized!(
+            th,
             "“{}” goes with its conversation, its branch and its uncommitted changes. It takes no new work until it lands.",
+            "«{}» se moverá con la conversación, la rama y los cambios sin confirmar. No aceptará trabajo durante el traslado.",
             thread.title
         ),
     };
     let mut body = col()
         .key("move-dialog")
         .role("dialog")
-        .label("Move to which machine?")
+        .label(th.tr("Move to which machine?"))
         .w(size::DIALOG)
         .gap(space::X3)
-        .child(text::para(th, "Move to which machine?", text::TITLE).color(th.ink))
+        .child(text::para(th, th.tr("Move to which machine?"), text::TITLE).color(th.ink))
         .child(text::para(th, what, text::READ).color(th.ink2));
     if working {
-        body = body
-            .child(text::para(th, "It's working now. Moving stops its turn first.", text::UI).color(th.ink3));
+        body = body.child(
+            text::para(
+                th,
+                th.tr("It's working now. Moving stops its turn first."),
+                text::UI,
+            )
+            .color(th.ink3),
+        );
     }
     Some(
         body.child(
             col()
                 .key("move-choices")
                 .role("radiogroup")
-                .label("Machine")
+                .label(th.tr("Machine"))
                 .w_full()
                 .gap(space::X1)
                 .children(
@@ -241,14 +252,18 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         .child(
             parts::sheet_actions(th)
                 .child(
-                    theme::button_keys(th, "move-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
+                    theme::button_keys(th, "move-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
                         .on_press(State::close_mover),
                 )
                 .child(
                     theme::button_keys(
                         th,
                         "move-go",
-                        if working { "Stop and move" } else { "Move" },
+                        if working {
+                            th.tr("Stop and move")
+                        } else {
+                            th.tr("Move")
+                        },
                         Tone::Primary,
                         Keys::Return,
                     )
@@ -286,10 +301,16 @@ pub fn line(s: &State, th: &Theme) -> Option<El> {
     let content = match m.step {
         Step::Done => {
             let carried = match m.carried {
-                Some(Carried::Session) => "Its agent's session came along whole.".to_owned(),
+                Some(Carried::Session) => th.tr("Its agent's session came along whole.").to_owned(),
                 Some(Carried::Brief) => match &m.note {
-                    Some(note) => format!("Its agent here starts from a brief of this conversation: {note}."),
-                    None => "Its agent here starts from a brief of this conversation.".to_owned(),
+                    Some(note) => localized!(
+                        th,
+                        "Its agent here starts from a brief of this conversation: {note}.",
+                        "El agente empezará con un resumen de esta conversación: {note}."
+                    ),
+                    None => th
+                        .tr("Its agent here starts from a brief of this conversation.")
+                        .to_owned(),
                 },
                 None => String::new(),
             };
@@ -297,7 +318,11 @@ pub fn line(s: &State, th: &Theme) -> Option<El> {
             row()
                 .key("move-line")
                 .role("status")
-                .label(format!("Moved here from {from}"))
+                .label(localized!(
+                    th,
+                    "Moved here from {from}",
+                    "Se trasladó aquí desde {from}"
+                ))
                 .w_full()
                 .padding(space::X3)
                 .gap(space::X3)
@@ -309,14 +334,19 @@ pub fn line(s: &State, th: &Theme) -> Option<El> {
                         .shrink()
                         .min_w(0.0)
                         .child(
-                            text::para(th, format!("Moved here from {from}."), text::UI_STRONG).color(th.ink),
+                            text::para(
+                                th,
+                                localized!(th, "Moved here from {from}.", "Se trasladó aquí desde {from}."),
+                                text::UI_STRONG,
+                            )
+                            .color(th.ink),
                         )
                         .children(
                             (!carried.is_empty()).then(|| text::para(th, carried, text::UI).color(th.ink2)),
                         ),
                 )
                 .child(
-                    theme::button(th, "move-dismiss", "Dismiss", Tone::Quiet)
+                    theme::button(th, "move-dismiss", th.tr("Dismiss"), Tone::Quiet)
                         .on_press(move |s: &mut State| s.dismiss_move(dismiss.clone())),
                 )
         }
@@ -326,7 +356,7 @@ pub fn line(s: &State, th: &Theme) -> Option<El> {
             row()
                 .key("move-line")
                 .role("status")
-                .label(format!("Couldn't move to {to}"))
+                .label(localized!(th, "Couldn't move to {to}", "No se pudo mover a {to}"))
                 .w_full()
                 .padding(space::X3)
                 .gap(space::X3)
@@ -338,23 +368,32 @@ pub fn line(s: &State, th: &Theme) -> Option<El> {
                         .shrink()
                         .min_w(0.0)
                         .child(
-                            text::para(th, format!("Couldn't move to {to}."), text::UI_STRONG).color(th.ink),
+                            text::para(
+                                th,
+                                localized!(th, "Couldn't move to {to}.", "No se pudo mover a {to}."),
+                                text::UI_STRONG,
+                            )
+                            .color(th.ink),
                         )
                         .child(
                             text::para(
                                 th,
-                                format!("{error} It stays on {from}, and works as before."),
+                                localized!(
+                                    th,
+                                    "{error} It stays on {from}, and works as before.",
+                                    "{error} Sigue en {from} y funciona como antes."
+                                ),
                                 text::UI,
                             )
                             .color(th.ink2),
                         ),
                 )
                 .child(
-                    theme::button(th, "move-dismiss", "Dismiss", Tone::Quiet)
+                    theme::button(th, "move-dismiss", th.tr("Dismiss"), Tone::Quiet)
                         .on_press(move |s: &mut State| s.dismiss_move(dismiss.clone())),
                 )
                 .child(
-                    theme::button(th, "move-retry", "Try again", Tone::Secondary)
+                    theme::button(th, "move-retry", th.tr("Try again"), Tone::Secondary)
                         .on_press(move |s: &mut State| s.retry_move(thread.clone(), again.clone())),
                 )
         }
@@ -364,7 +403,7 @@ pub fn line(s: &State, th: &Theme) -> Option<El> {
             col()
                 .key("move-line")
                 .role("status")
-                .label(format!("Moving to {to}"))
+                .label(localized!(th, "Moving to {to}", "Moviendo a {to}"))
                 .w_full()
                 .padding(space::X3)
                 .gap(space::X2)
@@ -374,7 +413,14 @@ pub fn line(s: &State, th: &Theme) -> Option<El> {
                         .gap(space::X3)
                         .center_y()
                         .child(parts::mark(th, Status::Running))
-                        .child(text::line(th, format!("Moving to {to}"), text::UI_STRONG).color(th.ink)),
+                        .child(
+                            text::line(
+                                th,
+                                localized!(th, "Moving to {to}", "Moviendo a {to}"),
+                                text::UI_STRONG,
+                            )
+                            .color(th.ink),
+                        ),
                 )
                 .child(parts::progress_block(
                     th,
@@ -383,7 +429,7 @@ pub fn line(s: &State, th: &Theme) -> Option<El> {
                     !th.reduced_motion,
                     s.appearance.pacer.tick(),
                     &doing(m, s),
-                    &format!("{number} of {total}"),
+                    &localized!(th, "{number} of {total}", "{number} de {total}"),
                 ))
         }
     };

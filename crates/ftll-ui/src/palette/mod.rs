@@ -7,6 +7,7 @@
 //! What it lists comes from the state (the shell's threads and projects, the fleet, the
 //! swarms) and the action registry (`crate::keys`), filtered by each action's `when`.
 
+use crate::i18n::Translate;
 pub mod index;
 pub mod scenes;
 pub mod view;
@@ -167,6 +168,7 @@ struct Source {
     swarms: usize,
     machines: usize,
     keys: u64,
+    language: crate::theme::Language,
     context: when::Context,
 }
 
@@ -179,6 +181,7 @@ fn source(s: &State) -> Source {
         swarms: s.orchestrators.len(),
         machines: s.store.fleet.as_ref().map_or(0, |f| f.machines.len()),
         keys: s.keys.keymap.generation,
+        language: s.language(),
         context: when::Context::of(s),
     }
 }
@@ -203,8 +206,8 @@ fn other_items(s: &State) -> Vec<Item> {
     {
         out.push(Item {
             pick: Pick::Project(p.id.clone()),
-            label: format!("New thread in {}", p.name),
-            kind: "Project".into(),
+            label: localized!(s, "New thread in {}", "Nuevo hilo en {}", p.name),
+            kind: s.tr("Project").into(),
             status: None,
             section: Section::Projects,
         });
@@ -217,8 +220,8 @@ fn other_items(s: &State) -> Vec<Item> {
         if a.palette && applies {
             out.push(Item {
                 pick: Pick::Action(i),
-                label: a.title.into(),
-                kind: a.group.title().into(),
+                label: s.tr(a.title).into(),
+                kind: s.tr(a.group.title()).into(),
                 status: None,
                 section: Section::Commands,
             });
@@ -230,7 +233,7 @@ fn other_items(s: &State) -> Vec<Item> {
             out.push(Item {
                 pick: Pick::Machine(m.machine.id.clone()),
                 label: m.machine.display_name().to_owned(),
-                kind: "Machine".into(),
+                kind: s.tr("Machine").into(),
                 status: Some(if online { Status::Online } else { Status::Offline }),
                 section: Section::Machines,
             });
@@ -240,7 +243,7 @@ fn other_items(s: &State) -> Vec<Item> {
         out.push(Item {
             pick: Pick::Swarm(o.id.clone()),
             label: o.name.clone(),
-            kind: "Swarm".into(),
+            kind: s.tr("Swarm").into(),
             status: (o.waiting > 0)
                 .then_some(Status::Waiting)
                 .or(o.running.then_some(Status::Running)),

@@ -1,6 +1,7 @@
 //! Named, project-scoped searches on this device. Applying a view replaces the
 //! list request, never the independently selected pull request or its draft.
 
+use crate::i18n::Translate;
 use ftll_protocol::{
     ProjectId,
     pulls::{Filter, MAX_QUERY, Row},
@@ -136,6 +137,7 @@ impl State {
     }
 
     fn save_view(&mut self) {
+        let language = self.keys.remembered.language;
         let Some(project) = self.pulls.open.clone() else {
             return;
         };
@@ -144,17 +146,17 @@ impl State {
         let views = &mut self.keys.remembered.pull_views;
         let editing = self.pulls.views.editing;
         let error = if name.is_empty() || !valid(name, 320) || name.chars().count() > 80 {
-            Some("Use a name of 1 to 80 characters.")
+            Some(language.tr("Use a name of 1 to 80 characters."))
         } else if !valid(query, MAX_QUERY) {
-            Some("Shorten the search before saving.")
+            Some(language.tr("Shorten the search before saving."))
         } else if views
             .iter()
             .enumerate()
             .any(|(i, v)| Some(i) != editing && v.project == project && v.name.eq_ignore_ascii_case(name))
         {
-            Some("This project already has a view with that name.")
+            Some(language.tr("This project already has a view with that name."))
         } else if editing.is_none() && views.len() >= MAX_VIEWS {
-            Some("Remove a saved view to make room.")
+            Some(language.tr("Remove a saved view to make room."))
         } else {
             None
         };
@@ -189,7 +191,11 @@ impl State {
 
 pub(super) fn controls(s: &State, th: &Theme) -> El {
     let menu = &s.pulls.views;
-    let title = if menu.open { "Done" } else { "Saved views" };
+    let title = if menu.open {
+        th.tr("Done")
+    } else {
+        th.tr("Saved views")
+    };
     let mut out = col().w_full().gap(space::X2).child(
         row()
             .w_full()
@@ -199,12 +205,19 @@ pub(super) fn controls(s: &State, th: &Theme) -> El {
                 s.pulls.views.open = !s.pulls.views.open
             }))
             .child(el().grow(1.0))
-            .child(text::line(th, "Sort", text::FIGURE).color(th.ink3))
+            .child(text::line(th, th.tr("Sort"), text::FIGURE).color(th.ink3))
             .child(
-                action(th, "pulls-sort", menu.sort.label(), Tone::Quiet, false, |s| {
-                    s.pulls.views.sorting = !s.pulls.views.sorting;
-                })
-                .help("Change the order of the loaded results"),
+                action(
+                    th,
+                    "pulls-sort",
+                    th.tr(menu.sort.label()),
+                    Tone::Quiet,
+                    false,
+                    |s| {
+                        s.pulls.views.sorting = !s.pulls.views.sorting;
+                    },
+                )
+                .help(th.tr("Change the order of the loaded results")),
             ),
     );
     if !menu.open || menu.sorting {
@@ -219,16 +232,20 @@ pub(super) fn controls(s: &State, th: &Theme) -> El {
             .child(el().grow(1.0).w(0.0).child(line_field(
                 th,
                 "pulls-view-name",
-                "View name",
+                th.tr("View name"),
                 &menu.name,
-                "Name this view",
+                th.tr("Name this view"),
                 |s| &mut s.pulls.views.name,
                 State::save_view,
             )))
             .child(action(
                 th,
                 "pulls-view-save",
-                if editing.is_some() { "Rename" } else { "Save" },
+                if editing.is_some() {
+                    th.tr("Rename")
+                } else {
+                    th.tr("Save")
+                },
                 Tone::Secondary,
                 false,
                 State::save_view,
@@ -241,6 +258,7 @@ pub(super) fn controls(s: &State, th: &Theme) -> El {
 }
 
 pub(super) fn views(s: &State, th: &Theme) -> El {
+    let language = th.language;
     let p = &s.pulls;
     let mut list = col().w_full().px(space::X3).gap(space::X1);
     if p.views.sorting {
@@ -248,7 +266,7 @@ pub(super) fn views(s: &State, th: &Theme) -> El {
             let item = action(
                 th,
                 &format!("pulls-sort-{}", sort.label()),
-                sort.label(),
+                th.tr(sort.label()),
                 Tone::Quiet,
                 false,
                 move |s| {
@@ -280,14 +298,14 @@ pub(super) fn views(s: &State, th: &Theme) -> El {
             && v.query == p.query.text.trim()
             && v.sort == p.views.sort;
         let label = if v.query.is_empty() {
-            v.filter.name().to_owned()
+            th.tr(v.filter.name()).to_owned()
         } else {
-            format!("{} · {}", v.filter.name(), v.query)
+            format!("{} · {}", th.tr(v.filter.name()), v.query)
         };
         let label = match &v.captain {
             Some(id) => format!(
                 "{} · {label}",
-                s.captain(id).map_or("Unavailable swarm", |c| &c.name)
+                s.captain(id).map_or(th.tr("Unavailable swarm"), |c| &c.name)
             ),
             None => label,
         };
@@ -302,7 +320,10 @@ pub(super) fn views(s: &State, th: &Theme) -> El {
             .padding(space::X2)
             .radius(radius::CONTROL)
             .child(text::clipped(th, &v.name, text::UI_STRONG).color(th.ink))
-            .child(text::clipped(th, format!("{} · {label}", v.sort.label()), text::FIGURE).color(th.ink2))
+            .child(
+                text::clipped(th, format!("{} · {label}", th.tr(v.sort.label())), text::FIGURE)
+                    .color(th.ink2),
+            )
             .on_press(move |s: &mut State| s.apply_view(i));
         list = list.child(
             row()
@@ -315,7 +336,7 @@ pub(super) fn views(s: &State, th: &Theme) -> El {
                     motion::hover(button, th.hover)
                 })
                 .child(
-                    parts::icon_button(th, &icon::PENCIL, "Edit saved view")
+                    parts::icon_button(th, &icon::PENCIL, language.tr("Edit saved view"))
                         .key(format!("pulls-edit-{i}"))
                         .on_press(move |s: &mut State| {
                             let m = &mut s.pulls.views;
@@ -333,14 +354,14 @@ pub(super) fn views(s: &State, th: &Theme) -> El {
                     .child(action(
                         th,
                         "pulls-view-update",
-                        "Use current filters",
+                        language.tr("Use current filters"),
                         Tone::Secondary,
                         active,
                         move |s| {
                             let v = &mut s.keys.remembered.pull_views[i];
                             let query = s.pulls.query.text.trim();
                             if !valid(query, MAX_QUERY) {
-                                s.pulls.views.error = Some("Shorten the search before saving.");
+                                s.pulls.views.error = Some(language.tr("Shorten the search before saving."));
                                 return;
                             }
                             v.filter = s.pulls.filter;
@@ -353,7 +374,7 @@ pub(super) fn views(s: &State, th: &Theme) -> El {
                     .child(action(
                         th,
                         "pulls-view-delete",
-                        "Delete",
+                        language.tr("Delete"),
                         Tone::Quiet,
                         false,
                         move |s| {
@@ -364,7 +385,7 @@ pub(super) fn views(s: &State, th: &Theme) -> El {
                     .child(action(
                         th,
                         "pulls-view-cancel",
-                        "Cancel",
+                        language.tr("Cancel"),
                         Tone::Quiet,
                         false,
                         |s| s.finish_view_edit(),
@@ -376,7 +397,7 @@ pub(super) fn views(s: &State, th: &Theme) -> El {
         list = list.child(
             text::para(
                 th,
-                "Save the current filter, search and sort order on this device.",
+                language.tr("Save the current filter, search and sort order on this device."),
                 text::UI,
             )
             .color(th.ink2)

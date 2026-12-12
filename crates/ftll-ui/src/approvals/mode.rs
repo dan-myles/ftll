@@ -1,5 +1,6 @@
 //! The runtime mode picker: a button in the composer's toolbar and the menu above it.
 
+use crate::i18n::Translate;
 use ftll_protocol::{PermissionGrant, ProjectTrust, RuntimeMode};
 use rune::{Align, El, Side, col, row};
 
@@ -50,12 +51,21 @@ fn mark(mode: RuntimeMode) -> Status {
 /// out); [`picker_menu`] is its menu.
 pub fn picker(s: &State, th: &Theme, keys: bool) -> El {
     let mode = s.runtime_mode();
-    parts::picker(th, mode_label(mode))
+    parts::picker(th, th.tr(mode_label(mode)))
         .key("runtime-mode")
-        .label(format!("Permissions: {}", mode_label(mode)))
+        .label(localized!(
+            th,
+            "Permissions: {}",
+            "Permisos: {}",
+            th.tr(mode_label(mode))
+        ))
         .focusable(true)
         .children(keys.then(|| parts::key_cap(th, Keys::Text(PICKER_KEYS))))
-        .help(format!("Permissions, {PICKER_KEYS}"))
+        .help(localized!(
+            th,
+            "Permissions, {PICKER_KEYS}",
+            "Permisos, {PICKER_KEYS}"
+        ))
         .on_press(|s: &mut State| s.toggle_mode_picker())
 }
 
@@ -81,7 +91,7 @@ fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {
         let item = col()
             .key(format!("mode-{}", slug(mode)))
             .role("menuitemradio")
-            .label(mode_label(mode))
+            .label(th.tr(mode_label(mode)))
             .focusable(true)
             .w_full()
             .px(space::X3)
@@ -93,12 +103,12 @@ fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {
                     .gap(space::X2)
                     .center_y()
                     .child(parts::mark(th, mark(mode)))
-                    .child(text::line(th, mode_label(mode), text::UI).color(th.ink))
+                    .child(text::line(th, th.tr(mode_label(mode)), text::UI).color(th.ink))
                     .children(chosen.then(|| text::line(th, "✓", text::UI).color(th.ink)))
                     .child(row().grow(1.0))
                     .child(text::line(th, (index + 1).to_string(), text::FIGURE).color(th.ink3)),
             )
-            .child(text::para(th, detail(mode), text::UI).color(th.ink3))
+            .child(text::para(th, th.tr(detail(mode)), text::UI).color(th.ink3))
             .on_press(move |s: &mut State| s.set_runtime_mode(mode));
         menu = menu.child(if chosen {
             glass::lit(th, item)
@@ -124,14 +134,23 @@ fn menu(s: &State, th: &Theme, current: RuntimeMode) -> El {
         .center_y()
         .border_sides(glass::TOP, th.line)
         .child(
-            text::line(th, format!("New: {}", mode_label(default)), text::UI)
-                .key("default-mode")
-                .color(th.ink3),
+            text::line(
+                th,
+                localized!(th, "New: {}", "Nuevo: {}", th.tr(mode_label(default))),
+                text::UI,
+            )
+            .key("default-mode")
+            .color(th.ink3),
         )
         .child(row().grow(1.0))
         .children((default != current).then(|| {
-            theme::button(th, "use-as-default", "Make default", Tone::Secondary)
-                .label(format!("Use {} for new threads", mode_label(current)))
+            theme::button(th, "use-as-default", th.tr("Make default"), Tone::Secondary)
+                .label(localized!(
+                    th,
+                    "Use {} for new threads",
+                    "Usar {} para hilos nuevos",
+                    th.tr(mode_label(current))
+                ))
                 .on_press(move |s: &mut State| s.set_default_runtime_mode(current))
         }));
     menu.child(footer)
@@ -147,7 +166,7 @@ fn granted(grants: &[PermissionGrant], th: &Theme) -> El {
         .pb(space::X1)
         .gap(space::X1)
         .border_sides(glass::TOP, th.line)
-        .child(text::line(th, "Always allowed in this thread", text::UI).color(th.ink3));
+        .child(text::line(th, th.tr("Always allowed in this thread"), text::UI).color(th.ink3));
     for (index, grant) in grants.iter().enumerate() {
         let revoked = grant.clone();
         list = list.child(
@@ -156,7 +175,7 @@ fn granted(grants: &[PermissionGrant], th: &Theme) -> El {
                 .w_full()
                 .gap(space::X2)
                 .center_y()
-                .child(text::line(th, action_label(&grant.action), text::UI).color(th.ink3))
+                .child(text::line(th, action_label(th, &grant.action), text::UI).color(th.ink3))
                 .child(
                     text::para(th, grant.pattern.clone(), text::CODE)
                         .color(th.ink)
@@ -164,22 +183,33 @@ fn granted(grants: &[PermissionGrant], th: &Theme) -> El {
                         .shrink(),
                 )
                 .child(
-                    theme::button(th, &format!("grant-{index}-revoke"), "Remove", Tone::Secondary)
-                        .label(format!("Stop allowing {} {}", grant.action, grant.pattern))
-                        .on_press(move |s: &mut State| s.revoke_grant(revoked.clone())),
+                    theme::button(
+                        th,
+                        &format!("grant-{index}-revoke"),
+                        th.tr("Remove"),
+                        Tone::Secondary,
+                    )
+                    .label(localized!(
+                        th,
+                        "Stop allowing {} {}",
+                        "Dejar de permitir {} {}",
+                        grant.action,
+                        grant.pattern
+                    ))
+                    .on_press(move |s: &mut State| s.revoke_grant(revoked.clone())),
                 ),
         );
     }
     list
 }
 
-fn action_label(action: &str) -> &str {
+fn action_label<'a>(th: &Theme, action: &'a str) -> &'a str {
     match action {
-        "shell" | "bash" => "Command",
-        "edit" => "Edit",
-        "read" => "Read",
-        "external_directory" => "Outside folder",
-        "webfetch" => "Fetch",
+        "shell" | "bash" => th.tr("Command"),
+        "edit" => th.tr("Edit"),
+        "read" => th.tr("Read"),
+        "external_directory" => th.tr("Outside folder"),
+        "webfetch" => th.tr("Fetch"),
         other => other,
     }
 }
@@ -198,13 +228,13 @@ fn folder_config(s: &State, th: &Theme) -> Option<El> {
     let (state, change, to) = match trust {
         ProjectTrust::Undecided => return None,
         ProjectTrust::Trusted => (
-            "This folder's OpenCode config runs.",
-            "Run new threads without it",
+            th.tr("This folder's OpenCode config runs."),
+            th.tr("Run new threads without it"),
             ProjectTrust::WithoutProjectConfig,
         ),
         ProjectTrust::WithoutProjectConfig => (
-            "This folder's OpenCode config is off.",
-            "Trust it for new threads",
+            th.tr("This folder's OpenCode config is off."),
+            th.tr("Trust it for new threads"),
             ProjectTrust::Trusted,
         ),
     };

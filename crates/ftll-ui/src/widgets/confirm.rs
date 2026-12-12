@@ -1,5 +1,6 @@
 //! A modal question with Cancel and one destructive answer: `Float` glass over the scrim.
 
+use crate::i18n::Translate;
 use rune::{El, Tx, col, el};
 
 use crate::theme::parts::{self, Keys, Tone};
@@ -49,7 +50,7 @@ pub fn confirm<S: 'static>(
                             theme::button_keys(
                                 th,
                                 &format!("{key}-cancel"),
-                                "Cancel",
+                                th.tr("Cancel"),
                                 Tone::Quiet,
                                 Keys::Text("esc"),
                             )

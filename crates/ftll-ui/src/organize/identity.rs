@@ -1,5 +1,6 @@
 //! The project's display name and mark, edited together from its menu or the swarm title.
 
+use crate::i18n::Translate;
 use ftll_protocol::sidebar::{ProjectIcon, project_name};
 use ftll_protocol::{Command, ProjectId};
 use rune::{El, TextEdit, col, el, row, text_input};
@@ -67,8 +68,8 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
     let edit = s.organize.identity.as_ref()?;
     let field = text_input(&edit.name, th.text(text::UI))
         .key("identity-name")
-        .label("Name")
-        .placeholder("Project name", th.ink3)
+        .label(th.tr("Name"))
+        .placeholder(th.tr("Project name"), th.ink3)
         .color(th.ink)
         .w_full()
         .px(space::X3)
@@ -94,10 +95,12 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
     ]
     .into_iter()
     .map(|(label, choice)| {
+        let key = format!("identity-{}", label.to_lowercase());
+        let label = th.tr(label);
         let selected = edit.icon == choice;
         let glyph = choice.map_or_else(|| text::line(th, label, text::UI).color(th.ink2), |i| mark(i, th));
         let item = row()
-            .key(format!("identity-{}", label.to_lowercase()))
+            .key(key)
             .role("radio")
             .label(label)
             .help(label)
@@ -135,15 +138,15 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
             motion::hover(item, th.hover)
         }
     });
-    let error = project_name(&edit.name.text).err();
+    let error = project_name(&edit.name.text).err().map(|e| th.tr(e));
     Some(
         col()
             .key("project-identity")
             .role("dialog")
-            .label("Edit project")
+            .label(th.tr("Edit project"))
             .w(size::DIALOG)
             .gap(space::X3)
-            .child(text::line(th, "Edit project", text::TITLE).color(th.ink))
+            .child(text::line(th, th.tr("Edit project"), text::TITLE).color(th.ink))
             .child(
                 col()
                     .w_full()
@@ -153,7 +156,7 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
                         row()
                             .w_full()
                             .gap(space::X3)
-                            .child(text::line(th, "Name", text::UI_STRONG).color(th.ink))
+                            .child(text::line(th, th.tr("Name"), text::UI_STRONG).color(th.ink))
                             .children(error.map(|e| {
                                 motion::screen(
                                     text::para(th, e, text::UI)
@@ -169,11 +172,11 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
                 col()
                     .w_full()
                     .gap(space::X1)
-                    .child(text::line(th, "Icon", text::UI_STRONG).color(th.ink))
+                    .child(text::line(th, th.tr("Icon"), text::UI_STRONG).color(th.ink))
                     .child(
                         row()
                             .role("radiogroup")
-                            .label("Icon")
+                            .label(th.tr("Icon"))
                             .focus_group()
                             .gap(space::X1)
                             .wrap()
@@ -183,11 +186,17 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
             .child(
                 theme::parts::sheet_actions(th)
                     .child(
-                        theme::button_keys(th, "identity-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
-                            .on_press(State::close_organize),
+                        theme::button_keys(
+                            th,
+                            "identity-cancel",
+                            th.tr("Cancel"),
+                            Tone::Quiet,
+                            Keys::Text("esc"),
+                        )
+                        .on_press(State::close_organize),
                     )
                     .child(
-                        Button::new("Save")
+                        Button::new(th.tr("Save"))
                             .tone(Tone::Primary)
                             .keys(Keys::Return)
                             .look(if error.is_some() {

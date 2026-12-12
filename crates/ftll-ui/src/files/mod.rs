@@ -13,6 +13,7 @@
 //!   edit with a hash check.
 //! - [`goto`]: Go to file, over the window.
 
+use crate::i18n::Translate;
 pub mod goto;
 pub mod keys;
 pub mod scenes;
@@ -40,6 +41,12 @@ pub enum Dir {
     Failed(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum RowNote {
+    Loading,
+    Failed(String),
+}
+
 /// A row of the tree as drawn: the visible entries of every open folder, in order.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Row {
@@ -51,7 +58,7 @@ pub struct Row {
     pub ignored: bool,
     pub open: bool,
     /// The folder is still loading, or couldn't be read.
-    pub note: Option<String>,
+    pub note: Option<RowNote>,
     /// A note row: the folder listed only its first entries.
     pub cut: bool,
 }
@@ -163,8 +170,8 @@ impl FilesUi {
                 };
                 let open = entry.kind == EntryKind::Dir && ui.expanded.contains(&path);
                 let note = match (open, ui.dirs.get(&path)) {
-                    (true, Some(Dir::Loading) | None) => Some("Loading".to_owned()),
-                    (true, Some(Dir::Failed(message))) => Some(message.clone()),
+                    (true, Some(Dir::Loading) | None) => Some(RowNote::Loading),
+                    (true, Some(Dir::Failed(message))) => Some(RowNote::Failed(message.clone())),
                     _ => None,
                 };
                 rows.push(Row {
@@ -184,7 +191,7 @@ impl FilesUi {
             if *truncated {
                 rows.push(Row {
                     path: format!("{dir}/…"),
-                    name: format!("Only the first {} entries are listed", files::MAX_ENTRIES),
+                    name: String::new(),
                     depth,
                     kind: EntryKind::File,
                     ignored: true,
@@ -419,7 +426,9 @@ impl State {
         };
         match outbox.grep(scope, query) {
             Some(id) => self.files.search.active = Some(id),
-            None => self.files.search.error = Some("Search isn't available on this connection.".into()),
+            None => {
+                self.files.search.error = Some(self.tr("Search isn't available on this connection.").into())
+            }
         }
     }
 
@@ -488,6 +497,7 @@ impl State {
     }
 
     fn files_replied(&mut self, pending: Pending, outcome: Result<&Reply, &RpcError>) {
+        let language = self.keys.remembered.language;
         let current = self.files.generation;
         match pending {
             Pending::List { generation, dir } if generation == current => {
@@ -498,7 +508,11 @@ impl State {
                         entries: entries.clone(),
                         truncated: *truncated,
                     },
-                    Ok(other) => Dir::Failed(format!("Unexpected answer: {other:?}")),
+                    Ok(other) => Dir::Failed(localized!(
+                        language,
+                        "Unexpected answer: {other:?}",
+                        "Respuesta inesperada: {other:?}"
+                    )),
                     Err(error) => Dir::Failed(error.message.clone()),
                 };
                 self.files.dirs.insert(dir, dir_state);
@@ -512,7 +526,11 @@ impl State {
                     Ok(Reply::Workspace(files::Reply::Content { file: content })) => {
                         viewer.loaded(content.clone(), &mut self.files.work);
                     }
-                    Ok(other) => viewer.failed(format!("Unexpected answer: {other:?}")),
+                    Ok(other) => viewer.failed(localized!(
+                        language,
+                        "Unexpected answer: {other:?}",
+                        "Respuesta inesperada: {other:?}"
+                    )),
                     Err(error) => viewer.failed(error.message.clone()),
                 }
             }
@@ -526,11 +544,24 @@ impl State {
                         let text = viewer.edit.take().map(|e| e.text.clone()).unwrap_or_default();
                         viewer.saved(text, hash.clone(), *size, &mut self.files.work);
                     }
-                    Ok(other) => viewer.save_error = Some(format!("Unexpected answer: {other:?}")),
+                    Ok(other) => {
+                        viewer.save_error = Some(localized!(
+                            language,
+                            "Unexpected answer: {other:?}",
+                            "Respuesta inesperada: {other:?}"
+                        ))
+                    }
                     Err(error) if error.code == ErrorCode::Conflict => {
                         viewer.save_error = Some(error.message.clone());
                     }
-                    Err(error) => viewer.save_error = Some(format!("Couldn't save: {}", error.message)),
+                    Err(error) => {
+                        viewer.save_error = Some(localized!(
+                            language,
+                            "Couldn't save: {}",
+                            "No se pudo guardar: {}",
+                            error.message
+                        ))
+                    }
                 }
             }
             Pending::Find { generation, query } if generation == current => match outcome {
@@ -553,7 +584,12 @@ impl State {
             }
             Pending::Open { generation } if generation == current => {
                 if let Err(error) = outcome {
-                    self.files.notice = Some(format!("Couldn't open it: {}", error.message));
+                    self.files.notice = Some(localized!(
+                        language,
+                        "Couldn't open it: {}",
+                        "No se pudo abrir: {}",
+                        error.message
+                    ));
                 }
             }
             // For a thread no longer shown.

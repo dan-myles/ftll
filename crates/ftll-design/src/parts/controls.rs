@@ -161,7 +161,7 @@ impl Button {
                     .w_full()
                     .h_full()
                     .center()
-                    .child(ellipsis(ink)),
+                    .child(ellipsis(ink).label(th.word("working"))),
             );
         }
         b
@@ -446,7 +446,7 @@ pub fn tab_fit(th: &Theme, names: &[&str], on: usize, width: f32) -> TabFit {
         };
     }
     let selected = names.get(on).map_or(0.0, |n| tab_width(th, n));
-    let mut used = more_width(th, "More");
+    let mut used = more_width(th, th.word("More"));
     if used + selected > width {
         return TabFit {
             shown: Vec::new(),
@@ -489,9 +489,9 @@ pub fn tabs_within(
     let fit = tab_fit(th, names, on, width);
     let more_tab = (!fit.hidden.is_empty()).then(|| {
         let (text_label, ink) = if fit.shown.is_empty() {
-            (names.get(on).copied().unwrap_or("More"), th.ink)
+            (names.get(on).copied().unwrap_or(th.word("More")), th.ink)
         } else {
-            ("More", th.ink2)
+            (th.word("More"), th.ink2)
         };
         let t = row()
             .key(format!("{key}-more"))
@@ -580,7 +580,7 @@ pub fn search_field(th: &Theme) -> El {
         row()
             .key("search")
             .role("button")
-            .label("Search or run")
+            .label(th.word("Search or run"))
             .hit()
             .w_full()
             .min_h(size::CONTROL)
@@ -592,7 +592,11 @@ pub fn search_field(th: &Theme) -> El {
         th.hover,
     )
     .child(glyph(Glyph::Search, th.ink3))
-    .child(line(th, "Search or run", text::UI).color(th.ink3).grow(1.0))
+    .child(
+        line(th, th.word("Search or run"), text::UI)
+            .color(th.ink3)
+            .grow(1.0),
+    )
     .child(key_cap(th, Keys::Text("⌘K")))
 }
 
@@ -619,9 +623,9 @@ pub fn picker(th: &Theme, label_text: &str) -> El {
 /// a quiet disc while there isn't, and a quiet disc with a square to stop a run.
 pub fn send_button(th: &Theme, running: bool, disabled: bool) -> El {
     if running {
-        send_disc(th, &icon::STOP, "Stop", false, true)
+        send_disc(th, &icon::STOP, th.word("Stop"), false, true)
     } else {
-        send_disc(th, &icon::ARROW_UP, "Send", disabled, false)
+        send_disc(th, &icon::ARROW_UP, th.word("Send"), disabled, false)
     }
 }
 

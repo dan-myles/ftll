@@ -3,6 +3,7 @@
 
 use super::Asked;
 use crate::app::State;
+use crate::i18n::Translate;
 use ftll_protocol::{Command, ProjectId, RequestId, ThreadId, swarm};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,7 +44,10 @@ impl State {
     pub(super) fn send_and_move(&mut self, fresh: bool) {
         let Some(view) = self.thread() else { return };
         if self.running() || self.composer.editing.is_some() {
-            self.notice = Some("Wait for the current turn or finish editing first.".into());
+            self.notice = Some(
+                self.tr("Wait for the current turn or finish editing first.")
+                    .into(),
+            );
             return;
         }
         let next = if fresh || view.items.is_empty() {
@@ -80,12 +84,17 @@ impl State {
             || super::popovers::parse_slash(text, self.composer_commands()).is_some()
             || !super::popovers::named_skills(text, self.composer_commands()).is_empty()
         {
-            self.notice = Some("Write a text-only prompt to compare models in separate worktrees.".into());
+            self.notice = Some(
+                self.tr("Write a text-only prompt to compare models in separate worktrees.")
+                    .into(),
+            );
             return false;
         }
         if self.composer.draft.text.len() > swarm::MAX_INPUT {
-            self.notice = Some(format!(
+            self.notice = Some(localized!(
+                self,
                 "A comparison prompt can contain up to {} bytes.",
+                "El mensaje de comparación admite hasta {} bytes.",
                 swarm::MAX_INPUT
             ));
             return false;
@@ -101,7 +110,10 @@ impl State {
             return;
         };
         if !self.hub_of(&project).is_some_and(|hub| hub.enabled) {
-            self.notice = Some("Start this project's swarm before comparing models.".into());
+            self.notice = Some(
+                self.tr("Start this project's swarm before comparing models.")
+                    .into(),
+            );
             return;
         }
         if !self.comparison_ready() {
@@ -120,7 +132,12 @@ impl State {
         } else if ids.len() < swarm::MAX_MODELS {
             ids.push(id);
         } else {
-            self.notice = Some(format!("Choose up to {} models.", swarm::MAX_MODELS));
+            self.notice = Some(localized!(
+                self,
+                "Choose up to {} models.",
+                "Elige hasta {} modelos.",
+                swarm::MAX_MODELS
+            ));
         }
     }
 

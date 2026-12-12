@@ -4,6 +4,7 @@
 //! when, and its review. Amber only for what waits on you: a review round past the cap, a question
 //! no agent was asked.
 
+use crate::i18n::Translate;
 use ftll_protocol::ProjectId;
 use ftll_protocol::hub::board::{
     BoardPage, LinkedArtifact, Post, PostKind, Sort, Tab, Task, TaskDetail, TaskRef, TaskStatus,
@@ -35,7 +36,7 @@ pub fn waiting(s: &State, th: &Theme) -> Option<El> {
         row()
             .key("board-waiting")
             .role("status")
-            .label("Something on the Board waits on you")
+            .label(th.tr("Something on the Board waits on you"))
             .ml(space::X2)
             .center_y()
             .child(parts::mark(th, Status::Waiting))
@@ -121,7 +122,7 @@ fn toolbar(s: &State, th: &Theme) -> El {
     let tab = parts::segmented_on(
         th,
         "board-view",
-        &["Tasks", "Posts"],
+        &[th.tr("Tasks"), th.tr("Posts")],
         usize::from(b.tab == Tab::Posts),
         |s: &mut State, i| s.board_tab(if i == 1 { Tab::Posts } else { Tab::Tasks }),
     );
@@ -130,7 +131,7 @@ fn toolbar(s: &State, th: &Theme) -> El {
         parts::segmented_on(
             th,
             "board-sort",
-            &["Priority", "Newest", "Updated"],
+            &[th.tr("Priority"), th.tr("Newest"), th.tr("Updated")],
             at,
             |s: &mut State, i| s.board_sort(Sort::ALL[i]),
         )
@@ -155,7 +156,7 @@ fn filters(s: &State, th: &Theme, page: &BoardPage) -> El {
                 pill(
                     th,
                     "board-status-all".into(),
-                    "All",
+                    th.tr("All"),
                     Some(all),
                     b.status.is_none(),
                 )
@@ -174,7 +175,7 @@ fn filters(s: &State, th: &Theme, page: &BoardPage) -> El {
                     pill(
                         th,
                         format!("board-status-{}", status.name()),
-                        status_word(status),
+                        th.tr(status_word(status)),
                         Some(n),
                         b.status == Some(status),
                     )
@@ -187,7 +188,7 @@ fn filters(s: &State, th: &Theme, page: &BoardPage) -> El {
                 pill(
                     th,
                     "board-channel-all".into(),
-                    "All channels",
+                    th.tr("All channels"),
                     None,
                     b.channel.is_none(),
                 )
@@ -213,13 +214,13 @@ fn filters(s: &State, th: &Theme, page: &BoardPage) -> El {
         row()
             .key("board-labels")
             .role("group")
-            .label("Labels")
+            .label(th.tr("Labels"))
             .w_full()
             .gap(space::X2)
             .flex_wrap()
             .center_y()
             .child(
-                text::line(th, "Labels", text::FIGURE)
+                text::line(th, th.tr("Labels"), text::FIGURE)
                     .color(th.ink3)
                     .mr(space::X1),
             )
@@ -246,7 +247,11 @@ fn filters(s: &State, th: &Theme, page: &BoardPage) -> El {
             row()
                 .key("board-status")
                 .role("group")
-                .label(if b.tab == Tab::Tasks { "Status" } else { "Channels" })
+                .label(if b.tab == Tab::Tasks {
+                    th.tr("Status")
+                } else {
+                    th.tr("Channels")
+                })
                 .w_full()
                 .gap(space::X2)
                 .flex_wrap()
@@ -257,6 +262,7 @@ fn filters(s: &State, th: &Theme, page: &BoardPage) -> El {
 
 fn task_row(th: &Theme, task: &Task, now: i64) -> El {
     let (status, word) = status_of(task);
+    let word = th.tr(word);
     let mut meta = vec![word.to_owned()];
     if let Some(lease) = &task.lease {
         let holder = if lease.title.is_empty() {
@@ -269,10 +275,16 @@ fn task_row(th: &Theme, task: &Task, now: i64) -> El {
     if let Some(review) = &task.review
         && task.status == TaskStatus::InReview
     {
-        meta.push(format!("round {} of {}", review.round, review.cap));
+        meta.push(localized!(
+            th,
+            "round {} of {}",
+            "ronda {} de {}",
+            review.round,
+            review.cap
+        ));
     }
     if task.priority < 2 {
-        meta.push(priority_word(task.priority).to_owned());
+        meta.push(th.tr(priority_word(task.priority)).to_owned());
     }
     if !task.labels.is_empty() {
         meta.push(task.labels.join(", "));
@@ -309,15 +321,15 @@ fn task_row(th: &Theme, task: &Task, now: i64) -> El {
 fn post_row(th: &Theme, post: &Post, now: i64) -> El {
     let first: String = post.body.lines().next().unwrap_or_default().to_owned();
     let mut meta = vec![
-        kind_word(post.kind).to_owned(),
+        th.tr(kind_word(post.kind)).to_owned(),
         post.author.clone(),
         format!("#{}", post.channel),
     ];
     if let Some(task) = post.task {
-        meta.push(format!("task #{task}"));
+        meta.push(localized!(th, "task #{task}", "tarea #{task}"));
     }
     if post.waiting {
-        meta.insert(0, "waits on you".into());
+        meta.insert(0, th.tr("waits on you").into());
     }
     board_row(
         th,
@@ -336,9 +348,9 @@ fn pager(th: &Theme, page: &BoardPage, shown: usize) -> El {
     let more = to < page.total;
     let back = page.view.offset > 0;
     let what = if page.view.tab == Tab::Tasks {
-        "tasks"
+        th.tr("tasks")
     } else {
-        "posts"
+        th.tr("posts")
     };
     row()
         .key("board-pager")
@@ -349,7 +361,12 @@ fn pager(th: &Theme, page: &BoardPage, shown: usize) -> El {
         .child(
             text::line(
                 th,
-                format!("{from}–{to} of {} {what}", fmt_count(page.total)),
+                localized!(
+                    th,
+                    "{from}–{to} of {} {what}",
+                    "{from}–{to} de {} {what}",
+                    fmt_count(page.total)
+                ),
                 text::FIGURE,
             )
             .key("board-range")
@@ -357,11 +374,11 @@ fn pager(th: &Theme, page: &BoardPage, shown: usize) -> El {
         )
         .child(el().grow(1.0))
         .children(back.then(|| {
-            theme::button(th, "board-prev", "Previous", Tone::Quiet)
+            theme::button(th, "board-prev", th.tr("Previous"), Tone::Quiet)
                 .on_press(|s: &mut State| s.board_page_step(false))
         }))
         .children(more.then(|| {
-            theme::button(th, "board-next", "Next", Tone::Secondary)
+            theme::button(th, "board-next", th.tr("Next"), Tone::Secondary)
                 .on_press(|s: &mut State| s.board_page_step(true))
         }))
 }
@@ -397,7 +414,7 @@ fn related(th: &Theme, key: &str, tasks: &[TaskRef]) -> Vec<El> {
                     &format!("{key}-{seq}"),
                     &title,
                     Some(status),
-                    text::clipped(th, status_word(t.status), text::FIGURE).color(th.ink3),
+                    text::clipped(th, th.tr(status_word(t.status)), text::FIGURE).color(th.ink3),
                     None,
                 )
                 .role("button")
@@ -426,13 +443,17 @@ fn linked_artifact(th: &Theme, a: &LinkedArtifact) -> El {
                     None,
                 )
                 .role("button")
-                .label(format!("Open the artifact {title}"))
+                .label(localized!(
+                    th,
+                    "Open the artifact {title}",
+                    "Abrir el artefacto {title}"
+                ))
                 .hit(),
                 th.hover,
             )
             .on_press(move |s: &mut State| s.board_open_artifact(slug.clone()))
         }
-        None => fact(th, &key, &a.slug, "Not published yet".into()),
+        None => fact(th, &key, &a.slug, th.tr("Not published yet").into()),
     }
 }
 
@@ -451,18 +472,24 @@ fn fact(th: &Theme, key: &str, title: &str, meta: String) -> El {
 fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
     let task = &d.task;
     let (status, word) = status_of(task);
+    let word = th.tr(word);
     let seq = task.seq;
     let mut facts = vec![
         word.to_owned(),
-        format!("{} priority", priority_word(task.priority)),
-        format!("added by {}", d.creator),
+        localized!(
+            th,
+            "{} priority",
+            "prioridad {}",
+            th.tr(priority_word(task.priority))
+        ),
+        localized!(th, "added by {}", "añadido por {}", d.creator),
     ];
     if !task.labels.is_empty() {
         facts.push(task.labels.join(", "));
     }
     let mut body: Vec<El> = vec![
         row().child(
-            theme::button(th, "board-back", "All tasks", Tone::Quiet)
+            theme::button(th, "board-back", th.tr("All tasks"), Tone::Quiet)
                 .on_press(|s: &mut State| s.board_open(None)),
         ),
         text::para(th, format!("#{} {}", task.seq, task.title), text::TITLE)
@@ -494,8 +521,7 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
             .child(
                 text::para(
                     th,
-                    format!(
-                        "It has had {} review rounds, its cap. Its worker wants one more, and only you can grant it.",
+                    localized!(th, "It has had {} review rounds, its cap. Its worker wants one more, and only you can grant it.", "Se alcanzó el límite de {} rondas de revisión. El agente pide una más y solo tú puedes autorizarla.",
                         review.round
                     ),
                     text::UI,
@@ -504,14 +530,14 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
             )
             .child(
                 row().gap(space::X2).child(
-                    theme::button(th, "board-grant", "Grant another round", Tone::Primary)
+                    theme::button(th, "board-grant", th.tr("Grant another round"), Tone::Primary)
                         .on_press(move |s: &mut State| s.board_grant(seq)),
                 ),
             ),
         );
     }
     body.push(if d.body.trim().is_empty() {
-        text::para(th, "No description.", text::READ)
+        text::para(th, th.tr("No description."), text::READ)
             .key("board-detail-body")
             .color(th.ink3)
     } else {
@@ -527,11 +553,11 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
         ))
     });
     let mut sections: Vec<El> = Vec::new();
-    sections.push(heading(th, "board-holder", &icon::BOT, "Lease", None));
+    sections.push(heading(th, "board-holder", &icon::BOT, th.tr("Lease"), None));
     sections.push(match &task.lease {
         Some(lease) => {
             let holder = if lease.title.is_empty() {
-                format!("Thread {}", lease.thread)
+                localized!(th, "Thread {}", "Hilo {}", lease.thread)
             } else {
                 lease.title.clone()
             };
@@ -540,17 +566,28 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
                 th,
                 "board-lease",
                 &holder,
-                format!("on {} · {left}m left on its lease", lease.machine),
+                localized!(
+                    th,
+                    "on {} · {left}m left on its lease",
+                    "en {} · quedan {left} min de reserva",
+                    lease.machine
+                ),
             )
         }
-        None => quiet(th, "No one holds it."),
+        None => quiet(th, th.tr("No one holds it.")),
     });
     if let Some(review) = &task.review {
-        sections.push(heading(th, "board-review", &icon::FILE_DIFF, "Review", None));
+        sections.push(heading(
+            th,
+            "board-review",
+            &icon::FILE_DIFF,
+            th.tr("Review"),
+            None,
+        ));
         sections.push(fact(
             th,
             "board-review-round",
-            &format!("Round {} of {}", review.round, review.cap),
+            &localized!(th, "Round {} of {}", "Ronda {} de {}", review.round, review.cap),
             [
                 review.branch.clone(),
                 review.head.as_ref().map(|h| h.chars().take(10).collect()),
@@ -561,18 +598,18 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
             .join(" · "),
         ));
         if let Some(pr) = &review.pr {
-            sections.push(fact(th, "board-review-pr", "Pull request", pr.clone()));
+            sections.push(fact(th, "board-review-pr", th.tr("Pull request"), pr.clone()));
         }
     }
     sections.push(heading(
         th,
         "board-deps",
         &icon::CLOCK,
-        "Depends on",
+        th.tr("Depends on"),
         Some(d.depends_on.len()),
     ));
     if d.depends_on.is_empty() {
-        sections.push(quiet(th, "Nothing."));
+        sections.push(quiet(th, th.tr("Nothing.")));
     }
     sections.extend(related(th, "board-dep", &d.depends_on));
     if !d.dependents.is_empty() {
@@ -580,7 +617,7 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
             th,
             "board-blocks",
             &icon::CLOCK,
-            "Waiting on it",
+            th.tr("Waiting on it"),
             Some(d.dependents.len()),
         ));
         sections.extend(related(th, "board-dependent", &d.dependents));
@@ -591,13 +628,19 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
             th,
             "board-artifacts",
             &icon::FILE_TEXT,
-            "Artifacts",
+            th.tr("Artifacts"),
             Some(d.artifacts.len()),
         ));
         sections.extend(d.artifacts.iter().map(|a| linked_artifact(th, a)));
     }
     if let Some(result) = d.result.as_ref().filter(|r| !r.trim().is_empty()) {
-        sections.push(heading(th, "board-result", &icon::BOT, "Last report", None));
+        sections.push(heading(
+            th,
+            "board-result",
+            &icon::BOT,
+            th.tr("Last report"),
+            None,
+        ));
         sections.push(
             text::para(th, result.clone(), text::READ)
                 .key("board-result-text")
@@ -608,11 +651,11 @@ fn detail(th: &Theme, d: &TaskDetail, now: i64) -> El {
     // A person moves it by hand: cancel what is open, reopen what settled.
     let actions = match task.status {
         TaskStatus::Done | TaskStatus::Cancelled => Some(
-            theme::button(th, "board-reopen", "Reopen", Tone::Secondary)
+            theme::button(th, "board-reopen", th.tr("Reopen"), Tone::Secondary)
                 .on_press(move |s: &mut State| s.board_set_status(seq, TaskStatus::Todo)),
         ),
         _ => Some(
-            theme::button(th, "board-cancel", "Cancel task", Tone::Quiet)
+            theme::button(th, "board-cancel", th.tr("Cancel task"), Tone::Quiet)
                 .on_press(move |s: &mut State| s.board_set_status(seq, TaskStatus::Cancelled)),
         ),
     };
@@ -633,11 +676,11 @@ fn empty(th: &Theme) -> El {
         72.0,
         // Dogfood follow-ups (F3): the design system's label in sentence case; it draws capitals
         // only when the user asks for them in Settings.
-        "Board",
-        "No tasks yet",
-        "The orchestrator breaks the goal into tasks here as it plans, and workers claim them. Ask it for a plan \
-         in the chat.",
-        theme::button(th, "board-to-chat", "Open the chat", Tone::Secondary).on_press(|s: &mut State| s.show_board(false)),
+        th.tr("Board"),
+        th.tr("No tasks yet"),
+        th.tr("The orchestrator breaks the goal into tasks here as it plans, and workers claim them. Ask it for a plan \
+         in the chat."),
+        theme::button(th, "board-to-chat", th.tr("Open the chat"), Tone::Secondary).on_press(|s: &mut State| s.show_board(false)),
     )
     .key("board-empty")
 }
@@ -651,53 +694,55 @@ pub fn view(s: &State, th: &Theme, _project: &ProjectId) -> El {
         _ => "board-column".to_owned(),
     };
     let content: Vec<El> = match s.board_page() {
-        None => vec![quiet(th, "Opening the Board.")],
+        None => vec![quiet(th, th.tr("Opening the Board."))],
         Some(page) if page.counts.is_empty() && page.view.tab == Tab::Tasks => vec![empty(th)],
-        Some(page) => match (&page.detail, s.hub.board.open) {
-            (Some(d), Some(open)) if d.task.seq == open && page.view.tab == Tab::Tasks => {
-                vec![detail(th, d, now)]
+        Some(page) => {
+            match (&page.detail, s.hub.board.open) {
+                (Some(d), Some(open)) if d.task.seq == open && page.view.tab == Tab::Tasks => {
+                    vec![detail(th, d, now)]
+                }
+                _ => {
+                    let rows: Vec<El> = match page.view.tab {
+                        // Motion (A1): a task or post the commander adds rises in; one that leaves the
+                        // view fades as the rest close up, and one that moves slides to its place.
+                        Tab::Tasks => page
+                            .tasks
+                            .iter()
+                            .map(|t| motion::enter(task_row(th, t, now)))
+                            .collect(),
+                        Tab::Posts => page
+                            .posts
+                            .iter()
+                            .map(|p| motion::enter(post_row(th, p, now)))
+                            .collect(),
+                    };
+                    let shown = rows.len();
+                    let list = if rows.is_empty() {
+                        quiet(
+                            th,
+                            if page.view.tab == Tab::Tasks {
+                                th.tr("No task matches these filters.")
+                            } else {
+                                th.tr("No posts yet. Agents post notes, decisions and questions here as they work.")
+                            },
+                        )
+                    } else {
+                        col().key("board-rows").w_full().children(rows)
+                    };
+                    vec![
+                        toolbar(s, th),
+                        filters(s, th, page),
+                        list,
+                        if shown > 0 { pager(th, page, shown) } else { el() },
+                    ]
+                }
             }
-            _ => {
-                let rows: Vec<El> = match page.view.tab {
-                    // Motion (A1): a task or post the commander adds rises in; one that leaves the
-                    // view fades as the rest close up, and one that moves slides to its place.
-                    Tab::Tasks => page
-                        .tasks
-                        .iter()
-                        .map(|t| motion::enter(task_row(th, t, now)))
-                        .collect(),
-                    Tab::Posts => page
-                        .posts
-                        .iter()
-                        .map(|p| motion::enter(post_row(th, p, now)))
-                        .collect(),
-                };
-                let shown = rows.len();
-                let list = if rows.is_empty() {
-                    quiet(
-                        th,
-                        if page.view.tab == Tab::Tasks {
-                            "No task matches these filters."
-                        } else {
-                            "No posts yet. Agents post notes, decisions and questions here as they work."
-                        },
-                    )
-                } else {
-                    col().key("board-rows").w_full().children(rows)
-                };
-                vec![
-                    toolbar(s, th),
-                    filters(s, th, page),
-                    list,
-                    if shown > 0 { pager(th, page, shown) } else { el() },
-                ]
-            }
-        },
+        }
     };
     col()
         .key("board")
         .role("region")
-        .label("Board")
+        .label(th.tr("Board"))
         .w_full()
         .grow(1.0)
         .shrink()

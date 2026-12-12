@@ -1,6 +1,7 @@
 //! Approval and question cards. Pending, a card offers its answers with their shortcuts; answered
 //! or expired, it shrinks to what happened.
 
+use crate::i18n::Translate;
 use ftll_protocol::{
     ApprovalDecision, ApprovalId, ApprovalKind, ItemStatus, Question, TurnItem, TurnItemBody,
 };
@@ -75,14 +76,16 @@ fn head(th: &Theme, subagent: Option<&str>) -> El {
         .gap(space::X2)
         .center_y()
         .child(parts::mark(th, Status::Waiting))
-        .child(text::line(th, "Waiting on you", text::UI).color(th.signal))
+        .child(text::line(th, th.tr("Waiting on you"), text::UI).color(th.signal))
         .child(row().grow(1.0))
         .children(subagent.map(|name| {
             row()
                 .gap(space::X1 + 2.0)
                 .center_y()
                 .child(icon::small(&icon::BOT, th.ink3))
-                .child(text::line(th, format!("from {name}"), text::FIGURE).color(th.ink3))
+                .child(
+                    text::line(th, localized!(th, "from {name}", "de {name}"), text::FIGURE).color(th.ink3),
+                )
         }))
 }
 
@@ -202,9 +205,9 @@ fn diff_view(th: &Theme, id: &ApprovalId, diff: &str, expanded: bool) -> El {
     }
     if lines.len() > DIFF_LINES {
         let label = if expanded {
-            "Show less".to_owned()
+            th.tr("Show less").to_owned()
         } else {
-            format!("Show all {} lines", lines.len())
+            localized!(th, "Show all {} lines", "Mostrar las {} líneas", lines.len())
         };
         let toggled = id.clone();
         view = view.child(
@@ -222,16 +225,30 @@ fn diff_view(th: &Theme, id: &ApprovalId, diff: &str, expanded: bool) -> El {
 }
 
 /// "Always allow" names what it allows and where it lasts: FTLL adds it to this thread's rules.
-fn always_label(action: &str, kind: ApprovalKind, always: &[String]) -> String {
+fn always_label(
+    language: crate::theme::Language,
+    action: &str,
+    kind: ApprovalKind,
+    always: &[String],
+) -> String {
     if always.iter().all(|pattern| pattern == "*") {
         let what = match kind {
-            ApprovalKind::Command => "commands".to_owned(),
-            ApprovalKind::FileEdit => "edits".to_owned(),
-            ApprovalKind::Other => format!("{action} requests"),
+            ApprovalKind::Command => language.tr("commands").to_owned(),
+            ApprovalKind::FileEdit => language.tr("edits").to_owned(),
+            ApprovalKind::Other => localized!(language, "{action} requests", "solicitudes de {action}"),
         };
-        format!("Always allow {what} in this thread")
+        localized!(
+            language,
+            "Always allow {what} in this thread",
+            "Permitir siempre {what} en este hilo"
+        )
     } else {
-        format!("Always allow {} in this thread", always.join(", "))
+        localized!(
+            language,
+            "Always allow {} in this thread",
+            "Permitir siempre {} en este hilo",
+            always.join(", ")
+        )
     }
 }
 
@@ -273,9 +290,12 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
     };
     if !pending {
         let (said, ok) = outcome(item.status, *decision);
+        let said = th.tr(said);
         let detail = match (kind, files.as_slice()) {
             (ApprovalKind::FileEdit, [one]) => one.clone(),
-            (ApprovalKind::FileEdit, [first, rest @ ..]) => format!("{first} and {} more", rest.len()),
+            (ApprovalKind::FileEdit, [first, rest @ ..]) => {
+                localized!(th, "{first} and {} more", "{first} y {} más", rest.len())
+            }
             _ => resources.first().cloned().unwrap_or_else(|| action.clone()),
         };
         return settled(
@@ -288,14 +308,19 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
         );
     }
     let ask_words = match kind {
-        ApprovalKind::Command if resources.len() > 1 => "Run these commands?".to_owned(),
-        ApprovalKind::Command => "Run this command?".to_owned(),
+        ApprovalKind::Command if resources.len() > 1 => th.tr("Run these commands?").to_owned(),
+        ApprovalKind::Command => th.tr("Run this command?").to_owned(),
         ApprovalKind::FileEdit => match files.as_slice() {
-            [_] => "Make this edit?".to_owned(),
-            _ => format!("Edit these {} files?", files.len()),
+            [_] => th.tr("Make this edit?").to_owned(),
+            _ => localized!(
+                th,
+                "Edit these {} files?",
+                "¿Editar estos {} archivos?",
+                files.len()
+            ),
         },
-        ApprovalKind::Other if action == WEB_SEND => "Send this web request?".to_owned(),
-        ApprovalKind::Other => format!("Use {action}?"),
+        ApprovalKind::Other if action == WEB_SEND => th.tr("Send this web request?").to_owned(),
+        ApprovalKind::Other => localized!(th, "Use {action}?", "¿Usar {action}?"),
     };
     // Shortcuts answer the oldest waiting request, so only its card shows them.
     let answers_keys = s.pending().next().is_some_and(|oldest| oldest.id == item.id);
@@ -340,10 +365,14 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
     };
     // What "Always" lets through, when it is narrower than everything of its kind.
     let scope = (!always.is_empty() && !always.iter().all(|p| p == "*")).then(|| {
-        text::clipped(th, format!("Always covers {}", always.join(", ")), text::FIGURE)
-            .key(format!("glob-note-{approval}"))
-            .color(th.ink3)
-            .shrink()
+        text::clipped(
+            th,
+            localized!(th, "Always covers {}", "Siempre incluye {}", always.join(", ")),
+            text::FIGURE,
+        )
+        .key(format!("glob-note-{approval}"))
+        .color(th.ink3)
+        .shrink()
     });
     let mut actions = row()
         .w_full()
@@ -355,7 +384,7 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
         .child(button(
             th,
             format!("decline-{approval}"),
-            "Deny",
+            th.tr("Deny"),
             answers_keys.then_some(keys::DENY),
             Tone::Quiet,
             on(ApprovalDecision::Reject),
@@ -365,21 +394,23 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
             button(
                 th,
                 format!("always-{approval}"),
-                "Always in this thread",
+                th.tr("Always in this thread"),
                 answers_keys.then_some(keys::ALWAYS),
                 Tone::Secondary,
                 on(ApprovalDecision::Always),
             )
-            .help(format!(
+            .help(localized!(
+                th,
                 "{}. * and ? match any text, quotes included.",
-                always_label(action, *kind, always)
+                "{}. * y ? coinciden con cualquier texto, incluidas las comillas.",
+                always_label(th.language, action, *kind, always)
             )),
         );
     }
     let actions = actions.child(button(
         th,
         format!("approve-{approval}"),
-        "Allow once",
+        th.tr("Allow once"),
         answers_keys.then_some(keys::ONCE),
         Tone::Primary,
         on(ApprovalDecision::Once),
@@ -483,7 +514,7 @@ fn pending_question(
                 .children(
                     question
                         .multiple
-                        .then(|| text::line(th, "pick any", text::FIGURE).color(th.ink3)),
+                        .then(|| text::line(th, th.tr("pick any"), text::FIGURE).color(th.ink3)),
                 ),
         )
         .children(asks.then(|| ask(th, question.question.clone()).pb(space::X1)));
@@ -513,12 +544,17 @@ fn pending_question(
                 // Spellcheck (U6)
                 .spellcheck(crate::settings::spellcheck(s))
                 .key(format!("typed-{id}-{index}"))
-                .label(format!("Your answer to {}", question.header))
+                .label(localized!(
+                    th,
+                    "Your answer to {}",
+                    "Tu respuesta a {}",
+                    question.header
+                ))
                 .placeholder(
                     if question.options.is_empty() {
-                        "Type your answer"
+                        th.tr("Type your answer")
                     } else {
-                        "Or type your own"
+                        th.tr("Or type your own")
                     },
                     th.ink3,
                 )
@@ -564,14 +600,18 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
                         format!(
                             "{}: {}",
                             q.header,
-                            if v.is_empty() { "no answer".to_owned() } else { v }
+                            if v.is_empty() {
+                                th.tr("no answer").to_owned()
+                            } else {
+                                v
+                            }
                         )
                     })
                     .collect();
-                ("Answered", true, given.join(" · "))
+                (th.tr("Answered"), true, given.join(" · "))
             }
-            (ItemStatus::Failed, None) => ("Expired, the agent stopped waiting", false, title.clone()),
-            _ => ("Dismissed", false, title.clone()),
+            (ItemStatus::Failed, None) => (th.tr("Expired, the agent stopped waiting"), false, title.clone()),
+            _ => (th.tr("Dismissed"), false, title.clone()),
         };
         return settled(
             th,
@@ -590,7 +630,9 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
         card = card.child(
             text::para(
                 th,
-                "The agent asked for something FTLL can't show yet. Dismiss it to let the agent go on.",
+                th.tr(
+                    "The agent asked for something FTLL can't show yet. Dismiss it to let the agent go on.",
+                ),
                 text::UI,
             )
             .color(th.ink2),
@@ -618,7 +660,7 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
         .child(button(
             th,
             format!("dismiss-{request}"),
-            "Dismiss",
+            th.tr("Dismiss"),
             None,
             Tone::Quiet,
             move |s: &mut State| s.dismiss_questions(dismiss.clone()),
@@ -629,8 +671,8 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
         let keys = (target && highlight.is_none()).then_some(keys::ONCE);
         let on = move |s: &mut State| s.submit_answers(submit.clone());
         let button = match keys {
-            Some(keys) => theme::button_keys(th, &key, "Submit", Tone::Primary, keys),
-            None => theme::button(th, &key, "Submit", Tone::Primary),
+            Some(keys) => theme::button_keys(th, &key, th.tr("Submit"), Tone::Primary, keys),
+            None => theme::button(th, &key, th.tr("Submit"), Tone::Primary),
         }
         .disabled(!s.can_submit(request))
         .on_press(on);
@@ -649,11 +691,21 @@ mod tests {
     #[test]
     fn always_says_what_it_allows_and_that_it_lasts_for_the_thread() {
         assert_eq!(
-            always_label("edit", ApprovalKind::FileEdit, &["*".into()]),
+            always_label(
+                crate::theme::Language::English,
+                "edit",
+                ApprovalKind::FileEdit,
+                &["*".into()]
+            ),
             "Always allow edits in this thread"
         );
         assert_eq!(
-            always_label("shell", ApprovalKind::Command, &["git push *".into()]),
+            always_label(
+                crate::theme::Language::English,
+                "shell",
+                ApprovalKind::Command,
+                &["git push *".into()]
+            ),
             "Always allow git push * in this thread"
         );
     }

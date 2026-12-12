@@ -18,6 +18,7 @@
 //!
 //! Every answer is bound to the request (and thread) that asked; any other is dropped.
 
+use crate::i18n::Translate;
 pub mod keys;
 pub mod review;
 pub mod scenes;
@@ -232,7 +233,7 @@ impl State {
         let Some(thread) = self.selected.clone() else {
             return;
         };
-        self.scripts.said = Some("Pulling".into());
+        self.scripts.said = Some(self.tr("Pulling").into());
         if let Some(request) = self.send_repo(repo::Command::GitPull {
             thread: thread.clone(),
         }) {
@@ -378,7 +379,10 @@ impl State {
             .and_then(|view| view.items.iter().find(|i| i.id == item))
             .and_then(|i| i.run.clone());
         let Some(run) = run else {
-            self.transcript.toast = Some("This message started no turn whose files can go back".into());
+            self.transcript.toast = Some(
+                self.tr("This message started no turn whose files can go back")
+                    .into(),
+            );
             return;
         };
         self.review_restore(run);
@@ -399,7 +403,9 @@ impl State {
         });
         match run {
             Some(run) => self.review_restore(run),
-            None => self.transcript.toast = Some("This thread has no finished turn to restore".into()),
+            None => {
+                self.transcript.toast = Some(self.tr("This thread has no finished turn to restore").into())
+            }
         }
     }
 
@@ -416,7 +422,7 @@ impl State {
         });
         match found {
             Some((thread, kept)) => self.undo_restore(thread, kept),
-            None => self.transcript.toast = Some("This thread has no restore to undo".into()),
+            None => self.transcript.toast = Some(self.tr("This thread has no restore to undo").into()),
         }
     }
 
@@ -473,6 +479,7 @@ impl State {
     }
 
     fn scripts_replied(&mut self, request: &RequestId, reply: &Reply) {
+        let language = self.keys.remembered.language;
         let ui = &mut self.scripts;
         if ui.listing.as_ref().is_some_and(|(r, _)| r == request) {
             let (_, thread) = ui.listing.take().expect("checked");
@@ -493,14 +500,16 @@ impl State {
                 }
                 Some(repo::Reply::Pulled { pulled }) => {
                     ui.said = Some(if pulled.changed() {
-                        format!(
+                        localized!(
+                            language,
                             "Pulled {}: {} to {}",
+                            "Se actualizó {} de {} a {}",
                             pulled.branch,
                             short(&pulled.before),
                             short(&pulled.after)
                         )
                     } else {
-                        format!("{} is up to date", pulled.branch)
+                        localized!(language, "{} is up to date", "{} está al día", pulled.branch)
                     });
                 }
                 _ => {}
@@ -556,9 +565,11 @@ impl State {
             ui.undoing = None;
             if let Some(repo::Reply::Restored { restored }) = repo_reply(reply) {
                 let n = restored.files;
-                self.transcript.toast = Some(format!(
+                self.transcript.toast = Some(localized!(
+                    language,
                     "Undid the restore: {n} {} back",
-                    if n == 1 { "file" } else { "files" }
+                    "Restauración deshecha: {n} {} recuperados",
+                    language.tr(if n == 1 { "file" } else { "files" })
                 ));
             }
             return;
@@ -578,8 +589,12 @@ impl State {
                     _ => None,
                 });
                 if let Some(n) = restored {
-                    self.transcript.toast =
-                        Some(format!("Restored {n} {}", if n == 1 { "file" } else { "files" }));
+                    self.transcript.toast = Some(localized!(
+                        language,
+                        "Restored {n} {}",
+                        "Se restauraron {n} {}",
+                        language.tr(if n == 1 { "file" } else { "files" })
+                    ));
                 }
                 self.scripts.restore = None;
                 // Rewind with files (U6): the files are back; now the conversation.

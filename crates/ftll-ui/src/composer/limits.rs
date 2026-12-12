@@ -4,6 +4,7 @@
 //! resets, and a thread whose run failed on it can be set to resume then: its machine keeps the
 //! time and resumes it, also with no app open (`thread.resume_at`).
 
+use crate::i18n::Translate;
 use ftll_client::Update;
 use ftll_protocol::composer::UsageLimits;
 use ftll_protocol::{Command, Event, EventRecord, Millis, ProjectId, StreamItem, ThreadId, ThreadStatus};
@@ -133,10 +134,15 @@ pub fn meter(s: &State, th: &Theme) -> Option<El> {
     let now = s.sidebar.now();
     let resets = meter
         .resets_at
-        .map(|at| crate::hub::automation::view::until(now, at));
+        .map(|at| crate::hub::automation::view::until(th, now, at));
     let words = match (&resets, meter.limited) {
-        (Some(when), true) => format!("{} limit reached, resets {when}", meter.label),
-        (None, true) => format!("{} limit reached", meter.label),
+        (Some(when), true) => localized!(
+            th,
+            "{} limit reached, resets {when}",
+            "Se alcanzó el límite de {}. Se restablece {when}",
+            meter.label
+        ),
+        (None, true) => localized!(th, "{} limit reached", "Se alcanzó el límite de {}", meter.label),
         (_, false) => format!("{} {:.0}% used", meter.label, meter.percent),
     };
     let all: Vec<String> = limits
@@ -167,8 +173,13 @@ pub fn meter(s: &State, th: &Theme) -> Option<El> {
             .and_then(|t| s.store.shell.thread(t))
             .and_then(crate::sidebar::threads::resumes_at);
         let label = match armed {
-            Some(at) => format!("Resumes at {}", crate::sidebar::threads::clock(at)),
-            None => "Resume when it resets".to_owned(),
+            Some(at) => localized!(
+                th,
+                "Resumes at {}",
+                "Se reanudará a las {}",
+                crate::sidebar::threads::clock(at)
+            ),
+            None => th.tr("Resume when it resets").to_owned(),
         };
         out = out.child(
             super::chip(th, "resume-at-reset", &label).on_press(|s: &mut State| s.toggle_resume_at_reset()),

@@ -2,6 +2,7 @@
 //! and keys to move through them. Until the daemon answers a query, title matches the client
 //! already has stand in, so typing never waits on the network.
 
+use crate::i18n::Translate;
 use ftll_protocol::{Command, RequestId, SearchHit, Shelf};
 use rune::{El, Key, KeyEvent, Tx, col, row, text_input};
 
@@ -138,8 +139,8 @@ pub fn field(s: &State, th: &Theme) -> El {
     .child(
         text_input(&s.sidebar.search.query, th.text(text::UI))
             .key("sidebar-search")
-            .label("Search threads")
-            .placeholder("Search", th.ink)
+            .label(th.tr("Search threads"))
+            .placeholder(th.tr("Search"), th.ink)
             .color(th.ink)
             .single_line()
             .grow(1.0)
@@ -164,9 +165,9 @@ pub fn view(s: &State, th: &Theme) -> El {
             text::line(
                 th,
                 if waiting {
-                    "Searching…"
+                    th.tr("Searching…")
                 } else {
-                    "No threads match."
+                    th.tr("No threads match.")
                 },
                 text::UI,
             )

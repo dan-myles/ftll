@@ -9,6 +9,7 @@
 //! finding FTLL can fix itself has the fix beside it (OpenCode, through U6's install), and the
 //! machine is checked again once the fix is done.
 
+use crate::i18n::Translate;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ftll_client::Update;
@@ -169,7 +170,7 @@ fn mark(verdict: Verdict) -> Status {
 }
 
 /// How the findings came out, in a few words: "8 fine, 1 to know about".
-fn tally(findings: &[Finding]) -> String {
+fn tally(th: &Theme, findings: &[Finding]) -> String {
     let count = |verdict| findings.iter().filter(|f| f.verdict == verdict).count();
     let parts = [
         (count(Verdict::Fail), "failed"),
@@ -179,10 +180,10 @@ fn tally(findings: &[Finding]) -> String {
     let said: Vec<String> = parts
         .into_iter()
         .filter(|(n, _)| *n > 0)
-        .map(|(n, what)| format!("{n} {what}"))
+        .map(|(n, what)| format!("{n} {}", th.tr(what)))
         .collect();
     if said.is_empty() {
-        "Nothing to report.".into()
+        th.tr("Nothing to report.").into()
     } else {
         format!("{}.", said.join(", "))
     }
@@ -194,11 +195,25 @@ fn fix_button(s: &State, th: &Theme, machine: &MachineId, i: usize, fix: &Remedy
     match fix {
         Remedy::InstallOpencode { version } => {
             if s.machines.installing.contains(machine) {
-                return theme::button(th, &key, &format!("Installing OpenCode {version}"), Tone::Quiet)
-                    .disabled(true);
+                return theme::button(
+                    th,
+                    &key,
+                    &localized!(
+                        th,
+                        "Installing OpenCode {version}",
+                        "Instalando OpenCode {version}"
+                    ),
+                    Tone::Quiet,
+                )
+                .disabled(true);
             }
             let (id, fix) = (machine.clone(), fix.clone());
-            let button = theme::button(th, &key, &format!("Install OpenCode {version}"), Tone::Secondary);
+            let button = theme::button(
+                th,
+                &key,
+                &localized!(th, "Install OpenCode {version}", "Instalar OpenCode {version}"),
+                Tone::Secondary,
+            );
             if online && !s.settings.diagnostics.checking(machine) {
                 button.on_press(move |s: &mut State| s.fix_finding(id.clone(), fix.clone()))
             } else {
@@ -252,12 +267,12 @@ fn control(s: &State, th: &Theme, machine: &MachineId, online: bool) -> El {
         row()
             .h(space::X8)
             .center_y()
-            .child(parts::state(th, Status::Running, "Checking"))
+            .child(parts::state(th, Status::Running, th.tr("Checking")))
     } else {
         let label = if s.settings.diagnostics.found.contains_key(machine) {
-            "Check again"
+            th.tr("Check again")
         } else {
-            "Check"
+            th.tr("Check")
         };
         let id = machine.clone();
         let button = theme::button(th, &format!("diagnose-{machine}"), label, Tone::Secondary);
@@ -281,24 +296,27 @@ fn machine_card(s: &State, th: &Theme, machine: &MachineId, online: bool) -> El 
     let found = diagnostics.found.get(machine);
     let (title, about) = match (found, diagnostics.errors.get(machine)) {
         (_, Some(error)) => (
-            "The check didn't run".to_owned(),
+            th.tr("The check didn't run").to_owned(),
             format!("{}.", error.trim_end_matches('.')),
         ),
         (Some(found), None) => (
             match s.sidebar.clock {
-                Some(now) => format!(
+                Some(now) => localized!(
+                    th,
                     "Checked {}",
-                    super::backups::when(Some(now), found.at).to_lowercase()
+                    "Se comprobó {}",
+                    super::backups::when(th.language, Some(now), found.at).to_lowercase()
                 ),
-                None => "Checked".to_owned(),
+                None => th.tr("Checked").to_owned(),
             },
-            tally(&found.findings),
+            tally(th, &found.findings),
         ),
         (None, None) if !online => (
-            "Offline".to_owned(),
-            "Its checks run on it, so they wait until it's back.".to_owned(),
+            th.tr("Offline").to_owned(),
+            th.tr("Its checks run on it, so they wait until it's back.")
+                .to_owned(),
         ),
-        (None, None) => ("Not checked yet".to_owned(), String::new()),
+        (None, None) => (th.tr("Not checked yet").to_owned(), String::new()),
     };
     let mut rows = vec![
         action_row(th, &title, &about, control(s, th, machine, online))
@@ -330,7 +348,7 @@ fn machine_card(s: &State, th: &Theme, machine: &MachineId, online: bool) -> El 
                             .pt(space::X1)
                             .gap(space::X3)
                             .child(el().w(size::MARK))
-                            .child(text::line(th, "To know about", text::UI_STRONG).color(th.ink3)),
+                            .child(text::line(th, th.tr("To know about"), text::UI_STRONG).color(th.ink3)),
                     )
                     .children(notes),
             );
@@ -351,7 +369,7 @@ pub fn page(s: &State, th: &Theme, export: Vec<El>) -> Vec<El> {
         .collect();
     out.push(card(
         th,
-        "Usage data",
+        th.tr("Usage data"),
         vec![
             col()
                 .key("diagnostics-telemetry")
@@ -359,11 +377,11 @@ pub fn page(s: &State, th: &Theme, export: Vec<El>) -> Vec<El> {
                 .px(space::X5)
                 .py(space::X4)
                 .gap(space::X1)
-                .child(text::line(th, "Local export is off by default", text::UI_STRONG).color(th.ink))
+                .child(text::line(th, th.tr("Local export is off by default"), text::UI_STRONG).color(th.ink))
                 .child(
                     text::para(
                         th,
-                        "FTLL has no hosted telemetry. DO_NOT_TRACK=1 or OTEL_SDK_DISABLED=true on the commander disables local export too.",
+                        th.tr("FTLL has no hosted telemetry. DO_NOT_TRACK=1 or OTEL_SDK_DISABLED=true on the commander disables local export too."),
                         text::UI,
                     )
                     .color(th.ink3),

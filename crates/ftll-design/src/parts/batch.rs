@@ -67,13 +67,21 @@ pub fn batch(th: &Theme, b: Batch) -> El {
         .center_y()
         .child(mark(th, state))
         .child(text::clipped(th, b.title, text::UI_STRONG).color(th.ink).shrink());
+    let spanish = th.language == crate::theme::Language::Spanish;
     let grid = row()
         .key("batch-grid")
         .role("img")
-        .label(format!(
-            "{done} done, {failed} failed, {} working",
-            n - done - failed - canceled
-        ))
+        .label(if spanish {
+            format!(
+                "{done} completados, {failed} con error, {} en curso",
+                n - done - failed - canceled
+            )
+        } else {
+            format!(
+                "{done} done, {failed} failed, {} working",
+                n - done - failed - canceled
+            )
+        })
         .w_full()
         .flex_wrap()
         .gap(space::X1)
@@ -105,14 +113,25 @@ pub fn batch(th: &Theme, b: Batch) -> El {
     // Settling keeps the card's shape: the tally becomes the summary in place, so the layout
     // around it doesn't move.
     let foot = if settled {
-        let words = match (failed, canceled) {
-            (0, 0) => format!("{n} agents · all done · {}", b.elapsed),
-            (f, 0) => format!("{n} agents · {done} done · {f} failed · {}", b.elapsed),
-            (0, c) => format!("{n} agents · {done} done · {c} canceled · {}", b.elapsed),
-            (f, c) => format!(
-                "{n} agents · {done} done · {f} failed · {c} canceled · {}",
-                b.elapsed
-            ),
+        let words = if spanish {
+            let mut words = format!("{n} agentes · {done} completados");
+            if failed > 0 {
+                words.push_str(&format!(" · {failed} con error"));
+            }
+            if canceled > 0 {
+                words.push_str(&format!(" · {canceled} cancelados"));
+            }
+            format!("{words} · {}", b.elapsed)
+        } else {
+            match (failed, canceled) {
+                (0, 0) => format!("{n} agents · all done · {}", b.elapsed),
+                (f, 0) => format!("{n} agents · {done} done · {f} failed · {}", b.elapsed),
+                (0, c) => format!("{n} agents · {done} done · {c} canceled · {}", b.elapsed),
+                (f, c) => format!(
+                    "{n} agents · {done} done · {f} failed · {c} canceled · {}",
+                    b.elapsed
+                ),
+            }
         };
         motion::swap(
             "batch-foot",
@@ -137,7 +156,14 @@ pub fn batch(th: &Theme, b: Batch) -> El {
                     text::FIGURE,
                     th.ink2,
                 ))
-                .child(line(th, format!("of {n} landed"), text::FIGURE).color(th.ink3)),
+                .child(
+                    line(
+                        th,
+                        format!("{} {n} {}", th.word("of"), th.word("landed")),
+                        text::FIGURE,
+                    )
+                    .color(th.ink3),
+                ),
         )
     };
     let body = vec![foot, col().key("batch-feed").w_full().children(feed)];

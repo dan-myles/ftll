@@ -3,6 +3,7 @@
 //! a report. Start sends `swarm.launch` under an id made here; the batch's view opens once the
 //! commander's stream has it.
 
+use crate::i18n::Translate;
 use ftll_client::Update;
 use ftll_protocol::swarm::{self as wire, BatchId, Collect, ItemSpec, Owner, Placement, Retry};
 use ftll_protocol::{Command, ProjectId, Reply, RequestId};
@@ -168,6 +169,7 @@ impl State {
 
     /// Sends the launch. Its view opens once the stream has it.
     pub fn start_submit(&mut self) {
+        let language = self.keys.remembered.language;
         let now = self.sidebar.now();
         let Some(start) = self.hub.batches.start.as_mut() else {
             return;
@@ -176,7 +178,7 @@ impl State {
             return;
         }
         let Some((project, owner)) = start.owner.clone() else {
-            start.error = Some("Start a swarm first: a batch belongs to one.".into());
+            start.error = Some(language.tr("Start a swarm first: a batch belongs to one.").into());
             return;
         };
         let title = start.title.text.trim().to_owned();
@@ -277,19 +279,24 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         .key("batch-start-form")
         .w(480.0)
         .gap(space::X4)
-        .child(text::para(th, "Start a batch", text::TITLE).color(th.ink))
+        .child(text::para(th, th.tr("Start a batch"), text::TITLE).color(th.ink))
         .child(
             text::para(
                 th,
-                "One ask, many agents. Each item gets its own thread, placed on a machine with room, and the \
-                 swarm hears once when they have all landed.",
+                th.tr("One ask, many agents. Each item gets its own thread, placed on a machine with room, and the \
+                 swarm hears once when they have all landed."),
                 text::READ,
             )
             .color(th.ink2),
         );
     // Which swarm: the app's segmented control, the picked one lit.
     let picks = if owners.is_empty() {
-        text::para(th, "No swarm yet. Start one from a project's menu.", text::UI).color(th.ink3)
+        text::para(
+            th,
+            th.tr("No swarm yet. Start one from a project's menu."),
+            text::UI,
+        )
+        .color(th.ink3)
     } else {
         let names: Vec<&str> = owners.iter().map(|(_, _, name)| name.as_str()).collect();
         let on = owners
@@ -309,20 +316,20 @@ fn body(s: &State, th: &Theme) -> Option<El> {
             col()
                 .w_full()
                 .gap(space::X2)
-                .child(label(th, "Swarm"))
+                .child(label(th, th.tr("Swarm")))
                 .child(picks),
         )
         .child(
             col()
                 .w_full()
                 .gap(space::X2)
-                .child(label(th, "Title"))
+                .child(label(th, th.tr("Title")))
                 .child(field(
                     th,
                     &start.title,
                     "batch-start-title",
-                    "Title",
-                    "Move crates to edition 2024",
+                    th.tr("Title"),
+                    th.tr("Move crates to edition 2024"),
                     |s| &mut s.hub.batches.start.as_mut().expect("the sheet is open").title,
                 )),
         )
@@ -330,18 +337,18 @@ fn body(s: &State, th: &Theme) -> Option<El> {
             col()
                 .w_full()
                 .gap(space::X2)
-                .child(label(th, "Ask each agent"))
+                .child(label(th, th.tr("Ask each agent")))
                 .child(field(
                     th,
                     &start.brief,
                     "batch-start-brief",
-                    "Ask each agent",
-                    "Move {key} to edition 2024 and fix what breaks",
+                    th.tr("Ask each agent"),
+                    th.tr("Move {key} to edition 2024 and fix what breaks"),
                     |s| &mut s.hub.batches.start.as_mut().expect("the sheet is open").brief,
                 ))
                 .child(label(
                     th,
-                    "{key} becomes each item's name. Write an item as name: text to fill {input}.",
+                    th.tr("{key} becomes each item's name. Write an item as name: text to fill {input}."),
                 )),
         )
         .child(
@@ -351,21 +358,27 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                 .child(label(
                     th,
                     &match items {
-                        0 => "Items".to_owned(),
-                        1 if start.collect == Collect::Review => "Items · 1 agent and 1 reviewer".to_owned(),
-                        n if start.collect == Collect::Review => {
-                            format!("Items · {n} agents and up to {n} reviewers")
+                        0 => th.tr("Items").to_owned(),
+                        1 if start.collect == Collect::Review => {
+                            th.tr("Items · 1 agent and 1 reviewer").to_owned()
                         }
-                        1 => "Items · 1 agent".to_owned(),
-                        n => format!("Items · {n} agents"),
+                        n if start.collect == Collect::Review => {
+                            localized!(
+                                th,
+                                "Items · {n} agents and up to {n} reviewers",
+                                "Elementos · {n} agentes y hasta {n} revisores"
+                            )
+                        }
+                        1 => th.tr("Items · 1 agent").to_owned(),
+                        n => localized!(th, "Items · {n} agents", "Elementos · {n} agentes"),
                     },
                 ))
                 .child(field(
                     th,
                     &start.items,
                     "batch-start-items",
-                    "Items",
-                    "ftll-store, ftll-link, ftll-mcp: with its tests",
+                    th.tr("Items"),
+                    th.tr("ftll-store, ftll-link, ftll-mcp: with its tests"),
                     |s| &mut s.hub.batches.start.as_mut().expect("the sheet is open").items,
                 )),
         );
@@ -385,8 +398,18 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         row()
             .w_full()
             .gap(space::X6)
-            .child(col().gap(space::X2).child(label(th, "At once")).child(at_once))
-            .child(col().gap(space::X2).child(label(th, "Tries each")).child(tried)),
+            .child(
+                col()
+                    .gap(space::X2)
+                    .child(label(th, th.tr("At once")))
+                    .child(at_once),
+            )
+            .child(
+                col()
+                    .gap(space::X2)
+                    .child(label(th, th.tr("Tries each")))
+                    .child(tried),
+            ),
     );
     let (selected, help) = match start.collect {
         Collect::None => (0, "Show progress and final counts only."),
@@ -400,21 +423,21 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         col()
             .w_full()
             .gap(space::X2)
-            .child(label(th, "Results"))
+            .child(label(th, th.tr("Results")))
             .child(parts::segmented_with(
                 th,
                 "batch-collect",
-                &["Counts", "Report", "Review"],
+                &[th.tr("Counts"), th.tr("Report"), th.tr("Review")],
                 selected,
                 |s: &mut State, i| s.start_collect([Collect::None, Collect::Report, Collect::Review][i]),
             ))
             .child(motion::screen(
-                text::para(th, help, text::UI)
+                text::para(th, th.tr(help), text::UI)
                     .key(format!("batch-help-{selected}"))
                     .color(th.ink2),
             )),
     );
-    let go = parts::Button::new("Start batch")
+    let go = parts::Button::new(th.tr("Start batch"))
         .tone(Tone::Primary)
         .look(if start.sent.is_some() {
             Look::Busy
@@ -438,8 +461,14 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                     )
                 }))
                 .child(
-                    theme::button_keys(th, "batch-start-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
-                        .on_press(State::close_start_batch),
+                    theme::button_keys(
+                        th,
+                        "batch-start-cancel",
+                        th.tr("Cancel"),
+                        Tone::Quiet,
+                        Keys::Text("esc"),
+                    )
+                    .on_press(State::close_start_batch),
                 )
                 .child(go),
         ),

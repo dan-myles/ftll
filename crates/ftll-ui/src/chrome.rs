@@ -1,6 +1,7 @@
 //! The title bar keeps history and New thread over navigation. Tabs replace
 //! the thread title when the sidebar closes.
 
+use crate::i18n::Translate;
 use rune::{El, el, row};
 
 use crate::app::State;
@@ -9,11 +10,11 @@ use crate::theme::{Theme, icon, parts, size, space};
 
 /// The bar, `window` points big.
 pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
-    let back = parts::icon_button(th, &icon::CHEVRON_LEFT, "Back")
+    let back = parts::icon_button(th, &icon::CHEVRON_LEFT, th.tr("Back"))
         .key("history-back")
         .disabled(s.sidebar.back.is_empty())
         .on_press(State::go_back);
-    let forward = parts::icon_button(th, &icon::CHEVRON_RIGHT, "Forward")
+    let forward = parts::icon_button(th, &icon::CHEVRON_RIGHT, th.tr("Forward"))
         .key("history-forward")
         .disabled(s.sidebar.forward.is_empty())
         .on_press(State::go_forward);
@@ -46,7 +47,7 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
         bar = bar
             .child(
                 left.w(open_width).child(el().grow(1.0)).child(
-                    parts::icon_button(th, &icon::SQUARE_PEN, "New thread")
+                    parts::icon_button(th, &icon::SQUARE_PEN, th.tr("New thread"))
                         .key("brand-new-thread")
                         .mr(space::X3)
                         .on_press(|s: &mut State| s.new_thread_here()),

@@ -1,6 +1,7 @@
 //! Files and images waiting to go with the next message: pasted, dropped or picked. Their bytes
 //! are read by `ftll_client::Device`, never here; a long paste becomes a text file.
 
+use crate::i18n::Translate;
 use std::path::PathBuf;
 
 use bytes::Bytes;
@@ -100,22 +101,28 @@ impl State {
     /// message's limits. Checked before anything is copied.
     pub(crate) fn room_for(&self, bytes: usize, more: usize) -> Result<(), String> {
         if bytes > MAX_ATTACHMENT_BYTES {
-            return Err(format!(
+            return Err(localized!(
+                self,
                 "it's {} MB; one attachment can be at most {} MB",
+                "ocupa {} MB. Cada archivo admite hasta {} MB",
                 megabytes(bytes),
                 megabytes(MAX_ATTACHMENT_BYTES)
             ));
         }
         let count = self.composer.attachments.len() + self.composer.reading.len() + more;
         if count > MAX_ATTACHMENTS {
-            return Err(format!(
-                "a message can carry at most {MAX_ATTACHMENTS} attachments"
+            return Err(localized!(
+                self,
+                "a message can carry at most {MAX_ATTACHMENTS} attachments",
+                "un mensaje admite hasta {MAX_ATTACHMENTS} archivos"
             ));
         }
         let total = self.attached_bytes();
         if total + bytes > MAX_MESSAGE_BYTES {
-            return Err(format!(
+            return Err(localized!(
+                self,
                 "the attachments would come to {} MB; a message can carry at most {} MB",
+                "los archivos sumarían {} MB. El límite por mensaje es de {} MB",
                 megabytes(total + bytes),
                 megabytes(MAX_MESSAGE_BYTES)
             ));
@@ -125,8 +132,10 @@ impl State {
             && !self.composer.reading.is_empty()
             && !budget.claim(bytes)
         {
-            return Err(format!(
+            return Err(localized!(
+                self,
                 "files still being read leave room for only {} MB more",
+                "los archivos en lectura solo dejan {} MB libres",
                 megabytes(budget.left())
             ));
         }
@@ -158,11 +167,15 @@ impl State {
     /// draft it was attached to is still the one in the field.
     pub fn attach_paths(&mut self, paths: &[PathBuf]) {
         let Some(device) = self.device.clone() else {
-            self.notice = Some("Attaching files needs the desktop app.".into());
+            self.notice = Some(self.tr("Attaching files needs the desktop app.").into());
             return;
         };
         if let Err(why) = self.room_for(0, paths.len()) {
-            self.notice = Some(format!("Couldn't attach: {why}"));
+            self.notice = Some(localized!(
+                self,
+                "Couldn't attach: {why}",
+                "No se pudo adjuntar: {why}"
+            ));
             return;
         }
         let budget = self.read_budget();
@@ -197,7 +210,11 @@ impl State {
     pub fn paste(&mut self, content: &ClipboardContent) -> bool {
         if let Some(image) = content.image() {
             if let Err(why) = self.room_for(image.png().len(), 1) {
-                self.notice = Some(format!("Couldn't attach the pasted image: {why}"));
+                self.notice = Some(localized!(
+                    self,
+                    "Couldn't attach the pasted image: {why}",
+                    "No se pudo adjuntar la imagen pegada: {why}"
+                ));
                 return true;
             }
             let id = self.composer.next_id();
@@ -218,7 +235,11 @@ impl State {
         let pasted = content.text();
         if pasted.len() >= LONG_PASTE_BYTES {
             if let Err(why) = self.room_for(pasted.len(), 1) {
-                self.notice = Some(format!("Couldn't attach the pasted text: {why}"));
+                self.notice = Some(localized!(
+                    self,
+                    "Couldn't attach the pasted text: {why}",
+                    "No se pudo adjuntar el texto pegado: {why}"
+                ));
                 return true;
             }
             let id = self.composer.next_id();
@@ -237,11 +258,12 @@ impl State {
 
 /// The attach button: a native picker for files and folders.
 pub fn attach_button(th: &Theme) -> El {
+    let language = th.language;
     motion::hover(
         row()
             .key("attach")
             .role("button")
-            .label("Attach files")
+            .label(language.tr("Attach files"))
             .hit()
             .focusable(true)
             .size(size::PILL, size::PILL)
@@ -250,9 +272,9 @@ pub fn attach_button(th: &Theme) -> El {
         th.hover,
     )
     .child(parts::glyph(parts::Glyph::Paperclip, th.ink2))
-    .on_press_tx(|_: &mut State, tx: &mut Tx| {
+    .on_press_tx(move |_: &mut State, tx: &mut Tx| {
         let options = FileDialogOptions {
-            title: "Attach files".into(),
+            title: language.tr("Attach files").into(),
             ..FileDialogOptions::default()
         }
         .allow_directories(true);
@@ -284,10 +306,10 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
         .gap(space::X1);
     for pending in &s.composer.attachments {
         let kind = match pending.kind {
-            AttachmentKind::Image => "Image",
-            AttachmentKind::File => "File",
-            AttachmentKind::Path => "Folder",
-            AttachmentKind::Skill => "Skill",
+            AttachmentKind::Image => th.tr("Image"),
+            AttachmentKind::File => th.tr("File"),
+            AttachmentKind::Path => th.tr("Folder"),
+            AttachmentKind::Skill => th.tr("Skill"),
         };
         let id = pending.id;
         strip = strip.child(
@@ -321,7 +343,7 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
                     row()
                         .key(format!("remove-attachment-{id}"))
                         .role("button")
-                        .label(format!("Remove {}", pending.name))
+                        .label(localized!(th, "Remove {}", "Quitar {}", pending.name))
                         .hit()
                         .size(size::PILL, size::PILL)
                         .center()

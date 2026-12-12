@@ -570,17 +570,21 @@ pub struct OrchestratorRow<'a> {
 /// you", "3 agents · paused", "3 agents · working" or "3 agents · idle". Its goal is the row's
 /// label.
 pub fn orchestrator_row(th: &Theme, r: OrchestratorRow) -> El {
-    let agents = if r.agents == 1 { "agent" } else { "agents" };
+    let agents = th.word(if r.agents == 1 { "agent" } else { "agents" });
     let (standing, waits) = if r.paused {
-        ("paused".to_owned(), true)
+        (th.word("paused").to_owned(), true)
     } else if r.waiting > 0 {
-        (format!("{} waiting on you", r.waiting), true)
+        let waiting = match (th.language, r.waiting) {
+            (crate::theme::Language::Spanish, 1) => "1 pendiente de ti".to_owned(),
+            _ => format!("{} {}", r.waiting, th.word("waiting on you")),
+        };
+        (waiting, true)
     } else if r.status == Status::Running {
-        ("working".to_owned(), false)
+        (th.word("working").to_owned(), false)
     } else {
-        ("idle".to_owned(), false)
+        (th.word("idle").to_owned(), false)
     };
-    let unread = (r.unread > 0).then(|| format!(" · {} new", r.unread));
+    let unread = (r.unread > 0).then(|| format!(" · {} {}", r.unread, th.word("new")));
     let label = format!(
         "{}: {}, {} {agents}, {standing}{}",
         r.name,
@@ -670,6 +674,9 @@ pub struct ThreadPr {
 impl ThreadPr {
     /// What a screen reader says: "pull request 193, open, checks passing".
     pub fn label(&self) -> String {
+        self.spoken(crate::theme::Language::English)
+    }
+    fn spoken(&self, language: crate::theme::Language) -> String {
         let state = match self.state {
             PrState::Open => "open",
             PrState::Draft => "draft",
@@ -682,7 +689,13 @@ impl ThreadPr {
             Checks::Passing => ", checks passing",
             Checks::Failing => ", checks failing",
         };
-        format!("Pull request {}, {state}{checks}", self.number)
+        format!(
+            "{} {}, {}{}",
+            language.word("Pull request"),
+            self.number,
+            language.word(state),
+            language.word(checks)
+        )
     }
 }
 
@@ -705,7 +718,7 @@ pub fn pr_badge(th: &Theme, pr: &ThreadPr) -> El {
     };
     row()
         .key("pr")
-        .label(pr.label())
+        .label(pr.spoken(th.language))
         .gap(space::X1)
         .center_y()
         .child(icon::small(&icon::GIT_PULL_REQUEST, colour))

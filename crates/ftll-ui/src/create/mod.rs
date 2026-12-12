@@ -3,6 +3,7 @@
 //! pushed, through that machine's `gh`. Both are asked of the commander; nothing here touches a
 //! machine.
 
+use crate::i18n::Translate;
 pub mod scenes;
 pub mod view;
 
@@ -147,6 +148,7 @@ impl State {
 
     /// Asks the machine to make the project.
     pub fn submit_new_project(&mut self) {
+        let language = self.keys.remembered.language;
         let Some(dialog) = &self.create.new else { return };
         if dialog.sending.is_some() {
             return;
@@ -154,7 +156,7 @@ impl State {
         let name = dialog.name.text.trim().to_owned();
         if repo::project_slug(&name).is_none() {
             if let Some(dialog) = &mut self.create.new {
-                dialog.error = Some("Use letters or digits in the project's name.".into());
+                dialog.error = Some(language.tr("Use letters or digits in the project's name.").into());
             }
             return;
         }

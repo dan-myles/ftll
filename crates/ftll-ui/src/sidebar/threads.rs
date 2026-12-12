@@ -1,6 +1,7 @@
 //! One thread's row: status at a glance, the title or its rename field, a hover menu button, and
 //! drag to reorder within its section.
 
+use crate::i18n::Translate;
 use std::rc::Rc;
 
 use ftll_protocol::{Shelf, Thread, ThreadId, ThreadStatus};
@@ -100,14 +101,16 @@ impl Glance {
 
     /// The state in words on a row's second line, for the states that need you: waiting and
     /// failed. Working and stopped have only their mark; unread, its brighter title.
-    pub fn words(self) -> Option<std::borrow::Cow<'static, str>> {
+    pub fn words(self, language: crate::theme::Language) -> Option<std::borrow::Cow<'static, str>> {
         match self {
-            Glance::NeedsApproval => Some("Waits for approval".into()),
-            Glance::NeedsInput => Some("Waits for an answer".into()),
-            Glance::Failed => Some("Failed".into()),
-            Glance::Paused => Some("Paused at usage limit".into()),
+            Glance::NeedsApproval => Some(language.tr("Waits for approval").into()),
+            Glance::NeedsInput => Some(language.tr("Waits for an answer").into()),
+            Glance::Failed => Some(language.tr("Failed").into()),
+            Glance::Paused => Some(language.tr("Paused at usage limit").into()),
             // Resume at reset (U6)
-            Glance::Resuming { at } => Some(format!("Resumes at {}", clock(at)).into()),
+            Glance::Resuming { at } => {
+                Some(localized!(language, "Resumes at {}", "Se reanuda a las {}", clock(at)).into())
+            }
             // The mark says these well enough; the line keeps its room for what isn't drawn.
             Glance::Running | Glance::Interrupted => None,
             Glance::Unread => None,
@@ -228,16 +231,16 @@ fn drag(s: &mut State, section: &Rc<[ThreadId]>, from: usize, d: &Drag) {
 }
 
 /// "now", "4m", "2h", "3d", "5w", "2mo", "1y": how long ago `then` was at `now`, both in ms.
-pub fn ago(now: i64, then: i64) -> String {
+pub fn ago(language: crate::theme::Language, now: i64, then: i64) -> String {
     let minutes = (now - then).max(0) / 60_000;
     match minutes {
-        0 => "now".into(),
+        0 => language.tr("now").into(),
         1..60 => format!("{minutes}m"),
         60..1_440 => format!("{}h", minutes / 60),
         1_440..10_080 => format!("{}d", minutes / 1_440),
-        10_080..43_200 => format!("{}w", minutes / 10_080),
-        43_200..525_600 => format!("{}mo", minutes / 43_200),
-        _ => format!("{}y", minutes / 525_600),
+        10_080..43_200 => localized!(language, "{}w", "{} sem", minutes / 10_080),
+        43_200..525_600 => localized!(language, "{}mo", "{} mes.", minutes / 43_200),
+        _ => localized!(language, "{}y", "{} a", minutes / 525_600),
     }
 }
 
@@ -291,7 +294,7 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
         items.push(item(
             &icon::GIT_FORK,
             origin.title.clone(),
-            format!("Side chat from {}", origin.title),
+            localized!(th, "Side chat from {}", "Chat paralelo de {}", origin.title),
         ));
     }
     if let Some(pr) = pr_of(thread) {
@@ -300,10 +303,17 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
     if let Some(workspace) = thread.workspace.as_ref().filter(|w| w.worktree) {
         let name = worktree_name(&workspace.path).to_owned();
         // It gives way last but never to nothing: "design-hi…" still says which.
-        items.push(item(&icon::GIT_BRANCH, name.clone(), format!("Worktree {name}")).min_w(WORKTREE_MIN));
+        items.push(
+            item(
+                &icon::GIT_BRANCH,
+                name.clone(),
+                localized!(th, "Worktree {name}", "Árbol de trabajo {name}"),
+            )
+            .min_w(WORKTREE_MIN),
+        );
     }
     if let Some(glance) = s.sidebar.glance(thread)
-        && let Some(words) = glance.words()
+        && let Some(words) = glance.words(th.language)
     {
         let ink = match glance {
             Glance::NeedsApproval | Glance::NeedsInput => th.signal,
@@ -313,7 +323,11 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
         items.push(text::clipped(th, words, text::FIGURE).color(ink).shrink());
     }
     if let Some(machine) = away_machine(s, thread) {
-        items.push(item(&icon::SERVER, machine.clone(), format!("On {machine}")));
+        items.push(item(
+            &icon::SERVER,
+            machine.clone(),
+            localized!(th, "On {machine}", "En {machine}"),
+        ));
     }
     items
 }
@@ -373,7 +387,7 @@ fn working_project(s: &State, thread: &Thread) -> Option<String> {
         .find(|p| p.id == thread.project)
         .map(|p| {
             if p.sidebar.scratch {
-                "Scratch".to_owned()
+                s.tr("Scratch").to_owned()
             } else {
                 p.name.clone()
             }
@@ -385,7 +399,7 @@ fn has_meta(s: &State, thread: &Thread) -> bool {
         || super::layout::side_parent(thread).is_some()
         || thread.pr.is_some()
         || thread.workspace.as_ref().is_some_and(|w| w.worktree)
-        || Glance::of(thread).is_some_and(|g| g.words().is_some())
+        || Glance::of(thread).is_some_and(|g| g.words(s.language()).is_some())
         || away_machine(s, thread).is_some()
 }
 
@@ -404,7 +418,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     let key = format!("thread-{}", thread.id);
     let menu_key = format!("thread-menu-{}", thread.id);
     let label = match glance {
-        Some(glance) => format!("{}, {}", thread.title, glance.label()),
+        Some(glance) => format!("{}, {}", thread.title, th.tr(glance.label())),
         None => thread.title.clone(),
     };
     let dragging = s
@@ -421,7 +435,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         Some(renaming) if *renaming == thread.id => {
             glass::well(th, text_input(&s.sidebar.rename, th.text(text::UI)), radius::CHIP)
                 .key("rename")
-                .label("Thread title")
+                .label(th.tr("Thread title"))
                 .color(th.ink)
                 .single_line()
                 .grow(1.0)
@@ -470,7 +484,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         Shelf::Active | Shelf::Settled | Shelf::Archived => None,
     };
     let menu_id = id.clone();
-    let menu_button = icon_button(th, menu_key, "Thread actions", more(th.ink3))
+    let menu_button = icon_button(th, menu_key, th.tr("Thread actions"), more(th.ink3))
         .group_opacity(0.0, 1.0)
         .on_press(move |s: &mut State| {
             s.sidebar.menu = Some(MenuState::new(
@@ -484,7 +498,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     let section = Rc::clone(section);
     let renaming = s.sidebar.renaming.as_ref() == Some(&thread.id);
     // The right edge is shared by the time on either line.
-    let when = ago(s.sidebar.now(), thread.updated_at);
+    let when = ago(th.language, s.sidebar.now(), thread.updated_at);
     let meta = has_meta(s, thread);
     let two = meta || s.sidebar.bare == Bare::TimeLeft;
     let time = text::line(th, when, text::FIGURE).color(th.ink3);

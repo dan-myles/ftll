@@ -103,7 +103,7 @@ pub fn glyph_sized(g: Glyph, c: Color, side: f32) -> El {
 /// A status mark: 5 by 5 square pixels, 2 pt each, in the status colour. The silhouette carries
 /// the state. Still: nothing breathes or pulses.
 pub fn mark(th: &Theme, s: Status) -> El {
-    mark_in(s, th.status(s))
+    mark_in(s, th.status(s)).label(th.word(s.name()))
 }
 
 /// A status mark in `c`: on a filled control, where the status colour would fight its fill.

@@ -6,6 +6,7 @@
 //! As for pull requests, each reply is bound to the request that asked; a stale one is dropped,
 //! and one act at a time is on its way.
 
+use crate::i18n::Translate;
 use ftll_client::Update;
 use ftll_protocol::issues::{self, Act, Command as Issue, Filter, Reason};
 use ftll_protocol::{Command, Reply, RequestId, ThreadId};
@@ -266,6 +267,7 @@ impl State {
 
     /// Replies to the issue requests. True for a failure of one of them, which the page shows.
     pub fn issues_update(&mut self, update: &Update) -> bool {
+        let language = self.keys.remembered.language;
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error.message.clone())),
@@ -356,7 +358,11 @@ impl State {
         } else if i.linking.as_ref().is_some_and(|(id, _)| id == request) {
             i.linking = None;
             if let Err(message) = outcome {
-                i.act_error = Some(format!("The thread started, but linking it failed: {message}"));
+                i.act_error = Some(localized!(
+                    language,
+                    "The thread started, but linking it failed: {message}",
+                    "Se inició el hilo pero no se pudo vincular: {message}"
+                ));
             }
         } else {
             return false;

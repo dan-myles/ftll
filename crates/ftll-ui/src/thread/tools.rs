@@ -2,6 +2,7 @@
 //! grouped per turn, each expanding to its input and output. A running command shows the tail of
 //! its output as it streams.
 
+use crate::i18n::Translate;
 use ftll_protocol::{ItemStatus, TurnItem, TurnItemBody, TurnItemId};
 use rune::{El, col, row};
 use serde_json::Value;
@@ -41,7 +42,11 @@ fn tense(status: ItemStatus, running: &'static str, done: &'static str) -> &'sta
 
 /// What a call did, from its name and input. OpenCode's own tools read as sentences; MCP tools
 /// (`server_tool`) name their server.
-pub fn describe(item: &TurnItem) -> Line {
+#[cfg(test)]
+fn describe(item: &TurnItem) -> Line {
+    describe_in(crate::theme::Language::English, item)
+}
+fn describe_in(language: crate::theme::Language, item: &TurnItem) -> Line {
     let status = item.status;
     match &item.body {
         TurnItemBody::CommandExecution { command, .. } => Line {
@@ -63,7 +68,7 @@ pub fn describe(item: &TurnItem) -> Line {
                         detail: if path.is_empty() {
                             pattern
                         } else {
-                            format!("{pattern}  in {path}")
+                            localized!(language, "{pattern}  in {path}", "{pattern}  en {path}")
                         },
                     }
                 }
@@ -85,8 +90,8 @@ pub fn describe(item: &TurnItem) -> Line {
                         verb: tense(status, "Running code", "Ran code"),
                         detail: match calls {
                             0 => String::new(),
-                            1 => "1 call".into(),
-                            n => format!("{n} calls"),
+                            1 => language.tr("1 call").into(),
+                            n => localized!(language, "{n} calls", "{n} llamadas"),
                         },
                     }
                 }
@@ -255,9 +260,9 @@ pub fn line_row(
 pub fn fold(th: &Theme, first: &TurnItemId, hidden: usize) -> El {
     let key = timeline::fold_key(first);
     let label = match hidden {
-        0 => "Show fewer tool calls".to_owned(),
-        1 => "1 earlier tool call".to_owned(),
-        n => format!("{n} earlier tool calls"),
+        0 => th.tr("Show fewer tool calls").to_owned(),
+        1 => th.tr("1 earlier tool call").to_owned(),
+        n => localized!(th, "{n} earlier tool calls", "{n} llamadas anteriores"),
     };
     motion::hover(
         row()
@@ -281,14 +286,14 @@ pub fn fold(th: &Theme, first: &TurnItemId, hidden: usize) -> El {
 
 /// One call: its line, the live tail of a running command, and its details when expanded.
 pub fn call(s: &State, th: &Theme, item: &TurnItem) -> El {
-    let line = describe(item);
+    let line = describe_in(th.language, item);
     let toggle = format!("tool-{}", item.id);
     let open = s.transcript.is_expanded(&toggle);
     let mut el = col().key(format!("item-{}", item.id)).w_full().child(line_row(
         s,
         th,
         item,
-        line.verb,
+        th.tr(line.verb),
         &line.detail,
         Some(toggle),
     ));
@@ -365,7 +370,7 @@ fn details(s: &State, th: &Theme, item: &TurnItem) -> El {
             }
             if let Some(code) = exit_code.filter(|c| *c != 0) {
                 box_ = box_.child(
-                    text::line(th, format!("exit {code}"), text::CODE)
+                    text::line(th, localized!(th, "exit {code}", "salida {code}"), text::CODE)
                         .color(th.fail)
                         .ml(DETAIL_INDENT),
                 );

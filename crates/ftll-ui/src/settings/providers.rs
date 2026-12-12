@@ -8,6 +8,7 @@
 //! login to the commander, which gives it to every machine. Answers are bound to the request that
 //! asked, so a closed or restarted flow ignores late ones.
 
+use crate::i18n::Translate;
 use std::collections::HashMap;
 
 use ftll_client::Update;
@@ -194,7 +195,11 @@ impl State {
         };
         let step = match request {
             Some(_) => Step::Starting,
-            None => Step::Failed(self.notice.take().unwrap_or_else(|| "Not connected yet.".into())),
+            None => Step::Failed(
+                self.notice
+                    .take()
+                    .unwrap_or_else(|| self.tr("Not connected yet.").into()),
+            ),
         };
         self.close_account_sheet();
         self.settings.providers.sign_in = Some(Flow {
@@ -315,6 +320,7 @@ impl State {
     // Answers
 
     pub(crate) fn providers_update(&mut self, update: &Update) {
+        let language = self.keys.remembered.language;
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error)),
@@ -376,7 +382,11 @@ impl State {
                         }
                     },
                     Ok(_) => {
-                        flow.step = Step::Failed("The machine answered something FTLL doesn't know.".into());
+                        flow.step = Step::Failed(
+                            language
+                                .tr("The machine answered something FTLL doesn't know.")
+                                .into(),
+                        );
                         false
                     }
                     Err(error) => {

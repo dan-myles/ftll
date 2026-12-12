@@ -3,6 +3,7 @@
 //! machine keeps them and names their paths in it. Only questions that take the user's own words
 //! take files, as in T3 Code.
 
+use crate::i18n::Translate;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -57,7 +58,7 @@ impl State {
     /// its bytes arrive, if the draft is still there.
     pub fn attach_to_answer(&mut self, request: &ApprovalId, key: &str, paths: &[PathBuf]) {
         let Some(device) = self.device.clone() else {
-            self.notice = Some("Attaching files needs the desktop app.".into());
+            self.notice = Some(self.tr("Attaching files needs the desktop app.").into());
             return;
         };
         let draft = self.approvals.drafts.entry(request.clone()).or_default();
@@ -69,8 +70,10 @@ impl State {
             .filter(|r| r.request == *request)
             .count();
         if draft.file_count() + waiting + paths.len() > MAX_ATTACHMENTS {
-            self.notice = Some(format!(
-                "Couldn't attach: an answer can carry at most {MAX_ATTACHMENTS} files"
+            self.notice = Some(localized!(
+                self,
+                "Couldn't attach: an answer can carry at most {MAX_ATTACHMENTS} files",
+                "No se pudo adjuntar. Cada respuesta admite hasta {MAX_ATTACHMENTS} archivos"
             ));
             return;
         }
@@ -121,17 +124,28 @@ impl State {
                     .push(Pending::bytes(id, name, mime, data));
             }
             Ok(ftll_client::LocalFile::File { name, .. }) => {
-                self.notice = Some(format!(
-                    "Couldn't attach {name}: it's over the limit for one file"
+                self.notice = Some(localized!(
+                    self,
+                    "Couldn't attach {name}: it's over the limit for one file",
+                    "No se pudo adjuntar {name} porque supera el límite por archivo"
                 ));
             }
             Ok(ftll_client::LocalFile::Folder { .. }) => {
-                self.notice = Some(format!(
+                self.notice = Some(localized!(
+                    self,
                     "Couldn't attach {}: answers take files, not folders",
+                    "No se pudo adjuntar {}. Las respuestas admiten archivos, no carpetas",
                     path.display()
                 ));
             }
-            Err(error) => self.notice = Some(format!("Couldn't attach {}: {error}", path.display())),
+            Err(error) => {
+                self.notice = Some(localized!(
+                    self,
+                    "Couldn't attach {}: {error}",
+                    "No se pudo adjuntar {}: {error}",
+                    path.display()
+                ))
+            }
         }
         None
     }
@@ -151,6 +165,7 @@ impl State {
 
 /// The row under a question's field: its files as removable chips, then "Attach files".
 pub(super) fn strip(th: &Theme, s: &State, id: &ApprovalId, index: usize, question: &Question) -> El {
+    let language = th.language;
     let files = s
         .approvals
         .drafts
@@ -176,9 +191,9 @@ pub(super) fn strip(th: &Theme, s: &State, id: &ApprovalId, index: usize, questi
     }
     if reading > 0 {
         let words = if reading == 1 {
-            "Reading 1 file".to_owned()
+            language.tr("Reading 1 file").to_owned()
         } else {
-            format!("Reading {reading} files")
+            localized!(language, "Reading {reading} files", "Leyendo {reading} archivos")
         };
         strip = strip.child(text::line(th, words, text::FIGURE).color(th.ink3).px(space::X1));
     }
@@ -188,7 +203,12 @@ pub(super) fn strip(th: &Theme, s: &State, id: &ApprovalId, index: usize, questi
             row()
                 .key(format!("attach-answer-{id}-{index}"))
                 .role("button")
-                .label(format!("Attach files to {}", question.header))
+                .label(localized!(
+                    language,
+                    "Attach files to {}",
+                    "Adjuntar archivos a {}",
+                    question.header
+                ))
                 .hit()
                 .focusable(true)
                 .h(size::PILL)
@@ -199,11 +219,11 @@ pub(super) fn strip(th: &Theme, s: &State, id: &ApprovalId, index: usize, questi
             th.hover,
         )
         .child(parts::glyph(parts::Glyph::Paperclip, th.ink3))
-        .child(text::line(th, "Attach files", text::UI).color(th.ink2))
+        .child(text::line(th, language.tr("Attach files"), text::UI).color(th.ink2))
         .on_press_tx(move |_: &mut State, tx: &mut Tx| {
             let (request, key) = (request.clone(), key.clone());
             let options = FileDialogOptions {
-                title: "Attach files to your answer".into(),
+                title: language.tr("Attach files to your answer").into(),
                 ..FileDialogOptions::default()
             };
             tx.open_files(options, move |s: &mut State, picked, _| {
@@ -217,9 +237,9 @@ pub(super) fn strip(th: &Theme, s: &State, id: &ApprovalId, index: usize, questi
 
 fn chip(th: &Theme, request: &ApprovalId, key: &str, file: &Pending) -> El {
     let kind = if file.kind == AttachmentKind::Image {
-        "Image"
+        th.tr("Image")
     } else {
-        "File"
+        th.tr("File")
     };
     let (owner, question, id) = (request.clone(), key.to_owned(), file.id);
     glass::well(
@@ -248,7 +268,7 @@ fn chip(th: &Theme, request: &ApprovalId, key: &str, file: &Pending) -> El {
             row()
                 .key(format!("remove-answer-file-{request}-{id}"))
                 .role("button")
-                .label(format!("Remove {}", file.name))
+                .label(localized!(th, "Remove {}", "Quitar {}", file.name))
                 .hit()
                 .size(size::PILL, size::PILL)
                 .center()

@@ -7,6 +7,7 @@
 //! - [`menus`], [`toasts`]: context menus, the delete confirmation and the undo toast.
 //! - [`actions`]: what the user can do. Its keys are `crate::keys`'.
 
+use crate::i18n::Translate;
 mod actions;
 mod archived;
 pub mod layout;
@@ -254,9 +255,9 @@ fn quiet_entries(s: &State, th: &Theme) -> El {
             quiet_row(
                 th,
                 "show-archived",
-                format!("Archived, {archived}"),
+                localized!(th, "Archived, {archived}", "Archivados, {archived}"),
                 &icon::ARCHIVE,
-                "Archived",
+                th.tr("Archived"),
                 Some(archived.to_string()),
             )
             .on_press(|s: &mut State| s.show_pane(Pane::Archived))
@@ -310,8 +311,8 @@ pub(super) fn section_heading(
     actions: Vec<El>,
 ) -> El {
     let (name, glyph, key) = match section {
-        Section::Swarms => (copy::ORCHESTRATORS_TITLE, &icon::BOT, "swarms-heading"),
-        Section::Threads => ("Threads", &icon::MESSAGES_SQUARE, "projects-heading"),
+        Section::Swarms => (th.tr(copy::ORCHESTRATORS_TITLE), &icon::BOT, "swarms-heading"),
+        Section::Threads => (th.tr("Threads"), &icon::MESSAGES_SQUARE, "projects-heading"),
     };
     let style = s.sidebar.section_style;
     let folded = s.sidebar.folded.contains(&section);
@@ -424,7 +425,7 @@ pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
         projects::icon_button(
             th,
             "new-thread-here".into(),
-            "New thread",
+            th.tr("New thread"),
             icon::small(&icon::PLUS, th.ink3),
         )
         .on_press(|s: &mut State| s.new_thread_here())
@@ -432,19 +433,19 @@ pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
         projects::icon_button(
             th,
             "add-project".into(),
-            "Add project",
+            th.tr("Add project"),
             icon::small(&icon::PLUS, th.ink3),
         )
-        .on_press_tx(|_: &mut State, tx: &mut Tx| choose_project(tx))
+        .on_press_tx(choose_project)
     };
     vec![
         projects::icon_button(
             th,
             "group-toggle".into(),
             if by_time {
-                "Group by project"
+                th.tr("Group by project")
             } else {
-                "Group by time"
+                th.tr("Group by time")
             },
             icon::small(if by_time { &icon::FOLDER } else { &icon::CLOCK }, th.ink3),
         )
@@ -453,7 +454,7 @@ pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
         projects::icon_button(
             th,
             "clone-open".into(),
-            "Clone a repository",
+            th.tr("Clone a repository"),
             icon::small(&icon::GIT_BRANCH, th.ink3),
         )
         .on_press(|s: &mut State| s.open_clone()),
@@ -463,9 +464,9 @@ pub(super) fn threads_actions(s: &State, th: &Theme) -> Vec<El> {
 
 /// Opens the folder chooser; the folder picked becomes a project. The chooser only names a
 /// folder: the daemon checks it and owns it from there.
-pub fn choose_project(tx: &mut Tx) {
+pub fn choose_project(s: &mut State, tx: &mut Tx) {
     let options = FileDialogOptions {
-        title: "Add a project folder".into(),
+        title: s.tr("Add a project folder").into(),
         ..FileDialogOptions::default()
     };
     tx.open_folder(options, |s: &mut State, picked, _| {
@@ -565,7 +566,11 @@ pub fn toggle(th: &Theme, closed: bool) -> El {
     parts::icon_button(
         th,
         &icon::PANEL_LEFT,
-        if closed { "Show sidebar" } else { "Hide sidebar" },
+        if closed {
+            th.tr("Show sidebar")
+        } else {
+            th.tr("Hide sidebar")
+        },
     )
     .key("sidebar-toggle")
     .on_press(|s: &mut State| s.toggle_sidebar())
@@ -688,11 +693,15 @@ fn build(s: &State, th: &Theme) -> El {
             if s.sidebar.search.active() {
                 search::view(s, th)
             } else {
-                text::para(th, "Search thread titles and what was said in them.", text::UI)
-                    .key("search-hint")
-                    .color(th.ink3)
-                    .px(space::X2)
-                    .pt(space::X1)
+                text::para(
+                    th,
+                    th.tr("Search thread titles and what was said in them."),
+                    text::UI,
+                )
+                .key("search-hint")
+                .color(th.ink3)
+                .px(space::X2)
+                .pt(space::X1)
             },
         ),
         // Outbox and the decision queue: notifications held, said above the Inbox.

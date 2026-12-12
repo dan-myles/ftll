@@ -1,6 +1,7 @@
 //! Slack names are read on demand by the commander. Keep only the open page in memory.
 //! Manual ID entry stays available with no vault entries or directory permissions.
 use crate::app::State;
+use crate::i18n::Translate;
 use crate::theme::{self, Theme, parts, parts::Tone, size, space, text};
 use ftll_client::Update;
 use ftll_protocol::settings::{self, SlackChoice, SlackList};
@@ -32,7 +33,7 @@ impl State {
         let pending = self.send(Command::Settings(settings::Command::SlackList { list, cursor }));
         let error = pending
             .is_none()
-            .then(|| "Connect to the commander to browse Slack.".to_owned());
+            .then(|| self.tr("Connect to the commander to browse Slack.").to_owned());
         self.settings.slack = Some(Picker {
             list,
             query: self.settings.query.text.clone(),
@@ -76,7 +77,11 @@ pub(super) fn control(s: &State, th: &Theme, key: &'static str, field: El) -> (E
     let button = theme::button(
         th,
         &format!("choose-{key}"),
-        if picker.is_some() { "Close" } else { "Choose" },
+        if picker.is_some() {
+            th.tr("Close")
+        } else {
+            th.tr("Choose")
+        },
         Tone::Quiet,
     )
     .on_press(move |s: &mut State| {
@@ -96,9 +101,12 @@ fn menu(s: &State, th: &Theme, picker: &Picker) -> El {
     let mut body = col().w_full().gap(space::X1).key("slack-choices");
     if picker.choices.is_empty() {
         let message = if picker.pending.is_some() {
-            "Reading Slack…"
+            th.tr("Reading Slack…")
         } else {
-            picker.error.as_deref().unwrap_or("No matches on this page.")
+            picker
+                .error
+                .as_deref()
+                .unwrap_or(th.tr("No matches on this page."))
         };
         body = body.child(text::para(th, message.to_owned(), text::UI).color(th.ink2));
     } else {
@@ -131,7 +139,7 @@ fn menu(s: &State, th: &Theme, picker: &Picker) -> El {
     if let Some(cursor) = picker.next.clone() {
         body = body.child(
             row().child(
-                theme::button(th, "slack-next", "Next page", Tone::Quiet)
+                theme::button(th, "slack-next", th.tr("Next page"), Tone::Quiet)
                     .on_press(move |s: &mut State| s.list_slack(list, cursor.clone())),
             ),
         );

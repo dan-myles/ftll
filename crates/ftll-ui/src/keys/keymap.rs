@@ -14,6 +14,8 @@
 //! A rule adds a binding; a command with a leading `-` removes that command's default keys
 //! (only `key`, when given). A later rule wins over an earlier one and over every default.
 
+use crate::i18n::Translate;
+use crate::theme::Language;
 use rune::{Chord, KeyEvent, KeyPlatform};
 use serde_json::{Map, Value};
 
@@ -79,9 +81,55 @@ pub struct Keymap {
     pub bindings: Vec<Binding>,
     pub conflicts: Vec<Conflict>,
     /// What in the user's file couldn't be used, said plainly.
-    pub problems: Vec<String>,
+    pub problems: Vec<Problem>,
     /// Counts rebuilds, so what caches labels knows to read them again.
     pub generation: u64,
+}
+
+/// Keep the user's binding and parser details intact when the language changes.
+#[derive(Debug, Clone)]
+pub enum Problem {
+    Unknown(String),
+    Invalid { command: String, detail: String },
+    NoKey(String),
+    Json(String),
+    NotAList,
+    NoCommand(usize),
+}
+
+impl Problem {
+    pub fn message(&self, language: Language) -> String {
+        match self {
+            Self::Unknown(command) => localized!(
+                language,
+                "“{command}” is not an action.",
+                "«{command}» no es una acción."
+            ),
+            Self::Invalid { command, detail } => localized!(
+                language,
+                "{detail} (for {command}).",
+                "{detail} (para {command})."
+            ),
+            Self::NoKey(command) => localized!(
+                language,
+                "A rule for {command} has no key.",
+                "Falta una tecla en una regla de {command}."
+            ),
+            Self::Json(error) => localized!(
+                language,
+                "The keybindings file isn't JSON: {error}.",
+                "El archivo de atajos no contiene JSON válido: {error}."
+            ),
+            Self::NotAList => language
+                .tr("The keybindings file should be a list of rules.")
+                .into(),
+            Self::NoCommand(n) => localized!(
+                language,
+                "Rule {n} has no command.",
+                "La regla {n} no tiene comando."
+            ),
+        }
+    }
 }
 
 fn both(a: Option<When>, b: Option<When>) -> Option<When> {
@@ -111,7 +159,7 @@ impl Keymap {
         }
     }
 
-    pub fn with_rules(rules: Vec<Rule>, mut problems: Vec<String>) -> Self {
+    pub fn with_rules(rules: Vec<Rule>, mut problems: Vec<Problem>) -> Self {
         let actions = registry();
         let index = |id: &str| actions.iter().position(|a| a.id == id);
         let mut user = Vec::new();
@@ -119,13 +167,16 @@ impl Keymap {
         let mut removed: Vec<(usize, Option<Chord>)> = Vec::new();
         for rule in &rules {
             let Some(action) = index(rule.target()) else {
-                problems.push(format!("“{}” is not an action.", rule.target()));
+                problems.push(Problem::Unknown(rule.target().to_owned()));
                 continue;
             };
             let chord = match rule.key.as_deref().map(Chord::parse) {
                 Some(Ok(chord)) => Some(chord),
                 Some(Err(error)) => {
-                    problems.push(format!("{error} (for {}).", rule.target()));
+                    problems.push(Problem::Invalid {
+                        command: rule.target().to_owned(),
+                        detail: error.to_string(),
+                    });
                     continue;
                 }
                 None => None,
@@ -133,7 +184,10 @@ impl Keymap {
             let clause = match rule.when.as_deref().map(When::parse) {
                 Some(Ok(w)) => Some(w),
                 Some(Err(error)) => {
-                    problems.push(format!("{error} (for {}).", rule.target()));
+                    problems.push(Problem::Invalid {
+                        command: rule.target().to_owned(),
+                        detail: error.to_string(),
+                    });
                     continue;
                 }
                 None => None,
@@ -143,7 +197,7 @@ impl Keymap {
                 continue;
             }
             let Some(chord) = chord else {
-                problems.push(format!("A rule for {} has no key.", rule.target()));
+                problems.push(Problem::NoKey(rule.target().to_owned()));
                 continue;
             };
             user.push(Binding {
@@ -276,14 +330,13 @@ fn same(a: &Chord, b: &Chord) -> bool {
 }
 
 /// The user's file: rules, and what in it couldn't be read. Errs when it isn't a list at all.
-pub fn parse(text: &str) -> Result<(Vec<Rule>, Vec<String>), String> {
+pub fn parse(text: &str) -> Result<(Vec<Rule>, Vec<Problem>), Problem> {
     if text.trim().is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
-    let value: Value =
-        serde_json::from_str(text).map_err(|e| format!("The keybindings file isn't JSON: {e}."))?;
+    let value: Value = serde_json::from_str(text).map_err(|e| Problem::Json(e.to_string()))?;
     let Value::Array(items) = value else {
-        return Err("The keybindings file should be a list of rules.".into());
+        return Err(Problem::NotAList);
     };
     let mut rules = Vec::new();
     let mut problems = Vec::new();
@@ -295,7 +348,7 @@ pub fn parse(text: &str) -> Result<(Vec<Rule>, Vec<String>), String> {
                 command,
                 when: text("when"),
             }),
-            None => problems.push(format!("Rule {} has no command.", n + 1)),
+            None => problems.push(Problem::NoCommand(n + 1)),
         }
     }
     Ok((rules, problems))

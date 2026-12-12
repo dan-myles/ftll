@@ -9,6 +9,7 @@
 //! The platform is behind [`Notifier`]: the desktop host posts with `rune-notify` and badges the
 //! Dock; tests use [`Recorder`].
 
+use crate::i18n::Translate;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -162,6 +163,7 @@ pub fn inbox_count(s: &State) -> u32 {
 
 /// Looks at `thread` again and posts what changed since last time.
 fn observe(
+    language: crate::theme::Language,
     n: &mut Notify,
     a11y: &mut crate::a11y::A11y,
     looking_at: Option<&ThreadId>,
@@ -187,6 +189,7 @@ fn observe(
             .iter()
             .any(|p| p.id == thread.project && p.sidebar.archived);
         a11y.changed(
+            language,
             kind,
             looking_at == Some(&thread.id),
             &thread.title,
@@ -214,8 +217,14 @@ fn observe(
         kind,
         title: thread.title.clone(),
         body: match project.filter(|p| !p.sidebar.scratch) {
-            Some(p) => format!("{} in {}", kind.words(), p.name),
-            None => kind.words().to_owned(),
+            Some(p) => localized!(
+                language,
+                "{} in {}",
+                "{} en {}",
+                language.tr(kind.words()),
+                p.name
+            ),
+            None => language.tr(kind.words()).to_owned(),
         },
     };
     if let Some(sink) = &n.sink {
@@ -266,6 +275,7 @@ impl State {
                 self.notify.seen.retain(|id, _| present.contains(id));
                 for thread in &shell.threads {
                     observe(
+                        self.keys.remembered.language,
                         &mut self.notify,
                         &mut self.a11y,
                         looking_at,
@@ -277,6 +287,7 @@ impl State {
             }
             Touch::Thread(id) => match shell.thread(&id) {
                 Some(thread) => observe(
+                    self.keys.remembered.language,
                     &mut self.notify,
                     &mut self.a11y,
                     looking_at,

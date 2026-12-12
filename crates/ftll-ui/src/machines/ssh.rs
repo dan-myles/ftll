@@ -10,6 +10,7 @@
 //! The sheet follows the job of the target it asked for that started after it asked: a finished
 //! job of the same target from before is never shown as this one's outcome.
 
+use crate::i18n::Translate;
 use ftll_protocol::machine::{self, Fleet, SshAdd, SshJob, StepState, Transfer};
 use ftll_protocol::{Command, Millis};
 use rune::{El, TextEdit, col, el, row, text_input};
@@ -182,10 +183,11 @@ fn title(th: &Theme, words: impl Into<String>) -> El {
 }
 
 fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
-    let commander = super::fleet(s).map_or_else(|| "this commander".to_owned(), |f| f.commander.clone());
+    let commander =
+        super::fleet(s).map_or_else(|| th.tr("this commander").to_owned(), |f| f.commander.clone());
     let field = text_input(&sheet.target, th.text(text::CODE))
         .key("ssh-target")
-        .label("Machine")
+        .label(th.tr("Machine"))
         .placeholder("user@host", th.ink3)
         .color(th.ink)
         .w_full()
@@ -196,7 +198,7 @@ fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
         .border(1.0, th.line_strong)
         .on_edit(|s: &mut State| &mut s.machines.ssh.as_mut().expect("the SSH sheet is open").target)
         .on_submit(|s: &mut State, _| s.add_over_ssh());
-    let add = parts::Button::new("Add machine")
+    let add = parts::Button::new(th.tr("Add machine"))
         .tone(Tone::Primary)
         .keys(Keys::Return)
         .look(if sheet.target.text.trim().is_empty() {
@@ -210,12 +212,11 @@ fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
     col()
         .w_full()
         .gap(space::X4)
-        .child(title(th, "Add a machine over SSH"))
+        .child(title(th, th.tr("Add a machine over SSH")))
         .child(
             text::para(
                 th,
-                format!(
-                    "FTLL signs in with your SSH keys, copies itself there and links the machine to {commander}. It never asks for a password or keeps one."
+                localized!(th, "FTLL signs in with your SSH keys, copies itself there and links the machine to {commander}. It never asks for a password or keeps one.", "FTLL inicia sesión con tus claves SSH, se copia al otro equipo y lo vincula a {commander}. No pide ni guarda contraseñas."
                 ),
                 text::READ,
             )
@@ -238,7 +239,7 @@ fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
                 .gap(space::X3)
                 .child(
                     parts::switch(th, "ssh-install", sheet.install)
-                        .label("Install it as a service")
+                        .label(th.tr("Install it as a service"))
                         .on_press(State::toggle_ssh_install),
                 )
                 .child(
@@ -247,14 +248,14 @@ fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
                         .shrink()
                         .min_w(0.0)
                         .gap(space::X1)
-                        .child(text::line(th, "Install it as a service", text::UI).color(th.ink))
+                        .child(text::line(th, th.tr("Install it as a service"), text::UI).color(th.ink))
                         .child(
                             text::para(
                                 th,
                                 if sheet.install {
-                                    "It dials back on its own and keeps running after the SSH session ends."
+                                    th.tr("It dials back on its own and keeps running after the SSH session ends.")
                                 } else {
-                                    "Off: this commander keeps the SSH session open and opens it again when it drops."
+                                    th.tr("Off: this commander keeps the SSH session open and opens it again when it drops.")
                                 },
                                 text::UI,
                             )
@@ -264,7 +265,7 @@ fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
                 ),
         )
         .child(parts::sheet_actions(th).children(vec![
-            theme::button_keys(th, "ssh-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
+            theme::button_keys(th, "ssh-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
                 .on_press(State::close_ssh),
             add,
         ]))
@@ -341,7 +342,7 @@ fn step_body(
                             sent as f32 / total as f32,
                             !th.reduced_motion,
                             s.appearance.pacer.tick(),
-                            &format!("{} of {} MB", mb(sent), mb(total)),
+                            &localized!(th, "{} of {} MB", "{} de {} MB", mb(sent), mb(total)),
                             &format!("{} MB left", mb(total.saturating_sub(sent))),
                         )),
                 )
@@ -383,7 +384,7 @@ fn steps(s: &State, th: &Theme, job: Option<&SshJob>) -> El {
             th,
             0,
             StepState::Running,
-            "Asking the commander",
+            th.tr("Asking the commander"),
             None,
         )],
         Some(job) => job
@@ -407,19 +408,29 @@ fn progress(s: &State, th: &Theme, sheet: &SshSheet, stage: &Stage) -> El {
         .map_or(target.clone(), |machine| machine.to_string());
     let (head, lead) = match stage {
         Stage::Joined(job) => (
-            format!("{name} joined"),
+            localized!(th, "{name} joined", "{name} se ha unido"),
             if job.install {
-                format!("Its service dials back on its own. Pick {name} when you start a thread.")
+                localized!(
+                    th,
+                    "Its service dials back on its own. Pick {name} when you start a thread.",
+                    "El servicio se reconecta solo. Elige {name} al iniciar un hilo."
+                )
             } else {
-                format!(
-                    "{name} stays linked while this commander runs, and links again when it starts. Add it again with Install turned on to keep it running on its own."
+                localized!(
+                    th,
+                    "{name} stays linked while this commander runs, and links again when it starts. Add it again with Install turned on to keep it running on its own.",
+                    "{name} seguirá conectado mientras el coordinador esté activo y volverá a conectarse al reiniciarlo. Para que funcione por su cuenta, añádelo otra vez con la instalación activada."
                 )
             },
         ),
-        Stage::Failed(_) => (format!("Couldn't add {target}"), String::new()),
+        Stage::Failed(_) => (
+            localized!(th, "Couldn't add {target}", "No se pudo añadir {target}"),
+            String::new(),
+        ),
         _ => (
-            format!("Adding {target}"),
-            "This keeps going on the commander if you close the sheet.".to_owned(),
+            localized!(th, "Adding {target}", "Añadiendo {target}"),
+            th.tr("This keeps going on the commander if you close the sheet.")
+                .to_owned(),
         ),
     };
     let failure = match stage {
@@ -482,18 +493,18 @@ fn progress(s: &State, th: &Theme, sheet: &SshSheet, stage: &Stage) -> El {
     }
     let actions = match stage {
         Stage::Failed(_) => vec![
-            theme::button_keys(th, "ssh-close", "Close", Tone::Quiet, Keys::Text("esc"))
+            theme::button_keys(th, "ssh-close", th.tr("Close"), Tone::Quiet, Keys::Text("esc"))
                 .on_press(State::close_ssh),
-            theme::button(th, "ssh-edit", "Edit", Tone::Secondary).on_press(State::edit_ssh),
-            theme::button_keys(th, "ssh-again", "Try again", Tone::Primary, Keys::Return)
+            theme::button(th, "ssh-edit", th.tr("Edit"), Tone::Secondary).on_press(State::edit_ssh),
+            theme::button_keys(th, "ssh-again", th.tr("Try again"), Tone::Primary, Keys::Return)
                 .on_press(State::add_over_ssh),
         ],
         Stage::Joined(_) => vec![
-            theme::button_keys(th, "ssh-done", "Done", Tone::Primary, Keys::Return)
+            theme::button_keys(th, "ssh-done", th.tr("Done"), Tone::Primary, Keys::Return)
                 .on_press(State::close_ssh),
         ],
         _ => vec![
-            theme::button_keys(th, "ssh-close", "Close", Tone::Quiet, Keys::Text("esc"))
+            theme::button_keys(th, "ssh-close", th.tr("Close"), Tone::Quiet, Keys::Text("esc"))
                 .on_press(State::close_ssh),
         ],
     };
@@ -522,7 +533,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         col()
             .key("ssh-dialog")
             .role("dialog")
-            .label("Add a machine over SSH")
+            .label(th.tr("Add a machine over SSH"))
             .w(size::DIALOG + space::X12)
             .child(content),
     )

@@ -4,6 +4,7 @@
 //! Picking a machine other than the thread's starts the thread there and lets the empty one go. The new one is made first, so a crash in
 //! between leaves an extra empty thread, never none.
 
+use crate::i18n::Translate;
 use ftll_protocol::placement::Place;
 use ftll_protocol::{Command, MachineId, ProjectId, Reply, RequestId, ThreadId};
 use rune::{Align, El, Side, col, row};
@@ -97,7 +98,12 @@ impl State {
             }
             ftll_client::Update::Failed { request, error, .. } if *request == moving.request => {
                 self.machines.moving = None;
-                self.notice = Some(format!("Couldn't start the thread there: {}", error.message));
+                self.notice = Some(localized!(
+                    self,
+                    "Couldn't start the thread there: {}",
+                    "No se pudo iniciar el hilo allí: {}",
+                    error.message
+                ));
             }
             _ => {}
         }
@@ -118,16 +124,20 @@ pub fn chip(s: &State, th: &Theme) -> Option<El> {
     let here = super::thread::of_selected(s);
     let on = here
         .as_ref()
-        .map_or_else(|| "a machine".to_owned(), |m| name_of(s, m));
+        .map_or_else(|| th.tr("a machine").to_owned(), |m| name_of(s, m));
     let name = match pinned(s, &project) {
         Some(machine) => name_of(s, &machine),
-        None => "Any machine".to_owned(),
+        None => th.tr("Any machine").to_owned(),
     };
     Some(
         parts::picker(th, &name)
             .key("host-chip")
-            .label(format!("Runs on {on}, placed on {name}"))
-            .help("Where this thread runs".to_owned())
+            .label(localized!(
+                th,
+                "Runs on {on}, placed on {name}",
+                "Se ejecuta en {on}, asignado a {name}"
+            ))
+            .help(th.tr("Where this thread runs").to_owned())
             .focusable(true)
             .on_press(|s: &mut State| s.toggle_host_menu()),
     )
@@ -153,13 +163,13 @@ pub fn menu(s: &State, th: &Theme) -> Option<El> {
     );
     // "Any machine" first: the commander's pick, and where it put this one.
     let any = pin.is_none();
-    let now_on = here
-        .as_ref()
-        .map_or_else(String::new, |m| format!("now {}", name_of(s, m)));
+    let now_on = here.as_ref().map_or_else(String::new, |m| {
+        localized!(th, "now {}", "ahora {}", name_of(s, m))
+    });
     let item = row()
         .key("host-any")
         .role("menuitemradio")
-        .label("Any machine")
+        .label(th.tr("Any machine"))
         .checked(any)
         .focusable(true)
         .w_full()
@@ -168,7 +178,7 @@ pub fn menu(s: &State, th: &Theme) -> Option<El> {
         .gap(space::X2)
         .center_y()
         .child(rune::el().size(icon::SMALL, icon::SMALL))
-        .child(text::line(th, "Any machine", text::UI).color(th.ink))
+        .child(text::line(th, th.tr("Any machine"), text::UI).color(th.ink))
         .child(text::line(th, now_on, text::FIGURE).color(th.ink3))
         .child(row().grow(1.0))
         .children(any.then(|| icon::small(&icon::CHECK, th.ink)));
@@ -210,7 +220,7 @@ pub fn menu(s: &State, th: &Theme) -> Option<El> {
             .child(text::line(th, name, text::UI).color(if offline { th.ink3 } else { th.ink }))
             .child(row().grow(1.0))
             .children(chosen.then(|| icon::small(&icon::CHECK, th.ink)))
-            .children(offline.then(|| text::line(th, "Offline", text::FIGURE).color(th.ink3)));
+            .children(offline.then(|| text::line(th, th.tr("Offline"), text::FIGURE).color(th.ink3)));
         menu = menu.child(match (chosen, offline) {
             (true, _) => glass::lit(th, item),
             (false, true) => item,

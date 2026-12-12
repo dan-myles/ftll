@@ -2,6 +2,7 @@
 //! slot for the approvals unit's permission mode, the context window, and send. The model
 //! picker is Cmd/Ctrl+Shift+M; the effort picker Cmd/Ctrl+Shift+E.
 
+use crate::i18n::Translate;
 use ftll_protocol::composer::MAX_PROMPT_CHARS;
 use ftll_protocol::{Command, ModelInfo};
 use rune::{Align, El, Key, KeyEvent, Side, TextEdit, Tx, col, row, text_input};
@@ -286,7 +287,7 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         (Some(model), _) => model.name.clone(),
         // Before the catalog loads: the id, read as a name ("opencode/big-pickle", "Big pickle").
         (None, Some(id)) => name_of(id),
-        (None, None) => "Default model".into(),
+        (None, None) => th.tr("Default model").into(),
     };
     let width = s.composer.width;
     // Two rows only when one can't hold the chips and the discs: narrower than a swarm's chat.
@@ -294,8 +295,13 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
     // A run adds the stop disc; the meter steps aside sooner.
     let roomy = |at: f32| width <= 0.0 || width >= at + if s.running() { 40.0 } else { 0.0 };
     let model_chip = picker_chip(th, "model-chip", model_label.clone(), th.ink)
-        .label(format!("Model: {model_label} ({}Shift+M)", mod_key()))
-        .help(format!("Model, {}Shift+M", mod_key()))
+        .label(localized!(
+            th,
+            "Model: {model_label} ({}Shift+M)",
+            "Modelo: {model_label} ({}Shift+M)",
+            mod_key()
+        ))
+        .help(localized!(th, "Model, {}Shift+M", "Modelo, {}Shift+M", mod_key()))
         // The model's name gives way last: never to less than a short name, nor wider than its own.
         .min_w(
             (rune::text::measure(&model_label, &[], th.text(text::UI), None).0
@@ -323,11 +329,21 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
     if model.is_some_and(|m| !m.variants.is_empty()) && (compact || roomy(600.0)) {
         let effort = thread
             .and_then(|t| t.variant.as_deref())
-            .map_or_else(|| "Default".to_owned(), effort_label);
+            .map_or_else(|| th.tr("Default").to_owned(), effort_label);
         chips = chips.child(
             picker_chip(th, "effort-chip", effort.clone(), th.ink3)
-                .label(format!("Effort: {effort} ({}Shift+E)", mod_key()))
-                .help(format!("Effort, {}Shift+E", mod_key()))
+                .label(localized!(
+                    th,
+                    "Effort: {effort} ({}Shift+E)",
+                    "Esfuerzo: {effort} ({}Shift+E)",
+                    mod_key()
+                ))
+                .help(localized!(
+                    th,
+                    "Effort, {}Shift+E",
+                    "Esfuerzo, {}Shift+E",
+                    mod_key()
+                ))
                 .on_press(|s: &mut State| s.open_effort_picker()),
         );
     }
@@ -366,7 +382,7 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         bar = bar.child(
             text::line(th, usage_label(usage.context_tokens, window), text::FIGURE)
                 .key("context-usage")
-                .label("Context window used")
+                .label(th.tr("Context window used"))
                 .color(if full { th.fail } else { th.ink3 })
                 .px(space::X2),
         );
@@ -383,7 +399,7 @@ fn send_buttons(s: &State, th: &Theme) -> El {
     let empty = s.composer.draft.text.trim().is_empty() && s.composer.attachments.is_empty();
     let blocked = empty || input::too_long(s) || s.composer.reading() || s.comparing_draft();
     if s.composer.editing.is_some() {
-        return theme::button(th, "send", "Save", Tone::Primary)
+        return theme::button(th, "send", th.tr("Save"), Tone::Primary)
             .disabled(empty)
             .on_press(|s: &mut State| s.send_message());
     }
@@ -391,9 +407,9 @@ fn send_buttons(s: &State, th: &Theme) -> El {
     // While a run goes the disc says which Return does: a list with a plus queues it for after the
     // run, the arrow steers the run now.
     let (glyph, label) = match (s.running(), s.composer.prefs.follow_up) {
-        (false, _) => (&icon::ARROW_UP, "Send"),
-        (true, FollowUp::Queue) => (&icon::LIST_PLUS, "Queue"),
-        (true, FollowUp::Steer) => (&icon::ARROW_UP, "Steer"),
+        (false, _) => (&icon::ARROW_UP, th.tr("Send")),
+        (true, FollowUp::Queue) => (&icon::LIST_PLUS, th.tr("Queue")),
+        (true, FollowUp::Steer) => (&icon::ARROW_UP, th.tr("Steer")),
     };
     let send = parts::send_disc(th, glyph, label, blocked, false)
         .key("send")
@@ -406,7 +422,7 @@ fn send_buttons(s: &State, th: &Theme) -> El {
         // Motion (A1): stop arrives beside send when a run starts, and leaves when it ends.
         motion::enter(parts::stop(th, s.composer.width >= size::MEASURE_MIN))
             .key("stop")
-            .help("Stop the run")
+            .help(th.tr("Stop the run"))
             .on_press(|s: &mut State| s.stop()),
     )
 }
@@ -448,7 +464,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 .is_some_and(|p| !s.composer.models.contains_key(&p))
             {
                 list = list.child(
-                    text::line(th, "Loading models…", text::UI)
+                    text::line(th, th.tr("Loading models…"), text::UI)
                         .color(th.ink3)
                         .padding(space::X2),
                 );
@@ -477,11 +493,11 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 }
                 let detail = match &s.composer.compare {
                     Some(chosen) => chosen.contains(&model.id).then(|| {
-                        motion::appear(text::line(th, "Selected", text::UI).color(th.ink3))
+                        motion::appear(text::line(th, th.tr("Selected"), text::UI).color(th.ink3))
                             .key(format!("chosen-{}", model.id))
                     }),
                     None => (Some(&model.id) == thread.model.as_ref())
-                        .then(|| text::line(th, "current", text::UI).color(th.ink3)),
+                        .then(|| text::line(th, th.tr("current"), text::UI).color(th.ink3)),
                 };
                 list = list.child(option_row(
                     th,
@@ -494,8 +510,8 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             }
             let field = text_input(search, th.text(text::UI))
                 .key("model-search")
-                .label("Search models")
-                .placeholder("Search models", th.ink3)
+                .label(th.tr("Search models"))
+                .placeholder(th.tr("Search models"), th.ink3)
                 .color(th.ink)
                 .single_line()
                 .w_full()
@@ -515,11 +531,11 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         }
         Picker::Effort { selected } => {
             let model = s.current_model()?;
-            let options = std::iter::once(("Default".to_owned(), None))
+            let options = std::iter::once((th.tr("Default").to_owned(), None))
                 .chain(model.variants.iter().map(|v| (effort_label(v), Some(v.clone()))));
             for (at, (label, value)) in options.enumerate() {
-                let detail =
-                    (value == thread.variant).then(|| text::line(th, "current", text::UI).color(th.ink3));
+                let detail = (value == thread.variant)
+                    .then(|| text::line(th, th.tr("current"), text::UI).color(th.ink3));
                 list = list.child(option_row(
                     th,
                     // Keyed by the backend's id, labelled as people say it.
@@ -556,12 +572,12 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 col()
                     .w_full()
                     .gap(space::X2)
-                    .child(text::line(th, "Each model gets its own worktree", text::UI).color(th.ink2))
+                    .child(text::line(th, th.tr("Each model gets its own worktree"), text::UI).color(th.ink2))
                     .child(
                         parts::Button::new(if ids.len() < 2 {
-                            "Choose at least two models".to_owned()
+                            th.tr("Choose at least two models").to_owned()
                         } else {
-                            format!("Send to {} models", ids.len())
+                            localized!(th, "Send to {} models", "Enviar a {} modelos", ids.len())
                         })
                         .tone(Tone::Primary)
                         .look(if ids.len() < 2 {

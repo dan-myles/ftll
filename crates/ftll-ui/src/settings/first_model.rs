@@ -15,6 +15,7 @@
 //! - The model: an endpoint's first; for a key or a login, its provider's first in the machine's
 //!   catalog, asked again once the account reached the machines.
 
+use crate::i18n::Translate;
 use ftll_client::Update;
 use ftll_protocol::credential::{AccountId, Applied};
 use ftll_protocol::hub::project::FALLBACK_MODEL;
@@ -72,8 +73,10 @@ impl FirstModel {
 pub fn line(s: &State) -> Option<String> {
     let model = s.settings.first_model.set()?;
     let short = model.split_once('/').map_or(model, |(_, m)| m);
-    Some(format!(
-        "New threads use {short}. Change it in Settings, Providers and models."
+    Some(localized!(
+        s,
+        "New threads use {short}. Change it in Settings, Providers and models.",
+        "Los hilos nuevos usan {short}. Puedes cambiarlo en Ajustes, Proveedores y modelos."
     ))
 }
 

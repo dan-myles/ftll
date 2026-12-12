@@ -7,6 +7,7 @@
 //!   can't change here, and takes no presses.
 //! - Answers are bound to the request that asked; one change at a time.
 
+use crate::i18n::Translate;
 use ftll_client::Update;
 use ftll_protocol::machine::{self, Reach as Choice};
 use ftll_protocol::{Command, Reply, RequestId};
@@ -134,18 +135,25 @@ pub fn control(s: &State, th: &Theme) -> El {
     let fixed = r.network.as_ref().and_then(|n| n.reach_fixed.clone());
     let shown = r.setting.as_ref().map(|(_, c)| *c).or(r.now());
     let segments = match (&fixed, shown) {
-        (None, Some(choice)) => {
-            parts::segmented_on(th, "reach", &NAMES, index(choice), |s: &mut State, i| {
-                s.set_reach(Choice::ALL[i])
-            })
-        }
-        (_, choice) => parts::segmented(th, "reach", &NAMES, choice.map_or(usize::MAX, index)),
+        (None, Some(choice)) => parts::segmented_on(
+            th,
+            "reach",
+            &NAMES.map(|v| th.tr(v)),
+            index(choice),
+            |s: &mut State, i| s.set_reach(Choice::ALL[i]),
+        ),
+        (_, choice) => parts::segmented(
+            th,
+            "reach",
+            &NAMES.map(|v| th.tr(v)),
+            choice.map_or(usize::MAX, index),
+        ),
     };
     let line = match (&r.setting, &fixed, shown) {
-        (Some(_), _, _) => "Changing where the commander listens.".to_owned(),
+        (Some(_), _, _) => th.tr("Changing where the commander listens.").to_owned(),
         (None, Some(why), _) => why.clone(),
-        (None, None, Some(choice)) => about(choice).to_owned(),
-        (None, None, None) => "Asking the commander where it listens.".to_owned(),
+        (None, None, Some(choice)) => th.tr(about(choice)).to_owned(),
+        (None, None, None) => th.tr("Asking the commander where it listens.").to_owned(),
     };
     col()
         .key("reach-control")

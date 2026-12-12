@@ -2,6 +2,7 @@
 //! under the query, the block caret), its rows under section labels, each with its pixel mark
 //! and, for an action, the keys it has now.
 
+use crate::i18n::Translate;
 use rune::{El, GrowthSpec, Tx, col};
 
 use super::{Pick, Section};
@@ -102,7 +103,9 @@ fn results(s: &State, th: &Theme) -> El {
                 };
                 col()
                     .w_full()
-                    .children(heading(s, at).map(|section| parts::list_group(&theme, section.title())))
+                    .children(
+                        heading(s, at).map(|section| parts::list_group(&theme, theme.tr(section.title()))),
+                    )
                     .child(row(s, &theme, at, i))
             },
         )
@@ -128,9 +131,12 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
             .on_edit(|s: &mut State| &mut s.palette.query)
             .on_input_key(super::on_input_key);
         let hints: &[(Keys, &str)] = if count == 0 {
-            &[(Keys::Text("esc"), "Close")]
+            &[(Keys::Text("esc"), th.tr("Close"))]
         } else {
-            &[(Keys::Return, "Open"), (Keys::Text("↑ ↓"), "Choose")]
+            &[
+                (Keys::Return, th.tr("Open")),
+                (Keys::Text("↑ ↓"), th.tr("Choose")),
+            ]
         };
         parts::palette_with(th, input, vec![results(s, th)], count, window, hints)
             .on_mount(|s: &mut State, _: &mut Tx| s.admit_palette())

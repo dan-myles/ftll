@@ -5,6 +5,7 @@
 //! box, and reads the boxes only while it shows. A press on it keeps the selection, so it reads
 //! the text as the user sees it selected.
 
+use crate::i18n::Translate;
 use rune::{Cx, El, SelectionChange, Tx, row};
 
 use crate::app::State;
@@ -72,10 +73,10 @@ pub fn overlay(s: &State, th: &Theme, cx: &mut Cx<State>) -> Option<El> {
             th.hover,
         ))
     };
-    let quote =
-        button("quote-selection", "Quote").on_press_tx(|s: &mut State, tx: &mut Tx| s.quote_selection(tx));
+    let quote = button("quote-selection", th.tr("Quote"))
+        .on_press_tx(|s: &mut State, tx: &mut Tx| s.quote_selection(tx));
     let ask = side.then(|| {
-        button("ask-side-chat", "Ask in side chat").on_press_tx(|s: &mut State, tx: &mut Tx| {
+        button("ask-side-chat", th.tr("Ask in side chat")).on_press_tx(|s: &mut State, tx: &mut Tx| {
             if let Some(selection) = tx.text_selection() {
                 let text = selection.text().chars().take(MAX_QUOTE).collect();
                 s.ask_side_chat(crate::windows::First::Quote(text));

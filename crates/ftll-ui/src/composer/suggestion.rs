@@ -1,6 +1,7 @@
 //! Opt-in predictions for the empty field. Nothing enters the draft until the user accepts.
 //! A thread change, a keystroke or a new run drops the pending request along with its result.
 
+use crate::i18n::Translate;
 use ftll_client::{Topic, Update};
 use ftll_protocol::{Command, Delivery, Event, Reply, RequestId, RunId, RunOutcome, RunStatus, StreamItem};
 use rune::{Key, KeyEvent, Mods};
@@ -28,9 +29,9 @@ impl State {
         self.composer.suggestion = Suggestion::Off;
         self.transcript.toast = Some(
             if prefs.suggestions {
-                "Next prompt suggestions on. Each uses one model request."
+                self.tr("Next prompt suggestions on. Each uses one model request.")
             } else {
-                "Next prompt suggestions off"
+                self.tr("Next prompt suggestions off")
             }
             .into(),
         );

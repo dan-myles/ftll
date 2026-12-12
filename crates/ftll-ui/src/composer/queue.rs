@@ -1,6 +1,7 @@
 //! Messages waiting for the agent to finish, above the field: send one now (steering it into the
 //! run), edit it in the field, move it up or down, or remove it. The daemon holds the queue.
 
+use crate::i18n::Translate;
 use ftll_protocol::{Command, QueuedId, RunStatus};
 use rune::{El, col, row};
 
@@ -61,18 +62,25 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         let editing = s.composer.editing.as_ref() == Some(&id);
         let mut summary = message.text.lines().next().unwrap_or_default().to_owned();
         if !message.attachments.is_empty() {
-            summary.push_str(&format!("  +{} attached", message.attachments.len()));
+            summary.push_str(&localized!(
+                th,
+                "  +{} attached",
+                "  +{} adjuntos",
+                message.attachments.len()
+            ));
         }
         // The message leads; its controls stay quiet.
         let button = |key: &str, label: &str| super::quiet_chip(th, &format!("{key}-{id}"), label, th.ink3);
         let (now, edit, remove, up, down) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
         let mut controls = row().gap(2.0).child(
-            button("queued-send", "Send now").on_press(move |s: &mut State| s.send_queued_now(now.clone())),
+            button("queued-send", th.tr("Send now"))
+                .on_press(move |s: &mut State| s.send_queued_now(now.clone())),
         );
         // One that may already have reached the agent goes as it is, with the same id.
         if !message.maybe_received {
             controls = controls.child(
-                button("queued-edit", "Edit").on_press(move |s: &mut State| s.edit_queued(edit.clone())),
+                button("queued-edit", th.tr("Edit"))
+                    .on_press(move |s: &mut State| s.edit_queued(edit.clone())),
             );
         }
         if at > 0 {
@@ -104,7 +112,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 )
                 .child(controls),
         );
-        if let Some(why) = note(message, s.running()) {
+        if let Some(why) = note(th.language, message, s.running()) {
             list = list.child(
                 text::para(th, why, text::UI)
                     .key(format!("queued-note-{id}"))
@@ -113,9 +121,13 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
         }
         if let Some(error) = &message.error {
             list = list.child(
-                text::para(th, format!("Couldn't send: {error}"), text::UI)
-                    .key(format!("queued-error-{id}"))
-                    .color(th.fail),
+                text::para(
+                    th,
+                    localized!(th, "Couldn't send: {error}", "No se pudo enviar: {error}"),
+                    text::UI,
+                )
+                .key(format!("queued-error-{id}"))
+                .color(th.fail),
             );
         }
     }
@@ -123,11 +135,16 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
 }
 
 /// Why a message that came back from the agent unsent is waiting, if it did.
-pub fn note(message: &ftll_protocol::QueuedMessage, running: bool) -> Option<String> {
-    let waiting = (message.returned && running).then_some("Waiting for the agent to finish its own work.");
+pub fn note(
+    language: crate::theme::Language,
+    message: &ftll_protocol::QueuedMessage,
+    running: bool,
+) -> Option<String> {
+    let waiting =
+        (message.returned && running).then_some(language.tr("Waiting for the agent to finish its own work."));
     let unconfirmed = message
         .maybe_received
-        .then_some("Delivery unconfirmed. It may already have reached the agent.");
+        .then_some(language.tr("Delivery unconfirmed. It may already have reached the agent."));
     match (waiting, unconfirmed) {
         (Some(waiting), Some(unconfirmed)) => Some(format!("{waiting} {unconfirmed}")),
         (one, other) => one.or(other).map(str::to_owned),
@@ -138,16 +155,40 @@ pub fn note(message: &ftll_protocol::QueuedMessage, running: bool) -> Option<Str
 pub fn status(s: &State, queue: &[ftll_protocol::QueuedMessage]) -> String {
     let count = queue.len();
     if s.running() {
-        return format!("{count} queued, sent when the agent finishes");
+        return localized!(
+            s,
+            "{count} queued, sent when the agent finishes",
+            "{count} en cola para cuando termine el agente"
+        );
     }
     if queue.first().is_some_and(|m| m.error.is_some()) {
-        return format!("{count} queued and paused. Fix or remove the first one to go on.");
+        return localized!(
+            s,
+            "{count} queued and paused. Fix or remove the first one to go on.",
+            "{count} en pausa. Corrige o quita el primer mensaje para continuar."
+        );
     }
     let last = s.thread().and_then(|view| view.runs.last()).map(|run| run.status);
     match last {
-        Some(RunStatus::Interrupted) => format!("{count} queued, paused after Stop. Send now to go on."),
-        Some(RunStatus::Failed) => format!("{count} queued, paused after a failed run. Send now to go on."),
-        Some(RunStatus::Completed) => format!("{count} queued, sending the next one"),
-        _ => format!("{count} queued and paused. Send now to go on."),
+        Some(RunStatus::Interrupted) => localized!(
+            s,
+            "{count} queued, paused after Stop. Send now to go on.",
+            "{count} en pausa tras detener la ejecución. Pulsa Enviar ahora para continuar."
+        ),
+        Some(RunStatus::Failed) => localized!(
+            s,
+            "{count} queued, paused after a failed run. Send now to go on.",
+            "{count} en pausa tras un error. Pulsa Enviar ahora para continuar."
+        ),
+        Some(RunStatus::Completed) => localized!(
+            s,
+            "{count} queued, sending the next one",
+            "{count} en cola. Enviando el siguiente"
+        ),
+        _ => localized!(
+            s,
+            "{count} queued and paused. Send now to go on.",
+            "{count} en pausa. Pulsa Enviar ahora para continuar."
+        ),
     }
 }

@@ -11,6 +11,7 @@
 //! Batches ride `subscribe_hub` ([`ftll_protocol::hub::Hubs::batches`]); a launch is
 //! `swarm.launch`, a cancel `swarm.cancel`, and the report `swarm.report`.
 
+use crate::i18n::Translate;
 pub mod scenes;
 pub mod start;
 
@@ -227,9 +228,9 @@ pub fn card(th: &Theme, batch: &Batch, now: i64) -> El {
             // Canceled says so, as its dotted ring in the grid does.
             if item.state == ItemState::Canceled {
                 return if place.is_empty() {
-                    "canceled".to_owned()
+                    th.tr("canceled").to_owned()
                 } else {
-                    format!("{place} · canceled")
+                    localized!(th, "{place} · canceled", "{place} · cancelado")
                 };
             }
             match (item.started_at, item.ended_at) {
@@ -237,7 +238,7 @@ pub fn card(th: &Theme, batch: &Batch, now: i64) -> El {
                     format!("{place} · {}", elapsed(end - start))
                 }
                 _ if !place.is_empty() => place.to_owned(),
-                _ => status_of(item.state).1.to_owned(),
+                _ => th.tr(status_of(item.state).1).to_owned(),
             }
         })
         .collect();
@@ -292,7 +293,7 @@ pub fn section(s: &State, th: &Theme, project: &ProjectId, owner: &Owner) -> Vec
         th,
         "swarm-batches",
         &icon::LIST_TREE,
-        "Batches",
+        th.tr("Batches"),
         None,
     )];
     let mut any = false;
@@ -310,11 +311,14 @@ pub fn section(s: &State, th: &Theme, project: &ProjectId, owner: &Owner) -> Vec
     }
     let (project, owner) = (project.clone(), owner.clone());
     if !any {
-        out.push(quiet(th, "None yet. A batch runs one ask across many agents."));
+        out.push(quiet(
+            th,
+            th.tr("None yet. A batch runs one ask across many agents."),
+        ));
     }
     out.push(
         row().px(space::X2).pb(space::X2).child(
-            theme::button(th, "swarm-batch-start", "Start a batch", Tone::Secondary)
+            theme::button(th, "swarm-batch-start", th.tr("Start a batch"), Tone::Secondary)
                 .on_press(move |s: &mut State| s.start_batch(Some((project.clone(), owner.clone())))),
         ),
     );
@@ -351,21 +355,41 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
             theme::button(
                 th,
                 "batch-cancel",
-                if confirm { "Cancel the batch" } else { "Cancel…" },
+                if confirm {
+                    th.tr("Cancel the batch")
+                } else {
+                    th.tr("Cancel…")
+                },
                 if confirm { Tone::Primary } else { Tone::Quiet },
             )
             .on_press(move |s: &mut State| s.cancel_batch(id.clone())),
         );
     }
-    head = head
-        .child(theme::button(th, "batch-close", "Back to chat", Tone::Quiet).on_press(State::close_batch));
+    head = head.child(
+        theme::button(th, "batch-close", th.tr("Back to chat"), Tone::Quiet).on_press(State::close_batch),
+    );
     // Where it stands, in one line. Motion (A1): while it runs the landed count rolls as agents
     // land; settled, the summary takes the line's place at once (two sentences cross-faded read
     // as neither).
     let standing = if batch.settled() {
-        let mut words = rollup.words();
+        let mut words = match th.language {
+            crate::theme::Language::English => rollup.words(),
+            crate::theme::Language::Spanish => {
+                let mut counts = vec![
+                    format!("Agentes: {}", rollup.total()),
+                    format!("Completados: {}", rollup.done),
+                ];
+                if rollup.failed > 0 {
+                    counts.push(format!("Con errores: {}", rollup.failed));
+                }
+                if rollup.canceled > 0 {
+                    counts.push(format!("Cancelados: {}", rollup.canceled));
+                }
+                counts.join(" · ")
+            }
+        };
         if batch.state == BatchState::Canceled {
-            words.push_str(" · canceled");
+            words.push_str(th.tr(" · canceled"));
         }
         motion::replace(
             text::clipped(th, format!("{words} · {}", took(batch, now)), text::UI)
@@ -373,15 +397,20 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
                 .color(th.ink2),
         )
     } else {
-        let mut parts = vec![format!("of {} landed", rollup.total())];
+        let mut parts = vec![localized!(th, "of {} landed", "de {} integrados", rollup.total())];
         if rollup.running > 0 {
-            parts.push(format!("{} at work", rollup.running));
+            parts.push(localized!(th, "{} at work", "{} en curso", rollup.running));
         }
         if rollup.waiting > 0 {
-            parts.push(format!("{} waiting on you", rollup.waiting));
+            parts.push(localized!(
+                th,
+                "{} waiting on you",
+                "Pendientes: {}",
+                rollup.waiting
+            ));
         }
         if rollup.queued > 0 {
-            parts.push(format!("{} queued", rollup.queued));
+            parts.push(localized!(th, "{} queued", "{} en cola", rollup.queued));
         }
         parts.push(took(batch, now));
         motion::replace(
@@ -405,10 +434,10 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
                 ),
         )
     };
-    let mut policy = vec![format!("{} at a time", batch.max_parallel)];
+    let mut policy = vec![localized!(th, "{} at a time", "{} a la vez", batch.max_parallel)];
     policy.push(match batch.retry.attempts {
-        1 => "no retries".into(),
-        n => format!("up to {n} tries"),
+        1 => th.tr("no retries").into(),
+        n => localized!(th, "up to {n} tries", "hasta {n} intentos"),
     });
     let lead = col()
         .key("batch-view-lead")
@@ -424,11 +453,12 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
         th,
         "batch-agents",
         &icon::BOT,
-        "Agents",
+        th.tr("Agents"),
         Some(batch.items.len()),
     ));
     for item in &batch.items {
         let (mark, word) = status_of(item.state);
+        let word = th.tr(word);
         let mut meta = vec![word.to_owned()];
         if let Some(machine) = &item.machine {
             meta.push(machine.to_string());
@@ -437,9 +467,9 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
         // is on; a note only where it says why (failed, placed again).
         if item.attempt > 1 {
             meta.push(if item.state.settled() {
-                format!("{} tries", item.attempt)
+                localized!(th, "{} tries", "{} intentos", item.attempt)
             } else {
-                format!("try {}", item.attempt)
+                localized!(th, "try {}", "intento {}", item.attempt)
             });
         }
         match (&item.answer, &item.note) {
@@ -497,7 +527,7 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
             th,
             "batch-report",
             &icon::FILE_TEXT,
-            "Report",
+            th.tr("Report"),
             None,
         ));
         match s.hub.batches.report.as_ref().filter(|(b, _)| b == &batch.id) {
@@ -516,13 +546,13 @@ pub fn view(s: &State, th: &Theme, batch: &Batch) -> El {
                         })),
                 );
             }
-            None => rows.push(quiet(th, "Reading the report…")),
+            None => rows.push(quiet(th, th.tr("Reading the report…"))),
         }
     }
     col()
         .key("batch-view")
         .role("region")
-        .label(format!("Batch {}", batch.title))
+        .label(localized!(th, "Batch {}", "Lote {}", batch.title))
         .grow(1.0)
         .w_full()
         .h_full()

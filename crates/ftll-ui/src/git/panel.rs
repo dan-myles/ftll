@@ -5,6 +5,7 @@
 //! The Diff tab draws rune-kit's `DiffView` through `ftll-design`'s bridge: a virtual list of
 //! file headers, hunk gaps and lines, so a frame costs what is on screen, never the diff's size.
 
+use crate::i18n::Translate;
 use ftll_protocol::{TodoStatus, TurnItemBody};
 use rune::{El, Tx, col, el, row, text_input};
 
@@ -92,7 +93,7 @@ pub fn stat(s: &State, th: &Theme) -> Option<El> {
                     format!(
                         "{} {}",
                         shown.files,
-                        if shown.files == 1 { "file" } else { "files" }
+                        th.tr(if shown.files == 1 { "file" } else { "files" })
                     ),
                     text::FIGURE,
                 )
@@ -106,8 +107,8 @@ pub fn stat(s: &State, th: &Theme) -> Option<El> {
 pub fn body(s: &State, th: &Theme) -> El {
     match s.git.tab {
         Tab::Diff => diff_tab(s, th),
-        Tab::Terminal => placeholder(th, "Terminal", "Terminals for this thread open here."),
-        Tab::Files => placeholder(th, "Files", "This thread's files open here."),
+        Tab::Terminal => placeholder(th, "Terminal", th.tr("Terminals for this thread open here.")),
+        Tab::Files => placeholder(th, th.tr("Files"), th.tr("This thread's files open here.")),
         Tab::Plan => plan(s, th),
         // Git actions
         Tab::Pr => super::actions_view::tab(s, th),
@@ -151,7 +152,7 @@ fn placeholder(th: &Theme, fact: &str, sentence: &str) -> El {
 
 fn plan(s: &State, th: &Theme) -> El {
     let Some(todos) = latest_plan(s) else {
-        return placeholder(th, "Plan", "The agent hasn't made a plan in this thread.");
+        return placeholder(th, "Plan", th.tr("The agent hasn't made a plan in this thread."));
     };
     let mut list = col().key("plan").w_full().padding(space::X5).gap(space::X1);
     for (i, todo) in todos.iter().enumerate() {
@@ -261,7 +262,8 @@ pub fn turn_number(s: &State, choice: &Choice) -> Option<(usize, usize)> {
 fn diff_tab(s: &State, th: &Theme) -> El {
     let choice = s.git_choice();
     let has_turns = !s.git_turns().is_empty();
-    let kinds: &[&str] = if has_turns { &KINDS } else { &KINDS[1..] };
+    let names = KINDS.map(|name| th.tr(name));
+    let kinds: &[&str] = if has_turns { &names } else { &names[1..] };
     let on = kind_index(&choice);
     let on = if has_turns { on } else { on.saturating_sub(1) };
     let kinds_row = segments(
@@ -278,14 +280,19 @@ fn diff_tab(s: &State, th: &Theme) -> El {
     let mut detail = row().key("diff-detail").w_full().gap(space::X2).center_y();
     if let Some((n, of)) = turn_number(s, &choice) {
         detail = detail.child(
-            theme::button(th, "diff-turn", &format!("Turn {n} of {of}"), Tone::Quiet)
-                .on_press(|s: &mut State| s.open_turns_menu()),
+            theme::button(
+                th,
+                "diff-turn",
+                &localized!(th, "Turn {n} of {of}", "Turno {n} de {of}"),
+                Tone::Quiet,
+            )
+            .on_press(|s: &mut State| s.open_turns_menu()),
         );
     }
     if let Choice::Commit { subject, .. } = &choice {
         detail = detail
             .child(
-                theme::button(th, "diff-commits-back", "All commits", Tone::Quiet)
+                theme::button(th, "diff-commits-back", th.tr("All commits"), Tone::Quiet)
                     .on_press(|s: &mut State| s.choose_diff(Choice::Commits)),
             )
             .child(
@@ -313,7 +320,7 @@ fn diff_tab(s: &State, th: &Theme) -> El {
         .children(sides)
         .child(el().grow(1.0))
         .child(
-            theme::button(th, "diff-refresh", "Refresh", Tone::Quiet)
+            theme::button(th, "diff-refresh", th.tr("Refresh"), Tone::Quiet)
                 .on_press(|s: &mut State| s.git_reload()),
         );
     detail = detail.child(el().grow(1.0));
@@ -322,17 +329,16 @@ fn diff_tab(s: &State, th: &Theme) -> El {
             .child(segments(
                 th,
                 "diff-mode",
-                &["Unified", "Split"],
+                &[th.tr("Unified"), th.tr("Split")],
                 Some(usize::from(s.git.split())),
                 pick_mode,
             ))
             .child(
-                theme::button_keys(th, "diff-find-open", "Find", Tone::Quiet, Keys::Text("⌘F")).on_press_tx(
-                    |s: &mut State, tx: &mut Tx| {
+                theme::button_keys(th, "diff-find-open", th.tr("Find"), Tone::Quiet, Keys::Text("⌘F"))
+                    .on_press_tx(|s: &mut State, tx: &mut Tx| {
                         s.open_diff_find();
                         tx.focus(FIND_FIELD, true);
-                    },
-                ),
+                    }),
             );
     }
     let toolbar = col()
@@ -372,17 +378,17 @@ fn content(s: &State, th: &Theme, choice: &Choice) -> El {
         && !status.repo
     {
         return note(
-            "Not a git repository",
-            "This thread's folder isn't in a git repository, so there is nothing to diff.",
+            th.tr("Not a git repository"),
+            th.tr("This thread's folder isn't in a git repository, so there is nothing to diff."),
         );
     }
     match &s.git.load {
-        Load::Failed(message) => return note("Couldn't load this diff", message),
+        Load::Failed(message) => return note(th.tr("Couldn't load this diff"), message),
         Load::Idle | Load::Loading if s.git.shown.is_none() && s.git.commits.is_none() => {
-            return note("Loading", "Reading the diff on this machine.");
+            return note(th.tr("Loading"), th.tr("Reading the diff on this machine."));
         }
         Load::Fetching if s.git.shown.is_none() => {
-            return note("Loading", "A large diff is on its way.");
+            return note(th.tr("Loading"), th.tr("A large diff is on its way."));
         }
         _ => {}
     }
@@ -390,16 +396,16 @@ fn content(s: &State, th: &Theme, choice: &Choice) -> El {
         return commits(s, th);
     }
     let Some(shown) = &s.git.shown else {
-        return note("Loading", "Reading the diff on this machine.");
+        return note(th.tr("Loading"), th.tr("Reading the diff on this machine."));
     };
     if shown.files == 0 {
         let sentence = match choice {
-            Choice::Turn(_) => "This turn changed no files.",
-            Choice::Uncommitted => "Everything is committed.",
-            Choice::Branch => "This branch has no changes from its base.",
-            _ => "No files changed.",
+            Choice::Turn(_) => th.tr("This turn changed no files."),
+            Choice::Uncommitted => th.tr("Everything is committed."),
+            Choice::Branch => th.tr("This branch has no changes from its base."),
+            _ => th.tr("No files changed."),
         };
-        return note("No changes", sentence);
+        return note(th.tr("No changes"), sentence);
     }
     let theme_copy = *th;
     let view = kit::diff_view(th, DIFF, |s: &State| &s.git.diff, |s: &mut State| &mut s.git.diff)
@@ -416,9 +422,15 @@ fn content(s: &State, th: &Theme, choice: &Choice) -> El {
         out = out.child(
             text::para(
                 th,
-                format!(
+                localized!(
+                    th,
                     "{n} {} too large to show here.",
-                    if n == 1 { "file is" } else { "files are" }
+                    "{n} {} demasiado grandes para mostrarlos aquí.",
+                    if n == 1 {
+                        th.tr("file is")
+                    } else {
+                        th.tr("files are")
+                    }
                 ),
                 text::UI,
             )
@@ -440,7 +452,7 @@ fn commits(s: &State, th: &Theme) -> El {
             .key("diff-note")
             .w_full()
             .padding(space::X5)
-            .child(text::para(th, "No commits on this branch yet.", text::UI).color(th.ink2));
+            .child(text::para(th, th.tr("No commits on this branch yet."), text::UI).color(th.ink2));
     }
     let mut rows = col().key("commit-list").w_full();
     for commit in list {
@@ -488,14 +500,14 @@ fn commits(s: &State, th: &Theme) -> El {
 fn find_bar(s: &State, th: &Theme) -> El {
     let Some(find) = &s.git.find else { return el() };
     let count = match &find.searched {
-        Some(_) if find.hits.is_empty() => "No matches".to_owned(),
-        Some(_) => format!("{} of {}", find.current + 1, find.hits.len()),
+        Some(_) if find.hits.is_empty() => th.tr("No matches").to_owned(),
+        Some(_) => localized!(th, "{} of {}", "{} de {}", find.current + 1, find.hits.len()),
         None => String::new(),
     };
     let field = text_input(&find.query, th.text(text::UI))
         .key(FIND_FIELD)
-        .label("Find in diff")
-        .placeholder("Find in diff", th.ink3)
+        .label(th.tr("Find in diff"))
+        .placeholder(th.tr("Find in diff"), th.ink3)
         .color(th.ink)
         .w_full()
         .h(size::CONTROL)
@@ -526,15 +538,15 @@ fn find_bar(s: &State, th: &Theme) -> El {
                 )
                 .child(el().grow(1.0))
                 .child(
-                    theme::button(th, "diff-find-prev", "Previous", Tone::Quiet)
+                    theme::button(th, "diff-find-prev", th.tr("Previous"), Tone::Quiet)
                         .on_press_tx(|s: &mut State, tx: &mut Tx| s.diff_find_step(true, tx)),
                 )
                 .child(
-                    theme::button(th, "diff-find-next", "Next", Tone::Quiet)
+                    theme::button(th, "diff-find-next", th.tr("Next"), Tone::Quiet)
                         .on_press_tx(|s: &mut State, tx: &mut Tx| s.diff_find_step(false, tx)),
                 )
                 .child(
-                    theme::button(th, "diff-find-close", "Close", Tone::Quiet)
+                    theme::button(th, "diff-find-close", th.tr("Close"), Tone::Quiet)
                         .on_press(|s: &mut State| s.close_diff_find()),
                 ),
         )

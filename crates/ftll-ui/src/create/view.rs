@@ -1,5 +1,6 @@
 //! New project and Publish, as sheets over the window.
 
+use crate::i18n::Translate;
 use rune::{El, Key, KeyEvent, Tx, col, row, text_input};
 
 use crate::app::State;
@@ -50,17 +51,24 @@ fn error_line(th: &Theme, key: &str, error: Option<&String>) -> Option<El> {
 
 fn new_project(s: &State, th: &Theme) -> Option<El> {
     let dialog = s.create.new.as_ref()?;
-    let name = field(th, &dialog.name, "new-project-name", "Name", "My app", false)
-        .on_edit(|s: &mut State| match &mut s.create.new {
-            Some(d) => &mut d.name,
-            None => &mut s.git.scratch,
-        })
-        .on_submit(|s: &mut State, _| s.submit_new_project());
+    let name = field(
+        th,
+        &dialog.name,
+        "new-project-name",
+        th.tr("Name"),
+        th.tr("My app"),
+        false,
+    )
+    .on_edit(|s: &mut State| match &mut s.create.new {
+        Some(d) => &mut d.name,
+        None => &mut s.git.scratch,
+    })
+    .on_submit(|s: &mut State, _| s.submit_new_project());
     let folder = field(
         th,
         &dialog.folder,
         "new-project-folder",
-        "Folder",
+        th.tr("Folder"),
         "~/Developer",
         true,
     )
@@ -77,8 +85,10 @@ fn new_project(s: &State, th: &Theme) -> Option<El> {
     let lands = slug.as_ref().map(|slug| {
         text::para(
             th,
-            format!(
+            localized!(
+                th,
                 "{}/{slug}, a git repository on main with a README.",
+                "{}/{slug}, un repositorio Git en main con un README.",
                 parent.trim_end_matches('/')
             ),
             text::UI,
@@ -112,7 +122,7 @@ fn new_project(s: &State, th: &Theme) -> Option<El> {
             .w_full()
             .gap(space::X3)
             .center_y()
-            .child(text::line(th, "On", text::UI).color(th.ink2))
+            .child(text::line(th, th.tr("On"), text::UI).color(th.ink2))
             .child(parts::segmented_with(
                 th,
                 "new-project-machine",
@@ -122,7 +132,7 @@ fn new_project(s: &State, th: &Theme) -> Option<El> {
             ))
     });
     let busy = dialog.sending.is_some();
-    let go = parts::Button::new("Create")
+    let go = parts::Button::new(th.tr("Create"))
         .tone(Tone::Primary)
         .keys(Keys::Return)
         .look(if busy {
@@ -139,17 +149,17 @@ fn new_project(s: &State, th: &Theme) -> Option<El> {
         col()
             .key("new-project")
             .role("dialog")
-            .label("New project")
+            .label(th.tr("New project"))
             .w(size::DIALOG)
             .gap(space::X4)
-            .child(text::para(th, "New project", text::TITLE).color(th.ink))
-            .child(labelled(th, "Name", name))
-            .child(labelled(th, "In", folder))
+            .child(text::para(th, th.tr("New project"), text::TITLE).color(th.ink))
+            .child(labelled(th, th.tr("Name"), name))
+            .child(labelled(th, th.tr("In"), folder))
             .children(lands)
             .children(chooser)
             .children(error_line(th, "new-project-error", dialog.error.as_ref()))
             .child(parts::sheet_actions(th).children(vec![
-                theme::button_keys(th, "new-project-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
+                theme::button_keys(th, "new-project-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
                     .on_press(State::close_new_publish),
                 go,
             ])),
@@ -163,10 +173,10 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
             col()
                 .key("publish")
                 .role("dialog")
-                .label("Publish to GitHub")
+                .label(th.tr("Publish to GitHub"))
                 .w(size::DIALOG)
                 .gap(space::X4)
-                .child(text::para(th, "Run Git hooks when publishing?", text::TITLE).color(th.ink))
+                .child(text::para(th, th.tr("Run Git hooks when publishing?"), text::TITLE).color(th.ink))
                 .child(crate::git::actions_view::hook_prompt(
                     s,
                     th,
@@ -188,7 +198,7 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
         .projects
         .iter()
         .find(|p| p.id == dialog.project)
-        .map_or_else(|| "this project".to_owned(), |p| p.name.clone());
+        .map_or_else(|| th.tr("this project").to_owned(), |p| p.name.clone());
     if let Some(url) = &dialog.url {
         let open = url.clone();
         // Motion (A1): the result is a screen: it fades in and the form goes at once.
@@ -196,10 +206,10 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
             col()
                 .key("publish-done")
                 .role("dialog")
-                .label("Published")
+                .label(th.tr("Published"))
                 .w(size::DIALOG)
                 .gap(space::X3)
-                .child(text::para(th, format!("{project} is on GitHub"), text::TITLE).color(th.ink))
+                .child(text::para(th, localized!(th, "{project} is on GitHub", "{project} está en GitHub"), text::TITLE).color(th.ink))
                 .child(
                     row()
                         .w_full()
@@ -217,19 +227,19 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
                 .child(
                     text::para(
                         th,
-                        "Its branch is pushed and tracks origin, so Push and pull requests work from here.",
+                        th.tr("Its branch is pushed and tracks origin, so Push and pull requests work from here."),
                         text::READ,
                     )
                     .color(th.ink2),
                 )
                 .child(parts::sheet_actions(th).children(vec![
-                    theme::button(th, "publish-open", "Open on GitHub", Tone::Quiet).on_press_tx(
+                    theme::button(th, "publish-open", th.tr("Open on GitHub"), Tone::Quiet).on_press_tx(
                         move |s: &mut State, tx: &mut Tx| {
                             let _ = tx.open_url(&open);
                             s.close_new_publish();
                         },
                     ),
-                    parts::Button::new("Done")
+                    parts::Button::new(th.tr("Done"))
                         .tone(Tone::Secondary)
                         .keys(Keys::Return)
                         .build(th)
@@ -242,7 +252,7 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
         th,
         &dialog.name,
         "publish-name",
-        "Repository",
+        th.tr("Repository"),
         "name or owner/name",
         true,
     )
@@ -256,17 +266,17 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
         .w_full()
         .gap(space::X3)
         .center_y()
-        .child(text::line(th, "Visibility", text::UI).color(th.ink2))
+        .child(text::line(th, th.tr("Visibility"), text::UI).color(th.ink2))
         .child(parts::segmented_with(
             th,
             "publish-private",
-            &["Private", "Public"],
+            &[th.tr("Private"), th.tr("Public")],
             usize::from(!dialog.private),
             |s: &mut State, i| s.set_publish_private(i == 0),
         ));
     let under = under(th, dialog);
     let busy = dialog.sending.is_some();
-    let go = parts::Button::new("Publish")
+    let go = parts::Button::new(th.tr("Publish"))
         .tone(Tone::Primary)
         .keys(Keys::Return)
         .look(if busy {
@@ -283,24 +293,24 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
         col()
             .key("publish")
             .role("dialog")
-            .label("Publish to GitHub")
+            .label(th.tr("Publish to GitHub"))
             .w(size::DIALOG)
             .gap(space::X4)
-            .child(text::para(th, format!("Publish {project} to GitHub"), text::TITLE).color(th.ink))
+            .child(text::para(th, localized!(th, "Publish {project} to GitHub", "Publicar {project} en GitHub"), text::TITLE).color(th.ink))
             .child(
                 text::para(
                     th,
-                    "Makes the repository with this machine's GitHub sign-in (gh), adds it as origin and pushes the branch.",
+                    th.tr("Makes the repository with this machine's GitHub sign-in (gh), adds it as origin and pushes the branch."),
                     text::READ,
                 )
                 .color(th.ink2),
             )
-            .child(labelled(th, "Repository", name))
+            .child(labelled(th, th.tr("Repository"), name))
             .child(under)
             .child(visibility)
             .children(error_line(th, "publish-error", dialog.error.as_ref()))
             .child(parts::sheet_actions(th).children(vec![
-                theme::button_keys(th, "publish-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
+                theme::button_keys(th, "publish-cancel", th.tr("Cancel"), Tone::Quiet, Keys::Text("esc"))
                     .on_press(State::close_new_publish),
                 go,
             ])),
@@ -339,18 +349,18 @@ fn under(th: &Theme, dialog: &super::Publish) -> El {
         }
         Owners::Asking(_) => words(
             "publish-under-asking",
-            "Checking this machine's GitHub sign-in…".into(),
+            th.tr("Checking this machine's GitHub sign-in…").into(),
             th.ink3,
         ),
         Owners::Known { login, orgs } if orgs.is_empty() => words(
             "publish-under-login",
             login
                 .clone()
-                .unwrap_or_else(|| "this machine's GitHub account".into()),
+                .unwrap_or_else(|| th.tr("this machine's GitHub account").into()),
             th.ink,
         ),
         Owners::Known { login, orgs } => {
-            let mut names: Vec<String> = vec![login.clone().unwrap_or_else(|| "You".into())];
+            let mut names: Vec<String> = vec![login.clone().unwrap_or_else(|| th.tr("You").into())];
             names.extend(orgs.iter().take(super::OWNER_CHOICES).cloned());
             let on = dialog
                 .owner
@@ -385,7 +395,7 @@ fn under(th: &Theme, dialog: &super::Publish) -> El {
                 .w_full()
                 .gap(space::X3)
                 .center_y()
-                .child(text::line(th, "Under", text::UI).color(th.ink2))
+                .child(text::line(th, th.tr("Under"), text::UI).color(th.ink2))
                 .child(motion::screen(value)),
         )
         .children(more)

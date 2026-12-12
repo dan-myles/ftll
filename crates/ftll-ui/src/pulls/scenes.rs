@@ -447,8 +447,10 @@ pub fn inline(s: &mut State) {
         line: Some(10),
         body: "Do we update this count on rollback too?".into(),
     });
-    s.pulls
-        .start_line(LineRange::line(0, LineRef::new(Side::New, 11)));
+    s.pulls.start_line(
+        s.keys.remembered.language,
+        LineRange::line(0, LineRef::new(Side::New, 11)),
+    );
 }
 
 pub fn tour(s: &mut State) {

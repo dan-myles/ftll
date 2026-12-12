@@ -7,6 +7,7 @@
 //! one runs or our own `backup.now` is unanswered, and the list is what the commander answered
 //! last. An answer to an older request never replaces a newer one.
 
+use crate::i18n::Translate;
 use std::collections::HashMap;
 
 use ftll_client::Update;
@@ -87,6 +88,7 @@ impl State {
     }
 
     pub(crate) fn backups_update(&mut self, update: &Update) {
+        let language = self.keys.remembered.language;
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error)),
@@ -109,9 +111,19 @@ impl State {
             Ok(_) => {}
             Err(error) => {
                 backups.error = Some(if asked.now {
-                    format!("The backup didn't finish: {}.", error.message)
+                    localized!(
+                        language,
+                        "The backup didn't finish: {}.",
+                        "La copia no se completó: {}.",
+                        error.message
+                    )
                 } else {
-                    format!("Could not read the commander's backups: {}", error.message)
+                    localized!(
+                        language,
+                        "Could not read the commander's backups: {}",
+                        "No se pudieron leer las copias del coordinador: {}",
+                        error.message
+                    )
                 });
                 // A failed backup changes what the commander says (its error): read it again.
                 if asked.now {
@@ -123,10 +135,15 @@ impl State {
 }
 
 /// How long ago a backup was taken: "Just now", "9 h ago". Without a clock, nothing.
-pub fn when(now: Option<i64>, at: i64) -> String {
+pub fn when(language: crate::theme::Language, now: Option<i64>, at: i64) -> String {
     match now {
-        Some(now) if now - at < 60_000 => "Just now".into(),
-        Some(now) => format!("{} ago", crate::machines::ago(now, at)),
+        Some(now) if now - at < 60_000 => language.tr("Just now").into(),
+        Some(now) => localized!(
+            language,
+            "{} ago",
+            "hace {}",
+            crate::machines::ago(language, now, at)
+        ),
         None => String::new(),
     }
 }
@@ -157,9 +174,9 @@ fn control(s: &State, th: &Theme) -> El {
         row()
             .h(32.0)
             .center_y()
-            .child(parts::state(th, Mark::Running, "Backing up"))
+            .child(parts::state(th, Mark::Running, th.tr("Backing up")))
     } else {
-        theme::button(th, "backup-now", "Back up now", Tone::Secondary)
+        theme::button(th, "backup-now", th.tr("Back up now"), Tone::Secondary)
             .on_press(|s: &mut State| s.back_up_now())
     };
     // Wrapped: `swap` keys what it is given, and the button keeps its own key.
@@ -170,11 +187,14 @@ fn control(s: &State, th: &Theme) -> El {
 fn last_line(s: &State, status: Option<&Status>) -> (String, String) {
     match status.and_then(Status::last) {
         Some(last) => (
-            when(s.sidebar.clock, last.at),
-            format!("{}. {}.", size(last.bytes), reason(last.reason)),
+            when(s.language(), s.sidebar.clock, last.at),
+            format!("{}. {}.", size(last.bytes), s.tr(reason(last.reason))),
         ),
-        None if status.is_some() => ("None yet".into(), "The first is taken tonight, or now.".into()),
-        None => ("Asking the commander".into(), String::new()),
+        None if status.is_some() => (
+            s.tr("None yet").into(),
+            s.tr("The first is taken tonight, or now.").into(),
+        ),
+        None => (s.tr("Asking the commander").into(), String::new()),
     }
 }
 
@@ -192,10 +212,17 @@ fn backup_row(s: &State, th: &Theme, backup: &Backup) -> El {
                     .grow(1.0)
                     .shrink()
                     .gap(2.0)
-                    .child(text::line(th, when(s.sidebar.clock, backup.at), text::UI_STRONG).color(th.ink))
+                    .child(
+                        text::line(
+                            th,
+                            when(s.language(), s.sidebar.clock, backup.at),
+                            text::UI_STRONG,
+                        )
+                        .color(th.ink),
+                    )
                     .child(text::line(th, &backup.name, text::CODE).color(th.ink3)),
             )
-            .child(text::line(th, reason(backup.reason), text::UI).color(th.ink2))
+            .child(text::line(th, th.tr(reason(backup.reason)), text::UI).color(th.ink2))
             .child(
                 row()
                     .min_w(64.0)
@@ -219,12 +246,16 @@ pub fn page(s: &State, th: &Theme, schedule: Vec<El>) -> Vec<El> {
         out.push(super::view::failure(
             th,
             "backups-failed",
-            &format!("The last backup failed: {error}."),
+            &localized!(
+                th,
+                "The last backup failed: {error}.",
+                "La última copia falló: {error}."
+            ),
         ));
     }
     out.push(card(
         th,
-        "Last backup",
+        th.tr("Last backup"),
         vec![{
             let (title, line) = last_line(s, status);
             action_row(th, &title, &line, control(s, th)).key("backup-last")
@@ -239,12 +270,17 @@ pub fn page(s: &State, th: &Theme, schedule: Vec<El>) -> Vec<El> {
                 .px(space::X5)
                 .py(space::X4)
                 .gap(space::X1)
-                .child(text::line(th, "Where they live", text::UI_STRONG).color(th.ink))
+                .child(text::line(th, th.tr("Where they live"), text::UI_STRONG).color(th.ink))
                 .child(text::para(th, &status.folder, text::CODE).color(th.ink2))
                 .child(
                     text::para(
                         th,
-                        format!("On the commander's machine. The newest {} stay.", status.keep),
+                        localized!(
+                            th,
+                            "On the commander's machine. The newest {} stay.",
+                            "En el equipo del coordinador. Se guardan las {} más recientes.",
+                            status.keep
+                        ),
                         text::UI,
                     )
                     .color(th.ink3),
@@ -257,24 +293,24 @@ pub fn page(s: &State, th: &Theme, schedule: Vec<El>) -> Vec<El> {
                 .take(LISTED)
                 .map(|backup| backup_row(s, th, backup)),
         );
-        out.push(card(th, "Kept", rows));
+        out.push(card(th, th.tr("Kept"), rows));
     }
     out.push(card(
         th,
-        "Restore or move",
+        th.tr("Restore or move"),
         vec![
             command_row(
                 th,
                 "backup-restore",
-                "Restore a backup",
-                "Quit FTLL first. The state before is kept as a backup, so a restore can be undone.",
+                th.tr("Restore a backup"),
+                th.tr("Quit FTLL first. The state before is kept as a backup, so a restore can be undone."),
                 &["ftll backup restore NAME"],
             ),
             command_row(
                 th,
                 "backup-move",
-                "Move the commander",
-                "The first writes everything to one file, its secrets sealed with a passphrase. Run the second on the new machine.",
+                th.tr("Move the commander"),
+                th.tr("The first writes everything to one file, its secrets sealed with a passphrase. Run the second on the new machine."),
                 &["ftll export FILE --move", "ftll import FILE"],
             ),
         ],

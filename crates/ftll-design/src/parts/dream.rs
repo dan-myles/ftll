@@ -70,7 +70,10 @@ pub fn dream(th: &Theme, d: Dream) -> El {
         .child(motion::count(
             th,
             "dream-count",
-            format!("{done} of {}", d.plan.len()),
+            match th.language {
+                crate::theme::Language::English => format!("{done} of {}", d.plan.len()),
+                crate::theme::Language::Spanish => format!("{done} de {}", d.plan.len()),
+            },
             text::FIGURE,
             th.ink3,
         ));

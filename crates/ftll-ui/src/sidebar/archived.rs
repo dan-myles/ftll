@@ -1,5 +1,6 @@
 //! The archived list: threads and projects out of the sidebar, to restore or delete.
 
+use crate::i18n::Translate;
 use ftll_protocol::Shelf;
 use rune::{El, col, row};
 
@@ -35,16 +36,16 @@ pub fn view(s: &State, th: &Theme) -> El {
                 icon_button(
                     th,
                     "archived-back".into(),
-                    "Back to threads",
+                    th.tr("Back to threads"),
                     icon::small(&icon::CHEVRON_LEFT, th.ink3),
                 )
                 .on_press(|s: &mut State| s.show_pane(Pane::Threads)),
             )
-            .child(parts::label(th, "Archived", th.ink3)),
+            .child(parts::label(th, th.tr("Archived"), th.ink3)),
     );
     if threads.is_empty() && projects.is_empty() {
         list = list.child(
-            text::line(th, "Nothing is archived.", text::UI)
+            text::line(th, th.tr("Nothing is archived."), text::UI)
                 .key("archived-empty")
                 .color(th.ink2)
                 .px(space::X2)
@@ -76,7 +77,7 @@ pub fn view(s: &State, th: &Theme) -> El {
                     theme::button(
                         th,
                         &format!("unarchive-project-{}", project.id),
-                        "Restore",
+                        th.tr("Restore"),
                         Tone::Secondary,
                     )
                     .on_press(move |s: &mut State| s.archive_project(id.clone(), false)),
@@ -111,7 +112,7 @@ pub fn view(s: &State, th: &Theme) -> El {
                             theme::button(
                                 th,
                                 &format!("unarchive-{}", thread.id),
-                                "Restore",
+                                th.tr("Restore"),
                                 Tone::Secondary,
                             )
                             .on_press(move |s: &mut State| s.shelve(restore.clone(), Shelf::Active)),
@@ -120,7 +121,7 @@ pub fn view(s: &State, th: &Theme) -> El {
                             theme::button(
                                 th,
                                 &format!("archived-delete-{}", thread.id),
-                                "Delete",
+                                th.tr("Delete"),
                                 Tone::Quiet,
                             )
                             .on_press(move |s: &mut State| s.ask_delete(delete.clone())),

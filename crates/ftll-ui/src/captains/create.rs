@@ -4,6 +4,7 @@
 //! model). Create sends `captain.create` or `captain.promote` under an id made here; the page
 //! opens once the commander's stream has the swarm.
 
+use crate::i18n::Translate;
 use ftll_client::Update;
 use ftll_protocol::captain::{self as wire, CaptainId, RunsOn};
 use ftll_protocol::hub::Settings;
@@ -279,22 +280,26 @@ fn body(s: &State, th: &Theme) -> Option<El> {
     // The model it runs on when none is typed: the default the settings hold, named.
     let default_model = match s.composer.prefs.default_model.as_deref() {
         Some(model) => format!("{} (default)", model.rsplit('/').next().unwrap_or(model)),
-        None => "The machine's default".to_owned(),
+        None => th.tr("The machine's default").to_owned(),
     };
     let (title, lead) = if promote {
         (
-            "Make this thread a swarm",
-            format!(
+            th.tr("Make this thread a swarm"),
+            localized!(
+                th,
                 "It keeps its chat, its machine and its model. From its next turn it plans and delegates in {project_name}: \
-                 it launches agents, hears when they finish or need you, and can't edit files itself."
+                 it launches agents, hears when they finish or need you, and can't edit files itself.",
+                "Conserva el chat, el equipo y el modelo. A partir del próximo turno, planificará y delegará en {project_name}. Iniciará agentes y recibirá avisos cuando terminen o te necesiten. No podrá editar archivos."
             ),
         )
     } else {
         (
-            "New swarm",
-            format!(
+            th.tr("New swarm"),
+            localized!(
+                th,
                 "A standing orchestrator in {project_name} with its own agents and Drive. It plans and delegates, and \
-                 can't edit files itself."
+                 can't edit files itself.",
+                "Un orquestador permanente en {project_name} con sus propios agentes y archivos. Planifica y delega. No puede editar archivos."
             ),
         )
     };
@@ -308,13 +313,13 @@ fn body(s: &State, th: &Theme) -> Option<El> {
             col()
                 .w_full()
                 .gap(space::X2)
-                .child(label(th, "Name"))
+                .child(label(th, th.tr("Name")))
                 .child(field(
                     th,
                     &create.name,
                     "named-swarm-name",
-                    "Name",
-                    "Parity",
+                    th.tr("Name"),
+                    th.tr("Parity"),
                     |s| &mut s.hub.captains.create.as_mut().expect("the sheet is open").name,
                 )),
         )
@@ -322,19 +327,19 @@ fn body(s: &State, th: &Theme) -> Option<El> {
             col()
                 .w_full()
                 .gap(space::X2)
-                .child(label(th, "What it's for"))
+                .child(label(th, th.tr("What it's for")))
                 .child(field(
                     th,
                     &create.goal,
                     "named-swarm-goal",
-                    "What it's for",
-                    "Close the parity gaps with T3 Code",
+                    th.tr("What it's for"),
+                    th.tr("Close the parity gaps with T3 Code"),
                     |s| &mut s.hub.captains.create.as_mut().expect("the sheet is open").goal,
                 )),
         );
     if !promote {
         // One machine or Auto: the app's segmented control, as Settings picks one of a few.
-        let mut names: Vec<&str> = vec![ANY];
+        let mut names: Vec<&str> = vec![th.tr(ANY)];
         names.extend(machines.iter().map(MachineId::as_str));
         let on = create
             .host
@@ -350,19 +355,19 @@ fn body(s: &State, th: &Theme) -> Option<El> {
                 col()
                     .w_full()
                     .gap(space::X2)
-                    .child(label(th, "Its chat runs on"))
+                    .child(label(th, th.tr("Its chat runs on")))
                     .child(hosts),
             )
             .child(
                 col()
                     .w_full()
                     .gap(space::X2)
-                    .child(label(th, "Model"))
+                    .child(label(th, th.tr("Model")))
                     .child(field(
                         th,
                         &create.model,
                         "named-swarm-model",
-                        "Model",
+                        th.tr("Model"),
                         &default_model,
                         |s| &mut s.hub.captains.create.as_mut().expect("the sheet is open").model,
                     )),
@@ -372,7 +377,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
     runs = runs.child(choice(
         th,
         "named-swarm-runs",
-        ANY,
+        th.tr(ANY),
         create.runs_on.is_empty(),
         |s| s.create_runs_on(None),
     ));
@@ -390,7 +395,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         col()
             .w_full()
             .gap(space::X2)
-            .child(label(th, "Its agents run on"))
+            .child(label(th, th.tr("Its agents run on")))
             .child(runs),
     );
     if let Some(error) = &create.error {
@@ -401,11 +406,11 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         );
     }
     let go = parts::Button::new(if create.sent.is_some() {
-        "Creating…"
+        th.tr("Creating…")
     } else if promote {
-        "Make it a swarm"
+        th.tr("Make it a swarm")
     } else {
-        "Create swarm"
+        th.tr("Create swarm")
     })
     .tone(Tone::Primary)
     .keys(Keys::Return)
@@ -416,8 +421,14 @@ fn body(s: &State, th: &Theme) -> Option<El> {
         form.child(
             parts::sheet_actions(th)
                 .child(
-                    theme::button_keys(th, "named-swarm-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
-                        .on_press(State::close_create),
+                    theme::button_keys(
+                        th,
+                        "named-swarm-cancel",
+                        th.tr("Cancel"),
+                        Tone::Quiet,
+                        Keys::Text("esc"),
+                    )
+                    .on_press(State::close_create),
                 )
                 .child(go),
         ),

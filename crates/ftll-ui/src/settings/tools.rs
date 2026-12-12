@@ -7,6 +7,7 @@
 //!
 //! Nothing shows as changed until the commander answers; answers are bound to their requests.
 
+use crate::i18n::Translate;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ftll_client::Update;
@@ -114,6 +115,7 @@ impl State {
     /// Saves the form: a new server, or the one being edited with its new command or address
     /// (its environment and headers kept).
     pub fn save_tool(&mut self) {
+        let language = self.keys.remembered.language;
         let Some(form) = &self.settings.tools.form else {
             return;
         };
@@ -145,8 +147,11 @@ impl State {
         let empty = matches!(&transport, Transport::Local { command, .. } if command.is_empty());
         if name.is_empty() || empty {
             if let Some(form) = &mut self.settings.tools.form {
-                form.error =
-                    Some("Name the server, and give the command that runs it or its address.".into());
+                form.error = Some(
+                    language
+                        .tr("Name the server, and give the command that runs it or its address.")
+                        .into(),
+                );
             }
             return;
         }
@@ -295,12 +300,12 @@ impl State {
 /// Where a server is assigned, in words.
 pub fn where_assigned(s: &State, levels: &[Level]) -> String {
     if levels.is_empty() {
-        return "Not assigned".into();
+        return s.tr("Not assigned").into();
     }
     levels
         .iter()
         .map(|level| match level {
-            Level::Global => "Everywhere".to_owned(),
+            Level::Global => s.tr("Everywhere").to_owned(),
             Level::Machine { machine } => crate::machines::name_of(s, machine),
             Level::Project { project } => s
                 .store

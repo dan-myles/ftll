@@ -2,6 +2,7 @@
 //! menu button), the actions menu, the message sheet, the Pull request tab, Work on a pull
 //! request, and the line saying how an action went. Every value comes from the design tokens.
 
+use crate::i18n::Translate;
 use ftll_protocol::git::{PrChecks, PrReview, PrState};
 use rune::{El, Tx, col, el, row, text_input};
 
@@ -46,7 +47,7 @@ impl State {
         let facts = self.action_facts()?;
         let quick = actions::quick(&facts);
         Some(ActionsInfo {
-            label: quick.label,
+            label: self.tr(quick.label),
             ready: quick.action.is_some(),
             pr: facts.pr.map(|p| (p.number, p.state)),
             compact: false,
@@ -69,7 +70,12 @@ pub fn control(th: &Theme, info: &ActionsInfo) -> El {
                 row()
                     .key("git-pr")
                     .role("button")
-                    .label(format!("Pull request #{number}, {}", actions::state_text(state)))
+                    .label(localized!(
+                        th,
+                        "Pull request #{number}, {}",
+                        "Solicitud de cambio #{number}, {}",
+                        th.tr(actions::state_text(state))
+                    ))
                     .focusable(true)
                     .hit()
                     .h(size::ICON_BUTTON)
@@ -110,7 +116,7 @@ pub fn control(th: &Theme, info: &ActionsInfo) -> El {
     // and state keep the room G1 measured for them, and the menu lists every action.
     if info.compact {
         return out.child(
-            parts::icon_button(th, &icon::GIT_PULL_REQUEST, "Git actions")
+            parts::icon_button(th, &icon::GIT_PULL_REQUEST, th.tr("Git actions"))
                 .key("git-actions-more")
                 .on_press(|s: &mut State| s.toggle_actions_menu()),
         );
@@ -119,7 +125,7 @@ pub fn control(th: &Theme, info: &ActionsInfo) -> El {
         row()
             .key("git-actions-more")
             .role("button")
-            .label("Git actions")
+            .label(th.tr("Git actions"))
             .focusable(true)
             .hit()
             .h_full()
@@ -204,22 +210,26 @@ pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
 }
 
 fn entries(s: &State, facts: &Facts) -> Vec<Entry<State>> {
-    let mut out = vec![Entry::Heading("Git actions".into())];
+    let mut out = vec![Entry::Heading(s.tr("Git actions").into())];
     let mut why = None;
     for item in actions::items(facts) {
         let action = item.action;
         let key = format!("git-action-{}", item.label.to_lowercase().replace(' ', "-"));
         match item.disabled {
-            None => out.push(Entry::item(key, item.label, move |s: &mut State, _: &mut Tx| {
-                s.git_act(action);
-            })),
+            None => out.push(Entry::item(
+                key,
+                s.tr(item.label),
+                move |s: &mut State, _: &mut Tx| {
+                    s.git_act(action);
+                },
+            )),
             Some(reason) => {
                 // A disabled item says what it is, and under it why it waits.
                 why.get_or_insert(reason);
                 out.push(Entry::Disabled {
                     key,
-                    label: item.label.into(),
-                    why: reason.into(),
+                    label: s.tr(item.label).into(),
+                    why: s.tr(reason).into(),
                 });
             }
         }
@@ -227,12 +237,12 @@ fn entries(s: &State, facts: &Facts) -> Vec<Entry<State>> {
     let forge = s.thread_forge();
     if let Some(reason) = forge.why() {
         out.push(Entry::Separator);
-        out.push(Entry::Heading(reason.into()));
+        out.push(Entry::Heading(s.tr(reason).into()));
     } else if forge.ready() {
         out.push(Entry::Separator);
         out.push(Entry::item(
             "git-work-on-pr",
-            "Work on a pull request",
+            s.tr("Work on a pull request"),
             |s: &mut State, _: &mut Tx| s.open_work_on_pr(),
         ));
     }
@@ -334,7 +344,7 @@ fn branch_line(s: &State, opens_pr: bool) -> Option<String> {
         .as_deref()
         .map(|b| b.rsplit_once('/').map_or(b, |(_, l)| l));
     Some(match base {
-        Some(base) => format!("{branch} into {base}"),
+        Some(base) => localized!(s, "{branch} into {base}", "{branch} en {base}"),
         None => branch,
     })
 }
@@ -393,9 +403,9 @@ pub(crate) fn hook_prompt(
     let button = |choice: HookChoice, key: &'static str, tone| {
         let approve = approve.clone();
         parts::Button::new(if choice == HookChoice::Always {
-            "Allow"
+            th.tr("Allow")
         } else {
-            choice.label()
+            th.tr(choice.label())
         })
         .tone(tone)
         .look(if running { Look::Disabled } else { Look::Rest })
@@ -408,8 +418,10 @@ pub(crate) fn hook_prompt(
         .child(
             text::para(
                 th,
-                format!(
+                localized!(
+                    th,
                     "Git runs these hooks when you push to {}. Expand a hook to inspect it.",
+                    "Git ejecuta estos hooks al subir cambios a {}. Despliega uno para examinarlo.",
                     hooks.destination
                 ),
                 text::UI,
@@ -423,7 +435,7 @@ pub(crate) fn hook_prompt(
                 .center_y()
                 .child(
                     parts::switch(th, "git-hook-always", always)
-                        .label(HookChoice::Always.label())
+                        .label(th.tr(HookChoice::Always.label()))
                         .checked(always)
                         .on_press(move |s: &mut State| {
                             if !running {
@@ -432,7 +444,7 @@ pub(crate) fn hook_prompt(
                         }),
                 )
                 .child(
-                    text::para(th, HookChoice::Always.label(), text::UI)
+                    text::para(th, th.tr(HookChoice::Always.label()), text::UI)
                         .color(th.ink)
                         .shrink(),
                 ),
@@ -442,7 +454,7 @@ pub(crate) fn hook_prompt(
                 .children(open_thread)
                 .child(button(HookChoice::Skip, "git-hook-skip", Tone::Quiet))
                 .child(el().grow(1.0))
-                .child(theme::button(th, "git-sheet-cancel", "Cancel", Tone::Quiet).on_press(cancel))
+                .child(theme::button(th, "git-sheet-cancel", th.tr("Cancel"), Tone::Quiet).on_press(cancel))
                 .child(button(
                     if always {
                         HookChoice::Always
@@ -460,12 +472,12 @@ fn sheet(s: &State, th: &Theme) -> El {
     let th = &th;
     let panel = s.git.actions.sheet.as_ref().map(|sheet| {
         let title = if sheet.hooks.is_some() {
-            "Run Git hooks for this push?"
+            th.tr("Run Git hooks for this push?")
         } else {
-            actions::label(sheet.action)
+            th.tr(actions::label(sheet.action))
         };
         let writing = sheet.writing;
-        let hint = if writing { "Writing" } else { "" };
+        let hint = if writing { th.tr("Writing") } else { "" };
         let mut body = col()
             .key("git-sheet")
             .role("dialog")
@@ -508,44 +520,48 @@ fn sheet(s: &State, th: &Theme) -> El {
         }
         if sheet.action.commits() {
             body = body
-                .child(section(th, "Commit message"))
+                .child(section(th, th.tr("Commit message")))
                 .child(field(
                     th,
                     "git-subject",
-                    "Commit subject",
+                    th.tr("Commit subject"),
                     &sheet.subject,
-                    if writing { hint } else { "What the commit does" },
+                    if writing {
+                        hint
+                    } else {
+                        th.tr("What the commit does")
+                    },
                     None,
                     subject_seat,
                 ))
                 .child(field(
                     th,
                     "git-body",
-                    "Commit body",
+                    th.tr("Commit body"),
                     &sheet.body,
-                    "Details, optional",
+                    th.tr("Details, optional"),
                     Some((space::X10 + space::X6, 140.0)),
                     body_seat,
                 ));
         }
         if sheet.action.opens_pr() {
             body = body
-                .child(section(th, "Pull request"))
+                .child(section(th, th.tr("Pull request")))
                 .child(field(
                     th,
                     "git-pr-title",
-                    "Pull request title",
+                    th.tr("Pull request title"),
                     &sheet.title,
-                    if writing { hint } else { "Title" },
+                    if writing { hint } else { th.tr("Title") },
                     None,
                     title_seat,
                 ))
                 .child(field(
                     th,
                     "git-pr-body",
-                    "Pull request description",
+                    th.tr("Pull request description"),
                     &sheet.pr_body,
-                    "Description",
+                    th.tr("Description"),
                     Some((space::X10 * 2.0 + space::X4, 220.0)),
                     pr_body_seat,
                 ))
@@ -556,10 +572,10 @@ fn sheet(s: &State, th: &Theme) -> El {
                         .center_y()
                         .child(
                             parts::switch(th, "git-pr-draft", sheet.draft)
-                                .label("Open as a draft")
+                                .label(th.tr("Open as a draft"))
                                 .on_press(|s: &mut State| s.toggle_pr_draft()),
                         )
-                        .child(text::line(th, "Open as a draft", text::UI).color(th.ink2)),
+                        .child(text::line(th, th.tr("Open as a draft"), text::UI).color(th.ink2)),
                 );
         }
         let status = if writing {
@@ -570,7 +586,8 @@ fn sheet(s: &State, th: &Theme) -> El {
                     .center_y()
                     .child(parts::mark(th, Status::Running))
                     .child(
-                        text::line(th, "The thread's model is writing a message", text::UI).color(th.ink2),
+                        text::line(th, th.tr("The thread's model is writing a message"), text::UI)
+                            .color(th.ink2),
                     ),
             )
         } else if let Some(error) = &sheet.error {
@@ -604,7 +621,7 @@ fn sheet(s: &State, th: &Theme) -> El {
             .build(th)
             .key("git-sheet-run")
             .on_press(|s: &mut State| s.run_sheet());
-        let mut again = theme::button(th, "git-sheet-again", "Write again", Tone::Quiet);
+        let mut again = theme::button(th, "git-sheet-again", th.tr("Write again"), Tone::Quiet);
         again = if writing || sheet.running {
             again.opacity(0.4).disabled(true)
         } else {
@@ -615,8 +632,14 @@ fn sheet(s: &State, th: &Theme) -> El {
                 .children((sheet.action != ftll_protocol::git::GitAction::Push).then_some(again))
                 .child(el().grow(1.0))
                 .child(
-                    theme::button_keys(th, "git-sheet-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
-                        .on_press(|s: &mut State| s.close_sheet()),
+                    theme::button_keys(
+                        th,
+                        "git-sheet-cancel",
+                        th.tr("Cancel"),
+                        Tone::Quiet,
+                        Keys::Text("esc"),
+                    )
+                    .on_press(|s: &mut State| s.close_sheet()),
                 )
                 .child(run),
         );
@@ -640,24 +663,24 @@ fn work(s: &State, th: &Theme) -> El {
         let mut body = col()
             .key("work-on-pr")
             .role("dialog")
-            .label("Work on a pull request")
+            .label(th.tr("Work on a pull request"))
             .w(size::DIALOG)
             .padding(space::X6)
             .gap(space::X3)
             .modal(true, |s: &mut State| s.close_work_on_pr())
-            .child(text::para(th, "Work on a pull request", text::TITLE).color(th.ink))
+            .child(text::para(th, th.tr("Work on a pull request"), text::TITLE).color(th.ink))
             .child(
                 text::para(
                     th,
-                    "FTLL checks its branch out in a new worktree and opens a thread there.",
+                    th.tr("FTLL checks its branch out in a new worktree and opens a thread there."),
                     text::READ,
                 )
                 .color(th.ink2),
             );
         let input = text_input(&work.field, th.text(text::UI))
             .key("work-on-pr-field")
-            .label("Pull request number or URL")
-            .placeholder("Number or URL", th.ink3)
+            .label(th.tr("Pull request number or URL"))
+            .placeholder(th.tr("Number or URL"), th.ink3)
             .color(th.ink)
             .w_full()
             .px(space::X3)
@@ -665,12 +688,12 @@ fn work(s: &State, th: &Theme) -> El {
             .on_edit(work_seat)
             .on_submit(|s: &mut State, _| s.find_pr());
         let find = if work.finding {
-            parts::Button::new("Find")
+            parts::Button::new(th.tr("Find"))
                 .look(Look::Busy)
                 .build(th)
                 .key("work-on-pr-find")
         } else {
-            theme::button(th, "work-on-pr-find", "Find", Tone::Secondary)
+            theme::button(th, "work-on-pr-find", th.tr("Find"), Tone::Secondary)
                 .on_press(|s: &mut State| s.find_pr())
         };
         body = body.child(
@@ -692,7 +715,7 @@ fn work(s: &State, th: &Theme) -> El {
             let by = pr
                 .author
                 .as_ref()
-                .map(|a| format!(", by {a}"))
+                .map(|a| localized!(th, ", by {a}", ", de {a}"))
                 .unwrap_or_default();
             body = body.child(
                 col()
@@ -715,13 +738,24 @@ fn work(s: &State, th: &Theme) -> El {
                             ),
                     )
                     .child(
-                        text::line(th, format!("{} into {}{by}", pr.head, pr.base), text::FIGURE)
-                            .color(th.ink3),
+                        text::line(
+                            th,
+                            localized!(th, "{} into {}{by}", "{} en {}{by}", pr.head, pr.base),
+                            text::FIGURE,
+                        )
+                        .color(th.ink3),
                     )
                     .child(
                         text::line(
                             th,
-                            format!("+{} -{} in {} files", pr.additions, pr.deletions, pr.files),
+                            localized!(
+                                th,
+                                "+{} -{} in {} files",
+                                "+{} -{} en {} archivos",
+                                pr.additions,
+                                pr.deletions,
+                                pr.files
+                            ),
                             text::FIGURE,
                         )
                         .color(th.ink3),
@@ -745,11 +779,17 @@ fn work(s: &State, th: &Theme) -> El {
         body = body.child(
             parts::sheet_actions(th)
                 .child(
-                    theme::button_keys(th, "work-on-pr-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
-                        .on_press(|s: &mut State| s.close_work_on_pr()),
+                    theme::button_keys(
+                        th,
+                        "work-on-pr-cancel",
+                        th.tr("Cancel"),
+                        Tone::Quiet,
+                        Keys::Text("esc"),
+                    )
+                    .on_press(|s: &mut State| s.close_work_on_pr()),
                 )
                 .child(
-                    parts::Button::new("Make thread")
+                    parts::Button::new(th.tr("Make thread"))
                         .tone(Tone::Primary)
                         .look(look)
                         .build(th)
@@ -797,7 +837,7 @@ fn said_toast(s: &State, th: &Theme, message: &str, failed: bool) -> El {
             ))
             .child(text::para(th, message, text::UI).color(th.ink).grow(1.0).shrink())
             .child(
-                theme::button(th, "git-said-dismiss", "Dismiss", Tone::Quiet)
+                theme::button(th, "git-said-dismiss", th.tr("Dismiss"), Tone::Quiet)
                     .on_press(|s: &mut State| s.dismiss_said()),
             ),
     );
@@ -853,6 +893,7 @@ fn review_of(review: PrReview) -> &'static str {
 
 /// The Pull request tab: the linked one's state, checks, review and watch, or how to link one.
 pub fn tab(s: &State, th: &Theme) -> El {
+    let language = th.language;
     let mut out = col()
         .key("pr-tab")
         .w_full()
@@ -862,13 +903,13 @@ pub fn tab(s: &State, th: &Theme) -> El {
     let forge = s.thread_forge();
     let Some(pr) = s.thread_pr() else {
         out = out
-            .child(text::line(th, "No pull request", text::UI_STRONG).color(th.ink))
+            .child(text::line(th, language.tr("No pull request"), text::UI_STRONG).color(th.ink))
             .child(
                 text::para(
                     th,
-                    forge
-                        .why()
-                        .unwrap_or("Link one by its number or URL, or open one from the git actions menu."),
+                    forge.why().map(|reason| th.tr(reason)).unwrap_or(
+                        language.tr("Link one by its number or URL, or open one from the git actions menu."),
+                    ),
                     text::UI,
                 )
                 .color(th.ink2),
@@ -889,8 +930,8 @@ pub fn tab(s: &State, th: &Theme) -> El {
                         .child(
                             text_input(&s.git.actions.link, th.text(text::UI))
                                 .key("pr-link-field")
-                                .label("Pull request number or URL")
-                                .placeholder("Number or URL", th.ink3)
+                                .label(language.tr("Pull request number or URL"))
+                                .placeholder(language.tr("Number or URL"), th.ink3)
                                 .color(th.ink)
                                 .w_full()
                                 .px(space::X3)
@@ -900,7 +941,7 @@ pub fn tab(s: &State, th: &Theme) -> El {
                         ),
                     )
                     .child(
-                        theme::button(th, "pr-link", "Link", Tone::Secondary)
+                        theme::button(th, "pr-link", language.tr("Link"), Tone::Secondary)
                             .on_press(|s: &mut State| s.link_pr()),
                     ),
             );
@@ -913,7 +954,7 @@ pub fn tab(s: &State, th: &Theme) -> El {
             }
             out = out.child(
                 row().pt(space::X3).child(
-                    theme::button(th, "pr-work", "Work on a pull request", Tone::Quiet)
+                    theme::button(th, "pr-work", language.tr("Work on a pull request"), Tone::Quiet)
                         .on_press(|s: &mut State| s.open_work_on_pr()),
                 ),
             );
@@ -939,9 +980,13 @@ pub fn tab(s: &State, th: &Theme) -> El {
                     .child(icon::small(&icon::GIT_PULL_REQUEST, ink).mr(2.0))
                     .child(text::line(th, format!("#{}", pr.number), text::FIGURE).color(ink))
                     .child(
-                        text::line(th, format!("· {}", actions::state_text(pr.state)), text::FIGURE)
-                            .key("pr-state")
-                            .color(th.ink3),
+                        text::line(
+                            th,
+                            format!("· {}", th.tr(actions::state_text(pr.state))),
+                            text::FIGURE,
+                        )
+                        .key("pr-state")
+                        .color(th.ink3),
                     )
                     .children((!pr.head.is_empty()).then(|| {
                         text::clipped(th, format!("· {} → {}", pr.head, pr.base), text::FIGURE)
@@ -959,24 +1004,24 @@ pub fn tab(s: &State, th: &Theme) -> El {
                 fact(
                     th,
                     "pr-checks",
-                    "Checks",
+                    language.tr("Checks"),
                     row()
                         .gap(space::X2)
                         .center_y()
                         .child(parts::mark(th, mark))
-                        .child(
-                            text::line(th, checks, text::UI).color(if pr.checks == PrChecks::Failing {
+                        .child(text::line(th, th.tr(checks), text::UI).color(
+                            if pr.checks == PrChecks::Failing {
                                 th.fail
                             } else {
                                 th.ink
-                            }),
-                        ),
+                            },
+                        )),
                 ),
                 fact(
                     th,
                     "pr-review",
-                    "Review",
-                    text::line(th, review_of(pr.review), text::UI).color(th.ink),
+                    language.tr("Review"),
+                    text::line(th, th.tr(review_of(pr.review)), text::UI).color(th.ink),
                 ),
             ],
         ))
@@ -996,11 +1041,11 @@ pub fn tab(s: &State, th: &Theme) -> El {
                             .grow(1.0)
                             .shrink()
                             .gap(2.0)
-                            .child(text::line(th, "Watch for the agent", text::UI).color(th.ink))
+                            .child(text::line(th, language.tr("Watch for the agent"), text::UI).color(th.ink))
                             .child(
                                 text::para(
                                     th,
-                                    "Failing checks and new comments reach the agent.",
+                                    language.tr("Failing checks and new comments reach the agent."),
                                     text::FIGURE,
                                 )
                                 .color(th.ink3),
@@ -1008,7 +1053,7 @@ pub fn tab(s: &State, th: &Theme) -> El {
                     )
                     .child(
                         parts::switch(th, "pr-watch", watch)
-                            .label("Watch for the agent")
+                            .label(language.tr("Watch for the agent"))
                             .on_press(|s: &mut State| s.toggle_pr_watch()),
                     ),
             ],
@@ -1019,32 +1064,35 @@ pub fn tab(s: &State, th: &Theme) -> El {
                 .gap(space::X2)
                 .center_y()
                 .child(
-                    theme::button(th, "pr-open", "Open on GitHub", Tone::Secondary).on_press_tx(
+                    theme::button(th, "pr-open", language.tr("Open on GitHub"), Tone::Secondary).on_press_tx(
                         move |s: &mut State, tx: &mut Tx| {
                             if tx.open_url(&url).is_err() {
                                 tx.copy(url.clone());
-                                s.transcript.toast = Some(format!("Copied {url}"));
+                                s.transcript.toast =
+                                    Some(localized!(language, "Copied {url}", "Se copió {url}"));
                             }
                         },
                     ),
                 )
                 .child(
-                    theme::button(th, "pr-refresh", "Refresh", Tone::Quiet)
+                    theme::button(th, "pr-refresh", language.tr("Refresh"), Tone::Quiet)
                         .on_press(|s: &mut State| s.refresh_pr()),
                 )
                 .child(el().grow(1.0))
                 .child(
-                    theme::button(th, "pr-unlink", "Unlink", Tone::Quiet)
+                    theme::button(th, "pr-unlink", language.tr("Unlink"), Tone::Quiet)
                         .on_press(|s: &mut State| s.unlink_pr()),
                 ),
         )
         // Pull requests (N3): every pull request of the project, to review and merge.
         .child(
-            theme::button(th, "pr-all", "All pull requests", Tone::Quiet).on_press(|s: &mut State| {
-                if let Some(project) = s.selected_project() {
-                    s.open_pulls(project);
-                }
-            }),
+            theme::button(th, "pr-all", language.tr("All pull requests"), Tone::Quiet).on_press(
+                |s: &mut State| {
+                    if let Some(project) = s.selected_project() {
+                        s.open_pulls(project);
+                    }
+                },
+            ),
         );
     out
 }

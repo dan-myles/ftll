@@ -1,6 +1,7 @@
 //! Move a conversation between projects with checkouts on the same machine.
 
 use crate::State;
+use crate::i18n::Translate;
 use crate::theme::parts::{self, Button, Look, Tone};
 use crate::theme::{Theme, icon, motion, radius, size, space, text};
 use ftll_client::Update;
@@ -57,14 +58,17 @@ impl State {
     pub(crate) fn choose_project(&mut self, source: ThreadId) {
         self.sidebar.menu = None;
         if self.organize.relocate.pending.is_some() {
-            self.notice = Some("Wait for the current move to finish.".into());
+            self.notice = Some(self.tr("Wait for the current move to finish.").into());
             return;
         }
         let Some(thread) = self.store.shell.thread(&source) else {
             return;
         };
         if thread.status.is_running() {
-            self.notice = Some("Finish or stop the current turn before moving this thread.".into());
+            self.notice = Some(
+                self.tr("Finish or stop the current turn before moving this thread.")
+                    .into(),
+            );
             return;
         }
         self.organize.relocate.picker = Some(Picker { source, chosen: None });
@@ -93,7 +97,10 @@ impl State {
         let target = project.id.clone();
         let follow = self.selected.as_ref() == Some(&source);
         if follow && self.has_unsent_draft() {
-            self.notice = Some("Send or put aside your draft before moving this thread.".into());
+            self.notice = Some(
+                self.tr("Send or put aside your draft before moving this thread.")
+                    .into(),
+            );
             self.close_organize();
             return;
         }
@@ -215,26 +222,36 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
         });
     }
     let hint = if any {
-        "Messages and attachments move. Files stay in the original folder. The thread gets a new link and a fresh agent session with no saved permissions."
+        th.tr("Messages and attachments move. Files stay in the original folder. The thread gets a new link and a fresh agent session with no saved permissions.")
     } else {
-        "Add another project on this machine to move the conversation there."
+        th.tr("Add another project on this machine to move the conversation there.")
     };
     Some(
         col()
             .key("relocate-project")
             .role("dialog")
-            .label("Move to project")
+            .label(th.tr("Move to project"))
             .w(size::DIALOG)
             .gap(space::X3)
             .child(
-                text::clipped(th, format!("Move “{}” to project", thread.title), text::TITLE).color(th.ink),
+                text::clipped(
+                    th,
+                    localized!(
+                        th,
+                        "Move “{}” to project",
+                        "Mover «{}» a un proyecto",
+                        thread.title
+                    ),
+                    text::TITLE,
+                )
+                .color(th.ink),
             )
             .child(choices)
             .child(text::para(th, hint, text::UI).color(th.ink2))
             .child(
                 parts::sheet_actions(th)
                     .child(
-                        Button::new("Cancel")
+                        Button::new(th.tr("Cancel"))
                             .tone(Tone::Quiet)
                             .look(if moving { Look::Disabled } else { Look::Rest })
                             .build(th)
@@ -243,7 +260,7 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
                     )
                     .child(
                         // Busy keeps the label's width, so Cancel stays under the pointer.
-                        Button::new("Move thread")
+                        Button::new(th.tr("Move thread"))
                             .tone(Tone::Primary)
                             .look(if moving {
                                 Look::Busy

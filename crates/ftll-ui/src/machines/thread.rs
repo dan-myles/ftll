@@ -4,6 +4,7 @@
 //! wait (`delivery: when_online`) instead of failing first. "Move" needs the machine back: a
 //! thread moves from where it is (thread transfer, H9).
 
+use crate::i18n::Translate;
 use ftll_protocol::MachineId;
 use rune::{El, row};
 
@@ -49,9 +50,13 @@ pub fn chip(s: &State, th: &Theme) -> Option<El> {
             .key("composer-machine")
             .role("note")
             .label(if offline {
-                format!("Runs on {name}, offline")
+                localized!(
+                    th,
+                    "Runs on {name}, offline",
+                    "Se ejecuta en {name}, sin conexión"
+                )
             } else {
-                format!("Runs on {name}")
+                localized!(th, "Runs on {name}", "Se ejecuta en {name}")
             })
             .h(size::CHIP)
             .px(space::X2)
@@ -75,28 +80,32 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
         return None;
     }
     let name = m.machine.display_name().to_owned();
-    let since = super::ago(s.sidebar.now(), m.machine.last_seen);
+    let since = super::ago(th.language, s.sidebar.now(), m.machine.last_seen);
     let has_text = !s.composer.draft.text.trim().is_empty() || !s.composer.attachments.is_empty();
-    let send = parts::Button::new("Send when it's back")
+    let send = parts::Button::new(th.tr("Send when it's back"))
         .tone(Tone::Primary)
         .look(if has_text { Look::Rest } else { Look::Disabled })
         .build(th)
         .key("send-when-online")
         .on_press(State::send_when_back_now);
     // Thread transfer (H9): a thread moves from its machine, so not while that one is away.
-    let r#move = parts::Button::new("Move")
+    let r#move = parts::Button::new(th.tr("Move"))
         .tone(Tone::Secondary)
         .look(Look::Disabled)
         .build(th)
         .key("move-thread")
-        .label(format!("Move to another machine: it can once {name} is back"));
+        .label(localized!(
+            th,
+            "Move to another machine: it can once {name} is back",
+            "Mover a otro equipo cuando {name} vuelva a conectarse"
+        ));
     Some(
         glass::card(
             th,
             row()
                 .key("machine-offline")
                 .role("status")
-                .label(format!("{name} is offline"))
+                .label(localized!(th, "{name} is offline", "{name} está sin conexión"))
                 .w_full()
                 .padding(space::X3)
                 .gap(space::X3)
@@ -105,7 +114,7 @@ pub fn strip(s: &State, th: &Theme) -> Option<El> {
                 .child(
                     text::para(
                         th,
-                        format!("{name} has been offline for {since}. Messages wait in the commander and go when it's back."),
+                        localized!(th, "{name} has been offline for {since}. Messages wait in the commander and go when it's back.", "{name} lleva {since} sin conexión. El coordinador retendrá los mensajes y los enviará al reconectarse."),
                         text::UI,
                     )
                     .color(th.ink2)

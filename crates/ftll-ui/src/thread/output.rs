@@ -3,6 +3,7 @@
 //! and redraws only the last one. The split is extended as output arrives, never redone, unless
 //! the output was replaced rather than grown.
 
+use crate::i18n::Translate;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -178,18 +179,23 @@ fn output_of<'a>(s: &'a State, item: &TurnItemId) -> Option<&'a str> {
 
 /// `item`'s whole output in a scroll box that follows the end while the call runs, with Copy.
 pub fn view(s: &State, th: &Theme, item: &TurnItem, output: &str) -> El {
+    let language = th.language;
     let (count, version) = s.transcript.outputs.count(&item.id, output);
     let running = item.status == ItemStatus::Running;
     let copy = {
         let id = item.id.clone();
-        quiet(th, "copy-output".into(), "Copy output", "Copy output").on_press_tx(
-            move |s: &mut State, tx: &mut Tx| {
-                if let Some(output) = output_of(s, &id) {
-                    tx.copy(output.to_owned());
-                    s.transcript.toast = Some("Copied the output".into());
-                }
-            },
+        quiet(
+            th,
+            "copy-output".into(),
+            language.tr("Copy output"),
+            language.tr("Copy output"),
         )
+        .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+            if let Some(output) = output_of(s, &id) {
+                tx.copy(output.to_owned());
+                s.transcript.toast = Some(language.tr("Copied the output").into());
+            }
+        })
     };
     let (id, key_id) = (item.id.clone(), item.id.clone());
     let theme = *th;

@@ -3,6 +3,7 @@
 
 use super::view::{action_row, card};
 use crate::app::State;
+use crate::i18n::Translate;
 use crate::theme::{self, Theme, parts, parts::Tone, space, text};
 use ftll_client::Update;
 use ftll_protocol::settings::{self, Level};
@@ -135,8 +136,10 @@ impl State {
                 cache_write,
             };
             if !p.valid() {
-                self.settings.error =
-                    Some("Enter all four rates in dollars per million tokens. Use 0 for a free rate.".into());
+                self.settings.error = Some(
+                    self.tr("Enter all four rates in dollars per million tokens. Use 0 for a free rate.")
+                        .into(),
+                );
                 return;
             }
             list.push(p);
@@ -147,35 +150,40 @@ impl State {
 
 fn editor(s: &State, th: &Theme, edit: &Edit) -> El {
     let busy = saving(s);
-    let fields = ["Input", "Output", "Cache read", "Cache write"]
-        .into_iter()
-        .enumerate()
-        .map(|(i, name)| {
-            col()
-                .gap(space::X1)
-                .grow(1.0)
-                .shrink()
-                .child(text::line(th, name, text::UI).color(th.ink2))
-                .child(
-                    text_input(&edit.fields[i], th.text(text::UI))
-                        .key(format!("price-{i}"))
-                        .label(name)
-                        .placeholder("0.00", th.ink3)
-                        .single_line()
-                        .w_full()
-                        .color(th.ink)
-                        .fill(th.well)
-                        .radius(theme::radius::CONTROL)
-                        .px(space::X3)
-                        .py(space::X2)
-                        .border(1.0, th.line_strong)
-                        .disabled(busy)
-                        .on_edit(move |s: &mut State| {
-                            &mut s.settings.usage.edit.as_mut().expect("open editor").fields[i]
-                        })
-                        .on_submit(|s: &mut State, _| s.save_price(false)),
-                )
-        });
+    let fields = [
+        th.tr("Input"),
+        th.tr("Output"),
+        th.tr("Cache read"),
+        th.tr("Cache write"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, name)| {
+        col()
+            .gap(space::X1)
+            .grow(1.0)
+            .shrink()
+            .child(text::line(th, name, text::UI).color(th.ink2))
+            .child(
+                text_input(&edit.fields[i], th.text(text::UI))
+                    .key(format!("price-{i}"))
+                    .label(name)
+                    .placeholder("0.00", th.ink3)
+                    .single_line()
+                    .w_full()
+                    .color(th.ink)
+                    .fill(th.well)
+                    .radius(theme::radius::CONTROL)
+                    .px(space::X3)
+                    .py(space::X2)
+                    .border(1.0, th.line_strong)
+                    .disabled(busy)
+                    .on_edit(move |s: &mut State| {
+                        &mut s.settings.usage.edit.as_mut().expect("open editor").fields[i]
+                    })
+                    .on_submit(|s: &mut State, _| s.save_price(false)),
+            )
+    });
     col()
         .gap(space::X3)
         .w_full()
@@ -184,7 +192,7 @@ fn editor(s: &State, th: &Theme, edit: &Edit) -> El {
         .child(
             text::para(
                 th,
-                "US dollars per million tokens. Output includes reasoning.",
+                th.tr("US dollars per million tokens. Output includes reasoning."),
                 text::UI,
             )
             .color(th.ink2),
@@ -196,13 +204,13 @@ fn editor(s: &State, th: &Theme, edit: &Edit) -> El {
                 .center_y()
                 .gap(space::X2)
                 .children(edit.custom.then(|| {
-                    theme::button(th, "price-reset", "Use reported cost", Tone::Quiet)
+                    theme::button(th, "price-reset", th.tr("Use reported cost"), Tone::Quiet)
                         .disabled(busy)
                         .on_press(|s: &mut State| s.save_price(true))
                 }))
                 .child(el().grow(1.0))
                 .child(
-                    theme::button(th, "price-cancel", "Cancel", Tone::Quiet)
+                    theme::button(th, "price-cancel", th.tr("Cancel"), Tone::Quiet)
                         .disabled(busy)
                         .on_press(|s: &mut State| s.settings.usage.edit = None),
                 )
@@ -210,7 +218,11 @@ fn editor(s: &State, th: &Theme, edit: &Edit) -> El {
                     theme::button(
                         th,
                         "price-save",
-                        if busy { "Saving…" } else { "Save price" },
+                        if busy {
+                            th.tr("Saving…")
+                        } else {
+                            th.tr("Save price")
+                        },
                         Tone::Primary,
                     )
                     .disabled(busy)
@@ -241,12 +253,16 @@ fn limits(s: &State, th: &Theme) -> Option<El> {
             name.push('…');
         }
         let next = next.id.clone();
-        theme::button(th, "usage-next", &format!("Show limits for {name}"), Tone::Quiet).on_press(
-            move |s: &mut State| {
-                s.settings.usage.project = Some(next.clone());
-                s.load_limits(next.clone());
-            },
+        theme::button(
+            th,
+            "usage-next",
+            &localized!(th, "Show limits for {name}", "Mostrar límites de {name}"),
+            Tone::Quiet,
         )
+        .on_press(move |s: &mut State| {
+            s.settings.usage.project = Some(next.clone());
+            s.load_limits(next.clone());
+        })
     } else {
         el()
     };
@@ -254,8 +270,8 @@ fn limits(s: &State, th: &Theme) -> Option<El> {
     let limits = known.and_then(|k| k.limits.as_ref());
     let about = match limits {
         Some(l) if !l.meters.is_empty() => l.account.as_str(),
-        _ if known.is_none() => "Waiting for the project's machine.",
-        _ => "No account limits available. Refresh to check again.",
+        _ if known.is_none() => th.tr("Waiting for the project's machine."),
+        _ => th.tr("No account limits available. Refresh to check again."),
     };
     rows.push(action_row(th, &projects[index].name, about, picker));
     if let Some(limits) = limits {
@@ -263,9 +279,11 @@ fn limits(s: &State, th: &Theme) -> Option<El> {
             let reset = m
                 .resets_at
                 .map(|at| {
-                    format!(
+                    localized!(
+                        th,
                         "Resets {}",
-                        crate::hub::automation::view::until(s.sidebar.now(), at)
+                        "Se restablece {}",
+                        crate::hub::automation::view::until(th, s.sidebar.now(), at)
                     )
                 })
                 .unwrap_or_default();
@@ -285,13 +303,26 @@ fn limits(s: &State, th: &Theme) -> Option<El> {
                             0,
                         )
                         .w(3.0 * theme::size::METER)
-                        .label(format!("{} · {:.0}% used", m.label, m.percent)),
+                        .label(localized!(
+                            th,
+                            "{} · {:.0}% used",
+                            "{} · {:.0}% utilizado",
+                            m.label,
+                            m.percent
+                        )),
                     )
-                    .child(text::line(th, format!("{:.0}% used", m.percent), text::UI_STRONG).color(th.ink)),
+                    .child(
+                        text::line(
+                            th,
+                            localized!(th, "{:.0}% used", "{:.0}% utilizado", m.percent),
+                            text::UI_STRONG,
+                        )
+                        .color(th.ink),
+                    ),
             ));
         }
     }
-    Some(card(th, "Account limits", rows))
+    Some(card(th, th.tr("Account limits"), rows))
 }
 
 pub fn page(s: &State, th: &Theme) -> Vec<El> {
@@ -305,13 +336,18 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
             .child(parts::segmented_with(
                 th,
                 "usage-period",
-                &["24 hours", "7 days", "30 days", "90 days"],
+                &[
+                    th.tr("24 hours"),
+                    th.tr("7 days"),
+                    th.tr("30 days"),
+                    th.tr("90 days"),
+                ],
                 i,
                 |s: &mut State, i| s.load_usage(DAYS[i]),
             ))
             .child(el().grow(1.0))
             .child(
-                theme::button(th, "usage-refresh", "Refresh", Tone::Quiet)
+                theme::button(th, "usage-refresh", th.tr("Refresh"), Tone::Quiet)
                     .disabled(data.pending.is_some())
                     .on_press(|s: &mut State| {
                         s.load_usage(s.settings.usage.days);
@@ -341,9 +377,11 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                 .saturating_add(u.input)
                 .saturating_add(output)
                 .saturating_add(cache);
-            let name = m.model.as_deref().unwrap_or("OpenCode default");
-            let detail = format!(
+            let name = m.model.as_deref().unwrap_or(th.tr("OpenCode default"));
+            let detail = localized!(
+                th,
                 "{} in · {} out · {} cache read · {} cache write",
+                "{} de entrada · {} de salida · {} leídos de caché · {} escritos en caché",
                 count(u.input),
                 count(output),
                 count(u.cache_read),
@@ -359,7 +397,11 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                     theme::button(
                         th,
                         &format!("price-edit-{index}"),
-                        if m.custom { "Edit price" } else { "Set price" },
+                        if m.custom {
+                            th.tr("Edit price")
+                        } else {
+                            th.tr("Set price")
+                        },
                         Tone::Quiet,
                     )
                     .disabled(saving(s) || s.settings.commander.is_none())
@@ -377,22 +419,37 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                 action_row(
                     th,
                     &p.model,
-                    "No usage in this period",
-                    theme::button(th, &format!("price-inactive-{i}"), "Edit price", Tone::Quiet)
-                        .disabled(saving(s))
-                        .on_press(move |s: &mut State| s.edit_price(&model)),
+                    th.tr("No usage in this period"),
+                    theme::button(
+                        th,
+                        &format!("price-inactive-{i}"),
+                        th.tr("Edit price"),
+                        Tone::Quiet,
+                    )
+                    .disabled(saving(s))
+                    .on_press(move |s: &mut State| s.edit_price(&model)),
                 )
             })
             .collect::<Vec<_>>();
         if rows.is_empty() {
             out.push(
-                text::para(th, "No finished runs reported usage in this period.", text::READ).color(th.ink2),
+                text::para(
+                    th,
+                    th.tr("No finished runs reported usage in this period."),
+                    text::READ,
+                )
+                .color(th.ink2),
             );
         } else {
             let hit = if prompt == 0 {
-                "No input".into()
+                th.tr("No input").into()
             } else {
-                format!("{:.0}% cache hits", cached as f64 * 100.0 / prompt as f64)
+                localized!(
+                    th,
+                    "{:.0}% cache hits",
+                    "{:.0}% de aciertos de caché",
+                    cached as f64 * 100.0 / prompt as f64
+                )
             };
             out.push(
                 row()
@@ -404,13 +461,13 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                         text::line(th, format!("{} tokens · {hit}", count(tokens)), text::UI).color(th.ink2),
                     ),
             );
-            out.push(card(th, "By model", rows));
+            out.push(card(th, th.tr("By model"), rows));
         }
         if !inactive.is_empty() {
-            out.push(card(th, "Other custom prices", inactive));
+            out.push(card(th, th.tr("Other custom prices"), inactive));
         }
     } else {
-        out.push(text::line(th, "Reading usage…", text::UI).color(th.ink2));
+        out.push(text::line(th, th.tr("Reading usage…"), text::UI).color(th.ink2));
     }
     if let Some(edit) = &data.edit {
         out.insert(1, card(th, &edit.model, vec![editor(s, th, edit)]));

@@ -12,6 +12,7 @@
 //! - [`super::actions_view`]: the control, the menu, the sheet, the Pull request tab and the
 //!   Work on a pull request dialog.
 
+use crate::i18n::Translate;
 use std::collections::{HashMap, HashSet};
 
 use ftll_client::Update;
@@ -371,19 +372,32 @@ pub fn brief(pr: &PrInfo) -> String {
 }
 
 /// What the result line says once an action is done.
-pub fn done_text(done: &GitActionDone) -> String {
+pub fn done_text(language: crate::theme::Language, done: &GitActionDone) -> String {
     let mut parts = Vec::new();
     if let Some(commit) = &done.commit {
-        parts.push(format!("Committed {commit}"));
+        parts.push(localized!(
+            language,
+            "Committed {commit}",
+            "Commit creado: {commit}"
+        ));
     }
     if let Some(pushed) = &done.pushed {
-        parts.push(format!("pushed to {pushed}"));
+        parts.push(localized!(
+            language,
+            "pushed to {pushed}",
+            "cambios enviados a {pushed}"
+        ));
     }
     if let Some(pr) = &done.pr {
-        parts.push(format!("pull request #{} is open", pr.number));
+        parts.push(localized!(
+            language,
+            "pull request #{} is open",
+            "solicitud de cambio #{} abierta",
+            pr.number
+        ));
     }
     if parts.is_empty() {
-        return "Nothing to do".into();
+        return language.tr("Nothing to do").into();
     }
     let mut text = parts.join(", ");
     if let Some(first) = text.get_mut(..1) {
@@ -580,9 +594,9 @@ impl State {
             digest,
             index,
             if sent.is_some() {
-                "Reading…"
+                self.tr("Reading…")
             } else {
-                "Disconnected"
+                self.tr("Disconnected")
             }
             .into(),
         ));
@@ -740,6 +754,7 @@ impl State {
 
     /// Notes what an update means for git actions, before the store applies it.
     pub fn actions_update(&mut self, update: &Update) {
+        let language = self.keys.remembered.language;
         let (request, reply) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error.message.clone())),
@@ -758,7 +773,7 @@ impl State {
                     *text = match reply {
                         Ok(Reply::Repo(ftll_protocol::repo::Reply::GitHookPreview { text })) => text.clone(),
                         Err(message) => message,
-                        _ => "Could not read the hook.".into(),
+                        _ => language.tr("Could not read the hook.").into(),
                     };
                 }
             }
@@ -841,7 +856,7 @@ impl State {
                         }
                         a.said = Some(Said {
                             thread,
-                            text: done_text(done),
+                            text: done_text(language, done),
                             failed: false,
                         });
                     }
@@ -1046,14 +1061,17 @@ mod tests {
             }),
         };
         assert_eq!(
-            done_text(&done),
+            done_text(crate::theme::Language::English, &done),
             "Committed abc1234, pushed to origin/feat/x, pull request #12 is open"
         );
         let pushed = GitActionDone {
             pushed: Some("origin/main".into()),
             ..GitActionDone::default()
         };
-        assert_eq!(done_text(&pushed), "Pushed to origin/main");
+        assert_eq!(
+            done_text(crate::theme::Language::English, &pushed),
+            "Pushed to origin/main"
+        );
         let info = PrInfo {
             number: 12,
             url: "https://github.com/o/r/pull/12".into(),

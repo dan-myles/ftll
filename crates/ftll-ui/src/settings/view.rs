@@ -3,6 +3,7 @@
 //! is a setting's name and what it does, its control on the right and, for a commander setting,
 //! where its value comes from with the way back to the level below.
 
+use crate::i18n::Translate;
 use ftll_protocol::config::Transport;
 use ftll_protocol::provider::Provider;
 use ftll_protocol::settings::{self, Control, Def, Level, Page, Scope};
@@ -46,9 +47,9 @@ impl State {
 /// The screen's title row in the L frame's top bar.
 pub fn bar_title(s: &State, th: &Theme) -> El {
     let page = if !s.settings.query.text.trim().is_empty() {
-        "Search".to_owned()
+        th.tr("Search").to_owned()
     } else {
-        s.settings.page.title().to_owned()
+        th.tr(s.settings.page.title()).to_owned()
     };
     row()
         .key("settings-title")
@@ -56,7 +57,7 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .px(space::X5)
         .gap(space::X3)
         .center_y()
-        .child(text::line(th, "Settings", text::UI_STRONG).color(th.ink))
+        .child(text::line(th, th.tr("Settings"), text::UI_STRONG).color(th.ink))
         .child(text::clipped(th, page, text::UI).color(th.ink3).shrink())
 }
 
@@ -79,7 +80,7 @@ pub fn view(s: &State, th: &Theme) -> El {
     col()
         .key("settings")
         .role("main")
-        .label("Settings")
+        .label(th.tr("Settings"))
         .grow(1.0)
         .shrink()
         .w_full()
@@ -110,8 +111,8 @@ fn nav(s: &State, th: &Theme) -> El {
         .child(
             text_input(&s.settings.query, th.text(text::UI))
                 .key("settings-search")
-                .label("Search settings")
-                .placeholder("Search settings", th.ink3)
+                .label(th.tr("Search settings"))
+                .placeholder(th.tr("Search settings"), th.ink3)
                 .color(th.ink)
                 .grow(1.0)
                 .shrink()
@@ -120,7 +121,7 @@ fn nav(s: &State, th: &Theme) -> El {
     col()
         .key("settings-nav")
         .role("navigation")
-        .label("Settings sections")
+        .label(th.tr("Settings sections"))
         .w(NAV)
         .gap(2.0)
         .pr(space::X4)
@@ -135,7 +136,7 @@ fn nav(s: &State, th: &Theme) -> El {
 
 /// One entry of the section list.
 fn nav_row(th: &Theme, page: Page, on: bool) -> El {
-    let title = page.title();
+    let title = th.tr(page.title());
     let key = format!("settings-nav-{}", page.slug());
     let glyph = match page {
         Page::General => &icon::SETTINGS,
@@ -193,15 +194,18 @@ fn nav_row(th: &Theme, page: Page, on: bool) -> El {
 fn page(s: &State, th: &Theme) -> Vec<El> {
     let query = s.settings.query.text.trim();
     let (title, about) = if query.is_empty() {
-        (s.settings.page.title(), s.settings.page.about().to_owned())
-    } else {
-        let found = settings::search(query).len();
         (
-            "Search",
+            th.tr(s.settings.page.title()),
+            th.tr(s.settings.page.about()).to_owned(),
+        )
+    } else {
+        let found = search(th, query).len() + usize::from(matches_language(query));
+        (
+            th.tr("Search"),
             match found {
-                0 => format!("Nothing matches “{query}”."),
-                1 => "1 setting".into(),
-                n => format!("{n} settings"),
+                0 => localized!(th, "Nothing matches “{query}”.", "Sin resultados para «{query}»."),
+                1 => th.tr("1 setting").into(),
+                n => localized!(th, "{n} settings", "{n} ajustes"),
             },
         )
     };
@@ -239,7 +243,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         Page::Tools => out.extend(tools_page(s, th)),
         Page::Machines => out.extend([card(
             th,
-            "Machines",
+            th.tr("Machines"),
             vec![
                 // Dogfood follow-ups (F3): who can reach the commander, changed here.
                 col()
@@ -248,13 +252,13 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
                     .px(space::X5)
                     .py(space::X4)
                     .gap(space::X3)
-                    .child(text::line(th, "Who can reach this commander", text::UI_STRONG).color(th.ink))
+                    .child(text::line(th, th.tr("Who can reach this commander"), text::UI_STRONG).color(th.ink))
                     .child(crate::machines::reach::control(s, th)),
                 action_row(
                 th,
-                "Open Machines",
-                "Pair machines, see their load and backend, approve devices and connect to another commander.",
-                theme::button(th, "settings-open-machines", "Open Machines", Tone::Secondary).on_press(
+                th.tr("Open Machines"),
+                th.tr("Pair machines, see their load and backend, approve devices and connect to another commander."),
+                theme::button(th, "settings-open-machines", th.tr("Open Machines"), Tone::Secondary).on_press(
                     |s: &mut State| {
                         s.close_settings();
                         s.open_machines();
@@ -280,8 +284,8 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
             let (about, control) = crate::queue::view::dnd_row(s, th);
             out.push(card(
                 th,
-                "Do not disturb",
-                vec![action_row(th, "Pause notifications", &about, control)],
+                th.tr("Do not disturb"),
+                vec![action_row(th, th.tr("Pause notifications"), &about, control)],
             ));
             out.extend(schema_cards(s, th, page));
         }
@@ -356,7 +360,7 @@ fn schema_cards(s: &State, th: &Theme, page: Page) -> Vec<El> {
         .map(|section| {
             card(
                 th,
-                section,
+                th.tr(section),
                 settings::on_page(page)
                     .filter(|def| def.section == section)
                     .map(|def| setting_row(s, th, def))
@@ -366,11 +370,42 @@ fn schema_cards(s: &State, th: &Theme, page: Page) -> Vec<El> {
         .collect()
 }
 
+fn search(th: &Theme, query: &str) -> Vec<&'static Def> {
+    let mut found = settings::search(query);
+    if th.language == theme::Language::Spanish {
+        let q: String = query
+            .trim()
+            .to_lowercase()
+            .chars()
+            .take(settings::MAX_QUERY)
+            .collect();
+        for def in settings::DEFS {
+            let text = [def.title, def.about, def.section, def.page.title()]
+                .map(|t| th.tr(t))
+                .join(" ")
+                .to_lowercase();
+            if !q.is_empty()
+                && q.split_whitespace().all(|word| text.contains(word))
+                && !found.iter().any(|item| item.key == def.key)
+            {
+                found.push(def);
+            }
+        }
+    }
+    found
+}
+
 fn search_results(s: &State, th: &Theme, query: &str) -> Vec<El> {
-    let found = settings::search(query);
+    let found = search(th, query);
     let mut cards: Vec<(String, Vec<El>)> = Vec::new();
+    if matches_language(query) {
+        cards.push((
+            format!("{} › {}", th.tr(Page::General.title()), th.tr("This app")),
+            vec![language_row(th)],
+        ));
+    }
     for def in found {
-        let heading = format!("{} › {}", def.page.title(), def.section);
+        let heading = format!("{} › {}", th.tr(def.page.title()), th.tr(def.section));
         match cards.iter_mut().find(|(h, _)| *h == heading) {
             Some((_, rows)) => rows.push(setting_row(s, th, def)),
             None => cards.push((heading, vec![setting_row(s, th, def)])),
@@ -386,7 +421,7 @@ fn search_results(s: &State, th: &Theme, query: &str) -> Vec<El> {
 
 fn place_name(s: &State, level: &Level) -> String {
     match level {
-        Level::Global => "everywhere".into(),
+        Level::Global => s.tr("everywhere").into(),
         Level::Machine { machine } => crate::machines::name_of(s, machine),
         Level::Project { project } => s
             .store
@@ -470,23 +505,23 @@ fn context_picker(s: &State, th: &Theme) -> El {
     let mut groups = row()
         .key("settings-context")
         .role("radiogroup")
-        .label("Showing settings for")
+        .label(th.tr("Showing settings for"))
         .w_full()
         .flex_wrap()
         .gap(space::X6)
         .child(group(
-            "Showing",
+            th.tr("Showing"),
             vec![pill(
                 "context-everywhere".into(),
-                "Everywhere".into(),
+                th.tr("Everywhere").into(),
                 Level::Global,
             )],
         ));
     if !machines.is_empty() {
-        groups = groups.child(group("Or one machine", machines));
+        groups = groups.child(group(th.tr("Or one machine"), machines));
     }
     if !projects.is_empty() {
-        groups = groups.child(group("Or one project", projects));
+        groups = groups.child(group(th.tr("Or one project"), projects));
     }
     col()
         .w_full()
@@ -495,7 +530,7 @@ fn context_picker(s: &State, th: &Theme) -> El {
         .child(
             text::para(
                 th,
-                "A project's value wins over its machine's, which wins over everywhere's. Each setting says where its value comes from.",
+                th.tr("A project's value wins over its machine's, which wins over everywhere's. Each setting says where its value comes from."),
                 text::UI,
             )
             .color(th.ink3),
@@ -508,17 +543,17 @@ fn source(s: &State, th: &Theme, def: &'static Def) -> El {
     let level = super::level_for(s, def);
     let line = row().key(format!("source-{}", def.key)).gap(space::X2).center_y();
     if super::saving(s, def.key, &level) {
-        return line.child(parts::state(th, Status::Running, "Saving"));
+        return line.child(parts::state(th, Status::Running, th.tr("Saving")));
     }
     let Some(resolved) = super::resolved(s, def.key) else {
-        return line.child(text::line(th, "Waiting for the commander", text::UI).color(th.ink3));
+        return line.child(text::line(th, th.tr("Waiting for the commander"), text::UI).color(th.ink3));
     };
     let words = match &resolved.from {
-        None => "Default".to_owned(),
-        Some(from) if *from == level && *from == Level::Global => "Set everywhere".to_owned(),
-        Some(from) if *from == level => format!("Set for {}", place_name(s, from)),
-        Some(Level::Global) => "From everywhere".to_owned(),
-        Some(from) => format!("From {}", place_name(s, from)),
+        None => th.tr("Default").to_owned(),
+        Some(from) if *from == level && *from == Level::Global => th.tr("Set everywhere").to_owned(),
+        Some(from) if *from == level => localized!(th, "Set for {}", "Definido para {}", place_name(s, from)),
+        Some(Level::Global) => th.tr("From everywhere").to_owned(),
+        Some(from) => localized!(th, "From {}", "De {}", place_name(s, from)),
     };
     let set_here = resolved.from.as_ref() == Some(&level);
     let line = if def.key.starts_with("slack.") {
@@ -532,16 +567,16 @@ fn source(s: &State, th: &Theme, def: &'static Def) -> El {
     };
     if set_here {
         let to = if level == Level::Global {
-            "the default"
+            th.tr("the default")
         } else {
-            "the level below"
+            th.tr("the level below")
         };
         line.child(
-            parts::Button::new("Reset")
+            parts::Button::new(th.tr("Reset"))
                 .tone(Tone::Quiet)
                 .build(th)
                 .key(format!("reset-{}", def.key))
-                .label(format!("Reset to {to}"))
+                .label(localized!(th, "Reset to {to}", "Restablecer a {to}"))
                 .on_press(move |s: &mut State| s.reset_setting(def.key)),
         )
     } else {
@@ -574,7 +609,8 @@ fn setting_row(s: &State, th: &Theme, def: &'static Def) -> El {
         None => (def.scope == Scope::Commander).then(|| source(s, th, def)),
     };
     let control = control(s, th, def);
-    let r = action_row_with(th, def.title, def.about, below, control.0).key(format!("setting-{}", def.key));
+    let r = action_row_with(th, th.tr(def.title), th.tr(def.about), below, control.0)
+        .key(format!("setting-{}", def.key));
     match control.1 {
         Some(extra) => col().w_full().child(r).child(extra.px(space::X5).pb(space::X3)),
         None => r,
@@ -591,7 +627,7 @@ fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
                 .iter()
                 .position(|c| Some(c.value) == value.as_str())
                 .unwrap_or(0);
-            let labels: Vec<&str> = choices.iter().map(|c| c.label).collect();
+            let labels: Vec<&str> = choices.iter().map(|c| th.tr(c.label)).collect();
             (
                 parts::segmented_with(
                     th,
@@ -607,7 +643,7 @@ fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
         }
         Control::Toggle if super::waits_on(s, key).is_some() => (
             parts::switch(th, &format!("toggle-{key}"), false)
-                .label(def.title)
+                .label(th.tr(def.title))
                 .checked(false)
                 .opacity(0.4)
                 .disabled(true),
@@ -617,7 +653,7 @@ fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
             let on = value.as_bool().unwrap_or(false);
             (
                 parts::switch(th, &format!("toggle-{key}"), on)
-                    .label(def.title)
+                    .label(th.tr(def.title))
                     .checked(on)
                     .on_press(move |s: &mut State| s.set_setting(key, Some(Value::from(!on)))),
                 None,
@@ -625,14 +661,14 @@ fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
         }
         Control::Number { min, max, unit } => {
             let n = value.as_i64().unwrap_or(min);
-            let step = |delta: i64, label: &str, glyph: &str| {
+            let step = |delta: i64, label: &'static str, glyph: &str| {
                 let to = (n + delta).clamp(min, max);
                 parts::Button::new(glyph)
                     .tone(Tone::Secondary)
                     .look(if to == n { Look::Disabled } else { Look::Rest })
                     .build(th)
                     .key(format!("{label}-{key}"))
-                    .label(format!("{label} {}", def.title))
+                    .label(format!("{} {}", th.tr(label), th.tr(def.title)))
                     .on_press(move |s: &mut State| {
                         if to != n {
                             s.set_setting(key, Some(Value::from(to)));
@@ -645,7 +681,7 @@ fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
                     .center_y()
                     .child(step(-1, "less", "−"))
                     .child(
-                        text::line(th, format!("{n} {unit}"), text::FIGURE)
+                        text::line(th, format!("{n} {}", th.tr(unit)), text::FIGURE)
                             .key(format!("value-{key}"))
                             .color(th.ink),
                     )
@@ -664,7 +700,7 @@ fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
         Control::Providers => {
             let off = prov::disabled(s);
             let words = if off.is_empty() {
-                "None".to_owned()
+                th.tr("None").to_owned()
             } else {
                 off.join(", ")
             };
@@ -672,7 +708,7 @@ fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
         }
         // The models themselves are listed under the row.
         Control::Prices => (
-            theme::button(th, "usage-show", "Open usage", Tone::Secondary)
+            theme::button(th, "usage-show", th.tr("Open usage"), Tone::Secondary)
                 .on_press(|s: &mut State| s.settings_page(Page::Usage)),
             None,
         ),
@@ -694,7 +730,7 @@ fn field(s: &State, th: &Theme, def: &'static Def, placeholder: &str, value: &Va
     let changed = edit.text.trim() != shown;
     let input = text_input(&edit, th.text(text::CODE))
         .key(format!("field-{key}"))
-        .label(def.title)
+        .label(th.tr(def.title))
         .placeholder(placeholder, th.ink3)
         .color(th.ink)
         .w(240.0)
@@ -710,8 +746,14 @@ fn field(s: &State, th: &Theme, def: &'static Def, placeholder: &str, value: &Va
         .center_y()
         .child(input)
         .children(changed.then(|| {
-            theme::button_keys(th, &format!("save-{key}"), "Save", Tone::Primary, Keys::Return)
-                .on_press(move |s: &mut State| s.save_field(key))
+            theme::button_keys(
+                th,
+                &format!("save-{key}"),
+                th.tr("Save"),
+                Tone::Primary,
+                Keys::Return,
+            )
+            .on_press(move |s: &mut State| s.save_field(key))
         }))
 }
 
@@ -748,7 +790,7 @@ fn suggestions(s: &State, th: &Theme, def: &'static Def) -> Option<El> {
                     row()
                         .key(format!("suggest-{key}-{id}"))
                         .role("button")
-                        .label(format!("Use {name}"))
+                        .label(localized!(th, "Use {name}", "Usar {name}"))
                         .hit()
                         .h(size::PILL)
                         .px(space::X2)
@@ -772,17 +814,17 @@ fn suggestions(s: &State, th: &Theme, def: &'static Def) -> Option<El> {
 fn backdrops(s: &State, th: &Theme) -> El {
     use ftll_design::theme::backdrop::{Backdrop, Picture};
     let mut all = vec![
-        ("Match theme", Some(Backdrop::Default)),
-        ("Space", Some(Backdrop::Rise)),
+        (th.tr("Match theme"), Some(Backdrop::Default)),
+        (th.tr("Space"), Some(Backdrop::Rise)),
     ];
-    all.extend(Picture::ALL.map(|p| (p.title(), Some(Backdrop::Photo(p)))));
+    all.extend(Picture::ALL.map(|p| (th.tr(p.title()), Some(Backdrop::Photo(p)))));
     all.push(("Lookout", Some(Backdrop::Lookout)));
-    all.push(("None", None));
+    all.push((th.tr("None"), None));
     let current = s.appearance.look.backdrop;
     col()
         .key("settings-backdrops")
         .role("radiogroup")
-        .label("Sidebar backdrop")
+        .label(th.tr("Sidebar backdrop"))
         .w_full()
         .children(all.into_iter().enumerate().map(|(i, (name, b))| {
             let on = current == b;
@@ -816,65 +858,107 @@ fn backdrops(s: &State, th: &Theme) -> El {
 
 // General
 
+fn language_row(th: &Theme) -> El {
+    action_row(
+        th,
+        th.tr("Language"),
+        th.tr("Applies to this device."),
+        parts::segmented_on(
+            th,
+            "interface-language",
+            &["English", "Español"],
+            usize::from(th.language == theme::Language::Spanish),
+            |s: &mut State, at| {
+                s.set_language(if at == 1 {
+                    theme::Language::Spanish
+                } else {
+                    theme::Language::English
+                });
+            },
+        ),
+    )
+}
+
+fn matches_language(query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    !query.is_empty()
+        && query
+            .split_whitespace()
+            .all(|word| "language idioma español english".contains(word))
+}
+
 fn general(s: &State, th: &Theme) -> Vec<El> {
     let remote = s.machines.connector.as_ref().and_then(|c| c.remote());
     let commander = crate::machines::fleet(s).map(|f| f.commander.clone());
     let talks_to = match (&commander, &remote) {
-        (Some(name), None) => format!("This app talks to the commander {name}, on this Mac."),
-        (Some(name), Some(_)) => format!("This app talks to the commander {name}, on another machine."),
-        (None, _) => "This app is waiting for its commander to answer.".to_owned(),
+        (Some(name), None) => localized!(
+            th,
+            "This app talks to the commander {name}, on this Mac.",
+            "La aplicación se conecta al coordinador {name} en este Mac."
+        ),
+        (Some(name), Some(_)) => localized!(
+            th,
+            "This app talks to the commander {name}, on another machine.",
+            "La aplicación se conecta al coordinador {name} en otro equipo."
+        ),
+        (None, _) => th
+            .tr("This app is waiting for its commander to answer.")
+            .to_owned(),
     };
-    let here = commander.unwrap_or_else(|| "the commander".into());
+    let here = commander.unwrap_or_else(|| th.tr("the commander").into());
     vec![
         card(
             th,
-            "This app",
-            vec![action_row(
-                th,
-                "Commander",
-                &talks_to,
-                theme::button(th, "settings-connect", "Connect to a commander…", Tone::Secondary)
-                    .on_press(State::open_connect),
-            )],
+            th.tr("This app"),
+            vec![
+                language_row(th),
+                action_row(
+                    th,
+                    th.tr("Commander"),
+                    &talks_to,
+                    theme::button(th, "settings-connect", th.tr("Connect to a commander…"), Tone::Secondary)
+                        .on_press(State::open_connect),
+                ),
+            ],
         ),
         // Onboarding: run it again.
         card(
             th,
-            "Setup",
+            th.tr("Setup"),
             vec![action_row(
                 th,
-                "Set up again",
-                "The commander, the agent check, your setup, tools, a project and other machines.",
-                theme::button(th, "settings-setup-again", "Set up again", Tone::Secondary)
+                th.tr("Set up again"),
+                th.tr("The commander, the agent check, your setup, tools, a project and other machines."),
+                theme::button(th, "settings-setup-again", th.tr("Set up again"), Tone::Secondary)
                     .on_press(|s: &mut State| s.onboarding_again()),
             )],
         ),
         card(
             th,
-            "Where settings live",
+            th.tr("Where settings live"),
             vec![
                 action_row(
                     th,
-                    "On this device",
-                    "Appearance, how the sidebar groups threads, diff layout and where new threads start. Other devices keep their own.",
-                    text::line(th, "Device", text::FIGURE).color(th.ink3),
+                    th.tr("On this device"),
+                    th.tr("Appearance, how the sidebar groups threads, diff layout and where new threads start. Other devices keep their own."),
+                    text::line(th, th.tr("Device"), text::FIGURE).color(th.ink3),
                 ),
                 action_row(
                     th,
-                    &format!("On {here}"),
-                    "Models, providers turned off, tools, branch names and when threads settle. Set everywhere, or for one machine or project, which wins.",
-                    text::line(th, "Commander", text::FIGURE).color(th.ink3),
+                    &localized!(th, "On {here}", "En {here}"),
+                    th.tr("Models, providers turned off, tools, branch names and when threads settle. Set everywhere, or for one machine or project, which wins."),
+                    text::line(th, th.tr("Commander"), text::FIGURE).color(th.ink3),
                 ),
             ],
         ),
         card(
             th,
-            "About",
+            th.tr("About"),
             vec![
                 row()
                     .key("settings-about")
                     .role("group")
-                    .label("About FTLL")
+                    .label(th.tr("About FTLL"))
                     .w_full()
                     .px(space::X5)
                     .py(space::X4)
@@ -886,7 +970,7 @@ fn general(s: &State, th: &Theme) -> Vec<El> {
                             .color(th.ink),
                     )
                     .child(
-                        text::line(th, format!("Version {}", env!("CARGO_PKG_VERSION")), text::FIGURE)
+                        text::line(th, localized!(th, "Version {}", "Versión {}", env!("CARGO_PKG_VERSION")), text::FIGURE)
                             .color(th.ink3)
                             .grow(1.0),
                     ),
@@ -905,26 +989,39 @@ fn providers_page(s: &State, th: &Theme) -> Vec<El> {
         .as_ref()
         .map(|c| crate::machines::name_of(s, &c.machine))
         .or_else(|| prov::machine(s).map(|m| crate::machines::name_of(s, &m)))
-        .unwrap_or_else(|| "this machine".into());
+        .unwrap_or_else(|| th.tr("this machine").into());
     let harness = match (&p.catalog, &p.loading) {
         (Some(catalog), _) => {
             let server = match &catalog.server {
-                ftll_protocol::provider::Server::Managed => "run by FTLL".to_owned(),
-                ftll_protocol::provider::Server::External { url } => format!("at {url}"),
+                ftll_protocol::provider::Server::Managed => th.tr("run by FTLL").to_owned(),
+                ftll_protocol::provider::Server::External { url } => localized!(th, "at {url}", "en {url}"),
             };
-            format!("{} on {machine}, {server}.", catalog.harness)
+            localized!(
+                th,
+                "{} on {machine}, {server}.",
+                "{} en {machine}, {server}.",
+                catalog.harness
+            )
         }
-        (None, Some(_)) => format!("Asking OpenCode on {machine}…"),
-        (None, None) => format!("OpenCode on {machine} hasn't answered."),
+        (None, Some(_)) => localized!(
+            th,
+            "Asking OpenCode on {machine}…",
+            "Consultando a OpenCode en {machine}…"
+        ),
+        (None, None) => localized!(
+            th,
+            "OpenCode on {machine} hasn't answered.",
+            "OpenCode no ha respondido en {machine}."
+        ),
     };
     out.push(card(
         th,
         "OpenCode",
         vec![action_row(
             th,
-            "Agent harness",
+            th.tr("Agent harness"),
             &harness,
-            parts::Button::new("Refresh")
+            parts::Button::new(th.tr("Refresh"))
                 .tone(Tone::Secondary)
                 .look(if p.loading.is_some() {
                     Look::Busy
@@ -948,12 +1045,12 @@ fn providers_page(s: &State, th: &Theme) -> Vec<El> {
             .collect();
         out.push(card(
             th,
-            "Your providers",
+            th.tr("Your providers"),
             if ready.is_empty() {
                 vec![action_row(
                     th,
-                    "No provider yet",
-                    "Add an account for one below. OpenCode's own free models need no account.",
+                    th.tr("No provider yet"),
+                    th.tr("Add an account for one below. OpenCode's own free models need no account."),
                     el(),
                 )]
             } else {
@@ -967,10 +1064,10 @@ fn providers_page(s: &State, th: &Theme) -> Vec<El> {
         .collect();
     let mut model_rows: Vec<El> = models.into_iter().map(|def| setting_row(s, th, def)).collect();
     model_rows.extend(custom_models(s, th));
-    out.push(card(th, "Models", model_rows));
+    out.push(card(th, th.tr("Models"), model_rows));
     out.push(card(
         th,
-        "OpenCode server",
+        th.tr("OpenCode server"),
         settings::on_page(Page::Providers)
             .filter(|def| def.section == "OpenCode")
             .map(|def| setting_row(s, th, def))
@@ -983,19 +1080,22 @@ fn provider_row(s: &State, th: &Theme, p: &Provider, off: &[String]) -> El {
     let id = p.id.clone();
     let turned_off = off.contains(&p.id);
     let (status, words) = if turned_off {
-        (Status::Offline, "Turned off".to_owned())
+        (Status::Offline, th.tr("Turned off").to_owned())
     } else if p.accounts.iter().any(|a| a.problem.is_some() && a.active) {
-        (Status::Waiting, "Turned on, needs signing in again".to_owned())
+        (
+            Status::Waiting,
+            th.tr("Turned on, needs signing in again").to_owned(),
+        )
     } else if p.ready {
         (
             Status::Online,
             match p.models.len() {
-                1 => "Turned on, 1 model".to_owned(),
-                n => format!("Turned on, {n} models"),
+                1 => th.tr("Turned on, 1 model").to_owned(),
+                n => localized!(th, "Turned on, {n} models", "Activado, {n} modelos"),
             },
         )
     } else {
-        (Status::Idle, "Turned on, not signed in".to_owned())
+        (Status::Idle, th.tr("Turned on, not signed in").to_owned())
     };
     let open = s.settings.providers.open.as_deref() == Some(p.id.as_str());
     let has_models = !p.models.is_empty();
@@ -1039,7 +1139,7 @@ fn provider_row(s: &State, th: &Theme, p: &Provider, off: &[String]) -> El {
         let id = id.clone();
         name = theme::motion::hover(
             name.role("button")
-                .label(format!("{} models", p.name))
+                .label(localized!(th, "{} models", "{} modelos", p.name))
                 .expanded(open)
                 .focusable(true)
                 .hit()
@@ -1058,11 +1158,11 @@ fn provider_row(s: &State, th: &Theme, p: &Provider, off: &[String]) -> El {
         .gap(space::X3)
         .center_y()
         .child(name)
-        .child(add_account_button(th, p, "Add account", Tone::Quiet))
+        .child(add_account_button(th, p, th.tr("Add account"), Tone::Quiet))
         .child({
             let id = id.clone();
             parts::switch(th, &format!("provider-on-{}", p.id), !turned_off)
-                .label(format!("Use {}", p.name))
+                .label(localized!(th, "Use {}", "Usar {}", p.name))
                 .checked(!turned_off)
                 .on_press(move |s: &mut State| s.set_provider_on(&id, turned_off))
         });
@@ -1082,7 +1182,7 @@ fn provider_row(s: &State, th: &Theme, p: &Provider, off: &[String]) -> El {
                     .child(text::line(th, p.model_ref(m), text::CODE).color(th.ink3))
                     .children(
                         m.free
-                            .then(|| text::line(th, "Free", text::FIGURE).color(th.ink3)),
+                            .then(|| text::line(th, th.tr("Free"), text::FIGURE).color(th.ink3)),
                     )
             }))
     });
@@ -1116,8 +1216,8 @@ fn add_provider(s: &State, th: &Theme, catalog: &ftll_protocol::provider::Catalo
     let total = candidates.len();
     let input = text_input(&s.settings.providers.filter, th.text(text::UI))
         .key("providers-filter")
-        .label("Find a provider")
-        .placeholder("Find a provider", th.ink3)
+        .label(th.tr("Find a provider"))
+        .placeholder(th.tr("Find a provider"), th.ink3)
         .color(th.ink)
         .w_full()
         .px(space::X3)
@@ -1130,7 +1230,7 @@ fn add_provider(s: &State, th: &Theme, catalog: &ftll_protocol::provider::Catalo
     rows.extend(candidates.into_iter().take(ADD_LISTED).map(|p| {
         let how = match super::accounts::sign_in_methods(p).next() {
             Some(m) => m.label.clone(),
-            None => "With an API key".into(),
+            None => th.tr("With an API key").into(),
         };
         row()
             .key(format!("add-{}", p.id))
@@ -1147,21 +1247,26 @@ fn add_provider(s: &State, th: &Theme, catalog: &ftll_protocol::provider::Catalo
                     .shrink()
                     .w(0.0),
             )
-            .child(add_account_button(th, p, "Add account", Tone::Secondary))
+            .child(add_account_button(th, p, th.tr("Add account"), Tone::Secondary))
     }));
     if total > ADD_LISTED {
         rows.push(
             row().w_full().px(space::X5).py(space::X3).child(
                 text::line(
                     th,
-                    format!("{} more; type to find one", total - ADD_LISTED),
+                    localized!(
+                        th,
+                        "{} more; type to find one",
+                        "{} más. Escribe para buscar",
+                        total - ADD_LISTED
+                    ),
                     text::UI,
                 )
                 .color(th.ink3),
             ),
         );
     }
-    card(th, "Add a provider", rows)
+    card(th, th.tr("Add a provider"), rows)
 }
 
 fn custom_models(s: &State, th: &Theme) -> Vec<El> {
@@ -1188,7 +1293,7 @@ fn custom_models(s: &State, th: &Theme) -> Vec<El> {
                     theme::button(
                         th,
                         &format!("custom-remove-{}/{}", m.provider, m.id),
-                        "Remove",
+                        th.tr("Remove"),
                         Tone::Quiet,
                     )
                     .on_press(move |s: &mut State| s.remove_custom_model(&provider, &id)),
@@ -1220,17 +1325,23 @@ fn custom_models(s: &State, th: &Theme) -> Vec<El> {
             .gap(space::X2)
             .center_y()
             .child(
-                input(&p.custom, "custom-model", "Model", "provider/model")
+                input(&p.custom, "custom-model", th.tr("Model"), "provider/model")
                     .on_edit(|s: &mut State| &mut s.settings.providers.custom)
                     .on_submit(|s: &mut State, _| s.add_custom_model()),
             )
             .child(
-                input(&p.custom_name, "custom-name", "Name", "Name (optional)")
-                    .on_edit(|s: &mut State| &mut s.settings.providers.custom_name)
-                    .on_submit(|s: &mut State, _| s.add_custom_model()),
+                input(
+                    &p.custom_name,
+                    "custom-name",
+                    th.tr("Name"),
+                    th.tr("Name (optional)"),
+                )
+                .on_edit(|s: &mut State| &mut s.settings.providers.custom_name)
+                .on_submit(|s: &mut State, _| s.add_custom_model()),
             )
             .child(
-                theme::button(th, "custom-add-go", "Add", Tone::Secondary).on_press(State::add_custom_model),
+                theme::button(th, "custom-add-go", th.tr("Add"), Tone::Secondary)
+                    .on_press(State::add_custom_model),
             ),
     );
     rows
@@ -1246,8 +1357,8 @@ fn tools_page(s: &State, th: &Theme) -> Vec<El> {
         "Executor",
         vec![action_row(
             th,
-            "One server for every tool",
-            "Executor keeps your MCP servers and their keys on the commander, and every machine gets one executor server that finds tools when an agent needs them. Add a server to Executor to sign in to its service there.",
+            th.tr("One server for every tool"),
+            th.tr("Executor keeps your MCP servers and their keys on the commander, and every machine gets one executor server that finds tools when an agent needs them. Add a server to Executor to sign in to its service there."),
             el(),
         )],
     )];
@@ -1257,14 +1368,14 @@ fn tools_page(s: &State, th: &Theme) -> Vec<El> {
     let rows: Vec<El> = match &t.servers {
         None => vec![action_row(
             th,
-            "Asking the commander",
-            "The catalog shows once it answers.",
+            th.tr("Asking the commander"),
+            th.tr("The catalog shows once it answers."),
             el(),
         )],
         Some(servers) if servers.is_empty() => vec![action_row(
             th,
-            "No servers yet",
-            "Add one with the command that runs it or its address.",
+            th.tr("No servers yet"),
+            th.tr("Add one with the command that runs it or its address."),
             el(),
         )],
         Some(servers) => servers
@@ -1275,22 +1386,29 @@ fn tools_page(s: &State, th: &Theme) -> Vec<El> {
                 let assigned = s.tool_assigned_here(&name);
                 let levels = t.assignments.get(&name).cloned().unwrap_or_default();
                 let kind = match &entry.server.transport {
-                    Transport::Local { .. } => "Runs on each machine that uses it",
-                    Transport::Remote { .. } => "Remote",
+                    Transport::Local { .. } => th.tr("Runs on each machine that uses it"),
+                    Transport::Remote { .. } => th.tr("Remote"),
                     Transport::Executor => "Executor",
                 };
                 let mut facts = vec![
                     kind.to_owned(),
-                    format!("Assigned: {}", tools::where_assigned(s, &levels)),
+                    localized!(
+                        th,
+                        "Assigned: {}",
+                        "Asignado: {}",
+                        tools::where_assigned(s, &levels)
+                    ),
                 ];
                 facts.push(if t.exposed.contains_key(&name) {
-                    "In Executor".into()
+                    th.tr("In Executor").into()
                 } else {
-                    "Not in Executor".into()
+                    th.tr("Not in Executor").into()
                 });
                 match t.tested.get(&name) {
-                    Some(Ok(n)) => facts.push(format!("{n} tools")),
-                    Some(Err(error)) => facts.push(format!("Test failed: {error}")),
+                    Some(Ok(n)) => facts.push(localized!(th, "{n} tools", "{n} herramientas")),
+                    Some(Err(error)) => {
+                        facts.push(localized!(th, "Test failed: {error}", "Falló la prueba: {error}"))
+                    }
                     None => {}
                 }
                 let (n1, n2, n3, n4, n5) = (
@@ -1305,31 +1423,31 @@ fn tools_page(s: &State, th: &Theme) -> Vec<El> {
                     .center_y()
                     .flex_wrap()
                     .child(
-                        theme::button(th, &format!("tool-test-{name}"), "Test", Tone::Quiet)
+                        theme::button(th, &format!("tool-test-{name}"), th.tr("Test"), Tone::Quiet)
                             .on_press(move |s: &mut State| s.test_tool(&n1)),
                     )
                     .children((!t.exposed.contains_key(&name)).then(|| {
                         theme::button(
                             th,
                             &format!("tool-executor-{name}"),
-                            "Add to Executor",
+                            th.tr("Add to Executor"),
                             Tone::Quiet,
                         )
                         .on_press(move |s: &mut State| s.tool_to_executor(&n2))
                     }))
                     .child(
-                        theme::button(th, &format!("tool-edit-{name}"), "Edit", Tone::Quiet)
+                        theme::button(th, &format!("tool-edit-{name}"), th.tr("Edit"), Tone::Quiet)
                             .on_press(move |s: &mut State| s.edit_tool(&n3)),
                     )
                     .child(
-                        theme::button(th, &format!("tool-remove-{name}"), "Remove", Tone::Quiet)
+                        theme::button(th, &format!("tool-remove-{name}"), th.tr("Remove"), Tone::Quiet)
                             .on_press(move |s: &mut State| s.remove_tool(&n4)),
                     )
                     .child(
                         parts::Button::new(if assigned {
-                            format!("Assigned for {here}")
+                            localized!(th, "Assigned for {here}", "Asignado a {here}")
                         } else {
-                            format!("Assign for {here}")
+                            localized!(th, "Assign for {here}", "Asignar a {here}")
                         })
                         .tone(if assigned { Tone::Secondary } else { Tone::Primary })
                         .look(if busy { Look::Busy } else { Look::Rest })
@@ -1366,10 +1484,10 @@ fn tools_page(s: &State, th: &Theme) -> Vec<El> {
             })
             .collect(),
     };
-    out.push(card(th, "Servers", rows));
-    out.push(
-        row().child(theme::button(th, "tool-add", "Add a server", Tone::Secondary).on_press(State::add_tool)),
-    );
+    out.push(card(th, th.tr("Servers"), rows));
+    out.push(row().child(
+        theme::button(th, "tool-add", th.tr("Add a server"), Tone::Secondary).on_press(State::add_tool),
+    ));
     out
 }
 
@@ -1409,19 +1527,19 @@ pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow, inline: boo
         .as_ref()
         .or_else(|| crate::machines::home(s))
         .map_or_else(
-            || "the commander's machine".to_owned(),
+            || th.tr("the commander's machine").to_owned(),
             |m| crate::machines::name_of(s, m),
         );
     let body = col()
         .key("sign-in")
         .role(if inline { "group" } else { "dialog" })
-        .label(format!("Sign in to {}", flow.name))
+        .label(localized!(th, "Sign in to {}", "Iniciar sesión en {}", flow.name))
         .gap(space::X4);
     let mut body = if inline { body.w_full() } else { body.w(size::DIALOG) }
         .child(
             text::line(
                 th,
-                format!("Sign in to {}", flow.name),
+                localized!(th, "Sign in to {}", "Iniciar sesión en {}", flow.name),
                 if inline { text::READ_STRONG } else { text::TITLE },
             )
             .color(th.ink),
@@ -1429,8 +1547,7 @@ pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow, inline: boo
         .child(
             text::para(
                 th,
-                format!(
-                    "OpenCode on {machine} runs the sign-in. The commander keeps the login and gives it to every machine."
+                localized!(th, "OpenCode on {machine} runs the sign-in. The commander keeps the login and gives it to every machine.", "OpenCode inicia la sesión en {machine}. El coordinador la guarda y la comparte con todos los equipos."
                 ),
                 text::UI,
             )
@@ -1442,15 +1559,15 @@ pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow, inline: boo
     match &flow.step {
         Step::Starting => {
             body = body
-                .child(parts::state(th, Status::Running, "Starting"))
-                .child(row().child(close("Cancel", Tone::Quiet)));
+                .child(parts::state(th, Status::Running, th.tr("Starting")))
+                .child(row().child(close(th.tr("Cancel"), Tone::Quiet)));
         }
         Step::Waiting(sign_in) => {
             if let Some(code) = &sign_in.code {
                 body = body.child(
                     col()
                         .gap(space::X1)
-                        .child(text::label(th, "Your code").color(th.ink3))
+                        .child(text::label(th, th.tr("Your code")).color(th.ink3))
                         .child(
                             text::line(th, code, text::DISPLAY)
                                 .key("sign-in-code")
@@ -1474,8 +1591,7 @@ pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow, inline: boo
                 body = body.child(
                     text::para(
                         th,
-                        format!(
-                            "{machine} isn't this Mac: open the address on any device and sign in there."
+                        localized!(th, "{machine} isn't this Mac: open the address on any device and sign in there.", "{machine} no es este Mac. Abre la dirección en cualquier dispositivo e inicia sesión allí."
                         ),
                         text::UI,
                     )
@@ -1486,15 +1602,15 @@ pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow, inline: boo
                 body = body.child(failure(
                     th,
                     "sign-in-open-failed",
-                    "The browser didn't open. Copy the address instead.",
+                    th.tr("The browser didn't open. Copy the address instead."),
                 ));
             }
             if sign_in.paste {
                 body = body.child(
                     text_input(&flow.code, th.text(text::CODE))
                         .key("sign-in-paste")
-                        .label("Code from the page")
-                        .placeholder("Paste the code the page shows", th.ink3)
+                        .label(th.tr("Code from the page"))
+                        .placeholder(th.tr("Paste the code the page shows"), th.ink3)
                         .color(th.ink)
                         .w_full()
                         .px(space::X3)
@@ -1511,23 +1627,29 @@ pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow, inline: boo
                 body = body.child(parts::state(
                     th,
                     Status::Waiting,
-                    "Waiting for you to finish in the browser",
+                    th.tr("Waiting for you to finish in the browser"),
                 ));
             }
             let mut actions = row().gap(space::X2).center_y();
             if local && !sign_in.url.is_empty() {
                 actions = actions.child(
-                    theme::button_keys(th, "sign-in-open", "Open the page", Tone::Primary, Keys::Return)
-                        .on_press_tx(|s: &mut State, tx| s.open_sign_in_page(tx)),
+                    theme::button_keys(
+                        th,
+                        "sign-in-open",
+                        th.tr("Open the page"),
+                        Tone::Primary,
+                        Keys::Return,
+                    )
+                    .on_press_tx(|s: &mut State, tx| s.open_sign_in_page(tx)),
                 );
             }
             if sign_in.paste {
                 actions = actions.child(
-                    theme::button(th, "sign-in-finish", "Finish", Tone::Secondary)
+                    theme::button(th, "sign-in-finish", th.tr("Finish"), Tone::Secondary)
                         .on_press(State::submit_sign_in_code),
                 );
             }
-            body = body.child(actions.child(close("Cancel", Tone::Quiet)));
+            body = body.child(actions.child(close(th.tr("Cancel"), Tone::Quiet)));
         }
         Step::Done => {
             body = body
@@ -1540,21 +1662,26 @@ pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow, inline: boo
                         .child(
                             text::line(
                                 th,
-                                format!("Signed in to {}. Every machine gets it.", flow.name),
+                                localized!(
+                                    th,
+                                    "Signed in to {}. Every machine gets it.",
+                                    "Sesión iniciada en {}. Se compartirá con todos los equipos.",
+                                    flow.name
+                                ),
                                 text::UI,
                             )
                             .color(th.ink),
                         ),
                 )
-                .child(row().child(close("Done", Tone::Primary)));
+                .child(row().child(close(th.tr("Done"), Tone::Primary)));
         }
         Step::Failed(message) => {
             body = body.child(failure(th, "sign-in-failed", message)).child(
                 row()
                     .gap(space::X2)
-                    .child(close("Close", Tone::Quiet))
+                    .child(close(th.tr("Close"), Tone::Quiet))
                     .children(flow.start.is_some().then(|| {
-                        theme::button(th, "sign-in-again", "Try again", Tone::Secondary)
+                        theme::button(th, "sign-in-again", th.tr("Try again"), Tone::Secondary)
                             .on_press(State::retry_sign_in)
                     })),
             );
@@ -1562,9 +1689,14 @@ pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow, inline: boo
         Step::Expired => {
             body = body
                 .child(
-                    text::para(th, "The sign-in ran out of time or was cancelled.", text::UI).color(th.ink2),
+                    text::para(
+                        th,
+                        th.tr("The sign-in ran out of time or was cancelled."),
+                        text::UI,
+                    )
+                    .color(th.ink2),
                 )
-                .child(row().child(close("Close", Tone::Quiet)));
+                .child(row().child(close(th.tr("Close"), Tone::Quiet)));
         }
     }
     body
@@ -1572,8 +1704,8 @@ pub(crate) fn sign_in_body(s: &State, th: &Theme, flow: &prov::Flow, inline: boo
 
 fn tool_form(th: &Theme, form: &tools::Form) -> El {
     let title = match &form.editing {
-        Some(name) => format!("Edit {name}"),
-        None => "Add a server".to_owned(),
+        Some(name) => localized!(th, "Edit {name}", "Editar {name}"),
+        None => th.tr("Add a server").to_owned(),
     };
     let input = |edit: &rune::TextEdit, key: &str, label: &str, placeholder: &str| {
         text_input(edit, th.text(text::CODE))
@@ -1595,14 +1727,14 @@ fn tool_form(th: &Theme, form: &tools::Form) -> El {
         .w(size::DIALOG)
         .gap(space::X3)
         .child(text::line(th, title, text::TITLE).color(th.ink))
-        .child(text::label(th, "Name").color(th.ink3))
+        .child(text::label(th, th.tr("Name")).color(th.ink3))
         .child(
-            input(&form.name, "tool-form-name", "Name", "github")
+            input(&form.name, "tool-form-name", th.tr("Name"), "github")
                 .on_edit(|s: &mut State| &mut s.settings.tools.form.as_mut().expect("open").name),
         )
-        .child(text::label(th, "Command or address").color(th.ink3))
+        .child(text::label(th, th.tr("Command or address")).color(th.ink3))
         .child(
-            input(&form.target, "tool-form-target", "Command or address", "npx -y @modelcontextprotocol/server-github")
+            input(&form.target, "tool-form-target", th.tr("Command or address"), "npx -y @modelcontextprotocol/server-github")
                 .on_edit(|s: &mut State| &mut s.settings.tools.form.as_mut().expect("open").target)
                 .on_submit(|s: &mut State, _| s.save_tool()),
         )
@@ -1619,7 +1751,7 @@ fn tool_form(th: &Theme, form: &tools::Form) -> El {
             row()
                 .gap(space::X2)
                 .child(
-                    parts::Button::new("Save")
+                    parts::Button::new(th.tr("Save"))
                         .tone(Tone::Primary)
                         .keys(Keys::Return)
                         .look(if form.saving.is_some() { Look::Busy } else { Look::Rest })
@@ -1628,7 +1760,7 @@ fn tool_form(th: &Theme, form: &tools::Form) -> El {
                         .on_press(State::save_tool),
                 )
                 .child(
-                    theme::button(th, "tool-form-cancel", "Cancel", Tone::Quiet)
+                    theme::button(th, "tool-form-cancel", th.tr("Cancel"), Tone::Quiet)
                         .on_press(|s: &mut State| s.settings.tools.form = None),
                 ),
         )

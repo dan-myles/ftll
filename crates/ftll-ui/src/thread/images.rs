@@ -11,6 +11,7 @@
 //! for only when a row draws one ([`Images::want`], sent from the app's poll), and kept within
 //! [`SENT_BUDGET`].
 
+use crate::i18n::Translate;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -394,7 +395,7 @@ pub fn strip(s: &State, th: &Theme, owner: &str, images: &[ImagePart]) -> El {
         let mut thumb = el()
             .key(format!("thumb-{owner}-{index}"))
             .role("button")
-            .label(format!("Open {label}"))
+            .label(localized!(th, "Open {label}", "Abrir {label}"))
             .focusable(true)
             .hit()
             .size(w, h)
@@ -464,7 +465,7 @@ pub fn sent_strip(
         let thumb = match picture {
             Some(picture) if picture.is_ready() && picture.error().is_none() => thumb
                 .role("button")
-                .label(format!("Open {}", attachment.name))
+                .label(localized!(th, "Open {}", "Abrir {}", attachment.name))
                 .focusable(true)
                 .hit()
                 .on_press(move |s: &mut State| s.transcript.zoom(Some(uri.clone())))
@@ -475,7 +476,7 @@ pub fn sent_strip(
                 ),
             _ => {
                 let label = if failed {
-                    format!("Couldn't show {}", attachment.name)
+                    localized!(th, "Couldn't show {}", "No se pudo mostrar {}", attachment.name)
                 } else {
                     attachment.name.clone()
                 };
@@ -574,13 +575,13 @@ pub fn zoomed(s: &State, th: &Theme) -> Option<El> {
                 .fill(th.well)
                 .border(1.0, th.line_strong)
         }
-        None => text::line(th, "This image could not be shown.", text::UI).color(th.ink2),
+        None => text::line(th, th.tr("This image could not be shown."), text::UI).color(th.ink2),
     };
     Some(
         col()
             .key("image-zoom")
             .role("dialog")
-            .label("Image")
+            .label(th.tr("Image"))
             .absolute(0.0, 0.0)
             .w_full()
             .h_full()
@@ -589,9 +590,16 @@ pub fn zoomed(s: &State, th: &Theme) -> Option<El> {
             .fill(th.scrim)
             .on_press(|s: &mut State| s.transcript.zoom(None))
             .child(content)
-            .child(glass::card(th, row().px(space::X3).h(size::CHIP).center()).child(
-                text::line(th, "Click to close. Right-click to save or copy.", text::UI).color(th.ink2),
-            )),
+            .child(
+                glass::card(th, row().px(space::X3).h(size::CHIP).center()).child(
+                    text::line(
+                        th,
+                        th.tr("Click to close. Right-click to save or copy."),
+                        text::UI,
+                    )
+                    .color(th.ink2),
+                ),
+            ),
     )
 }
 
