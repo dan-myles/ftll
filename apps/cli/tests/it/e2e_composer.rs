@@ -1212,9 +1212,11 @@ async fn the_app_reviews_a_merged_pull_without_posting() {
         {"t":2.0,"key":"pulls-guide-write","wait_s":60},
         {"t":2.1,"type":"move","key":"pulls-guide-note","wait_s":150},
         {"t":2.3,"type":"mark","name":"before"},
-        {"t":2.4,"key":"pulls-guide-open","wait_s":60},
-        {"t":2.5,"type":"move","key":"pulls-diff","wait_s":60},
-        {"t":2.8,"type":"mark","name":"after"}
+        // A generated note can wrap past the viewport. The controls end the page.
+        {"t":2.4,"type":"wheel","key":"pulls-page","dy":-1600,"precise":true},
+        {"t":2.5,"key":"pulls-guide-open","wait_s":60},
+        {"t":2.6,"type":"move","key":"pulls-diff","wait_s":60},
+        {"t":2.9,"type":"mark","name":"after"}
     ]);
     let (guide, diff) = run_desktop(data.path(), up.1, script).await;
     for key in ["pull-186", "pulls-guide-title", "pulls-guide-note"] {
