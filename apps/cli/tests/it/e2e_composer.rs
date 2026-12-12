@@ -1360,3 +1360,148 @@ async fn choose_effort_then_send_multiline_markdown_on_the_gateway() {
         "Return inserted a newline. Modified Return sent one Markdown message and the gateway replied Juniper."
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, OpenCode and the gateway. Run scripts/e2e/workspace.sh"]
+async fn move_a_draft_between_checkouts_and_recall_it_after_sending() {
+    use super::e2e_bootstrap::git;
+    use super::e2e_delegate::{finished, local_auth};
+    use serde_json::json;
+
+    let data = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    git(repo.path(), &["init", "-q", "-b", "main"]);
+    git(repo.path(), &["commit", "-q", "--allow-empty", "-m", "Start"]);
+    let (up, mut client, project, model) = gateway_project(data.path(), repo.path()).await;
+    let Reply::Thread { thread } = client
+        .command(Command::ThreadCreate {
+            project: project.id,
+            title: Some("Review notes".into()),
+            model: Some(model.clone()),
+            workspace: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("thread")
+    };
+    assert!(thread.workspace.is_none());
+    let mut id = thread.id;
+    let prompt = "Reply with just Juniper.";
+    let mut created = None;
+    for choice in ["workspace-new", "workspace-local", "workspace-reuse-0"] {
+        let script = json!([
+            {"t":0.1,"key":format!("thread-{id}"),"wait_s":60},
+            {"t":0.2,"type":"move","key":"transcript-empty","wait_s":60},
+            {"t":0.3,"focus_key":"composer-input","wait_s":60},
+            {"t":0.4,"type":"type","text":prompt,"every":0.003},
+            {"t":0.6,"key":"git-workspace","wait_s":60},
+            {"t":0.7,"type":"move","key":choice,"wait_s":60},
+            {"t":0.8,"type":"mark","name":"before"},
+            {"t":0.9,"key":choice},
+            {"t":1.3,"type":"move","key":"git-branch","wait_s":60},
+            {"t":1.4,"type":"mark","name":"after"}
+        ]);
+        let (menu, moved) = run_desktop(data.path(), up.1, script).await;
+        assert!(menu.iter().any(|e| e["key"] == choice));
+        let mut observer = up.connect().await;
+        observer
+            .request(Request::SubscribeShell { after: None })
+            .await
+            .unwrap();
+        let StreamItem::Shell(shell) = observer.next_item_within(Duration::from_secs(60)).await else {
+            panic!("fresh shell")
+        };
+        let [next] = shell.threads.as_slice() else {
+            panic!("one thread after {choice}")
+        };
+        assert_ne!(next.id, id);
+        assert_eq!(next.model.as_ref(), Some(&model));
+        id = next.id.clone();
+        assert!(
+            moved
+                .iter()
+                .any(|e| e["key"] == format!("title-of-{id}") && e["inert"] != true)
+        );
+        assert!(
+            moved
+                .iter()
+                .any(|e| e["key"] == "composer-input" && e["text"] == prompt)
+        );
+        match choice {
+            "workspace-new" => {
+                let workspace = next.workspace.as_ref().unwrap();
+                assert!(workspace.worktree && std::path::Path::new(&workspace.path).join(".git").is_file());
+                created = next.workspace.clone();
+            }
+            "workspace-local" => assert!(next.workspace.is_none()),
+            _ => assert_eq!(next.workspace, created),
+        }
+        assert!(snapshot(&mut observer, &id).await.runs.is_empty());
+        println!("{choice} kept the draft on the replacement thread.");
+    }
+    let script = json!([
+        {"t":0.1,"key":format!("thread-{id}"),"wait_s":60},
+        {"t":0.2,"key":"git-branch","wait_s":60},
+        {"t":0.3,"type":"move","key":"branch-0","wait_s":60},
+        {"t":0.4,"focus_key":"branch-query"},
+        {"t":0.5,"type":"type","text":"review-juniper","every":0.005},
+        {"t":0.7,"type":"move","key":"branch-create","wait_s":60},
+        {"t":0.8,"type":"mark","name":"before"},
+        {"t":0.9,"key":"branch-create"},
+        {"t":1.2,"focus_key":"composer-input","wait_s":60},
+        {"t":1.3,"type":"type","text":prompt,"every":0.003},
+        {"t":1.5,"type":"key","name":"Enter"},
+        {"t":1.6,"type":"move","key":"transcript-items","wait_s":60},
+        {"t":1.7,"type":"mark","name":"after"}
+    ]);
+    let (picker, _) = run_desktop(data.path(), up.1, script).await;
+    assert!(
+        picker
+            .iter()
+            .any(|e| e["key"] == "branch-create" && e["label"] == "Create branch review-juniper")
+    );
+    let answer = finished(up.1, &local_auth(&data.path().join("commander")), &id).await;
+    assert_eq!(answer.outcome, RunOutcome::Completed);
+    assert!(answer.said.contains("Juniper"));
+    let current = |dir: &std::path::Path| {
+        let output = Process::new("git")
+            .current_dir(dir)
+            .args(["branch", "--show-current"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    assert_eq!(current(repo.path()), "main");
+    assert_eq!(
+        current(std::path::Path::new(&created.unwrap().path)),
+        "review-juniper"
+    );
+    let script = json!([
+        {"t":0.1,"key":format!("thread-{id}"),"wait_s":60},
+        {"t":0.2,"type":"move","key":"transcript-items","wait_s":60},
+        {"t":0.3,"focus_key":"composer-input","wait_s":60},
+        {"t":0.4,"type":"key","name":"Up"},
+        {"t":0.5,"type":"mark","name":"before"},
+        {"t":0.6,"type":"key","name":"Down"},
+        {"t":0.7,"type":"mark","name":"after"}
+    ]);
+    let (recalled, cleared) = run_desktop(data.path(), up.1, script).await;
+    assert!(
+        recalled
+            .iter()
+            .any(|e| e["key"] == "composer-input" && e["text"] == prompt)
+    );
+    assert!(
+        cleared
+            .iter()
+            .any(|e| e["key"] == "composer-input" && e["text"].as_str().unwrap_or_default().is_empty())
+    );
+    let saved = snapshot(&mut client, &id).await;
+    assert_eq!(saved.runs.len(), 1);
+    assert!(saved.queue.is_empty());
+    println!(
+        "The branch changed only in the reused worktree. Up recalled the sent prompt and Down cleared it without another turn."
+    );
+}

@@ -15,7 +15,7 @@ case "${1:-}" in
     --review) check=e2e_composer::the_app_reviews_a_merged_pull_without_posting ;;
     *)
         # Run the gateway checks by default when this machine has the test account.
-        skip=(--skip "$picker" --skip the_app_inserts_a_real_pull_reference_without_sending --skip the_app_reviews_a_merged_pull_without_posting)
+        skip=(--skip move_a_draft_between_checkouts_and_recall_it_after_sending --skip "$picker" --skip the_app_inserts_a_real_pull_reference_without_sending --skip the_app_reviews_a_merged_pull_without_posting)
         if [[ -f "$HOME/.ftll-coord/secrets/e2e-gateway.env" ]]; then
             cargo build -p ftll-desktop -p ftll-cli
         else

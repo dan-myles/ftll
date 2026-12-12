@@ -6,11 +6,11 @@ priority. The five unranked rows are included once each.
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
-| CORE | 110 | 2 | 0 | 112 |
-| IMP | 33 | 48 | 0 | 81 |
+| CORE | 111 | 1 | 0 | 112 |
+| IMP | 34 | 47 | 0 | 81 |
 | NICE | 27 | 30 | 0 | 57 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 175 | 80 | 0 | 255 |
+| Total | 177 | 78 | 0 | 255 |
 
 ## How to read the table
 
@@ -114,13 +114,13 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Model picker (per-provider list, search, custom models, mod+shift+m)](PARITY.md#L78) | CORE | a | Live `scripts/e2e-composer.sh --picker` opened Cmd+Shift+M, searched across providers and switched to the gateway model. The commander saved the choice before the first send. Custom model entry remains component-tested. |
 | [Reasoning effort / speed traits picker (mod+shift+e)](PARITY.md#L79) | CORE | a | Live `scripts/e2e-composer.sh --picker` opened Cmd+Shift+E and saved a catalog effort variant without starting a turn. The subsequent send used a different model. |
 | [Permission (runtime) mode picker : approval-required / auto-accept-edits / auto / full-access, mod+shift+a](PARITY.md#L80) | CORE | a | `e2e-approvals.sh` changes runtime mode and checks requests. The shortcut has Runtime coverage. |
-| [Workspace mode (local checkout vs new worktree vs reuse) + branch picker](PARITY.md#L82) | CORE | b | `git::tests` switches a draft to a worktree. The live Git test creates one by command. |
+| [Workspace mode (local checkout vs new worktree vs reuse) + branch picker](PARITY.md#L82) | CORE | a | Live `scripts/e2e/workspace.sh` moved an empty thread to a new worktree, back to the checkout and into the same worktree again. Each move preserved the draft. The picker created a branch only in the reused worktree, then a gateway turn completed there. |
 | [Host/environment picker for a new thread](PARITY.md#L83) | IMP | b | machines tests move a new draft from the composer host picker. The live fleet check uses the project picker. |
 | [Switch provider/model mid-thread (portable context handoff)](PARITY.md#L84) | IMP | a | `e2e-composer.sh --gateway` changes the model and asserts the transcript notice. |
 | [Send while running: queue vs steer; queued-message list (send now/edit/remove/reorder)](PARITY.md#L85) | CORE | a | `e2e_composer` queues and steers during runs. Editing and ordering the queue have Runtime coverage. |
 | [Stop/interrupt turn](PARITY.md#L86) | CORE | a | Live `scripts/e2e-approvals.sh --gateway` stopped a pending write in the desktop. The card closed, both thread and run stayed interrupted and no file appeared. |
 | [Edit from here / rewind (conversation only, or files too via checkpoint)](PARITY.md#L87) | IMP | a | `e2e_composer` rewinds and checks the removed message. `e2e_repo` separately restores files. |
-| [Prompt history recall (ArrowUp)](PARITY.md#L88) | IMP | b | `composer::tests` recalls sent prompts and returns to the draft. |
+| [Prompt history recall (ArrowUp)](PARITY.md#L88) | IMP | a | Live `scripts/e2e/workspace.sh` used Up to recall the sent gateway prompt and Down to return to an empty draft. The commander still had one run and no queued message. |
 | [Prompt stash (mod+s)](PARITY.md#L89) | NICE | b | `composer::tests` stashes and restores the draft. |
 | [Send in background / send-and-next / multi-model fan-out](PARITY.md#L90) | NICE | a | `e2e-composer.sh --move` checks both destinations. `e2e_swarm` compares two worktrees using the same gateway model twice. |
 | [`/goal` persistent goals](PARITY.md#L91) | NICE | a | `e2e-composer.sh --gateway` sets, reads and clears the session goal. |
