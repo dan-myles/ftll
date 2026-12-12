@@ -64,36 +64,38 @@ struct Folders {
     commons: Vec<PathBuf>,
 }
 
-impl Folders {
-    async fn finish(&self, ws: &Workspace) -> Result<(), RpcError> {
-        if !fs::try_exists(&self.retired).await.map_err(io)? {
-            return Ok(());
-        }
-        for (i, member) in ws.repositories.iter().enumerate() {
-            let path = self.retired.join(&member.folder);
-            if fs::try_exists(&path).await.map_err(io)? {
-                repair(&self.projects[i], &path, &self.commons[i]).await?;
-                git(
-                    Path::new(&self.projects[i].path),
-                    ["worktree", "remove", "--force", "--", &path.to_string_lossy()],
-                )
-                .deadline(run::WRITE)
-                .output()
-                .await
-                .map_err(git_error)?;
-            }
-            let mut parent = path.parent();
-            while let Some(dir) = parent {
-                if dir == self.retired || fs::remove_dir(dir).await.is_err() {
-                    break;
-                }
-                parent = dir.parent();
-            }
-        }
-        fs::remove_dir(&self.retired).await.map_err(io)
+pub(crate) async fn finish_retirement(
+    ws: &Workspace,
+    retired: &Path,
+    projects: &[Project],
+    commons: &[PathBuf],
+) -> Result<(), RpcError> {
+    if !fs::try_exists(retired).await.map_err(io)? {
+        return Ok(());
     }
+    for (i, member) in ws.repositories.iter().enumerate() {
+        let path = retired.join(&member.folder);
+        if fs::try_exists(&path).await.map_err(io)? {
+            repair(&projects[i], &path, &commons[i]).await?;
+            git(
+                Path::new(&projects[i].path),
+                ["worktree", "remove", "--force", "--", &path.to_string_lossy()],
+            )
+            .deadline(run::WRITE)
+            .output()
+            .await
+            .map_err(git_error)?;
+        }
+        let mut parent = path.parent();
+        while let Some(dir) = parent {
+            if dir == retired || fs::remove_dir(dir).await.is_err() {
+                break;
+            }
+            parent = dir.parent();
+        }
+    }
+    fs::remove_dir(retired).await.map_err(io)
 }
-
 impl<B: Backend> Orchestrator<B> {
     async fn group_folders(&self, thread: &Thread, ws: &Workspace) -> Result<Folders, RpcError> {
         let root = PathBuf::from(&ws.path);
@@ -174,13 +176,16 @@ impl<B: Backend> Orchestrator<B> {
             }
         }
         if !fs::try_exists(&dirs.root).await.map_err(io)? {
-            dirs.finish(ws).await?;
+            finish_retirement(ws, &dirs.retired, &dirs.projects, &dirs.commons).await?;
             return Ok(false);
         }
         let mut active = ws.clone();
         active.parked = None;
         let set = self.group_targets(&thread.id, &thread.project, &active).await?;
         managed(ws).await?;
+        if explicit == Some(true) {
+            self.transfer.check_release(&thread.id, &set).await?;
+        }
         let mut branches = Vec::new();
         for target in &set.members {
             if explicit != Some(true) {
@@ -231,7 +236,7 @@ impl<B: Backend> Orchestrator<B> {
             }
             return Err(io(e));
         }
-        dirs.finish(ws).await?;
+        finish_retirement(ws, &dirs.retired, &dirs.projects, &dirs.commons).await?;
         Ok(true)
     }
 
@@ -259,7 +264,7 @@ impl<B: Backend> Orchestrator<B> {
         if branches.len() != ws.repositories.len() {
             return Err(bad("Incomplete branch set"));
         }
-        dirs.finish(ws).await?;
+        finish_retirement(ws, &dirs.retired, &dirs.projects, &dirs.commons).await?;
         if !fs::try_exists(&dirs.root).await.map_err(io)? {
             for (project, branch) in dirs.projects.iter().zip(&branches) {
                 let dir = Path::new(&project.path);

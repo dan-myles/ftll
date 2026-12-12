@@ -262,6 +262,15 @@ pub(crate) async fn directories(root: &Path, relative: &Path) -> Result<PathBuf,
     Ok(dir)
 }
 
+pub(crate) fn root_tag(request: &RequestId, importing: bool) -> String {
+    let mut hash = Sha256::new();
+    if importing {
+        hash.update(b"import\0");
+    }
+    hash.update(request.as_str().as_bytes());
+    format!("{:x}", hash.finalize())
+}
+
 pub(crate) async fn group_home(state: &Git) -> Result<PathBuf, RpcError> {
     let parent = state
         .config()
@@ -278,6 +287,7 @@ impl<B: Backend> Orchestrator<B> {
         request: &RequestId,
         choice: &WorkspaceChoice,
         layout: Vec<Repository>,
+        imported: Option<&[String]>,
     ) -> Result<Prepared, RpcError> {
         if !matches!(
             choice,
@@ -304,7 +314,7 @@ impl<B: Backend> Orchestrator<B> {
             commons.push(common);
         }
         let held = lock_all(&self.git, commons.iter().map(PathBuf::as_path)).await;
-        let tag = format!("{:x}", Sha256::digest(request.as_str().as_bytes()));
+        let tag = root_tag(request, imported.is_some());
         let branch = format!("{}group-{}", self.git.config().prefix_for(&owner.id), &tag[..16]);
         let home = group_home(&self.git).await?;
         let root = home.join(&tag);
@@ -318,6 +328,12 @@ impl<B: Backend> Orchestrator<B> {
                 .map_err(git_error)?;
             heads.push(head.trim().to_owned());
         }
+        if let Some(imported) = imported {
+            if imported.len() != heads.len() {
+                return Err(bad("Incomplete imported heads"));
+            }
+            heads.clone_from_slice(imported);
+        }
         // Write the complete intent before the first worktree. A retry cannot
         // adopt another request's branch or silently change its layout or bases.
         let intent = home.join(format!("{tag}.json"));
@@ -325,7 +341,8 @@ impl<B: Backend> Orchestrator<B> {
             Ok(bytes) => {
                 let (saved, name, bases): (Vec<Repository>, String, Vec<String>) =
                     serde_json::from_slice(&bytes).map_err(io)?;
-                if saved != layout
+                if imported.is_some_and(|ids| ids != bases)
+                    || saved != layout
                     || name != branch
                     || bases.len() != layout.len()
                     || bases

@@ -630,7 +630,7 @@ impl<B: Backend> Orchestrator<B> {
                 } else {
                     // The container has no project config of its own. Never load a
                     // member's plugins or start setup scripts at the shared root.
-                    (self.prepare_group(&project, &request, &workspace, layout).await?, false)
+                    (self.prepare_group(&project, &request, &workspace, layout, None).await?, false)
                 };
                 let workspace = prepared.workspace.clone();
                 let directory = workspace

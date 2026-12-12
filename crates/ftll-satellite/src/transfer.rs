@@ -25,6 +25,8 @@
 //!   is on the hidden ref, which stays) and deletes the thread here, its session included.
 //! - **Thaw** (source) and **Abandon** (destination) roll a failed move back.
 
+mod group;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -236,6 +238,8 @@ struct Manifest {
     messages: Vec<(TurnItemId, String)>,
     attachments: Vec<Attached>,
     git: Option<Git>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<group::Group>,
 }
 
 /// What an import writes beside its events, in the same transaction.
@@ -246,11 +250,25 @@ pub struct Landing {
     carried: String,
     note: Option<String>,
     attachments: Vec<Attached>,
+    history: Vec<(Option<ftll_protocol::RunId>, String)>,
 }
 
 /// Writes `landing`'s rows; called by [`crate::store::Store::append`] in the batch's transaction.
 pub(crate) fn land(tx: &rusqlite::Transaction<'_>, landing: &Landing) -> crate::store::Result<()> {
     let engine = base64::engine::general_purpose::STANDARD;
+    // Negative sequence numbers sort imported history before every local event,
+    // even if this machine has a shorter log than the source.
+    for (i, (run, tree)) in landing.history.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO git_checkpoints(thread,seq,run,tree) VALUES (?1,?2,?3,?4)",
+            params![
+                landing.thread.as_str(),
+                i as i64 - landing.history.len() as i64,
+                run.as_ref().map(|r| r.as_str()),
+                tree
+            ],
+        )?;
+    }
     for attached in &landing.attachments {
         let data = engine
             .decode(&attached.data)
@@ -417,6 +435,7 @@ async fn export_git(
     transfer: &str,
     worktree: bool,
     staging: &Path,
+    history: bool,
 ) -> Result<Option<(Git, PathBuf)>, RpcError> {
     if workspace::common_dir(dir).await?.is_none() {
         return Ok(None);
@@ -485,6 +504,9 @@ async fn export_git(
         file.to_string_lossy().into_owned(),
     ];
     args.extend(refs);
+    if history {
+        args.push(format!("--glob={}", hidden(transfer, "history/*")));
+    }
     if let Some(prerequisite) = &prerequisite {
         args.push(format!("^{prerequisite}"));
     }
@@ -718,23 +740,24 @@ impl<B: Backend> Orchestrator<B> {
             .workspace
             .as_ref()
             .map_or(project.path.clone(), |w| w.path.clone());
-        if snapshot
+        let (git, group, bundle, bundle_size) = if let Some(ws) = snapshot
             .thread
             .workspace
-            .as_ref()
-            .is_some_and(|w| !w.repositories.is_empty())
+            .as_deref()
+            .filter(|ws| !ws.repositories.is_empty())
         {
-            return Err(conflict("A move must carry all repositories in this thread"));
-        }
-        let worktree = snapshot.thread.workspace.as_ref().is_some_and(|w| w.worktree);
-        let staging = blobs.join("tmp");
-        let git_part = export_git(Path::new(&dir), &transfer, worktree, &staging).await?;
-        let (bundle, bundle_size) = match &git_part {
-            Some((_, file)) => {
-                let (blob, size) = store_file(&blobs, file.clone()).await?;
-                (Some(blob), size)
+            let (group, blob, size) = self.export_group(&snapshot.thread, ws, &transfer, &blobs).await?;
+            (None, Some(group), Some(blob), size)
+        } else {
+            let worktree = snapshot.thread.workspace.as_ref().is_some_and(|w| w.worktree);
+            let staging = blobs.join("tmp");
+            match export_git(Path::new(&dir), &transfer, worktree, &staging, false).await? {
+                Some((git, file)) => {
+                    let (blob, size) = store_file(&blobs, file).await?;
+                    (Some(git), None, Some(blob), size)
+                }
+                None => (None, None, None, 0),
             }
-            None => (None, 0),
         };
         let manifest = Manifest {
             version: VERSION,
@@ -748,7 +771,8 @@ impl<B: Backend> Orchestrator<B> {
             session_note,
             messages: messages.into_iter().collect(),
             attachments,
-            git: git_part.map(|(git, _)| git),
+            git,
+            group,
             thread: snapshot.thread,
         };
         let bytes = serde_json::to_vec(&manifest).map_err(io)?;
@@ -828,24 +852,49 @@ impl<B: Backend> Orchestrator<B> {
             return Err(conflict("The machine it moves to has this thread already."));
         }
         let backend = self.backend()?;
-        let project_config = self
-            .import_config(&project, manifest.thread.project_config)
-            .await?;
-        let workspace = match (&manifest.git, &bundle) {
-            (Some(part), Some(bundle)) => {
-                let file = blobs.join(bundle.as_str());
-                let path = self
-                    .import_git(&project, &manifest.thread, part, &file, &transfer)
-                    .await?;
-                Some(Workspace {
-                    path: path.to_string_lossy().into_owned(),
-                    worktree: true,
-                    parked: None,
-                    repositories: Vec::new(),
-                })
+        let grouped = manifest
+            .thread
+            .workspace
+            .as_deref()
+            .is_some_and(|w| !w.repositories.is_empty());
+        if grouped != manifest.group.is_some() || (grouped && manifest.git.is_some()) {
+            return Err(bad("The move does not match its repository layout"));
+        }
+        let project_config = if grouped {
+            false
+        } else {
+            self.import_config(&project, manifest.thread.project_config)
+                .await?
+        };
+        let workspace = if let Some(group) = &manifest.group {
+            let blob = bundle.as_ref().ok_or_else(|| bad("Missing repository bundles"))?;
+            Some(
+                self.import_group(
+                    &project,
+                    &manifest.thread,
+                    group,
+                    &blobs.join(blob.as_str()),
+                    &transfer,
+                )
+                .await?,
+            )
+        } else {
+            match (&manifest.git, &bundle) {
+                (Some(part), Some(bundle)) => {
+                    let file = blobs.join(bundle.as_str());
+                    let path = self
+                        .import_git(&project, &manifest.thread, part, &file, &transfer)
+                        .await?;
+                    Some(Workspace {
+                        path: path.to_string_lossy().into_owned(),
+                        worktree: true,
+                        parked: None,
+                        repositories: Vec::new(),
+                    })
+                }
+                (Some(_), None) => return Err(bad("the move has no bundle for the thread's files")),
+                (None, _) => None,
             }
-            (Some(_), None) => return Err(bad("the move has no bundle for the thread's files")),
-            (None, _) => None,
         };
         let directory = workspace
             .as_ref()
@@ -918,6 +967,7 @@ impl<B: Backend> Orchestrator<B> {
             carried: carried_text(imported.carried).to_owned(),
             note,
             attachments: manifest.attachments,
+            history: manifest.group.map(|g| g.history).unwrap_or_default(),
         };
         let fresh_session = imported.carried == Carried::Brief;
         let (session, backend_id) = (imported.session, backend.id().to_owned());
@@ -1253,6 +1303,9 @@ impl<B: Backend> Orchestrator<B> {
             .await
             .map_err(internal)?;
         if ours.as_deref() != Some(thread.as_str()) {
+            if ours.is_none() && found.is_none() {
+                self.abandon_preparation(&transfer, &thread).await?;
+            }
             return Ok(Reply::Accepted);
         }
         if let Some(found) = found {

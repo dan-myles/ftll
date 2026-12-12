@@ -375,3 +375,121 @@ async fn a_thread_moves_with_its_work_and_its_subscriber_follows_it() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn grouped_move_requires_every_checkout_and_keeps_turn_history() {
+    use ftll_protocol::repo;
+    let root = tempfile::tempdir().unwrap();
+    let (commander, addr, _serve) = commander(&root.path().join("commander"), None).await;
+    let one = satellite(root.path(), "sat-1", &commander, addr).await;
+    let two = satellite(root.path(), "sat-2", &commander, addr).await;
+    tokio::spawn(one.orchestrator.clone().keep_checkpoints());
+    tokio::spawn(two.orchestrator.clone().keep_checkpoints());
+    let mut app = linked(&commander, addr).await;
+    let mut fleet = linked(&commander, addr).await;
+    fleet.request(Request::SubscribeFleet).await.unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let (a1, a2) = checkouts(root.path());
+    let (b1, b2) = checkouts(other.path());
+    let owner = add(&mut app, &a1, "sat-1", None).await;
+    add(&mut app, &a2, "sat-2", Some(&owner)).await;
+    let stock = add(&mut app, &b1, "sat-1", None).await;
+    let mut settings = ftll_protocol::settings::MachineSettings::default();
+    settings.projects.entry(owner.id.clone()).or_default().insert(
+        "worktrees.repositories".into(),
+        serde_json::json!([{"project":owner.id,"folder":"app/client"},{"project":stock.id,"folder":"api"}]),
+    );
+    one.orchestrator.settings.set(settings);
+    let thread = worktree_thread(&mut app, &owner, "sat-1").await;
+    let old = Path::new(&thread.workspace.as_ref().unwrap().path);
+    let wait = async |n: i64| {
+        until("both repository checkpoints", async || {
+            let count = one
+                .orchestrator
+                .read(|s| {
+                    s.conn()
+                        .query_row("SELECT count(*) FROM git_checkpoints", [], |r| r.get::<_, i64>(0))
+                        .unwrap()
+                })
+                .await;
+            (count >= n).then_some(())
+        })
+        .await;
+    };
+    wait(1).await;
+    let Reply::MessageSent { run, .. } = app.command(send(&thread.id, "hang")).await.unwrap() else {
+        panic!("run")
+    };
+    std::fs::write(old.join("app/client/README.md"), "client").unwrap();
+    std::fs::write(old.join("api/README.md"), "service").unwrap();
+    app.command(Command::RunInterrupt {
+        thread: thread.id.clone(),
+        run: run.clone(),
+    })
+    .await
+    .unwrap();
+    wait(2).await;
+    let attempt = async |app: &mut Client, fleet: &mut Client| {
+        let Reply::Transfer(transfer::Reply::Moving { transfer: started }) =
+            app.command(move_to(&thread.id, "sat-2")).await.unwrap()
+        else {
+            panic!("start move")
+        };
+        moved(fleet, &thread.id, |m| m.id == started.id && over(m)).await
+    };
+    let failed = attempt(&mut app, &mut fleet).await;
+    assert_eq!(failed.step, Step::Failed, "{failed:?}");
+    assert!(threads_on(&two).await.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(old.join("api/README.md")).unwrap(),
+        "service"
+    );
+    assert_eq!(
+        git(&a2, &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        1
+    );
+    add(&mut app, &b2, "sat-2", Some(&stock)).await;
+    let done = attempt(&mut app, &mut fleet).await;
+    assert_eq!(done.step, Step::Done, "{done:?}");
+    assert!(!old.exists());
+    let id = thread.id.clone();
+    let ws = two
+        .orchestrator
+        .read(move |s| s.thread(&id).unwrap().unwrap().workspace.unwrap())
+        .await;
+    let root = Path::new(&ws.path);
+    assert_eq!(
+        std::fs::read_to_string(root.join("app/client/README.md")).unwrap(),
+        "client"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("api/README.md")).unwrap(),
+        "service"
+    );
+    let Reply::Repo(repo::Reply::RestorePlan { plan }) = app
+        .command(Command::Repo(repo::Command::GitRestorePlan {
+            thread: thread.id.clone(),
+            run: run.clone(),
+        }))
+        .await
+        .unwrap()
+    else {
+        panic!("plan")
+    };
+    assert_eq!(plan.files.len(), 2);
+    app.command(Command::Repo(repo::Command::GitRestore {
+        thread: thread.id,
+        run,
+        expect: plan.now,
+    }))
+    .await
+    .unwrap();
+    for member in &ws.repositories {
+        assert_eq!(
+            std::fs::read_to_string(root.join(&member.folder).join("README.md")).unwrap(),
+            "# app\n"
+        );
+    }
+}
