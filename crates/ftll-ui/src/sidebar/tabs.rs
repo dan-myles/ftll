@@ -118,7 +118,7 @@ pub fn strip(s: &State, th: &Theme, window: (f32, f32)) -> Option<El> {
 
 fn tab(s: &State, th: &Theme, thread: &Thread) -> El {
     let active = s.selected.as_ref() == Some(&thread.id);
-    let glance = Glance::of(thread);
+    let glance = s.sidebar.glance(thread);
     let strong = active || glance.is_some_and(Glance::needs_you) || thread.sidebar.unread;
     let (open, close) = (thread.id.clone(), thread.id.clone());
     let base = row()

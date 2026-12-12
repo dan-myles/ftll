@@ -273,7 +273,7 @@ fn overview(s: &State, th: &Theme) -> El {
         }
         listed += 1;
         // A failed thread isn't waiting on you: its own group, outside the headline's count.
-        let failing = Glance::of(t) == Some(Glance::Failed);
+        let failing = s.sidebar.glance(t) == Some(Glance::Failed);
         if failing {
             failed.push(at, t);
         }
@@ -467,7 +467,7 @@ fn swarm_row(th: &Theme, swarm: &crate::sidebar::orchestrators::Orchestrator) ->
 /// `section` keys the row (`home-running-thread-t-1`): one key per place, so a thread that moves
 /// between sections never shares one with the row it leaves behind.
 fn row_for(s: &State, th: &Theme, thread: &Thread, now: i64, section: &str) -> El {
-    let glance = Glance::of(thread);
+    let glance = s.sidebar.glance(thread);
     let status = match glance {
         Some(g) if g.waits() => Some(Status::Waiting),
         Some(Glance::Failed) => Some(Status::Failed),

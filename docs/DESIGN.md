@@ -298,6 +298,13 @@ and the disclosure for the work. File changes share one list. Lead with the base
 give the folder less emphasis. Show exact signed counts beside eight cells showing their
 proportions. Keep at least one cell for each kind of change present.
 
+When the last turn fails, keep any partial reply. Give the last error a short heading,
+a next step and a disclosure for the original message. Offer Accounts for refused keys.
+OpenCode restarts automatically after a crash. Focus the draft so the user can decide
+what to continue. A limit reset and a scheduled resume are different promises. Only say
+“Resumes at” when the machine has scheduled this turn. Use a clock and neutral ink for a usage pause. Put Resume at and Cancel resume in
+the card. The meter reports status and carries the action only without a card.
+
 The message field and its controls share a single outline. Group attachments and dictation
 before the model, effort, host and access controls. Send becomes Queue or Steer during a
 run. A separate Stop control remains available then. On narrow panels the toolbar wraps.

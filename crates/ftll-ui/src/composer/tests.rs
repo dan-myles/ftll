@@ -496,6 +496,29 @@ fn a_thread_stopped_on_a_used_up_limit_resumes_when_it_resets() {
     assert!(rt.find("thread-state").is_some());
     let row = words(&rt, "thread-t-sqlite");
     assert!(row.iter().any(|l| l.contains("resumes at")), "{row:?}");
+
+    // With a gateway error the card takes over. The meter is status only.
+    let (mut rt, recorder) = runtime(crate::scenes::states::limited);
+    assert_eq!(words(&rt, "resume-at-reset").len(), 1);
+    assert!(words(&rt, "thread-t-stream").iter().any(|l| l.contains("paused")));
+    rt.click("resume-at-reset");
+    rt.frame(2.0 / 60.0);
+    let Command::ThreadResumeAt {
+        thread,
+        resume: Some(at),
+    } = recorder.last().1
+    else {
+        panic!("the card schedules this turn")
+    };
+    assert_eq!(Some(at.at), rt.state.reset_at());
+    assert_eq!((thread.as_str(), at.after), ("t-stream", 1));
+    let (mut rt, recorder) = runtime(crate::scenes::states::resuming);
+    rt.click("resume-at-reset");
+    rt.frame(2.0 / 60.0);
+    assert_eq!(
+        recorder.last().1,
+        Command::ThreadResumeAt { thread, resume: None }
+    );
 }
 
 // Rewind with files (U6)

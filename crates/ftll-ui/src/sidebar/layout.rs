@@ -312,7 +312,7 @@ impl<'a> Layout<'a> {
             if shelf == Shelf::Archived {
                 continue;
             }
-            if Glance::of(thread).is_some_and(Glance::needs_you) {
+            if sidebar.glance(thread).is_some_and(Glance::needs_you) {
                 inbox.push(thread);
             }
             match shelf {

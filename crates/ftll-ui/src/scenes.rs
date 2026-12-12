@@ -11,7 +11,7 @@ use crate::app::State;
 
 // Sidebar & thread management
 mod sidebar;
-mod states;
+pub(crate) mod states;
 pub use sidebar::statuses as sidebar_statuses;
 // Design hill-climb: the benchmark scene, judged at `hill::WINDOW`.
 pub mod hill;
@@ -56,6 +56,12 @@ pub const SCENES: &[Scene] = &[
     ("empty", empty),
     ("state-connecting", states::connecting),
     ("state-unavailable", states::unavailable),
+    ("state-stopped", states::stopped),
+    ("state-unauthorized", states::unauthorized),
+    ("state-limited", states::limited),
+    ("state-limited-unknown", states::limited_unknown),
+    ("state-resuming", states::resuming),
+    ("state-error-details", states::details),
     // Pull requests (N3)
     ("pulls", crate::pulls::scenes::list),
     ("pulls-approved", crate::pulls::scenes::approved),

@@ -109,6 +109,9 @@ pub struct Sidebar {
     pub collapsed: HashSet<ProjectId>,
     pub open_folds: HashSet<Fold>,
     pub search: Search,
+    /// Failed runs known to have stopped on a provider limit, by finished count.
+    pub(crate) limited: std::collections::HashMap<ThreadId, u64>,
+    pub(crate) limit_revision: u64,
     pub menu: Option<MenuState>,
     pub renaming: Option<ThreadId>,
     pub rename: TextEdit,
@@ -481,6 +484,7 @@ fn version(s: &State, th: &Theme) -> u64 {
     (
         shell.seq,
         s.motion.crossing_count(),
+        s.sidebar.limit_revision,
         shell.projects.len(),
         shell.threads.len(),
         &s.selected,

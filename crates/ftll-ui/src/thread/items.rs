@@ -43,7 +43,13 @@ pub fn quiet(th: &Theme, key: String, label: &str, words: &str) -> El {
     .child(text::line(th, words, text::UI).color(th.ink3))
 }
 
-pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
+pub(super) fn view(
+    s: &State,
+    th: &Theme,
+    view: &ThreadView,
+    index: usize,
+    current: Option<super::recovery::Current>,
+) -> El {
     let item = &view.items[index];
     // Approvals: approval and question cards, with their answers.
     if let Some(card) = crate::approvals::item(item, s, th) {
@@ -127,7 +133,9 @@ pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
             ))
         }
         TurnItemBody::UserInputRequest { title, .. } => notice(key, th, Status::Idle, title),
-        TurnItemBody::Error { message } => notice(key, th, Status::Failed, message),
+        TurnItemBody::Error { message } => current
+            .and_then(|current| super::recovery::view(s, th, item, message, current))
+            .unwrap_or_else(|| notice(key, th, Status::Failed, message)),
         TurnItemBody::SystemNotice { message } => notice(key, th, Status::Idle, message)
             // Projects and scripts: a restore's notice undoes it.
             .children(crate::scripts::view::undo_restore(th, &view.thread.id, message)),
@@ -446,10 +454,15 @@ pub fn head_label(run: &Run) -> String {
 
 /// The head of a finished run's work: its time and a chevron, on a hairline. A press opens the
 /// tool calls, reasoning and interim replies it folds away.
-pub fn turn_head(th: &Theme, run: &Run, open: bool) -> El {
+pub fn turn_head(th: &Theme, run: &Run, open: bool, paused: bool) -> El {
     let key = super::timeline::turn_key(&run.id);
-    let label = head_label(run);
+    let label = if paused {
+        "Paused at usage limit".into()
+    } else {
+        head_label(run)
+    };
     let ink = match run.status {
+        RunStatus::Failed if paused => th.ink2,
         RunStatus::Failed => th.fail,
         RunStatus::Interrupted => th.ink3,
         _ => th.action,
@@ -491,7 +504,7 @@ pub fn turn_head(th: &Theme, run: &Run, open: bool) -> El {
 
 /// Under a finished run's reply: Copy, Fork from here when the thread can fork, and the run's
 /// facts in mono. A run whose head already says how long it took leaves the time out here.
-pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run) -> El {
+pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run, paused: bool) -> El {
     let headed = view
         .runs
         .iter()
@@ -513,6 +526,7 @@ pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run) -> El {
     let mut facts: Vec<String> = Vec::new();
     let how = match run.status {
         RunStatus::Interrupted => Some("Interrupted"),
+        RunStatus::Failed if paused => Some("Paused"),
         RunStatus::Failed => Some("Failed"),
         _ => None,
     };

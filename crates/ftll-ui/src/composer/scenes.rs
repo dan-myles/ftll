@@ -285,15 +285,19 @@ pub fn mentions_arrive(s: &mut State) {
 // Usage limits (U6)
 /// The thread's last run failed on a used-up allowance, which resets in three hours.
 pub fn limits(s: &mut State) {
-    use ftll_protocol::composer::{UsageLimits, UsageMeter};
     open(s, ThreadStatus::Failed);
-    let now = s.sidebar.now();
     for thread in &mut s.store.shell.threads {
         if thread.id.as_str() == "t-sqlite" {
             thread.status = ThreadStatus::Failed;
             thread.sidebar.finished = 1;
         }
     }
+    exhausted(s);
+}
+
+pub(crate) fn exhausted(s: &mut State) {
+    use ftll_protocol::composer::{UsageLimits, UsageMeter};
+    let now = s.sidebar.now();
     let meter = |label: &str, percent: f32, limited: bool| UsageMeter {
         label: label.into(),
         percent,

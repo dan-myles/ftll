@@ -17,6 +17,7 @@ pub mod markdown;
 pub mod output;
 // N2: cite a selection into the composer.
 pub mod quote;
+pub(crate) mod recovery;
 pub mod scenes;
 pub mod state;
 pub mod timeline;
@@ -104,7 +105,16 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
     let label = if waiting.is_some() { None } else { s.state_label() };
     // Usage limits (U6): a thread set to resume when its limit resets isn't failed, and isn't
     // waiting on you either.
-    let resuming = shell_thread.and_then(crate::sidebar::threads::resumes_at);
+    let resuming = shell_thread.and_then(|thread| match s.sidebar.glance(thread)? {
+        crate::sidebar::Glance::Resuming { at } => {
+            Some(format!("Resumes at {}", crate::sidebar::threads::clock(at)))
+        }
+        crate::sidebar::Glance::Paused => Some(s.reset_at().map_or_else(
+            || "Paused".to_owned(),
+            |at| format!("Paused until {}", crate::sidebar::threads::clock(at)),
+        )),
+        _ => None,
+    });
     let label = if resuming.is_some() { None } else { label };
     let bar_of = Bar {
         title: if s.sidebar.closed { String::new() } else { title },
@@ -135,7 +145,7 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
         // Approvals
         waiting,
         // Resume at reset (U6)
-        resumes: resuming.map(|at| format!("Resumes at {}", crate::sidebar::threads::clock(at))),
+        resumes: resuming,
         // Git actions
         actions: s.actions_bar().map(|mut a| {
             a.compact = !wide;
@@ -339,14 +349,14 @@ fn bar(th: &Theme, b: Bar) -> El {
                     _ => th.status(status),
                 }))
         }))
-        // Resume at reset (U6): neutral, a dotted ring.
+        // A usage pause or scheduled resume stays neutral.
         .children(b.resumes.map(|words| {
             row()
                 .key("thread-state")
                 .ml(space::X3)
                 .gap(space::X2)
                 .center_y()
-                .child(parts::mark(th, theme::Status::Offline))
+                .child(icon::small(&icon::CLOCK, th.ink2))
                 .child(text::line(th, words, text::UI).color(th.ink2))
         }))
         // Approvals: what waits on the user, unless the state already says it waits.
@@ -633,7 +643,16 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
         .git
         .get(&view.thread.id)
         .map_or(0, |status| status.workspace.len());
+    let recovery = match *row_ {
+        Row::Item { index, .. } if timeline.last_error.is_some_and(|(last, _)| last == index) => {
+            recovery::current(s, view, index)
+        }
+        _ => None,
+    };
+    let paused = matches!(*row_, Row::TurnHead { run, .. } | Row::TurnEnd(run)
+        if run + 1 == view.runs.len() && recovery::limit_card(s));
     let version = (
+        (recovery, paused),
         timeline.row_revision(view, row_),
         lead.to_bits(),
         card,
@@ -650,11 +669,11 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
         rune_kit::math::collect(key, || {
             s.transcript.row_builds.set(s.transcript.row_builds.get() + 1);
             let (content, depth) = match *row_ {
-                Row::Item { index, depth } => (items::view(s, th, view, index), depth),
+                Row::Item { index, depth } => (items::view(s, th, view, index, recovery), depth),
                 Row::Tool { index, depth, .. } => (tools::call(s, th, &view.items[index]), depth),
                 Row::Fold { first, hidden, depth } => (tools::fold(th, &view.items[first].id, hidden), depth),
-                Row::TurnEnd(run) => (items::turn_end(s, th, view, &view.runs[run]), 0),
-                Row::TurnHead { run, open } => (items::turn_head(th, &view.runs[run], open), 0),
+                Row::TurnEnd(run) => (items::turn_end(s, th, view, &view.runs[run], paused), 0),
+                Row::TurnHead { run, open } => (items::turn_head(th, &view.runs[run], open, paused), 0),
                 Row::Changes(run) => (diff::changes(s, th, view, run), 0),
             };
             match depth {

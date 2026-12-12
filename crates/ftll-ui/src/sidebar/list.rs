@@ -135,7 +135,13 @@ pub(crate) fn built_fresh(s: &State) -> Index {
 pub fn structure(s: &State) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let (shell, sidebar) = (&s.store.shell, &s.sidebar);
-    (sidebar.list.1.get(), shell.threads.len(), shell.projects.len()).hash(&mut h);
+    (
+        sidebar.list.1.get(),
+        sidebar.limit_revision,
+        shell.threads.len(),
+        shell.projects.len(),
+    )
+        .hash(&mut h);
     let mut collapsed: Vec<&ProjectId> = sidebar.collapsed.iter().collect();
     collapsed.sort();
     let mut folds: Vec<String> = sidebar.open_folds.iter().map(|f| format!("{f:?}")).collect();
@@ -243,7 +249,7 @@ fn project_places(s: &State) -> std::collections::HashMap<&ProjectId, usize> {
 }
 
 fn shape(s: &State, t: &Thread) -> Shape {
-    let glance = Glance::of(t);
+    let glance = s.sidebar.glance(t);
     Shape {
         project: t.project.clone(),
         shelf: t.sidebar.shelf,
@@ -1034,6 +1040,7 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
             let renaming = s.sidebar.renaming.as_ref() == Some(&thread.id);
             let version = (
                 s.store.shell.seq,
+                s.sidebar.limit_revision,
                 selected,
                 renaming.then(|| s.sidebar.rename.clone()),
                 s.sidebar.drag.as_ref().map(threads::Dragging::position),

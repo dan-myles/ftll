@@ -40,6 +40,7 @@ pub enum Glance {
     NeedsApproval,
     NeedsInput,
     Failed,
+    Paused,
     Running,
     Interrupted,
     Unread,
@@ -69,6 +70,17 @@ pub fn resumes_at(thread: &Thread) -> Option<ftll_protocol::Millis> {
     (stopped && resume.after == thread.sidebar.finished).then_some(resume.at)
 }
 
+impl super::Sidebar {
+    pub(crate) fn glance(&self, thread: &Thread) -> Option<Glance> {
+        match Glance::of(thread) {
+            Some(Glance::Failed) if self.limited.get(&thread.id) == Some(&thread.sidebar.finished) => {
+                Some(Glance::Paused)
+            }
+            other => other,
+        }
+    }
+}
+
 impl Glance {
     pub fn of(thread: &Thread) -> Option<Self> {
         // Resume at reset (U6)
@@ -93,6 +105,7 @@ impl Glance {
             Glance::NeedsApproval => Some("Waits for approval".into()),
             Glance::NeedsInput => Some("Waits for an answer".into()),
             Glance::Failed => Some("Failed".into()),
+            Glance::Paused => Some("Paused at usage limit".into()),
             // Resume at reset (U6)
             Glance::Resuming { at } => Some(format!("Resumes at {}", clock(at)).into()),
             // The mark says these well enough; the line keeps its room for what isn't drawn.
@@ -106,6 +119,7 @@ impl Glance {
             Glance::NeedsApproval => "needs approval",
             Glance::NeedsInput => "needs input",
             Glance::Failed => "failed",
+            Glance::Paused => "paused at usage limit",
             Glance::Running => "running",
             Glance::Interrupted => "interrupted",
             Glance::Unread => "unread",
@@ -134,7 +148,8 @@ impl Glance {
             Glance::NeedsApproval | Glance::NeedsInput => parts::mark(th, Status::Waiting),
             Glance::Failed => parts::mark(th, Status::Failed),
             Glance::Running => parts::mark(th, Status::Running),
-            Glance::Interrupted | Glance::Resuming { .. } => parts::mark(th, Status::Offline),
+            Glance::Paused | Glance::Resuming { .. } => icon::small(&icon::CLOCK, th.ink2),
+            Glance::Interrupted => parts::mark(th, Status::Offline),
             // Something new to read: the title is brighter; no mark, since unread is not a state
             // of the agent.
             Glance::Unread => el().size(size::MARK, size::MARK),
@@ -287,7 +302,7 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
         // It gives way last but never to nothing: "design-hi…" still says which.
         items.push(item(&icon::GIT_BRANCH, name.clone(), format!("Worktree {name}")).min_w(WORKTREE_MIN));
     }
-    if let Some(glance) = Glance::of(thread)
+    if let Some(glance) = s.sidebar.glance(thread)
         && let Some(words) = glance.words()
     {
         let ink = match glance {
@@ -384,7 +399,7 @@ fn two_lines(s: &State, thread: &Thread) -> bool {
 /// A row names its project in Working and in named groups.
 pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>, index: usize) -> El {
     let selected = s.selected.as_ref() == Some(&thread.id);
-    let glance = Glance::of(thread);
+    let glance = s.sidebar.glance(thread);
     let id = thread.id.clone();
     let key = format!("thread-{}", thread.id);
     let menu_key = format!("thread-menu-{}", thread.id);

@@ -107,7 +107,7 @@ impl State {
     }
 
     /// When the used-up meter resets.
-    fn reset_at(&self) -> Option<Millis> {
+    pub(crate) fn reset_at(&self) -> Option<Millis> {
         let meter = self.current_limits()?.fullest()?;
         meter.limited.then_some(meter.resets_at).flatten()
     }
@@ -154,11 +154,13 @@ pub fn meter(s: &State, th: &Theme) -> Option<El> {
         .child(
             text::line(th, words, text::FIGURE)
                 .key("usage-limit")
-                .color(if meter.limited { th.fail } else { th.ink3 })
+                .color(if meter.limited { th.ink2 } else { th.ink3 })
                 .help(format!("{}: {}", limits.account, all.join(", "))),
         );
     let stopped = s.selected.as_ref().and_then(|t| s.stopped_after(t)).is_some();
-    if meter.limited && meter.resets_at.is_some() && stopped {
+    // A known 429 puts the action in the transcript. Retain the meter
+    // control for backends which report exhaustion without an error item.
+    if meter.limited && meter.resets_at.is_some() && stopped && !crate::thread::recovery::limit_card(s) {
         let armed = s
             .selected
             .as_ref()

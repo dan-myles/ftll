@@ -348,6 +348,7 @@ impl Inner {
                 // Another commander: nothing the old one said holds.
                 s.deselect();
                 s.store = ftll_client::Store::default();
+                s.sidebar.limited.clear();
                 s.first_contact = home::FirstContact::New;
                 s.sidebar.tabs.clear();
             }

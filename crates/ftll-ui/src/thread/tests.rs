@@ -1849,3 +1849,79 @@ fn idle_compaction_leaves_a_quiet_notice_and_a_folded_summary() {
     press(&mut rt, "compaction-k1");
     assert!(rt.find("summary-k1").is_none());
 }
+
+#[test]
+fn a_failed_turn_offers_one_safe_next_step_and_keeps_the_original_error() {
+    use crate::scenes::states;
+    let mut rt = runtime(states::unauthorized);
+    assert!(rt.find("error-message-e1").is_none());
+    press(&mut rt, "error-details-e1");
+    assert!(rt.find("error-message-e1").is_some());
+    press(&mut rt, "error-details-e1");
+    assert!(rt.find("error-message-e1").is_none());
+    press(&mut rt, "recover-e1");
+    assert!(rt.state.sidebar.settings && rt.state.settings.accounts_page());
+
+    let mut rt = runtime(states::stopped);
+    rt.update(|s, _| s.composer.set_draft("Check the partial edit"));
+    step(&mut rt);
+    press(&mut rt, "recover-e1");
+    assert_eq!(rt.presented_focus_key(), Some("composer-input"));
+    assert_eq!(rt.state.composer.draft.text, "Check the partial edit");
+    assert!(rt.find("item-a1").is_some());
+
+    let mut rt = runtime(states::limited_unknown);
+    press(&mut rt, "recover-e1");
+    assert!(matches!(
+        rt.state.composer.picker,
+        Some(crate::composer::Picker::Model { .. })
+    ));
+
+    let mut rt = runtime(states::limited);
+    let scheduled = |rt: &Runtime<State>| {
+        rt.elements().iter().any(|e| {
+            e.text
+                .as_deref()
+                .is_some_and(|t| t.starts_with("Resumes at") && t.contains("when the limit resets"))
+        })
+    };
+    assert!(rt.find("resume-at-reset").is_some() && !scheduled(&rt));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.starts_with("Paused until ")))
+    );
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref().is_some_and(|t| t.contains("Failed")))
+    );
+    rt.update(|s, _| {
+        let at = s.reset_at().unwrap();
+        let thread = s
+            .store
+            .shell
+            .threads
+            .iter_mut()
+            .find(|t| Some(&t.id) == s.selected.as_ref())
+            .unwrap();
+        thread.resume_at = Some(ftll_protocol::ResumeAt {
+            at,
+            after: thread.sidebar.finished,
+        });
+    });
+    step(&mut rt);
+    assert!(scheduled(&rt));
+    rt.update(|s, _| {
+        let thread = s
+            .store
+            .shell
+            .threads
+            .iter_mut()
+            .find(|t| Some(&t.id) == s.selected.as_ref())
+            .unwrap();
+        thread.sidebar.finished += 1;
+    });
+    step(&mut rt);
+    assert!(!scheduled(&rt), "an earlier turn’s schedule must not carry over");
+}

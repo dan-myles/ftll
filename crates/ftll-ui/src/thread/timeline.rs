@@ -158,6 +158,8 @@ pub struct Timeline {
     parent_of: HashMap<TurnItemId, TurnItemId>,
     /// Each item's place in the thread's items.
     pub index_of: HashMap<TurnItemId, usize>,
+    /// Only the final top-level error in the latest failed run offers recovery.
+    pub(super) last_error: Option<(usize, bool)>,
     /// The usage item of each run.
     pub usage: HashMap<RunId, usize>,
     /// Finished runs drawn with a head, by their place in the thread's runs.
@@ -546,6 +548,7 @@ impl Timeline {
         let run_at = std::mem::take(&mut self.run_at);
         // Top-level items, split into turns by run, each with where its scan began.
         let mut turns: Vec<(Option<RunId>, Vec<usize>, usize)> = Vec::new();
+        self.last_error = self.last_error.filter(|&(index, _)| index < start);
         let mut scan = start;
         for (index, item) in view.items.iter().enumerate().skip(start) {
             // A run's changes card shows every file change of the run, even one in a subagent's
@@ -564,6 +567,9 @@ impl Timeline {
                 self.children.entry(parent.clone()).or_default().push(index);
                 self.parent_of.insert(item.id.clone(), parent.clone());
                 continue;
+            }
+            if let TurnItemBody::Error { message } = &item.body {
+                self.last_error = Some((index, super::recovery::is_limit(message)));
             }
             if let TurnItemBody::Usage { .. } = item.body {
                 if let Some(run) = &item.run {
@@ -707,6 +713,7 @@ impl Timeline {
         assert_eq!(self.index_of, full.index_of);
         assert_eq!(self.children, full.children);
         assert_eq!(self.usage, full.usage);
+        assert_eq!(self.last_error, full.last_error);
         assert_eq!(
             self.changes
                 .iter()

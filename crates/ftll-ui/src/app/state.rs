@@ -224,7 +224,11 @@ impl State {
         );
         // N2: only a newly completed turn on the open thread can request a suggestion.
         let finished = self.suggestion_update(&update);
+        let limit = crate::thread::recovery::observe(self, &update);
         self.store.apply(update);
+        if let Some((thread, limited)) = limit {
+            self.note_limit(&thread, limited);
+        }
         if let Some(run) = finished {
             self.suggest_after(run);
         }
@@ -257,6 +261,7 @@ impl State {
         if log.is_some() && self.store.log != log {
             // The selection named a thread in a log that's gone.
             self.selected = None;
+            self.sidebar.limited.clear();
             self.open_on_reply = None;
         }
         // Transcript
