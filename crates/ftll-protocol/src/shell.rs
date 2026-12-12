@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ids::Seq;
+use crate::ids::{Seq, ThreadId};
 use crate::model::{Project, RuntimeMode, Thread};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -19,4 +19,10 @@ pub struct ShellSnapshot {
     /// The mode new threads start in.
     #[serde(default)]
     pub default_runtime_mode: RuntimeMode,
+    // S5: who started a thread
+    /// The threads an agent started with FTLL's tools, filled by a commander: every one of them,
+    /// whatever its age, so a client can tell an agent's thread from the user's. Later ones come
+    /// as `thread.launched`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<ThreadId>,
 }

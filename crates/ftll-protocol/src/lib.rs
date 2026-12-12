@@ -194,7 +194,8 @@ use serde::{Deserialize, Serialize};
 /// 55: Settings › Swarms: the settings page `swarms` (`Page::Swarms`).
 /// 56: resume at reset on the machine: `thread.resume_at`, `thread.resume_set` and
 /// `Thread::resume_at`.
-pub const PROTOCOL_VERSION: u32 = 56;
+/// 57: who started a thread: `ShellSnapshot::agents` and the commander's `thread.launched`.
+pub const PROTOCOL_VERSION: u32 = 57;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

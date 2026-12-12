@@ -150,12 +150,17 @@ fn mark(group: Group, thread: &Thread) -> Option<Status> {
 }
 
 /// What a row says under its title: who started it, where it runs and, with a reminder, when.
-fn meta(s: &State, project: &ProjectId, thread: &Thread, group: Group) -> String {
+fn meta(s: &State, thread: &Thread, group: Group) -> String {
     let mut parts = Vec::new();
-    let launched = s
-        .hub_of(project)
-        .is_some_and(|hub| hub.workers.iter().any(|w| w.thread == thread.id));
-    parts.push(if launched { "agent" } else { "yours" }.to_owned());
+    // Every thread an agent started, not only the hub's newest workers (S5).
+    parts.push(
+        if s.store.shell.by_agent(&thread.id) {
+            "agent"
+        } else {
+            "yours"
+        }
+        .to_owned(),
+    );
     if group == Group::Waiting {
         parts.push(
             if thread.status == ThreadStatus::NeedsApproval {
@@ -234,7 +239,7 @@ fn entry_key(s: &State, entry: Entry) -> String {
     }
 }
 
-fn entry_view(s: &State, th: &Theme, project: &ProjectId, entry: Entry) -> El {
+fn entry_view(s: &State, th: &Theme, entry: Entry) -> El {
     match entry {
         Entry::Heading(group, count) => {
             let heading = parts::pane_heading(
@@ -272,7 +277,7 @@ fn entry_view(s: &State, th: &Theme, project: &ProjectId, entry: Entry) -> El {
             .on_press(move |s: &mut State| toggle(s, group))
         }
         Entry::Thread(group, at) => match s.store.shell.threads.get(at) {
-            Some(thread) => thread_row(s, th, project, group, thread),
+            Some(thread) => thread_row(s, th, group, thread),
             None => col(),
         },
         Entry::More(group, more) => motion::hover(
@@ -297,14 +302,14 @@ fn entry_view(s: &State, th: &Theme, project: &ProjectId, entry: Entry) -> El {
     }
 }
 
-fn thread_row(s: &State, th: &Theme, project: &ProjectId, group: Group, thread: &Thread) -> El {
+fn thread_row(s: &State, th: &Theme, group: Group, thread: &Thread) -> El {
     let id = thread.id.clone();
     let title = if thread.title.trim().is_empty() {
         "New thread"
     } else {
         thread.title.as_str()
     };
-    let words = meta(s, project, thread, group);
+    let words = meta(s, thread, group);
     let row = parts::two_line_row(
         th,
         &format!("hub-thread-{}", thread.id),
@@ -342,7 +347,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         }
         h.finish()
     };
-    let (theme, project) = (*th, project.clone());
+    let theme = *th;
     let (keys, rows) = (Rc::clone(&entries), Rc::clone(&entries));
     let list = col()
         .key("hub-threads-rows")
@@ -354,7 +359,7 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
             size::THREAD_TWO,
             move |s: &State, i| Cow::Owned(keys.get(i).map_or_else(String::new, |&e| entry_key(s, e))),
             move |s: &State, i| match rows.get(i) {
-                Some(&entry) => col().w_full().child(entry_view(s, &theme, &project, entry)),
+                Some(&entry) => col().w_full().child(entry_view(s, &theme, entry)),
                 None => col(),
             },
         )

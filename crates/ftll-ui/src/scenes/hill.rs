@@ -395,6 +395,7 @@ pub fn hill(s: &mut State) {
         item: StreamItem::Shell(ShellSnapshot {
             seq: Seq(40),
             default_runtime_mode: Default::default(),
+            agents: Vec::new(),
             projects: vec![
                 project("p-ftll", "ftll"),
                 project("p-kit", "rune-kit"),

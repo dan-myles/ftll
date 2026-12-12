@@ -748,12 +748,28 @@ impl Core {
     }
 
     pub fn shell_snapshot(&self) -> Result<ShellSnapshot> {
+        let threads = self.threads()?;
+        // S5: which of them an agent started, every one: as many as the threads at most.
+        let listed: std::collections::HashSet<&ThreadId> = threads.iter().map(|t| &t.id).collect();
+        let agents = {
+            let mut statement = self.conn().prepare_cached("SELECT thread FROM tool_children")?;
+            let rows = statement.query_map([], |r| r.get::<_, String>(0))?;
+            let mut agents = Vec::new();
+            for id in rows {
+                let id = ThreadId(id?);
+                if listed.contains(&id) {
+                    agents.push(id);
+                }
+            }
+            agents
+        };
         Ok(ShellSnapshot {
             seq: self.store.last_seq()?,
             projects: self.projects()?,
-            threads: self.threads()?,
+            threads,
             // Approvals: as the mirrored log last set it.
             default_runtime_mode: self.store.default_runtime_mode()?,
+            agents,
         })
     }
 

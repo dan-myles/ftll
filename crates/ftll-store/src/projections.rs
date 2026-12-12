@@ -295,7 +295,9 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
             super::search::index_imported(tx, thread, items)?;
         }
         // Commander: its subjects project into tables of their own, in the same transaction.
-        Event::Machine(_)
+        // S5: a launch is the commander's `tool_children` row, written with it.
+        Event::ThreadLaunched { .. }
+        | Event::Machine(_)
         | Event::Placement(_)
         | Event::Config(_)
         | Event::Hub(_)

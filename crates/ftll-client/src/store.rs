@@ -91,9 +91,18 @@ pub struct Shell {
     // Approvals
     /// The mode new threads start in.
     pub default_runtime_mode: RuntimeMode,
+    // S5: who started a thread
+    /// The threads an agent started, as the commander says ([`ShellSnapshot::agents`] and
+    /// `thread.launched`).
+    agents: std::collections::HashSet<ThreadId>,
 }
 
 impl Shell {
+    /// Whether an agent started `thread` (with FTLL's tools), rather than the user.
+    pub fn by_agent(&self, thread: &ThreadId) -> bool {
+        self.agents.contains(thread)
+    }
+
     pub fn threads_in<'a>(&'a self, project: &'a ProjectId) -> impl Iterator<Item = &'a Thread> + 'a {
         self.threads.iter().filter(move |t| &t.project == project)
     }
@@ -109,6 +118,7 @@ impl Shell {
             threads: snapshot.threads,
             going: HashMap::new(),
             default_runtime_mode: snapshot.default_runtime_mode,
+            agents: snapshot.agents.into_iter().collect(),
         };
     }
 
@@ -140,6 +150,10 @@ impl Shell {
             Event::ThreadCreated { thread } => {
                 self.threads.retain(|t| t.id != thread.id);
                 self.threads.insert(0, thread.clone());
+            }
+            // S5
+            Event::ThreadLaunched { thread } => {
+                self.agents.insert(thread.clone());
             }
             // Thread transfer (H9): a thread moved here is new to this machine's sidebar.
             Event::ThreadImported { thread, .. } => {

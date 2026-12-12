@@ -136,6 +136,7 @@ fn shell(threads: usize) -> Update {
         item: StreamItem::Shell(ShellSnapshot {
             seq: Seq(1),
             default_runtime_mode: Default::default(),
+            agents: Vec::new(),
             projects: (0..PROJECTS)
                 .map(|p| Project {
                     trust: Default::default(),
@@ -606,6 +607,7 @@ fn swarm(threads: usize, tab: bool, settled: bool) -> Runtime<State> {
     let snapshot = ShellSnapshot {
         seq: Seq(2),
         default_runtime_mode: Default::default(),
+        agents: Vec::new(),
         projects: state.store.shell.projects.clone(),
         threads: all,
     };

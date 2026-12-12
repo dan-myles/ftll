@@ -409,3 +409,26 @@ fn swarm_rows_reorder_by_drag_count_unread_and_settings_starts_stops_and_mutes_t
         "starting opens its page"
     );
 }
+
+/// S5: every thread an agent started reads "agent", also the ones older than the 50 a hub
+/// snapshot lists; the user's own thread reads "yours".
+#[test]
+fn every_thread_an_agent_started_reads_agent_past_the_hubs_newest_fifty() {
+    let (rt, _) = runtime(super::scenes::sixty_agents);
+    let label = |key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .and_then(|e| e.label)
+            .unwrap_or_else(|| panic!("{key} is on screen"))
+    };
+    for n in 0..10 {
+        let words = label(&format!("hub-thread-t-a{n:02}"));
+        assert!(words.contains("agent"), "older than the newest 50: {words}");
+    }
+    assert!(
+        label("hub-thread-t-a10").contains("agent"),
+        "one the hub lists too"
+    );
+    assert!(label("hub-thread-t-mine").contains("yours"));
+}

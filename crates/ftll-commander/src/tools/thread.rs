@@ -331,7 +331,7 @@ async fn launch(act: &Act, launch: Launch) -> Result<Launched, Done> {
     let request = act.request.clone();
     let recorded = commander
         .with(move |inner| {
-            let core = &inner.core;
+            let core = &mut inner.core;
             record_child(core, &child.0, &child.1, &child.2, &child.3, &request, hop)?;
             note(core, &child.1, &child.0, Noted::Schema(child.4.as_ref()))
         })
@@ -519,8 +519,11 @@ async fn placed(
         .await
 }
 
+/// Notes that an agent started `thread`. The first time, with `thread.launched` in the same
+/// transaction, so every client learns it is an agent's thread however the thread's own creation
+/// and this interleave (S5).
 fn record_child(
-    core: &Core,
+    core: &mut Core,
     thread: &ThreadId,
     parent: &str,
     project: &ProjectId,
@@ -528,19 +531,32 @@ fn record_child(
     request: &RequestId,
     hop: u32,
 ) -> crate::Result<()> {
-    core.conn().execute(
-        "INSERT OR IGNORE INTO tool_children (thread, parent, project, machine, request, at, hop)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![
-            thread.as_str(),
-            parent,
-            project.as_str(),
-            machine.as_str(),
-            request.as_str(),
-            ftll_store::now(),
-            hop
-        ],
-    )?;
+    let known: bool = core
+        .conn()
+        .prepare_cached("SELECT 1 FROM tool_children WHERE thread = ?1")?
+        .exists([thread.as_str()])?;
+    if known {
+        return Ok(());
+    }
+    let launched = ftll_protocol::Event::ThreadLaunched {
+        thread: thread.clone(),
+    };
+    core.write(vec![launched], |tx| {
+        tx.execute(
+            "INSERT OR IGNORE INTO tool_children (thread, parent, project, machine, request, at, hop)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                thread.as_str(),
+                parent,
+                project.as_str(),
+                machine.as_str(),
+                request.as_str(),
+                ftll_store::now(),
+                hop
+            ],
+        )?;
+        Ok(())
+    })?;
     Ok(())
 }
 

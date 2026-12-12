@@ -564,6 +564,7 @@ pub(crate) fn big_shell(threads: usize) -> State {
         topic: Topic::Shell,
         item: StreamItem::Shell(ShellSnapshot {
             default_runtime_mode: Default::default(),
+            agents: Vec::new(),
             seq: Seq(1),
             projects,
             threads,
@@ -1549,6 +1550,7 @@ fn rows_coming_and_going_above_the_view_leave_the_reader_in_place() {
             topic: Topic::Shell,
             item: StreamItem::Shell(ShellSnapshot {
                 default_runtime_mode: Default::default(),
+                agents: Vec::new(),
                 seq: Seq(2),
                 projects: s.store.shell.projects.clone(),
                 threads,
@@ -1645,6 +1647,7 @@ fn an_open_fold_of_thousands_builds_only_the_rows_in_view() {
             topic: Topic::Shell,
             item: StreamItem::Shell(ShellSnapshot {
                 default_runtime_mode: Default::default(),
+                agents: Vec::new(),
                 seq: Seq(2),
                 projects: s.store.shell.projects.clone(),
                 threads,

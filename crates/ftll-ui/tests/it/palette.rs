@@ -61,6 +61,7 @@ fn shell(threads: usize) -> State {
         item: StreamItem::Shell(ShellSnapshot {
             seq: Seq(1),
             default_runtime_mode: Default::default(),
+            agents: Vec::new(),
             projects: vec![Project {
                 trust: Default::default(),
                 id: "p".into(),

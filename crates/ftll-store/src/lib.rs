@@ -461,6 +461,7 @@ impl Store {
             projects: self.projects()?,
             threads: self.list("SELECT json FROM threads ORDER BY updated_at DESC", [])?,
             default_runtime_mode: self.default_runtime_mode()?,
+            agents: Vec::new(),
         })
     }
 

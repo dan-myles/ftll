@@ -178,6 +178,11 @@ pub enum Event {
         runs: Vec<Run>,
         items: Vec<TurnItem>,
     },
+    // S5: who started a thread
+    /// An agent started `thread` with FTLL's tools (a launch or a delegation). In the commander's
+    /// log only; clients add it to [`crate::shell::ShellSnapshot::agents`].
+    #[serde(rename = "thread.launched")]
+    ThreadLaunched { thread: ThreadId },
     // Commander
     // One variant per subject, as in [`crate::Command`]: untagged, last, each wrapping the
     // subject's own enum with dotted names. These live in the commander's log only.
@@ -263,7 +268,8 @@ impl Event {
             Event::ThreadImported { thread, .. } => Some(&thread.id),
             Event::Transfer(crate::transfer::Event::Progress { transfer }) => Some(&transfer.thread),
             // Commander
-            Event::Machine(_)
+            Event::ThreadLaunched { .. }
+            | Event::Machine(_)
             | Event::Placement(_)
             | Event::Config(_)
             | Event::Hub(_)

@@ -90,6 +90,7 @@ fn the_shell_folds_a_snapshot_then_events_and_moves_active_threads_up() {
             projects: vec![project()],
             threads: vec![thread("t1")],
             default_runtime_mode: Default::default(),
+            agents: Vec::new(),
         }),
     );
     shell(
@@ -296,6 +297,7 @@ fn a_new_log_drops_everything_from_the_old_one() {
             projects: vec![project()],
             threads: vec![running.clone()],
             default_runtime_mode: Default::default(),
+            agents: Vec::new(),
         }),
     );
     on_thread(
@@ -339,6 +341,7 @@ fn waiting_on_the_user_and_runtime_modes_fold_into_the_shell_and_the_thread() {
             projects: vec![project()],
             threads: vec![thread("t1")],
             default_runtime_mode: RuntimeMode::ApprovalRequired,
+            agents: Vec::new(),
         }),
     );
     on_thread(

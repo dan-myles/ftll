@@ -473,3 +473,57 @@ async fn an_outside_agent_launches_a_thread_and_hears_back_and_a_read_only_one_c
     .await;
     assert_eq!(status, 401);
 }
+
+/// Every thread an agent starts is an agent's in the shell (S5), not only the newest 50 a hub
+/// snapshot lists: a client subscribed before sees `thread.launched` for each of 60 launches, and
+/// a shell snapshot taken after names all 60.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sixty_threads_an_agent_started_are_all_agents_in_the_shell() {
+    use ftll_protocol::{Event, Request, StreamItem};
+    let Fleet {
+        commander,
+        addr,
+        mut app,
+        project,
+        ..
+    } = fleet().await;
+    let lead = create(&mut app, &project, "sat-1").await;
+    let mut watcher = Client::connect_as(addr, Some(commander.trust().local_credential())).await;
+    watcher
+        .request(Request::SubscribeShell { after: None })
+        .await
+        .unwrap();
+    let mut launched = Vec::new();
+    for n in 0..60 {
+        let (text, error) = agent(
+            &mut app,
+            &commander,
+            &lead,
+            "thread",
+            json!({ "action": "launch", "brief": format!("say {n}"), "machine": "sat-2" }),
+        )
+        .await;
+        assert!(!error, "{text}");
+        launched.push(ThreadId(
+            json_of(&text)["launched"]["thread"].as_str().unwrap().to_owned(),
+        ));
+    }
+    // Live: one `thread.launched` per launch.
+    let mut seen = std::collections::HashSet::new();
+    while seen.len() < launched.len() {
+        if let StreamItem::Event(record) = watcher.next_item().await
+            && let Event::ThreadLaunched { thread } = record.event
+        {
+            seen.insert(thread);
+        }
+    }
+    assert!(launched.iter().all(|t| seen.contains(t)));
+    // A snapshot: all 60, and the user's own thread not among them.
+    let agents = commander
+        .read(|core| core.shell_snapshot().map(|s| s.agents))
+        .await
+        .unwrap();
+    assert_eq!(agents.len(), 60, "{agents:?}");
+    assert!(launched.iter().all(|t| agents.contains(t)));
+    assert!(!agents.contains(&lead.id));
+}

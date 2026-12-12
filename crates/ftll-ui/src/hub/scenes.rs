@@ -7,7 +7,8 @@ use ftll_protocol::hub::{
     Alert, AlertKind, Hub, HubState, Hubs, InboxEvent, InboxKind, Settings, Wake, WakeState, Worker, inbox,
 };
 use ftll_protocol::{
-    ItemStatus, Run, RunStatus, Seq, StreamItem, Thread, ThreadSnapshot, ThreadStatus, TurnItem, TurnItemBody,
+    ItemStatus, Run, RunStatus, Seq, StreamItem, Thread, ThreadId, ThreadSnapshot, ThreadStatus, TurnItem,
+    TurnItemBody,
 };
 
 use crate::app::State;
@@ -149,6 +150,24 @@ pub(crate) fn with_hubs(s: &mut State, hubs: Vec<Hub>) {
             ..Hubs::default()
         })),
     });
+}
+
+/// The commander's word that an agent started each of `threads` (S5), as live shell events
+/// after what the shell holds.
+pub(crate) fn launched<'a>(s: &mut State, threads: impl IntoIterator<Item = &'a ThreadId>) {
+    for thread in threads {
+        let seq = ftll_protocol::Seq(s.store.shell.seq.map_or(1, |seq| seq.0 + 1));
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(ftll_protocol::EventRecord {
+                seq,
+                at: SCENE_EPOCH,
+                event: ftll_protocol::Event::ThreadLaunched {
+                    thread: thread.clone(),
+                },
+            }),
+        });
+    }
 }
 
 pub(crate) fn pm_thread() -> Thread {
@@ -456,6 +475,35 @@ fn project_threads(s: &mut State) {
 pub fn threads(s: &mut State) {
     base(s, hub());
     project_threads(s);
+    let workers: Vec<ThreadId> = hub().workers.into_iter().map(|w| w.thread).collect();
+    launched(s, &workers);
+    s.open_hub(PROJECT.into());
+    chat(s);
+    s.show_threads(true);
+}
+
+/// S5: a swarm whose agents started 60 threads, of which its snapshot lists the newest 50 (as
+/// the commander caps it), and one thread of the user's. The ten oldest launches were touched
+/// last, so they lead the Idle group.
+pub fn sixty_agents(s: &mut State) {
+    let mut hub = hub();
+    let id = |n: usize| format!("t-a{n:02}");
+    hub.workers = (10..60)
+        .rev()
+        .map(|n| worker(&id(n), &format!("Agent task {n}"), "studio", ThreadStatus::Idle))
+        .collect();
+    base(s, hub);
+    for n in 0..60 {
+        let mut thread =
+            crate::scenes::scene_thread(&id(n), PROJECT, &format!("Agent task {n}"), ThreadStatus::Idle);
+        thread.updated_at = SCENE_EPOCH - if n < 10 { n as i64 } else { 1_000 + n as i64 } * 60_000;
+        s.store.shell.threads.push(thread);
+    }
+    let mut mine = crate::scenes::scene_thread("t-mine", PROJECT, "My own question", ThreadStatus::Idle);
+    mine.updated_at = SCENE_EPOCH;
+    s.store.shell.threads.push(mine);
+    let agents: Vec<ThreadId> = (0..60).map(|n| ThreadId(id(n))).collect();
+    launched(s, &agents);
     s.open_hub(PROJECT.into());
     chat(s);
     s.show_threads(true);

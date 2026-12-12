@@ -82,6 +82,7 @@ mod tests {
         let mut shell = Shell::default();
         shell.reset(ShellSnapshot {
             default_runtime_mode: Default::default(),
+            agents: Vec::new(),
             seq: Seq(1),
             projects: vec![Project {
                 trust: Default::default(),

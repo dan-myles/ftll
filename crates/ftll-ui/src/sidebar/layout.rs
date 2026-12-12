@@ -411,6 +411,7 @@ mod tests {
         shell.seq = Some(Seq(1));
         let snapshot = ShellSnapshot {
             default_runtime_mode: Default::default(),
+            agents: Vec::new(),
             seq: Seq(1),
             projects: vec![
                 project("a", false, false),

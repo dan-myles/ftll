@@ -82,6 +82,7 @@ pub fn statuses(s: &mut State) {
         topic: Topic::Shell,
         item: StreamItem::Shell(ShellSnapshot {
             default_runtime_mode: Default::default(),
+            agents: Vec::new(),
             seq: Seq(40),
             projects: vec![
                 project("p-ftll", "ftll", pinned),
@@ -348,6 +349,7 @@ pub fn settled_open(s: &mut State) {
         topic: Topic::Shell,
         item: StreamItem::Shell(ShellSnapshot {
             default_runtime_mode: Default::default(),
+            agents: Vec::new(),
             seq: Seq(41),
             projects: s.store.shell.projects.clone(),
             threads,

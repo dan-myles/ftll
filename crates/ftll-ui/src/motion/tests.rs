@@ -74,6 +74,7 @@ fn beats_are_the_changes_a_user_sees_happen() {
             projects: Vec::new(),
             threads: Vec::new(),
             default_runtime_mode: Default::default(),
+            agents: Vec::new(),
         }),
     };
     assert!(!super::beat(&store, &snapshot));

@@ -401,6 +401,7 @@ pub fn empty(s: &mut State) {
             projects: vec![],
             threads: vec![],
             default_runtime_mode: Default::default(),
+            agents: Vec::new(),
         }),
     });
 }
@@ -479,6 +480,7 @@ pub fn projects(s: &mut State) {
                 ),
             ],
             default_runtime_mode: Default::default(),
+            agents: Vec::new(),
         }),
     });
 }
