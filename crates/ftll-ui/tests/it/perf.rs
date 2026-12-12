@@ -425,25 +425,7 @@ fn report() {
     }
     emit_spread("palette.key", 50_000, &mut keys);
     waiting_keys();
-    // The palette over a 5,000-turn thread, after a thread changed: its items are built again.
-    let mut rt = opened(50_000, 5_000);
-    let change = Update::Stream {
-        topic: Topic::Shell,
-        item: StreamItem::Event(ftll_protocol::EventRecord {
-            seq: Seq(50),
-            at: 0,
-            event: ftll_protocol::Event::ThreadStatusChanged {
-                thread: "t100".into(),
-                status: ThreadStatus::Running,
-            },
-        }),
-    };
-    rt.update(move |s, _| s.apply(change));
-    rt.frame(FRAME);
-    let started = Instant::now();
-    rt.update(|s, tx| s.open_palette(tx));
-    rt.frame(FRAME);
-    emit("palette.open_over_thread", 50_000, started.elapsed());
+    emit("palette.open_over_thread", 50_000, open_over_thread());
     // Scrolling a long run's work: pictures, visuals, code and diffs, every turn open.
     let mut rt = opened_rich(100, 5_000);
     emit_spread("transcript.scroll_rich", 5_000, &mut scroll(&mut rt, 480));
@@ -469,6 +451,42 @@ fn report() {
         emit_spread(metric, 50_000, &mut hover(&mut rt));
         emit_spread(&format!("{metric}.event"), 50_000, &mut events(&mut rt));
     }
+}
+
+/// A fresh open, including the index, over a long conversation after a shell change.
+fn open_over_thread() -> Duration {
+    let mut rt = opened(50_000, 5_000);
+    let change = Update::Stream {
+        topic: Topic::Shell,
+        item: StreamItem::Event(ftll_protocol::EventRecord {
+            seq: Seq(50),
+            at: 0,
+            event: ftll_protocol::Event::ThreadStatusChanged {
+                thread: "t100".into(),
+                status: ThreadStatus::Running,
+            },
+        }),
+    };
+    rt.update(move |s, _| s.apply(change));
+    rt.frame(FRAME);
+    let started = Instant::now();
+    rt.update(|s, tx| s.open_palette(tx));
+    rt.frame(FRAME);
+    let elapsed = started.elapsed();
+    assert!(rt.find("palette-query").is_some());
+    elapsed
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::"
+)]
+fn the_first_palette_frame_over_a_long_thread_takes_under_eight_ms() {
+    let _alone = budget_alone();
+    let best = (0..3).map(|_| open_over_thread()).min().unwrap();
+    emit("palette.open_over_thread", 50_000, best);
+    assert!(best < Duration::from_millis(8), "best first frame {best:?}");
 }
 
 /// Arrow down through the empty query's waiting section, past the first screenful.

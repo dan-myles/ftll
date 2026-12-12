@@ -221,7 +221,16 @@ fn the_palette_opens_in_one_frame_over_fifty_thousand_threads_after_a_change() {
                 rt.find("palette-query").is_some(),
                 "drawn in the frame that opened it"
             );
-            assert!(rt.state.palette.items.len() >= THREADS, "every thread is an item");
+            assert_eq!(rt.state.palette.indexed_threads(), THREADS);
+            let copies = rt
+                .state
+                .palette
+                .items
+                .iter()
+                .filter(|item| matches!(item.pick, ftll_ui::palette::Pick::Thread(_)))
+                .count();
+            assert_eq!(copies, ftll_ui::keys::RECENTS + 8, "recent and opening threads");
+            eprintln!("{copies} thread rows for {THREADS} indexed threads");
             rt.update(|s, _| s.close_palette());
             rt.frame(1.0 / 60.0);
             took

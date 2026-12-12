@@ -110,6 +110,14 @@ pub struct Item {
     pub section: Section,
 }
 
+/// A searchable thread needs no owned title or id until it becomes a result. Its place in the
+/// shell is valid only while the index matches the shell snapshot.
+struct ThreadRow {
+    at: usize,
+    kind: std::rc::Rc<str>,
+    section: Section,
+}
+
 /// How many threads and commands the palette offers before anything is typed.
 const OPENING_THREADS: usize = 8;
 const OPENING_COMMANDS: usize = 8;
@@ -120,7 +128,10 @@ pub struct Palette {
     pub query: TextEdit,
     /// The highlighted row of [`Palette::shown`].
     pub cursor: usize,
+    /// Non-thread items, then the thread results for this query, then message hits.
     pub items: Vec<Item>,
+    /// The search index holds threads first, then the non-thread items in their natural order.
+    threads: Vec<ThreadRow>,
     index: index::Index,
     /// What the items were built from, so they're built again when it changes.
     built: Option<Source>,
@@ -149,6 +160,8 @@ pub struct Palette {
 #[derive(Debug, Clone, PartialEq)]
 struct Source {
     shell: Option<ftll_protocol::Seq>,
+    // A replacement snapshot can reorder the threads even at the same sequence number.
+    layout: u64,
     threads: usize,
     projects: usize,
     swarms: usize,
@@ -160,6 +173,7 @@ struct Source {
 fn source(s: &State) -> Source {
     Source {
         shell: s.store.shell.seq,
+        layout: s.sidebar.list.changes(),
         threads: s.store.shell.threads.len(),
         projects: s.store.shell.projects.len(),
         swarms: s.orchestrators.len(),
@@ -178,35 +192,10 @@ fn status(thread: &ftll_protocol::Thread) -> Option<Status> {
     }
 }
 
-/// Every item the palette can show now, in its natural order.
-pub fn items(s: &State) -> Vec<Item> {
+/// The smaller lists that follow the threads in the index.
+fn other_items(s: &State) -> Vec<Item> {
     let shell = &s.store.shell;
-    // Each project found once, not twice per thread by a scan, with its name shared by its threads.
-    let mut projects: std::collections::HashMap<&ProjectId, (&ftll_protocol::Project, std::rc::Rc<str>)> =
-        std::collections::HashMap::with_capacity(shell.projects.len());
-    for p in &shell.projects {
-        projects
-            .entry(&p.id)
-            .or_insert_with(|| (p, p.name.as_str().into()));
-    }
-    let no_project: std::rc::Rc<str> = "".into();
-    let mut out = Vec::with_capacity(shell.threads.len() + shell.projects.len() + registry().len());
-    for t in &shell.threads {
-        let project = projects.get(&t.project);
-        if t.sidebar.shelf == ftll_protocol::Shelf::Archived
-            || project.is_some_and(|(p, _)| p.sidebar.archived)
-        {
-            continue;
-        }
-        let waits = Glance::of(t).is_some_and(Glance::waits);
-        out.push(Item {
-            pick: Pick::Thread(t.id.clone()),
-            label: t.title.clone(),
-            kind: project.map_or_else(|| no_project.clone(), |(_, name)| name.clone()),
-            status: status(t),
-            section: if waits { Section::Waiting } else { Section::Threads },
-        });
-    }
+    let mut out = Vec::with_capacity(shell.projects.len() + registry().len());
     for p in shell
         .projects
         .iter()
@@ -262,11 +251,16 @@ pub fn items(s: &State) -> Vec<Item> {
 }
 
 impl Palette {
-    fn rebuild(&mut self, items: Vec<Item>) {
+    /// Number of threads in the index, including those outside the current results.
+    pub fn indexed_threads(&self) -> usize {
+        self.threads.len()
+    }
+
+    fn rebuild(&mut self, shell: &ftll_client::Shell, items: Vec<Item>) {
         self.index.clear();
         // Resolve recent picks while scoring them. Threads can number in the tens of thousands,
         // so look their ids up once each, without parsing every saved key for every thread.
-        let threads: std::collections::HashMap<_, _> = self
+        let recent_threads: std::collections::HashMap<_, _> = self
             .recents
             .iter()
             .enumerate()
@@ -275,28 +269,77 @@ impl Palette {
             .collect();
         self.recent_rows.clear();
         self.recent_rows.resize(self.recents.len(), None);
-        for (i, item) in items.iter().enumerate() {
-            let recent = match &item.pick {
-                Pick::Thread(id) => threads.get(id.as_str()).copied(),
-                _ => self.recents.iter().position(|r| item.pick.is(r)),
-            };
-            if let Some(at) = recent {
+        let mut lift = |i: usize, recent: Option<usize>| {
+            recent.map_or(0, |at| {
                 self.recent_rows[at].get_or_insert(i);
+                ((RECENTS - at) * 15) as u32
+            })
+        };
+        // Each project found once, not twice per thread by a scan, with its name shared by its threads.
+        let mut projects: std::collections::HashMap<&ProjectId, (&ftll_protocol::Project, std::rc::Rc<str>)> =
+            std::collections::HashMap::with_capacity(shell.projects.len());
+        for p in &shell.projects {
+            projects
+                .entry(&p.id)
+                .or_insert_with(|| (p, p.name.as_str().into()));
+        }
+        let no_project: std::rc::Rc<str> = "".into();
+        self.threads.clear();
+        self.threads.reserve(shell.threads.len());
+        for (at, t) in shell.threads.iter().enumerate() {
+            let project = projects.get(&t.project);
+            if t.sidebar.shelf == ftll_protocol::Shelf::Archived
+                || project.is_some_and(|(p, _)| p.sidebar.archived)
+            {
+                continue;
             }
-            let lift = recent.map_or(0, |at| ((RECENTS - at) * 15) as u32)
-                + if item.section == Section::Waiting { 40 } else { 0 };
-            self.index.push(&item.label, &item.kind, lift);
+            let waits = Glance::of(t).is_some_and(Glance::waits);
+            let kind = project.map_or_else(|| no_project.clone(), |(_, name)| name.clone());
+            let recent = recent_threads.get(t.id.as_str()).copied();
+            self.index.push(
+                &t.title,
+                &kind,
+                lift(self.index.len(), recent) + if waits { 40 } else { 0 },
+            );
+            self.threads.push(ThreadRow {
+                at,
+                kind,
+                section: if waits { Section::Waiting } else { Section::Threads },
+            });
+        }
+        for item in &items {
+            let recent = self.recents.iter().position(|r| item.pick.is(r));
+            self.index
+                .push(&item.label, &item.kind, lift(self.index.len(), recent));
         }
         self.items = items;
         self.filtered = None;
         // Thread extras (U4)
-        self.own = self.items.len();
         self.messages = None;
     }
 
-    /// The rows for the query as typed. Allocates nothing once the lists have grown. True when
-    /// they changed.
-    fn filter(&mut self) -> bool {
+    /// Only hits need owned titles and ids. Save the picks before a shell update can move
+    /// the threads under a press.
+    fn materialize(&mut self, shell: &ftll_client::Shell) {
+        for (_, i) in &mut self.shown {
+            if let Some(row) = self.threads.get(*i as usize) {
+                let t = &shell.threads[row.at];
+                *i = self.items.len() as u32;
+                self.items.push(Item {
+                    pick: Pick::Thread(t.id.clone()),
+                    label: t.title.clone(),
+                    kind: row.kind.clone(),
+                    status: status(t),
+                    section: row.section,
+                });
+            } else {
+                *i -= self.threads.len() as u32;
+            }
+        }
+        self.own = self.items.len();
+    }
+
+    fn filter(&mut self, shell: &ftll_client::Shell) -> bool {
         let text = self.query.text.as_str();
         if self.filtered.as_deref() == Some(text) {
             return false;
@@ -314,52 +357,58 @@ impl Palette {
             Some(rest) => (true, rest.trim()),
             None => (false, text.trim()),
         };
+        self.items.truncate(self.index.len() - self.threads.len());
         if query.is_empty() {
             self.opening(commands_only);
-            return true;
-        }
-        self.folded.clear();
-        index::fold_into(&mut self.folded, query);
-        self.index.search(&self.folded, &mut self.hits);
-        if commands_only {
-            let items = &self.items;
-            self.hits
-                .retain(|&(_, i)| matches!(items[i as usize].pick, Pick::Action(_)));
-        }
-        // Each section where its best match ranks, its items by score within it.
-        let mut rank = [u8::MAX; 8];
-        let mut next = 0;
-        for &(_, i) in &self.hits {
-            let section = self.items[i as usize].section as usize;
-            if rank[section] == u8::MAX {
-                rank[section] = next;
-                next += 1;
+        } else {
+            self.folded.clear();
+            index::fold_into(&mut self.folded, query);
+            self.index.search(&self.folded, &mut self.hits);
+            // Each section where its best match ranks, its items by score within it.
+            let mut rank = [u8::MAX; 8];
+            let mut next = 0;
+            for &(_, i) in &self.hits {
+                let section = self.section(i as usize);
+                if commands_only && section != Section::Commands {
+                    continue;
+                }
+                if rank[section as usize] == u8::MAX {
+                    rank[section as usize] = next;
+                    next += 1;
+                }
+                self.shown.push((section, i));
             }
+            self.shown.sort_by_key(|&(section, _)| rank[section as usize]);
         }
-        let items = &self.items;
-        self.shown
-            .extend(self.hits.iter().map(|&(_, i)| (items[i as usize].section, i)));
-        self.shown.sort_by_key(|&(section, _)| rank[section as usize]);
+        self.materialize(shell);
         true
+    }
+
+    fn section(&self, i: usize) -> Section {
+        match self.threads.get(i) {
+            Some(row) => row.section,
+            None => self.items[i - self.threads.len()].section,
+        }
     }
 
     /// Before anything is typed: recent picks, what waits on you, the newest threads, then
     /// commands.
     fn opening(&mut self, commands_only: bool) {
-        let mut taken = vec![false; self.items.len()];
+        let mut taken = vec![false; self.index.len()];
         for &i in self.recent_rows.iter().flatten() {
-            if !commands_only || matches!(self.items[i].pick, Pick::Action(_)) {
+            if !commands_only || self.section(i) == Section::Commands {
                 taken[i] = true;
                 self.shown.push((Section::Recent, i as u32));
             }
         }
         let mut threads = 0;
         let mut commands = 0;
-        for (i, it) in self.items.iter().enumerate() {
-            if taken[i] {
+        for (i, taken) in taken.into_iter().enumerate() {
+            if taken {
                 continue;
             }
-            let show = match it.section {
+            let section = self.section(i);
+            let show = match section {
                 Section::Waiting => !commands_only,
                 Section::Threads if !commands_only && threads < OPENING_THREADS => {
                     threads += 1;
@@ -372,7 +421,7 @@ impl Palette {
                 _ => false,
             };
             if show {
-                self.shown.push((it.section, i as u32));
+                self.shown.push((section, i as u32));
             }
         }
         // Headings in their order; a stable sort keeps recency and activity within each.
@@ -408,11 +457,11 @@ impl State {
     pub(crate) fn palette_refresh(&mut self) -> bool {
         let now = source(self);
         if self.palette.built.as_ref() != Some(&now) {
-            let items = items(self);
-            self.palette.rebuild(items);
+            let items = other_items(self);
+            self.palette.rebuild(&self.store.shell, items);
             self.palette.built = Some(now);
         }
-        let filtered = self.palette.filter();
+        let filtered = self.palette.filter(&self.store.shell);
         // Thread extras (U4): the commander's message hits, under the palette's own rows.
         let revision = self.search_ui.palette_revision;
         if !filtered && self.palette.messages == Some(revision) {

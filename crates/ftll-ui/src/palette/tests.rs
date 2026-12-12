@@ -228,3 +228,53 @@ fn the_palette_can_reach_every_waiting_thread_without_building_them_all() {
     rt.frame(1.0 / 60.0);
     assert_eq!(rt.state.selected, Some("t3998".into()));
 }
+
+#[test]
+fn a_search_finds_unlisted_threads_and_tracks_a_replaced_shell() {
+    use ftll_client::{Topic, Update};
+    use ftll_protocol::{Seq, ShellSnapshot, StreamItem};
+
+    let mut s = crate::sidebar::tests::big_shell(400);
+    s.store.shell.threads[395].title = "Zürich schedule".into();
+    s.store.shell.threads[394].sidebar.shelf = ftll_protocol::Shelf::Archived;
+    s.palette.recents = vec!["thread:t394".into(), "thread:t399".into()];
+    let mut rt = Runtime::new(s, view, (1180.0, 900.0), Env::new(true, 2.0));
+    rt.on_key = Some(app::on_key);
+    rt.poll = Some(app::poll);
+    rt.frame(0.0);
+    command_k(&mut rt);
+    assert!(rt.find("palette-thread-t399").is_some());
+    assert!(rt.find("palette-thread-t394").is_none());
+    assert!(
+        !rt.state
+            .palette
+            .items
+            .iter()
+            .any(|item| item.pick.is("thread:t395"))
+    );
+    key(&mut rt, Key::Text("zürich".into()), Mods::default());
+    assert!(rt.find("palette-thread-t395").is_some());
+
+    // A reconnect can replace the shell between keystrokes without advancing its cursor.
+    rt.update(|s, _| {
+        let shell = &s.store.shell;
+        let mut threads = shell.threads.clone();
+        threads.swap(0, 395);
+        threads[0].title = "Zürich timetable".into();
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Shell(ShellSnapshot {
+                seq: Seq(1),
+                default_runtime_mode: Default::default(),
+                agents: Vec::new(),
+                projects: shell.projects.clone(),
+                threads,
+            }),
+        });
+    });
+    rt.frame(1.0 / 60.0);
+    key(&mut rt, Key::Text(" timetable".into()), Mods::default());
+    assert!(rt.find("palette-thread-t395").is_some());
+    key(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.selected, Some("t395".into()));
+}
