@@ -13,6 +13,8 @@ pub const MODEL: &str = "composer.pickModel";
 pub const EFFORT: &str = "composer.pickEffort";
 pub const QUEUE: &str = "composer.queue";
 pub const STEER: &str = "composer.steer";
+/// N2: the draft as an `ftll://new?prompt=…` link.
+pub const PROMPT_LINK: &str = "composer.copyPromptLink";
 
 /// Sends the draft as `follow_up` while the agent works, whichever one Return does.
 fn send_as(s: &mut State, follow_up: FollowUp) {
@@ -61,5 +63,15 @@ pub const COMPOSER: &[Action] = &[
         when: Some("threadRunning"),
         palette: true,
         run: |s, _| send_as(s, FollowUp::Steer),
+    },
+    // N2: prompt links.
+    Action {
+        id: PROMPT_LINK,
+        title: "Copy prompt link",
+        group: Group::Composer,
+        keys: &[],
+        when: Some("threadOpen"),
+        palette: true,
+        run: |s: &mut State, tx: &mut Tx| s.copy_prompt_link(tx),
     },
 ];

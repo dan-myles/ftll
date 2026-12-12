@@ -346,6 +346,11 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("composer.pickEffort", Action("thread", "configure")),
     ("composer.queue", Action("thread", "send")),
     ("composer.steer", Action("thread", "steer")),
+    // N2: an agent starts a thread with `thread launch` and its prompt, not through a link.
+    (
+        "composer.copyPromptLink",
+        Excluded("a link to the person's own unsent draft, put on their clipboard"),
+    ),
     ("filePicker.toggle", Action("files", "find")),
     ("projectSearch.toggle", Action("files", "grep")),
     ("files.toggle", Action("files", "list")),

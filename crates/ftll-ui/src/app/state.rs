@@ -81,6 +81,8 @@ pub struct State {
     pub organize: crate::organize::Organize,
     /// Deep links (N1): a linked thread waiting for the commander's threads to load.
     pub links_pending: Option<ThreadId>,
+    /// N2: a prompt link's prompt, on its way into a new thread's draft.
+    pub prompt_link: Option<crate::prompt_links::Pending>,
     // Pull requests (N3)
     pub pulls: crate::pulls::Pulls,
     /// New and publish (N1): the New project and Publish dialogs.
@@ -145,6 +147,19 @@ impl State {
         {
             self.open_on_reply = None;
             self.select(thread.id.clone());
+            // N2: a prompt link waiting on this thread fills its draft.
+            self.prompt_landed(request);
+        }
+        if let Update::Failed { request, .. } = &update
+            && self.open_on_reply.as_ref() == Some(request)
+        {
+            self.open_on_reply = None;
+            if matches!(
+                self.prompt_link,
+                Some(crate::prompt_links::Pending::Opening { .. })
+            ) {
+                self.prompt_link = None;
+            }
         }
         // Transcript
         if let Update::Stream {
@@ -293,6 +308,13 @@ impl State {
                 on,
             }),
         };
+        // N2: a superseded create can no longer open its prompt.
+        if matches!(
+            self.prompt_link,
+            Some(crate::prompt_links::Pending::Opening { .. })
+        ) {
+            self.prompt_link = None;
+        }
         self.open_on_reply = self.send(command);
         // Composer: and on its effort and mode, once the thread exists.
         if let Some(id) = self.open_on_reply.clone() {

@@ -7,6 +7,9 @@
 //!   `ftll://<key>?relay=…#<code>`) opens Connect to a commander with it filled in. The person
 //!   still presses Connect: a link from outside never pairs this app on its own.
 //!
+//! - N2: `ftll://new?prompt=…&project=…` opens a new thread with the prompt in its draft, never
+//!   sent on its own ([`crate::prompt_links`]).
+//!
 //! Links come from outside the app, so each is checked before anything acts on it.
 
 use ftll_protocol::ThreadId;
@@ -18,12 +21,15 @@ use crate::app::State;
 pub const MAX_LINK: usize = 4096;
 const SCHEME: &str = "ftll://";
 const THREAD: &str = "thread/";
+const NEW: &str = "new";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Link {
     Thread(ThreadId),
     /// A pairing link, as received.
     Pair(String),
+    /// N2: a new thread with this prompt in its draft.
+    Prompt(crate::prompt_links::PromptLink),
 }
 
 /// Whether `url` is an `ftll://` link, for the transcript to follow in the app.
@@ -59,6 +65,12 @@ pub fn parse(url: &str) -> Result<Link, String> {
             Err("That thread link is not one FTLL wrote.".into())
         };
     }
+    // N2: `ftll://new?…`, and nothing else that starts with "new".
+    if let Some(query) = rest.strip_prefix(NEW)
+        && (query.is_empty() || query.starts_with(['?', '/']))
+    {
+        return crate::prompt_links::parse(query).map(Link::Prompt);
+    }
     ftll_client::remote::check(url)?;
     Ok(Link::Pair(url.to_owned()))
 }
@@ -83,6 +95,7 @@ impl State {
                     connect.link.focused = true;
                 }
             }
+            Ok(Link::Prompt(link)) => self.follow_prompt(link),
             Err(why) => self.notice = Some(why),
         }
     }

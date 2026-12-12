@@ -18,6 +18,8 @@ pub struct Picker {
     pub project: ProjectId,
     /// Into [`choices`]: 0 is Auto.
     pub at: usize,
+    /// N2: draft carried only by a picker opened from a prompt link.
+    pub(crate) prompt: Option<String>,
 }
 
 /// The machines holding a checkout of `project`, once each, in the order the project lists them.
@@ -58,6 +60,7 @@ impl State {
         self.machines.picker = Some(Picker {
             project: project.clone(),
             at,
+            prompt: None,
         });
         true
     }
@@ -79,6 +82,9 @@ impl State {
         }
         self.machines.places.insert(picker.project.clone(), place.clone());
         self.create_thread(picker.project, place);
+        if let Some(prompt) = picker.prompt {
+            self.bind_prompt(prompt);
+        }
     }
 
     /// Highlights choice `at` and starts the thread there.

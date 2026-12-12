@@ -369,6 +369,7 @@ pub const SCENES: &[Scene] = &[
     ("mode-picker", crate::approvals::scenes::mode_picker),
     ("trust", crate::approvals::scenes::trust),
     // Composer
+    ("prompt-link", crate::prompt_links::scene),
     ("composer-idle", crate::composer::scenes::idle),
     ("composer-mention", crate::composer::scenes::mention),
     // `$` skills (U6)

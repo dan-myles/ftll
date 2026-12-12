@@ -29,9 +29,11 @@
 
 // N2: announcements, the window title, F6 regions.
 pub mod a11y;
-// N2: read aloud and dictation, through the host.
 pub mod app;
+// N2: read aloud and dictation, through the host.
 pub mod speech;
+// N2: prompt links, `ftll://new?prompt=…`.
+pub mod prompt_links;
 // Self-update (U6)
 pub mod app_update;
 pub mod appearance;
