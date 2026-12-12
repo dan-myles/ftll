@@ -16,11 +16,21 @@ pub const FILE_RESULTS: u32 = 8;
 pub enum Token {
     /// The draft is `/query`, the caret in its first word.
     Slash(String),
+    Pull {
+        start: usize,
+        query: String,
+    },
     /// `@query` ends at the caret; `start` is the byte of the `@`.
-    Mention { start: usize, query: String },
+    Mention {
+        start: usize,
+        query: String,
+    },
     // `$` skills (U6)
     /// `$query` ends at the caret; `start` is the byte of the `$`.
-    Skill { start: usize, query: String },
+    Skill {
+        start: usize,
+        query: String,
+    },
 }
 
 /// The `/` or `@` token at `caret` (a byte offset), if any.
@@ -31,8 +41,18 @@ pub fn token(text: &str, caret: usize) -> Option<Token> {
     {
         return Some(Token::Slash(query.to_owned()));
     }
-    let start = before.rfind(char::is_whitespace).map_or(0, |at| at + 1);
+    let start = before.trim_end_matches(|c: char| !c.is_whitespace()).len();
     let word = &before[start..];
+    if let Some(query) = word.strip_prefix('#')
+        && query
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '/'))
+    {
+        return Some(Token::Pull {
+            start,
+            query: query.to_owned(),
+        });
+    }
     // `$` skills (U6)
     if let Some(query) = word.strip_prefix('$') {
         return Some(Token::Skill {
@@ -51,6 +71,7 @@ pub fn token(text: &str, caret: usize) -> Option<Token> {
 pub enum Popover {
     #[default]
     Closed,
+    Pulls(super::references::References),
     Slash {
         query: String,
         selected: usize,
@@ -75,7 +96,7 @@ impl Popover {
     /// Follows the token under the caret. Returns a query to search files for when it changed.
     pub fn update(&mut self, token: Option<Token>) -> Option<String> {
         match token {
-            None => {
+            None | Some(Token::Pull { .. }) => {
                 *self = Popover::Closed;
                 None
             }
@@ -262,6 +283,7 @@ impl State {
                     self.composer.popover = Popover::Closed;
                 }
             }
+            Popover::Pulls(refs) => self.insert_pull(&refs, at),
             Popover::Files { start, results, .. } => {
                 let Some(found) = results.get(at) else { return };
                 let (_, caret) = self.composer.draft.range();
@@ -293,6 +315,7 @@ impl State {
 fn rows(composer: &Composer, s: &State) -> usize {
     match &composer.popover {
         Popover::Slash { .. } => s.slash_menu().len(),
+        Popover::Pulls(refs) => refs.shown.len(),
         Popover::Files { results, .. } => results.len(),
         Popover::Skills { query, .. } => skill_entries(query, s.composer_commands()).len(),
         Popover::Closed => 0,
@@ -306,6 +329,7 @@ pub fn key(s: &mut State, key: &KeyEvent) -> bool {
     }
     let count = rows(&s.composer, s);
     let selected = match &mut s.composer.popover {
+        Popover::Pulls(refs) => &mut refs.selected,
         Popover::Slash { selected, .. }
         | Popover::Files { selected, .. }
         | Popover::Skills { selected, .. } => selected,
@@ -358,6 +382,36 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
     let mut list = col().w_full().gap(space::X1);
     match &s.composer.popover {
         Popover::Closed => return None,
+        Popover::Pulls(refs) => {
+            if refs.shown.is_empty() {
+                let hint = if refs.request.is_some() {
+                    "Loading pull requests…"
+                } else if refs.failed {
+                    "Couldn’t load pull requests"
+                } else {
+                    "No matching recent pull requests"
+                };
+                list = list.child(text::line(th, hint, text::UI).color(th.ink3).padding(space::X2));
+            }
+            for (at, &index) in refs.shown.iter().enumerate() {
+                let pr = &refs.recent[index];
+                let title = row()
+                    .grow(1.)
+                    .shrink()
+                    .min_w(0.)
+                    .gap(space::X2)
+                    .child(text::line(th, format!("#{}", pr.number), text::UI_STRONG).color(th.ink))
+                    .child(text::clipped(th, pr.title.clone(), text::UI).color(th.ink2));
+                list = list.child(entry_row(
+                    th,
+                    format!("reference-{}", pr.number),
+                    at == refs.selected,
+                    title,
+                    pr.author.clone(),
+                    at,
+                ));
+            }
+        }
         Popover::Slash { selected, .. } => {
             let entries = s.slash_menu();
             if entries.is_empty() {

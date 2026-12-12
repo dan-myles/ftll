@@ -18,6 +18,7 @@ mod pickers;
 mod popovers;
 pub mod prefs;
 mod queue;
+mod references;
 pub mod scenes;
 mod suggestion;
 #[cfg(test)]
@@ -54,6 +55,7 @@ enum Asked {
     Models(ProjectId),
     Commands(ProjectId),
     Files,
+    Pulls,
     /// A `thread.create` whose new thread gets the default variant.
     NewThread,
     /// A message sent from the field, kept so a refusal can put it back.
@@ -278,6 +280,7 @@ impl State {
             (Asked::Commands(project), Some(Reply::SlashCommands { commands })) => {
                 self.composer.commands.insert(project, commands.clone());
             }
+            (Asked::Pulls, reply) => self.pull_references_arrived(request, reply),
             (Asked::Files, Some(Reply::Files { files })) => {
                 self.composer.popover.found(request, files.clone())
             }

@@ -1070,6 +1070,35 @@ fn the_running_send_disc_says_whether_return_queues_or_steers() {
 }
 
 #[test]
+fn hash_filters_recent_pulls_without_sending_on_pick() {
+    use ftll_protocol::pulls;
+    let (mut rt, recorder) = runtime(scenes::idle);
+    typed(&mut rt, "Review #");
+    let (request, command) = recorder.last();
+    assert!(matches!(command,Command::Pulls(pulls::Command::List { project, .. }) if project.0 == "p-ftll"));
+    typed(&mut rt, "hub");
+    assert_eq!(recorder.last().0, request);
+    rt.update(move |s: &mut State, _| {
+        s.apply(Update::Replied {
+            request,
+            reply: Reply::Pulls(pulls::Reply::List {
+                rows: crate::pulls::scenes::rows(),
+                me: None,
+            }),
+        })
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("reference-96").is_some());
+    assert!(rt.find("reference-94").is_none());
+    press(&mut rt, Key::Down, Mods::default());
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(rt.state.composer.draft.text, "Review #95 ");
+    assert!(sends(&recorder).is_empty());
+    press(&mut rt, Key::Enter, Mods::default());
+    assert_eq!(sends(&recorder), [("Review #95".into(), Delivery::Queue)]);
+}
+
+#[test]
 fn a_suggestion_waits_for_acceptance_and_cannot_replace_typing() {
     use ftll_client::Topic;
     use ftll_protocol::{Event, EventRecord, RunOutcome, Seq, StreamItem};

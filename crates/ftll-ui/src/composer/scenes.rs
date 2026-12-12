@@ -141,6 +141,14 @@ pub fn suggestion(s: &mut State) {
     };
 }
 
+pub fn pull_reference(s: &mut State) {
+    idle(s);
+    s.composer.set_draft("Check the release notes against #9");
+    let mut refs = super::references::References::new(s.composer.draft.text.find('#').unwrap(), "9");
+    refs.loaded(&crate::pulls::scenes::rows());
+    s.composer.popover = Popover::Pulls(refs);
+}
+
 pub fn mention(s: &mut State) {
     open(s, ThreadStatus::Idle);
     s.composer.draft = TextEdit::new("Compare the projections with @proj");

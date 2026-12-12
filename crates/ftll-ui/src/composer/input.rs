@@ -147,6 +147,10 @@ impl State {
         }
         let (_, caret) = self.composer.draft.range();
         let token = popovers::token(&self.composer.draft.text, caret);
+        if let Some(popovers::Token::Pull { start, query }) = &token {
+            self.pull_references(*start, query);
+            return;
+        }
         if let Some(query) = self.composer.popover.update(token) {
             self.search_files(query);
         }
