@@ -18,6 +18,7 @@ members = [
     "crates/ftll-mcp",
     "crates/ftll-visual",
     "crates/ftll-chart",
+    "crates/ftll-otlp",
 ]
 
 [workspace.package]
@@ -43,6 +44,7 @@ ftll-keychain = { path = "crates/ftll-keychain" }
 ftll-mcp = { path = "crates/ftll-mcp" }
 ftll-visual = { path = "crates/ftll-visual" }
 ftll-chart = { path = "crates/ftll-chart" }
+ftll-otlp = { path = "crates/ftll-otlp" }
 
 # Rune is pre-release and git-only. Bump `rev` on rune, rune-kit, rune-notify and every [patch.crates-io] entry
 # below together: Cargo treats each (url, rev) pair as a separate source.

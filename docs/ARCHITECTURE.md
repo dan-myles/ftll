@@ -29,6 +29,9 @@ crates/ftll-satellite                    The satellite role, a library: owns eve
         │                    \           Serves apps over ftll-link and dials its commander.
 crates/ftll-store                 crates/ftll-backend      The event log and projections; the Backend trait.
 crates/ftll-mcp                          │               The agents' MCP server; both roles use it.
+crates/ftll-otlp                         │               OpenTelemetry to a receiver on this machine,
+                                         │               when the user sets one; `ftll up` and the
+                                         │               commander use it.
                                          │
                                   crates/ftll-opencode, (later) others   Each drives one agent harness.
 

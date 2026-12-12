@@ -589,6 +589,23 @@ pub static DEFS: &[Def] = &[
         reach: Reach::Machine,
         words: "storage disk space clean prune delete archive",
     },
+    // Diagnostics (N3/S5): read by the commander, which exports while it is set.
+    Def {
+        key: "diagnostics.otlp_endpoint",
+        page: Page::Diagnostics,
+        section: "OpenTelemetry",
+        title: "Local collector",
+        about: "Send command traces and warnings over OTLP/HTTP to a collector on the commander's machine. \
+                Clear the address to stop.",
+        control: Control::Text {
+            placeholder: "http://127.0.0.1:4318",
+        },
+        default: Default::Str(""),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "opentelemetry otlp otel traces spans logs telemetry collector jaeger export",
+    },
     // Export, import, backup (P3): read by the commander's nightly backup.
     Def {
         key: "backups.nightly",
@@ -1011,6 +1028,8 @@ impl Def {
                     Err("A timezone is a name such as Europe/Berlin or UTC".into())
                 }
             }
+            // Diagnostics (N3/S5)
+            "diagnostics.otlp_endpoint" => otlp_endpoint(text).map(|_| ()),
             "opencode.url" => {
                 if text.is_empty() || text.starts_with("http://") || text.starts_with("https://") {
                     Ok(())
@@ -1370,5 +1389,96 @@ mod tests {
             r#"{"command":"settings.set","key":"models.default","level":{"on":"project","project":"p1"},"value":"opencode/big-pickle","expect":3}"#
         );
         assert_eq!(serde_json::from_str::<crate::Command>(&json).unwrap(), set);
+    }
+}
+
+// Diagnostics (N3/S5)
+/// Where the commander sends OpenTelemetry: a receiver on its own machine, over plain HTTP.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtlpEndpoint {
+    /// `127.0.0.1`, `localhost` or `::1`.
+    pub host: String,
+    pub port: u16,
+    /// Before `/v1/traces` and `/v1/logs`: empty, or a path such as `/otlp`.
+    pub path: String,
+}
+
+impl OtlpEndpoint {
+    /// The OTLP/HTTP standard port.
+    pub const PORT: u16 = 4318;
+}
+
+/// Reads `diagnostics.otlp_endpoint`: `None` when empty, else a loopback `http://` address with
+/// an optional port (4318) and path. Anything that could leave the machine is refused.
+pub fn otlp_endpoint(text: &str) -> Result<Option<OtlpEndpoint>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let local = "Use a local HTTP address such as http://127.0.0.1:4318.";
+    let rest = text.strip_prefix("http://").ok_or(local)?;
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (host, suffix) = ["127.0.0.1", "localhost", "[::1]"]
+        .into_iter()
+        .find_map(|host| authority.strip_prefix(host).map(|suffix| (host, suffix)))
+        .ok_or(local)?;
+    let port = if suffix.is_empty() {
+        OtlpEndpoint::PORT
+    } else {
+        suffix
+            .strip_prefix(':')
+            .filter(|port| port.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|port| port.parse::<u16>().ok())
+            .filter(|port| *port != 0)
+            .ok_or(local)?
+    };
+    let host = host.trim_matches(['[', ']']);
+    let path = path.trim_end_matches('/');
+    if !path.bytes().all(|b| b.is_ascii_graphic() && !b"?#".contains(&b)) {
+        return Err("Use a path without spaces, a query or a fragment.".into());
+    }
+    Ok(Some(OtlpEndpoint {
+        host: host.to_owned(),
+        port,
+        path: path.to_owned(),
+    }))
+}
+
+#[cfg(test)]
+mod otlp_tests {
+    use super::*;
+
+    #[test]
+    fn only_this_machine_takes_traces() {
+        let at = |text| otlp_endpoint(text).unwrap().unwrap();
+        assert_eq!(otlp_endpoint("  ").unwrap(), None);
+        assert_eq!(
+            at("http://127.0.0.1:4318/"),
+            OtlpEndpoint {
+                host: "127.0.0.1".into(),
+                port: 4318,
+                path: String::new()
+            }
+        );
+        assert_eq!(at("http://localhost").port, 4318);
+        assert_eq!(at("http://[::1]:9000/otlp").path, "/otlp");
+        for refused in [
+            "https://127.0.0.1:4318",
+            "http://collector.example.com:4318",
+            "http://10.0.0.5:4318",
+            "http://127.0.0.1.example.com",
+            "http://127.0.0.1:0",
+            "http://127.0.0.1:4318/v1?x=1",
+            "127.0.0.1:4318",
+            "http://[::1]suffix",
+            "http://localhost/a\nb",
+            "http://::1:4318",
+        ] {
+            assert!(otlp_endpoint(refused).is_err(), "{refused}");
+        }
+        let def = def("diagnostics.otlp_endpoint").unwrap();
+        assert!(def.check(&Value::from("http://127.0.0.1:4318")).is_ok());
+        assert!(def.check(&Value::from("")).is_ok());
+        assert!(def.check(&Value::from("http://example.com")).is_err());
     }
 }

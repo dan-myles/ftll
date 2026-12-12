@@ -102,12 +102,17 @@ async fn set(
             let next = values.rev + 1;
             values.put(&key, level.clone(), value.clone());
             values.rev = next;
+            let update_export = key == OTLP;
             let (receipt, now) = (values.clone(), ftll_store::now());
             core.write(Vec::new(), move |tx| {
                 store::put(tx, &key, &level, value.as_ref(), next)?;
                 store::save_receipt(tx, &id, &receipt, now)
             })
             .map_err(internal)?;
+            // Apply in commit order so a delayed save cannot turn export back on after a reset.
+            if update_export {
+                apply_otlp(&values);
+            }
             Ok((values, true))
         })
         .await?;
@@ -120,6 +125,29 @@ async fn set(
         crate::reach::sync_tailnet(commander).await;
     }
     Ok(wrap(Reply::Values { values }))
+}
+
+// Diagnostics (N3/S5)
+const OTLP: &str = "diagnostics.otlp_endpoint";
+
+/// Sends this process's spans and warnings where `diagnostics.otlp_endpoint` says, or nowhere:
+/// at start, and after each change.
+pub async fn sync_otlp(commander: &Arc<Commander>) {
+    commander
+        .read(|core| {
+            if let Ok(values) = store::load(core.conn()) {
+                apply_otlp(&values);
+            }
+        })
+        .await;
+}
+
+fn apply_otlp(values: &Values) {
+    let text = values.resolve(OTLP, None, None).value;
+    let endpoint = text
+        .as_str()
+        .and_then(|text| settings::otlp_endpoint(text).ok().flatten());
+    ftll_otlp::set(endpoint);
 }
 
 /// The settings `machine` runs with: its values, and overrides for the projects it holds.

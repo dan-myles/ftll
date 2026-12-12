@@ -211,6 +211,111 @@ async fn a_machine_diagnosed_from_the_app_says_what_ftll_doctor_says() {
     up.stop();
 }
 
+/// OpenTelemetry export (N3/S5): off until the user sets a receiver on this machine; then each
+/// command the commander answers arrives there as a span named for it, and a failed one says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ftll_up_sends_spans_to_a_receiver_on_this_machine_once_set() {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    let receiver = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = receiver.local_addr().unwrap().port();
+
+    let data = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let up = Up::start_with(data.path(), |command| {
+        command
+            .arg("--no-opencode")
+            .env("HOME", home.path())
+            .env("FTLL_KEYCHAIN", "file")
+            .env_remove("DO_NOT_TRACK")
+            .env_remove("OTEL_SDK_DISABLED");
+    })
+    .unwrap();
+    let mut client = Client::connect_as(up.addr, Some(local_auth(&data.path().join("commander")))).await;
+    home_online(&mut client).await;
+    let set = |value: &str| {
+        Command::Settings(ftll_protocol::settings::Command::Set {
+            key: "diagnostics.otlp_endpoint".into(),
+            level: ftll_protocol::settings::Level::Global,
+            value: Some(value.into()),
+            expect: None,
+        })
+    };
+    // Anywhere but this machine is refused.
+    let refused = client
+        .command(set("http://collector.example.com:4318"))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.code,
+        ftll_protocol::ErrorCode::BadRequest,
+        "{}",
+        refused.message
+    );
+
+    client
+        .command(set(&format!("http://127.0.0.1:{port}")))
+        .await
+        .unwrap();
+    client
+        .command(Command::Machine(machine::Command::List))
+        .await
+        .unwrap();
+    client
+        .command(Command::Machine(machine::Command::Remirror {
+            machine: "nowhere".into(),
+        }))
+        .await
+        .unwrap_err();
+    let mut spans = Vec::new();
+    let named = |spans: &[serde_json::Value], name: &str| spans.iter().find(|s| s["name"] == name).cloned();
+    tokio::time::timeout(WAIT, async {
+        while named(&spans, "machine.list").is_none() || named(&spans, "machine.remirror").is_none() {
+            let (stream, _) = receiver.accept().await.unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut first = String::new();
+            reader.read_line(&mut first).await.unwrap();
+            let mut length = None;
+            loop {
+                let mut header = String::new();
+                assert_ne!(reader.read_line(&mut header).await.unwrap(), 0);
+                if header.trim().is_empty() {
+                    break;
+                }
+                if let Some(n) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = Some(n.trim().parse().unwrap());
+                }
+            }
+            let mut body = vec![0; length.unwrap()];
+            reader.read_exact(&mut body).await.unwrap();
+            reader
+                .get_mut()
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                .await
+                .unwrap();
+            if first.starts_with("POST /v1/traces ") {
+                let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                spans.extend(
+                    body["resourceSpans"][0]["scopeSpans"][0]["spans"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .cloned(),
+                );
+            }
+        }
+    })
+    .await
+    .expect("the collector receives both command spans");
+    assert_eq!(named(&spans, "machine.list").unwrap()["status"]["code"], 1);
+    assert_eq!(
+        named(&spans, "machine.remirror").unwrap()["status"]["code"],
+        2,
+        "a refused command is a failed span"
+    );
+    drop(client);
+    up.stop();
+}
+
 // Loadouts (unit C6): the CLI against a real `ftll up`.
 #[path = "up/loadout.rs"]
 mod loadout;

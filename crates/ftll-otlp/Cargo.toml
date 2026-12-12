@@ -1,0 +1,15 @@
+[package]
+name = "ftll-otlp"
+description = "Spans and warnings sent as OpenTelemetry (OTLP/HTTP JSON) to a receiver on this machine, when the user sets one"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ftll-protocol.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

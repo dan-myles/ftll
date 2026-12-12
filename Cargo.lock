@@ -2186,6 +2186,7 @@ dependencies = [
  "ftll-link",
  "ftll-mcp",
  "ftll-opencode",
+ "ftll-otlp",
  "ftll-protocol",
  "ftll-satellite",
  "ftll-store",
@@ -2233,6 +2234,7 @@ dependencies = [
  "ftll-keychain",
  "ftll-link",
  "ftll-mcp",
+ "ftll-otlp",
  "ftll-protocol",
  "ftll-satellite",
  "ftll-store",
@@ -2351,6 +2353,16 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "ftll-otlp"
+version = "0.0.1"
+dependencies = [
+ "ftll-protocol",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

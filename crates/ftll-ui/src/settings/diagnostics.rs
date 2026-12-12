@@ -1,6 +1,7 @@
 //! Settings, Diagnostics (N3/S5): what `ftll doctor` finds on each machine, asked of the
 //! commander (`machine.diagnose`), which has the machine run its own doctor; and what FTLL sends
-//! anywhere, which is nothing.
+//! anywhere, which is nothing, unless the user points the commander's OpenTelemetry export at a
+//! receiver on its own machine (`diagnostics.otlp_endpoint`, drawn by the schema).
 //!
 //! Opening the page checks every machine that is online. A machine's findings are its latest
 //! answer; "Check again" asks once more, and a second press while one is out does nothing.
@@ -317,8 +318,9 @@ fn machine_card(s: &State, th: &Theme, machine: &MachineId, online: bool) -> El 
     card(th, &crate::machines::name_of(s, machine), rows)
 }
 
-/// The page's cards: a card of findings per machine, then what FTLL sends.
-pub fn page(s: &State, th: &Theme) -> Vec<El> {
+/// The page's cards: a card of findings per machine, what FTLL sends, then `export`, the
+/// OpenTelemetry setting the schema draws.
+pub fn page(s: &State, th: &Theme, export: Vec<El>) -> Vec<El> {
     let mut out: Vec<El> = machines(s)
         .into_iter()
         .map(|(machine, online)| machine_card(s, th, &machine, online))
@@ -333,16 +335,17 @@ pub fn page(s: &State, th: &Theme) -> Vec<El> {
                 .px(space::X5)
                 .py(space::X4)
                 .gap(space::X1)
-                .child(text::line(th, "FTLL sends nothing about how you use it", text::UI_STRONG).color(th.ink))
+                .child(text::line(th, "Local export is off by default", text::UI_STRONG).color(th.ink))
                 .child(
                     text::para(
                         th,
-                        "No usage data, crash reports or traces leave your machines, so there is nothing to turn off.",
+                        "FTLL has no hosted telemetry. DO_NOT_TRACK=1 or OTEL_SDK_DISABLED=true on the commander disables local export too.",
                         text::UI,
                     )
                     .color(th.ink3),
                 ),
         ],
     ));
+    out.extend(export);
     out
 }

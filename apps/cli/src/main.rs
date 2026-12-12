@@ -203,6 +203,16 @@ fn main() -> ExitCode {
     }
 }
 
+/// Both ways of running a commander use the same export settings. RUST_LOG only filters stdout.
+fn commander_tracing() {
+    use tracing_subscriber::prelude::*;
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_filter(filter))
+        .with(ftll_otlp::layer())
+        .init();
+}
+
 fn up_role(args: Vec<String>) -> ExitCode {
     let mut config = match up::config(args) {
         Ok(config) => config,
@@ -211,8 +221,7 @@ fn up_role(args: Vec<String>) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+    commander_tracing();
     service::rotate::spawn();
     shell_path::find_opencode(&mut config.satellite.opencode);
     // Diagnostics (N3/S5)
@@ -310,8 +319,7 @@ fn commander(args: Vec<String>) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+    commander_tracing();
     service::rotate::spawn();
     match run_commander(config) {
         Ok(()) => ExitCode::SUCCESS,

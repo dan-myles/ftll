@@ -97,6 +97,7 @@ crates/ftll-commander the commander role: the machine registry, a mirror of ever
 crates/ftll-store     the event log, its projections and receipts, per-subject migrations
 crates/ftll-keychain  device tokens in the macOS Keychain, the Secret Service, or a private file
 crates/ftll-mcp       FTLL's MCP server: agent tools' schemas, their registry, the loopback endpoint, coverage
+crates/ftll-otlp      OpenTelemetry (OTLP/HTTP JSON) to a receiver on this machine, only when the user sets one
 crates/ftll-testkit   test helpers: scripted backend, test client, a Fleet of a commander and satellites
 crates/ftll-backend   the interface agent backends implement
 crates/ftll-opencode  OpenCode as a backend

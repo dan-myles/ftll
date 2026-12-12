@@ -78,8 +78,44 @@ async fn send(link: &Link, id: &RequestId, command: &Command) -> Sent {
     }
 }
 
-/// Answers one command from a client.
+/// Answers one command from a client. While OpenTelemetry export is on (N3/S5), as a span named
+/// for the command (`thread.create`), marked failed when it fails.
 pub async fn command(
+    commander: &Arc<Commander>,
+    id: RequestId,
+    command: Command,
+    delivery: Delivery,
+) -> Result<Reply, RpcError> {
+    if !ftll_otlp::enabled() {
+        return answer(commander, id, command, delivery).await;
+    }
+    use tracing::Instrument;
+    // The tagged enum writes the wire name first. Stop at the end of the prefix, even for a
+    // multi-megabyte file write. Only the name goes into the span.
+    let mut prefix = [0u8; 128];
+    let _ = serde_json::to_writer(&mut prefix[..], &command);
+    let name = prefix
+        .strip_prefix(br#"{"command":""#)
+        .and_then(|rest| rest.iter().position(|&byte| byte == b'"').map(|end| &rest[..end]))
+        .and_then(|name| std::str::from_utf8(name).ok())
+        .unwrap_or("command");
+    let span = tracing::info_span!(
+        "command",
+        otel.name = name,
+        otel.status_code = tracing::field::Empty,
+        error = tracing::field::Empty,
+    );
+    let outcome = answer(commander, id, command, delivery)
+        .instrument(span.clone())
+        .await;
+    if let Err(error) = &outcome {
+        span.record("otel.status_code", "ERROR");
+        span.record("error", tracing::field::debug(error.code));
+    }
+    outcome
+}
+
+async fn answer(
     commander: &Arc<Commander>,
     id: RequestId,
     command: Command,

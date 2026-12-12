@@ -15,6 +15,7 @@ ftll-keychain.workspace = true
 ftll-link.workspace = true
 ftll-mcp.workspace = true
 ftll-opencode.workspace = true
+ftll-otlp.workspace = true
 ftll-protocol.workspace = true
 ftll-satellite.workspace = true
 jiff.workspace = true

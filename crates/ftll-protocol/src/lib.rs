@@ -217,7 +217,8 @@ use serde::{Deserialize, Serialize};
 /// `worktrees.cleanup_archived_days` setting.
 /// 65: N1, thread groups: `thread.group_set` (command and event) and `Thread::group`.
 /// 66: diagnostics (N3/S5): `machine.diagnose` and its `Diagnosis`; settings page `diagnostics`.
-pub const PROTOCOL_VERSION: u32 = 66;
+/// 67: optional local OpenTelemetry export (`diagnostics.otlp_endpoint`).
+pub const PROTOCOL_VERSION: u32 = 67;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

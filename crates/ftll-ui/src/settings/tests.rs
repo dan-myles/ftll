@@ -1113,3 +1113,32 @@ fn diagnostics_checks_each_online_machine_once_and_shows_what_doctor_found() {
     rt.update(|s: &mut State, _| s.diagnose("this-mac".into()));
     assert_eq!(asked(&recorder, "this-mac"), 4, "one check at a time");
 }
+
+#[test]
+fn diagnostics_saves_a_local_receiver_and_reset_stops_export() {
+    let (mut rt, recorder, _) = runtime_sized(fleet, (1280.0, 1600.0));
+    rt.update(|s: &mut State, _| s.open_settings_page(Page::Diagnostics));
+    step(&mut rt);
+    let (get, _) = recorder.find(|c| matches!(c, Command::Settings(settings::Command::Get)));
+    values(&mut rt, get, Values::default());
+    let key = "diagnostics.otlp_endpoint";
+    let endpoint = "http://127.0.0.1:4318";
+    rt.click("field-diagnostics.otlp_endpoint");
+    rt.paste(endpoint);
+    step(&mut rt);
+    press(&mut rt, "save-diagnostics.otlp_endpoint");
+    let (request, command) = recorder.last();
+    assert!(matches!(command, Command::Settings(settings::Command::Set {
+        key: name, level: Level::Global, value: Some(value), ..
+    }) if name == key && value == endpoint));
+    let mut saved = Values::default();
+    saved.put(key, Level::Global, Some(endpoint.into()));
+    saved.rev = 1;
+    values(&mut rt, request, saved);
+    press(&mut rt, "reset-diagnostics.otlp_endpoint");
+    assert!(
+        matches!(recorder.last().1, Command::Settings(settings::Command::Set {
+        key: name, level: Level::Global, value: None, expect: Some(1)
+    }) if name == key)
+    );
+}
