@@ -185,6 +185,8 @@ pub async fn listen_and_serve(
     network: &network::Settings,
     listening: impl FnOnce(SocketAddr),
 ) -> std::io::Result<()> {
+    // Self-update (U6): the build every link's welcome announces, found beside binding (Q2).
+    ftll_link::build::warm();
     // Dogfood follow-ups (F3): `--listen` when given, else what the app chose last.
     let dir = commander.read(|core| core.dir().to_path_buf()).await;
     let (listen, fixed) = reach::at_start(&dir, listen);

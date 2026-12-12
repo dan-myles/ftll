@@ -85,6 +85,8 @@ pub fn config(args: Vec<String>) -> std::io::Result<Up> {
 /// Runs the commander and the home satellite until either stops. `listening` is told the
 /// commander's address once it is bound, before the satellite starts its agents.
 pub async fn run(mut up: Up, listening: impl FnOnce(SocketAddr)) -> std::io::Result<()> {
+    // The build both halves announce on their first link, found while the commander opens.
+    ftll_link::build::warm();
     std::fs::create_dir_all(&up.parent)?;
     ftll_satellite::layout::adopt(&up.parent)?;
     // After `adopt`, so a data folder from before the commander keeps its machine's name.

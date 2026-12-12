@@ -2296,6 +2296,7 @@ dependencies = [
 name = "ftll-link"
 version = "0.0.1"
 dependencies = [
+ "aws-lc-rs",
  "ftll-protocol",
  "getrandom 0.3.4",
  "iroh",

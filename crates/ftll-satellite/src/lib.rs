@@ -119,6 +119,8 @@ pub async fn run_via<D: ftll_link::Dialer + 'static>(
     uplink: Option<D>,
 ) -> std::io::Result<()> {
     config.settle_machine()?;
+    // Self-update (U6): the build this satellite announces, found beside starting up (Q2).
+    ftll_link::build::warm();
     // Agent tools: the endpoint is bound first, so OpenCode starts configured with it.
     let (tools, endpoint) = ftll_mcp::http::bind().await?;
     // Executor: so is the tunnel, which both servers find through their environment.

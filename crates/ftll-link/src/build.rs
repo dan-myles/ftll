@@ -5,7 +5,7 @@
 use std::io::Read;
 use std::sync::OnceLock;
 
-use sha2::{Digest, Sha256};
+use aws_lc_rs::digest::{Context, SHA256};
 
 /// The package version every FTLL binary carries.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -21,11 +21,28 @@ pub fn digest() -> Option<&'static str> {
         .as_deref()
 }
 
-/// A file's SHA-256, hex. Blocking: it reads the whole file.
+/// Starts finding [`software`] on a thread of its own, so the first link that announces it
+/// doesn't wait on an async worker while the binary is read (Q2). Called as a process starts.
+pub fn warm() {
+    if DIGEST_STARTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("ftll-build-digest".into())
+        .spawn(|| {
+            software();
+        });
+}
+
+static DIGEST_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A file's SHA-256, hex. Blocking: it reads the whole file. AWS-LC's SHA-256 uses the CPU's
+/// SHA instructions (`sha2` 0.10 uses them on aarch64 only with its `asm` feature): a 120 MB
+/// binary in about 60 ms, not 230 (Q2).
 pub fn file_digest(path: &std::path::Path) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut chunk = vec![0u8; 256 * 1024];
+    let mut hasher = Context::new(&SHA256);
+    let mut chunk = vec![0u8; 1024 * 1024];
     loop {
         let read = file.read(&mut chunk)?;
         if read == 0 {
@@ -33,7 +50,12 @@ pub fn file_digest(path: &std::path::Path) -> std::io::Result<String> {
         }
         hasher.update(&chunk[..read]);
     }
-    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hasher
+        .finish()
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 /// What this build announces: `ftll 0.1.0 (build 1a2b3c4d5e6f)`, the build its binary's digest.
@@ -60,5 +82,28 @@ mod tests {
             "a build from before builds were named"
         );
         assert!(software().starts_with("ftll "));
+    }
+
+    /// A file's digest is its SHA-256, as an update's blob is named: FIPS 180-2's "abc" vector,
+    /// and a file read in more than one chunk against the same bytes hashed at once.
+    #[test]
+    fn a_file_digest_is_its_sha256() {
+        let dir = std::env::temp_dir().join(format!("ftll-build-digest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let abc = dir.join("abc");
+        std::fs::write(&abc, b"abc").unwrap();
+        assert_eq!(
+            file_digest(&abc).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let big: Vec<u8> = (0..3 * 1024 * 1024 + 7)
+            .map(|i: u32| (i * 31 % 251) as u8)
+            .collect();
+        let path = dir.join("big");
+        std::fs::write(&path, &big).unwrap();
+        let whole = aws_lc_rs::digest::digest(&SHA256, &big);
+        let hex: String = whole.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(file_digest(&path).unwrap(), hex);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -307,6 +307,8 @@ fn ftll_up_starts_quickly_and_rests_small() {
                 "--data-dir",
             ])
             .arg(data.path())
+            // Never a person's real keychain.
+            .env(ftll_testkit::fleet::KEYCHAIN.0, ftll_testkit::fleet::KEYCHAIN.1)
             .env("RUST_LOG", "warn");
         let started = Instant::now();
         let (mut child, addr) = spawn(command, UP_LISTENING, "ftll up").unwrap();
@@ -344,6 +346,19 @@ fn ftll_up_starts_quickly_and_rests_small() {
         best(&ready) < Duration::from_millis(500),
         "ftll up took {:?} to be ready",
         best(&ready)
+    );
+    // Its satellite joins its commander in memory, in about 15 ms. Hashing the binary in software
+    // for the build both announce (U6) took 250 ms of it, before the satellite dialed (Q2).
+    let joined = listening
+        .iter()
+        .zip(&ready)
+        .map(|(listening, ready)| ready.saturating_sub(*listening))
+        .min()
+        .unwrap();
+    emit("up.joined_ms", json!(ms(joined)));
+    assert!(
+        joined < Duration::from_millis(150),
+        "ftll up's satellite took {joined:?} to join its commander"
     );
 }
 
