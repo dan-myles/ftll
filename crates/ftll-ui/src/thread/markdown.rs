@@ -455,6 +455,26 @@ pub fn message(
     out
 }
 
+/// Estimate a display formula's height in lines of prose. A short sum with limits can
+/// be taller than a long equation. Let wrapped or multiline source take any extra room.
+fn math_height(th: &Theme, source: &str) -> f32 {
+    let has = |ops: &[&str]| ops.iter().any(|op| source.contains(op));
+    let line = th.text(text::READ).line_height;
+    if has(&[r"\sum", r"\prod", r"\bigcup", r"\bigcap"]) && source.contains('_') {
+        2.5 * line + space::X1
+    } else if has(&[r"\begin{", r"\int", r"\binom"])
+        || (source.contains(r"\left") && source.contains(r"\frac"))
+    {
+        2.0 * line + space::X1
+    } else if has(&[r"\frac", r"\dfrac"]) {
+        2.0 * line
+    } else if has(&[r"\lim", r"\sqrt"]) {
+        1.5 * line
+    } else {
+        line
+    }
+}
+
 /// A fenced code block with its language and a Copy button.
 fn code_card(th: &Theme, card: El, frame: &CodeFrame<'_>, originals: &Originals) -> El {
     // A block with a line cut for drawing copies as written.
@@ -462,13 +482,29 @@ fn code_card(th: &Theme, card: El, frame: &CodeFrame<'_>, originals: &Originals)
         Some(Some(original)) => original.clone(),
         _ => frame.source.to_owned(),
     };
-    let language = frame.language.unwrap_or("text").to_owned();
     let copy = theme::parts::icon_button_at(th, &theme::icon::COPY, "Copy code", size::CHIP)
         .key("copy")
         .on_press_tx(move |s: &mut State, tx: &mut Tx| {
             tx.copy(source.clone());
             s.transcript.toast = Some("Copied code".into());
         });
+    // Rune shows the source until display math renders, or permanently if it fails.
+    // Keep Copy beside the source so its header doesn't push the next paragraph down.
+    let card = card
+        .fill(rune::Color::TRANSPARENT)
+        .border(0.0, rune::Color::TRANSPARENT);
+    if !frame.open && rune_kit::math::is_math_fence(frame.language) {
+        return row()
+            .key(format!("code-{}", frame.index))
+            .w_full()
+            .min_h(math_height(th, frame.source))
+            .center_y()
+            .radius(radius::CONTROL)
+            .fill(th.well)
+            .child(card.py(0.0).shrink())
+            .child(copy.mr(space::X1));
+    }
+    let language = frame.language.unwrap_or("text").to_owned();
     // One frame: the language and Copy on a quiet strip at its top, the code under a hairline.
     col()
         .key(format!("code-{}", frame.index))
@@ -488,10 +524,7 @@ fn code_card(th: &Theme, card: El, frame: &CodeFrame<'_>, originals: &Originals)
                 .child(text::line(th, language, text::FIGURE).color(th.ink3).grow(1.0))
                 .child(copy),
         )
-        .child(
-            card.fill(rune::Color::TRANSPARENT)
-                .border(0.0, rune::Color::TRANSPARENT),
-        )
+        .child(card)
 }
 
 impl State {

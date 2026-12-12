@@ -366,15 +366,20 @@ fn subagent(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
         .key(format!("item-{}", item.id))
         .w_full()
         .px(space::X4)
-        .py(space::X2)
-        .gap(space::X2);
-    let mut card = glass::card(th, card).child(header);
+        .py(space::X2);
+    // Grow the prompt's slot above the result, including the gap. Clear the prompt
+    // as the slot closes so the moving result never passes through fading text.
+    let mut card = glass::card(th, card)
+        .growth(rune::GrowthSpec::default())
+        .child(header);
     if open && !prompt.is_empty() {
-        card = card.child(
+        card = card.child(motion::screen(
             text::para(th, prompt.clone(), text::UI)
                 .key("subagent-prompt")
+                .fold_glide(motion::SNAP)
+                .pt(space::X2)
                 .color(th.ink2),
-        );
+        ));
     }
     // An open card shows its work below it: its result is left out only when one of those
     // replies already says it.
@@ -389,7 +394,7 @@ fn subagent(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
             col()
                 .key("subagent-result")
                 .w_full()
-                .pb(space::X2)
+                .py(space::X2)
                 .child(markdown::view(th, result, false, None)),
         );
     }

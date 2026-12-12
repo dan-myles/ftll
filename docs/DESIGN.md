@@ -1374,6 +1374,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Sidebar rows | a new title (the agent naming a thread, a rename) cross-fades in place; status words cross-fade, new rows rise in, settled and snoozed rows fade as the rest close up, reorders slide, the section counts and the rail's Inbox count roll | `sidebar::list::row` (enter), `threads::row_for` (swap), `motion::count` |
 | Inbox | decisions arrive and leave, the count rolls; the next decision replaces the answered one in place, at once | beats on `Queue`, the same rows, `queue::view::decision` (replace) |
 | Transcript | tool calls and replies arrive (growth rows open), writing and thinking cross-fade | beats on `ItemUpserted`, `thread::live` (swap) |
+| Subagent card | When a card keeps its result visible, the result follows the prompt as it unfolds. The prompt clears as its slot closes so the two lines never cross. The space between them folds with the prompt. | `thread::items::subagent`, `fold_glide` on `SNAP` |
 | Approvals | the card rises into place; answered, it fades where it stood as its one line fades in | `motion::rise`, `approvals::card::settled` (swap) |
 | Composer | send, queue and steer cross-fade their glyph; stop arrives beside send with a run and leaves with it | `parts::send_disc`, `composer::pickers` |
 | Main column | Settings, Machines, a swarm, the Inbox and a thread replace each other as screens; each Settings page too. The thread's bar names another thread at once, and cross-fades a new title of the open one | `app::view`, `settings::view`, `thread::bar` |
@@ -1394,7 +1395,7 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | New project and Publish (N1) | GitHub's answers are beats (`motion::ui_beat`): whose account fills in after "Under", which stays put (the value is a screen of its own, so "Checking…" never shows through the choice); Publish's form and its published result are screens, the sheet resizing around them; a refusal rises in | `create::view` (screen, enter), `motion-publish` |
 | Read aloud (N2) | Read aloud and Stop cross-fade their glyph in place, as any icon button does when it changes what it does (`parts::icon_button_at`); a reading ending gives Stop back to Read aloud as motion, though no input caused it. Dictate has no state of its own: the system runs dictation | `speech` |
 | Quote (N2) | the toolbar over a settled selection floats in as a menu does (`FLOAT_IN`) and out when let go; the chip it leaves joins the composer's | `thread::quote` |
-| Diagrams and math (N2) | a Mermaid diagram draws with its message, in place. Display math lands at once when its off-thread render finishes (a follow-up, below) | |
+| Diagrams and math (N2) | A Mermaid diagram draws with its message. While a display formula renders, its TeX and Copy share a row that reserves space for the notation. A sum with limits gets more room than an ordinary equation. If rendering fails, the source stays readable and selectable. | `thread::markdown::code_card`, `math_height` |
 | Right panel | its tabs' pill slides as the swarm's does | `parts::panel_tabs` |
 | Palette, menus, sheets | unchanged: `FLOAT_IN` and `FLOAT_OUT` already speak the language | |
 | Onboarding | a step is a screen: the new one rises 16 pt on `GLIDE`, the old one goes at once (a fade let two pages of text show through each other); the ledger's lit row is one shape that slides down to the next step (`matched`); a step's second line cross-fades from what it is doing to what it found | `motion::stage_in`, `onboarding::view::ledger` |
@@ -1427,12 +1428,10 @@ outside the workspace, both revs alike: an inserted virtual row moves the rows u
 one frame; a fold (a 20 pt head arriving above the answer as three 40 pt rows leave) sends the
 answer 13.5 pt the wrong way first; a child pinned to a shrinking growth row's foot glides (7.5 pt
 largest step). A Rune bump fixes neither of the first two; they need a change in Rune.
-- **Display math arrives as its source first** (rune-kit): until its off-thread render finishes,
-  a `$$` block draws as a TeX code card, then the formula takes its place and the paragraph under
-  it moves up about 20 pt in one frame (cold, the render can take several frames). Asking for
-  motion doesn't help: the reflow is inside the markdown's own layout, and it would animate a
-  thread opening. It needs rune-kit to hold the formula's room while it renders (an estimate from
-  the source, or the cached size), or to grow the block from the card to the formula.
+- **Display math** uses an estimate until rune-kit returns the bitmap. In the diagrams scene
+  the next paragraph shifts 1 pt, down from 21 pt. Long source that wraps across several
+  lines and unusually tall formulas can still move the paragraph. The estimate is a minimum
+  so it never hides source text.
 - **Board lanes.** The Board lists tasks (H3); a task changing status slides within the list. A
   lane view, when it comes, should move a card between lanes with `matched` (move).
 
@@ -1449,7 +1448,9 @@ largest step). A Rune bump fixes neither of the first two; they need a change in
   steps (pixel marks, live dither, status verbs), which carry `MotionIntent::STEP`/`CUT` or are
   allowed with their reason.
 - `the_common_moments_spring_without_snapping`: the palette, the right panel, the sidebar folding,
-  Settings, the Inbox and Threads views, opening a thread, the model picker, a row's menu, a
+  Settings, the Inbox and Threads views, opening a thread, the model picker, a row's menu,
+  the group dialog, tool output, reasoning, subagent cards, Markdown details, Find,
+  attachments, switching between Queue and Steer, a
   swarm's Threads tab, For me against All activity, an image zoomed, Snooze until…, and the
   Pull requests tabs, filter, merge method, merge and close cards and another pull request, the
   Quote toolbar and chip, New project and Publish sending, refused, published and finding whose

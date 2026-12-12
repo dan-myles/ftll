@@ -518,8 +518,45 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
                 s.open_thread(id)
             }
         }),
-        ("streaming", "model-picker", |s, _| s.open_model_picker()),
+        ("streaming", "model-picker", |s, _| {
+            if s.composer.picker.take().is_none() {
+                s.open_model_picker()
+            }
+        }),
+        ("sidebar-groups", "group-dialog", |s, _| {
+            if s.organize.dialog() {
+                s.close_organize();
+            } else {
+                s.ask_group("t-stream".into());
+            }
+        }),
+        ("tools", "tool-output", |s, _| s.toggle("tool-t6")),
+        ("reasoning", "reasoning", |s, _| s.toggle("reasoning-r1b")),
+        ("subagent", "subagent", |s, _| s.toggle("subagent-s1")),
+        ("markdown", "details", |s, _| s.toggle("details-a1-1")),
+        ("streaming", "find", |s, _| {
+            if s.transcript.find.is_some() {
+                s.close_find()
+            } else {
+                s.open_find()
+            }
+        }),
+        ("composer-idle", "attachment", |s, _| {
+            if s.composer.attachments.is_empty() {
+                s.composer
+                    .attachments
+                    .push(crate::composer::Pending::path(1, "docs".into()));
+            } else {
+                s.remove_attachment(1)
+            }
+        }),
+        ("composer-queue", "queue-steer", |s, _| {
+            s.composer.prefs.follow_up = s.composer.prefs.follow_up.other();
+        }),
         ("sidebar", "menu", |s, _| {
+            if s.sidebar.menu.take().is_some() {
+                return;
+            }
             let id = s.store.shell.threads[1].id.clone();
             s.sidebar.menu = Some(crate::sidebar::MenuState::new(
                 crate::sidebar::Target::Thread(id.clone()),

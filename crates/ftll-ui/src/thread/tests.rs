@@ -1722,6 +1722,44 @@ fn a_mermaid_fence_draws_as_a_diagram_and_math_replaces_its_source_once_rendered
     assert!(rt.find("math").is_some(), "the rendered formula took its place");
 }
 
+/// Distinct sources keep this a cold render even if another test has drawn the diagrams scene.
+#[test]
+fn a_display_formula_keeps_the_next_paragraph_in_place_as_it_renders() {
+    for tex in [r"E = m c^2", r"\sum_{j=1}^k j", r"\frac{a+b}{c+d}"] {
+        let mut state = State::default();
+        let invalid = r"\frac{unfinished";
+        let reply = format!("Before\n\n$$\n{tex}\n$$\n\nAfter\n\n$$\n{invalid}\n$$");
+        scenes::Script::default()
+            .run("r", ftll_protocol::RunStatus::Completed)
+            .item("a", ItemStatus::Completed, scenes::reply(&reply))
+            .apply(&mut state, "Display math");
+        let mut rt = runtime_with(state);
+        // Measure within the reply so scrolling the whole transcript doesn't count as reflow.
+        let spacing = |rt: &Runtime<State>| {
+            let elements = rt.elements();
+            let y = |line: &str| {
+                elements
+                    .iter()
+                    .find(|e| e.text.as_deref() == Some(line))
+                    .unwrap()
+                    .rect[1]
+            };
+            y("After") - y("Before")
+        };
+        let initial = spacing(&rt);
+        assert!(text_shown(&rt, tex), "the first frame shows the source");
+        let limit = Instant::now() + std::time::Duration::from_secs(60);
+        while rt.find("math").is_none() {
+            assert!(Instant::now() < limit, "rendering {tex}");
+            std::thread::yield_now();
+            step(&mut rt);
+        }
+        let shift = spacing(&rt) - initial;
+        assert!(shift.abs() < 8.0, "{tex} shifted the paragraph {shift} pt");
+        assert_eq!(copy_code_block(&mut rt, 0), invalid);
+    }
+}
+
 // N2: cite a selection
 #[test]
 fn a_settled_selection_offers_quote_which_brings_it_to_the_composer() {
