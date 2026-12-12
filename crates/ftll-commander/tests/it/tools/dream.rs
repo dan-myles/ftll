@@ -332,7 +332,8 @@ async fn a_dream_hears_which_memory_cites_code_that_is_gone() {
         &mut app,
         &project,
         "facts/auth.md",
-        "Sessions live in `src/auth/session.rs`; logins in src/auth/login.rs:12. See facts/build.md.\n",
+        "Sessions live in `src/auth/session.rs`; logins in src/auth/login.rs:12. See facts/build.md.\n\
+         Check `src/auth/session.rs::Session` and `src/auth/session.rs::Sess`. Ignore `module::Name`.\n",
         0,
     )
     .await;
@@ -376,7 +377,7 @@ async fn a_dream_hears_which_memory_cites_code_that_is_gone() {
         page["drift"],
         json!([
             { "file": "MEMORY.md", "missing": ["src/router.ts"] },
-            { "file": "facts/auth.md", "missing": ["src/auth/login.rs"] },
+            { "file": "facts/auth.md", "missing": ["src/auth/login.rs", "src/auth/session.rs::Sess"] },
         ]),
         "{inputs}"
     );

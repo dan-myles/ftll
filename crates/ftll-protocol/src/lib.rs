@@ -229,7 +229,8 @@ use serde::{Deserialize, Serialize};
 /// 73: N3, private Inbox requests and the admin-only `tool.secret_answer` command.
 /// 74: N3, usage by model, the Usage settings page and custom prices.
 /// 75: N1, move a conversation to a new project session with `thread.move_project`.
-pub const PROTOCOL_VERSION: u32 = 75;
+/// 76: `files.exist` can check a cited identifier in a file and report inconclusive checks.
+pub const PROTOCOL_VERSION: u32 = 76;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

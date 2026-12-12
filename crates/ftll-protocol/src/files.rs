@@ -37,8 +37,24 @@ pub const MAX_GREP_LINE: usize = 400;
 /// The longest search query.
 pub const MAX_QUERY: usize = 1_000;
 // Dreaming: code drift (N3/S5)
-/// Paths one `files.exist` asks about, at most.
+/// Citations one `files.exist` asks about, at most.
 pub const MAX_EXIST: usize = 500;
+
+/// Memory can cite a path alone or a particular identifier at that path.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Citation {
+    Path(String),
+    Symbol { path: String, name: String },
+}
+
+impl Citation {
+    pub fn path(&self) -> &str {
+        match self {
+            Self::Path(path) | Self::Symbol { path, .. } => path,
+        }
+    }
+}
 
 /// Where a request works: a thread's checkout (its worktree, or its project's folder), or a
 /// project's folder on the machine that holds it.
@@ -218,10 +234,10 @@ pub enum Command {
         line: Option<u32>,
     },
     // Dreaming: code drift (N3/S5)
-    /// Which of `paths` (relative to the scope's folder, at most [`MAX_EXIST`]) aren't there.
-    /// Refuses paths outside the folder or an inconclusive check. Replies [`Reply::Missing`].
+    /// Which citations (relative to the scope's folder, at most [`MAX_EXIST`]) aren't there.
+    /// Refuses paths outside the folder. Replies [`Reply::Missing`].
     #[serde(rename = "files.exist")]
-    Exist { scope: Scope, paths: Vec<String> },
+    Exist { scope: Scope, paths: Vec<Citation> },
 }
 
 impl Command {
@@ -270,9 +286,14 @@ pub enum Reply {
     #[serde(rename = "files.editors")]
     Editors { editors: Vec<Editor> },
     // Dreaming: code drift (N3/S5)
-    /// The answer to [`Command::Exist`]: the paths that aren't there, in the order asked.
+    /// Missing paths or identifiers in request order. Unreadable, binary and oversized
+    /// files count as unchecked for identifiers, never as evidence of a missing name.
     #[serde(rename = "files.missing")]
-    Missing { missing: Vec<String> },
+    Missing {
+        missing: Vec<Citation>,
+        #[serde(default)]
+        unchecked: usize,
+    },
 }
 
 #[cfg(test)]

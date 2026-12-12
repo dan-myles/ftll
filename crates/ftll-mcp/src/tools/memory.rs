@@ -19,9 +19,9 @@ with the `expected_revision` you last read (0 for a new file; optional for `appe
 earlier revision; `propose_habit` (a behavioural rule that waits on probation until the user promotes \
 it); `keep_habit` and `dismiss_habit` (orchestrator only); `open_request` (record something the user \
 asked for; only the user closes it). A swarm's dream worker also has `dream_inputs` (the next page of journal \
-entries and activity since the last dream; the first page also lists `drift`, memory files citing paths gone \
-from the repo) and `dream_finish` (once, at the end: a `summary`, and `tasks` and \
-`habits` it proposes for the user to accept).",
+entries and activity since the last dream; the first page also lists `drift`, memory files citing missing paths \
+or identifiers) and `dream_finish` (once, at the end, with a `summary` and proposed `tasks` and `habits`). \
+To cite an identifier, put `src/file.rs::Name` in backticks.",
     schema,
 };
 

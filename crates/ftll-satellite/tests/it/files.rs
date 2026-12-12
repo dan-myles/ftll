@@ -258,19 +258,53 @@ async fn paths_stay_inside_the_folder_and_a_stale_save_is_refused() {
         );
 
         // Dreaming: code drift (N3/S5). What memory cites is there only inside the folder.
+        use files::Citation;
         let exist = |paths: &[&str]| files::Command::Exist {
             scope: scope.clone(),
-            paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+            paths: paths.iter().map(|p| Citation::Path((*p).to_owned())).collect(),
         };
-        let files::Reply::Missing { missing } = files(
+        let files::Reply::Missing {
+            missing,
+            unchecked: 0,
+        } = files(
             &mut client,
             exist(&["src/main.rs", "src/gone.rs", "inner/main.rs"]),
         )
         .await
-        .unwrap() else {
+        .unwrap()
+        else {
             panic!("missing paths")
         };
-        assert_eq!(missing, ["src/gone.rs"]);
+        assert_eq!(missing, [Citation::Path("src/gone.rs".into())]);
+        std::fs::File::create(root.join("large.rs"))
+            .unwrap()
+            .set_len(files::MAX_GREP_FILE + 1)
+            .unwrap();
+        let symbol = |path: &str, name: &str| Citation::Symbol {
+            path: path.into(),
+            name: name.into(),
+        };
+        let reply = files(
+            &mut client,
+            files::Command::Exist {
+                scope: scope.clone(),
+                paths: vec![
+                    symbol("src/main.rs", "main"),
+                    symbol("inner/main.rs", "mai"),
+                    symbol("blob.bin", "missing"),
+                    symbol("large.rs", "missing"),
+                ],
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            reply,
+            files::Reply::Missing {
+                missing: vec![symbol("inner/main.rs", "mai")],
+                unchecked: 2,
+            }
+        );
         for outside in ["../outside/secret.txt", "escape/secret.txt", "/etc/hosts"] {
             let error = files(&mut client, exist(&["src/gone.rs", outside]))
                 .await
@@ -284,7 +318,7 @@ async fn paths_stay_inside_the_folder_and_a_stale_save_is_refused() {
             &mut client,
             files::Command::Exist {
                 scope: scope.clone(),
-                paths: vec!["a".into(); files::MAX_EXIST + 1],
+                paths: vec![Citation::Path("a".into()); files::MAX_EXIST + 1],
             },
         )
         .await

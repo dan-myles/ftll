@@ -278,14 +278,15 @@ async fn a_dream_corrects_memory_that_cites_moved_code() {
     }
     let (_commander, _satellite, mut client, project) = start_fleet(root.path()).await;
     let layout = "# Layout\n\n- The entry point is `src/main.rs`.\n- User handlers live in `src/handlers/users.rs`.\n\
-                  - The crate is defined in `Cargo.toml`.\n";
+                  - User lookup is `src/api/users.rs::old_lookup`.\n- The crate is defined in `Cargo.toml`.\n";
     write(&mut client, &project.id, "facts/layout.md", layout).await;
     // The repository's real layout, where a person noted it, for the dream to correct with.
     write(
         &mut client,
         &project.id,
         "episodic/2026-12-12.md",
-        "# 2026-12-12\n\n- Moved the entry point to src/server/main.rs and the user handlers to src/api/users.rs.\n",
+        "# 2026-12-12\n\n- Moved the entry point to src/server/main.rs and the user handlers to src/api/users.rs.\n\
+         - Renamed old_lookup to list in src/api/users.rs.\n",
     )
     .await;
 
@@ -317,16 +318,21 @@ async fn a_dream_corrects_memory_that_cites_moved_code() {
         panic!("the layout fact")
     };
     println!("facts/layout.md at revision {revision}:\n{text}");
-    let cited = citations(&text);
+    let references = citations(&text);
+    let cited: Vec<_> = references.iter().map(|c| c.path()).collect();
+    assert!(
+        !text.contains("old_lookup"),
+        "it still cites the removed name: {text}"
+    );
     assert!(revision > 1, "the dream revised facts/layout.md");
     assert!(
-        cited.iter().any(|p| p == "src/server/main.rs") && cited.iter().any(|p| p == "src/api/users.rs"),
+        cited.contains(&"src/server/main.rs") && cited.contains(&"src/api/users.rs"),
         "it cites where the code is now: {cited:?}"
     );
     assert!(
         !cited
             .iter()
-            .any(|p| p == "src/main.rs" || p == "src/handlers/users.rs"),
+            .any(|&p| p == "src/main.rs" || p == "src/handlers/users.rs"),
         "it still cites moved code, which the next dream would hear again: {cited:?}"
     );
     println!("drift: ok ({cited:?})");

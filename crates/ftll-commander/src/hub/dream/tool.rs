@@ -116,7 +116,13 @@ pub async fn inputs(ctx: &Ctx) -> Done {
         Ok((mut page, Some((machine, cited)))) => {
             let truncated = cited.truncated;
             match super::drift::check(&ctx.commander, &machine, &project, ctx.derived("drift"), cited).await {
-                Ok(drift) => super::drift::include(&mut page, drift, truncated),
+                Ok((drift, unchecked)) => {
+                    if unchecked != 0 {
+                        page["drift_unchecked"] =
+                            serde_json::Value::from(format!("Inconclusive symbol checks: {unchecked}"));
+                    }
+                    super::drift::include(&mut page, drift, truncated);
+                }
                 Err(why) => {
                     page["drift_unchecked"] =
                         serde_json::Value::from(why.chars().take(500).collect::<String>())

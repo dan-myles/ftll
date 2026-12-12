@@ -89,7 +89,7 @@ pub const COMMANDS: &[(&str, Cover)] = &[
     (
         "files.exist",
         Excluded(
-            "the commander's check of the paths memory cites, which a dream gets as `drift`; agents read files with `files`",
+            "the commander's check of the paths and identifiers memory cites, which a dream gets as `drift`; agents read files with `files`",
         ),
     ),
     (

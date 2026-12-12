@@ -1,4 +1,4 @@
-//! Code drift (N3/S5, `docs/COMMANDER.md` §3.3): memory that cites paths no longer in the repo.
+//! Code drift (N3/S5, `docs/COMMANDER.md` §3.3): missing paths and identifiers in memory citations.
 //!
 //! A dream worker's first `dream_inputs` page carries it. The commander reads what the dream may
 //! edit (`MEMORY.md`, `facts/`, `topics/`), picks out the repository paths each file cites
@@ -6,14 +6,13 @@
 //! which of them are gone (`files.exist`). The worker gets each file with its missing paths, to
 //! correct or drop those lines.
 //!
-//! Only paths are checked, not what the code says: a moved file shows, a changed function
-//! doesn't. Memory's own paths (`facts/…`) and anything absolute or with a scheme are never
-//! taken for code.
+//! Only an explicit `src/example.rs::Widget` asks for a name check. A text match anywhere
+//! in that file keeps it. Memory paths (`facts/…`), absolute paths and URLs are left out.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use ftll_protocol::files::{self, Scope};
+use ftll_protocol::files::{self, Citation, Scope};
 use ftll_protocol::hub::memory::{self as wire, Section};
 use ftll_protocol::placement::Delivery;
 use ftll_protocol::{Command, MachineId, ProjectId, Reply, RequestId};
@@ -27,17 +26,17 @@ const ROOT_FILES: &[&str] = &[
     "java", "rb", "sh", "lock", "txt", "css", "html", "sql", "c", "h", "cpp", "hpp", "zig",
 ];
 
-/// The repository paths `text` cites, each once, in the order first cited: backticked spans that
-/// look like a path, and bare words with a folder and an extension (`src/auth/session.rs`, also
+/// Paths and explicit `path::name` references, each once in citation order. Backticked spans that
+/// look like a path count, as do bare words with a folder and an extension (`src/auth/session.rs`, also
 /// `src/auth/session.rs:42`). A trailing `:line`, `#L12` or punctuation is dropped.
-pub fn citations(text: &str) -> Vec<String> {
+pub fn citations(text: &str) -> Vec<Citation> {
     let mut found = Vec::new();
     let mut seen = BTreeSet::new();
     let mut take = |candidate: &str, quoted: bool| {
-        if let Some(path) = as_path(candidate, quoted)
-            && seen.insert(path.clone())
+        if let Some(citation) = as_citation(candidate, quoted)
+            && seen.insert(citation.clone())
         {
-            found.push(path);
+            found.push(citation);
         }
     };
     for (i, part) in text.split('`').enumerate() {
@@ -50,6 +49,26 @@ pub fn citations(text: &str) -> Vec<String> {
         }
     }
     found
+}
+
+fn as_citation(word: &str, quoted: bool) -> Option<Citation> {
+    if quoted && let Some((file, name)) = word.split_once("::") {
+        // Don't infer a relationship from nearby prose, a URL fragment or a Rust module path.
+        let path = as_path(file, true)?;
+        let (_, extension) = path.rsplit_once('.')?;
+        if !ROOT_FILES.contains(&extension)
+            || !name.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic())
+            || name.len() > 128
+            || !name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
+        {
+            return None;
+        }
+        return Some(Citation::Symbol {
+            path,
+            name: name.to_owned(),
+        });
+    }
+    as_path(word, quoted).map(Citation::Path)
 }
 
 /// `word` as a repository path, if it is one.
@@ -117,7 +136,7 @@ fn is_memory(path: &str) -> bool {
 /// Bound both the number of paths checked and the fan-out when many files cite one path.
 #[derive(Default)]
 pub(super) struct Cited {
-    by_file: BTreeMap<String, Vec<String>>,
+    by_file: BTreeMap<String, Vec<Citation>>,
     pub truncated: bool,
 }
 
@@ -145,18 +164,18 @@ pub(super) fn cited(conn: &rusqlite::Connection, project: &ProjectId) -> Result<
     Ok(out)
 }
 
-/// The drift in `cited`, asked of `machine` under `request`: each file whose citations name
-/// paths gone from the checkout, with them. `Err` says, in a sentence, why it wasn't checked.
+/// Ask the worker's machine for missing citations, grouped here by memory file.
+/// Return inconclusive name checks separately so the worker knows the report is partial.
 pub(super) async fn check(
     commander: &Arc<Commander>,
     machine: &MachineId,
     project: &ProjectId,
     request: RequestId,
     cited: Cited,
-) -> Result<Vec<Value>, String> {
+) -> Result<(Vec<Value>, usize), String> {
     let paths: BTreeSet<_> = cited.by_file.values().flatten().cloned().collect();
     if paths.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let command = Command::Files(files::Command::Exist {
         scope: Scope::Project(project.clone()),
@@ -168,19 +187,29 @@ pub(super) async fn check(
     )
     .await
     .map_err(|_| format!("{machine} did not answer the file check in time."))?;
-    let missing: BTreeSet<String> = match response {
-        Ok(Reply::Workspace(files::Reply::Missing { missing })) => missing.into_iter().collect(),
+    let (missing, unchecked) = match response {
+        Ok(Reply::Workspace(files::Reply::Missing { missing, unchecked })) => {
+            (missing.into_iter().collect::<BTreeSet<_>>(), unchecked)
+        }
         Ok(_) => return Err(format!("{machine} returned an unexpected reply.")),
         Err(error) => return Err(format!("{machine} could not check the paths. {}", error.message)),
     };
-    Ok(cited
+    let findings = cited
         .by_file
         .into_iter()
-        .filter_map(|(file, mut paths)| {
-            paths.retain(|path| missing.contains(path));
-            (!paths.is_empty()).then(|| json!({ "file": file, "missing": paths }))
+        .filter_map(|(file, paths)| {
+            let missing: Vec<_> = paths
+                .into_iter()
+                .filter(|path| missing.contains(path))
+                .map(|citation| match citation {
+                    Citation::Path(path) => path,
+                    Citation::Symbol { path, name } => format!("{path}::{name}"),
+                })
+                .collect();
+            (!missing.is_empty()).then(|| json!({ "file": file, "missing": missing }))
         })
-        .collect())
+        .collect();
+    Ok((findings, unchecked))
 }
 
 /// Fit complete findings into the MCP result. Cutting the serialized string would break JSON.
@@ -193,8 +222,8 @@ pub(super) fn include(page: &mut Value, mut drift: Vec<Value>, truncated: bool) 
     }
     let note = page["note"].as_str().unwrap_or_default().to_owned();
     page["note"] = json!(format!(
-        "Some memory cites missing paths (drift). Check each citation against the journal and memory. \
-         Correct it without retaining the old path, or remove the obsolete reference. {note}"
+        "Some memory cites missing paths or names (drift). For path::name the file or the identifier is missing. \
+         Check the journal and memory before correcting or dropping the obsolete reference. {note}"
     ));
     // Each missing path is ASCII and has no JSON escapes. Leave space for the enclosing array,
     // indentation and the truncation flag.
@@ -251,7 +280,7 @@ Links: https://example.com/a/b.html, `~/.ftll/commander/x.json`, `/etc/hosts`, `
 Memory's own: `facts/auth.md`, MEMORY.md, topics/rust.md. Twice: crates/ftll-auth/src/session.rs.
 Words in backticks: `cargo test`, `example.com`, `1/2`.";
         assert_eq!(
-            citations(text),
+            citations(text).iter().map(Citation::path).collect::<Vec<_>>(),
             [
                 "crates/ftll-auth/src/session.rs",
                 "src/auth/login.ts",

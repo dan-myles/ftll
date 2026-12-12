@@ -733,10 +733,11 @@ Turning the hub on for a project creates its PM thread and these stores, all on 
   starts a **dream worker**: a read-only thread whose only write path is the memory tools, with
   `dream_inputs` (pages of unprocessed episodic notes, tasks and artifacts, tracked by coverage) and
   `dream_finish` (summary, proposed tasks, proposed habits). It may edit `facts/`, `topics/` and
-  `MEMORY.md`, never `INSTRUCTIONS.md`. A **code-drift check** flags memory that cites paths no
-  longer in the repo. Every run records the revisions it made and can be reverted as a unit; a run
-  that hits its time cap is kept as `partial`. Dream runs refuse interactive prompts so they never
-  stall.
+  `MEMORY.md`, never `INSTRUCTIONS.md`. A **code-drift check** flags missing paths and identifiers
+  in backticked citations such as `src/auth.rs::Session`. The satellite checks whole words in the
+  cited file. A match anywhere keeps the citation. Every run records its revisions and can be
+  reverted as a unit. A run that hits its time cap is kept as `partial`. Dream runs refuse
+  interactive prompts so they never stall.
 - **Cross-project messages.** A PM can post to another project's PM (`message_project`) with a hop
   cap of 2, a dedupe key and a per-project opt-out. On one commander this is a local write, so B3's
   peer-link machinery is not needed.
@@ -1727,7 +1728,9 @@ cap ends `partial` with its edits kept; a memory line citing a deleted path is f
     each file back as the user's revision noted `revert dream <n>`, all or none; a crash part way
     is finished by the same command. A file the dream made goes back to empty (memory has no
     delete).
-  - Not built: the code-drift check.
+  - **Code drift** reaches the worker on the first `dream_inputs` page. Its satellite checks up
+    to 500 citations in the project checkout. Binary, oversized and unreadable files leave symbol
+    checks inconclusive.
   - Evidence: `ftll-commander` `tests/it/tools/dream.rs`, `hub_simulation::dream*`,
     `an_idle_trigger_fires_…`, `a_run_past_its_cap_…`; `ftll-ui` `hub::dreams::tests`,
     `motion::tests` on `motion-dream`; `scripts/e2e/dream.sh`.

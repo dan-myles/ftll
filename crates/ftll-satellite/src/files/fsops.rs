@@ -12,7 +12,9 @@ use std::path::{Component, Path, PathBuf};
 
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
-use ftll_protocol::files::{Body, Entry, EntryKind, FileContent, MAX_ENTRIES, MAX_IMAGE, MAX_SAVE, MAX_TEXT};
+use ftll_protocol::files::{
+    self, Body, Citation, Entry, EntryKind, FileContent, MAX_ENTRIES, MAX_IMAGE, MAX_SAVE, MAX_TEXT,
+};
 use ftll_protocol::{ErrorCode, RpcError};
 use sha2::{Digest, Sha256};
 
@@ -75,18 +77,29 @@ pub(crate) fn open_root(root: &Path) -> Result<Dir, RpcError> {
 }
 
 // Dreaming: code drift (N3/S5)
-/// Only a missing entry proves drift. Inaccessible files and paths outside the checkout
-/// must never cause a dream to discard a memory.
-pub fn missing(root: &Path, paths: &[String]) -> Result<Vec<String>, RpcError> {
-    if paths.len() > ftll_protocol::files::MAX_EXIST {
+/// A name can be missing only in a complete read of a regular text file.
+/// Check all names at one path together, with a byte budget across the checkout.
+pub fn missing(root: &Path, paths: &[Citation]) -> Result<files::Reply, RpcError> {
+    if paths.len() > files::MAX_EXIST {
         return Err(bad(format!(
-            "ask about at most {} paths at once",
-            ftll_protocol::files::MAX_EXIST
+            "ask about at most {} citations at once",
+            files::MAX_EXIST
         )));
     }
     let base = open_root(root)?;
-    let mut missing = Vec::new();
-    for path in paths {
+    let mut grouped = std::collections::BTreeMap::<&str, Vec<usize>>::new();
+    for (index, citation) in paths.iter().enumerate() {
+        if let Citation::Symbol { name, .. } = citation
+            && (name.is_empty() || name.len() > files::MAX_QUERY)
+        {
+            return Err(bad("expected a short identifier"));
+        }
+        grouped.entry(citation.path()).or_default().push(index);
+    }
+    let mut absent = vec![false; paths.len()];
+    let mut unchecked = 0;
+    let mut budget = 16 * files::MAX_GREP_FILE;
+    for (path, indices) in grouped {
         let rel = relative(path)?;
         match base.metadata(&rel) {
             Ok(_) => {}
@@ -96,12 +109,74 @@ pub fn missing(root: &Path, paths: &[String]) -> Result<Vec<String>, RpcError> {
                     std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
                 ) =>
             {
-                missing.push(path.clone())
+                for index in indices {
+                    absent[index] = true;
+                }
+                continue;
             }
             Err(error) => return Err(io_error(path, &error)),
         }
+        let mut names = std::collections::HashMap::<&str, Vec<usize>>::new();
+        for index in indices {
+            if let Citation::Symbol { name, .. } = &paths[index] {
+                names.entry(name).or_default().push(index);
+            }
+        }
+        if names.is_empty() {
+            continue;
+        }
+        let Some(text) = citation_text(&base, &rel, &mut budget) else {
+            unchecked += names.values().map(Vec::len).sum::<usize>();
+            continue;
+        };
+        // Any occurrence, even in a comment, is reason to keep the citation.
+        for word in text.split(|c: char| c != '_' && !c.is_alphanumeric()) {
+            names.remove(word);
+            if names.is_empty() {
+                break;
+            }
+        }
+        for index in names.into_values().flatten() {
+            absent[index] = true;
+        }
     }
-    Ok(missing)
+    let missing = paths
+        .iter()
+        .zip(absent)
+        .filter(|(_, gone)| *gone)
+        .map(|(path, _)| path.clone())
+        .collect();
+    Ok(files::Reply::Missing { missing, unchecked })
+}
+
+fn citation_text(base: &Dir, path: &Path, budget: &mut u64) -> Option<String> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.custom_flags(nix::libc::O_NONBLOCK);
+    }
+    let mut file = base.open_with(path, &options).ok()?.into_std();
+    let meta = file.metadata().ok()?;
+    let limit = files::MAX_GREP_FILE.min(*budget);
+    if !meta.is_file() || meta.len() > limit {
+        return None;
+    }
+    let before = meta.modified().ok()?;
+    let mut bytes = Vec::new();
+    let read = (&mut file).take(limit + 1).read_to_end(&mut bytes);
+    *budget = budget.saturating_sub(bytes.len() as u64);
+    read.ok()?;
+    let after = file.metadata().ok()?;
+    if bytes.len() as u64 != meta.len()
+        || meta.len() != after.len()
+        || after.modified().ok()? != before
+        || bytes.contains(&0)
+    {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
 }
 
 /// The entries of `dir` under `root`, folders first, then by name, with git's ignored ones marked.
