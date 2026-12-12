@@ -1886,3 +1886,15 @@ fn a_later_prompt_is_not_a_steer_across_server_death() {
         clean(crate::simulation::random(seed));
     }
 }
+
+/// Stop arrives before a restart replay goes out. The first attempt was
+/// already taken, so the run must show what happened to that attempt.
+#[test]
+fn stopping_a_waiting_replay_checks_the_original_outcome() {
+    for seed in [5146, 8294, 16011, 16946] {
+        clean(crate::simulation::random(seed));
+    }
+    for seed in [124, 229, 353] {
+        clean(crate::simulation::random_moves(seed));
+    }
+}

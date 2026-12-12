@@ -1960,14 +1960,26 @@ impl Session {
                 .as_ref()
                 .is_some_and(|prompt| matches!(prompt.phase, PromptPhase::Waiting { .. }));
             if waiting {
-                // Never sent: cancelled, and its run ends here.
-                let Some(prompt) = self.prompt.take() else { return };
-                // A replay was sent before and may wait in OpenCode's inbox: withdrawn once a read
-                // finds it there, so nothing the user stopped runs unseen.
-                if prompt.work.replay() {
-                    self.stale.push(prompt.id.clone());
+                // A replay may already have run before the restart. Never send
+                // it again after Stop. Have the usual read-back find the original
+                // outcome or withdraw it if it is still in the inbox.
+                if let Some(prompt) = self.prompt.as_mut().filter(|p| p.work.replay()) {
+                    // Release the sender's queue lock now. A read that was
+                    // already out when Stop arrived cannot settle this replay.
+                    if let Some(done) = prompt.done.take() {
+                        let _ = done.send(Err(BackendError::Cancelled));
+                    }
+                    prompt.stop = true;
+                    prompt.phase = PromptPhase::Admitted;
+                    prompt.settled_by = Some(self.fetches + 1);
+                    prompt.orphaned = Some((IN_DOUBT.into(), Instant::now() + ORPHAN_LIMIT));
+                    self.replays
+                        .push((prompt.run.clone(), prompt.id.clone(), self.fetches));
                     self.owe();
+                    return;
                 }
+                // An original prompt still waiting has never been sent.
+                let Some(prompt) = self.prompt.take() else { return };
                 if let Some(done) = prompt.done {
                     let _ = done.send(Err(BackendError::Cancelled));
                 }
