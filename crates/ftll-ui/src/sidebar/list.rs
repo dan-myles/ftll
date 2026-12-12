@@ -82,6 +82,8 @@ pub struct Index {
     pub settled: Vec<usize>,
     /// What it was built from ([`structure`]).
     pub version: u64,
+    /// The last change to row keys. A row can gain a second line without moving.
+    pub(super) keys_version: u64,
     /// The Inbox's decision rows change independently of the threads below them.
     queue_version: u64,
     /// Each thread row's height without a drag's drop line, found once when the list is built:
@@ -552,14 +554,17 @@ impl Keep {
         let cached = s.sidebar.list.0.borrow_mut().take();
         drop(cached);
         let mut index = Rc::try_unwrap(self.index).ok()?;
-        for item in &mut index.items {
-            if let Item::Thread { at, .. } = item {
-                *at = place(*at);
+        index.version = structure(s);
+        if p != 0 {
+            for item in &mut index.items {
+                if let Item::Thread { at, .. } = item {
+                    *at = place(*at);
+                }
             }
-        }
-        for places in [&mut index.waiting, &mut index.snoozed, &mut index.settled] {
-            for q in places.iter_mut() {
-                *q = place(*q);
+            for places in [&mut index.waiting, &mut index.snoozed, &mut index.settled] {
+                for q in places.iter_mut() {
+                    *q = place(*q);
+                }
             }
         }
         if let Some((i, top)) = waiting {
@@ -580,6 +585,13 @@ impl Keep {
                 head.waiting = head.waiting.saturating_sub(1);
             }
         }
+        // The first thread in a section can start or stop waiting in place.
+        // Keep Rune's keys and the drag order, but refresh the row height.
+        if top == row {
+            index.heights[top] = threads::row_height(s, t);
+            return Some(index);
+        }
+        index.keys_version = index.version;
         {
             let threads_before = |end: usize| {
                 index.items[..end]
@@ -633,8 +645,7 @@ impl Keep {
         };
         let count = &s.sidebar.list.1;
         count.set(count.get() + 1);
-        if let Some(mut index) = keep.and_then(|k| k.moved(s)) {
-            index.version = structure(s);
+        if let Some(index) = keep.and_then(|k| k.moved(s)) {
             s.sidebar.list.2.set(s.sidebar.list.2.get() + 1);
             *s.sidebar.list.0.borrow_mut() = Some(Rc::new(index));
         }
@@ -703,6 +714,7 @@ fn build(s: &State, version: u64, previous: Option<&Index>) -> Index {
     };
     let mut index = Index {
         version,
+        keys_version: version,
         order: layout.order.iter().map(|id| (*id).clone()).collect(),
         waiting: layout
             .inbox
@@ -977,9 +989,10 @@ pub fn view(s: &State, th: &Theme, key: &'static str) -> El {
     // A selected thread the list doesn't hold names no row, which reveals nothing.
     let selected = s.selected.as_ref().map(|id| format!("row-thread-{id}"));
     // The rows' heights move with the drag's drop line and the rows' second lines.
-    let rows = (index.version, index.queue_version);
+    let rows = (index.keys_version, index.queue_version);
     let heights = (
-        rows,
+        index.version,
+        index.queue_version,
         s.sidebar.drag.as_ref().map(threads::Dragging::position),
         s.sidebar.bare,
     );

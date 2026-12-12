@@ -729,10 +729,9 @@ fn frames_over_a_huge_sidebar_stay_under_2_ms() {
 /// - a thread that waits on you starting a run (an approval answered), which takes it out of the
 ///   Inbox: its row moves and the counts change, in the list.
 ///
-/// At 10,000 threads all four are under one 120 Hz frame. At 50,000 the first is; the others are
-/// 5 to 13 ms, about half of it Rune giving all 50,000 virtual rows their keys again (owned
-/// strings, whatever the list hands it) and A1's motion, so their budget is one 60 Hz frame until
-/// Rune can re-key a moved row alone. All were 97 ms at 10,000 threads and 4.1 s at 50,000 (main
+/// At 10,000 threads all four fit one 120 Hz frame. At 50,000 the first two keep their
+/// keys and have the same budget. A move still gives Rune all 50,000 keys again, so the
+/// last two have one 60 Hz frame. All were 97 ms at 10,000 threads and 4.1 s at 50,000 (main
 /// 10156ed); the third was 19 ms at 50,000 (main 40e69e8); the second and fourth built the list
 /// again, 14 to 21 ms (main 5008761).
 #[test]
@@ -852,7 +851,7 @@ fn shell_events_over_a_huge_sidebar_paint_within_a_frame() {
             };
             println!("{n} threads, {what}: {median:.2} ms (median of three runs of 21)");
             let budget = match (case, n) {
-                (Case::TopAsks | Case::IdleStarts | Case::WaitingStarts, 50_000) => 16.7,
+                (Case::IdleStarts | Case::WaitingStarts, 50_000) => 16.7,
                 _ => 8.33,
             };
             if median >= budget {
@@ -1044,6 +1043,7 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
             s.sidebar.bare = crate::sidebar::threads::Bare::TimeLeft;
         }
         let mut at = 400_000i64;
+        let mut keys = list::index(&s).keys.clone();
         for step in 0..300u64 {
             let shell = &s.store.shell.threads;
             let thread = match next(4) {
@@ -1095,7 +1095,7 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
                     _ => false,
                 })
                 && s.sidebar.view == View::Threads;
-            drop(list::index(&s));
+            let keys_version = list::index(&s).keys_version;
             s.apply(Update::Stream {
                 topic: Topic::Shell,
                 item: StreamItem::Event(EventRecord {
@@ -1116,10 +1116,17 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
             }
             let current = list::index(&s);
             let fresh = list::built_fresh(&s);
+            if current.keys_version == keys_version {
+                assert_eq!(
+                    keys, fresh.keys,
+                    "seed {seed}, step {step}: stale virtual row keys"
+                );
+            }
             assert!(
                 same(&current, &fresh),
                 "seed {seed}, step {step}: the kept list differs from a rebuild"
             );
+            keys = fresh.keys;
         }
     }
     println!("{kept} of {events} events on the top thread kept the list");
