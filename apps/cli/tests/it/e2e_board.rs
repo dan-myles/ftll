@@ -300,3 +300,160 @@ async fn a_worker_claims_a_task_with_project_board_and_sends_it_to_review() {
     assert!(task.lease.is_none());
     println!("board: ok");
 }
+
+/// The user messages `thread` holds now.
+async fn told(addr: std::net::SocketAddr, auth: &str, thread: &ftll_protocol::ThreadId) -> Vec<String> {
+    let mut watcher = Client::connect_as(addr, Some(auth.to_owned())).await;
+    watcher
+        .request(Request::SubscribeThread {
+            thread: thread.clone(),
+            after: None,
+            log: None,
+        })
+        .await
+        .unwrap();
+    loop {
+        if let StreamItem::Thread(snapshot) = watcher.next_item_within(Duration::from_secs(60)).await {
+            return snapshot
+                .items
+                .iter()
+                .filter_map(|item| match &item.body {
+                    ftll_protocol::TurnItemBody::UserMessage { text, .. } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect();
+        }
+    }
+}
+
+// Peer notices (N3/S5)
+/// Two real workers on the Board: a mention reaches the other as a notice that names the poster
+/// and carries hop 1, and the other's agent takes it up. When it answers on the Board naming the
+/// first, that notice carries hop 2: the hop travels through real agents.
+#[tokio::test]
+#[ignore = "needs opencode 2.x on PATH, and network access for a hosted model"]
+async fn a_mention_between_real_workers_carries_its_hop() {
+    let root = tempfile::tempdir().unwrap();
+    let mut commander = Process::new(FTLL);
+    commander
+        .args(["commander", "--port", "0", "--name", "commander", "--data-dir"])
+        .arg(root.path().join("commander"))
+        .env("RUST_LOG", "warn")
+        .env(KEYCHAIN.0, KEYCHAIN.1);
+    let (commander, addr) = spawn(commander, COMMANDER_LISTENING, "ftll commander").unwrap();
+    let _commander = Stopping(commander);
+    let mut satellite = Process::new(FTLL);
+    satellite
+        .args(["satellite", "--port", "0", "--name", "sat-1", "--commander"])
+        .arg(addr.to_string())
+        .arg("--data-dir")
+        .arg(root.path().join("sat-1"))
+        .env("RUST_LOG", "warn")
+        .env(KEYCHAIN.0, KEYCHAIN.1);
+    let (satellite, _) = spawn(satellite, LISTENING, "sat-1").expect("the satellite starts");
+    let _satellite = Stopping(satellite);
+    let auth = local_auth(&root.path().join("commander"));
+    let mut client = Client::connect_as(addr, Some(auth.clone())).await;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let Ok(Reply::Machines { machines }) = client.command(Command::Machine(machine::Command::List)).await
+        else {
+            panic!("machines")
+        };
+        if machines.iter().any(|m| m.status == MachineStatus::Online) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the satellite registers");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let model = model_for(addr, &root.path().join("commander"), &mut client).await;
+    let folder = root.path().join("app");
+    std::fs::create_dir_all(&folder).unwrap();
+    let Reply::Project { project } = command(
+        &mut client,
+        Command::Placement(placement::Command::ProjectAdd {
+            path: folder.to_str().unwrap().into(),
+            machine: Some("sat-1".into()),
+            project: None,
+        }),
+    )
+    .await
+    else {
+        panic!("a project")
+    };
+    let mut worker = async |title: &str| {
+        let Reply::Thread { thread } = command(
+            &mut client,
+            Command::Placement(placement::Command::ThreadCreate {
+                project: project.id.clone(),
+                title: Some(title.into()),
+                model: Some(model.clone()),
+                workspace: Default::default(),
+                on: Place::Machine {
+                    machine: "sat-1".into(),
+                },
+            }),
+        )
+        .await
+        else {
+            panic!("a thread")
+        };
+        thread
+    };
+    let pinger = worker("Pinger").await;
+    let ponger = worker("Ponger").await;
+    println!(
+        "commander {addr}: pinger {}, ponger {} on {model}",
+        pinger.id, ponger.id
+    );
+    let prompt = format!(
+        "Use the tool `ftll_project_board` once: action `post`, body `Can you confirm the README exists? Answer on the Board.`, \
+         and mentions [\"{}\"]. Then reply with exactly: done",
+        ponger.id
+    );
+    command(
+        &mut client,
+        Command::MessageSend {
+            thread: pinger.id.clone(),
+            text: prompt,
+            attachments: Vec::new(),
+            delivery: Default::default(),
+        },
+    )
+    .await;
+    let Finished { outcome, .. } = finished(addr, &auth, &pinger.id).await;
+    if free_tier_spent(&outcome) {
+        println!("skipped: free tier limit ({outcome:?})");
+        return;
+    }
+    assert_eq!(outcome, RunOutcome::Completed);
+    // The ponger's agent was told, at hop 1, and took it up in a run of its own.
+    let Finished { outcome, said, .. } = finished(addr, &auth, &ponger.id).await;
+    println!("ponger: run.finished {outcome:?}, said {said:?}");
+    assert_eq!(outcome, RunOutcome::Completed);
+    let notices = told(addr, &auth, &ponger.id).await;
+    let notice = notices
+        .iter()
+        .find(|t| t.contains("README exists"))
+        .unwrap_or_else(|| panic!("no notice in {notices:?}"));
+    assert!(
+        notice.contains(&format!(
+            "({}) posted this on the Board, not the user.]",
+            pinger.id
+        )) && notice.contains("Hop 1 of 8.]"),
+        "{notice}"
+    );
+    // If it answered on the Board naming the pinger, that notice is the second hop.
+    let back = told(addr, &auth, &pinger.id).await;
+    match back
+        .iter()
+        .find(|t| t.contains(&format!("({}) posted this on the Board", ponger.id)))
+    {
+        Some(answer) => {
+            assert!(answer.contains("Hop 2 of 8.]"), "{answer}");
+            println!("board: the ponger answered on the Board; the pinger was told at hop 2");
+        }
+        None => println!("board: the ponger answered in its thread, not on the Board naming the pinger"),
+    }
+    println!("board: ok");
+}
