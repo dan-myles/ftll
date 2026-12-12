@@ -93,6 +93,7 @@ fn command_scope(command: &Command) -> Scope {
         | Command::ThreadResumeAt { .. }
         | Command::ThreadDelete { .. }
         | Command::ThreadSideChat { .. }
+        | Command::ThreadMoveProject { .. }
         | Command::ThreadFork { .. }
         | Command::ScratchCreate { .. }
         | Command::ProjectPromote { .. }

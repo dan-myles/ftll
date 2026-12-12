@@ -35,6 +35,8 @@ const BACKED_UP: Duration = Duration::from_millis(20);
 #[derive(Default)]
 pub struct Hub {
     entries: Mutex<HashMap<PathBuf, Weak<Entry>>>,
+    // A move closes only this thread's subscriptions, even in a shared checkout.
+    followers: Mutex<HashMap<ThreadId, watch::Sender<()>>>,
 }
 
 /// One workspace's watcher. Dropping the last handle stops it.
@@ -57,6 +59,19 @@ impl Entry {
 }
 
 impl Hub {
+    fn retirement(&self, thread: &ThreadId) -> watch::Receiver<()> {
+        let mut followers = self.followers.lock().unwrap_or_else(PoisonError::into_inner);
+        followers.retain(|_, sender| sender.receiver_count() != 0);
+        followers.entry(thread.clone()).or_default().subscribe()
+    }
+
+    pub(crate) fn retire(&self, thread: &ThreadId) {
+        self.followers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(thread);
+    }
+
     /// The watcher for `dir`, started if none is running.
     pub fn subscribe(&self, dir: &Path, worktree: bool, repo: bool) -> Arc<Entry> {
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
@@ -171,6 +186,23 @@ async fn watch_git(dir: &Path, wake: Arc<Notify>) -> Option<notify::RecommendedW
 /// Sends `thread`'s workspace status on subscription `id` now and whenever it changes, until the
 /// link is gone. A thread whose folder can't be resolved sends nothing and waits to be dropped.
 pub async fn follow<B: Backend>(
+    orchestrator: Arc<Orchestrator<B>>,
+    thread: ThreadId,
+    id: RequestId,
+    link: Link,
+) {
+    // Register before resolving the checkout so a move during git discovery also
+    // cancels the old watcher. Keep the event subscription alive for ThreadDeleted.
+    let mut retired = orchestrator.git.watch.retirement(&thread);
+    tokio::select! {
+        biased;
+        _ = retired.changed() => {}
+        () = follow_workspace(orchestrator, thread, id, link) => return,
+    }
+    std::future::pending().await
+}
+
+async fn follow_workspace<B: Backend>(
     orchestrator: Arc<Orchestrator<B>>,
     thread: ThreadId,
     id: RequestId,

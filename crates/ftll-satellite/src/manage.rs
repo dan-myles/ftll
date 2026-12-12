@@ -6,6 +6,8 @@
 //! lock that commits it, so two commands for one thread can't both act on what they read before
 //! either wrote. Titles also take a per-thread lock across the backend call that sets them.
 
+mod relocate;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -484,6 +486,12 @@ impl<B: Backend> Orchestrator<B> {
             Command::ThreadDelete { thread } => self.delete(request, thread).await,
             Command::ThreadFork { thread, item } => self.fork(request, thread, item, false).await,
             Command::ThreadSideChat { thread } => self.fork(request, thread, None, true).await,
+            Command::ThreadMoveProject {
+                thread,
+                project,
+                model,
+                ..
+            } => self.relocate(request, thread, project, model).await,
             Command::ThreadSearch {
                 query,
                 limit,

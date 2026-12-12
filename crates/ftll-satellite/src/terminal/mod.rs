@@ -328,6 +328,25 @@ impl Terminals {
         }
     }
 
+    /// Commit a project move only while no terminal is running or even starting. A new
+    /// open cannot slip in between the last check and retirement of the old thread id.
+    pub(crate) fn retire_idle<T>(
+        &self,
+        thread: &ThreadId,
+        commit: impl FnOnce() -> Result<T, RpcError>,
+    ) -> Result<T, RpcError> {
+        let mut map = lock(&self.inner.map);
+        if map.slots.keys().any(|(owner, _)| owner == thread) {
+            return Err(RpcError::new(
+                ErrorCode::Conflict,
+                "Close this thread's terminals before moving it.",
+            ));
+        }
+        let result = commit()?;
+        map.bury(thread);
+        Ok(result)
+    }
+
     /// Stops every terminal of a deleted thread, and any that starts for it later.
     pub fn close_thread(&self, thread: &ThreadId) {
         let closing: Vec<Slot> = {

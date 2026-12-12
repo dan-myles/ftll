@@ -180,6 +180,7 @@ impl MachineCommand {
             | C::ThreadResumeAt { thread, .. }
             | C::ThreadDelete { thread }
             | C::ThreadSideChat { thread, .. }
+            | C::ThreadMoveProject { thread, .. }
             | C::ThreadFork { thread, .. }
             | C::GitRefresh { thread }
             | C::GitRefs { thread, .. }

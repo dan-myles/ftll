@@ -74,6 +74,7 @@ pub const ROWS: &[Row] = &[
     row("thread", "retitle", "thread.regenerate_title"),
     // Side chats (N1)
     row("thread", "side_chat", "thread.side_chat"),
+    row("thread", "move_project", "thread.move_project"),
     row("thread", "fork", "thread.fork"),
     row("thread", "clear", "thread.clear"),
     row("thread", "compact", "thread.compact"),

@@ -340,4 +340,43 @@ async fn clear_forgets_and_a_fork_from_after_it_remembers_on_a_real_model() {
     .await;
     println!("fresh session after import: {answer:?}");
     assert!(!answer.to_lowercase().contains("starling"), "{answer:?}");
+
+    // Moving between projects starts a session with the destination's trust. The
+    // previous turns remain visible in FTLL, above the new session boundary.
+    let other = root.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let Ok(Reply::Project { project }) = client
+        .command(Command::Placement(placement::Command::ProjectAdd {
+            path: other.to_str().unwrap().into(),
+            machine: Some("sat".into()),
+            project: None,
+        }))
+        .await
+    else {
+        panic!("destination project")
+    };
+    let Ok(Reply::Thread { thread: moved }) = client
+        .command(Command::ThreadMoveProject {
+            model: thread.model.clone(),
+            thread: thread.id.clone(),
+            project: project.id.clone(),
+            machine: thread.machine.clone(),
+        })
+        .await
+    else {
+        panic!("move to project")
+    };
+    assert_ne!(moved.id, thread.id);
+    assert_eq!(moved.project, project.id);
+    let history = items(addr, &auth, &moved.id).await;
+    assert_eq!(history.len(), after.len() + 1);
+    let answer = converse(
+        addr,
+        &auth,
+        &moved.id,
+        "Without using tools, what was the last code word? Reply NONE if you weren't told one.",
+    )
+    .await;
+    println!("fresh session after moving projects: {answer:?}");
+    assert!(!answer.to_lowercase().contains("heron"), "{answer:?}");
 }

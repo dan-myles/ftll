@@ -228,7 +228,8 @@ use serde::{Deserialize, Serialize};
 /// 72: N1, import user and assistant text with `thread.import`.
 /// 73: N3, private Inbox requests and the admin-only `tool.secret_answer` command.
 /// 74: N3, usage by model, the Usage settings page and custom prices.
-pub const PROTOCOL_VERSION: u32 = 74;
+/// 75: N1, move a conversation to a new project session with `thread.move_project`.
+pub const PROTOCOL_VERSION: u32 = 75;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

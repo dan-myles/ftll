@@ -98,6 +98,8 @@ pub trait AgentTool: Send + Sync + 'static {
 
 /// Commands a thread's agent never sends, even to itself: they are the user's to decide.
 const USER_ONLY: &[&str] = &[
+    // A project change shares a private transcript across the caller's project boundary.
+    "thread.move_project",
     "approval.respond",
     "question.respond",
     "thread.runtime_mode.set",

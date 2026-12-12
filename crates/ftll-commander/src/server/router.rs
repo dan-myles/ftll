@@ -281,7 +281,38 @@ async fn routed(
     let machine = match command.target() {
         Target::Thread(thread) => {
             let thread = thread.clone();
-            commander.read(move |core| core.thread_machine(&thread)).await?
+            if let Command::ThreadMoveProject { machine, .. } = &command {
+                let source = machine.clone();
+                commander
+                    .read(move |core| {
+                        // A move retires the old id. The source still holds the receipt on a retry.
+                        if core.thread_log(&thread).is_none()
+                            && let Some(source) = source
+                        {
+                            return Ok(source);
+                        }
+                        let owner = core.thread_machine(&thread)?;
+                        if crate::hub::pm_project(core.conn(), &thread)
+                            .map_err(internal)?
+                            .is_some()
+                            || crate::captain::captain_of(core.conn(), &thread)
+                                .map_err(internal)?
+                                .is_some()
+                            || crate::hub::worker_project(core.conn(), &thread)
+                                .map_err(internal)?
+                                .is_some()
+                        {
+                            return Err(RpcError::new(
+                                ErrorCode::Conflict,
+                                "A swarm manages this thread. Move a standalone thread instead.",
+                            ));
+                        }
+                        Ok(owner)
+                    })
+                    .await?
+            } else {
+                commander.read(move |core| core.thread_machine(&thread)).await?
+            }
         }
         Target::Project(project) => {
             if matches!(
@@ -310,6 +341,11 @@ async fn routed(
                 "this commander does not do that yet",
             ));
         }
+    };
+    let command = if matches!(command, Command::ThreadMoveProject { .. }) {
+        crate::settings::thread_create(commander, command, &machine).await?
+    } else {
+        command
     };
     let reply = forward(commander, &machine, id, command, delivery).await?;
     settle(commander, &machine, reply).await

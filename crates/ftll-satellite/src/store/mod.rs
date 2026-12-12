@@ -52,6 +52,8 @@ pub struct Batch {
     // Thread transfer (H9)
     /// A thread arriving from another machine: its attachment bytes and the move's record.
     pub transfer: Option<crate::transfer::Landing>,
+    /// A local move keeps the item ids and their attachments across the delete and import.
+    pub relocate: Option<ThreadId>,
 }
 
 /// Where a backend item key landed: the item, its run and place, and whether it is still open.
@@ -96,6 +98,15 @@ impl Store {
 
     pub fn append(&mut self, batch: Batch) -> Result<Vec<EventRecord>> {
         let mut append = self.log.begin()?;
+        // Keep the item_blobs delete trigger from discarding the moved items' bytes.
+        // Both renames live in the same transaction as the move and its receipt.
+        if let Some(old) = &batch.relocate {
+            append.tx().execute(
+                "UPDATE attachment_blobs SET owner = 'moving:' || owner
+                 WHERE owner IN (SELECT 'item:' || id FROM items WHERE thread = ?1)",
+                [old.as_str()],
+            )?;
+        }
         for event in batch.events {
             if let Event::ThreadDeleted { thread } = &event {
                 // The satellite's rows refer to the thread's items, so they go first.
@@ -107,6 +118,12 @@ impl Store {
             append.event(event)?;
         }
         let tx = append.tx();
+        if batch.relocate.is_some() {
+            tx.execute(
+                "UPDATE attachment_blobs SET owner = substr(owner, 8) WHERE owner LIKE 'moving:item:%'",
+                [],
+            )?;
+        }
         if let Some((id, attachments)) = &batch.queued {
             composer::save_queued_attachments(tx, id, attachments)?;
         }

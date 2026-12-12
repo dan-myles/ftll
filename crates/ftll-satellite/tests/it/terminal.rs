@@ -562,3 +562,40 @@ async fn a_runaway_yes_holds_up_nothing_else() {
     flood.write("\x03echo stopped-$((5*5))\n").await;
     flood.until_text("stopped-25").await;
 }
+
+#[tokio::test]
+async fn a_project_move_waits_for_the_terminal_and_the_next_shell_uses_the_new_folder() {
+    let mut s = setup().await;
+    let folder = tempfile::tempdir().unwrap();
+    let target = crate::sidebar::add_project(&mut s.client, folder.path()).await;
+    let term = id("term-move");
+    let _first = attach(&mut s.client, &s.thread, &term, SIZE, true, None)
+        .await
+        .unwrap();
+    let command = Command::ThreadMoveProject {
+        model: None,
+        thread: s.thread.clone(),
+        project: target.id,
+        machine: None,
+    };
+    let refusal = s.client.command(command.clone()).await.unwrap_err();
+    assert_eq!(refusal.code, ErrorCode::Conflict);
+    assert!(refusal.message.contains("terminals"));
+    s.client
+        .request(Request::TerminalClose {
+            thread: s.thread.clone(),
+            terminal: term.clone(),
+        })
+        .await
+        .unwrap();
+    let Reply::Thread { thread } = s.client.command(command).await.unwrap() else {
+        panic!("move")
+    };
+    let next = attach(&mut s.client, &thread.id, &term, SIZE, true, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::canonicalize(next.info.cwd).unwrap(),
+        folder.path().canonicalize().unwrap()
+    );
+}

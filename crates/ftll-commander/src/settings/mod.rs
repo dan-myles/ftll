@@ -194,9 +194,9 @@ pub async fn thread_create(
     use ftll_protocol::Command;
     let mut command = command;
     let (project, model) = match &mut command {
-        Command::ThreadCreate { project, model, .. } | Command::ThreadImport { project, model, .. } => {
-            (project, model)
-        }
+        Command::ThreadCreate { project, model, .. }
+        | Command::ThreadImport { project, model, .. }
+        | Command::ThreadMoveProject { project, model, .. } => (project, model),
         _ => return Ok(command),
     };
     let values = commander

@@ -129,6 +129,11 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
         "Open in new window",
         with(State::pop_out),
     ));
+    entries.push(Entry::item(
+        "menu-move-project",
+        "Move to project…",
+        with(State::choose_project),
+    ));
     // Thread transfer (H9): to another machine holding the project.
     if !crate::machines::transfer::destinations(s, &id).is_empty() {
         entries.push(keys(

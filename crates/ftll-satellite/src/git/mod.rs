@@ -130,6 +130,11 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Git {
+    #[cfg(feature = "test-seams")]
+    pub fn watched_folders(&self) -> usize {
+        self.watch.watched()
+    }
+
     pub fn configure(&self, config: Config) {
         *lock(&self.config) = config;
     }

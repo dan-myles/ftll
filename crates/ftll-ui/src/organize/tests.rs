@@ -494,3 +494,61 @@ fn import_waits_for_confirmation_and_attaches_the_export_only_to_the_new_draft()
             .any(|c| matches!(c, Command::MessageSend { .. }))
     );
 }
+
+#[test]
+fn move_project_waits_for_the_destination_and_preserves_a_draft() {
+    let (mut rt, recorder) = runtime();
+    rt.update(|s, _| crate::composer::scenes::idle(s));
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, "thread-menu-t-sqlite");
+    press(&mut rt, "menu-move-project");
+    assert!(rt.find("relocate-project").is_some());
+    assert!(rt.find("relocate-to-p-ftll").is_none());
+    press(&mut rt, "relocate-to-p-site");
+    key(&mut rt, Key::Escape);
+    assert!(rt.find("relocate-project").is_none());
+    rt.state.composer.set_draft("Keep this draft");
+    for _ in 0..2 {
+        rt.update(|s, _| s.choose_project("t-sqlite".into()));
+        rt.frame(1.0 / 60.0);
+        press(&mut rt, "relocate-to-p-site");
+        press(&mut rt, "relocate-move");
+        if !rt.state.composer.draft.text.is_empty() {
+            assert_eq!(rt.state.composer.draft.text, "Keep this draft");
+            rt.state.composer.set_draft("");
+        }
+    }
+    let sent = recorder.0.lock().unwrap();
+    let moves: Vec<_> = sent
+        .iter()
+        .filter_map(|c| match c {
+            Command::ThreadMoveProject { thread, project, .. } => Some((thread.as_str(), project.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(moves, [("t-sqlite", "p-site")]);
+    let index = sent
+        .iter()
+        .position(|c| matches!(c, Command::ThreadMoveProject { .. }))
+        .unwrap();
+    drop(sent);
+    rt.state.apply(ftll_client::Update::Stream {
+        topic: ftll_client::Topic::Shell,
+        item: ftll_protocol::StreamItem::Event(ftll_protocol::EventRecord {
+            seq: ftll_protocol::Seq(10_000),
+            at: NOW,
+            event: ftll_protocol::Event::ThreadDeleted {
+                thread: "t-sqlite".into(),
+            },
+        }),
+    });
+    assert!(rt.state.selected.is_none());
+    assert!(!rt.state.organize.dialog());
+    rt.state.apply(ftll_client::Update::Replied {
+        request: RequestId(format!("r{}", index + 1)),
+        reply: ftll_protocol::Reply::Thread {
+            thread: scenes::thread("moved", "p-site", "Moved", ftll_protocol::ThreadStatus::Idle),
+        },
+    });
+    assert_eq!(rt.state.selected, Some("moved".into()));
+}

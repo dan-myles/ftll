@@ -2,6 +2,7 @@
 //! and what a thread's Copy menu copies (its link, ID, folder and branch).
 
 pub mod import;
+pub mod relocate;
 pub mod scenes;
 pub mod view;
 pub mod when;
@@ -28,6 +29,7 @@ pub struct Organize {
     /// The group dialog, while open.
     pub group: Option<GroupDialog>,
     pub import: import::Import,
+    pub relocate: relocate::Relocate,
     /// The dialogs' glass admission into the window's blur.
     pub admission: glass::Admission,
     /// The device's time zone, read once by `ftll-client`; tests and scenes set their own.
@@ -62,7 +64,10 @@ pub struct GroupDialog {
 impl Organize {
     /// Whether one of the dialogs is open.
     pub fn dialog(&self) -> bool {
-        self.snooze.is_some() || self.group.is_some() || self.import.preview.is_some()
+        self.snooze.is_some()
+            || self.group.is_some()
+            || self.import.preview.is_some()
+            || self.relocate.picker.is_some()
     }
 }
 
@@ -94,6 +99,10 @@ impl State {
     }
 
     pub fn close_organize(&mut self) {
+        if self.organize.relocate.moving() {
+            return;
+        }
+        self.organize.relocate.picker = None;
         self.organize.import.preview = None;
         self.organize.snooze = None;
         self.organize.group = None;

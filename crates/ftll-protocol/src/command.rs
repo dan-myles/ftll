@@ -121,6 +121,19 @@ pub enum Command {
     /// Fork an idle thread and keep the result under its parent in the sidebar.
     #[serde(rename = "thread.side_chat")]
     ThreadSideChat { thread: ThreadId },
+    // Move project (N1)
+    /// Move the transcript to a fresh thread on this satellite. The old id retires.
+    #[serde(rename = "thread.move_project")]
+    ThreadMoveProject {
+        thread: ThreadId,
+        project: ProjectId,
+        /// Defaults to the destination project's model, like a new thread.
+        #[serde(default)]
+        model: Option<String>,
+        /// The source machine, also used to replay the receipt after the old thread is gone.
+        #[serde(default)]
+        machine: Option<crate::MachineId>,
+    },
     /// Threads whose title or messages match `query`, best first. Archived threads are left out.
     /// A search on a `channel` stops any earlier one on it that's still going.
     #[serde(rename = "thread.search")]

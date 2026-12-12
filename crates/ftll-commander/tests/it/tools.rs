@@ -455,6 +455,51 @@ async fn a_thread_launches_a_child_on_another_machine_waits_for_it_and_reads_it(
     )
     .await;
     assert_eq!(json_of(&waited)["last_message"], "again");
+
+    // A user can relocate that child, but the parent cannot take its access along.
+    let dir = tempfile::tempdir().unwrap();
+    let destination = add(&mut app, dir.path(), "sat-2", None).await;
+    let (answer, refused) = agent(
+        &mut app,
+        &commander,
+        &lead,
+        "thread",
+        json!({ "action": "move_project", "thread": child, "project": destination.id, "machine": "sat-2" }),
+    )
+    .await;
+    assert!(refused, "{answer}");
+    let request = RequestId("move-child".into());
+    let command = Command::ThreadMoveProject {
+        model: None,
+        thread: child.clone(),
+        project: destination.id.clone(),
+        machine: Some("sat-2".into()),
+    };
+    let reply = app
+        .command_with(request.clone(), command.clone(), Default::default())
+        .await
+        .unwrap();
+    let Reply::Thread { thread: moved } = &reply else {
+        panic!("move reply {reply:?}")
+    };
+    assert_eq!(moved.project, destination.id);
+    assert_eq!(
+        app.command_with(request, command, Default::default())
+            .await
+            .unwrap(),
+        reply
+    );
+    for id in [&child, &moved.id] {
+        let (answer, refused) = agent(
+            &mut app,
+            &commander,
+            &lead,
+            "thread",
+            json!({ "action": "read", "thread": id }),
+        )
+        .await;
+        assert!(refused, "the former parent could read {id}: {answer}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
