@@ -1272,7 +1272,7 @@ struct Budget {
 struct Steer {
     id: String,
     work: Work,
-    /// OpenCode admitted it, before read number `n` began.
+    /// The send returned during or after read `n`. A later read can settle it.
     answered: Option<u64>,
     /// A Stop asked OpenCode to withdraw it.
     withdrawing: bool,
@@ -2729,6 +2729,14 @@ impl Session {
         }
     }
 
+    /// A lost admission answer says nothing about whether a later period
+    /// already took the steer. Keep its place until a read can tell.
+    fn unconfirmed_steer(&mut self, at: usize) {
+        let steer = &mut self.steers[at];
+        steer.answered = Some(self.fetches);
+        self.stale.push(steer.id.clone());
+    }
+
     /// A steered prompt's answer. A replay OpenCode admitted again may have been taken before, in
     /// a period that has ended: a read finds where it went. Its server gone, the run it joined
     /// failed with it, and the answer is in doubt.
@@ -2744,10 +2752,7 @@ impl Session {
         let at = self.steers.iter().position(|steer| steer.id == id);
         if server != self.server {
             if let Some(at) = at {
-                self.steers.remove(at);
-                // In doubt, and the daemon says so: if OpenCode holds it with nothing to run it,
-                // it is withdrawn once a read finds it.
-                self.stale.push(id.clone());
+                self.unconfirmed_steer(at);
                 self.owe();
             }
             // Carrying the run on, it went to a server that died: in doubt until a read says.
@@ -2766,11 +2771,7 @@ impl Session {
         match (&result, at) {
             (Ok(()), Some(at)) => self.steers[at].answered = Some(self.fetches),
             (Err(_), Some(at)) => {
-                // In doubt (its answer was lost, or it was refused): the daemon shows it so. If
-                // OpenCode holds it all the same, it is withdrawn once a read finds it, rather
-                // than left for a period that may never come.
-                self.steers.remove(at);
-                self.stale.push(id.clone());
+                self.unconfirmed_steer(at);
                 self.owe();
             }
             (Ok(()), None) => {
@@ -3178,7 +3179,15 @@ impl Session {
         if expected != fetch {
             return;
         }
-        if server != self.server {
+        // A read started before a failed steer returned can end its period
+        // without showing the steer. Wait for the read after the answer so
+        // close_period can't hand an unconfirmed message on as a new prompt.
+        if server != self.server
+            || self
+                .steers
+                .iter()
+                .any(|steer| steer.answered == Some(fetch) && self.stale.contains(&steer.id))
+        {
             owed.state = Recovery::Pending;
             self.mapper.requests().end_read();
             return;
@@ -3233,6 +3242,11 @@ impl Session {
                 .messages
                 .iter()
                 .any(|m| m.get("id").and_then(Value::as_str) == Some(steer.id.as_str()));
+            // Withdraw an unconfirmed steer still in the inbox. If a period
+            // already took it, keep it until that period claims its run.
+            if !stored && self.stale.contains(&steer.id) {
+                return false;
+            }
             let lost =
                 !stored && steer.answered.is_some_and(|n| n < fetch) && !snapshot.inbox.contains(&steer.id);
             if lost {

@@ -1922,3 +1922,10 @@ fn discard_prevents_readmission_after_a_server_restart() {
         clean(crate::simulation::random(seed));
     }
 }
+
+/// A child report wakes the session after a crash. The next period takes a
+/// steer whose admission answer was lost before the crash.
+#[test]
+fn a_steer_taken_after_server_death_keeps_its_run() {
+    clean(crate::simulation::random(17981));
+}
