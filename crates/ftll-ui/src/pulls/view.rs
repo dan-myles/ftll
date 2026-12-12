@@ -539,7 +539,7 @@ fn labels(s: &State, th: &Theme) -> El {
 /// One of the page's actions. Held while an act is on its way or the page is read again after
 /// one: it stays where it is, dimmed and not pressable, so a second click can't send it twice and
 /// the header keeps its shape (Motion, A1).
-fn action(
+pub(super) fn action(
     th: &Theme,
     key: &str,
     label: &str,

@@ -93,6 +93,9 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
 ///
 /// New project and Publish (N1): GitHub's answer to the open sheet.
 ///
+/// Issues (N3) as Pull requests: an act or a thread start answered, and the page and list read
+/// again after an act.
+///
 /// Pull requests (N3): an act answered, done or refused ("Approving" gives way to "Approved",
 /// the buttons come back), and the page and list read again after it (the review lands in the
 /// conversation, a merged pull request leaves the open list). A page or list read fresh, for
@@ -100,6 +103,7 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
 pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     use ftll_protocol::Reply;
     use ftll_protocol::hub::artifact::Reply as Artifacts;
+    use ftll_protocol::issues::Reply as Issues;
     use ftll_protocol::pulls::Reply as Pulls;
     let p = &s.pulls;
     let (request, reply) = match update {
@@ -115,6 +119,13 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     if create_waits_on(s, request) {
         return true;
     }
+    // Issues (N3): an act or a thread start answered.
+    let issues = &s.pulls.issues;
+    if issues.acting.as_ref().is_some_and(|(id, ..)| id == request)
+        || issues.starting.as_ref().is_some_and(|(id, ..)| id == request)
+    {
+        return true;
+    }
     let Some(reply) = reply else {
         return false;
     };
@@ -123,6 +134,14 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
         Reply::Pulls(Pulls::View { view }) => {
             p.viewing.as_ref() == Some(request)
                 && p.page
+                    .as_ref()
+                    .is_some_and(|page| page.row.number == view.row.number)
+        }
+        Reply::Issues(Issues::List { .. }) => issues.listed && issues.listing.as_ref() == Some(request),
+        Reply::Issues(Issues::View { view }) => {
+            issues.viewing.as_ref() == Some(request)
+                && issues
+                    .page
                     .as_ref()
                     .is_some_and(|page| page.row.number == view.row.number)
         }

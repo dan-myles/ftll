@@ -289,11 +289,33 @@ fn an_issue_starts_a_linked_thread_and_closes_with_its_reason() {
         }
     ));
     // Held while it's on its way: no second close, no thread start.
-    assert!(rt.find("issues-start").is_none());
+    assert!(held(&rt, "issues-start") && held(&rt, "issues-close-done"));
     answer(&mut rt, &close, Ok(Reply::Accepted));
-    assert!(!rt.state.pulls.issues.closing);
+    // Still held, card and all, until the page is read again: it may be stale until then.
+    assert!(rt.state.pulls.issues.closing && held(&rt, "issues-start"));
+    let (reread, _) = issues_sent(&recorder)
+        .into_iter()
+        .rev()
+        .find(|(_, c)| matches!(c, Issue::View { .. }))
+        .expect("the page read again");
+    let mut closed = scenes::issue_page();
+    closed.row.state = ftll_protocol::issues::IssueState::NotPlanned;
+    answer(
+        &mut rt,
+        &reread,
+        Ok(Reply::Issues(ftll_protocol::issues::Reply::View {
+            view: Box::new(closed),
+        })),
+    );
+    assert!(
+        !rt.state.pulls.issues.closing,
+        "the card goes as the issue shows closed"
+    );
+    assert!(rt.find("issues-reopen").is_some());
 
-    // Start a thread: a new thread in the project, then its link, with the brief in its composer.
+    // Start a thread on an open issue: a new thread in the project, then its link, with the brief
+    // in its composer.
+    let (mut rt, recorder) = runtime(scenes::issues);
     press(&mut rt, "issues-start");
     let (create, command) = {
         let sent = recorder.sent.lock().unwrap();
@@ -306,8 +328,8 @@ fn an_issue_starts_a_linked_thread_and_closes_with_its_reason() {
         title.as_deref(),
         Some("#42 The sidebar flickers when a swarm wakes")
     );
-    // The button is gone while it's made; the action itself refuses a second one too.
-    assert!(rt.find("issues-start").is_none());
+    // The button is held while it's made; the action itself refuses a second one too.
+    assert!(held(&rt, "issues-start"));
     rt.update(|s, _| s.issues_start_thread());
     let creates = recorder
         .sent

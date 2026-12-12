@@ -644,6 +644,30 @@ fn the_common_moments_spring_without_snapping() {
                 };
             }
         }),
+        // Issues (N3): Pull requests against Issues, the close card, another issue.
+        ("issues", "kind", |s, _| {
+            use crate::pulls::Kind;
+            let kind = if s.pulls.kind == Kind::Issues {
+                Kind::Pulls
+            } else {
+                Kind::Issues
+            };
+            s.pulls_kind(kind);
+            s.notice = None;
+        }),
+        ("issues", "close-card", |s, _| {
+            s.pulls.issues.closing = !s.pulls.issues.closing
+        }),
+        ("issues", "select", |s, _| {
+            let i = &s.pulls.issues;
+            let other = i.rows.iter().map(|r| r.number).find(|n| Some(*n) != i.number);
+            if let Some(n) = other {
+                s.issues_select(n);
+                s.notice = None;
+            }
+        }),
+        // F6 (N2): focus moves region to region, the ring with it.
+        ("hill", "f6", |s, tx| crate::a11y::step_region(s, tx, 1)),
         ("pulls-merge", "delete-branch", |s, _| {
             if let Some(ask) = &mut s.pulls.merge {
                 ask.delete_branch = !ask.delete_branch;

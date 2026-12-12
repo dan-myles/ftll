@@ -6,10 +6,10 @@
 use ftll_protocol::issues::{Filter, IssueState, Reason};
 use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 
-use super::view::{fact, line_field, note};
+use super::view::{action, fact, line_field, note};
 use crate::app::State;
 use crate::theme::parts::{self, Tone};
-use crate::theme::{self, Status, Theme, glass, icon, motion, radius, size, space, text};
+use crate::theme::{Status, Theme, glass, icon, motion, radius, size, space, text};
 
 const PAGE: f32 = 760.0;
 
@@ -256,30 +256,43 @@ fn header(s: &State, th: &Theme) -> El {
         .radius(radius::CHIP)
         .border(1.0, th.line)
         .child(text::line(th, state_word(r.state), text::UI).color(if open { th.ok } else { th.ink3 }));
+    let held = i.busy();
     let mut actions = row()
         .key("issues-actions")
         .gap(space::X2)
         .center_y()
         .justify_end()
-        .grow(1.0)
-        .w(0.0);
-    if !i.busy() {
-        if open {
-            actions = actions
-                .children((!i.closing).then(|| {
-                    theme::button(th, "issues-close", "Close…", Tone::Quiet)
-                        .on_press(|s: &mut State| s.pulls.issues.closing = true)
-                }))
-                .child(
-                    theme::button(th, "issues-start", "Start a thread", Tone::Primary)
-                        .on_press(State::issues_start_thread),
-                );
-        } else {
-            actions = actions.child(
-                theme::button(th, "issues-reopen", "Reopen", Tone::Secondary)
-                    .on_press(|s: &mut State| s.issues_act(ftll_protocol::issues::Act::Reopen)),
-            );
-        }
+        .grow(1.0);
+    // Motion (A1): held, not gone, while an act is on its way, so the header keeps its shape.
+    if open {
+        actions = actions
+            .children((!i.closing).then(|| {
+                action(
+                    th,
+                    "issues-close",
+                    "Close…",
+                    Tone::Quiet,
+                    held,
+                    |s: &mut State| s.pulls.issues.closing = true,
+                )
+            }))
+            .child(action(
+                th,
+                "issues-start",
+                "Start a thread",
+                Tone::Primary,
+                held,
+                State::issues_start_thread,
+            ));
+    } else {
+        actions = actions.child(action(
+            th,
+            "issues-reopen",
+            "Reopen",
+            Tone::Secondary,
+            held,
+            |s: &mut State| s.issues_act(ftll_protocol::issues::Act::Reopen),
+        ));
     }
     let summary = row()
         .key("issues-summary")
@@ -327,14 +340,16 @@ fn header(s: &State, th: &Theme) -> El {
         .child(title)
         .child(summary)
         .child(labels);
+    // Motion (A1): the close card opens in place, pushing the page down.
     if i.closing && open {
-        out = out.child(close_card(s, th));
+        out = out.child(motion::unfold(close_card(s, th)));
     }
     out.children(said(s, th))
 }
 
 fn close_card(s: &State, th: &Theme) -> El {
     let number = s.pulls.issues.number.unwrap_or_default();
+    let held = s.pulls.issues.busy();
     glass::card(
         th,
         row()
@@ -350,18 +365,30 @@ fn close_card(s: &State, th: &Theme) -> El {
             .grow(1.0)
             .shrink(),
     )
-    .child(
-        theme::button(th, "issues-close-keep", "Keep open", Tone::Quiet)
-            .on_press(|s: &mut State| s.pulls.issues.closing = false),
-    )
-    .child(
-        theme::button(th, "issues-close-not-planned", "Not planned", Tone::Secondary)
-            .on_press(|s: &mut State| s.issues_close(Reason::NotPlanned)),
-    )
-    .child(
-        theme::button(th, "issues-close-done", "Close as done", Tone::Primary)
-            .on_press(|s: &mut State| s.issues_close(Reason::Completed)),
-    )
+    .child(action(
+        th,
+        "issues-close-keep",
+        "Keep open",
+        Tone::Quiet,
+        held,
+        |s: &mut State| s.pulls.issues.closing = false,
+    ))
+    .child(action(
+        th,
+        "issues-close-not-planned",
+        "Not planned",
+        Tone::Secondary,
+        held,
+        |s: &mut State| s.issues_close(Reason::NotPlanned),
+    ))
+    .child(action(
+        th,
+        "issues-close-done",
+        "Close as done",
+        Tone::Primary,
+        held,
+        |s: &mut State| s.issues_close(Reason::Completed),
+    ))
 }
 
 fn said(s: &State, th: &Theme) -> Option<El> {
@@ -535,9 +562,13 @@ fn composer(s: &State, th: &Theme) -> El {
                 .gap(space::X2)
                 .center_y()
                 .child(el().grow(1.0))
-                .children((!i.busy()).then(|| {
-                    theme::button(th, "issues-comment", "Comment", Tone::Secondary)
-                        .on_press(State::issues_comment)
-                })),
+                .child(action(
+                    th,
+                    "issues-comment",
+                    "Comment",
+                    Tone::Secondary,
+                    i.busy(),
+                    State::issues_comment,
+                )),
         )
 }

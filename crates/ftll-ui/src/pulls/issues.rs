@@ -87,8 +87,10 @@ pub struct IssuesUi {
 }
 
 impl IssuesUi {
+    /// Whether the page's actions are held: an act or a thread on its way, or the page being read
+    /// again after an act (until then it may be stale: a closed issue would offer Close again).
     pub fn busy(&self) -> bool {
-        self.acting.is_some() || self.starting.is_some()
+        self.acting.is_some() || self.starting.is_some() || (self.viewing.is_some() && self.page.is_some())
     }
 }
 
@@ -294,6 +296,9 @@ impl State {
                     if let Some(row) = i.rows.iter_mut().find(|r| r.number == view.row.number) {
                         *row = view.row.clone();
                     }
+                    if !view.row.state.is_open() {
+                        i.closing = false;
+                    }
                     i.page = Some(view.clone());
                     i.page_error = None;
                 }
@@ -311,11 +316,15 @@ impl State {
                         Acting::Comment => i.reply = TextEdit::default(),
                         Acting::Labels => i.label = TextEdit::default(),
                         Acting::Assignees => i.assignee = TextEdit::default(),
-                        Acting::Close => i.closing = false,
-                        Acting::Reopen => {}
+                        // The close card stays, held, until the page is read again; it goes as
+                        // the issue shows closed (Motion, A1).
+                        Acting::Close | Acting::Reopen => {}
                     }
                     if i.number == Some(number) {
                         self.issues_read();
+                    }
+                    if self.pulls.issues.viewing.is_none() {
+                        self.pulls.issues.closing = false;
                     }
                     self.issues_list();
                 }
