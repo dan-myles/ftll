@@ -808,7 +808,9 @@ INSTRUCTIONS.md holds the user's rules, and you can't change it.\n\
 1. Call ftll_project_memory with action `dream_inputs` until it says nothing more waits: the journal \
 entries and the swarm's activity since the last dream. Its first page may list `drift`: memory files that \
 cite missing paths or names. A `path::name` means the file or the name is missing. Check the journal and \
-memory, then correct the citation or drop the obsolete reference. Keep anything unchecked.\n\
+memory. Replace confirmed stale citations with their current paths and names, or remove them if the \
+replacement is unknown. Remove the old paths and names entirely from editable memory, including any \
+parenthetical history. The journal keeps that history. Keep anything unchecked.\n\
 2. Read what memory holds now (`list`, then `read` MEMORY.md and the files under facts/ and topics/).\n\
 3. Fold what you learned into facts/ and topics/, and keep MEMORY.md a lean index of them: add what is \
 new, merge duplicates, and tighten or remove what no longer holds. Use `edit` or `write` with the \

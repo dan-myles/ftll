@@ -223,7 +223,8 @@ pub(super) fn include(page: &mut Value, mut drift: Vec<Value>, truncated: bool) 
     let note = page["note"].as_str().unwrap_or_default().to_owned();
     page["note"] = json!(format!(
         "Some memory cites missing paths or names (drift). For path::name the file or the identifier is missing. \
-         Check the journal and memory before correcting or dropping the obsolete reference. {note}"
+         Check the journal and memory. Replace or remove confirmed stale citations. Omit old paths and names \
+         even in parentheses. The journal keeps the history. Leave unchecked citations alone. {note}"
     ));
     // Each missing path is ASCII and has no JSON escapes. Leave space for the enclosing array,
     // indentation and the truncation flag.
