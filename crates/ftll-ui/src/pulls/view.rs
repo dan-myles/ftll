@@ -171,9 +171,12 @@ fn list(s: &State, th: &Theme) -> El {
             "Search, as on GitHub",
             query_seat,
             State::pulls_list,
-        ));
+        ))
+        .child(super::saved::controls(s, th));
     let now = s.sidebar.now();
-    let body = if let Some(error) = &p.list_error {
+    let body = if p.views.open || p.views.sorting {
+        super::saved::views(s, th)
+    } else if let Some(error) = &p.list_error {
         note(th, "pulls-list-error", "Couldn't read pull requests", error)
     } else if !p.listed {
         note(
@@ -561,6 +564,16 @@ pub(super) fn action(
     }
 }
 
+// Confirmation cards own the primary action until dismissed. The author
+// cannot approve, and an approval already on GitHub gives way to Merge.
+fn review_first(p: &Pulls) -> bool {
+    p.tab == Tab::Conversation
+        && p.page.as_ref().is_some_and(|page| {
+            page.row.review != PrReview::Approved
+                && !matches!((&p.me, &page.row.author), (Some(me),Some(who)) if me==who)
+        })
+}
+
 fn actions(s: &State, th: &Theme) -> El {
     let p = &s.pulls;
     let Some(view) = &p.page else { return el() };
@@ -595,7 +608,11 @@ fn actions(s: &State, th: &Theme) -> El {
                     th,
                     "pulls-merge",
                     "Merge…",
-                    Tone::Primary,
+                    if p.confirm_close || review_first(p) {
+                        Tone::Secondary
+                    } else {
+                        Tone::Primary
+                    },
                     held,
                     |s: &mut State| s.pulls_ask_merge(true),
                 )
@@ -955,7 +972,11 @@ fn composer(s: &State, th: &Theme) -> El {
             th,
             "pulls-approve",
             "Approve",
-            Tone::Primary,
+            if p.merge.is_none() && !p.confirm_close && review_first(p) {
+                Tone::Primary
+            } else {
+                Tone::Secondary
+            },
             held,
             |s: &mut State| s.pulls_say(Some(Verdict::Approve)),
         ));

@@ -54,6 +54,8 @@ pub const SCENES: &[Scene] = &[
     ("empty", empty),
     // Pull requests (N3)
     ("pulls", crate::pulls::scenes::list),
+    ("pulls-approved", crate::pulls::scenes::approved),
+    ("pulls-saved", crate::pulls::scenes::saved),
     ("pulls-merge", crate::pulls::scenes::merge),
     ("pulls-checks", crate::pulls::scenes::checks),
     ("pulls-files", crate::pulls::scenes::files),

@@ -15,6 +15,7 @@
 pub mod issues;
 pub mod issues_view;
 pub mod keys;
+pub mod saved;
 pub mod scenes;
 #[cfg(test)]
 mod tests;
@@ -120,6 +121,7 @@ pub struct Pulls {
     pub issues: issues::IssuesUi,
     pub filter: Filter,
     pub query: TextEdit,
+    pub views: saved::Menu,
     /// The search the list answers, to tell when the field has moved on.
     pub searched: String,
     pub rows: Vec<pulls::Row>,
@@ -434,6 +436,7 @@ impl State {
             match outcome {
                 Ok(Reply::Pulls(pulls::Reply::List { rows, me })) => {
                     p.rows = rows.clone();
+                    p.views.sort.order(&mut p.rows);
                     p.me = me.clone();
                     p.listed = true;
                     // The first in the list opens, so the page is never blank beside it.

@@ -193,6 +193,22 @@ pub fn merge(s: &mut State) {
     });
 }
 
+pub fn approved(s: &mut State) {
+    list(s);
+    if let Some(page) = &mut s.pulls.page {
+        page.row.review = PrReview::Approved;
+        page.requested.clear();
+        page.mergeable = Mergeable::Clean;
+        page.remarks.push(Remark {
+            id: "R2".into(),
+            author: Some("you".into()),
+            body: "The migration is separate now.".into(),
+            verdict: Some(Verdict::Approve),
+            at: NOW - 30_000,
+        });
+    }
+}
+
 pub fn checks(s: &mut State) {
     list(s);
     s.pulls.tab = Tab::Checks;
@@ -349,4 +365,30 @@ pub fn issues(s: &mut State) {
 pub fn issues_close(s: &mut State) {
     issues(s);
     s.pulls.issues.closing = true;
+}
+
+pub fn saved(s: &mut State) {
+    use super::saved::{Saved, Sort};
+    list(s);
+    s.pulls.views.open = true;
+    s.pulls.query = rune::TextEdit::new("label:perf");
+    s.keys.remembered.pull_views = [
+        ("Performance", Filter::Open, "label:perf", Sort::Newest),
+        ("My release fixes", Filter::Mine, "base:release", Sort::Updated),
+        (
+            "Small reviews",
+            Filter::ReviewRequested,
+            "draft:false",
+            Sort::Smallest,
+        ),
+    ]
+    .into_iter()
+    .map(|(name, filter, query, sort)| Saved {
+        project: PROJECT.into(),
+        name: name.into(),
+        filter,
+        query: query.into(),
+        sort,
+    })
+    .collect();
 }

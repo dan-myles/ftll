@@ -87,6 +87,7 @@ pub struct Remembered {
     pub placement: Option<WindowPlacement>,
     /// The palette's recent picks, newest first ([`crate::palette::Pick::key`]).
     pub recents: Vec<String>,
+    pub pull_views: Vec<crate::pulls::saved::Saved>,
     pub scheme: Scheme,
     // Files panel
     /// The right panel's last tab and dragged width.
@@ -156,6 +157,7 @@ impl Remembered {
         Self {
             placement,
             recents,
+            pull_views: crate::pulls::saved::parse(&v["pull_views"]),
             scheme,
             panel_tab,
             panel_width,
@@ -174,6 +176,9 @@ impl Remembered {
                     "scale": p.scale, "maximized": p.maximized, "full_screen": p.full_screen,
                 }),
             );
+        }
+        if !self.pull_views.is_empty() {
+            m.insert("pull_views".into(), json!(self.pull_views));
         }
         m.insert("recents".into(), json!(self.recents));
         m.insert("scheme".into(), json!(self.scheme.name()));

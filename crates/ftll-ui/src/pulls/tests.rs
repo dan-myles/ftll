@@ -361,3 +361,29 @@ fn an_issue_starts_a_linked_thread_and_closes_with_its_reason() {
         rt.state.composer.draft.text
     );
 }
+
+#[test]
+fn a_saved_view_survives_relaunch_and_replaces_the_list_without_losing_a_review() {
+    let (mut rt, _) = runtime(scenes::list);
+    press(&mut rt, "pulls-filter-Mine");
+    type_into(&mut rt, "pulls-search", "label:perf");
+    press(&mut rt, "pulls-sort");
+    press(&mut rt, "pulls-sort-Updated");
+    press(&mut rt, "pulls-views");
+    type_into(&mut rt, "pulls-view-name", "Performance");
+    press(&mut rt, "pulls-view-save");
+    let saved = rt.state.keys.remembered.write();
+    let (mut rt, calls) = runtime(scenes::list);
+    rt.update(move |s, _| s.remember(crate::keys::Remembered::parse(&saved)));
+    type_into(&mut rt, "pulls-reply", "One more test");
+    press(&mut rt, "pulls-views");
+    press(&mut rt, "pulls-view-0");
+    assert!(matches!(calls.last().1, Pr::List { filter: Filter::Mine, query, .. } if query == "label:perf"));
+    assert_eq!(rt.state.pulls.views.sort, super::saved::Sort::Updated);
+    assert_eq!(rt.state.pulls.reply.text, "One more test");
+    assert_eq!(rt.state.pulls.number, Some(96));
+    press(&mut rt, "pulls-views");
+    press(&mut rt, "pulls-edit-0");
+    press(&mut rt, "pulls-view-delete");
+    assert!(rt.state.keys.remembered.pull_views.is_empty());
+}
