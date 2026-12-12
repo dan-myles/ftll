@@ -36,11 +36,16 @@ pub fn beat(store: &Store, update: &Update) -> bool {
         StreamItem::Board(page) => store.board.as_ref().is_some_and(|old| old.view == page.view),
         StreamItem::Hub(_) => !store.hubs.hubs.is_empty(),
         StreamItem::Fleet(_) => store.fleet.is_some(),
-        // A thread's history arriving, the shell's snapshot, git status, search batches.
-        _ => {
-            let _ = topic;
-            false
-        }
+        // A thread's checkout changing (an agent writing a file, a commit): the bar's counts
+        // and the changed files move, once the app has shown that thread's status.
+        StreamItem::Git(_) => match topic {
+            Topic::Thread(id) => store.git.contains_key(id),
+            _ => false,
+        },
+        // The automations, after the first list.
+        StreamItem::Automations(_) => !store.automations.automations.is_empty(),
+        // A thread's history arriving, the shell's snapshot, search batches.
+        _ => false,
     }
 }
 

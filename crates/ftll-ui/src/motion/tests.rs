@@ -54,6 +54,15 @@ fn beats_are_the_changes_a_user_sees_happen() {
         &store,
         &shell(Event::ThreadDeleted { thread: "t".into() })
     ));
+    // A thread's checkout changing, once the app has shown its status, and not before.
+    let git = Update::Stream {
+        topic: Topic::Thread("t".into()),
+        item: StreamItem::Git(ftll_protocol::GitStatus::default()),
+    };
+    assert!(!super::beat(&store, &git), "a first status lands at once");
+    let mut shown = ftll_client::Store::default();
+    shown.git.insert("t".into(), ftll_protocol::GitStatus::default());
+    assert!(super::beat(&shown, &git), "a new status over one shown moves");
     // A new thread named by its agent: its row's title cross-fades.
     assert!(super::beat(
         &store,

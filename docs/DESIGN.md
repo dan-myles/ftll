@@ -1302,7 +1302,8 @@ motion for them (`Tx::animated`):
   machine is away; a PR linked, unlinked or changing state, an issue linked, Resumes at set, a
   worktree parked; what a thread is set to (its agent, model and mode) and its permissions;
 - a whole-value stream replacing one the app already showed: the Inbox's queue, a Board page of
-  the same view, the swarms, the fleet;
+  the same view, the swarms, the fleet, the automations, a thread's git status (an agent writing
+  a file, a commit: the bar's ↑ and the git action's label);
 - the answer to an act the user waits on (`motion::ui_beat`): git actions (a commit message
   written, a commit or push done, a link, a pull request found, a thread made), scripts (a run,
   a clone started, a restore), a named swarm or a batch made, a sheet's save (an account, a tool,
