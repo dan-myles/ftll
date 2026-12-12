@@ -141,23 +141,26 @@ impl<B: Backend> Orchestrator<B> {
             let Some(workspace) = thread.workspace.as_deref() else {
                 continue;
             };
+            if !workspace.worktree {
+                continue;
+            }
             let since = thread.sidebar.placed_at.unwrap_or(thread.updated_at);
-            if !workspace.worktree
-                || workspace.parked.is_some()
-                || thread.sidebar.shelf != Shelf::Archived
-                || at - since < days.saturating_mul(DAY)
-                || busy(thread.status)
-            {
-                continue;
-            }
             // Another thread working in the same worktree keeps it.
-            if threads
+            let shared = threads
                 .iter()
-                .any(|t| t.id != thread.id && t.workspace.as_ref().is_some_and(|w| w.path == workspace.path))
-            {
+                .any(|t| t.id != thread.id && t.workspace.as_ref().is_some_and(|w| w.path == workspace.path));
+            let eligible = thread.sidebar.shelf == Shelf::Archived
+                && at - since >= days.saturating_mul(DAY)
+                && !busy(thread.status)
+                && !shared;
+            // A thread parked by a pass that stopped before the removal (a crash) is settled
+            // either way: the removal finishes, or the mark goes.
+            let half_parked =
+                workspace.parked.is_some() && tokio::fs::try_exists(&workspace.path).await.unwrap_or(false);
+            if !half_parked && (workspace.parked.is_some() || !eligible) {
                 continue;
             }
-            match self.park_one(&thread.id).await {
+            match self.park_one(&thread.id, eligible).await {
                 Ok(true) => parked.push(thread.id.clone()),
                 Ok(false) => {}
                 Err(error) => {
@@ -168,8 +171,11 @@ impl<B: Backend> Orchestrator<B> {
         parked
     }
 
-    /// Removes `thread`'s worktree if the rule still lets it go, under its repository's lock.
-    async fn park_one(&self, thread: &ThreadId) -> Result<bool, RpcError> {
+    /// Removes `thread`'s worktree if the rule still lets it go (`eligible`, and nothing to lose),
+    /// under its repository's lock. A thread already parked whose folder is still there (a pass
+    /// stopped between the two steps) has its removal finished, or its mark dropped when the
+    /// worktree may no longer go.
+    async fn park_one(&self, thread: &ThreadId, eligible: bool) -> Result<bool, RpcError> {
         let id = thread.clone();
         let Some((found, project)) = self
             .read(move |store| -> crate::store::Result<_> {
@@ -206,24 +212,37 @@ impl<B: Backend> Orchestrator<B> {
         else {
             return Ok(false);
         };
-        if now_found.sidebar.shelf != Shelf::Archived
-            || busy(now_found.status)
-            || now_found.workspace != found.workspace
-        {
+        if now_found.workspace != found.workspace {
             return Ok(false);
         }
         let path = Path::new(&workspace.path);
         if !tokio::fs::try_exists(path).await.unwrap_or(false) {
             return Ok(false);
         }
+        let already = workspace.parked.is_some();
+        let still = eligible && now_found.sidebar.shelf == Shelf::Archived && !busy(now_found.status);
         let listed = super::workspace::list(&project, None).await?;
-        if !listed.iter().any(|w| !w.main && Path::new(&w.path) == path) {
-            return Ok(false);
-        }
-        let Some(branch) = removable(path).await? else {
+        let ours = listed.iter().any(|w| !w.main && Path::new(&w.path) == path);
+        let branch = if still && ours {
+            removable(path).await?
+        } else {
+            None
+        };
+        let Some(branch) = branch else {
+            if already {
+                // The worktree stays: so must the thread's view of it.
+                self.park(thread.clone(), None).await?;
+            }
             return Ok(false);
         };
-        self.park(thread.clone(), Some(branch)).await?;
+        if !already {
+            self.park(thread.clone(), Some(branch)).await?;
+        }
+        // Test seam: stop here, as a satellite killed between the two steps would.
+        #[cfg(feature = "test-seams")]
+        if self.git.halt_after_park.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(false);
+        }
         let removed = git(&root, ["worktree", "remove", "--", workspace.path.as_str()])
             .deadline(run::WRITE)
             .output()

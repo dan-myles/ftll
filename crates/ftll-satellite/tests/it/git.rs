@@ -2084,6 +2084,124 @@ mod actions {
         daemon.stop();
     }
 
+    // Cleanup (N3)
+    /// A satellite stopped between recording a thread parked and removing its worktree (the test
+    /// seam), then restarted: the next pass finishes the removal; had the worktree become unsafe
+    /// to remove, the mark goes instead. Two commands giving the thread work at once bring it
+    /// back once, both succeeding.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cleanup_stopped_between_parking_and_removing_settles_after_a_restart() {
+        use ftll_protocol::settings::MachineSettings;
+        use ftll_protocol::sidebar::Shelf;
+        use ftll_satellite::git::cleanup::SETTING;
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let (work, _upstream) = repo(root.path());
+        let gh = FakeGh::new(root.path());
+        let rule = |daemon: &Daemon| {
+            let mut settings = MachineSettings::default();
+            settings.values.insert(SETTING.into(), 7.into());
+            daemon.orchestrator.settings.set(settings);
+        };
+        let daemon = self::daemon(data.path(), &gh.bin()).await;
+        rule(&daemon);
+        let mut client = Client::connect(daemon.addr).await;
+        let project = project(&mut client, &work).await;
+        let new = || WorkspaceChoice::NewWorktree { base: None };
+        let finished = thread_in(&mut client, &project, new()).await;
+        let kept = thread_in(&mut client, &project, new()).await;
+        let dir = |t: &Thread| PathBuf::from(&t.workspace.as_ref().unwrap().path);
+        for t in [&finished, &kept] {
+            write(&dir(t), "done.txt", "done\n");
+            act(&mut client, t, GitAction::CommitPush, commit("Done"), None)
+                .await
+                .unwrap();
+            client
+                .command(Command::ThreadShelve {
+                    thread: t.id.clone(),
+                    shelf: Shelf::Archived,
+                })
+                .await
+                .unwrap();
+        }
+        let later = ftll_satellite::store::now() + 8 * 24 * 3_600_000;
+        daemon
+            .orchestrator
+            .git
+            .halt_after_park
+            .store(true, Ordering::SeqCst);
+        assert!(daemon.orchestrator.cleanup_pass(later).await.is_empty());
+        for t in [&finished, &kept] {
+            assert!(dir(t).exists(), "stopped before the removal");
+            let parked = stored(&daemon, &t.id).await.workspace.unwrap().parked;
+            assert!(parked.is_some(), "recorded parked first");
+        }
+        daemon.stop();
+
+        // Restarted. Meanwhile someone left work in one of them: that one must not go.
+        write(&dir(&kept), "new.txt", "unsaved\n");
+        let daemon = self::daemon(data.path(), &gh.bin()).await;
+        rule(&daemon);
+        let mut client = Client::connect(daemon.addr).await;
+        let done = daemon.orchestrator.cleanup_pass(later).await;
+        assert_eq!(done, std::slice::from_ref(&finished.id));
+        assert!(!dir(&finished).exists(), "the removal finished");
+        assert!(
+            stored(&daemon, &finished.id)
+                .await
+                .workspace
+                .unwrap()
+                .parked
+                .is_some()
+        );
+        assert!(dir(&kept).exists() && dir(&kept).join("new.txt").exists());
+        assert!(
+            stored(&daemon, &kept.id)
+                .await
+                .workspace
+                .unwrap()
+                .parked
+                .is_none(),
+            "the mark went with the worktree kept"
+        );
+
+        // Work for it twice at once: it comes back once, and both go through.
+        let (a, b) = (finished.id.clone(), finished.id.clone());
+        let mut other = Client::connect(daemon.addr).await;
+        let (one, two) = tokio::join!(
+            client.command(Command::ThreadShelve {
+                thread: a,
+                shelf: Shelf::Active,
+            }),
+            other.command(Command::ThreadShelve {
+                thread: b,
+                shelf: Shelf::Pinned,
+            }),
+        );
+        assert!(one.is_ok() && two.is_ok(), "{one:?} {two:?}");
+        assert!(dir(&finished).join("done.txt").exists());
+        assert!(
+            stored(&daemon, &finished.id)
+                .await
+                .workspace
+                .unwrap()
+                .parked
+                .is_none()
+        );
+        let listed = sh(&work, &["worktree", "list", "--porcelain"]);
+        let path = dir(&finished);
+        let path = path.to_str().unwrap();
+        assert_eq!(
+            listed
+                .lines()
+                .filter(|l| *l == format!("worktree {path}"))
+                .count(),
+            1,
+            "{listed}"
+        );
+        daemon.stop();
+    }
+
     // Issues (N3)
     /// Issues through `gh`: an assigned filter and a search as single arguments, a close with its
     /// reason, and linking one to a thread: the link reads the issue (an unknown one is refused,

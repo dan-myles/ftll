@@ -41,7 +41,13 @@ uuid.workspace = true
 # terminal
 nix.workspace = true
 
+[features]
+# Seams only tests use, never in a build people run: cleanup's stop between parking and removing.
+test-seams = []
+
 [dev-dependencies]
+# Its own tests build it with the seams.
+ftll-satellite = { path = ".", features = ["test-seams"] }
 ftll-client.workspace = true
 ftll-link.workspace = true
 ftll-testkit.workspace = true

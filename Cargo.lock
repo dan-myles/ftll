@@ -2375,6 +2375,7 @@ dependencies = [
  "ftll-mcp",
  "ftll-opencode",
  "ftll-protocol",
+ "ftll-satellite",
  "ftll-store",
  "ftll-testkit",
  "futures-util",
