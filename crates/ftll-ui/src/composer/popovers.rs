@@ -287,7 +287,11 @@ impl State {
                 let Some(entry) = self.slash_menu().get(at).cloned() else {
                     return;
                 };
-                if entry.built_in {
+                // N2: Return on a fully typed goal reads its status. A partial name
+                // completes to a draft, like the other backend commands.
+                if entry.name == "goal" && self.composer.draft.text == "/goal" {
+                    self.submit(false);
+                } else if entry.built_in {
                     if let Some(slash) = parse_slash(&format!("/{}", entry.name), &[]) {
                         self.run_slash(slash);
                     }

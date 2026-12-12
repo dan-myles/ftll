@@ -95,6 +95,14 @@ impl Client {
             .json("command.list", self.located("/api/command", directory))
             .await?;
         let mut listed = commands(&reply);
+        // The first catalog can arrive before the directory's plugins load.
+        // Only offer commands OpenCode actually registered.
+        if listed.is_empty() {
+            let reply = self
+                .json("command.list", self.located("/api/command", directory))
+                .await?;
+            listed = commands(&reply);
+        }
         // `$` skills (U6): the folder's skills, which the `$` menu offers.
         let skills = self
             .json("skill.list", self.located("/api/skill", directory))
@@ -130,6 +138,34 @@ impl Client {
             self.request(Method::POST, &path).json(&body),
         )
         .await
+    }
+
+    // N2: unlike an objective or resume, a control doesn't prompt the model.
+    pub(crate) async fn goal_control(&self, session: &SessionId, action: &str) -> Result<String> {
+        // RPCs are scoped to a directory. Without it OpenCode can report
+        // rpc.unavailable even when this session has an active goal.
+        let directory = self
+            .session_directory(session)
+            .await?
+            .ok_or_else(|| BackendError::Other("OpenCode did not report the goal's directory".into()))?;
+        if !action.is_empty() {
+            let path = format!("/api/session/{session}/command");
+            self.empty(
+                "session.command",
+                self.request(Method::POST, &path)
+                    .json(&json!({ "name": "goal", "text": action })),
+            )
+            .await?;
+        }
+        let reply = self
+            .json(
+                "opencode.goal.get",
+                self.request(Method::POST, "/api/rpc/opencode.goal/get")
+                    .query(&[("location[directory]", directory)])
+                    .json(&json!({"input":{"sessionID":session.0}})),
+            )
+            .await?;
+        goal_message(&reply)
     }
 
     pub async fn command(&self, session: &SessionId, name: &str, arguments: &str) -> Result<()> {
@@ -328,6 +364,39 @@ pub fn models(models: &Value, providers: &Value, default: Option<&Value>) -> Res
     Ok(Models {
         models: list,
         default: default.and_then(model_id),
+    })
+}
+
+/// OpenCode trims a matching pair of quotes and accepts controls in any case.
+/// These commands complete synchronously, without a model turn to watch.
+pub(crate) fn goal_control(arguments: &str) -> Option<&'static str> {
+    let raw = arguments.trim();
+    let text = [('"', '"'), ('\'', '\''), ('“', '”'), ('‘', '’')]
+        .into_iter()
+        .find_map(|(left, right)| raw.strip_prefix(left)?.strip_suffix(right))
+        .unwrap_or(raw)
+        .trim();
+    ["", "pause", "clear"]
+        .into_iter()
+        .find(|c| c.eq_ignore_ascii_case(text))
+}
+
+fn goal_message(reply: &Value) -> Result<String> {
+    let invalid = || BackendError::Other("OpenCode returned an unreadable goal".into());
+    let goal = reply.get("output").ok_or_else(invalid)?;
+    if goal.is_null() {
+        return Ok("No goal is set.".into());
+    }
+    let status = match str_of(goal, "status") {
+        Some("active") => "Active goal",
+        Some("paused") => "Paused goal",
+        Some("complete") => "Completed goal",
+        _ => return Err(invalid()),
+    };
+    let objective = str_of(goal, "objective").ok_or_else(invalid)?;
+    Ok(match str_of(goal, "reason").filter(|r| !r.is_empty()) {
+        Some(reason) => format!("{status}\n{objective}\n{reason}"),
+        None => format!("{status}\n{objective}"),
     })
 }
 

@@ -502,7 +502,10 @@ impl<B: Backend> Orchestrator<B> {
                 if !backend.capabilities().slash_commands {
                     return Ok(Reply::SlashCommands { commands: Vec::new() });
                 }
-                let commands = backend.commands(&path).await.map_err(backend_error)?;
+                let mut commands = backend.commands(&path).await.map_err(backend_error)?;
+                if !backend.capabilities().persistent_goals {
+                    commands.retain(|c| c.name != "goal" || c.skill.is_some());
+                }
                 Ok(Reply::SlashCommands { commands })
             }
             // Usage limits (U6)
@@ -1595,6 +1598,9 @@ impl<B: Backend> Orchestrator<B> {
         let backend = self.backend()?;
         if !backend.capabilities().slash_commands {
             return Err(unsupported(backend.id(), "run slash commands"));
+        }
+        if name == "goal" && !backend.capabilities().persistent_goals {
+            return Err(unsupported(backend.id(), "use persistent goals"));
         }
         let body = TurnItemBody::UserMessage {
             text: format!("/{name} {arguments}").trim_end().to_owned(),

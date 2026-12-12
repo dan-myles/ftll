@@ -491,6 +491,30 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
+    /// A synchronous goal control belongs to the daemon's run, even without a model call.
+    pub(crate) fn finish_goal_control(&self, session: SessionId, run: RunId, message: String) -> Result<()> {
+        for kind in [
+            BackendEventKind::Item {
+                key: format!("goal-{run}"),
+                status: ItemStatus::Completed,
+                body: TurnItemBody::SystemNotice { message },
+                parent: None,
+            },
+            BackendEventKind::RunFinished {
+                outcome: RunOutcome::Completed,
+            },
+        ] {
+            self.sink
+                .send(BackendEvent {
+                    session: session.clone(),
+                    run: Some(run.clone()),
+                    kind,
+                })
+                .map_err(|_| BackendError::NotRunning("opencode"))?;
+        }
+        Ok(())
+    }
+
     pub fn new(client: Client, sink: EventSink) -> Self {
         let options = Options::for_client(&client);
         let mut shared = Self::with_api(Arc::new(client.clone()), sink, options);

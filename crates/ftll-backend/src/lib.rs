@@ -165,6 +165,8 @@ pub struct Capabilities {
     pub rewind: bool,
     /// [`Backend::commands`] and [`Backend::run_command`].
     pub slash_commands: bool,
+    /// The native `goal` command persists an objective across turns of a session.
+    pub persistent_goals: bool,
     // `$` skills (U6)
     /// [`Backend::commands`] lists the backend's skills too, and [`Prompt::skills`] loads them.
     pub skills: bool,

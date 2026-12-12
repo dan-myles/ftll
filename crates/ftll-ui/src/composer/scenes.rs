@@ -166,6 +166,20 @@ fn pull_menu(s: &mut State, rows: &[ftll_protocol::pulls::Row]) {
     s.composer.popover = Popover::Pulls(refs);
 }
 
+pub fn goal(s: &mut State) {
+    idle(s);
+    s.composer.commands.insert(
+        "p-ftll".into(),
+        vec![ftll_protocol::SlashCommand {
+            name: "goal".into(),
+            description: Some("Keep working until the objective is met".into()),
+            skill: None,
+        }],
+    );
+    s.composer.set_draft("/goal");
+    s.draft_changed();
+}
+
 pub fn mention(s: &mut State) {
     open(s, ThreadStatus::Idle);
     s.composer.draft = TextEdit::new("Compare the projections with @proj");

@@ -831,7 +831,9 @@ async fn the_composer_gaps_on_the_gateway() {
     let seen = watch(&mut client, 1).await.expect("a run");
     seen.print("image");
     // N2: generation must leave the actual session history alone.
-    let before = snapshot(&mut client, &thread.id).await;
+    // A snapshot subscribes. Use a separate connection for each read so play
+    // and watch see each request and run end exactly once.
+    let before = snapshot(&mut up.connect().await, &thread.id).await;
     let run = before.runs.last().unwrap().id.clone();
     let Reply::Suggestion { text } = command(
         &mut client,
@@ -845,12 +847,11 @@ async fn the_composer_gaps_on_the_gateway() {
         panic!("a next prompt or none")
     };
     assert!(text.is_none_or(|s| !s.is_empty() && s.chars().count() <= 160));
-    let after = snapshot(&mut client, &thread.id).await;
+    let after = snapshot(&mut up.connect().await, &thread.id).await;
     assert_eq!(after.runs, before.runs);
     assert_eq!(after.items, before.items);
     println!("next prompt checked, no new turn or transcript item");
-    let sent = snapshot(&mut client, &thread.id)
-        .await
+    let sent = after
         .items
         .into_iter()
         .find(|i| matches!(&i.body, TurnItemBody::UserMessage { attachments, .. } if !attachments.is_empty()))
@@ -895,6 +896,36 @@ name a file path. Then use the read tool to read that file and reply with exactl
         "the agent read the attached file: {reply:?}"
     );
 
+    // N2: a bare goal and clear have no model turn. Both must finish and show
+    // the state that OpenCode actually kept for this session.
+    let objective = "Reply with just GOAL-OK once, then mark this objective complete. No files.";
+    for (argument, expected) in [
+        ("", Some("No goal is set.")),
+        (objective, None),
+        ("", Some(objective)),
+        ("clear", Some("No goal is set.")),
+    ] {
+        command(
+            &mut client,
+            Command::SlashCommandRun {
+                thread: thread.id.clone(),
+                name: "goal".into(),
+                arguments: argument.into(),
+            },
+        )
+        .await;
+        let seen = watch(&mut client, 1).await.expect("a goal run");
+        seen.print("goal");
+        assert_eq!(seen.runs[0].2, Some(RunOutcome::Completed));
+        if let Some(expected) = expected {
+            let state = snapshot(&mut up.connect().await, &thread.id).await;
+            let last = state.runs.last().unwrap();
+            assert!(state.items.iter().any(|i| i.run.as_ref() == Some(&last.id)
+                && matches!(&i.body, TurnItemBody::SystemNotice { message } if message.contains(expected))),
+                "missing {expected} after /goal {argument}");
+        }
+    }
+
     println!("--- 3. a switch of model mid-thread says so");
     let other = "opencode/big-pickle";
     command(
@@ -906,7 +937,7 @@ name a file path. Then use the read tool to read that file and reply with exactl
         },
     )
     .await;
-    let notes: Vec<String> = snapshot(&mut client, &thread.id)
+    let notes: Vec<String> = snapshot(&mut up.connect().await, &thread.id)
         .await
         .items
         .into_iter()

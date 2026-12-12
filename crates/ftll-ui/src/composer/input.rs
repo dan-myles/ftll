@@ -290,6 +290,21 @@ impl State {
             self.notice = Some("Wait until the attached files are read, then send.".into());
             return;
         }
+        if text.split_whitespace().next() == Some("/goal") {
+            if self.running() {
+                self.notice =
+                    Some("Stop the current run or wait for it to finish before changing the goal.".into());
+                return;
+            }
+            if !self
+                .composer_commands()
+                .iter()
+                .any(|c| c.name == "goal" && c.skill.is_none())
+            {
+                self.notice = Some("This session has no goal command available.".into());
+                return;
+            }
+        }
         if let Some(slash) = popovers::parse_slash(&text, self.composer_commands()) {
             self.run_slash(slash);
             return;

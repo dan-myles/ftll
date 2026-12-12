@@ -1070,6 +1070,26 @@ fn the_running_send_disc_says_whether_return_queues_or_steers() {
 }
 
 #[test]
+fn goal_commands_use_the_session_instead_of_sending_chat_text() {
+    let (mut rt, recorder) = runtime(scenes::goal);
+    for argument in ["", "make the replay tests pass", "pause", "resume", "clear"] {
+        if !argument.is_empty() {
+            typed(&mut rt, &format!("/goal {argument}"));
+        }
+        press(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(
+            recorder.last().1,
+            Command::SlashCommandRun {
+                thread: "t-sqlite".into(),
+                name: "goal".into(),
+                arguments: argument.into(),
+            }
+        );
+    }
+    assert!(sends(&recorder).is_empty());
+}
+
+#[test]
 fn send_and_move_waits_for_acceptance_and_respects_a_new_draft() {
     let (mut rt, recorder) = runtime(scenes::idle);
     let next = crate::sidebar::Layout::new(&rt.state.store.shell, &rt.state.sidebar)

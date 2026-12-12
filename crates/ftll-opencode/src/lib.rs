@@ -557,6 +557,7 @@ pub const CAPABILITIES: Capabilities = Capabilities {
     compact: true,
     rewind: true,
     slash_commands: true,
+    persistent_goals: true,
     // `$` skills (U6)
     skills: true,
     // Usage limits (U6)
@@ -733,6 +734,13 @@ impl Backend for OpenCode {
 
     async fn run_command(&self, session: &SessionId, run: &RunId, name: &str, arguments: &str) -> Result<()> {
         let (instance, session) = self.route(session).await?;
+        // N2: status and controls have no agent turn or stream completion of their own.
+        if name == "goal"
+            && let Some(action) = composer::goal_control(arguments)
+        {
+            let message = instance.running()?.goal_control(&session, action).await?;
+            return instance.shared.finish_goal_control(session, run.clone(), message);
+        }
         let work = Work::Command {
             name: name.to_owned(),
             arguments: arguments.to_owned(),
