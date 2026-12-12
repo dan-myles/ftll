@@ -222,6 +222,8 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let scripts = crate::scripts::poll(s, now, tx);
     // N2: announcements to say, and the window's title.
     crate::a11y::poll(s, tx);
+    // N2: dictation to start, a reading that ended.
+    let speech = crate::speech::poll(s, tx);
     // Deep links (N1): a linked thread, once the commander's threads are here.
     let links = s.links_poll();
     // Self-update (U6): a failed fetch, or the new app opening.
@@ -229,6 +231,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     links
         || app_update
         || visuals
+        || speech
         || artifacts
         || sidebar
         || thread

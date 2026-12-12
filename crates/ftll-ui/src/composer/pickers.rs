@@ -307,6 +307,8 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         .gap(space::X1)
         .center_y()
         .child(super::attachments::attach_button(th))
+        // N2: dictation, through the host's speech.
+        .children(crate::speech::dictate_button(s, th))
         .child(model_chip);
     if model.is_some_and(|m| !m.variants.is_empty()) && (compact || roomy(600.0)) {
         let effort = thread

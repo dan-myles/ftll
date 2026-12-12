@@ -29,7 +29,9 @@
 
 // N2: announcements, the window title, F6 regions.
 pub mod a11y;
+// N2: read aloud and dictation, through the host.
 pub mod app;
+pub mod speech;
 // Self-update (U6)
 pub mod app_update;
 pub mod appearance;
@@ -119,6 +121,8 @@ pub struct Platform {
     /// Makes the notifier once the window is up: the host's notifications and badge.
     #[allow(clippy::type_complexity)]
     pub notifier: Option<Box<dyn FnOnce(&rune::WindowHandle, AppHandle<State>) -> Arc<dyn notify::Notifier>>>,
+    /// N2: the host's speech, for read aloud and dictation; none hides both.
+    pub speech: Option<Arc<dyn speech::Speech>>,
 }
 
 /// Opens the app and connects it with `config` once the window is up. Headless runs
@@ -155,6 +159,7 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
     let placement = remembered.placement;
     let scheme = remembered.scheme;
     let mut notifier = platform.notifier;
+    let mut speech = platform.speech;
     let app = App::new(AppSpec {
         scenes: scenes::SCENES,
         fonts: ftll_design::window::FONTS,
@@ -203,6 +208,7 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
         // Palette, keys and notifications
         if let Some((keybindings, remembered, device)) = remembered.take() {
             let notifier = notifier.take().map(|make| make(window, handle.clone()));
+            let speech = speech.take();
             let app = handle.clone();
             handle.update(move |s: &mut State, _| {
                 s.load_keybindings(keybindings.as_deref());
@@ -212,6 +218,7 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
                 s.load_device_settings(device);
                 s.keys.app = Some(app);
                 s.notify.sink = notifier;
+                s.speech.sink = speech;
                 keys::menu::sync(s);
             });
         }

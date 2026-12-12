@@ -181,7 +181,8 @@ fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
     for (scene, _) in SCENES {
         // The stress thread is for frame budgets; the undo toast leaves on its own 5 s clock.
         // Motion (A1): a `motion-` scene plays a scripted feed; `motion::tests` holds it to rest.
-        if matches!(*scene, "stress" | "sidebar-toast") || scene.starts_with("motion-") {
+        // N2: a reading under way checks for its end at 4 Hz (the synthesizer has no safe callback).
+        if matches!(*scene, "stress" | "sidebar-toast" | "read-aloud") || scene.starts_with("motion-") {
             continue;
         }
         let mut rt = open(scene, true);

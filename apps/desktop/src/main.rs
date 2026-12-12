@@ -10,6 +10,10 @@
 
 use std::time::{Duration, Instant};
 
+// N2: read aloud and dictation with macOS's own speech.
+#[cfg(target_os = "macos")]
+mod speech;
+
 use ftll_client::Update;
 
 /// How long `--check` waits for a link: long enough for a first `ftll up` to make its data folder,
@@ -25,6 +29,7 @@ fn main() {
             ftll_client::app_config("ftll-desktop"),
             ftll_ui::Platform {
                 notifier: Some(Box::new(notifier)),
+                speech: platform_speech(),
             },
         ),
     }
@@ -90,6 +95,14 @@ impl ftll_ui::notify::Notifier for Desktop {
         }
         self.window.set_taskbar(rune::Taskbar::new().badge(count, said));
     }
+}
+
+/// N2: macOS speaks and dictates; elsewhere read aloud and dictation stay hidden for now.
+fn platform_speech() -> Option<std::sync::Arc<dyn ftll_ui::speech::Speech>> {
+    #[cfg(target_os = "macos")]
+    return Some(std::sync::Arc::new(speech::MacSpeech));
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 fn check() -> i32 {

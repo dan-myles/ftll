@@ -16,5 +16,11 @@ ftll-ui.workspace = true
 rune.workspace = true
 rune-notify.workspace = true
 
+# N2: read aloud and dictation through macOS's own speech.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+
 [lints]
 workspace = true

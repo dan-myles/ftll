@@ -53,6 +53,8 @@ pub struct State {
     pub notify: crate::notify::Notify,
     // N2: announcements, the window title, F6 regions.
     pub a11y: crate::a11y::A11y,
+    // N2: read aloud and dictation, through the host.
+    pub speech: crate::speech::SpeechUi,
     // Hub core
     pub hub: crate::hub::HubUi,
     // Onboarding

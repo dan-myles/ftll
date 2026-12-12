@@ -550,6 +550,8 @@ pub fn turn_end(s: &State, th: &Theme, view: &ThreadView, run: &Run) -> El {
         .gap(space::X1)
         .center_y()
         .child(copy)
+        // N2: the reply read aloud, through the host's speech.
+        .children(crate::speech::read_button(s, th, &run.id))
         .children(fork)
         // Projects and scripts: the turn's files put back, after a confirmation.
         .child(crate::scripts::view::restore_button(th, run))

@@ -1710,11 +1710,10 @@ fn a_mermaid_fence_draws_as_a_diagram_and_math_replaces_its_source_once_rendered
     let says = |rt: &Runtime<State>, s: &str| rt.elements().iter().any(|e| e.text.as_deref() == Some(s));
     assert!(says(&rt, "Resume from cursor"), "the flowchart's nodes are drawn");
     assert!(!says(&rt, "flowchart LR"), "the diagram's source is not shown");
-    // Math renders off the UI thread; until then its source shows. A real hang alone reaches the
-    // limit.
+    // Math renders off the UI thread, into a cache the whole process shares (another test may
+    // have drawn it already); until then its source shows. A real hang alone reaches the limit.
     let source = r"\text{folds} = \left\lceil \frac{T}{t_c} \right\rceil \ll n";
     let limit = Instant::now() + std::time::Duration::from_secs(60);
-    assert!(says(&rt, source), "the formula's source shows while it renders");
     while says(&rt, source) {
         assert!(Instant::now() < limit, "display math rendered within 60 s");
         std::thread::yield_now();
