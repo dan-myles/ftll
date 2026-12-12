@@ -401,6 +401,24 @@ pub static DEFS: &[Def] = &[
         reach: Reach::App,
         words: "running busy active sidebar section",
     },
+    // Idle compaction (N3)
+    Def {
+        key: "threads.idle_compact_minutes",
+        page: Page::Threads,
+        section: "Tidying",
+        title: "Compact idle conversations after",
+        about: "After a turn uses the prompt cache, OpenCode can summarize the conversation while it’s idle. This uses tokens. Set to 0 to turn it off.",
+        control: Control::Number {
+            min: 0,
+            max: 120,
+            unit: "min",
+        },
+        default: Default::Int(5),
+        scope: Scope::Commander,
+        levels: Levels::MACHINE,
+        reach: Reach::Machine,
+        words: "summary cache context idle timer",
+    },
     Def {
         key: "threads.settle_days",
         page: Page::Threads,

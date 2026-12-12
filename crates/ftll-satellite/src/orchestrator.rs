@@ -9,6 +9,8 @@
 //! - In-memory maps change only after the commit that makes them true.
 
 mod composer;
+// Idle compaction (N3)
+mod idle;
 // Session import (N1)
 mod import;
 // Resume at reset (U6)
@@ -47,6 +49,7 @@ pub(crate) struct Inner {
     pub(crate) active: HashMap<ThreadId, RunId>,
     /// The next item ordinal per thread, loaded from the store on first use.
     ordinals: HashMap<ThreadId, u64>,
+    idle: idle::Timers,
     /// Runs going but not active: a user's run whose message waits while the agent does work of
     /// its own (a run the backend started meanwhile), newest last. Each ends by name; when the
     /// active run ends, the newest waiting one is active again.
@@ -117,6 +120,7 @@ impl Inner {
         }
         let records = self.store.append(batch).map_err(internal)?;
         for record in &records {
+            self.idle.observe(&record.event);
             // No subscribers is fine.
             let _ = live.send(record.clone());
         }
@@ -353,6 +357,7 @@ impl<B: Backend> Orchestrator<B> {
                 own: std::collections::HashSet::new(),
                 active: HashMap::new(),
                 ordinals: HashMap::new(),
+                idle: idle::Timers::default(),
                 retitle: Vec::new(),
                 allowed: approvals::Allowed::with_limit(options.max_runtime_mode),
             })),
@@ -1067,7 +1072,16 @@ fn apply_backend(
                     None => None,
                 };
                 let slot_key = (thread.clone(), key);
-                let slot = match find_slot(inner, &new_keys, &slot_key)? {
+                let mut known = find_slot(inner, &new_keys, &slot_key)?;
+                // Idle compaction (N3): update the existing divider in place.
+                if known.is_none()
+                    && parent.is_none()
+                    && matches!(body, TurnItemBody::Compaction { .. })
+                    && let Some(run) = named.as_ref().or_else(|| inner.active.get(&thread))
+                {
+                    known = inner.store.slot(&thread, &idle::key(run)).map_err(internal)?;
+                }
+                let slot = match known {
                     Some(slot) if !slot.open && open => {
                         tracing::debug!(key = %slot_key.1, "ignored a late update reopening a closed item");
                         continue;

@@ -64,6 +64,17 @@ impl Live {
         self.write(|state| state.machine = Some(machine));
     }
 
+    pub(crate) fn idle_delay(&self) -> Duration {
+        self.read(|state| {
+            let minutes = state
+                .settings
+                .get("threads.idle_compact_minutes", None)
+                .as_u64()
+                .unwrap_or(0);
+            Duration::from_secs(minutes.saturating_mul(60))
+        })
+    }
+
     /// When idle threads settle, when the commander set it: `Some(None)` never.
     pub fn settle_after(&self) -> Option<Option<Duration>> {
         self.read(|state| {

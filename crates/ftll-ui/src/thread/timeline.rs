@@ -656,7 +656,11 @@ impl Timeline {
             if changes {
                 rows.push(Row::Changes(at));
             }
-            rows.push(Row::TurnEnd(at));
+            // A background summary has no reply to copy, fork or undo.
+            if !matches!(items.as_slice(), [i] if matches!(body(*i), TurnItemBody::Compaction { reason, .. } if reason == "idle"))
+            {
+                rows.push(Row::TurnEnd(at));
+            }
         }
         self.run_at = run_at;
         self.keys.extend(rows[from_row..].iter().map(|row| match *row {

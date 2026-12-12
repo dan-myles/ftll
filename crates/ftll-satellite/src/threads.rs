@@ -96,6 +96,14 @@ pub fn close(mut item: TurnItem, outcome: &RunOutcome, now: i64) -> TurnItem {
 /// update (a tool's result without its command, say) never erases detail already recorded.
 pub fn merge_body(before: TurnItemBody, after: TurnItemBody) -> TurnItemBody {
     match (before, after) {
+        (TurnItemBody::Compaction { reason, summary }, TurnItemBody::Compaction { summary: next, .. })
+            if reason == "idle" =>
+        {
+            TurnItemBody::Compaction {
+                reason,
+                summary: next.or(summary),
+            }
+        }
         (
             TurnItemBody::CommandExecution {
                 command,

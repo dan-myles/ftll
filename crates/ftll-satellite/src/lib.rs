@@ -414,6 +414,7 @@ where
             .keep_resumes(std::time::Duration::from_secs(15)),
     );
     tokio::spawn(orchestrator.clone().keep_titles());
+    tokio::spawn(orchestrator.clone().keep_idle());
     // Cleanup (N3): archived threads' worktrees, by the commander's rule.
     tokio::spawn(orchestrator.clone().keep_cleanup());
     // git

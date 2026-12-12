@@ -153,6 +153,7 @@ pub const SCENES: &[Scene] = &[
     ("reasoning", crate::thread::scenes::reasoning),
     ("subagent", crate::thread::scenes::subagent),
     ("dividers", crate::thread::scenes::dividers),
+    ("idle-compaction", crate::thread::scenes::idle_compaction),
     ("find", crate::thread::scenes::find),
     ("images", crate::thread::scenes::images),
     // Images in messages (U6)

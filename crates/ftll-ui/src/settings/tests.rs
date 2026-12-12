@@ -1226,3 +1226,30 @@ fn usage_drops_a_late_period_and_checks_the_revision_before_saving_prices() {
         })
     ));
 }
+
+#[test]
+fn idle_compaction_delay_reaches_the_satellite_and_zero_turns_it_off() {
+    let (mut rt, sent, _) = runtime_sized(super::scenes::threads, (1280.0, 1200.0));
+    let key = "threads.idle_compact_minutes";
+    for minutes in (0..5).rev() {
+        press(&mut rt, "less-threads.idle_compact_minutes");
+        let (id, command) = sent.last();
+        let mut next = rt.state.settings.commander.clone().unwrap();
+        assert_eq!(
+            command,
+            Command::Settings(settings::Command::Set {
+                key: key.into(),
+                level: Level::Global,
+                value: Some(json!(minutes)),
+                expect: Some(next.rev),
+            })
+        );
+        next.put(key, Level::Global, Some(json!(minutes)));
+        next.rev += 1;
+        assert_eq!(
+            next.for_machine(&"home".into(), &[]).get(key, None),
+            json!(minutes)
+        );
+        values(&mut rt, id, next);
+    }
+}

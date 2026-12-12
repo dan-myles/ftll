@@ -604,7 +604,7 @@ impl<B: Backend> Orchestrator<B> {
                 }
                 let session = self.session(&thread).await?;
                 if !self
-                    .read(move |store| store.can_suggest(&thread, &run))
+                    .read(move |store| store.latest_completed(&thread, &run))
                     .await
                     .map_err(internal)?
                 {
@@ -637,7 +637,7 @@ impl<B: Backend> Orchestrator<B> {
             }
             Command::ThreadCompact { thread } => {
                 let _gate = self.enter(&thread).await;
-                self.compact(request, thread).await
+                self.compact(request, thread, None).await
             }
             Command::ThreadClear { thread } => {
                 let _gate = self.enter(&thread).await;
@@ -1525,11 +1525,26 @@ impl<B: Backend> Orchestrator<B> {
         request: RequestId,
         thread: &ThreadId,
         body: TurnItemBody,
+        idle_after: Option<RunId>,
     ) -> Result<(RunId, Reply), RpcError> {
         let thread = thread.clone();
+        let idle_after = idle_after.map(|run| (run, self.settings.idle_delay()));
         self.with(move |inner, live| {
             if inner.active.contains_key(&thread) {
                 return Err(conflict("this thread is already running; stop it or wait"));
+            }
+            let idle = idle_after.is_some();
+            if let Some((after, delay)) = idle_after
+                && (!inner.idle.ready(&thread, &after, delay)
+                    || !inner.store.latest_completed(&thread, &after).map_err(internal)?
+                    || inner.store.has_pending_input(&thread).map_err(internal)?
+                    || !inner.store.thread(&thread).map_err(internal)?.is_some_and(|t| {
+                        t.status == ftll_protocol::ThreadStatus::Idle
+                            && t.sidebar.shelf.is_open()
+                            && t.resume_at.is_none()
+                    }))
+            {
+                return Err(conflict("the thread is no longer idle"));
             }
             let run = threads::new_run(thread.clone(), now());
             let item = TurnItem {
@@ -1537,17 +1552,26 @@ impl<B: Backend> Orchestrator<B> {
                 thread: thread.clone(),
                 run: Some(run.id.clone()),
                 ordinal: inner.next_ordinal(&thread)?,
-                status: ItemStatus::Completed,
+                status: if idle {
+                    ItemStatus::Running
+                } else {
+                    ItemStatus::Completed
+                },
                 body,
                 parent: None,
                 started_at: Some(run.started_at),
-                ended_at: Some(run.started_at),
+                ended_at: (!idle).then_some(run.started_at),
             };
             let reply = Reply::MessageSent {
                 run: run.id.clone(),
                 item: item.id.clone(),
             };
             let batch = Batch {
+                keys: if idle {
+                    vec![(thread.clone(), super::idle::key(&run.id), item.id.clone())]
+                } else {
+                    Vec::new()
+                },
                 events: vec![
                     Event::RunStarted { run: run.clone() },
                     Event::ItemUpserted { item },
@@ -1562,17 +1586,30 @@ impl<B: Backend> Orchestrator<B> {
         .await
     }
 
-    async fn compact(&self, request: RequestId, thread: ThreadId) -> Outcome {
+    pub(super) async fn compact(
+        &self,
+        request: RequestId,
+        thread: ThreadId,
+        idle_after: Option<RunId>,
+    ) -> Outcome {
+        self.transfer.refuse(&thread)?;
         let session = self.session(&thread).await?;
         let backend = self.backend()?;
         if !backend.capabilities().compact {
             return Err(unsupported(backend.id(), "compact a conversation"));
         }
-        let notice = TurnItemBody::SystemNotice {
-            message: "Compacting the conversation to free the context window.".into(),
+        let notice = if idle_after.is_some() {
+            TurnItemBody::Compaction {
+                reason: "idle".into(),
+                summary: None,
+            }
+        } else {
+            TurnItemBody::SystemNotice {
+                message: "Compacting the conversation to free the context window.".into(),
+            }
         };
         let admitted = self.gate.admit().await;
-        let (run, reply) = self.start_run(request, &thread, notice).await?;
+        let (run, reply) = self.start_run(request, &thread, notice, idle_after).await?;
         let compacted = match self.prepare_dispatch(&thread, &session).await {
             Ok(()) => backend.compact(&session, &run).await,
             Err(error) => Err(error),
@@ -1607,7 +1644,7 @@ impl<B: Backend> Orchestrator<B> {
             attachments: Vec::new(),
         };
         let admitted = self.gate.admit().await;
-        let (run, reply) = self.start_run(request, &thread, body).await?;
+        let (run, reply) = self.start_run(request, &thread, body, None).await?;
         let ran = match self.prepare_dispatch(&thread, &session).await {
             Ok(()) => backend.run_command(&session, &run, &name, &arguments).await,
             Err(error) => Err(error),

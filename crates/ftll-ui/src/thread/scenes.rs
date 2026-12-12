@@ -520,6 +520,30 @@ pub fn subagent(s: &mut State) {
     s.toggle("subagent-s1");
 }
 
+pub fn idle_compaction(s: &mut State) {
+    let mut script = Script::default();
+    script
+        .run("r1", RunStatus::Completed)
+        .item("u1", ItemStatus::Completed, user("Why did the replay test fail?"))
+        .item(
+            "a1",
+            ItemStatus::Completed,
+            reply("The reader skipped the event at the cursor. The test passes after the fix."),
+        )
+        .run("r2", RunStatus::Completed)
+        .item(
+            "k1",
+            ItemStatus::Completed,
+            TurnItemBody::Compaction {
+                reason: "idle".into(),
+                summary: Some(
+                    "The replay reader now includes the event at the cursor. The test passes.".into(),
+                ),
+            },
+        );
+    script.apply_folded(s, "Replay at the cursor");
+}
+
 /// Errors, notices, compaction and how runs end.
 pub fn dividers(s: &mut State) {
     let usage = TokenUsage {

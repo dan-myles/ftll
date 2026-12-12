@@ -231,7 +231,8 @@ use serde::{Deserialize, Serialize};
 /// 75: N1, move a conversation to a new project session with `thread.move_project`.
 /// 76: `files.exist` can check a cited identifier in a file and report inconclusive checks.
 /// 77: N1, project names and icons via `project.identity` and `ProjectSidebar::icon`.
-pub const PROTOCOL_VERSION: u32 = 77;
+/// 78: N3, idle compaction delay in the satellite settings.
+pub const PROTOCOL_VERSION: u32 = 78;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

@@ -137,6 +137,7 @@ pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
             let label = match item.status {
                 ItemStatus::Running => "Compacting the conversation…".to_owned(),
                 ItemStatus::Failed => "Compaction failed".to_owned(),
+                ItemStatus::Completed if reason == "idle" => "Conversation compacted after a pause".into(),
                 ItemStatus::Completed => format!("Conversation compacted ({reason})"),
             };
             let toggle = format!("compaction-{}", item.id);
@@ -145,9 +146,18 @@ pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
                 th,
                 &label,
                 summary.is_some().then_some(toggle),
+                open,
             ));
             if open && let Some(summary) = summary {
-                e = e.child(markdown::view(th, summary, false, None));
+                e = e.child(
+                    col()
+                        .key(format!("summary-{}", item.id))
+                        .w_full()
+                        .px(space::X4)
+                        .gap(space::X1)
+                        .child(parts::label(th, "Summary", th.ink3))
+                        .child(markdown::summary(th, summary, marks(s, item))),
+                );
             }
             e
         }
@@ -227,7 +237,7 @@ fn notice(key: String, th: &Theme, status: Status, message: &str) -> El {
 }
 
 /// A hairline with a label in it; with `toggle`, a press opens what it summarises.
-fn divider(th: &Theme, label: &str, toggle: Option<String>) -> El {
+fn divider(th: &Theme, label: &str, toggle: Option<String>, open: bool) -> El {
     let rule = || el().h(1.0).grow(1.0).fill(th.line);
     let mut e = row()
         .w_full()
@@ -235,11 +245,13 @@ fn divider(th: &Theme, label: &str, toggle: Option<String>) -> El {
         .gap(space::X3)
         .center_y()
         .child(rule())
+        .children(toggle.as_ref().map(|_| chevron(th, open)))
         .child(text::line(th, label.to_owned(), text::UI).color(th.ink3))
         .child(rule());
     if let Some(key) = toggle {
         e = e
             .role("button")
+            .key(key.clone())
             .label(label.to_owned())
             .focusable(true)
             .hit()

@@ -1947,6 +1947,23 @@ impl Api for Server {
         self.call("session.prompt", None, move |w| w.prompt(&session.0, id, text))
     }
 
+    fn compact(&self, session: SessionId) -> Call<()> {
+        self.call("session.compact", None, move |w| {
+            assert!(!w.runs(&session.0), "compact during a turn");
+            w.trace.push(format!("compact {session}"));
+            w.self_start(&session.0);
+            w.publish(
+                "session.compaction.started",
+                json!({"sessionID":session.0, "reason":"manual"}),
+            );
+            w.publish(
+                "session.compaction.ended",
+                json!({"sessionID":session.0, "reason":"manual", "text":"A shorter history."}),
+            );
+            Ok(())
+        })
+    }
+
     fn interrupt(&self, session: SessionId) -> Call<bool> {
         *lock(&self.world)
             .interrupts_out

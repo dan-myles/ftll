@@ -1793,3 +1793,17 @@ fn a_settled_selection_offers_quote_which_brings_it_to_the_composer() {
         "quoting lets the selection go"
     );
 }
+
+#[test]
+fn idle_compaction_leaves_a_quiet_notice_and_a_folded_summary() {
+    let mut rt = runtime(scenes::idle_compaction);
+    assert!(rt.find("item-k1").is_some());
+    assert!(rt.find("copy-r2").is_none());
+    assert!(!rt.state.transcript.is_expanded("compaction-k1"));
+    assert!(rt.find("summary-k1").is_none());
+    press(&mut rt, "compaction-k1");
+    assert!(rt.state.transcript.is_expanded("compaction-k1"));
+    assert!(rt.find("summary-k1").is_some());
+    press(&mut rt, "compaction-k1");
+    assert!(rt.find("summary-k1").is_none());
+}

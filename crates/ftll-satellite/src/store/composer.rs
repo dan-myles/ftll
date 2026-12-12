@@ -737,8 +737,18 @@ impl Store {
         Ok(status.and_then(|s| serde_json::from_value(serde_json::Value::String(s)).ok()))
     }
 
-    /// Only the most recent completed turn can ask for a suggested next prompt.
-    pub fn can_suggest(&self, thread: &ThreadId, run: &RunId) -> Result<bool> {
+    /// Check for pending input without decoding attachments or the whole queue.
+    pub(crate) fn has_pending_input(&self, thread: &ThreadId) -> Result<bool> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS(SELECT 1 FROM queue WHERE thread = ?1)
+                OR EXISTS(SELECT 1 FROM outbox WHERE thread = ?1 AND discarded = 0)",
+            [thread.as_str()],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Only the most recent completed turn can request a suggestion or idle summary.
+    pub fn latest_completed(&self, thread: &ThreadId, run: &RunId) -> Result<bool> {
         Ok(self.conn().query_row(
             "SELECT id = ?2 AND status = 'completed' FROM runs WHERE thread = ?1 ORDER BY rowid DESC LIMIT 1",
             params![thread.as_str(), run.as_str()],

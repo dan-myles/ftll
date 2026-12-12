@@ -199,11 +199,27 @@ fn styles(th: &Theme) -> (Rc<Kit>, MarkdownStyle) {
 /// `src` as Markdown. `marks` highlights find matches when the find bar is open; the first match
 /// of the current hit is keyed [`CURRENT_MATCH`].
 pub fn view(th: &Theme, src: &str, streaming: bool, marks: Option<Marks<'_>>) -> El {
+    styled(th, src, streaming, marks, styles(th))
+}
+
+/// Keep the summary's links, lists and code, but set it apart from the agent's reply.
+pub(super) fn summary(th: &Theme, src: &str, marks: Option<Marks<'_>>) -> El {
+    let (kit, style) = styles(th);
+    let style = style.text(th.ink2).body_font(th.text(text::UI));
+    styled(th, src, false, marks, (kit, style))
+}
+
+fn styled(
+    th: &Theme,
+    src: &str,
+    streaming: bool,
+    marks: Option<Marks<'_>>,
+    (kit, style): (Rc<Kit>, MarkdownStyle),
+) -> El {
     let (shown, originals) = cut_long_lines(src, marks.map(|m| m.query));
     let src = shown.as_ref();
     let frames_key = (theme::key(th), originals.clone());
     let originals = Rc::new(originals);
-    let (kit, style) = styles(th);
     let theme = *th;
     let mut md = Markdown::new(src)
         .style(style)

@@ -2643,3 +2643,99 @@ fn subagent_checks(w: &World, items: &[TurnItem]) -> Vec<String> {
     }
     out
 }
+
+#[test]
+fn idle_compaction_waits_for_a_cached_turn_and_cannot_claim_it_twice() {
+    use ftll_backend::BackendEventKind;
+    use ftll_protocol::TokenUsage;
+    use tokio::time::advance;
+
+    async fn cached(sim: &mut Sim) {
+        sim.act(Action::Send(0)).await;
+        sim.act(Action::Wait(100)).await;
+        let (thread, session) = sim.threads[0].clone();
+        let run = sim.snapshot(&thread).await.runs.last().unwrap().id.clone();
+        sim.apply(vec![BackendEvent {
+            session,
+            run: Some(run),
+            kind: BackendEventKind::Item {
+                key: "usage".into(),
+                status: ItemStatus::Completed,
+                parent: None,
+                body: TurnItemBody::Usage {
+                    usage: TokenUsage {
+                        cache_read: 5000,
+                        ..Default::default()
+                    },
+                },
+            },
+        }])
+        .await;
+    }
+
+    super::runtime().block_on(async {
+        let mut sim = Sim::new(12, false);
+        lock(sim.world()).fixed_tools = Some(0);
+        let late = Duration::from_secs(301);
+        cached(&mut sim).await;
+        advance(late).await;
+        assert_eq!(sim.orchestrator.compact_idle().await, 0, "mid-turn");
+        sim.act(Action::Send(0)).await;
+        sim.act(Action::Wait(100)).await;
+        assert_eq!(sim.snapshot(&sim.threads[0].0).await.queue.len(), 1);
+        advance(late).await;
+        assert_eq!(sim.orchestrator.compact_idle().await, 0, "input queued");
+        assert!(sim.settle().await.is_empty());
+        advance(late).await;
+        assert_eq!(sim.orchestrator.compact_idle().await, 0, "last turn had no cache");
+        cached(&mut sim).await;
+        assert!(sim.settle().await.is_empty());
+        assert_eq!(sim.orchestrator.compact_idle().await, 0, "too soon");
+        advance(late).await;
+        let o = &sim.orchestrator;
+        let (first, second) = tokio::join!(o.compact_idle(), o.compact_idle());
+        assert_eq!(first + second, 1);
+        assert!(sim.settle().await.is_empty());
+        assert_eq!(
+            lock(sim.world())
+                .trace
+                .iter()
+                .filter(|s| s.starts_with("compact "))
+                .count(),
+            1
+        );
+        let view = sim.snapshot(&sim.threads[0].0).await;
+        let summaries: Vec<_> = view
+            .items
+            .iter()
+            .filter_map(|item| match &item.body {
+                TurnItemBody::Compaction { reason, summary } => Some((reason.as_str(), summary.as_deref())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(summaries, [("idle", Some("A shorter history."))]);
+        advance(late).await;
+        assert_eq!(sim.orchestrator.compact_idle().await, 0, "summary cannot rearm");
+        cached(&mut sim).await;
+        assert!(sim.settle().await.is_empty());
+        let mut settings = sim.orchestrator.settings.get();
+        settings
+            .values
+            .insert("threads.idle_compact_minutes".into(), 0.into());
+        sim.orchestrator.settings.set(settings);
+        advance(late).await;
+        assert_eq!(sim.orchestrator.compact_idle().await, 0, "off");
+        sim.orchestrator.settings.set(Default::default());
+        cached(&mut sim).await;
+        assert!(sim.settle().await.is_empty());
+        sim.act(Action::Restart).await;
+        advance(late).await;
+        assert_eq!(
+            sim.orchestrator.compact_idle().await,
+            0,
+            "no stale work after restart"
+        );
+        let report = sim.finish().await;
+        assert!(report.violations.is_empty(), "{:?}", report.violations);
+    });
+}

@@ -875,3 +875,93 @@ async fn gateway_usage_counts_two_turns_and_reprices_them_in_settings() {
     );
     up.stop();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "needs opencode and an e2e gateway that reports prompt-cache use"]
+async fn gateway_idle_compacts_a_cached_turn_and_keeps_the_conversation() {
+    use ftll_protocol::{ItemStatus, RunOutcome, TurnItemBody, settings};
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut app, thread) = gateway_thread(data.path(), folder.path()).await;
+    app.command(Command::Settings(settings::Command::Set {
+        key: "threads.idle_compact_minutes".into(),
+        level: settings::Level::Global,
+        value: Some(1.into()),
+        expect: None,
+    }))
+    .await
+    .unwrap();
+    let id = &thread.id;
+    gateway_turn(
+        &mut app,
+        id,
+        "Remember the test project's name is Juniper. Don't use tools. Reply only OK.",
+    )
+    .await;
+    let usage = gateway_turn(
+        &mut app,
+        id,
+        "What is the test project's name? No tools. Reply with one word.",
+    )
+    .await;
+    assert!(
+        usage.cache_read > 0 || usage.cache_write > 0,
+        "gateway did not report caching"
+    );
+    let deadline = Instant::now() + Duration::from_secs(240);
+    let mut notice = None;
+    let mut summary = None;
+    loop {
+        let StreamItem::Event(record) = app
+            .next_item_within(deadline.saturating_duration_since(Instant::now()))
+            .await
+        else {
+            continue;
+        };
+        match record.event {
+            Event::ItemUpserted { item } => match item.body {
+                TurnItemBody::Compaction { reason, .. }
+                    if reason == "idle" && item.status == ItemStatus::Running =>
+                {
+                    notice = Some((item.id, item.run));
+                }
+                TurnItemBody::Compaction {
+                    summary: Some(text), ..
+                } if item.status == ItemStatus::Completed => {
+                    assert!(!text.trim().is_empty());
+                    summary = Some((item.id, item.run));
+                }
+                _ => {}
+            },
+            Event::RunFinished { run, outcome, .. } => {
+                assert!(matches!(outcome, RunOutcome::Completed));
+                assert_eq!(notice, summary, "the same divider gets the summary");
+                assert_eq!(summary.unwrap().1, Some(run));
+                break;
+            }
+            _ => {}
+        }
+    }
+    gateway_turn(
+        &mut app,
+        id,
+        "Repeat the project name you remembered. Reply with the name alone, without tools.",
+    )
+    .await;
+    let mut reader = Client::connect_as(up.addr, Some(local_auth(&data.path().join("commander")))).await;
+    let view = super::e2e_composer::snapshot(&mut reader, id).await;
+    let answer = view
+        .items
+        .iter()
+        .rev()
+        .find_map(|item| match &item.body {
+            TurnItemBody::AssistantMessage { text, .. } => Some(text),
+            _ => None,
+        })
+        .unwrap();
+    assert!(answer.contains("Juniper"));
+    assert_eq!(view.runs.len(), 4);
+    println!("One idle summary after two gateway turns. The next turn remembered the project name.");
+    up.stop();
+}

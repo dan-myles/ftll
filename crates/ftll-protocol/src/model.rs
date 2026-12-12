@@ -404,7 +404,7 @@ pub enum TurnItemBody {
     },
     /// The conversation so far was summarised to free context.
     Compaction {
-        /// `auto` or `manual`.
+        /// `auto`, `manual` or `idle`.
         reason: String,
         summary: Option<String>,
     },
