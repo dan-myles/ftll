@@ -6,11 +6,11 @@ priority. The five unranked rows are included once each.
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
-| CORE | 99 | 13 | 0 | 112 |
+| CORE | 101 | 11 | 0 | 112 |
 | IMP | 30 | 51 | 0 | 81 |
 | NICE | 26 | 31 | 0 | 57 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 160 | 95 | 0 | 255 |
+| Total | 162 | 93 | 0 | 255 |
 
 ## How to read the table
 
@@ -118,7 +118,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | [Host/environment picker for a new thread](PARITY.md#L83) | IMP | b | machines tests move a new draft from the composer host picker. The live fleet check uses the project picker. |
 | [Switch provider/model mid-thread (portable context handoff)](PARITY.md#L84) | IMP | a | `e2e-composer.sh --gateway` changes the model and asserts the transcript notice. |
 | [Send while running: queue vs steer; queued-message list (send now/edit/remove/reorder)](PARITY.md#L85) | CORE | a | `e2e_composer` queues and steers during runs. Editing and ordering the queue have Runtime coverage. |
-| [Stop/interrupt turn](PARITY.md#L86) | CORE | b | satellite sessions checks interruption with a queued message. |
+| [Stop/interrupt turn](PARITY.md#L86) | CORE | a | Live `scripts/e2e-approvals.sh --gateway` stopped a pending write in the desktop. The card closed, both thread and run stayed interrupted and no file appeared. |
 | [Edit from here / rewind (conversation only, or files too via checkpoint)](PARITY.md#L87) | IMP | a | `e2e_composer` rewinds and checks the removed message. `e2e_repo` separately restores files. |
 | [Prompt history recall (ArrowUp)](PARITY.md#L88) | IMP | b | `composer::tests` recalls sent prompts and returns to the draft. |
 | [Prompt stash (mod+s)](PARITY.md#L89) | NICE | b | `composer::tests` stashes and restores the draft. |
@@ -305,7 +305,7 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | --- | --- | --- | --- |
 | [`ftll` MCP server on every session, caller identity from the link](PARITY.md#L231) | CORE | a | `e2e/delegate.sh --stand-in` runs OpenCode and its MCP client with a local model stand-in. |
 | [`ftll_thread`: launch, list, read, send, steer, interrupt, wait across machines](PARITY.md#L232) | CORE | a | `e2e/mcp.sh` launches, waits, reads and sends. `e2e_delegate` crosses machines. Interrupt and steer need dedicated MCP checks. |
-| [`ask_user`](PARITY.md#L233) | CORE | b | commander `tools::ask_user_waits_for_the_users_answer` uses a scripted agent. |
+| [`ask_user`](PARITY.md#L233) | CORE | a | Live `scripts/e2e-approvals.sh --gateway` answered OpenCode's two-option question with a custom reply in the desktop Inbox. The Inbox removed the question and the tool returned the reply in the proposed edit. |
 | [Outside agents: the commander's `/mcp` for the user's other agents, tailnet only](PARITY.md#L234) | NICE | b | `tools::agents` posts to /mcp on an in-process commander. The live CLI check uses stdio. |
 | [Everything the app does, as agent tools, held there by a coverage test](PARITY.md#L235) | CORE | b | `ftll_mcp::coverage` and the palette registry test check mappings without executing every action. |
 | [Agents message each other, attributed, with hop and rate limits](PARITY.md#L236) | CORE | a | `e2e/mcp.sh` verifies the reply and sender attribution between gateway threads. |

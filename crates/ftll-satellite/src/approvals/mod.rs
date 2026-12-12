@@ -324,9 +324,13 @@ pub fn status_change(store: &Store, thread: &ThreadId, changed: &TurnItem, runni
     changed_to(store, thread, status_for(waiting, running))
 }
 
-/// What `thread` shows now, when that differs from what is stored.
+/// A surviving run or subagent request can override the status RunFinished just stored.
 pub fn status_now(store: &Store, thread: &ThreadId, running: bool) -> Option<Event> {
     let pending = store.pending_requests(thread).ok()?;
+    if !running && pending.is_empty() {
+        // No work remains. Keep the outcome, including Interrupted and Failed.
+        return None;
+    }
     changed_to(store, thread, status_for(pending.iter(), running))
 }
 

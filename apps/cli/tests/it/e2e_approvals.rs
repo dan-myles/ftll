@@ -628,3 +628,156 @@ async fn subagent_write(
     }
     Ok(asked_by)
 }
+
+/// The commander asks in the Inbox, then the satellite asks before writing.
+/// Stop while the approval is pending, so the test never races a fast reply.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs ftll-desktop, OpenCode and the gateway"]
+async fn answer_in_the_inbox_then_stop_at_a_write_approval() {
+    use super::e2e_composer::{gateway_project, run_desktop, snapshot};
+    use ftll_protocol::{RunStatus, ThreadStatus};
+    use serde_json::json;
+
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (up, mut client, project, model) = gateway_project(data.path(), folder.path()).await;
+    let Reply::Thread { thread } = client
+        .command(Command::ThreadCreate {
+            project: project.id,
+            title: Some("Pick a label".into()),
+            model: Some(model),
+            workspace: Default::default(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("a thread")
+    };
+    let id = thread.id;
+    assert_eq!(thread.runtime_mode, RuntimeMode::ApprovalRequired);
+    client.request(Request::SubscribeQueue).await.unwrap();
+    client
+        .request(Request::SubscribeThread {
+            thread: id.clone(),
+            after: None,
+            log: None,
+        })
+        .await
+        .unwrap();
+    let prompt = "Use ftll_ask_user (not the question tool) to ask exactly \"Which label?\" \
+                  with options Red and Blue. Then use the write tool to create label.txt \
+                  containing the user's answer. Do not use any other tools.";
+    client
+        .command(Command::MessageSend {
+            thread: id.clone(),
+            text: prompt.into(),
+            attachments: vec![],
+            delivery: Default::default(),
+        })
+        .await
+        .unwrap();
+
+    let deadline = Instant::now() + RUN_LIMIT;
+    let mut answered = false;
+    let mut stopped = false;
+    let mut cleared = false;
+    let mut saw_reply = false;
+    loop {
+        match client
+            .next_item_within(deadline.saturating_duration_since(Instant::now()))
+            .await
+        {
+            StreamItem::Queue(queue) if answered => {
+                // The next approval can replace the question without an empty Inbox frame.
+                cleared |= !queue
+                    .entries
+                    .iter()
+                    .any(|e| e.thread.as_ref() == Some(&id) && e.key.starts_with("ask:"));
+            }
+            StreamItem::Queue(queue) => {
+                let Some(entry) = queue
+                    .entries
+                    .iter()
+                    .find(|e| e.thread.as_ref() == Some(&id) && e.key.starts_with("ask:"))
+                else {
+                    continue;
+                };
+                assert_eq!(entry.title, "Which label?");
+                assert_eq!(entry.options, ["Red", "Blue"]);
+                let key = &entry.key;
+                let script = json!([
+                    {"t":0.1,"key":"rail-inbox","wait_s":60},
+                    {"t":0.2,"key":format!("queue-{key}"),"wait_s":60},
+                    {"t":0.3,"focus_key":format!("typed-{key}-0"),"wait_s":60},
+                    {"t":0.4,"type":"type","text":"Saffron","every":0.005},
+                    {"t":0.6,"type":"mark","name":"before"},
+                    {"t":0.7,"key":format!("submit-{key}"),"wait_s":60},
+                    {"t":0.9,"type":"mark","name":"after"}
+                ]);
+                let (draft, _) = run_desktop(data.path(), up.1, script).await;
+                assert!(
+                    draft
+                        .iter()
+                        .any(|e| e["key"] == format!("typed-{key}-0") && e["text"] == "Saffron")
+                );
+                answered = true;
+                println!("Answered Which label? in the desktop Inbox with Saffron.");
+            }
+            StreamItem::Event(record) => match record.event {
+                Event::ItemUpserted { item } => match item.body {
+                    TurnItemBody::Tool {
+                        name,
+                        output: Some(text),
+                        ..
+                    } if name.ends_with("ask_user") && item.status == ItemStatus::Completed => {
+                        assert!(text.contains("Saffron"), "{text}");
+                        saw_reply = true;
+                    }
+                    TurnItemBody::ApprovalRequest {
+                        approval,
+                        resources,
+                        diff,
+                        ..
+                    } if item.status == ItemStatus::Running && !stopped => {
+                        assert!(answered);
+                        assert!(
+                            resources.iter().any(|s| s.ends_with("label.txt")),
+                            "{resources:?}"
+                        );
+                        assert!(diff.as_deref().is_some_and(|d| d.contains("Saffron")), "{diff:?}");
+                        let script = json!([
+                            {"t":0.1,"key":format!("thread-{id}"),"wait_s":60},
+                            {"t":0.2,"type":"move","key":format!("approve-{approval}"),"wait_s":60},
+                            {"t":0.3,"type":"mark","name":"before"},
+                            {"t":0.4,"key":"stop","wait_s":60},
+                            {"t":0.5,"type":"move","key":format!("outcome-{approval}"),"wait_s":60},
+                            {"t":0.6,"type":"mark","name":"after"}
+                        ]);
+                        let (pending, done) = run_desktop(data.path(), up.1, script).await;
+                        assert!(pending.iter().any(|e| e["key"] == format!("thread-{id}")
+                            && e["label"] == "Pick a label, needs approval"));
+                        assert!(
+                            !done
+                                .iter()
+                                .any(|e| e["key"] == format!("approve-{approval}") && e["inert"] != true)
+                        );
+                        stopped = true;
+                    }
+                    _ => {}
+                },
+                Event::RunFinished { outcome, .. } => {
+                    assert!(matches!(outcome, RunOutcome::Interrupted { .. }), "{outcome:?}");
+                    break;
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    assert!(answered && cleared && saw_reply && stopped);
+    let state = snapshot(&mut client, &id).await;
+    assert_eq!(state.thread.status, ThreadStatus::Interrupted);
+    assert_eq!(state.runs.last().unwrap().status, RunStatus::Interrupted);
+    assert!(!folder.path().join("label.txt").exists());
+    println!("The tool returned Saffron. Stop interrupted the pending write and left no file.");
+}

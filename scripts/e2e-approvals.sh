@@ -5,4 +5,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 opencode --version
-exec cargo test -p ftll-cli --test it e2e_approvals:: -- --ignored --nocapture
+export FTLL_KEYCHAIN=file
+desktop=answer_in_the_inbox_then_stop_at_a_write_approval
+if [[ ${1:-} == --gateway ]]; then
+  cargo build -p ftll-cli -p ftll-desktop
+  exec cargo test -p ftll-cli --test it "e2e_approvals::$desktop" -- --exact --ignored --nocapture
+fi
+exec cargo test -p ftll-cli --test it e2e_approvals:: -- --ignored --nocapture --skip "$desktop"

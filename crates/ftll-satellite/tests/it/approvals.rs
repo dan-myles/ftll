@@ -135,7 +135,41 @@ async fn an_answer_after_the_run_ended_is_expired() {
     let daemon = Daemon::start(data.path()).await;
     let mut client = Client::connect(daemon.addr).await;
     let thread = thread_in(&mut client, folder.path()).await;
-    let run = send(&mut client, &thread, "ask to push").await;
+    client
+        .request(Request::SubscribeThread {
+            thread: thread.id.clone(),
+            after: None,
+            log: None,
+        })
+        .await
+        .unwrap();
+    let Ok(Reply::MessageSent { run, .. }) = client
+        .command(Command::MessageSend {
+            thread: thread.id.clone(),
+            text: "ask to push".into(),
+            attachments: vec![],
+            delivery: Default::default(),
+        })
+        .await
+    else {
+        panic!("a run started")
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        if let StreamItem::Event(record) = client
+            .next_item_within(deadline.saturating_duration_since(tokio::time::Instant::now()))
+            .await
+            && matches!(
+                record.event,
+                ftll_protocol::Event::ThreadStatusChanged {
+                    status: ThreadStatus::NeedsApproval,
+                    ..
+                }
+            )
+        {
+            break;
+        }
+    }
     client
         .command(Command::RunInterrupt {
             thread: thread.id.clone(),
@@ -143,10 +177,18 @@ async fn an_answer_after_the_run_ended_is_expired() {
         })
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-
+    loop {
+        if let StreamItem::Event(record) = client
+            .next_item_within(deadline.saturating_duration_since(tokio::time::Instant::now()))
+            .await
+            && matches!(record.event, ftll_protocol::Event::RunFinished { .. })
+        {
+            break;
+        }
+    }
     let ended = snapshot(&daemon, &thread).await;
-    assert_eq!(ended.thread.status, ThreadStatus::Idle);
+    assert_eq!(ended.thread.status, ThreadStatus::Interrupted);
+    assert_eq!(ended.runs[0].status, ftll_protocol::RunStatus::Interrupted);
     assert_eq!(
         request_item(&ended).status,
         ItemStatus::Failed,
@@ -157,6 +199,32 @@ async fn an_answer_after_the_run_ended_is_expired() {
     assert!(
         daemon.backend.answered.lock().unwrap().is_empty(),
         "the backend was never asked"
+    );
+
+    // A subsequent backend failure must also survive the final approval refresh.
+    let session = ftll_backend::SessionId("ses_0".into());
+    daemon
+        .orchestrator
+        .on_backend(vec![
+            ftll_backend::BackendEvent {
+                run: None,
+                session: session.clone(),
+                kind: ftll_backend::BackendEventKind::RunStarted,
+            },
+            ftll_backend::BackendEvent {
+                run: None,
+                session,
+                kind: ftll_backend::BackendEventKind::RunFinished {
+                    outcome: ftll_protocol::RunOutcome::Failed {
+                        message: "offline".into(),
+                    },
+                },
+            },
+        ])
+        .await;
+    assert_eq!(
+        snapshot(&daemon, &thread).await.thread.status,
+        ThreadStatus::Failed
     );
 }
 
