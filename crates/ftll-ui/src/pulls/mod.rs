@@ -129,6 +129,7 @@ pub struct Pulls {
     pub filter: Filter,
     pub captain: Option<ftll_protocol::captain::CaptainId>,
     pub choose_swarm: bool,
+    swarm_glass: crate::theme::glass::Admission,
     pub query: TextEdit,
     pub views: saved::Menu,
     /// The search the list answers, to tell when the field has moved on.

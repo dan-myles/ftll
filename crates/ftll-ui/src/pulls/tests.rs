@@ -110,6 +110,24 @@ fn page_of(number: u64) -> Reply {
 #[test]
 fn a_swarm_narrows_the_current_search_and_replaces_an_outstanding_list() {
     let (mut rt, recorder) = runtime(scenes::swarm);
+    let list_top = |rt: &Runtime<State>| {
+        rt.elements()
+            .iter()
+            .find(|e| e.key.as_deref() == Some("pulls-list-scroll"))
+            .unwrap()
+            .rect[1]
+    };
+    let before = list_top(&rt);
+    press(&mut rt, "pulls-swarm");
+    assert!(rt.find("pulls-swarm-menu").is_some());
+    assert_eq!(before, list_top(&rt));
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: Default::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(!rt.state.pulls.choose_swarm);
+    assert!(recorder.pulls().is_empty());
     press(&mut rt, "pulls-swarm");
     press(&mut rt, "pulls-swarm-all");
     let (first, command) = recorder.last();

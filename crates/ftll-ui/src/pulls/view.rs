@@ -4,7 +4,7 @@
 
 use ftll_protocol::git::{PrChecks, PrReview, PrState};
 use ftll_protocol::pulls::{Act, CheckOutcome, Filter, Mergeable, Method, Verdict};
-use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
+use rune::{Align, El, ScrollSpec, Side, Tx, col, el, row, text_input};
 
 use super::{Pulls, Tab};
 use crate::app::State;
@@ -171,7 +171,13 @@ fn swarm_filter(s: &State, th: &Theme) -> Option<El> {
                     .on_press(|s: &mut State| s.pulls.choose_swarm = !s.pulls.choose_swarm),
             ),
     );
+    if p.captain.is_some() {
+        filter = filter
+            .child(text::line(th, "Linked threads in the first 100 matches", text::FIGURE).color(th.ink3));
+    }
     if p.choose_swarm {
+        const MENU: &str = "pulls-swarm-menu";
+        let th = &glass::admitted(th, p.swarm_glass);
         let choices = col()
             .w_full()
             .max_h(size::ROW * 5.0)
@@ -187,10 +193,16 @@ fn swarm_filter(s: &State, th: &Theme) -> Option<El> {
                     .key(format!("pulls-swarm-{id}"))
                     .on_press(move |s: &mut State| s.pulls_swarm(Some(id.clone())))
             }));
-        filter = filter.child(choices);
-    } else if p.captain.is_some() {
-        filter = filter
-            .child(text::line(th, "Linked threads in the first 100 matches", text::FIGURE).color(th.ink3));
+        filter = filter.child(
+            parts::menu(th, MENU, vec![choices])
+                .w(size::MENU)
+                .on_mount(|s: &mut State, _| {
+                    glass::BlurSlot::admit(s, MENU, |s| (&mut s.appearance.blur, &mut s.pulls.swarm_glass));
+                })
+                .anchored_fit("pulls-swarm", Side::Bottom, Align::Start, space::X1)
+                .raise()
+                .modal(true, |s: &mut State| s.pulls.choose_swarm = false),
+        );
     }
     Some(filter)
 }
