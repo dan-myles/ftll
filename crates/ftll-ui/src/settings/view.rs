@@ -208,7 +208,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         Page::General => out.extend(general(s, th)),
         Page::Providers => out.extend(providers_page(s, th)),
         Page::Tools => out.extend(tools_page(s, th)),
-        Page::Machines => out.push(card(
+        Page::Machines => out.extend([card(
             th,
             "Machines",
             vec![
@@ -233,7 +233,10 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
                 ),
             ),
             ],
-        )),
+        )]
+        .into_iter()
+        // N3/S5: Tailscale vouching, and whatever else the page's schema holds.
+        .chain(schema_cards(s, th, page))),
         // Hub finish (H11): each project's swarm, started, stopped and opened here.
         Page::Swarms => out.extend(crate::hub::settings::page(s, th)),
         // Export, import, backup (P3): the last backup, the schedule, the list.
@@ -525,7 +528,14 @@ fn current(s: &State, def: &Def) -> Value {
 }
 
 fn setting_row(s: &State, th: &Theme, def: &'static Def) -> El {
-    let below = (def.scope == Scope::Commander).then(|| source(s, th, def));
+    let below = match super::waits_on(s, def.key) {
+        Some(why) => Some(
+            text::line(th, why, text::UI)
+                .key(format!("waits-{}", def.key))
+                .color(th.ink3),
+        ),
+        None => (def.scope == Scope::Commander).then(|| source(s, th, def)),
+    };
     let control = control(s, th, def);
     let r = action_row_with(th, def.title, def.about, below, control.0).key(format!("setting-{}", def.key));
     match control.1 {
@@ -558,6 +568,14 @@ fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
                 None,
             )
         }
+        Control::Toggle if super::waits_on(s, key).is_some() => (
+            parts::switch(th, &format!("toggle-{key}"), false)
+                .label(def.title)
+                .checked(false)
+                .opacity(0.4)
+                .disabled(true),
+            None,
+        ),
         Control::Toggle => {
             let on = value.as_bool().unwrap_or(false);
             (

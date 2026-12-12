@@ -52,6 +52,11 @@ impl super::Connector for Joins {
 }
 
 fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
+    runtime_sized(scene, (1180.0, 760.0))
+}
+
+/// [`runtime`] in a window `size` points big, for a screen whose control sits below 760 points.
+fn runtime_sized(scene: fn(&mut State), size: (f32, f32)) -> (Runtime<State>, Arc<Recorder>) {
     let recorder = Arc::new(Recorder::default());
     let mut state = State::default();
     scene(&mut state);
@@ -59,7 +64,7 @@ fn runtime(scene: fn(&mut State)) -> (Runtime<State>, Arc<Recorder>) {
     let mut rt = Runtime::new(
         state,
         view,
-        (1180.0, 760.0),
+        size,
         Env {
             system_dark: true,
             scale: 2.0,
@@ -327,7 +332,8 @@ fn a_new_thread_on_a_project_held_by_several_machines_asks_where_and_remembers()
 /// hand it its build; it says Updating until it is back online after restarting.
 #[test]
 fn a_machine_on_another_build_updates_and_says_so_until_it_is_back() {
-    let (mut rt, recorder) = runtime(scenes::update);
+    // Tall enough for the studio tile's last row ("Install OpenCode") under its facts.
+    let (mut rt, recorder) = runtime_sized(scenes::update, (1180.0, 1000.0));
     assert!(
         rt.find("update-studio").is_some() && rt.find("update-this-mac").is_none(),
         "only cards that are behind"

@@ -321,6 +321,11 @@ pub const SCENES: &[Scene] = &[
     ("settings-diffs", crate::settings::scenes::diffs),
     ("settings-worktrees", crate::settings::scenes::worktrees),
     ("settings-machines", crate::settings::scenes::machines),
+    // N3/S5
+    (
+        "settings-machines-tailnet",
+        crate::settings::scenes::machines_tailnet,
+    ),
     // Export, import, backup (P3)
     ("settings-backups", crate::settings::scenes::backups),
     (

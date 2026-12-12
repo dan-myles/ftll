@@ -223,6 +223,8 @@ pub async fn listen_and_serve(
     // Dogfood follow-ups (F3): the accept loops belong to the reach, which can move them.
     let (reach, mut failures) = reach::Reach::serve(&commander, dir, listen.clone(), fixed, bound);
     commander.set_reach(reach);
+    // N3/S5: Tailscale vouching, as reach and the setting have it now.
+    reach::sync_tailnet(&commander).await;
     listening(local);
     // Until a listener fails.
     failures.recv().await.unwrap_or(Ok(()))

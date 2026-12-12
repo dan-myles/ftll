@@ -427,6 +427,16 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
             .iter()
             .find(|d| d.role == Role::Satellite && d.name == machine.name && d.status == DeviceStatus::Active)
     });
+    // N3/S5: who let it in when no person did.
+    if let Some(by) = device.and_then(|d| d.approved_by.as_ref()) {
+        facts = facts.child(fact(
+            th,
+            format!("machine-approved-{id}"),
+            None,
+            format!("Let in by {by}"),
+            th.ink3,
+        ));
+    }
     let admin = fleet(s).is_some_and(|f| f.admin);
     // Self-update (U6): Update and an agent install can crowd it, so it wraps.
     let mut foot = row().w_full().gap(space::X1).flex_wrap().center_y();
@@ -505,11 +515,15 @@ fn apps(s: &State, th: &Theme) -> Option<El> {
             .children(apps.into_iter().enumerate().map(|(i, device)| {
                 let id = device.id.clone();
                 let scopes: Vec<&str> = device.scopes.iter().map(|s| s.name()).collect();
-                let seen = match (device.links, device.last_seen) {
+                let mut seen = match (device.links, device.last_seen) {
                     (0, Some(at)) => format!("Seen {} ago", ago(now, at)),
                     (0, None) => "Never linked".to_owned(),
                     _ => "Linked now".to_owned(),
                 };
+                // N3/S5: who let it in when no person did.
+                if let Some(by) = &device.approved_by {
+                    seen.push_str(&format!(" · let in by {by}"));
+                }
                 parts::list_row(
                     th,
                     &format!("app-{}", device.id),

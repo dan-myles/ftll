@@ -646,3 +646,70 @@ fn devices_pair_while_the_rest_of_the_commander_writes() {
         refused.first()
     );
 }
+
+/// N3/S5: a machine asking to join from the tailnet is let in on Tailscale's word only when
+/// vouching is on and `whois` says it is signed in to the commander's own account. Another
+/// account, a tagged node, an address off the tailnet, a failing `whois`, or vouching off: it
+/// waits for a person, as before.
+#[cfg(unix)]
+#[test]
+fn tailscale_vouches_only_for_the_commanders_own_account() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture();
+    let tailscale = f._dir.path().join("tailscale");
+    std::fs::write(
+        &tailscale,
+        r#"#!/bin/sh
+node() { printf '{"Node":{"ComputedName":"%s","Tags":%s},"UserProfile":{"LoginName":"%s"}}' "$1" "$2" "$3"; }
+case "$3" in
+  100.64.0.1) node hq '[]' dan@example.com ;;
+  100.64.0.2) node laptop '[]' dan@example.com ;;
+  100.64.0.3) node theirs '[]' someone@else.com ;;
+  100.64.0.4) node build '["tag:ci"]' tagged-devices ;;
+  *) echo "no such peer" >&2; exit 1 ;;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&tailscale, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ask = |ip: &str, name: &str, token: &str| {
+        f.trust.admit_peer_blocking(
+            Origin::Remote,
+            Some(ip.parse().unwrap()),
+            true,
+            None,
+            &hello(
+                Role::Satellite,
+                name,
+                Some(Credential::Ask(token.into()).to_auth()),
+            ),
+        )
+    };
+    let waits = |outcome: Result<Identity, Refusal>| matches!(outcome, Err(refusal) if refusal.code == RefusalCode::Pending);
+
+    // Off by default: it waits, even from the right account.
+    let token = pairing::new_token();
+    assert!(waits(ask("100.64.0.2", "laptop", &token)));
+
+    f.trust.set_tailnet(Some(tailnet::Tailnet {
+        own: "100.64.0.1".parse().unwrap(),
+        tailscale: tailscale.clone(),
+    }));
+    // The same account: in at once, and it says who let it in. Asking again logs it in.
+    let admitted = ask("100.64.0.2", "laptop", &token).unwrap();
+    assert!(
+        matches!(admitted, Identity::Device { ref name, .. } if name == "laptop"),
+        "{admitted:?}"
+    );
+    assert_eq!(
+        f.device("laptop").approved_by.as_deref(),
+        Some("Tailscale (dan@example.com)")
+    );
+    assert!(ask("100.64.0.2", "laptop", &token).is_ok());
+    // Another account, a tagged node, off the tailnet, or a whois that fails: it waits.
+    assert!(waits(ask("100.64.0.3", "theirs", &pairing::new_token())));
+    assert!(waits(ask("100.64.0.4", "build", &pairing::new_token())));
+    assert!(waits(ask("192.168.1.20", "lan-box", &pairing::new_token())));
+    assert!(waits(ask("100.64.0.9", "unknown", &pairing::new_token())));
+    assert_eq!(f.device("theirs").approved_by, None);
+}

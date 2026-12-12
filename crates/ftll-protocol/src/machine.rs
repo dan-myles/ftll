@@ -675,6 +675,10 @@ pub struct Device {
     /// Its iroh key, once it has linked over iroh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+    // N3/S5
+    /// Who let it in when no person did: "Tailscale (dan@example.com)".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_by: Option<String>,
 }
 
 /// The answer to [`Command::DevicePair`].

@@ -85,6 +85,7 @@ fn device(id: &str, name: &str, role: Role, status: DeviceStatus) -> Device {
         phrase: (status == DeviceStatus::Pending).then(|| "cedar banjo atlas cliff amber cloud".into()),
         links: u32::from(status == DeviceStatus::Active && role == Role::Client),
         endpoint: None,
+        approved_by: None,
     }
 }
 
@@ -119,7 +120,11 @@ pub fn fleet() -> Fleet {
         ],
         devices: vec![
             device("dev_build", "build-box", Role::Satellite, DeviceStatus::Pending),
-            device("dev_studio", "studio", Role::Satellite, DeviceStatus::Active),
+            // N3/S5: let in on Tailscale's word.
+            Device {
+                approved_by: Some("Tailscale (dan@example.com)".into()),
+                ..device("dev_studio", "studio", Role::Satellite, DeviceStatus::Active)
+            },
             device("dev_pi", "pi", Role::Satellite, DeviceStatus::Active),
             device("dev_laptop", "laptop", Role::Client, DeviceStatus::Active),
         ],

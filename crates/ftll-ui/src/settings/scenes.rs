@@ -365,26 +365,82 @@ pub fn worktrees(s: &mut State) {
     on(s, Page::Worktrees);
 }
 
-pub fn machines(s: &mut State) {
+/// The commander as these scenes have it: it takes each command and answers none, so the
+/// scene answers what it shows, as the commander would, and no "not connected" notice shows.
+#[derive(Default)]
+struct Commander(std::sync::Mutex<Vec<ftll_protocol::Command>>);
+
+impl ftll_client::Outbox for Commander {
+    fn send(&self, command: ftll_protocol::Command) -> ftll_protocol::RequestId {
+        let mut sent = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        sent.push(command);
+        ftll_protocol::RequestId(format!("scene-{}", sent.len()))
+    }
+    fn watch(&self, _: ftll_protocol::ThreadId) {}
+    fn unwatch(&self, _: ftll_protocol::ThreadId) {}
+}
+
+/// Settings, Machines, with the commander answering who can reach it with `network`.
+fn on_machines(s: &mut State, network: ftll_protocol::machine::Network) {
+    use ftll_protocol::{Command, machine};
+    let commander = std::sync::Arc::new(Commander::default());
+    s.outbox = Some(commander.clone());
     on(s, Page::Machines);
+    let sent = commander
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let read = sent
+        .iter()
+        .position(|c| matches!(c, Command::Machine(machine::Command::Network)))
+        .map(|i| ftll_protocol::RequestId(format!("scene-{}", i + 1)));
+    drop(sent);
+    if let Some(request) = read {
+        s.apply(ftll_client::Update::Replied {
+            request,
+            reply: ftll_protocol::Reply::Network { network },
+        });
+    }
+}
+
+pub fn machines(s: &mut State) {
     // Dogfood follow-ups (F3): who can reach the commander, as it said.
-    s.machines.reach.network = Some(ftll_protocol::machine::Network {
-        reach: Some(ftll_protocol::machine::Reach::Lan),
-        ..Default::default()
-    });
+    on_machines(
+        s,
+        ftll_protocol::machine::Network {
+            reach: Some(ftll_protocol::machine::Reach::Lan),
+            ..Default::default()
+        },
+    );
+}
+
+/// N3/S5: reached over Tailscale, with the tailnet's machines let in.
+pub fn machines_tailnet(s: &mut State) {
+    on_machines(
+        s,
+        ftll_protocol::machine::Network {
+            reach: Some(ftll_protocol::machine::Reach::Tailnet),
+            ..Default::default()
+        },
+    );
+    if let Some(values) = s.settings.commander.as_mut() {
+        values.put("machines.tailscale_approve", Level::Global, Some(json!(true)));
+    }
 }
 
 /// Dogfood follow-ups (F3): started with `--listen`, so the choice shows why it can't change.
 pub fn machines_fixed(s: &mut State) {
-    on(s, Page::Machines);
-    s.machines.reach.network = Some(ftll_protocol::machine::Network {
-        reach: Some(ftll_protocol::machine::Reach::ThisMachine),
-        reach_fixed: Some(
-            "The command line chose where this commander listens (--listen loopback). Start it without --listen to choose here."
-                .into(),
-        ),
-        ..Default::default()
-    });
+    on_machines(
+        s,
+        ftll_protocol::machine::Network {
+            reach: Some(ftll_protocol::machine::Reach::ThisMachine),
+            reach_fixed: Some(
+                "The command line chose where this commander listens (--listen loopback). Start it without --listen to choose here."
+                    .into(),
+            ),
+            ..Default::default()
+        },
+    );
 }
 
 // Export, import, backup (P3)

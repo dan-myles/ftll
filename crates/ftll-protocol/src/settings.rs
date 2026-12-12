@@ -545,6 +545,22 @@ pub static DEFS: &[Def] = &[
         reach: Reach::App,
         words: "workspace branch",
     },
+    // N3/S5: read by the commander when a machine asks to join over the tailnet.
+    Def {
+        key: "machines.tailscale_approve",
+        page: Page::Machines,
+        section: "Tailscale",
+        title: "Let my tailnet's machines in",
+        about: "When other machines reach this commander over Tailscale, a machine signed in to the same \
+                Tailscale account that asks to join is approved at once, as Tailscale vouches for it. Off, every \
+                new machine waits for you to compare its phrase.",
+        control: Control::Toggle,
+        default: Default::Bool(false),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "tailscale tailnet whois approve join trust device",
+    },
     // Export, import, backup (P3): read by the commander's nightly backup.
     Def {
         key: "backups.nightly",

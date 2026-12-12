@@ -194,8 +194,11 @@ queue). Both read the commander log with the same cursor rules as the shell.
   same transaction. A revoked satellite's mirror stays readable; its threads show as stranded and
   can be transferred if the machine is paired again.
 - **Tailscale.** No special case: bind the listener to the tailnet address (`--listen tailscale`
-  resolves it) and pair as on LAN. Using `tailscale whois` to auto-approve tailnet peers is a later
-  opt-in, not the base.
+  resolves it) and pair as on LAN. Opt-in (`machines.tailscale_approve`, off by default): while
+  the commander is reached over Tailscale, a machine that asks to join from the tailnet is let in
+  at once when `tailscale whois` says it is signed in to the commander's own account; anything else
+  (another account, a tagged node, a `whois` failure) waits for a person (N3/S5,
+  `crates/ftll-commander/src/auth/tailnet.rs`).
 - **No accounts.** A hosted commander later puts an account layer in front of the same listener and
   swaps the self-signed certificate for a real one. Satellites and clients still dial out to it with
   a token. Nothing in this section changes shape.
@@ -1160,7 +1163,7 @@ evidence will point at units C3 and P2. "Scheduled tasks" → covered by "Automa
 | Commander | `ftll machines add --ssh` (push binary, join, install service) | IMP | todo |  | T3 `D/ssh`, `packages/ssh` |
 | Commander | `ftll doctor` | NICE | todo |  | T3 `S/cli/doctor.ts` |
 | Commander | Export and import of commander state; move a commander without two running | IMP | todo |  | `H/ProjectHubTransferService.ts`, B3 `docs/operations/06_devbox-project-hub.md` |
-| Commander | Tailscale `whois` auto-approval of tailnet peers | NICE | todo |  | FTLL §2.2 |
+| Commander | Tailscale `whois` auto-approval of tailnet peers | NICE | done | N3/S5, see `docs/PARITY.md` | FTLL §2.2 |
 | Commander | Direct app-to-satellite lanes | NICE | todo | protocol leaves `route` for it | FTLL §1.5 |
 | Commander | Hosted commander (accounts, tenancy) | — | out | out: self-hosted first; §4.3 keeps it possible | FTLL §4.3 |
 | Commander | Several commanders federated | — | out | out: one commander per fleet | `HU/project-hub-federation.md` |

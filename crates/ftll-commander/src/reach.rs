@@ -266,3 +266,38 @@ fn spawn(
         })
         .collect()
 }
+
+// N3/S5
+/// Tailscale vouching on when the commander is reached over the tailnet and
+/// `machines.tailscale_approve` is on, with the commander's own tailnet address; off otherwise.
+/// Called at start and after a change of either. `FTLL_TAILSCALE` names another `tailscale`.
+pub async fn sync_tailnet(commander: &Arc<Commander>) {
+    let on = commander
+        .read(|core| {
+            crate::settings::store::load(core.conn())
+                .ok()?
+                .resolve("machines.tailscale_approve", None, None)
+                .value
+                .as_bool()
+        })
+        .await
+        .unwrap_or(false);
+    let over_tailnet = commander
+        .reach()
+        .is_some_and(|reach| reach.listen() == Listen::Tailscale);
+    let own = commander
+        .trust()
+        .advertised()
+        .and_then(|endpoint| endpoint.host.parse::<std::net::IpAddr>().ok())
+        .filter(|ip| crate::auth::tailnet::is_tailnet(*ip));
+    let tailscale = std::env::var_os("FTLL_TAILSCALE").map_or_else(|| "tailscale".into(), PathBuf::from);
+    let tailnet = match own {
+        Some(own) if on && over_tailnet => Some(crate::auth::tailnet::Tailnet { own, tailscale }),
+        _ => None,
+    };
+    tracing::info!(
+        vouching = tailnet.is_some(),
+        "Tailscale vouching for new machines"
+    );
+    commander.trust().set_tailnet(tailnet);
+}
