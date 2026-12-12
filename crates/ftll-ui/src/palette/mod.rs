@@ -132,6 +132,8 @@ pub struct Palette {
     pub shown: Vec<(Section, u32)>,
     /// Recent picks' keys, newest first.
     pub recents: Vec<String>,
+    /// The corresponding rows in the current index. A saved pick can be absent or unavailable.
+    recent_rows: Vec<Option<usize>>,
     /// Its glass's share of the window's one blur.
     pub admission: Admission,
     // Thread extras (U4)
@@ -185,12 +187,12 @@ pub fn items(s: &State) -> Vec<Item> {
             .entry(&p.id)
             .or_insert_with(|| (p, p.name.as_str().into()));
     }
-    let project = |id: &ProjectId| projects.get(id).map(|(p, _)| *p);
     let no_project: std::rc::Rc<str> = "".into();
     let mut out = Vec::with_capacity(shell.threads.len() + shell.projects.len() + registry().len());
     for t in &shell.threads {
+        let project = projects.get(&t.project);
         if t.sidebar.shelf == ftll_protocol::Shelf::Archived
-            || project(&t.project).is_some_and(|p| p.sidebar.archived)
+            || project.is_some_and(|(p, _)| p.sidebar.archived)
         {
             continue;
         }
@@ -198,9 +200,7 @@ pub fn items(s: &State) -> Vec<Item> {
         out.push(Item {
             pick: Pick::Thread(t.id.clone()),
             label: t.title.clone(),
-            kind: projects
-                .get(&t.project)
-                .map_or_else(|| no_project.clone(), |(_, name)| name.clone()),
+            kind: project.map_or_else(|| no_project.clone(), |(_, name)| name.clone()),
             status: status(t),
             section: if waits { Section::Waiting } else { Section::Threads },
         });
@@ -262,8 +262,25 @@ pub fn items(s: &State) -> Vec<Item> {
 impl Palette {
     fn rebuild(&mut self, items: Vec<Item>) {
         self.index.clear();
-        for item in &items {
-            let recent = self.recents.iter().position(|r| item.pick.is(r));
+        // Resolve recent picks while scoring them. Threads can number in the tens of thousands,
+        // so look their ids up once each, without parsing every saved key for every thread.
+        let threads: std::collections::HashMap<_, _> = self
+            .recents
+            .iter()
+            .enumerate()
+            .rev()
+            .filter_map(|(at, key)| key.strip_prefix("thread:").map(|id| (id, at)))
+            .collect();
+        self.recent_rows.clear();
+        self.recent_rows.resize(self.recents.len(), None);
+        for (i, item) in items.iter().enumerate() {
+            let recent = match &item.pick {
+                Pick::Thread(id) => threads.get(id.as_str()).copied(),
+                _ => self.recents.iter().position(|r| item.pick.is(r)),
+            };
+            if let Some(at) = recent {
+                self.recent_rows[at].get_or_insert(i);
+            }
             let lift = recent.map_or(0, |at| ((RECENTS - at) * 15) as u32)
                 + if item.section == Section::Waiting { 40 } else { 0 };
             self.index.push(&item.label, &item.kind, lift);
@@ -328,10 +345,8 @@ impl Palette {
     /// commands.
     fn opening(&mut self, commands_only: bool) {
         let mut taken = vec![false; self.items.len()];
-        for key in &self.recents {
-            if let Some(i) = self.items.iter().position(|it| it.pick.key() == *key)
-                && (!commands_only || matches!(self.items[i].pick, Pick::Action(_)))
-            {
+        for &i in self.recent_rows.iter().flatten() {
+            if !commands_only || matches!(self.items[i].pick, Pick::Action(_)) {
                 taken[i] = true;
                 self.shown.push((Section::Recent, i as u32));
             }

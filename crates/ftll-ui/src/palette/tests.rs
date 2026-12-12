@@ -140,6 +140,28 @@ fn the_palette_opens_in_a_frame_filters_runs_and_remembers() {
     assert_eq!(rt.state.palette.shown[0].0, super::Section::Recent);
     let first = rt.state.palette.shown[0].1 as usize;
     assert_eq!(rt.state.palette.items[first].label, "Show or hide the sidebar");
+    // The waiting thread moves to Recent exactly once. Switching to commands reuses the
+    // same index, but only the action remains in Recent.
+    let recent = |s: &State| {
+        s.palette
+            .shown
+            .iter()
+            .take_while(|(section, _)| *section == super::Section::Recent)
+            .map(|&(_, i)| s.palette.items[i as usize].pick.key())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(recent(&rt.state), rt.state.palette.recents);
+    assert_eq!(
+        rt.state
+            .palette
+            .shown
+            .iter()
+            .filter(|&&(_, i)| rt.state.palette.items[i as usize].pick.is("thread:t-approve"))
+            .count(),
+        1
+    );
+    key(&mut rt, Key::Text(">".into()), Mods::default());
+    assert_eq!(recent(&rt.state), ["action:sidebar.toggle"]);
     // ⌘K again closes it; escape does too.
     command_k(&mut rt);
     assert!(!rt.state.palette.open);

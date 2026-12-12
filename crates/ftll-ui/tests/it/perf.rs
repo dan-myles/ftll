@@ -405,13 +405,25 @@ fn report() {
     rt.update(|s, tx| s.open_palette(tx));
     rt.frame(FRAME);
     emit("palette.open", 50_000, started.elapsed());
-    let started = Instant::now();
-    rt.update(|s, _| {
-        s.palette.query = rune::TextEdit::new("mig");
-        ftll_ui::palette::poll(s);
-    });
-    rt.frame(FRAME);
-    emit("palette.key", 50_000, started.elapsed());
+    // A single key can land on a scheduling stall. Type and delete through a query so the
+    // report separates typical input latency from the slow frames.
+    let mut keys = Vec::new();
+    for query in [
+        "m", "mi", "mig", "migr", "migra", "migrat", "migrate", "migrat", "migra", "migr", "mig", "mi",
+    ]
+    .into_iter()
+    .cycle()
+    .take(240)
+    {
+        let started = Instant::now();
+        rt.update(move |s, _| {
+            s.palette.query = rune::TextEdit::new(query);
+            ftll_ui::palette::poll(s);
+        });
+        rt.frame(FRAME);
+        keys.push(started.elapsed());
+    }
+    emit_spread("palette.key", 50_000, &mut keys);
     // The palette over a 5,000-turn thread, after a thread changed: its items are built again.
     let mut rt = opened(50_000, 5_000);
     let change = Update::Stream {

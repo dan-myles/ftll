@@ -189,7 +189,12 @@ fn the_palette_opens_in_one_frame_over_fifty_thousand_threads_after_a_change() {
         system_dark: true,
         scale: 2.0,
     };
-    let mut rt = Runtime::new(shell(THREADS), ftll_ui::view, (1440.0, 900.0), env);
+    let mut state = shell(THREADS);
+    // The window remembers picks across launches. These threads are near the end of the list.
+    state.palette.recents = (1..=ftll_ui::keys::RECENTS)
+        .map(|n| format!("thread:t{}", THREADS - n))
+        .collect();
+    let mut rt = Runtime::new(state, ftll_ui::view, (1440.0, 900.0), env);
     rt.on_key = Some(app::on_key);
     rt.poll = Some(app::poll);
     rt.frame(0.0);
