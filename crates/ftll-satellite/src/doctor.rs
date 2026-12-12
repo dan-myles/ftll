@@ -233,34 +233,61 @@ impl Doctor {
         let failed = |message: String| RpcError::new(ErrorCode::Backend, message);
         match fix {
             Fix::InstallOpenCode => {
-                let pinned = ftll_opencode::http::OPENCODE_VERSION;
-                let package = format!("{OPENCODE_PACKAGE}@{pinned}");
-                let installed = tokio::process::Command::new(&self.npm)
-                    .args(["install", "--global", "--no-fund", "--no-audit", &package])
-                    .stdin(std::process::Stdio::null())
-                    .kill_on_drop(true)
-                    .output();
-                let output = tokio::time::timeout(INSTALL_WAIT, installed)
-                    .await
-                    .map_err(|_| failed(format!("npm took over {} s to install {package}.", INSTALL_WAIT.as_secs())))?
-                    .map_err(|error| {
-                        failed(format!("npm didn't run ({error}). FTLL installs OpenCode with npm: install Node.js first."))
-                    })?;
-                if !output.status.success() {
-                    return Err(failed(format!(
-                        "npm couldn't install {package}: {}",
-                        tail(&output.stderr)
-                    )));
-                }
-                // A running server keeps the binary it started with: start it again on the new one.
-                // One that never started starts now, without restarting FTLL.
-                if self.harness.get().is_some() {
-                    self.restart().await.map_err(failed)?;
-                }
+                drop(_one);
+                self.install(ftll_opencode::http::OPENCODE_VERSION).await?;
             }
             Fix::RestartOpenCode => self.restart().await.map_err(failed)?,
         }
         Ok(self.report().await)
+    }
+
+    // Self-update (U6)
+    /// Installs OpenCode `version` with npm, then starts it again. Only a version FTLL supports
+    /// (beside its OpenAPI file); any other is refused before anything runs.
+    pub async fn install(&self, version: &str) -> Result<(), RpcError> {
+        let _one = self.fixing.lock().await;
+        let failed = |message: String| RpcError::new(ErrorCode::Backend, message);
+        let supported = ftll_opencode::http::supported_versions();
+        if !supported.contains(&version) {
+            return Err(RpcError::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "FTLL speaks to OpenCode {}; {version} isn't one it has been checked against",
+                    supported.join(", ")
+                ),
+            ));
+        }
+        let package = format!("{OPENCODE_PACKAGE}@{version}");
+        let installed = tokio::process::Command::new(&self.npm)
+            .args(["install", "--global", "--no-fund", "--no-audit", &package])
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let output = tokio::time::timeout(INSTALL_WAIT, installed)
+            .await
+            .map_err(|_| {
+                failed(format!(
+                    "npm took over {} s to install {package}.",
+                    INSTALL_WAIT.as_secs()
+                ))
+            })?
+            .map_err(|error| {
+                failed(format!(
+                    "npm didn't run ({error}). FTLL installs OpenCode with npm: install Node.js first."
+                ))
+            })?;
+        if !output.status.success() {
+            return Err(failed(format!(
+                "npm couldn't install {package}: {}",
+                tail(&output.stderr)
+            )));
+        }
+        // A running server keeps the binary it started with: start it again on the new one.
+        // One that never started starts now, without restarting FTLL.
+        if self.harness.get().is_some() {
+            self.restart().await.map_err(failed)?;
+        }
+        Ok(())
     }
 
     /// Starts the server if it never started, or starts it again on what it runs with now.
@@ -408,6 +435,34 @@ fn tail(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Self-update (U6)
+    /// Only a supported OpenCode is installed; any other is refused before npm runs.
+    #[tokio::test]
+    async fn only_a_supported_opencode_is_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let npm = dir.path().join("npm");
+        let said = dir.path().join("said");
+        std::fs::write(&npm, format!("#!/bin/sh\necho \"$@\" >> {}\n", said.display())).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut doctor = Doctor::new("m".into(), dir.path().to_owned(), None, HarnessSlot::default());
+        doctor.npm = npm;
+        let refused = doctor.install("9.9.9").await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Unsupported);
+        assert!(refused.message.contains("2.4.6"), "{}", refused.message);
+        assert!(!said.exists(), "npm never ran");
+        assert!(ftll_opencode::http::supported_versions().contains(&ftll_opencode::http::OPENCODE_VERSION));
+        doctor.install("2.4.6").await.unwrap();
+        assert!(
+            std::fs::read_to_string(&said)
+                .unwrap()
+                .contains("@opencode/cli@2.4.6")
+        );
+    }
 
     #[test]
     fn versions_and_their_verdicts() {

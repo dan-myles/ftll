@@ -217,6 +217,9 @@ fn command_scope(command: &Command) -> Scope {
         // to its satellites, so a client asking one needs the most.
         Command::Transfer(command) if command.from_clients() => Scope::Operate,
         Command::Transfer(_) => Scope::Admin,
+        // Self-update (U6): replacing a machine's binary is the fleet's admin's; the apply is the
+        // commander's own to its satellites.
+        Command::Update(_) => Scope::Admin,
     }
 }
 

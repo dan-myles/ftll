@@ -322,6 +322,63 @@ fn a_new_thread_on_a_project_held_by_several_machines_asks_where_and_remembers()
     assert!(matches!(last(&recorder), Command::ThreadCreate { .. }));
 }
 
+// Self-update (U6)
+/// A machine on another build than the commander's offers Update, which asks the commander to
+/// hand it its build; it says Updating until it is back online after restarting.
+#[test]
+fn a_machine_on_another_build_updates_and_says_so_until_it_is_back() {
+    let (mut rt, recorder) = runtime(scenes::update);
+    assert!(
+        rt.find("update-studio").is_some() && rt.find("update-this-mac").is_none(),
+        "only cards that are behind"
+    );
+    assert!(rt.find("machine-build-studio").is_some() && rt.find("machine-build-this-mac").is_none());
+    press(&mut rt, "update-studio");
+    assert_eq!(
+        last(&recorder),
+        Command::Update(ftll_protocol::update::Command::Machine {
+            machine: "studio".into()
+        })
+    );
+    assert_eq!(label(&rt, "update-studio").as_deref(), Some("Updating"));
+    // Its OpenCode isn't one FTLL speaks: it offers the supported one.
+    press(&mut rt, "opencode-studio");
+    assert_eq!(
+        last(&recorder),
+        Command::Update(ftll_protocol::update::Command::Opencode {
+            machine: "studio".into(),
+            version: "2.4.6".into()
+        })
+    );
+    assert!(
+        rt.find("opencode-this-mac").is_none(),
+        "a supported one offers nothing"
+    );
+    // It restarts (offline), then comes back on the commander's build.
+    let mut fleet = scenes::fleet();
+    fleet.software = Some("ftll 0.1.0 (build 4f2a9c1e7b03)".into());
+    for m in &mut fleet.machines {
+        m.machine.software = "ftll 0.1.0 (build 91d0e6a2c5f8)".into();
+        if m.machine.name == "studio" {
+            m.machine.status = ftll_protocol::machine::MachineStatus::Offline;
+        }
+    }
+    let offline = fleet.clone();
+    rt.update(move |s: &mut State, _| scenes::with_fleet(s, offline));
+    rt.frame(2.0 / 60.0);
+    assert_eq!(label(&rt, "update-studio").as_deref(), Some("Updating"));
+    for m in &mut fleet.machines {
+        if m.machine.name == "studio" {
+            m.machine.status = ftll_protocol::machine::MachineStatus::Online;
+            m.machine.software = "ftll 0.1.0 (build 4f2a9c1e7b03)".into();
+        }
+    }
+    rt.update(move |s: &mut State, _| scenes::with_fleet(s, fleet));
+    rt.frame(3.0 / 60.0);
+    assert!(rt.find("update-studio").is_none(), "on the commander's build");
+    assert!(rt.state.machines.updating.is_empty());
+}
+
 // Host picker (U6)
 /// An empty thread's machine is a picker in its composer: picking another starts the thread there,
 /// then deletes the empty one; an offline machine isn't a choice, and a thread with a message

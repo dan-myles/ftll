@@ -526,6 +526,27 @@ fn spec(options: &Options) -> Result<Spec, String> {
     })
 }
 
+// Self-update (U6)
+/// Stops service `label` and starts it again from its file, then waits up to `patience` for it to
+/// run. True when it runs.
+pub fn restart(label: &str, patience: Duration) -> Result<bool, String> {
+    let manager = manager()?;
+    let file = manager.file(label).map_err(|error| error.to_string())?;
+    manager.unload(label, &file)?;
+    manager.load(label, &file)?;
+    let deadline = Instant::now() + patience;
+    loop {
+        let status = query(&manager, label)?;
+        if status.running() {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 fn install(options: Options) -> Result<(), String> {
     let manager = manager()?;
     let spec = spec(&options)?;

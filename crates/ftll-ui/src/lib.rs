@@ -28,6 +28,8 @@
 //! - [`scenes`]: named states for headless snapshots.
 
 pub mod app;
+// Self-update (U6)
+pub mod app_update;
 pub mod appearance;
 pub mod approvals;
 pub mod chrome;

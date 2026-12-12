@@ -15,6 +15,8 @@
 //! and the accepting side's [`Authenticator`] decides who to admit. [`pairing`] holds what both
 //! ends derive when a device pairs: links, codes, tokens, fingerprints and comparison phrases.
 
+// Self-update (U6)
+pub mod build;
 mod error;
 pub mod frame;
 mod handshake;

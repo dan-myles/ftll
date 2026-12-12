@@ -12,6 +12,8 @@
 //!
 //! The UI never touches the machine; this crate is how it reaches one.
 
+// Self-update (U6)
+pub mod app_update;
 pub mod connection;
 pub mod device;
 pub mod local;

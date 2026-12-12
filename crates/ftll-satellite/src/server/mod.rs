@@ -4,7 +4,7 @@
 //! A client's [`ClientRequest`]s arrive as link requests and are answered as link replies or
 //! errors. Subscriptions stream as link notifications. Blobs move on lanes ([`blobs`]).
 
-mod blobs;
+pub(crate) mod blobs;
 mod subscriptions;
 
 use std::collections::HashMap;
@@ -58,6 +58,9 @@ pub struct Server<B> {
     // BYOK (K1)
     /// The commander's accounts on this machine; `None` refuses them.
     pub credentials: Option<Arc<crate::credentials::Credentials>>,
+    // Self-update (U6)
+    /// Takes the commander's build; `None` refuses `update.apply`.
+    pub update: Option<Arc<crate::update::Updater>>,
 }
 
 impl<B: Backend> Server<B> {
@@ -72,6 +75,7 @@ impl<B: Backend> Server<B> {
             uplink,
             loadout: None,
             doctor: None,
+            update: None,
             credentials: None,
         }
     }
@@ -83,6 +87,12 @@ impl<B: Backend> Server<B> {
     }
 
     // Onboarding
+    // Self-update (U6)
+    pub fn with_update(mut self, update: Arc<crate::update::Updater>) -> Self {
+        self.update = Some(update);
+        self
+    }
+
     pub fn with_doctor(mut self, doctor: Arc<crate::doctor::Doctor>) -> Self {
         self.doctor = Some(doctor);
         self
@@ -113,7 +123,7 @@ impl<B: Backend> Server<B> {
     /// This side of every link: a satellite, naming its machine and log.
     fn link_config(&self) -> LinkConfig {
         let mut config = LinkConfig::new(Role::Satellite, self.machine.as_str());
-        config.software = Some(SOFTWARE.into());
+        config.software = Some(ftll_link::build::software().into());
         config.machine = Some(self.machine.clone());
         config.log = Some(self.orchestrator.log().clone());
         // Composer: a message's attachments travel inline in its command, so a frame takes the
@@ -210,6 +220,39 @@ impl<B: Backend> Server<B> {
                     ErrorCode::BadRequest,
                     "only this machine's commander moves threads",
                 ));
+                return;
+            }
+            // Self-update (U6): only the commander this satellite dialed hands it a build.
+            Request::Command(ftll_protocol::Command::Update(ftll_protocol::update::Command::Apply {
+                blob,
+                size,
+            })) => {
+                self.update_apply(incoming, link, blob, size);
+                return;
+            }
+            // Self-update (U6): a supported OpenCode, installed on this machine.
+            Request::Command(ftll_protocol::Command::Update(ftll_protocol::update::Command::Opencode {
+                version,
+                ..
+            })) => {
+                if link.remote().role != Role::Commander {
+                    let _ = incoming.fail(RpcError::new(
+                        ErrorCode::BadRequest,
+                        "only this machine's commander installs its agent",
+                    ));
+                    return;
+                }
+                let doctor = self.doctor.clone();
+                tokio::spawn(async move {
+                    let outcome = match doctor {
+                        Some(doctor) => doctor.install(&version).await.map(|()| Reply::Accepted),
+                        None => Err(RpcError::new(
+                            ErrorCode::Unsupported,
+                            "this satellite doesn't install its agent",
+                        )),
+                    };
+                    let _ = answer(incoming, outcome);
+                });
                 return;
             }
             // BYOK (K1): only the commander this satellite dialed pushes accounts.
@@ -590,6 +633,48 @@ impl<B: Backend> Server<B> {
                 tracing::warn!(%error, "could not take the commander's accounts");
             }
             let _ = answer(incoming, outcome);
+        });
+    }
+
+    // Self-update (U6)
+    /// Installs the commander's build, answers, then hands over to the watchdog and stops.
+    fn update_apply(
+        &self,
+        incoming: IncomingRequest,
+        link: &Link,
+        blob: ftll_protocol::lane::BlobId,
+        size: u64,
+    ) {
+        if link.remote().role != Role::Commander {
+            let _ = incoming.fail(RpcError::new(
+                ErrorCode::BadRequest,
+                "only this machine's commander updates it",
+            ));
+            return;
+        }
+        let (Some(updater), Some(blobs)) = (self.update.clone(), self.blobs.clone()) else {
+            let _ = incoming.fail(RpcError::new(
+                ErrorCode::Unsupported,
+                "this satellite doesn't update itself",
+            ));
+            return;
+        };
+        let link = link.clone();
+        tokio::spawn(async move {
+            match updater.apply(&blobs, &link, &blob, size).await {
+                Ok(()) => {
+                    let _ = answer(incoming, Ok(Reply::Accepted));
+                    // The answer goes out before this process does.
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                    match updater.restart() {
+                        Ok(()) => std::process::exit(0),
+                        Err(error) => tracing::error!(%error, "couldn't start the update's watchdog"),
+                    }
+                }
+                Err(error) => {
+                    let _ = answer(incoming, Err(error));
+                }
+            }
         });
     }
 

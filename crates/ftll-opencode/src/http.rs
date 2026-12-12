@@ -29,6 +29,17 @@ const LOG_BYTES: usize = 1024 * 1024;
 /// The one OpenCode version FTLL drives.
 pub const OPENCODE_VERSION: &str = "2.4.6";
 
+// Self-update (U6)
+/// The OpenCode versions FTLL may install on a machine: those checked against the OpenAPI file,
+/// listed beside it.
+pub fn supported_versions() -> Vec<&'static str> {
+    include_str!("../openapi/supported-versions.txt")
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect()
+}
+
 /// A free model on OpenCode's built-in provider that needs no credentials.
 pub const FALLBACK_MODEL: &str = "opencode/big-pickle";
 

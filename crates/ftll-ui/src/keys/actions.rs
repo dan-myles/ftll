@@ -110,6 +110,15 @@ const APP: &[Action] = &[
     action(KEYBINDINGS, "Keybindings", Group::App, &[], None, |s, _| {
         s.open_settings(true)
     }),
+    // Self-update (U6): the commander runs another build than this app's.
+    action(
+        "app.update",
+        "Restart to update",
+        Group::App,
+        &[],
+        Some("appUpdatable"),
+        |s, _| s.update_app(),
+    ),
     // ⌘Q goes through quit-hold (`super::quit`); picking it in the menu quits at once.
     action(QUIT, "Quit FTLL", Group::App, &["mod+q"], None, |_, tx| tx.quit()),
 ];

@@ -33,6 +33,11 @@ pub enum DeviceEvent {
     // Organize (N1)
     /// What [`Device::install_cli`] did, in a sentence: where the command went, or why not.
     Cli(Result<String, String>),
+    // Self-update (U6)
+    /// The build of the `ftll` in the app's bundle, once at start; `None` outside a bundle.
+    BundledBuild(Option<String>),
+    /// The answer to [`Device::install_app`]: the new app is opening, so this one quits.
+    AppInstalled(Result<(), String>),
 }
 
 /// The room left for attachment bytes in one draft, shared by every read on its way for it, so
@@ -75,6 +80,12 @@ pub trait Device: Send + Sync {
     /// Install the `ftll` command for this device's terminals (`ftll path install`); the
     /// outcome arrives as [`DeviceEvent::Cli`].
     fn install_cli(&self);
+    // Self-update (U6)
+    /// Put the app bundle zipped in `zip` (its `ftll` build `build`) in place of this one and
+    /// open it; the answer arrives as [`DeviceEvent::AppInstalled`].
+    fn install_app(&self, zip: Vec<u8>, build: String) {
+        let _ = (zip, build);
+    }
 }
 
 enum Op {
@@ -82,6 +93,8 @@ enum Op {
     Save(String),
     // Organize (N1)
     InstallCli,
+    // Self-update (U6)
+    InstallApp(Vec<u8>, String),
 }
 
 /// A worker thread that does the reading and writing. Dropping every handle stops it.
@@ -184,6 +197,8 @@ impl LocalDevice {
             .spawn(move || {
                 let loaded = prefs.as_deref().and_then(|p| std::fs::read_to_string(p).ok());
                 on_event(DeviceEvent::PrefsLoaded(loaded));
+                // Self-update (U6)
+                on_event(DeviceEvent::BundledBuild(crate::app_update::bundled_build()));
                 for op in rx {
                     match op {
                         Op::Read(request, path, budget) => {
@@ -193,6 +208,11 @@ impl LocalDevice {
                                 path,
                                 result,
                             });
+                        }
+                        Op::InstallApp(zip, build) => {
+                            on_event(DeviceEvent::AppInstalled(crate::app_update::install(
+                                &zip, &build,
+                            )));
                         }
                         Op::Save(json) => {
                             if let Some(path) = &prefs
@@ -221,6 +241,9 @@ impl Device for LocalDevice {
         let _ = self.ops.send(Op::Save(json));
     }
 
+    fn install_app(&self, zip: Vec<u8>, build: String) {
+        let _ = self.ops.send(Op::InstallApp(zip, build));
+    }
     fn install_cli(&self) {
         let _ = self.ops.send(Op::InstallCli);
     }
@@ -368,12 +391,19 @@ mod tests {
         device.save_prefs("{\"a\":1}".into());
         device.read(7, dir.path().join("nested/prefs.json"), Budget::new(usize::MAX));
         for _ in 0..100 {
-            if events.lock().unwrap().len() == 2 {
+            if events.lock().unwrap().len() == 3 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let events = events.lock().unwrap();
+        // Self-update (U6): the bundled build comes too, after the preferences.
+        let events: Vec<DeviceEvent> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| !matches!(e, DeviceEvent::BundledBuild(_)))
+            .cloned()
+            .collect();
         assert_eq!(events[0], DeviceEvent::PrefsLoaded(None));
         assert!(
             matches!(&events[1], DeviceEvent::Read { request: 7, result: Ok(LocalFile::File { data, .. }), .. } if data.as_ref() == b"{\"a\":1}"),

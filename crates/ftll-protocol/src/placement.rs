@@ -262,6 +262,8 @@ impl MachineCommand {
             C::Backup(_) => Target::Commander,
             // Thread transfer (H9)
             C::Transfer(_) => Target::Commander,
+            // Self-update (U6): the commander runs it, and hands a machine its binary itself.
+            C::Update(_) => Target::Commander,
         }
     }
 }

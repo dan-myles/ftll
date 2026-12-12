@@ -364,6 +364,8 @@ pub const SCENES: &[Scene] = &[
     ),
     // Host picker (U6)
     ("host-picker", crate::machines::scenes::host_picker),
+    // Self-update (U6)
+    ("machines-update", crate::machines::scenes::update),
     ("composer-models", crate::composer::scenes::models),
     ("composer-queue", crate::composer::scenes::queue),
     ("composer-queue-paused", crate::composer::scenes::queue_paused),

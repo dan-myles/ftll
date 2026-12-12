@@ -380,9 +380,14 @@ fn uplink(commander: &Arc<Commander>, machine: &MachineId, request: ftll_link::I
             let commander = commander.clone();
             tokio::spawn(async move {
                 let wanted = blob.clone();
-                let named = commander
-                    .read(move |core| crate::loadout::names_blob(core, &wanted))
-                    .await;
+                // Self-update (U6): the commander's own binary is any satellite's to fetch.
+                let named = if crate::update::serves(&wanted) {
+                    Ok(true)
+                } else {
+                    commander
+                        .read(move |core| crate::loadout::names_blob(core, &wanted))
+                        .await
+                };
                 match named {
                     Ok(true) => {
                         let link = request.link().clone();

@@ -333,6 +333,10 @@ impl State {
 
     /// What this machine's device worker reports: preferences, and files read for attaching.
     pub fn on_device(&mut self, event: DeviceEvent) {
+        // Self-update (U6): the app's own bundle.
+        let Some(event) = self.app_update_device(event) else {
+            return;
+        };
         // Agent questions (U6): a file read for a question's answer.
         let Some(event) = self.answer_file_read(event) else {
             return;
@@ -341,6 +345,8 @@ impl State {
             DeviceEvent::PrefsLoaded(json) => self.composer.prefs = Prefs::parse(json.as_deref()),
             // Organize (N1): what installing the ftll command did.
             DeviceEvent::Cli(outcome) => self.cli_installed(outcome),
+            // Self-update (U6): taken above.
+            DeviceEvent::BundledBuild(_) | DeviceEvent::AppInstalled(_) => {}
             DeviceEvent::Read {
                 request,
                 path,

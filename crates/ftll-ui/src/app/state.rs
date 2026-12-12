@@ -44,6 +44,9 @@ pub struct State {
     pub approvals: crate::approvals::Ui,
     // Fleet UI
     pub machines: crate::machines::Machines,
+    // Self-update (U6)
+    /// The app taking its commander's build.
+    pub app_update: crate::app_update::AppUpdate,
     // Palette, keys and notifications
     pub palette: crate::palette::Palette,
     pub keys: crate::keys::Keys,
@@ -119,6 +122,8 @@ impl State {
         self.captains_update(&update);
         // Host picker (U6): a thread started over elsewhere replaces the empty one.
         self.host_moved(&update);
+        // Self-update (U6): the commander's app, to restart on.
+        self.app_update_reply(&update);
         // Usage limits (U6): a finished run asks for the allowance again.
         self.limits_update(&update);
         // Pull requests (N3): the screen's lists, pages, diffs and acts. It says their failures
@@ -188,6 +193,10 @@ impl State {
             self.store.last_error = None;
         }
         crate::sidebar::list::Keep::after(self, keep, snapshot || self.store.shell.seq != shell_seq);
+        // Self-update (U6): machines being updated, as the fleet now shows them.
+        if !self.machines.updating.is_empty() {
+            self.updates_settled();
+        }
         if hubs {
             self.hub_sync();
         } else if snapshot || self.store.shell.seq != shell_seq {

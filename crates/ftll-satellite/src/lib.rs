@@ -65,6 +65,8 @@ pub mod threads;
 pub mod transfer;
 pub mod trust;
 pub mod uplink;
+// Self-update (U6)
+pub mod update;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -483,7 +485,9 @@ where
             .with_uplink(uplink_slot)
             .with_loadout(applier)
             .with_doctor(Arc::new(checkup))
-            .with_credentials(credentials),
+            .with_credentials(credentials)
+            // Self-update (U6)
+            .with_update(update::Updater::new(config.data_dir.clone())),
     );
     // Agent tools, for this machine's agents, forwarded up the uplink.
     let (tools, endpoint) = match tools {

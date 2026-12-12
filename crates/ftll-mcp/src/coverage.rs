@@ -132,6 +132,29 @@ about their machines, as pairing is; agents see the machines with `machine list`
     ("transfer.import", TRANSFER_STEP),
     ("transfer.release", TRANSFER_STEP),
     ("transfer.thaw", TRANSFER_STEP),
+    // Self-update (U6)
+    (
+        "update.machine",
+        Excluded(
+            "replaces a machine's FTLL binary and restarts it under every thread running there; the person \
+decides when, in the app's Machines screen",
+        ),
+    ),
+    (
+        "update.apply",
+        Excluded("the commander's own step to its satellites, never a client's"),
+    ),
+    (
+        "update.app",
+        Excluded("the app's own bundle, which only the app takes, for itself"),
+    ),
+    (
+        "update.opencode",
+        Excluded(
+            "reinstalls a machine's agent harness and restarts it under every thread running there; the \
+person decides when, in the app's Machines screen",
+        ),
+    ),
     ("transfer.abandon", TRANSFER_STEP),
     // Board: a thread's own `project_board`, the caller from its link.
     ("board.task_create", Action("project_board", "create_task")),
@@ -212,6 +235,11 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("settings.open", KEYS),
     ("keybindings.open", KEYS),
     ("app.quit", KEYS),
+    // Self-update (U6)
+    (
+        "app.update",
+        Excluded("restarts the person's own app on a new build; an agent never restarts it"),
+    ),
     ("thread.new", Action("thread", "launch")),
     ("thread.newScratch", Action("project", "scratch")),
     ("project.add", Action("project", "add")),

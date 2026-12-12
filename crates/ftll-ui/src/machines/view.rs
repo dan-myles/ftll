@@ -124,6 +124,8 @@ fn head(s: &State, th: &Theme) -> El {
     );
     if admin {
         actions = actions
+            // Self-update (U6)
+            .children(super::update::all(s, th))
             // SSH bootstrap (P2)
             .child(theme::button(th, "add-ssh", "Add over SSH", Tone::Secondary).on_press(State::open_ssh))
             .child(
@@ -340,15 +342,29 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
             th.ink2,
         ));
         facts = facts.child(match &m.backend {
-            Some(b) if b.healthy => fact(
-                th,
-                format!("machine-backend-{id}"),
-                None,
-                format!("{} {}", backend_name(&b.id), b.version.as_deref().unwrap_or(""))
-                    .trim()
-                    .to_owned(),
-                th.ink2,
-            ),
+            // Self-update (U6): a version FTLL doesn't support says so.
+            Some(b) if b.healthy => match super::update::opencode_wanted(m) {
+                Some(wanted) => fact(
+                    th,
+                    format!("machine-backend-{id}"),
+                    None,
+                    format!(
+                        "{} {}, and FTLL speaks {wanted}",
+                        backend_name(&b.id),
+                        b.version.as_deref().unwrap_or("of an unknown version")
+                    ),
+                    th.ink,
+                ),
+                None => fact(
+                    th,
+                    format!("machine-backend-{id}"),
+                    None,
+                    format!("{} {}", backend_name(&b.id), b.version.as_deref().unwrap_or(""))
+                        .trim()
+                        .to_owned(),
+                    th.ink2,
+                ),
+            },
             Some(b) => fact(
                 th,
                 format!("machine-backend-{id}"),
@@ -390,6 +406,10 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
         };
         facts = facts.child(fact(th, format!("machine-config-{id}"), status, words, ink));
     }
+    // Self-update (U6): what's out of date, on a card that's behind; nothing on one that's current.
+    if let Some(words) = super::update::behind_words(s, machine) {
+        facts = facts.child(fact(th, format!("machine-build-{id}"), None, words, th.ink));
+    }
     // S5: a machine whose history went backwards mirrors nothing new until a person says so.
     // The machine's own words go in the confirmation, where there's room for them.
     if machine.diverged.is_some() {
@@ -408,7 +428,8 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
             .find(|d| d.role == Role::Satellite && d.name == machine.name && d.status == DeviceStatus::Active)
     });
     let admin = fleet(s).is_some_and(|f| f.admin);
-    let mut foot = row().w_full().gap(space::X1).center_y();
+    // Self-update (U6): Update and an agent install can crowd it, so it wraps.
+    let mut foot = row().w_full().gap(space::X1).flex_wrap().center_y();
     if admin && renaming.is_none() {
         foot = foot.child(
             theme::button(th, &format!("rename-{id}"), "Rename", Tone::Quiet).on_press({
@@ -416,6 +437,12 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
                 move |s: &mut State| s.start_machine_rename(id.clone())
             }),
         );
+    }
+    // Self-update (U6)
+    if admin && renaming.is_none() {
+        foot = foot
+            .children(super::update::button(s, th, machine))
+            .children(super::update::opencode_button(s, th, m));
     }
     if admin && renaming.is_none() && machine.diverged.is_some() {
         foot = foot.child(

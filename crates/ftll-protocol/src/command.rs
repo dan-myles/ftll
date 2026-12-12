@@ -362,6 +362,9 @@ pub enum Command {
     Account(crate::credential::Command),
     #[serde(untagged)]
     Credentials(crate::credential::Push),
+    // Self-update (U6)
+    #[serde(untagged)]
+    Update(crate::update::Command),
     // Agents' visuals (V1)
     #[serde(untagged)]
     Visual(crate::visual::Command),
@@ -599,6 +602,14 @@ pub enum Reply {
     },
     Attachment {
         attachment: AttachmentBytes,
+    },
+    // Self-update (U6)
+    /// The commander's app bundle, packed as a zip in its blob store (`update.app`): `build` is
+    /// the build of the `ftll` inside it.
+    AppBundle {
+        blob: crate::lane::BlobId,
+        size: u64,
+        build: String,
     },
     // Loadouts
     /// The answer to a `config.*` command: untagged and last, its variants carry their own dotted

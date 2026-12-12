@@ -78,6 +78,8 @@ pub mod thread;
 pub mod tool;
 // Thread transfer (H9)
 pub mod transfer;
+// Self-update (U6)
+pub mod update;
 // Agents' visuals (V1)
 pub mod visual;
 
@@ -199,7 +201,10 @@ use serde::{Deserialize, Serialize};
 /// `Thread::resume_at`.
 /// 57: who started a thread: `ShellSnapshot::agents` and the commander's `thread.launched`.
 /// 58: pull requests (N3): `pr.list`, `pr.view`, `pr.diff` and `pr.act` with their replies.
-pub const PROTOCOL_VERSION: u32 = 58;
+/// 59: self-update: `update.machine`, `update.apply`, `update.opencode` and `update.app`,
+/// `Reply::AppBundle`, `Fleet::software`, `BackendHealth::supported`, and machines announcing
+/// their build in `software`.
+pub const PROTOCOL_VERSION: u32 = 59;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

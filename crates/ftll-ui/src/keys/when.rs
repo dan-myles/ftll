@@ -33,10 +33,13 @@ pub enum Flag {
     // Batches (H10)
     /// Some swarm (a project's, or a named one) could take a batch.
     BatchStartable,
+    // Self-update (U6)
+    /// The commander runs another build than this app's.
+    AppUpdatable,
 }
 
 impl Flag {
-    pub const ALL: [Flag; 14] = [
+    pub const ALL: [Flag; 15] = [
         Flag::ThreadOpen,
         Flag::ThreadRunning,
         Flag::ThreadWaiting,
@@ -52,6 +55,8 @@ impl Flag {
         Flag::SwarmStartable,
         // Batches (H10)
         Flag::BatchStartable,
+        // Self-update (U6)
+        Flag::AppUpdatable,
     ];
 
     pub fn name(self) -> &'static str {
@@ -71,6 +76,8 @@ impl Flag {
             Flag::SwarmStartable => "swarmStartable",
             // Batches (H10)
             Flag::BatchStartable => "batchStartable",
+            // Self-update (U6)
+            Flag::AppUpdatable => "appUpdatable",
         }
     }
 
@@ -107,6 +114,8 @@ impl Context {
             ),
         );
         set(Flag::SidebarOpen, !s.sidebar.closed);
+        // Self-update (U6)
+        set(Flag::AppUpdatable, crate::app_update::updatable(s));
         set(Flag::PaletteOpen, s.palette.open);
         set(Flag::SettingsOpen, s.sidebar.settings);
         set(Flag::MachinesOpen, s.machines.open);

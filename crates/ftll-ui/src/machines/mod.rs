@@ -17,6 +17,8 @@ pub mod dialogs;
 // Host picker (U6)
 pub mod host;
 pub mod picker;
+// Self-update (U6)
+pub mod update;
 // Thread transfer (H9)
 pub mod transfer;
 // Dogfood follow-ups (F3)
@@ -94,6 +96,12 @@ pub struct Machines {
     pub host_menu: bool,
     /// An empty thread being started over on another machine.
     pub moving: Option<host::Moving>,
+    // Self-update (U6)
+    /// Machines being handed the commander's build, and whether each has gone offline to restart
+    /// since: back online, it is done, on the new build or rolled back to its own.
+    pub updating: HashMap<MachineId, bool>,
+    /// Machines installing a supported OpenCode, until they answer.
+    pub installing: std::collections::HashSet<MachineId>,
 }
 
 /// The pairing dialog: which kind of device, and the link once the commander made one.
@@ -125,6 +133,9 @@ pub(super) enum Asked {
     // SSH bootstrap (P2)
     Ssh(String),
     Remirror(MachineId),
+    // Self-update (U6)
+    Update(MachineId),
+    Opencode(MachineId),
 }
 
 /// The pending devices, the machines and the apps, as the screen lists them.
@@ -372,6 +383,20 @@ impl State {
             }
             (Asked::Rename(id), Err(error)) => {
                 m.error = Some(format!("Could not rename {id}: {}", error.message));
+            }
+            // Self-update (U6): accepted, it shows as updating until it announces the new build.
+            (Asked::Update(_), Ok(_)) => m.error = None,
+            (Asked::Opencode(id), Ok(_)) => {
+                m.installing.remove(&id);
+                m.error = None;
+            }
+            (Asked::Opencode(id), Err(error)) => {
+                m.installing.remove(&id);
+                m.error = Some(format!("Could not install OpenCode on {id}: {}", error.message));
+            }
+            (Asked::Update(id), Err(error)) => {
+                m.updating.remove(&id);
+                m.error = Some(format!("Could not update {id}: {}", error.message));
             }
         }
     }

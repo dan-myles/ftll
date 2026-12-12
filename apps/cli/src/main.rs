@@ -49,6 +49,8 @@ mod ssh;
 mod transfer;
 mod trust;
 mod up;
+// Self-update (U6)
+mod update;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -104,7 +106,12 @@ ftll accounts [list] | add-key PROVIDER | add-endpoint NAME --base-url URL | sig
 ftll settings [get] | set KEY VALUE [--machine M | --project P] | reset KEY (see `ftll settings help`)
 ftll export FILE [--move] [--data-dir PATH] | ftll import FILE [--data-dir PATH]
 ftll backup [list] | now | restore NAME [--port N] [--data-dir PATH] [--json]
-ftll up | commander … --override    start a commander that was exported with --move";
+ftll up | commander … --override    start a commander that was exported with --move
+ftll update --from BINARY|CHECKOUT [--label LABEL]   put another build in place of the service's";
+
+// Self-update (U6): bytes a test patches to make a second, different build of this binary.
+#[used]
+static BUILD_STAMP: [u8; 32] = *b"FTLL-BUILD-STAMP:000000000000000";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
@@ -175,6 +182,10 @@ fn main() -> ExitCode {
             _ => settings::run(rest),
         },
         "service" => service::run(rest),
+        // Self-update (U6): what a satellite hands over to once its new build is in place.
+        "update-watch" => update::watch(rest),
+        // Self-update (U6): the commander's own, from a binary or a checkout.
+        "update" => update::from(rest),
         // Export, import, backup (P3)
         "export" => transfer::export(rest),
         "import" => transfer::import(rest),

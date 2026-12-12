@@ -81,6 +81,8 @@ pub mod swarm;
 pub mod tools;
 // Thread transfer (H9)
 pub mod transfer;
+// Self-update (U6)
+pub mod update;
 // Agents' visuals (V1)
 pub mod visual;
 

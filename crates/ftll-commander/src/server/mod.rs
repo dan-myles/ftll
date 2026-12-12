@@ -463,7 +463,7 @@ impl Commander {
     /// This side of every link: the commander, naming itself and its log.
     pub(crate) fn link_config(&self) -> LinkConfig {
         let mut config = LinkConfig::new(Role::Commander, self.name.as_str());
-        config.software = Some(SOFTWARE.into());
+        config.software = Some(ftll_link::build::software().into());
         config.machine = Some(MachineId(self.name.clone()));
         config.log = Some(self.log.clone());
         // A message's attachments travel inline in its command (composer), which the commander

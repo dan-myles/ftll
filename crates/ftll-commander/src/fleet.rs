@@ -158,6 +158,8 @@ impl Live {
             ssh: Vec::new(),
             // Thread transfer (H9): filled by the subscription, from the commander's log.
             moves: Vec::new(),
+            // Self-update (U6)
+            software: Some(ftll_link::build::software().to_owned()),
         }
     }
 }

@@ -66,6 +66,7 @@ fn opencode() -> Option<BackendHealth> {
         version: Some("2.4.6".into()),
         healthy: true,
         error: None,
+        supported: vec!["2.4.6".into()],
     })
 }
 
@@ -165,6 +166,28 @@ pub(crate) fn fleet_projects(s: &mut State) {
 pub fn screen(s: &mut State) {
     fleet_projects(s);
     s.open_machines();
+}
+
+// Self-update (U6)
+/// The commander on a new build, this Mac on it too, studio and pi still on the last one.
+pub fn update(s: &mut State) {
+    screen(s);
+    let mut fleet = fleet();
+    fleet.software = Some("ftll 0.1.0 (build 4f2a9c1e7b03)".into());
+    for m in &mut fleet.machines {
+        // Studio's OpenCode is one FTLL doesn't speak.
+        if m.machine.name == "studio"
+            && let Some(backend) = &mut m.backend
+        {
+            backend.version = Some("2.5.0".into());
+        }
+        m.machine.software = if m.machine.name == "this-mac" {
+            "ftll 0.1.0 (build 4f2a9c1e7b03)".into()
+        } else {
+            "ftll 0.1.0 (build 91d0e6a2c5f8)".into()
+        };
+    }
+    with_fleet(s, fleet);
 }
 
 pub fn pair(s: &mut State) {

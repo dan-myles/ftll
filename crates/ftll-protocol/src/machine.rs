@@ -802,6 +802,10 @@ pub struct BackendHealth {
     /// Why not, when it didn't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    // Self-update (U6)
+    /// The versions of it this machine may install (`update.opencode`), newest last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supported: Vec<String>,
 }
 
 /// How many load samples a fleet snapshot carries for each machine: one per
@@ -851,6 +855,11 @@ pub struct Fleet {
     /// Each thread's latest move that is going, or ended within [`crate::transfer::SHOWN_FOR`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<crate::transfer::Move>,
+    // Self-update (U6)
+    /// What the commander announces, its build included: a machine announcing another can be
+    /// updated to it (`update.machine`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software: Option<String>,
 }
 
 impl Fleet {

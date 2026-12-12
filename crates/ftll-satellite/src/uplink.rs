@@ -20,7 +20,7 @@ use ftll_protocol::link::{Role, Welcome};
 use ftll_protocol::machine::{BackendHealth, Load, Registration, Uplink, UplinkNotice};
 use ftll_protocol::{Reply, RunStatus};
 
-use crate::server::{SOFTWARE, Server};
+use crate::server::Server;
 
 /// How often load goes up while linked.
 pub const HEARTBEAT: Duration = Duration::from_secs(10);
@@ -57,20 +57,31 @@ impl<B: Backend> Commander<B> {
                 version: Some(version),
                 healthy: true,
                 error: None,
+                supported: Vec::new(),
             },
             Ok(Err(error)) => BackendHealth {
                 id: backend.id().into(),
                 version: None,
                 healthy: false,
                 error: Some(error.to_string()),
+                supported: Vec::new(),
             },
             Err(_) => BackendHealth {
                 id: backend.id().into(),
                 version: None,
                 healthy: false,
                 error: Some(format!("it didn't answer within {}s", BACKEND_PROBE.as_secs())),
+                supported: Vec::new(),
             },
         };
+        // Self-update (U6): the versions this machine may install, for the app to offer.
+        let mut health = health;
+        if health.id == "opencode" {
+            health.supported = ftll_opencode::http::supported_versions()
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+        }
         Some(health)
     }
 }
@@ -94,7 +105,8 @@ impl<B: Backend> Session for Commander<B> {
             log: self.server.orchestrator.log().clone(),
             os: std::env::consts::OS.into(),
             arch: std::env::consts::ARCH.into(),
-            software: SOFTWARE.into(),
+            // Self-update (U6): the build, so the commander can tell it from its own.
+            software: ftll_link::build::software().into(),
             load: self.load().await,
             // Fleet UI
             backend: self.backend().await,
@@ -102,6 +114,10 @@ impl<B: Backend> Session for Commander<B> {
         match link.request::<_, Reply>(&Uplink::Register(registration)).await? {
             Reply::Accepted => {
                 tracing::info!(commander = %welcome.name, peer = %link.remote().peer, "registered with the commander");
+                // Self-update (U6): a watchdog waiting on this build knows it came back.
+                if let Some(update) = &self.server.update {
+                    update.registered();
+                }
                 Ok(())
             }
             other => Err(LinkError::closed(format!(
@@ -177,7 +193,7 @@ pub async fn run_stream<B: Backend>(server: Arc<Server<B>>, stream: Stream) -> R
 /// This side of the uplink.
 pub fn link_config<B: Backend>(server: &Server<B>) -> LinkConfig {
     let mut config = LinkConfig::new(Role::Satellite, server.machine.as_str());
-    config.software = Some(SOFTWARE.into());
+    config.software = Some(ftll_link::build::software().into());
     // The commander's snapshots never come this way, but its requests may be large: a message's
     // attachments travel inline in its command (composer).
     config.max_frame = u32::try_from(ftll_protocol::composer::MAX_FRAME_BYTES)
