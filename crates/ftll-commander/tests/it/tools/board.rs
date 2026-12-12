@@ -329,3 +329,94 @@ async fn workers_on_two_satellites_race_for_a_task_one_wins_and_the_board_keeps_
         hubs.hubs[0].wakes
     );
 }
+
+// Peer notices (N3/S5)
+/// Board mentions between workers count hops as messages between them do: a notice carries the
+/// poster's hop, read back when its thread acts on it, and a post at a conversation's last hop
+/// tells no one and says so. The post itself always lands.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mentions_between_workers_carry_hops_and_stop_at_the_last() {
+    let Fleet {
+        commander,
+        mut app,
+        project,
+        two,
+        ..
+    } = fleet().await;
+    let enable = Command::Hub(ftll_protocol::hub::Command::Enable {
+        project: project.id.clone(),
+        goal: Some("Ship the login page".into()),
+        machine: Some("sat-1".into()),
+    });
+    assert_eq!(app.command(enable).await, Ok(Reply::Accepted));
+    let lead = create(&mut app, &project, "sat-1").await;
+    let peer = create(&mut app, &project, "sat-2").await;
+    let post = |body: &str| json!({ "action": "post", "body": body, "mentions": [peer.id.as_str()] });
+    let notice = |words: &str| {
+        let sent = two.backend.sent.lock().unwrap().clone();
+        sent.into_iter().find(|m| m.contains(words))
+    };
+
+    // Work the user started: its post's notice is the first hop.
+    let (posted, error) = board_tool(&mut app, &commander, &lead, post("Can you check the build?")).await;
+    assert!(!error, "{posted}");
+    let first = until("the peer's notice", async || notice("Can you check the build?")).await;
+    assert!(
+        first.starts_with(&format!(
+            "{}\n[FTLL: the agent in thread \"{}\" ({}) posted this on the Board, not the user.]\n",
+            board::NOTICE_OPEN,
+            lead.title,
+            lead.id
+        )) && first.contains("Hop 1 of 8.]"),
+        "{first}"
+    );
+
+    // Work that came in as a notice at hop `hop`: what its post sends is one more.
+    let post_at = async |app: &mut Client, hop: u32, body: &str| {
+        settled(&commander, &lead).await;
+        let text = format!(
+            "[FTLL: the agent in thread \"x\" ({}) posted this on the Board, not the user.]\n\
+             [To answer, post on the Board with project_board. Hop {hop} of 8.]\n\n\
+             tool project_board {}",
+            peer.id,
+            post(body)
+        );
+        let run = match app
+            .command(Command::MessageSend {
+                thread: lead.id.clone(),
+                text,
+                attachments: Default::default(),
+                delivery: Default::default(),
+            })
+            .await
+        {
+            Ok(Reply::MessageSent { run, .. }) => run,
+            other => panic!("expected a run, got {other:?}"),
+        };
+        let out = tool_output(&commander, &lead.id, &run).await;
+        settled(&commander, &lead).await;
+        out
+    };
+    let (posted, error) = post_at(&mut app, 7, "Hop seven's question").await;
+    assert!(!error, "{posted}");
+    let eighth = until("the peer's notice at hop 8", async || {
+        notice("Hop seven's question")
+    })
+    .await;
+    assert!(eighth.contains("Hop 8 of 8.]"), "{eighth}");
+
+    let (posted, error) = post_at(&mut app, 8, "One hop too many").await;
+    assert!(!error, "{posted}");
+    let answer = json_of(&posted);
+    assert!(answer["post"].is_number(), "the post lands: {posted}");
+    assert!(
+        answer["note"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("has gone 8 hops"),
+        "{posted}"
+    );
+    // Nothing reached the peer: the backend saw no such notice once the post's effects ran.
+    settled(&commander, &peer).await;
+    assert!(notice("One hop too many").is_none());
+}

@@ -29,7 +29,8 @@ without them it is done. A task gets 2 review rounds; a third waits until the us
 summary) gives it up. Completing a task makes the tasks waiting on it ready.\n\
 Posts: `channels`, `read_channel` (channel, limit, offset), `post` (body, kind: note, status, decision, \
 handoff, question or review; channel, general by default; task; mentions: thread ids, each told of the \
-post). A question or review post that mentions no one goes to the user.",
+post). A question or review post that mentions no one goes to the user. A notice is a hop of the agents' \
+conversation, as a thread message is: past 8 hops, or 20 notices an hour, no one is told.",
     schema,
 };
 

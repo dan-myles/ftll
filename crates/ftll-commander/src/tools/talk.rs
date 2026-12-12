@@ -77,8 +77,22 @@ pub fn attribution(agent: &Agent, hop: u32) -> String {
     )
 }
 
-/// The hop an attributed message carries, if `text` is one.
+/// The lines a Board notice starts with (N3/S5): who posted, and the hop, read back by
+/// [`hop_in`] when the notice's thread acts on it, so Board mentions count toward a conversation's
+/// hops as messages do.
+pub fn board_attribution(title: &str, thread: &ThreadId, hop: u32) -> String {
+    format!(
+        "{OPENING}the agent in thread \"{}\" ({thread}) posted this on the Board, not the user.]\n\
+         [To answer, post on the Board with project_board. Hop {hop} of {MAX_HOPS}.]\n\n",
+        clean(title)
+    )
+}
+
+/// The hop an attributed message carries, if `text` is one. A Board notice's attribution sits
+/// just inside its `<ftll-board>` block.
 pub fn hop_in(text: &str) -> Option<u32> {
+    let opened = format!("{}\n", ftll_protocol::hub::board::NOTICE_OPEN);
+    let text = text.strip_prefix(opened.as_str()).unwrap_or(text);
     if !text.starts_with(OPENING) {
         return None;
     }
@@ -89,10 +103,12 @@ pub fn hop_in(text: &str) -> Option<u32> {
 
 /// The hop of the work `caller` is doing now: its latest message's, or its launch's for the brief.
 pub fn hop_of(core: &Core, caller: &Caller) -> crate::Result<u32> {
-    let Some(store) = core
-        .thread_log(caller.id())
-        .and_then(|log| core.mirror_store(log))
-    else {
+    hop_of_thread(core, caller.id())
+}
+
+/// [`hop_of`] for thread `thread`: what the Board reads for a post's notices (N3/S5).
+pub fn hop_of_thread(core: &Core, thread: &ThreadId) -> crate::Result<u32> {
+    let Some(store) = core.thread_log(thread).and_then(|log| core.mirror_store(log)) else {
         return Ok(0);
     };
     let latest: Option<(String, i64)> = store
@@ -102,7 +118,7 @@ pub fn hop_of(core: &Core, caller: &Caller) -> crate::Result<u32> {
                           AND json_extract(u.json, '$.body.type') = 'user_message')
              FROM items WHERE thread = ?1 AND json_extract(json, '$.body.type') = 'user_message'
              ORDER BY ordinal DESC LIMIT 1",
-            [caller.id().as_str()],
+            [thread.as_str()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -110,7 +126,7 @@ pub fn hop_of(core: &Core, caller: &Caller) -> crate::Result<u32> {
         .conn()
         .query_row(
             "SELECT hop FROM tool_children WHERE thread = ?1",
-            [caller.id().as_str()],
+            [thread.as_str()],
             |row| row.get(0),
         )
         .optional()?;
@@ -405,5 +421,15 @@ mod tests {
         assert_eq!(hop_in(&text), Some(3));
         assert_eq!(hop_in("say hi Hop 3 of 8"), None);
         assert_eq!(clean("a \"quoted\"\ntitle"), "a quoted title");
+
+        // Peer notices (N3/S5): a Board notice as delivered, inside its block, reads back too.
+        let notice = format!(
+            "{}\n{}x mentioned you on the Board in #general:\n\nhi\n{}",
+            ftll_protocol::hub::board::NOTICE_OPEN,
+            board_attribution("Build", &ThreadId("thr_1".into()), 5),
+            ftll_protocol::hub::board::NOTICE_CLOSE
+        );
+        assert_eq!(hop_in(&notice), Some(5), "{notice}");
+        assert_eq!(hop_in("<ftll-board>\nx mentioned you on the Board"), None);
     }
 }

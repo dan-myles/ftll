@@ -1674,7 +1674,19 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
             } else {
                 i64::MAX
             };
+            // Peer notices (N3/S5): an agent's post is one hop past the work it is doing, and its
+            // notices carry that hop as an agent's message does, so mentions back and forth stop
+            // where messages would. A person's post starts afresh.
+            let (hop, header) = match &who {
+                Who::Agent { thread, title, .. } => {
+                    let hop = crate::tools::talk::hop_of_thread(core, thread)? + 1;
+                    (hop, crate::tools::talk::board_attribution(title, thread, hop))
+                }
+                Who::User => (0, String::new()),
+            };
+            let too_far = hop > crate::tools::talk::MAX_HOPS;
             let mut skipped = Vec::new();
+            let mut unhopped = Vec::new();
             for thread in &named {
                 if Some(thread) == who.thread() {
                     continue;
@@ -1686,12 +1698,14 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                         format!("post {post_id} in #{channel}"),
                         format!("{origin}:{thread}"),
                     ));
+                } else if too_far {
+                    unhopped.push(thread.to_string());
                 } else if allowance > 0 {
                     allowance -= 1;
                     effects.notices.push((
                         thread.clone(),
                         format!(
-                            "{author} mentioned you on the Board in #{channel}{}:\n\n{body}\n\nReply with project_board (post).",
+                            "{header}{author} mentioned you on the Board in #{channel}{}:\n\n{body}\n\nReply with project_board (post).",
                             about.map(|s| format!(" about task #{s}")).unwrap_or_default()
                         ),
                     ));
@@ -1723,13 +1737,17 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                     ));
                 };
                 if let Some(asker) = asker.map(ThreadId).filter(|a| Some(a) != pm.as_ref()) {
-                    effects.notices.push((
-                        asker,
-                        format!(
-                            "{author} answered your Board post \"{}\":\n\n{body}",
-                            short(&question)
-                        ),
-                    ));
+                    if too_far {
+                        unhopped.push(asker.to_string());
+                    } else {
+                        effects.notices.push((
+                            asker,
+                            format!(
+                                "{header}{author} answered your Board post \"{}\":\n\n{body}",
+                                short(&question)
+                            ),
+                        ));
+                    }
                 }
                 effects.inbox.push((
                     InboxKind::BoardAnswer,
@@ -1774,12 +1792,24 @@ fn decide(core: &Core, who: &Who, project: &ProjectId, op: Op, now: Millis) -> c
                 effects,
                 answer: Ok(Outcome {
                     post: Some(post_id),
-                    note: (!skipped.is_empty()).then(|| {
-                        format!(
-                            "You sent {NOTICES_PER_HOUR} notices this hour, the most: {} weren't told.",
-                            skipped.join(", ")
-                        )
-                    }),
+                    note: {
+                        let mut notes = Vec::new();
+                        if !unhopped.is_empty() {
+                            notes.push(format!(
+                                "FTLL told no one ({}): this conversation between agents has gone {} hops, \
+                                 the most. The post is on the Board for a person to pick up.",
+                                unhopped.join(", "),
+                                crate::tools::talk::MAX_HOPS
+                            ));
+                        }
+                        if !skipped.is_empty() {
+                            notes.push(format!(
+                                "You sent {NOTICES_PER_HOUR} notices this hour, the most: {} weren't told.",
+                                skipped.join(", ")
+                            ));
+                        }
+                        (!notes.is_empty()).then(|| notes.join(" "))
+                    },
                     ..Outcome::default()
                 }),
             }
