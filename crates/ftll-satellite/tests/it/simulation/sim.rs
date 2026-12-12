@@ -2185,6 +2185,20 @@ impl Sim {
             if reason == RESTARTED {
                 continue;
             }
+            // A confirmed Discard can also withdraw an unconfirmed send.
+            // Require the committed discard and the backend withdrawal, and
+            // reject a discarded message that the agent took after all.
+            if reason == "discarded before the agent took the message" {
+                let discarded = self.check.discarded.iter().any(|(owner, text)| {
+                    owner == run && w.withdrawn.contains(text) && !w.taken.contains_key(text)
+                });
+                if !discarded || periods.contains_key(run) {
+                    out.push(format!(
+                        "run {run} ended discarded without an untaken, withdrawn message"
+                    ));
+                }
+                continue;
+            }
             // Composer: a run that stood in for a message OpenCode was too busy to take ends
             // unsent once OpenCode's own period shows or ends; nothing stopped it.
             if reason == ftll_satellite::orchestrator::STOOD_IN {
@@ -2277,6 +2291,8 @@ struct Checker {
     ends: BTreeMap<RunId, Vec<RunOutcome>>,
     /// Transcript: subagent cards already found closed too early.
     early_cards: BTreeSet<TurnItemId>,
+    /// A discard committed for this particular message and run.
+    discarded: BTreeSet<(RunId, String)>,
     /// The thread each run is in.
     threads: BTreeMap<RunId, ThreadId>,
     items: BTreeMap<TurnItemId, TurnItem>,
@@ -2358,6 +2374,16 @@ impl Checker {
                                 .push(format!("closed item {item} grew by {text:?}"));
                         }
                         known.body.append_text(&text);
+                    }
+                }
+                Event::DeliveryDiscarded { item, .. } => {
+                    if let Some(TurnItem {
+                        run: Some(run),
+                        body: TurnItemBody::UserMessage { text, .. },
+                        ..
+                    }) = self.items.get(&item)
+                    {
+                        self.discarded.insert((run.clone(), text.clone()));
                     }
                 }
                 // Composer: a message removed from the queue that never reached the backend.

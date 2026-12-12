@@ -1913,3 +1913,12 @@ fn a_checkpoint_keeps_the_parent_of_unfinished_child_work() {
 fn seed_3214_recovery_fills_in_a_closed_subagent_card() {
     clean(crate::simulation::random(3214));
 }
+
+/// Discard after a lost admission answer must never wake the withdrawn
+/// message or tell the user they stopped a run they didn't stop.
+#[test]
+fn discard_prevents_readmission_after_a_server_restart() {
+    for seed in [1799, 10927, 19979] {
+        clean(crate::simulation::random(seed));
+    }
+}

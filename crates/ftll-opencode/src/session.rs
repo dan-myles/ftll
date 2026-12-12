@@ -1043,6 +1043,15 @@ enum PromptPhase {
     Admitted,
 }
 
+#[derive(PartialEq, Eq)]
+enum Discard {
+    None,
+    /// The admission answer was lost. The server may never have received the message.
+    Requested,
+    /// We found the message pending and asked OpenCode to withdraw it.
+    Withdrawing,
+}
+
 /// A user's prompt not yet taken by a period.
 struct Prompt {
     run: RunId,
@@ -1056,6 +1065,8 @@ struct Prompt {
     done: Option<oneshot::Sender<Result<()>>>,
     /// Stop was asked before its period was known.
     stop: bool,
+    /// Discard withdraws a pending attempt but never interrupts one already taken.
+    discard: Discard,
     /// Its server died before its period was known: what was said, and until when.
     orphaned: Option<(String, Instant)>,
     /// Admitted, and held by OpenCode with nothing to wake the session for it: sent again under
@@ -1076,10 +1087,19 @@ impl Prompt {
         self.named && self.done.is_none()
     }
 
+    fn withdrawing(&self) -> bool {
+        self.stop || self.discard != Discard::None
+    }
+
     /// How its run ends when it is withdrawn before any period took it.
     fn withdrawn_end(&mut self) -> RunOutcome {
         self.failed.take().unwrap_or_else(|| RunOutcome::Interrupted {
-            reason: "stopped before the agent took the message".into(),
+            reason: if self.discard != Discard::None && !self.stop {
+                "discarded before the agent took the message"
+            } else {
+                "stopped before the agent took the message"
+            }
+            .into(),
         })
     }
 }
@@ -1599,7 +1619,13 @@ impl Session {
                 let _ = done.send(result);
             }
             Input::Withdraw { id, done } => {
-                if !self.stale.contains(&id) {
+                // An unconfirmed send can still be this session's prompt.
+                // Don't wake its inbox while also trying to withdraw it.
+                if let Some(prompt) = self.prompt.as_mut().filter(|prompt| prompt.id == id) {
+                    if prompt.discard == Discard::None {
+                        prompt.discard = Discard::Requested;
+                    }
+                } else if !self.stale.contains(&id) {
                     self.stale.push(id);
                 }
                 self.owe();
@@ -1789,6 +1815,7 @@ impl Session {
             done: Some(done),
             stop: false,
             orphaned: None,
+            discard: Discard::None,
             resend: false,
             settled_by: Some(0),
             failed: None,
@@ -1826,7 +1853,7 @@ impl Session {
     fn dispatch(&mut self) {
         let waiting = self.prompt.as_ref().is_some_and(|prompt| {
             matches!(prompt.phase, PromptPhase::Waiting { .. })
-                || (prompt.resend && !prompt.stop && matches!(prompt.phase, PromptPhase::Admitted))
+                || (prompt.resend && !prompt.withdrawing() && matches!(prompt.phase, PromptPhase::Admitted))
         });
         if !waiting || !self.may_dispatch() {
             return;
@@ -1929,7 +1956,7 @@ impl Session {
                     return;
                 };
                 // Stopped while on its way: withdrawn now that OpenCode has it.
-                if prompt.stop {
+                if prompt.withdrawing() {
                     self.withdraw();
                 }
             }
@@ -2056,9 +2083,13 @@ impl Session {
 
     /// Asks OpenCode to withdraw our prompt if it hasn't taken it yet.
     fn withdraw(&mut self) {
-        let Some(id) = self.prompt.as_ref().map(|prompt| prompt.id.clone()) else {
+        let Some(prompt) = self.prompt.as_mut() else {
             return;
         };
+        if prompt.discard == Discard::Requested {
+            prompt.discard = Discard::Withdrawing;
+        }
+        let id = prompt.id.clone();
         self.withdraw_id(id);
     }
 
@@ -2086,7 +2117,7 @@ impl Session {
             let ours = self
                 .prompt
                 .as_ref()
-                .is_some_and(|prompt| prompt.id == id && prompt.stop);
+                .is_some_and(|prompt| prompt.id == id && prompt.withdrawing());
             // S4: any steer being withdrawn, the user's Stop's too: a read tries it again.
             let stale = self.stale.iter().any(|stale| stale == id)
                 || self
@@ -2343,7 +2374,7 @@ impl Session {
                     .as_ref()
                     .is_some_and(|prompt| cancelled == Some(prompt.id.as_str()));
                 if ours && let Some(mut prompt) = self.prompt.take() {
-                    if prompt.told() {
+                    if prompt.told() && prompt.discard == Discard::None {
                         self.not_taken(prompt.id.clone(), true, WITHDRAWN);
                     }
                     if let Some(done) = prompt.done.take() {
@@ -2923,6 +2954,7 @@ impl Session {
                 done: None,
                 stop: period.stop,
                 orphaned,
+                discard: Discard::None,
                 resend: false,
                 // Admitted before read `n` began: a read from `n + 1` on shows it.
                 settled_by: steer.answered.map(|n| n + 1),
@@ -3357,12 +3389,11 @@ impl Session {
             .prompt
             .as_ref()
             .is_some_and(|prompt| snapshot.inbox.contains(&prompt.id));
-        // A prompt admitted before this read, stored nowhere and pending nowhere: a Stop withdrew
-        // it (its `session.inbox.cancelled` fell in the gap), busy or not.
-        let withdrawn = self
-            .prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.stop && admitted && !prompt_stored && !pending);
+        // A cancellation can fall in a stream gap. For Discard, absence alone
+        // before we tried to withdraw it can also mean admission failed.
+        let withdrawn = self.prompt.as_ref().is_some_and(|prompt| {
+            (prompt.stop || prompt.discard == Discard::Withdrawing) && admitted && !prompt_stored && !pending
+        });
         // Admitted while this read ran: the read may predate it, and its events may be ones the
         // read covers. Read again, from a point after it.
         let unclear = self.prompt.as_ref().is_some_and(|prompt| {
@@ -3372,7 +3403,7 @@ impl Session {
             self.owe();
         }
         if withdrawn && let Some(mut prompt) = self.prompt.take() {
-            if prompt.told() {
+            if prompt.told() && prompt.discard == Discard::None {
                 self.not_taken(prompt.id.clone(), true, WITHDRAWN);
             }
             if let Some(done) = prompt.done.take() {
@@ -3486,7 +3517,7 @@ impl Session {
         if let Some(prompt) = self.prompt.as_mut()
             && pending
         {
-            if prompt.stop {
+            if prompt.withdrawing() {
                 // A Stop's withdrawal that got no answer (or not yet): tried again while pending.
                 if matches!(prompt.phase, PromptPhase::Admitted) {
                     self.withdraw();
@@ -3508,9 +3539,8 @@ impl Session {
         // prompt of the run's own to wake it (or one the user stopped). Withdrawn, so nothing runs
         // later behind the queue's back; the cancellation (or a read no longer finding them) tells
         // the daemon they never reached the agent.
-        let stranded = !snapshot.active
-            && self.period.is_none()
-            && self.prompt.as_ref().is_none_or(|prompt| prompt.stop);
+        let stranded =
+            !snapshot.active && self.period.is_none() && self.prompt.as_ref().is_none_or(Prompt::withdrawing);
         if stranded {
             let ids: Vec<String> = self
                 .steers
@@ -3807,7 +3837,7 @@ impl Session {
                 // For a stopped replay the ordinary withdrawal check in apply_read needs
                 // to see the prompt. Absence after admission is how it confirms the Stop
                 // when the cancellation event fell in a stream gap.
-                None if start && self.prompt.as_ref().is_some_and(|prompt| prompt.stop) => {}
+                None if start && self.prompt.as_ref().is_some_and(Prompt::withdrawing) => {}
                 None if start => {
                     let message = "OpenCode has no record of the message".to_owned();
                     self.end_prompt(
