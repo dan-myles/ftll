@@ -167,6 +167,29 @@ pub const LOG: Subject = Subject {
         ORDER BY o.rowid;
     DROP TABLE search_titles_old;
     ",
+        // 6 (usage, N3): one final counter per run. Only runs started here count: a transfer
+        // can copy a whole transcript to another machine. Preserve the model at run start.
+        "
+    CREATE TABLE usage_by_run (run TEXT PRIMARY KEY, model TEXT, usage TEXT, ended INTEGER);
+    CREATE INDEX usage_by_end ON usage_by_run (ended) WHERE usage IS NOT NULL;
+    WITH starts AS (
+        SELECT thread, seq, json_extract(json, '$.run.id') AS run
+        FROM events WHERE shell AND json_extract(json, '$.event') = 'run.started'
+    )
+    INSERT OR IGNORE INTO usage_by_run (run, model, usage, ended)
+        SELECT s.run,
+            (SELECT CASE json_extract(e.json, '$.event')
+                WHEN 'thread.created' THEN json_extract(e.json, '$.thread.model')
+                WHEN 'thread.configured' THEN json_extract(e.json, '$.model')
+                WHEN 'thread.imported' THEN json_extract(e.json, '$.thread.model') END
+             FROM events e WHERE e.thread=s.thread AND e.seq<s.seq AND e.shell
+               AND json_extract(e.json, '$.event') IN ('thread.created','thread.configured','thread.imported')
+             ORDER BY e.seq DESC LIMIT 1),
+            NULL, json_extract(r.json, '$.ended_at')
+        FROM starts s JOIN runs r ON r.id=s.run;
+    UPDATE usage_by_run SET usage = json_extract(i.json, '$.body.usage')
+        FROM items i WHERE i.run=usage_by_run.run AND json_extract(i.json, '$.body.type')='usage';
+    ",
     ],
     // Legacy 1 had the log's step 1; 2 added streamed text; 3 touched only the satellite's tables;
     // 4 added search.

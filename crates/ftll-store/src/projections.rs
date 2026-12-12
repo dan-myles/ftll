@@ -109,6 +109,11 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
                     serde_json::to_string(run)?
                 ],
             )?;
+            tx.execute(
+                "INSERT INTO usage_by_run (run, model)
+                 SELECT ?1, json_extract(json, '$.model') FROM threads WHERE id=?2",
+                params![run.id.as_str(), run.thread.as_str()],
+            )?;
             update_thread(tx, run.thread.as_str(), at, |t| {
                 t.status = ThreadStatus::Running;
                 t.sidebar.wake();
@@ -125,6 +130,10 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
                     status_text(&stored.status)?,
                     serde_json::to_string(&stored)?
                 ],
+            )?;
+            tx.execute(
+                "UPDATE usage_by_run SET ended = ?1 WHERE run = ?2",
+                params![at, run.as_str()],
             )?;
             debug_assert_ne!(stored.status, RunStatus::Running);
             // The thread shows how its last run ended once no run of it is going: one can wait
@@ -143,6 +152,16 @@ pub fn apply(tx: &Transaction<'_>, event: &Event, at: Millis) -> Result<()> {
         }
         Event::ItemUpserted { item } => {
             save_item(tx, item)?;
+            // OpenCode reports cumulative counters. Replacing the row avoids counting
+            // intermediate steps, reconnects and corrections a second time.
+            if let ftll_protocol::TurnItemBody::Usage { usage } = &item.body
+                && let Some(run) = &item.run
+            {
+                tx.execute(
+                    "UPDATE usage_by_run SET usage = ?1 WHERE run = ?2",
+                    params![serde_json::to_string(usage)?, run.as_str()],
+                )?;
+            }
             // The upserted body is whole; text streamed before it is already in it.
             tx.execute("DELETE FROM item_text WHERE item = ?1", [item.id.as_str()])?;
         }

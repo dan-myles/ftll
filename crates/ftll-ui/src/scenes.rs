@@ -351,6 +351,8 @@ pub const SCENES: &[Scene] = &[
     ("settings-backups-first", crate::settings::scenes::backups_first),
     // Diagnostics (N3/S5)
     ("settings-diagnostics", crate::settings::scenes::diagnostics),
+    ("settings-usage", crate::settings::scenes::usage),
+    ("settings-prices", crate::settings::scenes::prices),
     // Dogfood follow-ups (F3)
     ("settings-machines-fixed", crate::settings::scenes::machines_fixed),
     ("settings-keybindings", crate::settings::scenes::keybindings),

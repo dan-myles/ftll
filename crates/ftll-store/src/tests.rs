@@ -372,3 +372,60 @@ fn a_snapshot_carries_the_composer_state_its_events_left() {
     assert!(snapshot.undelivered.is_empty() && snapshot.items.is_empty());
     assert_eq!(snapshot.queue.len(), 2);
 }
+
+#[test]
+fn cumulative_usage_is_counted_once_under_the_model_at_run_start() {
+    let mut store = Store::open_in_memory(&[]).unwrap();
+    let mut thread = thread();
+    thread.model = Some("test/first".into());
+    store
+        .append_events(vec![
+            Event::ProjectAdded { project: project() },
+            Event::ThreadCreated { thread },
+        ])
+        .unwrap();
+    let mut events = reply_streaming();
+    let Event::ItemUpserted { mut item } = events[1].clone() else {
+        unreachable!()
+    };
+    item.id = "usage".into();
+    item.ordinal = 1;
+    for input in [4, 9] {
+        item.body = TurnItemBody::Usage {
+            usage: ftll_protocol::TokenUsage {
+                input,
+                ..Default::default()
+            },
+        };
+        events.push(Event::ItemUpserted { item: item.clone() });
+    }
+    events.push(Event::RunFinished {
+        thread: "t1".into(),
+        run: "run1".into(),
+        outcome: RunOutcome::Completed,
+    });
+    events.push(Event::ThreadConfigured {
+        thread: "t1".into(),
+        model: Some("test/next".into()),
+        variant: None,
+    });
+    store.append_events(events).unwrap();
+    let recorded = |store: &Store| {
+        store
+            .conn()
+            .query_row(
+                "SELECT model, sum(json_extract(usage, '$.input'))
+             FROM usage_by_run WHERE ended IS NOT NULL",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(recorded(&store), ("test/first".into(), 9));
+    store.conn().execute_batch("DROP TABLE usage_by_run").unwrap();
+    store
+        .conn()
+        .execute_batch(crate::migrations::LOG.steps[5])
+        .unwrap();
+    assert_eq!(recorded(&store), ("test/first".into(), 9));
+}

@@ -22,6 +22,7 @@ pub mod accounts_view;
 pub mod backups;
 // Diagnostics (N3/S5)
 pub mod diagnostics;
+pub mod usage;
 // Dogfood follow-ups (F3)
 pub mod first_model;
 pub mod providers;
@@ -76,6 +77,7 @@ pub struct Settings {
     pub backups: backups::Backups,
     // Diagnostics (N3/S5)
     pub diagnostics: diagnostics::Diagnostics,
+    pub usage: usage::Dashboard,
 }
 
 impl Settings {
@@ -278,6 +280,7 @@ impl State {
             Page::Backups => self.read_backups(),
             // Diagnostics (N3/S5)
             Page::Diagnostics => self.diagnose_fleet(),
+            Page::Usage => self.open_usage(),
             _ => {}
         }
     }
@@ -449,6 +452,7 @@ impl State {
         self.backups_update(update);
         // Diagnostics (N3/S5)
         self.diagnostics_update(update);
+        self.usage_update(update);
         let (request, outcome) = match update {
             Update::Replied { request, reply } => (request, Ok(reply)),
             Update::Failed { request, error, .. } => (request, Err(error)),
@@ -470,6 +474,9 @@ impl State {
                     // Fields show what the commander has now.
                     if let Asked::Set { key, .. } = &asked {
                         self.settings.fields.remove(key);
+                        if key == ftll_protocol::usage::PRICES {
+                            self.prices_saved();
+                        }
                     }
                 }
             }

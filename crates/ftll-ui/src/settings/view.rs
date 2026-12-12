@@ -243,6 +243,7 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         Page::Backups => out.extend(super::backups::page(s, th, schema_cards(s, th, page))),
         // Diagnostics (N3/S5): what doctor finds on each machine, and what FTLL sends.
         Page::Diagnostics => out.extend(super::diagnostics::page(s, th, schema_cards(s, th, page))),
+        Page::Usage => out.extend(super::usage::page(s, th)),
         // Palette, keys and notifications: their page, as the keys module draws it.
         Page::Keybindings => out.push(crate::keys::settings::page(s, th)),
         // Outbox and the decision queue: the attention policy, then do-not-disturb.
@@ -634,6 +635,11 @@ fn control(s: &State, th: &Theme, def: &'static Def) -> (El, Option<El>) {
             (text::line(th, words, text::UI).color(th.ink2), None)
         }
         // The models themselves are listed under the row.
+        Control::Prices => (
+            theme::button(th, "usage-show", "Open usage", Tone::Secondary)
+                .on_press(|s: &mut State| s.settings_page(Page::Usage)),
+            None,
+        ),
         Control::Models => (el(), None),
         Control::Backdrop => (el(), Some(backdrops(s, th))),
     }

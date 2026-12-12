@@ -220,6 +220,7 @@ pub const ROWS: &[Row] = &[
     row("files", "open", "files.open"),
     // settings
     row("settings", "get", "settings.get"),
+    with("settings", "usage", "settings.usage", r#"{"days":7}"#),
     with("settings", "set", "settings.set", r#"{"level":{"on":"global"}}"#),
     row("settings", "default_runtime_mode", "runtime_mode.default.set"),
     row("settings", "mcp_assignments", "settings.mcp_assignments"),
@@ -389,6 +390,7 @@ branch: the new branch.",
     ("pr", "resolve_pr, link_pr: a pull request's number or URL."),
     ("fix", "machine fix: a fix the doctor offered, as it named it."),
     ("goal", "swarm enable: the swarm's goal."),
+    ("days", "Usage over the past 1, 7, 30 or 90 days."),
     ("settings", "swarm configure: the settings to change."),
     // Named swarms (H7)
     (

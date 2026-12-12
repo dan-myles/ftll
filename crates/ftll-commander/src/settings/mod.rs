@@ -12,6 +12,7 @@
 //!   turned off for their project ([`thread_create`]).
 
 pub mod store;
+mod usage;
 
 use std::sync::{Arc, LazyLock};
 
@@ -46,6 +47,7 @@ pub async fn command(
     command: Command,
 ) -> Result<ftll_protocol::Reply, RpcError> {
     match command {
+        Command::Usage { days } => usage::report(commander, days).await.map(wrap),
         Command::Get => Ok(wrap(Reply::Values {
             values: commander
                 .read(|core| store::load(core.conn()))

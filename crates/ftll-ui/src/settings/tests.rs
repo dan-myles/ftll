@@ -1146,3 +1146,83 @@ fn diagnostics_saves_a_local_receiver_and_reset_stops_export() {
     }) if name == key)
     );
 }
+
+#[test]
+fn usage_drops_a_late_period_and_checks_the_revision_before_saving_prices() {
+    let (mut rt, sent, _) = runtime_sized(super::scenes::usage, (1280.0, 1000.0));
+    let models = rt.state.settings.usage.models.clone().unwrap();
+    let next = rt.state.store.shell.projects[1].id.clone();
+    press(&mut rt, "usage-next");
+    assert_eq!(sent.last().1, Command::UsageLimits { project: next });
+    press(&mut rt, "usage-period-24 hours");
+    let (first, cmd) = sent.last();
+    assert_eq!(cmd, Command::Settings(settings::Command::Usage { days: 1 }));
+    press(&mut rt, "usage-period-30 days");
+    let (last, _) = sent.last();
+    let result = |days| {
+        Ok(Reply::Settings(settings::Reply::Usage {
+            days,
+            models: models.clone(),
+        }))
+    };
+    answer(&mut rt, first, result(1));
+    assert!(rt.state.settings.usage.models.is_none());
+    answer(&mut rt, last, result(30));
+    press(&mut rt, "price-edit-0");
+    press(&mut rt, "price-save");
+    assert!(rt.state.settings.error.is_some());
+    for (i, rate) in ["3", "15", "0.3", "3.75"].into_iter().enumerate() {
+        press(&mut rt, &format!("price-{i}"));
+        rt.paste(rate);
+        step(&mut rt);
+    }
+    press(&mut rt, "price-save");
+    let (id, cmd) = sent.last();
+    let Command::Settings(settings::Command::Set {
+        key,
+        level: Level::Global,
+        value: Some(value),
+        expect: Some(6),
+    }) = cmd
+    else {
+        panic!("expected revision checked price")
+    };
+    assert_eq!(key, ftll_protocol::usage::PRICES);
+    assert_eq!(value[0]["cache_read"], 0.3);
+    press(&mut rt, "usage-refresh");
+    let prior = sent.last().0;
+    let mut values = rt.state.settings.commander.clone().unwrap();
+    values.put(&key, Level::Global, Some(value));
+    values.rev += 1;
+    answer(
+        &mut rt,
+        id,
+        Ok(Reply::Settings(settings::Reply::Values { values })),
+    );
+    assert!(rt.state.settings.usage.edit.is_none());
+    assert_ne!(sent.last().0, prior);
+    answer(&mut rt, prior, result(30));
+    assert!(rt.state.settings.usage.models.is_none());
+    assert_eq!(
+        sent.last().1,
+        Command::Settings(settings::Command::Usage { days: 30 })
+    );
+    answer(
+        &mut rt,
+        sent.last().0,
+        Ok(Reply::Settings(settings::Reply::Usage {
+            days: 30,
+            models: Vec::new(),
+        })),
+    );
+    press(&mut rt, "price-inactive-0");
+    press(&mut rt, "price-reset");
+    assert!(matches!(
+        sent.last().1,
+        Command::Settings(settings::Command::Set {
+            expect: Some(7),
+            value: None,
+            ..
+        })
+    ));
+}

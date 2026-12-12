@@ -81,6 +81,7 @@ pub mod swarm;
 pub mod terminal;
 pub mod thread;
 pub mod tool;
+pub mod usage;
 // Thread transfer (H9)
 pub mod transfer;
 // Self-update (U6)
@@ -226,7 +227,8 @@ use serde::{Deserialize, Serialize};
 /// 71: dream code drift, `files.exist` and its `files.missing` reply.
 /// 72: N1, import user and assistant text with `thread.import`.
 /// 73: N3, private Inbox requests and the admin-only `tool.secret_answer` command.
-pub const PROTOCOL_VERSION: u32 = 73;
+/// 74: N3, usage by model, the Usage settings page and custom prices.
+pub const PROTOCOL_VERSION: u32 = 74;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

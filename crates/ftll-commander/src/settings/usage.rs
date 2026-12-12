@@ -1,0 +1,140 @@
+//! Aggregate only the indexed spending rows, on separate read-only mirror connections.
+
+use super::{bad, internal, store};
+use crate::Commander;
+use ftll_protocol::{
+    Millis, RpcError,
+    settings::{Level, Reply},
+    usage::{PRICES, Price, Spending},
+};
+use rusqlite::{Connection, OpenFlags};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+pub(super) async fn report(commander: &Arc<Commander>, days: u8) -> Result<Reply, RpcError> {
+    if !matches!(days, 1 | 7 | 30 | 90) {
+        return Err(bad("Choose 1, 7, 30 or 90 days."));
+    }
+    let (paths, values) = commander
+        .read(|core| (core.mirror_paths(), store::load(core.conn())))
+        .await;
+    let prices: Vec<Price> = values
+        .map_err(internal)?
+        .get(PRICES, &Level::Global)
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()
+        .map_err(internal)?
+        .unwrap_or_default();
+    let end = ftll_store::now();
+    let start = end - i64::from(days) * 86_400_000;
+    let models = tokio::task::spawn_blocking(move || query(paths, start, end, &prices))
+        .await
+        .map_err(internal)??;
+    Ok(Reply::Usage { days, models })
+}
+
+fn query(
+    paths: Vec<PathBuf>,
+    start: Millis,
+    end: Millis,
+    prices: &[Price],
+) -> Result<Vec<Spending>, RpcError> {
+    let mut results = BTreeMap::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    for path in paths {
+        if Instant::now() > deadline {
+            return Err(bad("Reading usage took too long. Try a shorter period."));
+        }
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(internal)?;
+        conn.busy_timeout(Duration::from_millis(250)).map_err(internal)?;
+        conn.progress_handler(2000, Some(move || Instant::now() > deadline));
+        let mut statement = conn.prepare(
+            "SELECT model, count(*), sum(json_extract(usage,'$.input')), sum(json_extract(usage,'$.output')),
+              sum(json_extract(usage,'$.reasoning')), sum(json_extract(usage,'$.cache_read')),
+              sum(json_extract(usage,'$.cache_write')), sum(json_extract(usage,'$.cost'))
+             FROM usage_by_run WHERE ended BETWEEN ?1 AND ?2 AND usage IS NOT NULL GROUP BY model LIMIT 257",
+        ).map_err(internal)?;
+        let mut rows = statement.query([start, end]).map_err(internal)?;
+        while let Some(row) = rows.next().map_err(internal)? {
+            let model: Option<String> = row.get(0).map_err(internal)?;
+            if model.as_ref().is_some_and(|m| m.len() > 256) {
+                return Err(bad("A reported model name is too long."));
+            }
+            let entry = results.entry(model.clone()).or_insert_with(|| Spending {
+                model,
+                ..Spending::default()
+            });
+            let get = |i| row.get::<_, u64>(i).map_err(internal);
+            entry.runs = entry.runs.saturating_add(get(1)?);
+            let u = &mut entry.usage;
+            u.input = u.input.saturating_add(get(2)?);
+            u.output = u.output.saturating_add(get(3)?);
+            u.reasoning = u.reasoning.saturating_add(get(4)?);
+            u.cache_read = u.cache_read.saturating_add(get(5)?);
+            u.cache_write = u.cache_write.saturating_add(get(6)?);
+            u.cost += row.get::<_, f64>(7).map_err(internal)?;
+            if results.len() > 256 {
+                return Err(bad("More than 256 models. Try a shorter period."));
+            }
+        }
+    }
+    let mut models: Vec<_> = results.into_values().collect();
+    for m in &mut models {
+        m.apply(prices);
+    }
+    models.sort_by(|a, b| b.cost.total_cmp(&a.cost));
+    Ok(models)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ftll_protocol::TokenUsage;
+
+    #[test]
+    fn pricing_combines_mirrors_before_applying_the_override_and_keeps_reported_cost() {
+        let root = tempfile::tempdir().unwrap();
+        let mut paths = Vec::new();
+        for i in 0..2 {
+            let path = root.path().join(i.to_string());
+            let db = ftll_store::Store::open(&path, &[]).unwrap();
+            let usage = serde_json::to_string(&TokenUsage {
+                input: 500_000,
+                output: 200_000,
+                reasoning: 50_000,
+                cache_read: 250_000,
+                cache_write: 10_000,
+                cost: 3.0,
+            })
+            .unwrap();
+            db.conn()
+                .execute(
+                    "INSERT INTO usage_by_run (run,model,usage,ended) VALUES
+                 ('inside','test/model',?1,100),('unknown',NULL,?1,200),
+                 ('early','test/model',?1,99),('busy','test/model',?1,NULL)",
+                    [usage],
+                )
+                .unwrap();
+            paths.push(path);
+        }
+        let price = Price {
+            model: "test/model".into(),
+            input: 2.0,
+            output: 12.0,
+            cache_read: 1.0,
+            cache_write: 5.0,
+        };
+        let rows = query(paths, 100, 200, &[price]).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].runs, rows[0].usage.cost, rows[0].cost), (2, 6.0, 8.6));
+        assert!(rows[0].custom);
+        assert_eq!(
+            (rows[1].model.as_ref(), rows[1].cost, rows[1].custom),
+            (None, 6.0, false)
+        );
+    }
+}

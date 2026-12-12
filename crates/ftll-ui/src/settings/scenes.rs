@@ -783,3 +783,62 @@ pub fn accounts_import(s: &mut State) {
     ]);
     s.settings.accounts.picked = ["cred_01".to_owned()].into();
 }
+
+pub fn usage(s: &mut State) {
+    use ftll_protocol::{
+        TokenUsage,
+        composer::{UsageLimits, UsageMeter},
+        usage::Spending,
+    };
+    on(s, Page::Usage);
+    let project = s.store.shell.projects[0].id.clone();
+    s.settings.usage.project = Some(project.clone());
+    s.composer.limits.insert(
+        project,
+        crate::composer::limits::Known {
+            at: SCENE_EPOCH,
+            limits: Some(UsageLimits {
+                account: "OpenCode Go".into(),
+                url: None,
+                meters: vec![UsageMeter {
+                    label: "Weekly allowance".into(),
+                    percent: 62.0,
+                    limited: false,
+                    resets_at: Some(s.sidebar.now() + 86_400_000),
+                }],
+            }),
+        },
+    );
+    let spending = |model: &str, runs, input, output, cache_read, cache_write, cost| Spending {
+        model: Some(model.into()),
+        runs,
+        usage: TokenUsage {
+            input,
+            output,
+            cache_read,
+            cache_write,
+            cost,
+            reasoning: 0,
+        },
+        cost,
+        custom: false,
+    };
+    s.settings.usage.models = Some(vec![
+        spending(
+            "anthropic/claude-sonnet-4-5",
+            32,
+            2_142_055,
+            312_867,
+            5_487_211,
+            240_000,
+            13.67,
+        ),
+        spending("openai/gpt-5", 21, 876_000, 194_080, 2_941_410, 0, 3.41),
+        spending("opencode/big-pickle", 6, 94_625, 8724, 13_216, 0, 0.0),
+    ]);
+}
+
+pub fn prices(s: &mut State) {
+    usage(s);
+    s.edit_price("anthropic/claude-sonnet-4-5");
+}

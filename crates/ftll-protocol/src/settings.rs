@@ -44,6 +44,7 @@ pub enum Page {
     Threads,
     // BYOK (K1): the commander's accounts, for every machine.
     Accounts,
+    Usage,
     Providers,
     Tools,
     SourceControl,
@@ -63,12 +64,13 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 17] = [
         Page::General,
         Page::Chat,
         Page::Threads,
         // BYOK (K1)
         Page::Accounts,
+        Page::Usage,
         Page::Providers,
         Page::Tools,
         Page::SourceControl,
@@ -94,6 +96,7 @@ impl Page {
             Page::Threads => "Threads",
             // BYOK (K1)
             Page::Accounts => "Accounts",
+            Page::Usage => "Usage",
             Page::Providers => "Providers and models",
             Page::Tools => "Tools",
             Page::SourceControl => "Source control",
@@ -121,6 +124,7 @@ impl Page {
             Page::Threads => "threads",
             // BYOK (K1)
             Page::Accounts => "accounts",
+            Page::Usage => "usage",
             Page::Providers => "providers",
             Page::Tools => "tools",
             Page::SourceControl => "source-control",
@@ -151,6 +155,7 @@ impl Page {
             Page::Chat => "How new conversations start.",
             Page::Threads => "How threads sit in the sidebar and when they settle.",
             // BYOK (K1)
+            Page::Usage => "Token counts and estimated API costs for finished runs across your machines.",
             Page::Accounts => {
                 "Keys, subscription logins and endpoints. The commander keeps them and gives them to every machine."
             }
@@ -268,6 +273,7 @@ pub enum Control {
     Providers,
     /// Models added by hand: a list of [`CustomModel`].
     Models,
+    Prices,
     /// The name of a secret the commander keeps (`ftll secret set NAME`).
     Secret,
     /// The sidebar's backdrop, by name.
@@ -319,6 +325,20 @@ pub struct Def {
 
 /// Every setting, in the order pages show them.
 pub static DEFS: &[Def] = &[
+    // Usage (N3)
+    Def {
+        key: crate::usage::PRICES,
+        page: Page::Usage,
+        section: "Model prices",
+        title: "Custom prices",
+        about: "Override the reported cost for a model in US dollars per million tokens.",
+        control: Control::Prices,
+        default: Default::EmptyList,
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "cost pricing token cache dashboard",
+    },
     // Chat
     Def {
         key: "models.default",
@@ -969,6 +989,19 @@ impl Def {
                 Ok(())
             }
             (Control::Providers, _) => wrong("a list of provider ids"),
+            (Control::Prices, Value::Array(list)) if list.len() <= MAX_LIST => {
+                let mut seen = std::collections::BTreeSet::new();
+                for entry in list {
+                    let Ok(price) = serde_json::from_value::<crate::usage::Price>(entry.clone()) else {
+                        return wrong("a list of model prices");
+                    };
+                    if !price.valid() || !seen.insert(price.model) {
+                        return wrong("one price per model, with each rate between $0 and $1,000,000");
+                    }
+                }
+                Ok(())
+            }
+            (Control::Prices, _) => wrong("a list of model prices"),
             (Control::Models, Value::Array(list)) if list.len() <= MAX_LIST => {
                 for entry in list {
                     let model: CustomModel = serde_json::from_value(entry.clone())
@@ -1246,6 +1279,9 @@ pub enum Command {
     /// Every value the commander keeps. Replies [`Reply::Values`].
     #[serde(rename = "settings.get")]
     Get,
+    // Usage (N3)
+    #[serde(rename = "settings.usage")]
+    Usage { days: u8 },
     /// Set `key` at `level`, or remove it there with `None` so the next level shows through.
     /// With `expect`, refused with `Conflict` unless the values are still at that revision.
     /// Replies [`Reply::Values`] as they are after the change.
@@ -1277,6 +1313,12 @@ impl Command {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "reply")]
 pub enum Reply {
+    // Usage (N3)
+    #[serde(rename = "settings.usage")]
+    Usage {
+        days: u8,
+        models: Vec<crate::usage::Spending>,
+    },
     #[serde(rename = "settings.values")]
     Values { values: Values },
     #[serde(rename = "settings.assignments")]
