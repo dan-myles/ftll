@@ -1070,6 +1070,96 @@ fn the_running_send_disc_says_whether_return_queues_or_steers() {
 }
 
 #[test]
+fn send_and_move_waits_for_acceptance_and_respects_a_new_draft() {
+    let (mut rt, recorder) = runtime(scenes::idle);
+    let next = crate::sidebar::Layout::new(&rt.state.store.shell, &rt.state.sidebar)
+        .step(rt.state.selected.as_ref(), 1)
+        .unwrap()
+        .clone();
+    let accepted = |rt: &mut Runtime<State>, request| {
+        rt.update(move |s: &mut State, _| {
+            s.apply(Update::Replied {
+                request,
+                reply: Reply::MessageSent {
+                    run: "r2".into(),
+                    item: "u2".into(),
+                },
+            })
+        })
+    };
+    typed(&mut rt, "Review");
+    press(&mut rt, Key::Enter, cmd());
+    assert_eq!(rt.state.selected, Some("t-sqlite".into()));
+    let (request, _) = recorder.last();
+    typed(&mut rt, "Still writing");
+    accepted(&mut rt, request);
+    assert_eq!(rt.state.composer.draft.text, "Still writing");
+    press(&mut rt, Key::Enter, cmd());
+    accepted(&mut rt, recorder.last().0);
+    assert_eq!(rt.state.selected, Some(next));
+
+    let (mut rt, recorder) = runtime(scenes::idle);
+    typed(&mut rt, "Check the release");
+    rt.update(|s, _| s.send_and_move(true));
+    accepted(&mut rt, recorder.last().0);
+    let (request, command) = recorder.last();
+    assert!(matches!(command, Command::ThreadCreate { .. }));
+    typed(&mut rt, "One more thing");
+    let mut thread = rt.state.current_thread().unwrap().clone();
+    thread.id = "new".into();
+    rt.update(move |s, _| {
+        s.apply(Update::Replied {
+            request,
+            reply: Reply::Thread { thread },
+        })
+    });
+    assert_eq!(rt.state.selected, Some("t-sqlite".into()));
+    assert_eq!(rt.state.composer.draft.text, "One more thing");
+}
+
+#[test]
+fn compare_launches_one_batch_with_the_literal_draft_and_separate_worktrees() {
+    let (mut rt, recorder) = runtime(|s| {
+        scenes::idle(s);
+        crate::hub::scenes::with_hubs(s, vec![crate::hub::scenes::hub()]);
+    });
+    typed(&mut rt, "Review {key}");
+    rt.update(|s: &mut State, _| s.open_comparison());
+    rt.frame(1. / 60.);
+    for key in [
+        "model-opencode/big-pickle",
+        "model-opencode/deepseek-v4.1-flash-free",
+        "compare-send",
+    ] {
+        assert!(rt.find(key).is_some(), "{key}");
+        rt.click(key);
+        rt.frame(1. / 60.);
+    }
+    let Command::Swarm(ftll_protocol::swarm::Command::Launch(launch)) = recorder.last().1 else {
+        panic!("batch launch")
+    };
+    assert!(launch.worktree);
+    let items = launch.planned().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_ne!(items[0].model, items[1].model);
+    assert!(items.iter().all(|i| i.brief == "Review {key}"));
+    let request = recorder.last().0;
+    rt.click("composer-input");
+    press(&mut rt, Key::Enter, Mods::default());
+    assert!(sends(&recorder).is_empty());
+    typed(&mut rt, "!");
+    let draft = rt.state.composer.draft.text.clone();
+    rt.update(move |s, _| {
+        s.apply(Update::Replied {
+            request,
+            reply: Reply::Accepted,
+        })
+    });
+    assert_ne!(draft, "Review {key}");
+    assert_eq!(rt.state.composer.draft.text, draft);
+}
+
+#[test]
 fn hash_filters_recent_pulls_without_sending_on_pick() {
     use ftll_protocol::pulls;
     let (mut rt, recorder) = runtime(scenes::idle);

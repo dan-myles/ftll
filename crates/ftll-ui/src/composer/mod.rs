@@ -20,6 +20,7 @@ pub mod prefs;
 mod queue;
 mod references;
 pub mod scenes;
+mod send_options;
 mod suggestion;
 #[cfg(test)]
 mod tests;
@@ -60,6 +61,8 @@ enum Asked {
     NewThread,
     /// A message sent from the field, kept so a refusal can put it back.
     Send(Box<Sent>),
+    // N2: a multi-model launch, whose reply can open its results.
+    Compare(ftll_protocol::swarm::BatchId, ThreadId, u64, String),
     /// The bytes of a sent message's image, for its thumbnail (U6).
     Attachment(TurnItemId, u32),
     /// The project's allowance (U6).
@@ -69,6 +72,7 @@ enum Asked {
 /// What the field held when it was sent.
 #[derive(Debug, Clone, PartialEq)]
 struct Sent {
+    after: Option<(u64, send_options::After)>,
     thread: ThreadId,
     text: String,
     attachments: Vec<Pending>,
@@ -109,6 +113,9 @@ pub struct Composer {
     pub popover: Popover,
     suggestion: suggestion::Suggestion,
     pub picker: Option<Picker>,
+    compare: Option<Vec<String>>,
+    /// A background send can have two replies, one for the send and one for the new thread.
+    opening_after_send: Option<(RequestId, u64)>,
     pub recall: Option<Recall>,
     /// A queued message being edited in the field; sending saves it back to the queue.
     pub editing: Option<QueuedId>,
@@ -164,6 +171,7 @@ impl Composer {
         self.contexts.clear();
         self.popover = Popover::Closed;
         self.picker = None;
+        self.compare = None;
         self.recall = None;
         self.editing = None;
     }
@@ -285,6 +293,38 @@ impl State {
             }
             (Asked::Files, Some(Reply::Files { files })) => {
                 self.composer.popover.found(request, files.clone())
+            }
+            (
+                Asked::Send(sent),
+                Some(Reply::MessageSent { .. } | Reply::MessageQueued { .. } | Reply::Queued { .. }),
+            ) => {
+                if let Some((generation, after)) = sent.after
+                    && self.selected.as_ref() == Some(&sent.thread)
+                    && self.composer.generation == generation
+                    && self.untouched_after_send()
+                {
+                    match after {
+                        send_options::After::New(project) => {
+                            let previous = self.opening();
+                            self.new_thread(project);
+                            if let Some(id) = self.opening().filter(|id| Some(id) != previous.as_ref()) {
+                                self.composer.opening_after_send = Some((id, generation));
+                            }
+                        }
+                        send_options::After::Next(thread) => self.open_thread(thread),
+                    }
+                }
+            }
+            (Asked::Compare(batch, thread, generation, text), Some(Reply::Accepted)) => {
+                if self.selected.as_ref() == Some(&thread)
+                    && self.composer.generation == generation
+                    && self.composer.draft.text == text
+                    && self.plain_draft()
+                {
+                    self.composer.reset();
+                    self.hub.batches.pending = Some(batch);
+                    self.batches_sync();
+                }
             }
             (Asked::Send(sent), None) => {
                 // The daemon refused it: put it back unless the user has moved on.
@@ -408,10 +448,20 @@ impl State {
     /// When `when_back`, to the commander to wait for the thread's offline machine (answered
     /// `Queued`, which the offline banner reports).
     pub(crate) fn send_draft_to(&mut self, command: Command, when_back: bool) -> bool {
+        self.send_draft_then(command, when_back, None)
+    }
+
+    fn send_draft_then(
+        &mut self,
+        command: Command,
+        when_back: bool,
+        after: Option<send_options::After>,
+    ) -> bool {
         let Some(thread) = self.selected.clone() else {
             return false;
         };
         let sent = Sent {
+            after: after.map(|action| (self.composer.generation + 1, action)),
             thread,
             text: self.composer.draft.text.clone(),
             attachments: self.composer.attachments.clone(),

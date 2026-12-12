@@ -5,7 +5,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 opencode --version
-# The separate picker check needs a desktop build and GitHub read access.
+# Both UI checks use a desktop build. Only the picker needs GitHub read access.
+if [[ "${1:-}" == "--move" ]]; then
+    cargo build -p ftll-desktop -p ftll-cli
+    exec cargo test -p ftll-cli --test it routing::the_app_moves_after_each_accepted_send -- --exact --ignored --nocapture
+fi
 if [[ "${1:-}" == "--pulls" ]]; then
     cargo build -p ftll-desktop -p ftll-cli
     exec cargo test -p ftll-cli --test it e2e_composer::the_app_inserts_a_real_pull_reference_without_sending -- --exact --ignored --nocapture

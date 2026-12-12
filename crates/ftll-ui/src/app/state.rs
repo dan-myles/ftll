@@ -149,9 +149,11 @@ impl State {
             && self.open_on_reply.as_ref() == Some(request)
         {
             self.open_on_reply = None;
-            self.select(thread.id.clone());
-            // N2: a prompt link waiting on this thread fills its draft.
-            self.prompt_landed(request);
+            if self.can_open_created_thread(request) {
+                self.select(thread.id.clone());
+                // N2: a prompt link waiting on this thread fills its draft.
+                self.prompt_landed(request);
+            }
         }
         if let Update::Failed { request, .. } = &update
             && self.open_on_reply.as_ref() == Some(request)

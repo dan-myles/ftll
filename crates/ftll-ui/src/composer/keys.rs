@@ -73,6 +73,38 @@ pub const COMPOSER: &[Action] = &[
         palette: true,
         run: |s, _| s.toggle_suggestions(),
     },
+    Action {
+        id: "composer.sendBackground",
+        title: "Send and start a new thread",
+        group: Group::Composer,
+        keys: &[],
+        when: Some("threadOpen"),
+        palette: true,
+        run: |s, _| s.send_and_move(true),
+    },
+    Action {
+        id: "composer.sendAndNextThread",
+        title: "Send and go to the next thread",
+        group: Group::Composer,
+        keys: &[],
+        when: Some("threadOpen"),
+        palette: true,
+        run: |s, _| s.send_and_move(false),
+    },
+    Action {
+        id: "composer.compareModels",
+        title: "Send to multiple models…",
+        group: Group::Composer,
+        keys: &[],
+        when: Some("threadOpen"),
+        palette: true,
+        run: |s, tx| {
+            s.open_comparison();
+            if s.composer.compare.is_some() {
+                tx.focus("model-search", false);
+            }
+        },
+    },
     // N2: prompt links.
     Action {
         id: PROMPT_LINK,

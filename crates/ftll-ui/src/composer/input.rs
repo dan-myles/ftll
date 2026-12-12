@@ -65,7 +65,12 @@ pub fn send_help(s: &State) -> String {
         };
         return format!("{now} a follow-up, {send}; {opposite} to {other}");
     }
-    format!("Send, {send}. @ mentions a file, / runs a command, $ uses a skill")
+    let next = if s.composer.prefs.send_key == SendKey::Enter {
+        "Return"
+    } else {
+        "Shift+Return"
+    };
+    format!("Send, {send}. Send and move on, {}{next}", mod_key())
 }
 
 pub fn field(s: &State, th: &Theme) -> El {
@@ -119,7 +124,11 @@ fn key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Enter if key.mods.cmd && (s.composer.prefs.send_key == SendKey::Enter || key.mods.shift) => {
-            s.submit(true);
+            if s.running() || s.composer.editing.is_some() {
+                s.submit(true);
+            } else {
+                s.send_and_move(false);
+            }
             true
         }
         Key::Up if !key.mods.shift && !key.mods.cmd => s.recall_older(),
@@ -241,9 +250,21 @@ impl State {
 
     /// Sends the draft, through the commander to wait for the thread's machine when `when_back`.
     pub(crate) fn submit_to(&mut self, opposite: bool, when_back: bool) {
+        self.submit_then(opposite, when_back, None);
+    }
+
+    pub(super) fn submit_then(
+        &mut self,
+        opposite: bool,
+        when_back: bool,
+        after: Option<super::send_options::After>,
+    ) {
         let Some(thread) = self.selected.clone() else {
             return;
         };
+        if self.comparing_draft() {
+            return;
+        }
         let text = self.composer.draft.text.trim().to_owned();
         if let Some(id) = self.composer.editing.clone() {
             if !text.is_empty() && self.send(Command::QueueUpdate { thread, id, text }).is_some() {
@@ -307,7 +328,7 @@ impl State {
             attachments,
             delivery,
         };
-        if self.send_draft_to(command, when_back) {
+        if self.send_draft_then(command, when_back, after) {
             self.review_sent(&thread);
             self.composer.draft.clear();
             self.composer.attachments.clear();

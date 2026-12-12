@@ -284,6 +284,20 @@ pub fn skills(s: &mut State) {
     };
 }
 
+pub fn compare(s: &mut State) {
+    idle(s);
+    crate::hub::scenes::with_hubs(s, vec![crate::hub::scenes::hub()]);
+    s.composer.set_draft("Find a smaller fix for the replay race.");
+    s.composer.picker = Some(Picker::Model {
+        search: Box::default(),
+        selected: 0,
+    });
+    s.composer.compare = Some(vec![
+        "opencode/big-pickle".into(),
+        "opencode/deepseek-v4.1-flash-free".into(),
+    ]);
+}
+
 pub fn models(s: &mut State) {
     open(s, ThreadStatus::Idle);
     // BYOK (K1): two OpenCode accounts, so the picker names the one in use.

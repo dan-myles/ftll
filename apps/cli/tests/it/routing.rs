@@ -621,3 +621,73 @@ async fn third_threads(sat: &ftll_testkit::fleet::Satellite) -> Vec<Thread> {
         other => panic!("a shell snapshot, got {other:?}"),
     }
 }
+
+/// Start on the more recent of two conversations. Send once to move down the sidebar,
+/// then use the palette to send again and start a fresh thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "build ftll-desktop beside ftll and run scripts/e2e-composer.sh --move"]
+async fn the_app_moves_after_each_accepted_send() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let fleet = fleet(root.path(), 1);
+    until_status(&fleet, &["sat-0"], MachineStatus::Online).await;
+    let mut client = fleet.commander().client().await;
+    let (project, older) = thread_on(&mut client, folder.path(), "sat-0").await;
+    let mut watcher = Watcher::start(&fleet);
+    watcher.watch(&older.id);
+    client.command(send(&older.id, "say first")).await.unwrap();
+    watcher.finished(&older.id, 1);
+    let Ok(Reply::Thread { thread: recent }) = client
+        .command(Command::ThreadCreate {
+            project: project.id,
+            title: None,
+            model: None,
+            workspace: Default::default(),
+        })
+        .await
+    else {
+        panic!("a second thread")
+    };
+    watcher.watch(&recent.id);
+    client.command(send(&recent.id, "say second")).await.unwrap();
+    watcher.finished(&recent.id, 1);
+
+    let script = serde_json::json!([
+        {"t": 0.1, "key": format!("thread-{}", recent.id), "wait_s": 60},
+        {"t": 0.2, "type": "move", "key": "transcript-items", "wait_s": 60},
+        {"t": 0.3, "focus_key": "composer-input", "wait_s": 60},
+        {"t": 0.4, "type": "type", "text": "say move down", "every": 0.005},
+        {"t": 0.6, "type": "key", "cmd": true, "name": "Enter"},
+        {"t": 0.7, "type": "move", "key": format!("title-of-{}", older.id), "wait_s": 60},
+        {"t": 0.8, "type": "move", "key": "transcript-items", "wait_s": 60},
+        {"t": 0.9, "focus_key": "composer-input", "wait_s": 60},
+        {"t": 1.0, "type": "type", "text": "say start fresh", "every": 0.005},
+        {"t": 1.2, "type": "key", "cmd": true, "name": "k"},
+        {"t": 1.3, "focus_key": "palette-query", "wait_s": 60},
+        {"t": 1.4, "type": "type", "text": "Send and start", "every": 0.005},
+        {"t": 1.6, "type": "mark", "name": "before"},
+        {"t": 1.7, "key": "palette-action-composer.sendBackground", "wait_s": 60},
+        {"t": 1.8, "type": "move", "key": "transcript-empty", "wait_s": 60},
+        {"t": 2.0, "type": "mark", "name": "after"}
+    ]);
+    let (_, tree) = super::e2e_composer::run_desktop(root.path(), fleet.commander().addr, script).await;
+    let threads = third_threads(fleet.satellite(0)).await;
+    assert_eq!(threads.len(), 3);
+    let fresh = threads
+        .iter()
+        .find(|t| t.id != older.id && t.id != recent.id)
+        .unwrap();
+    assert!(
+        tree.iter()
+            .any(|el| el["key"] == format!("title-of-{}", fresh.id))
+    );
+    for (thread, reply) in [(recent, "move down"), (older, "start fresh")] {
+        watcher.finished(&thread.id, 2);
+        let texts = watcher.text(&thread.id);
+        assert_eq!(texts.len(), 2);
+        assert_eq!(texts.last().unwrap(), reply);
+    }
+    println!("The two replies landed in their original threads. The app opened the new thread.");
+    drop(watcher);
+    fleet.stop().unwrap();
+}

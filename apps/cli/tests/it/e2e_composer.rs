@@ -505,7 +505,7 @@ fn add_gateway(up: &Up) -> Option<String> {
 }
 
 /// The thread as the commander shows it now, from a fresh subscription.
-async fn snapshot(client: &mut Client, thread: &ThreadId) -> ftll_protocol::ThreadSnapshot {
+pub(super) async fn snapshot(client: &mut Client, thread: &ThreadId) -> ftll_protocol::ThreadSnapshot {
     client
         .request(Request::SubscribeThread {
             thread: thread.clone(),
@@ -988,11 +988,35 @@ async fn the_app_inserts_a_real_pull_reference_without_sending() {
         {"t": 0.2, "focus_key": "composer-input", "wait_s": 60},
         {"t": 0.3, "type": "type", "text": "Review #", "every": 0.005},
         {"t": 0.4, "type": "move", "key": format!("reference-{number}"), "wait_s": 60},
-        {"t": 0.5, "type": "mark", "name": "listed"},
+        {"t": 0.5, "type": "mark", "name": "before"},
         {"t": 0.7, "key": format!("reference-{number}")},
-        {"t": 0.9, "type": "mark", "name": "picked"}
+        {"t": 0.9, "type": "mark", "name": "after"}
     ]);
-    let out = data.path().join("check");
+    let (menu, picked) = run_desktop(data.path(), up.1, script).await;
+    let key = format!("reference-{number}");
+    assert!(menu.iter().any(|row| row["key"] == key));
+    let input = picked.iter().find(|row| row["key"] == "composer-input").unwrap();
+    assert_eq!(input["text"], format!("Review #{number} "));
+    let state = snapshot(&mut client, &thread.id).await;
+    assert!(state.runs.is_empty() && state.queue.is_empty());
+    assert!(
+        !state
+            .items
+            .iter()
+            .any(|i| matches!(i.body, TurnItemBody::UserMessage { .. }))
+    );
+    println!(
+        "Picked #{number} from dan-myles/ftll. Draft contains Review #{number}. No message, run or queue entry."
+    );
+}
+
+/// Read Rune's UI tree at the script's before and after marks.
+pub(super) async fn run_desktop(
+    data: &std::path::Path,
+    addr: std::net::SocketAddr,
+    script: serde_json::Value,
+) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let out = data.join("check");
     std::fs::create_dir(&out).unwrap();
     std::fs::write(out.join("script.json"), script.to_string()).unwrap();
     let desktop = std::path::Path::new(env!("CARGO_BIN_EXE_ftll")).with_file_name("ftll-desktop");
@@ -1005,16 +1029,16 @@ async fn the_app_inserts_a_real_pull_reference_without_sending() {
             "--tree",
             "tree.json",
             "--tree-at",
-            "mark:listed",
+            "mark:before",
             "--snap",
             "picked.png",
             "--size",
             "1180x760",
             "--at",
-            "mark:picked",
+            "mark:after",
         ])
-        .env("FTLL_PORT", up.1.port().to_string())
-        .env("FTLL_DATA_DIR", data.path())
+        .env("FTLL_PORT", addr.port().to_string())
+        .env("FTLL_DATA_DIR", data)
         .env("FTLL_KEYCHAIN", "file")
         .kill_on_drop(true);
     let status = tokio::time::timeout(Duration::from_secs(200), app.status())
@@ -1033,20 +1057,5 @@ async fn the_app_inserts_a_real_pull_reference_without_sending() {
             serde_json::from_slice(&std::fs::read(out.join(name)).unwrap()).unwrap();
         tree["elements"].as_array().unwrap().clone()
     };
-    let key = format!("reference-{number}");
-    assert!(elements("tree.0.json").iter().any(|row| row["key"] == key));
-    let picked = elements("tree.json");
-    let input = picked.iter().find(|row| row["key"] == "composer-input").unwrap();
-    assert_eq!(input["text"], format!("Review #{number} "));
-    let state = snapshot(&mut client, &thread.id).await;
-    assert!(state.runs.is_empty() && state.queue.is_empty());
-    assert!(
-        !state
-            .items
-            .iter()
-            .any(|i| matches!(i.body, TurnItemBody::UserMessage { .. }))
-    );
-    println!(
-        "Picked #{number} from dan-myles/ftll. Draft contains Review #{number}. No message, run or queue entry."
-    );
+    (elements("tree.0.json"), elements("tree.json"))
 }

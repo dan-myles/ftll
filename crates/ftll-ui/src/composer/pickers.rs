@@ -98,6 +98,7 @@ impl State {
     }
 
     pub fn open_model_picker(&mut self) {
+        self.composer.compare = None;
         if self.selected.is_none() {
             return;
         }
@@ -119,6 +120,7 @@ impl State {
     }
 
     pub fn open_effort_picker(&mut self) {
+        self.composer.compare = None;
         let Some(model) = self.current_model() else { return };
         if model.variants.is_empty() {
             return;
@@ -185,7 +187,11 @@ impl State {
         match &self.composer.picker {
             Some(Picker::Model { .. }) => {
                 if let Some(id) = self.picker_models().get(at).map(|m| m.id.clone()) {
-                    self.choose_model(id);
+                    if self.composer.compare.is_some() {
+                        self.toggle_comparison_model(id);
+                    } else {
+                        self.choose_model(id);
+                    }
                 }
             }
             Some(Picker::Effort { .. }) => {
@@ -213,10 +219,13 @@ fn picker_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Enter => {
             let at = *selected;
             s.accept_picker(at);
-            tx.focus("composer-input", false);
+            if s.composer.compare.is_none() {
+                tx.focus("composer-input", false);
+            }
         }
         Key::Escape => {
             s.composer.picker = None;
+            s.composer.compare = None;
             tx.focus("composer-input", false);
         }
         _ => return false,
@@ -376,7 +385,7 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
 /// square stops it. What Return does is the disc's tooltip.
 fn send_buttons(s: &State, th: &Theme) -> El {
     let empty = s.composer.draft.text.trim().is_empty() && s.composer.attachments.is_empty();
-    let blocked = empty || input::too_long(s) || s.composer.reading();
+    let blocked = empty || input::too_long(s) || s.composer.reading() || s.comparing_draft();
     if s.composer.editing.is_some() {
         return theme::button(th, "send", "Save", Tone::Primary)
             .disabled(empty)
@@ -425,7 +434,9 @@ fn option_row(
         .radius(radius::CONTROL)
         .on_press_tx(move |s: &mut State, tx: &mut Tx| {
             s.accept_picker(at);
-            tx.focus("composer-input", false);
+            if s.composer.compare.is_none() {
+                tx.focus("composer-input", false);
+            }
         })
         .child(text::line(th, label, text::UI).color(th.ink).grow(1.0))
         .children(detail.map(|d| text::line(th, d, text::UI).color(th.ink3)));
@@ -475,7 +486,10 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                             })),
                     );
                 }
-                let detail = (Some(&model.id) == thread.model.as_ref()).then(|| "current".to_owned());
+                let detail = match &s.composer.compare {
+                    Some(chosen) => chosen.contains(&model.id).then(|| "Selected".to_owned()),
+                    None => (Some(&model.id) == thread.model.as_ref()).then(|| "current".to_owned()),
+                };
                 list = list.child(option_row(
                     th,
                     format!("model-{}", model.id),
@@ -543,7 +557,27 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     .min_h(0.0)
                     .scroll(rune::ScrollSpec { stick_bottom: false })
                     .child(list),
-            ),
+            )
+            .children(s.composer.compare.as_ref().map(|ids| {
+                col()
+                    .w_full()
+                    .gap(space::X2)
+                    .child(text::line(th, "Each model gets its own worktree", text::UI).color(th.ink2))
+                    .child(
+                        theme::button(
+                            th,
+                            "compare-send",
+                            &if ids.len() < 2 {
+                                "Choose at least two models".to_owned()
+                            } else {
+                                format!("Send to {} models", ids.len())
+                            },
+                            Tone::Primary,
+                        )
+                        .disabled(ids.len() < 2)
+                        .on_press(|s: &mut State| s.send_comparison()),
+                    )
+            })),
     )
 }
 

@@ -359,6 +359,9 @@ pub const APP_ACTIONS: &[(&str, Cover)] = &[
     ("automations.new", Action("automation", "create")),
     ("composer.pickModel", Action("thread", "configure")),
     ("composer.pickEffort", Action("thread", "configure")),
+    ("composer.sendBackground", Action("thread", "send")),
+    ("composer.sendAndNextThread", Action("thread", "send")),
+    ("composer.compareModels", Action("swarm", "launch")),
     ("composer.queue", Action("thread", "send")),
     (
         "composer.toggleSuggestions",

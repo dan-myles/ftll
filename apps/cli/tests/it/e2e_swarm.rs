@@ -375,3 +375,91 @@ async fn a_real_webhook_launches_a_batch_from_its_body() {
     );
     println!("webhook batch: ok");
 }
+
+/// The composer's comparison launch. The gateway exposes one model, so reuse it
+/// in both slots here. The Runtime test checks that the picker sends distinct IDs.
+#[tokio::test]
+#[ignore = "needs opencode 2.x on PATH and network access for a hosted model"]
+async fn a_comparison_runs_the_same_prompt_in_two_separate_worktrees() {
+    use ftll_protocol::hub;
+    let mut fleet = real().await;
+    let repo = fleet._root.path().join("app");
+    super::e2e_bootstrap::git(&repo, &["init", "-b", "main"]);
+    super::e2e_bootstrap::git(&repo, &["commit", "--allow-empty", "-m", "Initial"]);
+    let client = &mut fleet.client;
+    let follow = client.id();
+    client
+        .request_as(follow.clone(), Request::SubscribeHub)
+        .await
+        .unwrap();
+    let project = fleet.project.id;
+    for change in [
+        hub::Command::Enable {
+            project: project.clone(),
+            goal: None,
+            machine: None,
+        },
+        hub::Command::Configure {
+            project: project.clone(),
+            settings: Settings {
+                model: Some(fleet.model.clone()),
+                ..Settings::default()
+            },
+        },
+    ] {
+        assert_eq!(command(client, Command::Hub(change)).await, Reply::Accepted);
+    }
+    let launch = wire::Launch {
+        batch: "compare".into(),
+        project,
+        owner: Owner::Project,
+        title: "Compare replies".into(),
+        brief: "{input}".into(),
+        items: vec![ItemSpec {
+            key: "Compare".into(),
+            input: Some("Reply with exactly COMPARED. No tools.".into()),
+            brief: None,
+        }],
+        models: vec![fleet.model.clone(), fleet.model],
+        placement: Placement::Any,
+        max_parallel: 2,
+        retry: Retry {
+            attempts: 1,
+            ..Retry::default()
+        },
+        collect: Collect::Report,
+        worktree: true,
+    };
+    assert_eq!(
+        command(client, Command::Swarm(wire::Command::Launch(launch))).await,
+        Reply::Accepted
+    );
+    let batch = tokio::time::timeout(SETTLES, async {
+        loop {
+            let hubs = next_hubs(client, &follow).await;
+            if let Some(found) = hubs
+                .batches
+                .into_iter()
+                .find(|b| b.id.as_str() == "compare" && b.settled())
+            {
+                break found;
+            }
+        }
+    })
+    .await
+    .expect("the comparison settles");
+    assert_eq!(batch.items.len(), 2);
+    assert!(batch.report);
+    let mut paths = std::collections::HashSet::new();
+    for item in batch.items {
+        assert_eq!(item.state, ItemState::Done, "{item:?}");
+        assert!(
+            item.answer.as_deref().is_some_and(|a| a.contains("COMPARED")),
+            "{item:?}"
+        );
+        let state = super::e2e_composer::snapshot(client, &item.thread.unwrap()).await;
+        let workspace = state.thread.workspace.expect("the model's checkout");
+        assert!(workspace.worktree && paths.insert(workspace.path));
+    }
+    println!("comparison collected both replies in distinct worktrees");
+}
