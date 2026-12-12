@@ -9,7 +9,7 @@ use rune::{Align, El, Side, Tx, col, el, memo, row, text_input};
 use super::{Menu, Picker, Remove};
 use crate::app::State;
 use crate::theme::glass::{self, Admission, BlurSlot};
-use crate::theme::parts::{Keys, Tone};
+use crate::theme::parts::{self, Keys, Tone};
 use crate::theme::{self, Theme, icon, motion, radius, size, space, text};
 use crate::widgets::{Entry, MenuAt, menu};
 
@@ -510,7 +510,7 @@ fn remove_dialog(s: &State, th: &Theme) -> El {
             ),
             Remove::Removing { path, .. } => ("Deleting the worktree".to_owned(), path.clone(), None),
         };
-        let mut buttons = row().w_full().pt(space::X3).gap(space::X2).justify_end();
+        let mut buttons = parts::sheet_actions(th);
         if let Some((yes, _)) = actions {
             buttons = buttons
                 .child(
@@ -526,7 +526,7 @@ fn remove_dialog(s: &State, th: &Theme) -> El {
                         .on_press(|s: &mut State| s.delete_worktree()),
                 );
         }
-        glass::float(
+        glass::sheet(
             th,
             el().key(DIALOG_GLASS)
                 .on_mount(|s: &mut State, _: &mut Tx| admit_dialog(s)),

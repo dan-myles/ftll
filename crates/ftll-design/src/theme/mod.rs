@@ -11,6 +11,7 @@ pub mod logo;
 pub mod mark;
 pub mod motion;
 pub mod photo;
+pub mod station;
 pub mod syntax;
 pub mod terminal;
 pub mod text;
@@ -55,6 +56,12 @@ pub mod size {
     /// The title row of a region: the sidebar's and the main column's bars, a pane's head.
     pub const BAR: f32 = 48.0;
     pub const SIDEBAR: f32 = 280.0;
+    /// The navigation column includes both edges of the horizontal toolbar.
+    pub const NAVIGATION: f32 = 304.0;
+    /// Two lines at the default greeting size, beside the observatory.
+    pub const GREETING: f32 = 440.0;
+    /// Minimum width of a machine column and its load meter.
+    pub const MACHINE: f32 = 300.0;
     /// The icon rail beside the sidebar's list: a 28 pt button and 8 on either side.
     pub const RAIL: f32 = 44.0;
     /// From a sidebar section's header to its first row, in every section.
@@ -229,8 +236,8 @@ pub struct Theme {
     pub ink3: Color,
     /// Waiting on you. Nothing else is amber.
     pub signal: Color,
-    /// `signal` as a small mark. Equal to `signal` in v3: it passes 3:1 as a mark and 4.5:1 as
-    /// text on every ground.
+    /// The same amber for marks and the Inbox badge. Lighter in day mode,
+    /// where the badge uses dark digits. Use `signal` for text.
     pub signal_mark: Color,
     pub on_signal: Color,
     /// The focused waiting row.
@@ -421,7 +428,7 @@ impl Theme {
         let ink = swatch("#102531");
         let ok = oklch(0.47, 0.12, 152.0);
         let fail = oklch(0.51, 0.18, 27.0);
-        let signal = oklch(0.51, 0.135, 52.0);
+        let signal = swatch("#925600");
         let action = swatch("#00685e");
         Theme {
             dark: false,
@@ -442,8 +449,8 @@ impl Theme {
             ink2: swatch("#3c525b"),
             ink3: swatch("#536972"),
             signal,
-            signal_mark: signal,
-            on_signal: oklch(0.99, 0.0, 0.0),
+            signal_mark: swatch("#b67100"),
+            on_signal: swatch("#150c00"),
             signal_wash: signal.alpha(0.07),
             live: swatch("#00677e"),
             fail,
@@ -545,7 +552,7 @@ impl Theme {
 pub enum Status {
     /// Waiting on you: a ring with a centre, amber.
     Waiting,
-    /// A thread working: a block, cyan.
+    /// A thread working: three cyan signal bars.
     Running,
     /// A machine that is up: a block, cyan.
     Online,
@@ -586,7 +593,8 @@ impl Status {
     pub fn bitmap(self) -> [&'static str; 5] {
         match self {
             Status::Waiting => ["#####", "#...#", "#.#.#", "#...#", "#####"],
-            Status::Running | Status::Online => [".....", ".###.", ".###.", ".###.", "....."],
+            Status::Running => ["....#", "....#", "..#.#", "..#.#", "#.#.#"],
+            Status::Online => [".....", ".###.", ".###.", ".###.", "....."],
             Status::Done => [".....", "....#", "...##", "#.##.", ".##.."],
             Status::Failed => ["#...#", ".#.#.", "..#..", ".#.#.", "#...#"],
             Status::Offline => ["#.#.#", ".....", "#...#", ".....", "#.#.#"],

@@ -334,7 +334,7 @@ pub(super) fn section_heading(
     let lead = if style == SectionStyle::Chevron {
         projects::chevron(th, !folded)
     } else {
-        icon::small(glyph, th.ink3)
+        icon::small(glyph, th.action)
     };
     // The name a step under the rows' titles and over the project groups; the glyph and the
     // count quiet.
@@ -390,8 +390,7 @@ fn heading_top(style: SectionStyle, first: bool) -> f32 {
     match (style, first) {
         (SectionStyle::Plain, _) => space::X3,
         (_, true) => space::X1,
-        (SectionStyle::Rule, false) => space::X3,
-        (_, false) => space::X5,
+        (_, false) => space::X3,
     }
 }
 
@@ -525,13 +524,21 @@ fn version(s: &State, th: &Theme) -> u64 {
     let mut folded: Vec<String> = sidebar.folded.iter().map(|f| format!("{f:?}")).collect();
     folded.sort();
     // Not `settings`: an overlay opening over the sidebar never rebuilds it (U1).
-    (s.appearance.texture, sidebar.bare, sidebar.section_style, folded).hash(&mut h);
+    (
+        s.appearance.look,
+        s.appearance.selection,
+        s.appearance.texture,
+        sidebar.bare,
+        sidebar.section_style,
+        folded,
+    )
+        .hash(&mut h);
     let search = &sidebar.search;
     (&search.answered, search.cursor, search.pending.is_some()).hash(&mut h);
     for hit in &search.hits {
         (&hit.thread, &hit.title, &hit.snippet).hash(&mut h);
     }
-    format!("{:?}", sidebar.drag).hash(&mut h);
+    sidebar.drag.as_ref().map(Dragging::position).hash(&mut h);
     h.finish()
 }
 
@@ -571,11 +578,17 @@ pub fn panel(s: &State, th: &Theme) -> Option<El> {
         return None;
     }
     let look = s.appearance.look;
-    let glass_th = if see_through(look) { th.on_glass() } else { *th };
+    let station = look.lookout() && look.backdrop == Some(ftll_design::theme::backdrop::Backdrop::Default);
+    let glass_th = if see_through(look) && !station {
+        th.on_glass()
+    } else {
+        *th
+    };
     // Over a photograph the list sits on one sheet of the panel's colour, so the picture can run
     // strong above it.
     let glass_th = match look
         .backdrop
+        .filter(|_| !station)
         .and_then(|b| ftll_design::theme::backdrop::row_wash(b, th))
     {
         Some(wash) => glass_th.with_row_ground(wash),
@@ -583,6 +596,9 @@ pub fn panel(s: &State, th: &Theme) -> Option<El> {
     };
     let th = &glass_th;
     Some(rune::memo("sidebar-panel", version(s, th), || {
+        if look.lookout() {
+            return theme::sheet(th, build(s, th));
+        }
         col()
             .w_full()
             .h_full()

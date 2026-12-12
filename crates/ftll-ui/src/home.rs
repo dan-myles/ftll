@@ -70,11 +70,11 @@ fn start(th: &Theme) -> El {
         .w_full()
         .max_w(size::MEASURE)
         .gap(space::X3)
-        .child(text::line(th, "Start with a project", text::TITLE).color(th.ink))
+        .child(text::display(th, "Start with a project").color(th.ink))
         .child(
             text::para(
                 th,
-                "Add a project folder, then start a thread in it. Each thread is one agent working in that folder, on this machine or another.",
+                "Choose a folder to start a thread. Its agent can work on this machine or another one you connect.",
                 text::READ,
             )
             .key("detail")
@@ -192,29 +192,39 @@ fn overview(s: &State, th: &Theme) -> El {
             )
         ));
     }
-    let head = col()
+    let head = row()
         .key("home-head")
         .w_full()
         .px(space::X2)
-        .gap(space::X2)
-        // Motion (A1): the headline's count rolls as things come to wait on you and are answered.
-        .child(motion::count(th, "home-headline", headline, text::TITLE, th.ink))
+        .gap(space::X4)
+        .flex_wrap()
+        .center_y()
         .child(
-            text::para(th, standing.join(" · "), text::READ)
-                .key("detail")
-                .color(th.ink2),
+            col()
+                .grow(1.0)
+                .gap(space::X2)
+                .child(motion::count(
+                    th,
+                    "home-headline",
+                    headline,
+                    text::DISPLAY,
+                    th.ink,
+                ))
+                .child(
+                    text::para(th, standing.join(" · "), text::READ)
+                        .key("detail")
+                        .color(th.ink2),
+                ),
         )
         .child(
-            row().pt(space::X3).child(
-                theme::button_keys(
-                    th,
-                    "home-new-thread",
-                    "New thread",
-                    Tone::Primary,
-                    Keys::Text("⌘N"),
-                )
-                .on_press(|s: &mut State| s.new_thread_here()),
-            ),
+            theme::button_keys(
+                th,
+                "home-new-thread",
+                "New thread",
+                Tone::Primary,
+                Keys::Text("⌘N"),
+            )
+            .on_press(|s: &mut State| s.new_thread_here()),
         );
     let now = s.sidebar.now();
     let mut list = col().key("empty").w_full().max_w(size::MEASURE).child(head);

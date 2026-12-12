@@ -80,7 +80,7 @@ impl State {
     /// What the bar's state label says about the selected thread, if anything.
     pub fn state_label(&self) -> Option<(Status, &'static str)> {
         if self.running() {
-            return Some((Status::Running, "Working"));
+            return Some((Status::Running, "Agent running"));
         }
         let id = self.selected.as_ref()?;
         let status = self

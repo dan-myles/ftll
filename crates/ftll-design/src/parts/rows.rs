@@ -473,16 +473,17 @@ pub fn pane_heading(
         .role("heading")
         .label(name.to_owned())
         .w_full()
-        .h(32.0)
+        .h(space::X8)
         .mt(space::X4)
         .mb(size::SECTION_GAP)
+        .border_sides(crate::theme::glass::BOTTOM, th.line)
         .px(space::X2)
         .gap(space::X2)
         .center_y()
         .child(
             el().size(icon::SMALL, icon::SMALL)
                 .center()
-                .child(icon::small(glyph, th.ink3)),
+                .child(icon::small(glyph, th.action)),
         )
         .child(line(th, name, text::SECTION).color(th.ink))
         .children(count.map(|n| line(th, n.to_string(), text::FIGURE).color(th.ink3)))

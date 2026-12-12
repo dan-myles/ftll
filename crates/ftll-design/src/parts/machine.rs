@@ -11,7 +11,7 @@ use crate::theme::{
     text::{self, clipped, line, para},
 };
 
-/// A machine's load over the last hour as dithered columns, `ink` above 85%. Empty `load`: the
+/// A machine's load over the last hour as dithered columns of increasing density. Empty `load`: the
 /// meter's empty baseline, for a machine that sent nothing.
 pub fn load_meter(th: &Theme, id: u32, load: &[f32]) -> El {
     dither::slot(th, id, Spec::bars(th, load))

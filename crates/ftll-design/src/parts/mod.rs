@@ -12,6 +12,7 @@ mod batch;
 mod dream;
 mod layout;
 mod machine;
+mod observatory;
 // Fleet UI
 mod pairing;
 mod rows;
@@ -22,6 +23,7 @@ pub use controls::*;
 pub use dream::*;
 pub use layout::*;
 pub use machine::*;
+pub use observatory::*;
 pub use pairing::*;
 pub use rows::*;
 pub use surfaces::*;
@@ -281,6 +283,9 @@ mod tests {
                 }
             }
         }
-        assert_eq!(mark_rects(Status::Running).1, 1);
+        // Online is a solid square. Running has three bars that share a baseline.
+        assert_eq!(mark_rects(Status::Online).1, 1);
+        let (bars, n) = mark_rects(Status::Running);
+        assert_eq!(&bars[..n], &[[4, 0, 1, 5], [2, 2, 1, 3], [0, 4, 1, 1]]);
     }
 }

@@ -423,11 +423,7 @@ fn body(s: &State, th: &Theme) -> Option<El> {
     .on_press(|s: &mut State| s.create_submit());
     Some(
         form.child(
-            row()
-                .w_full()
-                .pt(space::X2)
-                .gap(space::X2)
-                .justify_end()
+            parts::sheet_actions(th)
                 .child(
                     theme::button_keys(th, "named-swarm-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
                         .on_press(State::close_create),

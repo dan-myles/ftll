@@ -12,10 +12,8 @@ use crate::app::State;
 use crate::theme::{Status, Theme, glass, icon, motion, parts, radius, size, space, text, tint};
 use crate::widgets::MenuAt;
 
-/// A thread's row: always two lines, the title over its meta, on Synara's rhythm.
+/// Height when a thread has details to show below its title.
 pub const ROW_HEIGHT: f32 = size::THREAD_TWO;
-/// How far a drag travels per row: rows sit edge to edge.
-pub const ROW_PITCH: f32 = ROW_HEIGHT;
 /// The title's line in a row: the mark, the title, its shelf icon and the time share it.
 const LINE: f32 = 24.0;
 /// The meta line under it.
@@ -23,16 +21,17 @@ const META: f32 = 16.0;
 /// The narrowest a worktree's name gets on the meta line: its icon and about nine characters.
 const WORKTREE_MIN: f32 = 84.0;
 
-/// A row's inset: a thread's title, a swarm's name and a group's header all start here, as in
-/// Synara.
+/// A thread, swarm and group header share this inset.
 pub const INDENT: f32 = space::X2;
 
 /// A drag of one row within its section.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dragging {
-    pub section: Vec<ThreadId>,
+    pub section: Rc<[ThreadId]>,
     pub from: usize,
     pub to: usize,
+    /// The first row of the section in the virtual list at pickup.
+    start: usize,
 }
 
 /// What the row's dot says, most urgent first. `None` draws nothing.
@@ -143,27 +142,69 @@ impl Glance {
     }
 }
 
-fn drag(s: &mut State, section: &[ThreadId], from: usize, d: &Drag) {
+impl Dragging {
+    /// A section can move or change while the pointer is down. A stale drop
+    /// must not overwrite the order that just arrived from the commander.
+    fn current(&self, list: &super::list::Index) -> bool {
+        matches!(list.items.get(self.start),
+            Some(super::list::Item::Thread {section, index: 0, ..})
+                if Rc::ptr_eq(&self.section, &list.sections[*section])
+                    || self.section == list.sections[*section])
+    }
+
+    pub fn position(&self) -> (usize, usize, usize) {
+        (self.start, self.from, self.to)
+    }
+}
+
+fn drag(s: &mut State, section: &Rc<[ThreadId]>, from: usize, d: &Drag) {
     match d.phase {
         Phase::Down => {
-            s.sidebar.drag = Some(Dragging {
-                section: section.to_vec(),
-                from,
-                to: from,
+            s.sidebar.drag = super::list::cached(s).and_then(|list| {
+                let start = list.items.iter().position(|row| {
+                    matches!(row,
+                        super::list::Item::Thread { section: n, index: 0, .. }
+                        if Rc::ptr_eq(&list.sections[*n], section) || list.sections[*n] == *section
+                    )
+                })?;
+                Some(Dragging {
+                    section: Rc::clone(section),
+                    from,
+                    to: from,
+                    start,
+                })
             });
         }
         Phase::Move => {
-            if let Some(dragging) = &mut s.sidebar.drag {
-                let rows = (d.dy / ROW_PITCH).round();
-                let last = dragging.section.len().saturating_sub(1);
-                #[allow(clippy::cast_possible_truncation, reason = "a handful of rows")]
-                let to = (dragging.from as isize + rows as isize).clamp(0, last as isize);
-                dragging.to = to.unsigned_abs();
+            if let Some(list) = super::list::cached(s)
+                && let Some(dragging) = &mut s.sidebar.drag
+                && dragging.current(&list)
+            {
+                // A short row crosses its neighbour sooner. Travel in the cached
+                // heights, touching only the rows between pickup and the pointer.
+                let mut at = dragging.from;
+                let step = if d.dy < 0.0 { -1 } else { 1 };
+                let mut travel = d.dy.abs();
+                while let Some(next) = at
+                    .checked_add_signed(step)
+                    .filter(|i| *i < dragging.section.len())
+                {
+                    let Some(&height) = list.heights.get(dragging.start + next) else {
+                        break;
+                    };
+                    if travel < height / 2.0 {
+                        break;
+                    }
+                    travel -= height;
+                    at = next;
+                }
+                dragging.to = at;
             }
         }
         Phase::Up => {
             if let Some(dragging) = s.sidebar.drag.take()
                 && !d.cancelled()
+                && super::list::cached(s).is_some_and(|list| dragging.current(&list))
             {
                 s.reorder(&dragging.section, dragging.from, dragging.to);
             }
@@ -249,8 +290,12 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
     if let Some(glance) = Glance::of(thread)
         && let Some(words) = glance.words()
     {
-        // Neutral: the mark already carries the state's colour.
-        items.push(text::clipped(th, words, text::FIGURE).color(th.ink3).shrink());
+        let ink = match glance {
+            Glance::NeedsApproval | Glance::NeedsInput => th.signal,
+            Glance::Failed => th.fail,
+            _ => th.ink3,
+        };
+        items.push(text::clipped(th, words, text::FIGURE).color(ink).shrink());
     }
     if let Some(machine) = away_machine(s, thread) {
         items.push(item(&icon::SERVER, machine.clone(), format!("On {machine}")));
@@ -279,7 +324,7 @@ fn pr_of(thread: &Thread) -> Option<parts::ThreadPr> {
     })
 }
 
-/// How tall a thread's row is: two lines, always.
+/// Keep the virtual list and the drawn row on the same rhythm.
 pub fn row_height(s: &State, thread: &Thread) -> f32 {
     if two_lines(s, thread) {
         ROW_HEIGHT
@@ -292,10 +337,9 @@ pub fn row_height(s: &State, thread: &Thread) -> f32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum Bare {
     /// One line: the title, and the time in the trailing slot when there is no state mark.
-    Single,
-    /// Two lines, the second only the time, at its left: v4's winner, the list keeps one
-    /// rhythm.
     #[default]
+    Single,
+    /// The two-line comparison scene keeps the time below the title.
     TimeLeft,
 }
 
@@ -379,16 +423,29 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                     escape
                 })
         }
-        // One weight down the list: what needs a look is brighter, not bolder.
-        // Its box is the text's own, so the wash under it covers the words, not the row.
+        // A change of selection leaves the title at its measured width.
         // Motion (A1): a new title (the agent naming the thread, a rename from another device)
         // cross-fades in place.
         _ => motion::swap(
             &format!("title-{}", thread.id),
             &thread.title,
-            text::clipped(th, thread.title.clone(), text::UI)
-                .color(if strong { th.ink } else { th.ink2 })
-                .shrink(),
+            text::clipped(
+                th,
+                thread.title.clone(),
+                if thread.sidebar.unread {
+                    text::UI_STRONG
+                } else {
+                    text::UI
+                },
+            )
+            .color(if selected {
+                th.action
+            } else if strong {
+                th.ink
+            } else {
+                th.ink2
+            })
+            .shrink(),
         ),
     };
     let shelf_mark = || match thread.sidebar.shelf {
@@ -411,10 +468,10 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     let secondary_id = id.clone();
     let section = Rc::clone(section);
     let renaming = s.sidebar.renaming.as_ref() == Some(&thread.id);
-    // How long ago ends the second line, as Synara and T3 Code set it.
+    // The right edge is shared by the time on either line.
     let when = ago(s.sidebar.now(), thread.updated_at);
     let meta = has_meta(s, thread);
-    let two = two_lines(s, thread);
+    let two = meta || s.sidebar.bare == Bare::TimeLeft;
     let time = text::line(th, when, text::FIGURE).color(th.ink3);
     // On one line with no state mark, the time takes the trailing slot.
     let (time_up, time_down) = if two {
@@ -424,36 +481,29 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     } else {
         (Some(time), None)
     };
-    // One line with no mark: the time is the slot, its end on the second lines' times.
-    let menu = (!renaming).then(|| menu_button.pin(None, Some(1.0), Some(-3.0), None));
-    let trailing = if let Some(time) = time_up {
-        // One line with no mark: the time is the slot, its end on the second lines' times.
-        row()
-            .key("state")
-            .h(LINE)
-            .center_y()
-            .child(time.group_opacity(1.0, 0.0).mr(space::X1))
-            .children(menu)
+    // The time and the state share one stable trailing column. Cross-fade
+    // them there when an active thread settles without a second line.
+    let end = if let Some(time) = time_up {
+        time.mr(space::X1)
     } else {
-        el().key("state")
-            .size(icon::SIZE, LINE)
-            .center()
-            .child(
-                el().size(size::MARK, size::MARK)
-                    .center()
-                    .group_opacity(1.0, if renaming { 1.0 } else { 0.0 })
-                    .children(glance.map(|glance| glance.mark(th))),
-            )
-            // A shelf with no state to show takes the slot on two lines: the pin, the snooze
-            // clock. On one line it sits before the time.
-            .children(
-                (!glance.is_some_and(Glance::shows_mark) && two)
-                    .then(shelf_mark)
-                    .flatten()
-                    .map(|m| m.group_opacity(1.0, 0.0)),
-            )
-            .children(menu)
+        let mark = glance
+            .filter(|g| g.shows_mark())
+            .map(|g| g.mark(th))
+            .or_else(|| if two { shelf_mark() } else { None });
+        el().size(icon::SIZE, LINE).center().children(mark)
     };
+    let state = glance.map_or("", Glance::label);
+    let trailing = row()
+        .key("state")
+        .w(space::X8)
+        .h(LINE)
+        .justify_end()
+        .center_y()
+        .child(
+            motion::swap(if two { "mark" } else { "meta" }, state, end)
+                .group_opacity(1.0, if renaming { 1.0 } else { 0.0 }),
+        )
+        .children((!renaming).then(|| menu_button.pin(None, Some(1.0), Some(-3.0), None)));
     let base = row()
         .key(key)
         // While renaming the row is a field, not a row the alignment audit measures.
@@ -497,7 +547,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         glass::lit(th, base)
     } else if selected {
         match s.appearance.selection {
-            crate::appearance::Selection::Fill => glass::lit(th, base),
+            crate::appearance::Selection::Fill => glass::lit(th, base).border(1.0, th.line_strong),
             crate::appearance::Selection::Outline => base.border(1.0, th.line_strong),
             crate::appearance::Selection::Lift => crate::theme::elevation_lift(th, base.fill(th.raised)),
         }
@@ -551,16 +601,20 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     if !section.is_empty() && super::layout::side_parent(thread).is_none() {
         line = line.on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| drag(s, &section, index, d));
     }
-    line.children(crossing)
+    // Rune grows the outer virtual row. Change its contents as a unit when
+    // details appear or disappear so the title and the second line never collide.
+    let form = if two { "detailed" } else { "compact" };
+    motion::screen(col().key(form).w_full()).child(line.children(crossing))
 }
 
-/// The line a dragged row would land on, drawn before the row at `index`.
 /// Whether the drag in progress drops before row `index` of `section`.
-pub fn drop_line_at(s: &State, section: &[ThreadId], index: usize) -> bool {
+pub fn drop_line_at(s: &State, section: &Rc<[ThreadId]>, index: usize) -> bool {
     let Some(dragging) = s.sidebar.drag.as_ref() else {
         return false;
     };
-    if dragging.section.as_slice() != section || dragging.to == dragging.from {
+    if dragging.to == dragging.from
+        || !(Rc::ptr_eq(&dragging.section, section) || &dragging.section == section)
+    {
         return false;
     }
     // Moving down lands after the target row; up, before it.
@@ -572,7 +626,7 @@ pub fn drop_line_at(s: &State, section: &[ThreadId], index: usize) -> bool {
     before == index
 }
 
-pub fn drop_line(s: &State, th: &Theme, section: &[ThreadId], index: usize) -> Option<El> {
+pub fn drop_line(s: &State, th: &Theme, section: &Rc<[ThreadId]>, index: usize) -> Option<El> {
     drop_line_at(s, section, index).then(|| {
         row()
             .key("drop-line")

@@ -1,6 +1,5 @@
-//! The L frame's top bar (docs/DESIGN.md §17): the traffic lights' room, the sidebar toggle,
-//! Back and Forward, then over the main column either the open thread's title row (sidebar open)
-//! or the open threads as tabs (sidebar closed). One drag region, on the L's own material.
+//! The title bar keeps history and New thread over navigation. Tabs replace
+//! the thread title when the sidebar closes.
 
 use rune::{El, el, row};
 
@@ -45,7 +44,16 @@ pub fn bar(s: &State, th: &Theme, window: (f32, f32)) -> El {
         // Open: the cluster spans the rail and the sidebar; the title row sits over the main
         // column, its left edge on the column's.
         bar = bar
-            .child(left.w(open_width))
+            .child(if s.appearance.look.lookout() {
+                left.w(open_width).fill(th.panel).child(el().grow(1.0)).child(
+                    parts::icon_button(th, &icon::SQUARE_PEN, "New thread")
+                        .key("brand-new-thread")
+                        .mr(space::X3)
+                        .on_press(|s: &mut State| s.new_thread_here()),
+                )
+            } else {
+                left.w(open_width)
+            })
             // Fleet UI: the Machines screen's own title row.
             .children(
                 (s.machines.open && !s.sidebar.settings)

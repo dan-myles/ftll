@@ -361,7 +361,7 @@ fn regenerate_and_fork_are_hidden_where_the_backend_cannot_do_them() {
 fn dragging_a_row_down_two_places_reorders_its_section() {
     let (mut rt, recorder) = runtime(scenes::sidebar_statuses);
     let (x, y) = rt.find("thread-t-run").unwrap();
-    let travel = 2.0 * crate::sidebar::threads::ROW_PITCH;
+    let travel = 2.0 * crate::sidebar::threads::ROW_HEIGHT;
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     for step in 1..=6 {
@@ -388,6 +388,32 @@ fn dragging_a_row_down_two_places_reorders_its_section() {
         }]
     );
     assert_ne!(rt.state.selected, Some("t-run".into()), "a drag isn't a press");
+
+    // Another client removes a neighbour while this pointer is still down.
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, y + travel);
+    frame(&mut rt);
+    assert!(rt.find("drop-line").is_some());
+    rt.update(|s: &mut State, _| {
+        s.apply(Update::Stream {
+            topic: Topic::Shell,
+            item: StreamItem::Event(EventRecord {
+                seq: Seq(501),
+                at: 501,
+                event: Event::ThreadDeleted {
+                    thread: "t-input".into(),
+                },
+            }),
+        });
+    });
+    frame(&mut rt);
+    rt.pointer_up(x, y + travel);
+    frame(&mut rt);
+    assert!(
+        recorder.take().is_empty(),
+        "a stale drop cannot reorder the new list"
+    );
 }
 
 #[test]
@@ -1013,9 +1039,9 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
         if (seed / 4) % 2 == 0 {
             s.sidebar.open_folds.extend([Fold::Snoozed, Fold::Settled]);
         }
-        // One-line rows, where a thread that waits or failed is taller: rows of different heights.
-        if seed % 4 >= 2 {
-            s.sidebar.bare = crate::sidebar::threads::Bare::Single;
+        // Exercise both uniform and mixed heights.
+        if seed % 4 < 2 {
+            s.sidebar.bare = crate::sidebar::threads::Bare::TimeLeft;
         }
         let mut at = 400_000i64;
         for step in 0..300u64 {

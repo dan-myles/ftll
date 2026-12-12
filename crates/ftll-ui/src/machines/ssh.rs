@@ -181,15 +181,6 @@ fn title(th: &Theme, words: impl Into<String>) -> El {
     text::para(th, words, text::TITLE).color(th.ink)
 }
 
-fn buttons(children: Vec<El>) -> El {
-    row()
-        .w_full()
-        .pt(space::X2)
-        .gap(space::X2)
-        .justify_end()
-        .children(children)
-}
-
 fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
     let commander = super::fleet(s).map_or_else(|| "this commander".to_owned(), |f| f.commander.clone());
     let field = text_input(&sheet.target, th.text(text::CODE))
@@ -272,7 +263,7 @@ fn form(s: &State, th: &Theme, sheet: &SshSheet) -> El {
                         ),
                 ),
         )
-        .child(buttons(vec![
+        .child(parts::sheet_actions(th).children(vec![
             theme::button_keys(th, "ssh-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
                 .on_press(State::close_ssh),
             add,
@@ -332,7 +323,11 @@ fn step_body(
                         .w_full()
                         .gap(space::X3)
                         .center_y()
-                        .child(el().w(size::MARK).child(parts::mark(th, Status::Running)))
+                        .child(el().w(size::MARK).child(motion::swap(
+                            "step-mark",
+                            Status::Running.name(),
+                            parts::mark(th, Status::Running),
+                        )))
                         .child(step_words(th, at, words, th.ink2)),
                 )
                 .child(
@@ -352,7 +347,11 @@ fn step_body(
                 )
         }
         StepState::Running => line
-            .child(el().w(size::MARK).child(parts::mark(th, Status::Running)))
+            .child(el().w(size::MARK).child(motion::swap(
+                "step-mark",
+                Status::Running.name(),
+                parts::mark(th, Status::Running),
+            )))
             .child(step_words(th, at, words, th.ink2))
             .child(motion::appear(parts::thinking(
                 th,
@@ -361,10 +360,18 @@ fn step_body(
                 th.ink3,
             ))),
         StepState::Done => line
-            .child(el().w(size::MARK).child(parts::mark(th, Status::Done)))
+            .child(el().w(size::MARK).child(motion::swap(
+                "step-mark",
+                Status::Done.name(),
+                parts::mark(th, Status::Done),
+            )))
             .child(step_words(th, at, words, th.ink2)),
         StepState::Failed => line
-            .child(el().w(size::MARK).child(parts::mark(th, Status::Failed)))
+            .child(el().w(size::MARK).child(motion::swap(
+                "step-mark",
+                Status::Failed.name(),
+                parts::mark(th, Status::Failed),
+            )))
             .child(step_words(th, at, words, th.ink)),
     }
 }
@@ -490,7 +497,7 @@ fn progress(s: &State, th: &Theme, sheet: &SshSheet, stage: &Stage) -> El {
                 .on_press(State::close_ssh),
         ],
     };
-    body.child(buttons(actions))
+    body.child(parts::sheet_actions(th).children(actions))
 }
 
 /// The sheet's dialog, when it is open.

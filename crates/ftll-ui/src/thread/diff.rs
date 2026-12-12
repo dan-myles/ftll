@@ -7,7 +7,7 @@ use rune::{El, col, row};
 use super::items::quiet;
 use super::{Intent, tools};
 use crate::app::State;
-use crate::theme::{Theme, glass, icon, motion, radius, size, space, text};
+use crate::theme::{Theme, glass, icon, motion, parts, radius, size, space, text};
 
 /// Lines shown before "Show all" on a long patch.
 const PREVIEW_LINES: usize = 14;
@@ -163,7 +163,7 @@ fn changed_in<'a>(view: &'a ftll_client::ThreadView, items: &[usize]) -> Vec<Cha
     files
 }
 
-/// Every file a finished run changed, as one hairline card: how many and the summed counts in
+/// Every file a finished run changed, as one list: how many and the summed counts in
 /// its head, then a row per file. A row opens to the file's diff. `at` is the run's place in the
 /// thread's runs.
 pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize) -> El {
@@ -182,36 +182,37 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
     let fold = format!("changes-fold-{}", run.id);
     let folded = s.transcript.is_expanded(&fold);
     let label = format!("Edited {} {noun}", files.len());
-    let mut card = glass::card(
-        th,
-        col()
-            .key(format!("changes-{}", run.id))
-            .w_full()
-            .clip_rounded(radius::CARD),
-    )
-    .child(
-        motion::hover(
-            row()
-                .key("changes-head")
-                .role("button")
-                .label(label.clone())
-                .expanded(!folded)
-                .focusable(true)
-                .hit()
-                .w_full()
-                .h(size::BAR - space::X2)
-                .px(space::X3)
-                .gap(space::X2)
-                .center_y(),
-            th.hover,
-        )
-        .child(icon::icon(&icon::FILE_DIFF, th.ink3))
-        .child(text::line(th, label, text::UI).color(th.ink))
-        .child(counts(th, added, removed).ml(space::X1))
-        .child(rune::el().grow(1.0))
-        .child(crate::sidebar::projects::chevron(th, !folded))
-        .on_press(move |s: &mut State| s.toggle(&fold)),
-    );
+    let mut card = col()
+        .key(format!("changes-{}", run.id))
+        .w_full()
+        .border_sides(glass::BOTTOM, th.line)
+        .pb(if folded { 0.0 } else { space::X1 })
+        .child(
+            motion::hover(
+                row()
+                    .key("changes-head")
+                    .role("button")
+                    .label(label.clone())
+                    .expanded(!folded)
+                    .focusable(true)
+                    .hit()
+                    .w_full()
+                    .h(size::BAR - space::X2)
+                    .px(space::X2)
+                    .radius(radius::CONTROL)
+                    .fill(th.panel)
+                    .gap(space::X2)
+                    .center_y(),
+                th.hover,
+            )
+            .child(icon::icon(&icon::FILE_DIFF, th.action))
+            .child(text::line(th, label, text::UI_STRONG).color(th.ink))
+            .child(rune::el().grow(1.0))
+            .child(counts(th, added, removed))
+            .child(parts::change_ratio(th, added, removed))
+            .child(crate::sidebar::projects::chevron(th, !folded))
+            .on_press(move |s: &mut State| s.toggle(&fold)),
+        );
     if folded {
         return card;
     }
@@ -228,26 +229,23 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
             )
             .w_full()
             .h(size::ROW + space::X1)
-            .px(space::X3)
+            .px(space::X2)
             .gap(space::X2)
             .center_y()
             .hover_group()
-            .border_sides(glass::TOP, th.line)
-            .child(icon::icon(&icon::FILE_TEXT, th.ink3))
-            // The folder and the name read as one path: no gap between them.
+            .radius(radius::CHIP)
+            .child(icon::small(&icon::FILE_TEXT, th.ink3))
             .child(
-                row()
-                    .shrink()
-                    .min_w(0.0)
-                    .children(folder.map(|f| {
-                        text::clipped(th, format!("{f}/"), text::UI)
-                            .color(th.ink3)
-                            .shrink()
-                    }))
-                    .child(text::line(th, name.to_owned(), text::UI).color(th.ink)),
+                text::clipped(th, name.to_owned(), text::UI_STRONG)
+                    .color(th.ink)
+                    .shrink(),
             )
+            .children(folder.map(|f| {
+                text::clipped(th, f.to_owned(), text::CODE)
+                    .color(th.ink3)
+                    .shrink()
+            }))
             .child(rune::el().grow(1.0))
-            .children((!file.patches.is_empty()).then(|| counts(th, file.additions, file.deletions)))
             // Open diff, for the diff pane: shown under the pointer.
             .children(first.map(|(item, index, patch)| {
                 let (item, path) = (item.id.clone(), patch.path.clone());
@@ -263,7 +261,11 @@ pub fn changes(s: &State, th: &Theme, view: &ftll_client::ThreadView, at: usize)
                             tx,
                         )
                     })
-            }));
+            }))
+            .children((!file.patches.is_empty()).then(|| counts(th, file.additions, file.deletions)))
+            .children(
+                (!file.patches.is_empty()).then(|| parts::change_ratio(th, file.additions, file.deletions)),
+            );
         if let Some(key) = key {
             line = motion::hover(
                 line.role("button")

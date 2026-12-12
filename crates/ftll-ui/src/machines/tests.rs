@@ -165,6 +165,21 @@ fn the_rail_opens_the_screen_and_each_machine_says_what_it_is_doing() {
         "the machine asking to join waits on top"
     );
 
+    // The sparser final row keeps the first row's column. All actions fit
+    // inside the studio card even with the extra approval line.
+    let rect = |key| element(&rt, key).unwrap().rect;
+    let home = rect("machine-this-mac");
+    let pi = rect("machine-pi");
+    let studio = rect("machine-studio");
+    assert_eq!((home[0], home[2]), (pi[0], pi[2]));
+    for action in ["rename-studio", "revoke-studio"] {
+        let button = rect(action);
+        assert!(
+            button[1] + button[3] < studio[1] + studio[3],
+            "{action} leaves the card"
+        );
+    }
+
     // Opening a thread leaves the screen.
     rt.update(|s: &mut State, _| s.select("t-copy".into()));
     rt.frame(1.0 / 60.0);

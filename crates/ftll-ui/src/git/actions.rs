@@ -96,6 +96,16 @@ const BUSY: &str = "A git action is running.";
 const NO_BRANCH: &str = "Check out a branch to commit and push.";
 const UP_TO_DATE: &str = "The branch is up to date.";
 
+/// The split button, sheet title and submit button describe the same sequence.
+pub(super) fn label(action: GitAction) -> &'static str {
+    match action {
+        GitAction::CommitPushPr => "Commit, push and open PR",
+        GitAction::CommitPush => "Commit and push",
+        GitAction::CreatePr => "Push and open PR",
+        GitAction::Commit | GitAction::Push => action.label(),
+    }
+}
+
 /// The one action the control offers first, after T3 Code's `resolveQuickAction`.
 pub fn quick(f: &Facts) -> Quick {
     let off = |label, hint| Quick {
@@ -104,7 +114,7 @@ pub fn quick(f: &Facts) -> Quick {
         hint: Some(hint),
     };
     let on = |action: GitAction| Quick {
-        label: action.label(),
+        label: label(action),
         action: Some(action),
         hint: None,
     };

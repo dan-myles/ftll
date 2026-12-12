@@ -182,7 +182,8 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .px(space::X5)
         .gap(space::X3)
         .center_y()
-        .child(text::line(th, "Inbox", text::UI_STRONG).color(th.ink))
+        .child(crate::theme::icon::icon(&crate::theme::icon::INBOX, th.action))
+        .child(text::line(th, "Inbox", text::READ_STRONG).color(th.ink))
         .child(text::clipped(th, note, text::UI).color(th.ink3).shrink())
 }
 
@@ -224,7 +225,7 @@ fn done(th: &Theme) -> El {
         .key("queue-done")
         .w_full()
         .gap(space::X2)
-        .child(text::line(th, "Nothing waits on you", text::TITLE).color(th.ink))
+        .child(text::display(th, "Nothing waits on you").color(th.ink))
         .child(text::para(th, "Answers reach the thread or swarm that asked.", text::UI).color(th.ink3))
 }
 
@@ -287,8 +288,8 @@ fn decision(s: &State, th: &Theme, e: &Entry) -> El {
         .w_full()
         .gap(space::X3)
         .child(
-            text::line(th, source(s, e), text::UI)
-                .color(th.ink3)
+            text::para(th, source(s, e), text::READ_STRONG)
+                .color(th.ink)
                 .key("queue-source"),
         )
         .children(detail)

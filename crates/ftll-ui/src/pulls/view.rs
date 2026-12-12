@@ -150,6 +150,8 @@ fn list(s: &State, th: &Theme) -> El {
     let head = col()
         .key("pulls-list-head")
         .w_full()
+        .mb(space::X2)
+        .border_sides(glass::BOTTOM, th.line)
         .px(space::X4)
         .pt(space::X4)
         .pb(space::X3)
@@ -217,7 +219,7 @@ fn list(s: &State, th: &Theme) -> El {
                 .focusable(true)
                 .hit();
                 let line = if selected {
-                    line.fill(th.select)
+                    line.fill(th.select).border(1.0, th.line_strong)
                 } else {
                     motion::hover(line, th.hover)
                 };
@@ -415,8 +417,9 @@ fn header(s: &State, th: &Theme) -> El {
         )
         .child(text::line(th, format!("+{}", r.additions), text::FIGURE).color(th.ok))
         .child(text::line(th, format!("−{}", r.deletions), text::FIGURE).color(th.fail))
-        // At its own width, so it wraps under the words when they don't leave it room.
-        .child(actions(s, th).grow(1.0));
+        .child(parts::change_ratio(th, r.additions, r.deletions))
+        // Give the actions a full row so Close stays put as the merge form opens.
+        .child(actions(s, th).w_full());
     let url = view.url.clone();
     let title = row()
         .key("pulls-heading")
@@ -431,8 +434,8 @@ fn header(s: &State, th: &Theme) -> El {
                 .shrink(),
         )
         .child(
-            text::line(th, format!("#{}", r.number), text::TITLE)
-                .color(th.ink3)
+            text::line(th, format!("#{}", r.number), text::CODE)
+                .color(th.ink2)
                 .mt(0.0),
         )
         .child(

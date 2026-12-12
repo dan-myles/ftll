@@ -100,12 +100,11 @@ fn pill(th: &Theme, key: String, name: &str, count: Option<u32>, on: bool) -> El
         .px(space::X3)
         .gap(space::X2)
         .center()
-        .radius(radius::pill(size::CONTROL))
-        .border(1.0, th.line);
+        .radius(radius::CHIP);
     let p = if on {
-        p.fill(th.select)
+        p.fill(th.select).border(1.0, th.line_strong)
     } else {
-        motion::hover(p, th.hover)
+        motion::hover(p.fill(th.panel), th.hover)
     };
     p.child(
         text::line(th, name, if on { text::UI_STRONG } else { text::UI }).color(if on {
@@ -240,6 +239,8 @@ fn filters(s: &State, th: &Theme, page: &BoardPage) -> El {
     col()
         .key("board-filters")
         .w_full()
+        .pb(space::X3)
+        .border_sides(glass::BOTTOM, th.line)
         .gap(space::X3)
         .child(
             row()

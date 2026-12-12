@@ -1,33 +1,37 @@
-//! The rail: the sidebar's destinations as a column of icons at its left edge, inside the same
-//! glass. The Inbox (with an amber count of what waits on you), the Threads, Search and
-//! Machines.
+//! Inbox, Threads, Search, Machines and Settings. The same destinations
+//! run across the top of the list and down a rail when the list closes.
 
-use rune::{Current, El, Tx, col, el};
+use rune::{Current, El, Tx, col, el, row};
 
 use super::View;
 use crate::app::State;
 use crate::theme::{Theme, glass, icon, motion, radius, size, space, text};
 
 /// The Inbox count's capsule: as tall as a figure's line.
-const BADGE: f32 = 14.0;
+const BADGE: f32 = text::FIGURE.line_height;
 
 fn button(th: &Theme, s: &State, view: View, glyph: &'static rune::Icon, label: String) -> El {
     // Fleet UI: the Machines screen is the place showing while it is open.
-    let on = s.sidebar.view == view && !s.machines.open;
+    let on = s.sidebar.view == view && !s.machines.open && !s.sidebar.settings;
     let key = match view {
         View::Inbox => "rail-inbox",
         View::Threads => "rail-threads",
         View::Search => "rail-search",
     };
-    let mut base = el()
-        .key(key)
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .hit()
-        .size(size::ICON_BUTTON, size::ICON_BUTTON)
-        .center()
-        .radius(radius::CONTROL);
+    let named = toolbar(s) && view == View::Inbox;
+    let mut base = if named {
+        row().px(space::X2).gap(space::X2).h(size::ICON_BUTTON)
+    } else {
+        el().size(size::ICON_BUTTON, size::ICON_BUTTON)
+    }
+    .key(key)
+    .role("button")
+    .help(label.clone())
+    .label(label)
+    .focusable(true)
+    .hit()
+    .center()
+    .radius(radius::CONTROL);
     if on {
         base = base.current(Current::Page);
     }
@@ -36,8 +40,15 @@ fn button(th: &Theme, s: &State, view: View, glyph: &'static rune::Icon, label: 
     } else {
         motion::hover(base, th.hover)
     };
-    base.child(icon::icon(glyph, if on { th.ink } else { th.ink2 }))
-        .on_press_tx(move |s: &mut State, tx: &mut Tx| s.show_view(view, tx))
+    let ink = if on { th.action } else { th.ink2 };
+    base.child(
+        row()
+            .gap(space::X2)
+            .center_y()
+            .child(icon::icon(glyph, ink))
+            .children(named.then(|| text::line(th, "Inbox", text::UI_STRONG).color(ink))),
+    )
+    .on_press_tx(move |s: &mut State, tx: &mut Tx| s.show_view(view, tx))
 }
 
 /// The rail, `size::RAIL` wide, from the window's top to its foot: its tint rises under the
@@ -53,27 +64,46 @@ pub fn view(s: &State, th: &Theme, inbox: usize, bar: f32) -> El {
         .child(el().absolute(size::RAIL - 1.0, bar).w(1.0).h_full().fill(th.line))
 }
 
-/// The rail as the L frame's left leg: on the L's own material, no tint or hairline of its own,
-/// its first button level with the inset's top.
-pub fn chrome(s: &State, th: &Theme, inbox: usize) -> El {
-    buttons(s, th, inbox).w(size::RAIL).h_full().pt(space::X2)
+fn toolbar(s: &State) -> bool {
+    s.appearance.look.lookout() && !s.sidebar.closed
 }
 
-/// The rail's buttons, top to bottom, Settings at the foot.
+/// The same destinations remain reachable when the list folds away.
+pub fn chrome(s: &State, th: &Theme, inbox: usize) -> El {
+    if toolbar(s) {
+        buttons(s, th, inbox)
+            .w_full()
+            .h(size::BAR)
+            .px(space::X3)
+            .fill(th.panel)
+            .border_sides(glass::BOTTOM, th.line)
+    } else {
+        buttons(s, th, inbox).w(size::RAIL).h_full().pt(space::X2)
+    }
+}
+
 fn buttons(s: &State, th: &Theme, inbox: usize) -> El {
+    let across = toolbar(s);
     let waiting = inbox;
     let inbox_label = match waiting {
         0 => "Inbox".to_owned(),
         n => format!("Inbox, {n} waiting"),
     };
-    // The count rides the icon's upper right in an amber capsule: what waits on you.
+    // In the toolbar, measure the count with the label so both fit the selection.
+    // On the narrow rail the icon keeps its usual upper-right badge.
     let inbox = button(th, s, View::Inbox, &icon::INBOX, inbox_label).children((waiting > 0).then(|| {
-        el().pin(None, Some(-3.0), Some(-3.0), None)
+        let badge = if across {
+            el()
+        } else {
+            el().pin(None, Some(-3.0), Some(-3.0), None)
+        };
+        badge
+            .key("rail-inbox-badge")
             .h(BADGE)
             .min_w(BADGE)
             .px(space::X1)
             .radius(BADGE / 2.0)
-            .fill(th.signal)
+            .fill(th.signal_mark)
             .center()
             // Motion (A1): the count rolls as things arrive and are answered.
             .child(motion::count(
@@ -107,22 +137,24 @@ fn buttons(s: &State, th: &Theme, inbox: usize) -> El {
         ))
         .on_press(|s: &mut State| s.toggle_settings())
     };
-    col()
-        .key("rail")
-        .pb(space::X3)
-        .gap(space::X1)
-        .items_center()
-        .child(inbox)
-        .child(button(
-            th,
-            s,
-            View::Threads,
-            &icon::MESSAGES_SQUARE,
-            "Threads".into(),
-        ))
-        .child(button(th, s, View::Search, &icon::SEARCH, "Search".into()))
-        // Fleet UI: the Machines screen.
-        .child(crate::machines::view::rail_button(s, th))
-        .child(el().grow(1.0))
-        .child(settings)
+    (if across {
+        row().center_y().gap(space::X2)
+    } else {
+        col().pb(space::X3).gap(space::X1).items_center()
+    })
+    .key("rail")
+    .child(inbox)
+    .children(across.then(|| el().grow(1.0)))
+    .child(button(
+        th,
+        s,
+        View::Threads,
+        &icon::MESSAGES_SQUARE,
+        "Threads".into(),
+    ))
+    .child(button(th, s, View::Search, &icon::SEARCH, "Search".into()))
+    // Fleet UI: the Machines screen.
+    .child(crate::machines::view::rail_button(s, th))
+    .children((!across).then(|| el().grow(1.0)))
+    .child(settings)
 }

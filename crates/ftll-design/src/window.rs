@@ -80,6 +80,13 @@ pub struct WindowLook {
     pub title: TitlePlace,
 }
 
+impl WindowLook {
+    /// Only the older comparison scenes keep the inset and frosted chrome.
+    pub fn lookout(self) -> bool {
+        self.frame == Frame::L && self.inset == Inset::Shared && self.chrome == ChromeMaterial::Solid
+    }
+}
+
 /// The L frame's inset surfaces.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Inset {

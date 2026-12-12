@@ -88,10 +88,10 @@ pub fn view(s: &State, th: &Theme) -> El {
         .child(
             row()
                 .w_full()
-                .px(space::X8)
+                .px(space::X6)
                 .pt(space::X8)
                 .pb(space::X12)
-                .gap(space::X10)
+                .gap(space::X8)
                 .items_start()
                 .child(nav(s, th))
                 .child(content),
@@ -123,17 +123,38 @@ fn nav(s: &State, th: &Theme) -> El {
         .label("Settings sections")
         .w(NAV)
         .gap(2.0)
+        .pr(space::X4)
+        .border_sides(glass::RIGHT, th.line)
         .child(search.mb(space::X3))
         .children(Page::ALL.into_iter().map(|page| {
             // Accounts sits before Providers: what you sign in with, then what it gives you.
             let on = !searching && s.settings.page == page;
-            nav_row(th, format!("settings-nav-{}", page.slug()), page.title(), on)
-                .on_press(move |s: &mut State| s.settings_page(page))
+            nav_row(th, page, on).on_press(move |s: &mut State| s.settings_page(page))
         }))
 }
 
 /// One entry of the section list.
-fn nav_row(th: &Theme, key: String, title: &'static str, on: bool) -> El {
+fn nav_row(th: &Theme, page: Page, on: bool) -> El {
+    let title = page.title();
+    let key = format!("settings-nav-{}", page.slug());
+    let glyph = match page {
+        Page::General => &icon::SETTINGS,
+        Page::Chat => &icon::MESSAGES_SQUARE,
+        Page::Threads => &icon::LIST_TREE,
+        Page::Accounts => &icon::GLOBE,
+        Page::Providers => &icon::BOT,
+        Page::Tools => &icon::WRENCH,
+        Page::SourceControl => &icon::GIT_PULL_REQUEST,
+        Page::Diffs => &icon::FILE_DIFF,
+        Page::Worktrees => &icon::GIT_BRANCH,
+        Page::Machines => &icon::SERVER,
+        Page::Swarms => &icon::COLUMNS_2,
+        Page::Backups => &icon::ARCHIVE,
+        Page::Notifications => &icon::INBOX,
+        Page::Keybindings => &icon::TERMINAL,
+        Page::Appearance => &icon::PANEL_LEFT,
+        Page::Diagnostics => &icon::FILE_SEARCH,
+    };
     let base = row()
         .key(key)
         .role("tab")
@@ -151,13 +172,20 @@ fn nav_row(th: &Theme, key: String, title: &'static str, on: bool) -> El {
     } else {
         theme::motion::hover(base, th.hover)
     };
-    base.child(
-        text::line(th, title, if on { text::UI_STRONG } else { text::UI }).color(if on {
-            th.ink
-        } else {
-            th.ink2
-        }),
-    )
+    let divider = matches!(
+        page,
+        Page::Accounts | Page::SourceControl | Page::Machines | Page::Notifications
+    );
+    base.gap(space::X2)
+        .mt(if divider { space::X2 } else { 0.0 })
+        .child(icon::small(glyph, if on { th.action } else { th.ink3 }))
+        .child(
+            text::line(th, title, if on { text::UI_STRONG } else { text::UI }).color(if on {
+                th.action
+            } else {
+                th.ink2
+            }),
+        )
 }
 
 /// The page's title, its line, the last error, and its cards.
@@ -271,25 +299,20 @@ pub(super) fn failure(th: &Theme, key: &str, message: &str) -> El {
         .child(text::para(th, message, text::UI).color(th.ink).grow(1.0).shrink())
 }
 
-/// A card under a heading.
+/// A section with a rule under its title and between settings.
 pub(crate) fn card(th: &Theme, heading: &str, rows: Vec<El>) -> El {
-    let n = rows.len();
     col()
         .key(format!("card-{heading}"))
         .w_full()
-        .child(parts::heading(th, heading, ""))
-        .child(glass::card(
-            th,
-            col()
+        .child(
+            row()
                 .w_full()
-                .children(rows.into_iter().enumerate().map(|(i, r)| {
-                    if i + 1 < n {
-                        r.border_sides(glass::BOTTOM, th.line)
-                    } else {
-                        r
-                    }
-                })),
-        ))
+                .center_y()
+                .pb(space::X2)
+                .border_sides(glass::BOTTOM, th.line_strong)
+                .child(text::line(th, heading, text::READ_STRONG).color(th.ink)),
+        )
+        .children(rows.into_iter().map(|r| r.border_sides(glass::BOTTOM, th.line)))
 }
 
 /// A row: a name and a line on it, `control` at the right.
@@ -300,8 +323,8 @@ pub(crate) fn action_row(th: &Theme, name: &str, about: &str, control: El) -> El
 fn action_row_with(th: &Theme, name: &str, about: &str, below: Option<El>, control: El) -> El {
     row()
         .w_full()
-        .min_h(56.0)
-        .px(space::X5)
+        .min_h(size::THREAD_TWO + space::X3)
+        .px(space::X1)
         .py(space::X3)
         .center_y()
         .flex_wrap()
@@ -540,7 +563,12 @@ fn setting_row(s: &State, th: &Theme, def: &'static Def) -> El {
         None => (def.scope == Scope::Commander).then(|| source(s, th, def)),
     };
     let control = control(s, th, def);
-    let r = action_row_with(th, def.title, def.about, below, control.0).key(format!("setting-{}", def.key));
+    let about = if def.key == "appearance.backdrop" {
+        "Lookout changes from day to night with the theme. You can also choose a photo or hide the picture."
+    } else {
+        def.about
+    };
+    let r = action_row_with(th, def.title, about, below, control.0).key(format!("setting-{}", def.key));
     match control.1 {
         Some(extra) => col().w_full().child(r).child(extra.px(space::X5).pb(space::X3)),
         None => r,
@@ -736,7 +764,7 @@ fn suggestions(s: &State, th: &Theme, def: &'static Def) -> Option<El> {
 fn backdrops(s: &State, th: &Theme) -> El {
     use ftll_design::theme::backdrop::{Backdrop, Picture};
     let mut all = vec![
-        ("Theme default", Some(Backdrop::Default)),
+        ("Lookout", Some(Backdrop::Default)),
         ("Space", Some(Backdrop::Rise)),
     ];
     all.extend(Picture::ALL.map(|p| (p.title(), Some(Backdrop::Photo(p)))));

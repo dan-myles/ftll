@@ -6,6 +6,17 @@ use crate::theme::{
     text::{self, clipped, line, para},
 };
 
+/// Keep the final decision separate from the fields and their inline actions.
+pub fn sheet_actions(th: &Theme) -> El {
+    row()
+        .w_full()
+        .border_sides(glass::TOP, th.line)
+        .pt(space::X3)
+        .gap(space::X2)
+        .center_y()
+        .justify_end()
+}
+
 /// The least a bar's title keeps before the bar's chips must go.
 pub const TITLE_MIN: f32 = 120.0;
 
@@ -59,7 +70,7 @@ pub enum MessageState {
     Queued,
 }
 
-/// A user message: a `raised` hairline card on the right, at most 540 pt.
+/// A user message on the right, at most 540 pt.
 pub fn user_message(th: &Theme, body: &str, state: MessageState) -> El {
     let bubble = col()
         .key("user-message")
@@ -92,7 +103,7 @@ pub fn user_message(th: &Theme, body: &str, state: MessageState) -> El {
             .radius(radius::CARD)
             .border(1.0, th.line)
             .child(para(th, body, text::READ).color(th.ink2)),
-        _ => glass::card(th, bubble).child(para(th, body, text::READ).color(th.ink)),
+        _ => super::message(th, bubble).child(para(th, body, text::READ).color(th.ink)),
     };
     let mut c = col().w_full().items_end().gap(space::X1).child(bubble);
     match state {
@@ -408,9 +419,6 @@ pub fn composer(th: &Theme, c: Composer) -> El {
         .map(|e| row().w_full().px(space::X3).pt(space::X3).child(e));
     let foot = row()
         .w_full()
-        .pl(space::X2)
-        .pr(space::X2)
-        .pb(space::X2)
         .gap(space::X2)
         .items_end()
         .child(
@@ -424,7 +432,7 @@ pub fn composer(th: &Theme, c: Composer) -> El {
                 .children(c.pickers),
         )
         .child(c.send);
-    glass::dock(
+    super::console(
         th,
         col()
             .key("composer")
@@ -433,12 +441,12 @@ pub fn composer(th: &Theme, c: Composer) -> El {
             .child(
                 row()
                     .w_full()
-                    .min_h(50.0)
+                    .min_h(space::X12 + space::X2)
                     .px(space::X4)
-                    .pt(space::X3 + 2.0)
+                    .py(space::X4)
                     .child(shown),
             )
-            .child(foot),
+            .child(super::console_controls(th, foot)),
     )
 }
 
@@ -876,7 +884,7 @@ pub fn submenu(th: &Theme, key: &str, rows: Vec<El>) -> El {
 /// A dialog: `Float` glass, 480 pt, at `FLOAT` radius, on the scrim. Title in `TITLE`, body in
 /// `READ`, large actions bottom right.
 pub fn dialog(th: &Theme, title: &str, body: &str, actions: Vec<El>) -> El {
-    let panel = glass::float(
+    let panel = glass::sheet(
         th,
         col()
             .key("dialog")

@@ -48,15 +48,6 @@ fn error_line(th: &Theme, key: &str, error: Option<&String>) -> Option<El> {
     })
 }
 
-fn buttons(children: Vec<El>) -> El {
-    row()
-        .w_full()
-        .pt(space::X2)
-        .gap(space::X2)
-        .justify_end()
-        .children(children)
-}
-
 fn new_project(s: &State, th: &Theme) -> Option<El> {
     let dialog = s.create.new.as_ref()?;
     let name = field(th, &dialog.name, "new-project-name", "Name", "My app", false)
@@ -157,7 +148,7 @@ fn new_project(s: &State, th: &Theme) -> Option<El> {
             .children(lands)
             .children(chooser)
             .children(error_line(th, "new-project-error", dialog.error.as_ref()))
-            .child(buttons(vec![
+            .child(parts::sheet_actions(th).children(vec![
                 theme::button_keys(th, "new-project-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
                     .on_press(State::close_new_publish),
                 go,
@@ -231,7 +222,7 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
                     )
                     .color(th.ink2),
                 )
-                .child(buttons(vec![
+                .child(parts::sheet_actions(th).children(vec![
                     theme::button(th, "publish-open", "Open on GitHub", Tone::Quiet).on_press_tx(
                         move |s: &mut State, tx: &mut Tx| {
                             let _ = tx.open_url(&open);
@@ -308,7 +299,7 @@ fn publish(s: &State, th: &Theme) -> Option<El> {
             .child(under)
             .child(visibility)
             .children(error_line(th, "publish-error", dialog.error.as_ref()))
-            .child(buttons(vec![
+            .child(parts::sheet_actions(th).children(vec![
                 theme::button_keys(th, "publish-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
                     .on_press(State::close_new_publish),
                 go,

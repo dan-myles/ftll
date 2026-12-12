@@ -293,7 +293,7 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
     let compact = width > 0.0 && width < TWO_ROWS;
     // A run adds the stop disc; the meter steps aside sooner.
     let roomy = |at: f32| width <= 0.0 || width >= at + if s.running() { 40.0 } else { 0.0 };
-    let model_chip = picker_chip(th, "model-chip", model_label.clone(), th.ink2)
+    let model_chip = picker_chip(th, "model-chip", model_label.clone(), th.ink)
         .label(format!("Model: {model_label} ({}Shift+M)", mod_key()))
         .help(format!("Model, {}Shift+M", mod_key()))
         // The model's name gives way last: never to less than a short name, nor wider than its own.
@@ -318,6 +318,7 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         .child(super::attachments::attach_button(th))
         // N2: dictation, through the host's speech.
         .children(crate::speech::dictate_button(s, th))
+        .child(parts::separator(th))
         .child(model_chip);
     if model.is_some_and(|m| !m.variants.is_empty()) && (compact || roomy(600.0)) {
         let effort = thread
@@ -371,12 +372,7 @@ pub fn toolbar(s: &State, th: &Theme) -> El {
         );
     }
     let bar = bar.child(send_buttons(s, th));
-    let toolbar = col()
-        .key("composer-toolbar")
-        .w_full()
-        .px(space::X2)
-        .pb(space::X2)
-        .gap(space::X1);
+    let toolbar = parts::console_controls(th, col().key("composer-toolbar").w_full().gap(space::X1));
     toolbar.children(above).child(bar)
 }
 
@@ -408,7 +404,7 @@ fn send_buttons(s: &State, th: &Theme) -> El {
     }
     row().gap(space::X1 + 2.0).center_y().child(send).child(
         // Motion (A1): stop arrives beside send when a run starts, and leaves when it ends.
-        motion::enter(parts::send_button(th, true, false))
+        motion::enter(parts::stop(th, s.composer.width >= size::MEASURE_MIN))
             .key("stop")
             .help("Stop the run")
             .on_press(|s: &mut State| s.stop()),

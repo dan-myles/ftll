@@ -438,11 +438,7 @@ pub(crate) fn hook_prompt(
                 ),
         )
         .child(
-            row()
-                .w_full()
-                .gap(space::X2)
-                .center_y()
-                .pt(space::X2)
+            parts::sheet_actions(th)
                 .children(open_thread)
                 .child(button(HookChoice::Skip, "git-hook-skip", Tone::Quiet))
                 .child(el().grow(1.0))
@@ -466,7 +462,7 @@ fn sheet(s: &State, th: &Theme) -> El {
         let title = if sheet.hooks.is_some() {
             "Run Git hooks for this push?"
         } else {
-            sheet.action.label()
+            actions::label(sheet.action)
         };
         let writing = sheet.writing;
         let hint = if writing { "Writing" } else { "" };
@@ -493,7 +489,7 @@ fn sheet(s: &State, th: &Theme) -> El {
                 (None, State::close_sheet),
                 |s, choice| s.submit_sheet(Some(choice)),
             ));
-            return glass::float(
+            return glass::sheet(
                 th,
                 el().key(SHEET_GLASS)
                     .on_mount(|s: &mut State, _: &mut Tx| admit_sheet(s)),
@@ -615,11 +611,7 @@ fn sheet(s: &State, th: &Theme) -> El {
             again.on_press(|s: &mut State| s.write_again())
         };
         body = body.child(
-            row()
-                .w_full()
-                .pt(space::X2)
-                .gap(space::X2)
-                .center_y()
+            parts::sheet_actions(th)
                 .children((sheet.action != ftll_protocol::git::GitAction::Push).then_some(again))
                 .child(el().grow(1.0))
                 .child(
@@ -628,7 +620,7 @@ fn sheet(s: &State, th: &Theme) -> El {
                 )
                 .child(run),
         );
-        glass::float(
+        glass::sheet(
             th,
             el().key(SHEET_GLASS)
                 .on_mount(|s: &mut State, _: &mut Tx| admit_sheet(s)),
@@ -751,11 +743,7 @@ fn work(s: &State, th: &Theme) -> El {
             Look::Disabled
         };
         body = body.child(
-            row()
-                .w_full()
-                .pt(space::X2)
-                .gap(space::X2)
-                .justify_end()
+            parts::sheet_actions(th)
                 .child(
                     theme::button_keys(th, "work-on-pr-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
                         .on_press(|s: &mut State| s.close_work_on_pr()),
@@ -769,7 +757,7 @@ fn work(s: &State, th: &Theme) -> El {
                         .on_press(|s: &mut State| s.work_on_pr()),
                 ),
         );
-        glass::float(
+        glass::sheet(
             th,
             el().key(WORK_GLASS)
                 .on_mount(|s: &mut State, _: &mut Tx| admit_work(s)),

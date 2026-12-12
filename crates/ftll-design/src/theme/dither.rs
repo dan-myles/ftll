@@ -163,7 +163,7 @@ impl Spec {
         Spec {
             samples,
             value: load.len().clamp(1, mark::SAMPLES) as f32,
-            ..Spec::new(Mode::Bars, th.ink3, th.ink)
+            ..Spec::new(Mode::Bars, th.live, th.live)
         }
     }
 

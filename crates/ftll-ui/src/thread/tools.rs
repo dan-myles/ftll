@@ -217,24 +217,17 @@ pub fn line_row(
         .key(format!("line-{}", item.id))
         .w_full()
         .h(size::TOOL_LINE)
-        .px(space::X1)
-        .ml(-space::X1)
+        .px(space::X2)
+        .fill(th.panel)
         .gap(space::X2)
         .center_y()
         .radius(radius::CHIP)
         .child(lead(th, item, status))
-        .child(
-            text::line(
-                th,
-                verb.to_owned(),
-                if status == Status::Waiting {
-                    text::UI_STRONG
-                } else {
-                    text::UI
-                },
-            )
-            .color(if active { th.ink } else { th.ink2 }),
-        )
+        .child(text::line(th, verb.to_owned(), text::UI_STRONG).color(if active {
+            th.status(status)
+        } else {
+            th.ink2
+        }))
         // The target follows its verb as one line: what, then on what, in mono.
         .child(
             text::clipped(th, detail.to_owned(), text::CODE)
@@ -243,7 +236,7 @@ pub fn line_row(
                 .shrink(),
         )
         .child(rune::el().grow(1.0))
-        .children(duration(item).map(|d| text::line(th, d, text::FIGURE).color(th.ink3)));
+        .children(duration(item).map(|d| text::line(th, d, text::CODE).color(th.ink3)));
     if let Some(key) = toggle {
         line = motion::hover(
             line.role("button")

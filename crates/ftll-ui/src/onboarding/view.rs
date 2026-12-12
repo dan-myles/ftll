@@ -1,22 +1,16 @@
-//! How onboarding looks: one flat window. On the left, a panel printed with the theme's
-//! photograph (the Pillars of Creation in dark, Sounion in light), as the app's own sidebar is;
-//! the welcome opens it wide with the FTLL mark resolving over it, and from the first step it is
-//! a sidebar holding the ledger: each step, and once settled, the fact it settled. On the right,
-//! the step on the plain ground: a label, a title, a sentence or two, what the step shows, and
-//! one foot row (the filled action with ↵, Back with esc, Skip with ⌘. where it is safe).
-//!
-//! Dither never lies under text: the photograph's rows lay their wash, the step's side is plain.
-//! Nothing moves at rest: the mark's resolve and the panel's glide run on the display's clock and
-//! stop; live dither steps at 12 fps only while a command runs.
+//! The welcome and last step show the lake at full height. The steps between
+//! them share a narrow column of completed and remaining work.
+//! A mark resolves once, the panel glides to its new width and the sweep
+//! runs only during a command. Reduce Motion keeps those cues still.
 
-use ftll_design::theme::{backdrop, logo, mark as ftll_mark};
+use ftll_design::theme::{mark as ftll_mark, station};
 use ftll_protocol::executor::{self, PINNED};
 use ftll_protocol::setup::{Check, Fix, Found, Step, Verdict};
 use rune::{El, Tx, col, el, row};
 
 use super::{Tools, count, executor_running, machine};
 use crate::app::State;
-use crate::theme::dither::{self, Spec, id};
+use crate::theme::dither::{self, id};
 use crate::theme::parts::{self, Button, Keys, Look, Tone};
 use crate::theme::{self, Status, Theme, glass, motion, radius, size, space, text};
 
@@ -76,24 +70,14 @@ pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
         .child(crate::machines::dialogs::view(s, th))
 }
 
-/// The photograph panel. Its picture is printed once at the wide width and clipped, so the glide
-/// between widths re-renders nothing.
+/// The illustration is cached at its source size and clipped by the moving panel.
 fn panel(s: &State, th: &Theme, panel_w: f32, (w, h): (f32, f32)) -> El {
     let ob = &s.onboarding;
-    let b = backdrop::Backdrop::Default;
-    let picture = backdrop::view(b, s.appearance.look.frost, th, wide(w), h);
-    // The wash is solved from the base theme, as the sidebar's is (#38).
-    let glass_th = th.on_glass();
-    let glass_th = match backdrop::row_wash(b, th) {
-        Some(wash) => glass_th.with_row_ground(wash),
-        None => glass_th,
-    };
-    let gt = &glass_th;
-    let (fade, inner) = match ob.step {
-        Step::Welcome | Step::Done => (None, mark_over(th, h, ob.step == Step::Done)),
-        // The ledger sits on one sheet from the wordmark down, its top fading into the picture,
-        // as the app's sidebar list does.
-        _ => (theme::sheet_fade(gt, size::BAR), ledger(s, gt)),
+    let cover = matches!(ob.step, Step::Welcome | Step::Done);
+    let inner = if cover {
+        mark_over(th, h, ob.step == Step::Done)
+    } else {
+        ledger(s, th)
     };
     col()
         .key("onboarding-panel")
@@ -103,23 +87,20 @@ fn panel(s: &State, th: &Theme, panel_w: f32, (w, h): (f32, f32)) -> El {
         .fill(th.panel)
         .border_sides(glass::RIGHT, th.line)
         .motion(motion::GLIDE)
-        .child(picture)
-        .children(fade)
+        .children(cover.then(|| station::cover(th, wide(w), h)))
         .child(row().window_drag().w_full().h(size::BAR))
         .child(inner)
 }
 
-/// The mark, resolving out of Bayer noise over the picture where its Haze has faded to the
-/// ground: 1.1 s on the display's clock, then still. The last step shows it settled.
+/// The mark resolves once. The last step shows it settled.
 fn mark_over(th: &Theme, h: f32, settled: bool) -> El {
     let px = ftll_mark::BAND;
     let (mw, mh) = ftll_mark::size(px);
     let reveal = if settled { 0.0 } else { motion::MARK_REVEAL };
-    // Signed in the lower left, like a plate under a print, where the Haze has faded it to ground,
-    // on the centre line of the foot hint across the window.
+    // Keep the mark level with the foot hint across the window.
     let top = h - FOOT_CENTRE - mh / 2.0 - size::BAR;
     col().w_full().grow(1.0).child(
-        dither::slot(th, SLOT_MARK, Spec::mark(th, px, reveal))
+        dither::slot(th, SLOT_MARK, station::signature(th, px, reveal))
             .key("onboarding-mark")
             .role("img")
             .label("FTLL")
@@ -161,7 +142,7 @@ fn ledger(s: &State, th: &Theme) -> El {
         };
         let mark = if current && status == Status::Waiting {
             // The current step waits on nobody but the user: a still ink mark, not the amber one.
-            parts::mark_in(Status::Running, th.ink)
+            parts::mark_in(Status::Running, th.action)
         } else {
             parts::mark(th, status)
         };
@@ -197,7 +178,7 @@ fn ledger(s: &State, th: &Theme) -> El {
                         motion::swap(&key, t, line)
                     })),
             )
-            .child(el().w(size::MARK).center().child(mark));
+            .children((status != Status::Idle).then(|| el().w(size::MARK).center().child(mark)));
         // Motion (A1): the lit row is one shape that moves down the ledger as the steps go.
         if current {
             r.child(
@@ -223,11 +204,9 @@ fn ledger(s: &State, th: &Theme) -> El {
             .grow(1.0)
             .px(space::X3)
             .child(
-                row()
-                    .px(space::X4)
-                    .pt(space::X2)
-                    .pb(space::X6)
-                    .child(logo::brand(th, 18.0)),
+                station::masthead(th, true)
+                    .clip_rounded(radius::CONTROL)
+                    .mb(space::X3),
             )
             .child(
                 col()
@@ -344,14 +323,14 @@ fn welcome(s: &State, th: &Theme, room: f32) -> El {
     let copy = col()
         .key("welcome")
         .w_full()
-        .max_w(COLUMN - 80.0)
+        .max_w(size::GREETING)
         .gap(space::X5)
-        .child(text::para(th, "Your coding agents, on every machine you own", text::HERO).color(th.ink))
+        .child(text::para(th, "Your agents, wherever they run.", text::HERO).color(th.ink))
         .child(
             text::para(
                 th,
                 format!(
-                    "FTLL runs OpenCode on {} and on any machine you add, and keeps every thread in one fast list. Setting up takes about two minutes.",
+                    "Start with OpenCode on {}. Add other machines whenever you like. FTLL keeps every thread here.",
                     this_mac(&name)
                 ),
                 text::READ,
@@ -398,7 +377,7 @@ fn foot_hint(th: &Theme) -> El {
         .gap(space::X2)
         .center_y()
         .child(parts::key_cap(th, Keys::Text("⌘,")))
-        .child(text::line(th, "Settings can run this again", text::UI).color(th.ink3))
+        .child(text::line(th, "You can repeat setup in Settings.", text::UI).color(th.ink3))
 }
 
 /// The step's side padding: generous, and less in a narrow window.

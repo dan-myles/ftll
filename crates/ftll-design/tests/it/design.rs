@@ -167,7 +167,12 @@ fn text_is_legible_on_every_ground() {
         let th = theme(dark);
         for (role, fg, bg) in [
             ("primary button", th.on_action, th.action),
-            ("Inbox count", th.on_signal, th.signal),
+            ("Inbox count", th.on_signal, th.signal_mark),
+            (
+                "waiting words",
+                th.signal,
+                ftll_design::theme::over(th.select, th.panel),
+            ),
             ("message", th.ink, th.bubble),
             ("selection", th.ink, ftll_design::theme::over(th.select, th.panel)),
             ("active label", th.live, th.raised),
@@ -176,6 +181,11 @@ fn text_is_legible_on_every_ground() {
             if ratio < contrast::WCAG_TEXT {
                 fails.push(format!("{role} (dark={dark}): {ratio:.2}"));
             }
+        }
+        let selected = ftll_design::theme::over(th.select, th.panel);
+        let mark = contrast::ratio(th.signal_mark, selected);
+        if mark < contrast::WCAG_MARK {
+            fails.push(format!("waiting mark (dark={dark}): {mark:.2}"));
         }
         for m in contrast::table(&theme(dark)) {
             println!(

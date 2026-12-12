@@ -91,11 +91,20 @@ pub fn view(s: &State, th: &Theme, project: &ProjectId) -> El {
         .w_full()
         .px(space::X4)
         .pt(space::X5)
-        .pb(space::X2)
+        .pb(space::X4)
         .gap(space::X2)
-        .child(text::line(th, "Goal", text::FIGURE).color(th.ink3))
+        .border_sides(glass::BOTTOM, th.line)
+        .child(
+            row()
+                .gap(space::X2)
+                .center_y()
+                .child(parts::dish(th.action))
+                .child(text::line(th, "Goal", text::SECTION).color(th.ink2)),
+        )
         .child(match goal {
-            Some(goal) => text::para(th, goal, text::READ).key("hub-goal").color(th.ink),
+            Some(goal) => text::para(th, goal, text::READ_STRONG)
+                .key("hub-goal")
+                .color(th.ink),
             None => text::para(
                 th,
                 "No goal yet. Tell the orchestrator what this project is working toward.",

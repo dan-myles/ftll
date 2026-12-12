@@ -69,7 +69,7 @@ pub fn section_header(th: &Theme, key: &str, name: &str, _count: usize) -> El {
         .child(rune::el().grow(1.0))
 }
 
-/// A group's header: Synara's, a quiet line of text.
+/// Height of the project heading above each group.
 pub const HEADER: f32 = 28.0;
 
 /// A group's header. By project it is a row of its own, a step stronger than its threads: the
@@ -169,8 +169,8 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
         th.hover,
     )
     .on_press(move |s: &mut State| s.toggle_collapsed(toggle.clone()))
-    // Synara's time headers, saying the project: quiet text, the rows straight beneath.
-    .child(text::clipped(th, title, text::FIGURE).color(th.ink3).shrink())
+    .child(icon::small(&icon::FOLDER, th.ink3))
+    .child(text::clipped(th, title, text::UI_STRONG).color(th.ink2).shrink())
     .child(rune::el().grow(1.0))
     .child(counts);
     let actions = row()
@@ -221,7 +221,7 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
 }
 
 /// How many rows an open fold shows before it scrolls.
-const FOLD_ROWS: f32 = 6.0;
+const FOLD_ROWS: usize = 6;
 
 /// A quiet fold at the very end of the list, across every project: Snoozed or Settled, with its
 /// `count` of threads. Open, its threads scroll past [`FOLD_ROWS`], and only the rows in view are
@@ -278,6 +278,10 @@ fn fold_rows(s: &State, th: &Theme, fold: Fold, slug: &str, count: usize) -> El 
     let theme = *th;
     let version = list::index(s).version;
     let selected = s.selected.as_ref().map(|id| format!("row-fold-{id}"));
+    let height = (0..count.min(FOLD_ROWS))
+        .filter_map(|i| folded(s, fold, i))
+        .map(|thread| threads::row_height(s, thread))
+        .sum();
     let rows = col()
         .key(format!("fold-{slug}-list"))
         .w_full()
@@ -306,7 +310,7 @@ fn fold_rows(s: &State, th: &Theme, fold: Fold, slug: &str, count: usize) -> El 
     col()
         .key(format!("fold-{slug}-rows"))
         .w_full()
-        .max_h(FOLD_ROWS * size::THREAD_TWO)
+        .max_h(height)
         .scroll(ScrollSpec { stick_bottom: false })
         // Rows fade at the foot, as the list's do, so a fold with more below reads as scrolling.
         .clip_fade(0.0, 0.0, 0.0, space::X6)

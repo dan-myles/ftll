@@ -51,7 +51,7 @@ pub enum Surface {
     Toast,
     /// Palette, menus, pickers, dialogs: they come and go.
     Float,
-    /// A float drawn solid, without blur: a submenu beside its parent's glass.
+    /// A sheet or submenu drawn solid, without blur.
     SolidFloat,
 }
 
@@ -170,9 +170,15 @@ pub fn toast(th: &Theme, e: El) -> El {
     floating(th, e, Surface::Toast, radius::CARD)
 }
 
-/// The palette, dialogs.
+/// The command palette.
 pub fn float(th: &Theme, e: El) -> El {
     floating(th, e, Surface::Float, radius::FLOAT)
+}
+
+/// A modal sheet over a scrim. Keep its fields on a uniform ground even
+/// above a high-contrast message, image or patch.
+pub fn sheet(th: &Theme, e: El) -> El {
+    floating(th, e, Surface::SolidFloat, radius::FLOAT)
 }
 
 /// Menus and pickers.

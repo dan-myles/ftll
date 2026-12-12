@@ -233,7 +233,7 @@ struct Bar {
 /// The thread's bar: the title, its project, its state when it has one, and icon buttons for
 /// the tool filter and Find. A drag region, a hairline below.
 fn bar(th: &Theme, b: Bar) -> El {
-    let natural = rune::text::measure(&b.title, &[], th.text(text::UI_STRONG), None).0;
+    let natural = rune::text::measure(&b.title, &[], th.text(text::READ_STRONG), None).0;
     let has_title = !b.title.is_empty();
     let filtered = b.mode != ToolVisibility::All;
     let row_el = row()
@@ -246,6 +246,17 @@ fn bar(th: &Theme, b: Bar) -> El {
         .gap(space::X2)
         .center_y();
     if b.bare { row_el } else { glass::bar(th, row_el) }
+        .children(b.project.map(|name| {
+            row()
+                .key("thread-project")
+                .gap(space::X2)
+                .center_y()
+                .shrink()
+                .min_w(0.0)
+                .child(icon::small(&icon::FOLDER, th.ink3))
+                .child(text::clipped(th, name, text::UI).color(th.ink2).shrink())
+                .children(has_title.then(|| icon::small(&icon::CHEVRON_RIGHT, th.ink3)))
+        }))
         // With the sidebar closed the open tab names the thread, so the bar doesn't repeat it.
         .children(has_title.then(|| {
             // Motion (A1): opening another thread names it at once (a fade would only delay it);
@@ -264,7 +275,7 @@ fn bar(th: &Theme, b: Bar) -> El {
                             .child(theme::motion::swap(
                                 "thread-title-words",
                                 &b.title,
-                                text::clipped(th, b.title.clone(), text::UI_STRONG)
+                                text::clipped(th, b.title.clone(), text::READ_STRONG)
                                     .color(th.ink)
                                     .shrink(),
                             )),
@@ -299,21 +310,13 @@ fn bar(th: &Theme, b: Bar) -> El {
                 }
             })
         }))
-        .children(b.project.map(|name| {
-            row()
-                .key("thread-project")
-                .ml(if has_title { space::X2 } else { 0.0 })
-                .gap(space::X1 + 2.0)
-                .center_y()
-                .child(icon::small(&icon::FOLDER, th.ink3))
-                .child(text::line(th, name, text::UI).color(th.ink3))
-        }))
         // git: where the thread works and its branch. The composer hosts these once it has a toolbar.
         .children(
             b.git
                 .as_ref()
                 .map(|g| crate::git::workspace::control(th, g).ml(space::X2)),
         )
+        .child(el().grow(1.0))
         .children(b.label.map(|(status, label)| {
             row()
                 .key("thread-state")
@@ -321,9 +324,9 @@ fn bar(th: &Theme, b: Bar) -> El {
                 .gap(space::X2)
                 .center_y()
                 .child(parts::mark(th, status))
-                .child(text::line(th, label, text::UI).color(match status {
+                .child(text::line(th, label, text::UI_STRONG).color(match status {
                     theme::Status::Waiting => th.signal,
-                    _ => th.ink2,
+                    _ => th.status(status),
                 }))
         }))
         // Resume at reset (U6): neutral, a dotted ring.
@@ -350,7 +353,6 @@ fn bar(th: &Theme, b: Bar) -> El {
                         .child(text::line(th, label, text::UI).color(th.signal))
                 }),
         )
-        .child(el().grow(1.0))
         // Projects and scripts: the repository's scripts and their ports.
         .children(
             b.scripts
@@ -527,18 +529,22 @@ fn live(s: &State, th: &Theme) -> Option<El> {
         row()
             .key("live")
             .w_full()
-            .pt(space::X4)
-            .h(size::TOOL_LINE + space::X4)
+            .pt(space::X3)
+            .pb(space::X3)
+            .h(size::TOOL_LINE + space::X6)
             .center_y()
-            // Motion (A1): writing and thinking cross-fade as the agent moves between them.
+            .gap(space::X2)
+            .child(parts::dish(th.live))
             .child(theme::motion::swap(
                 "live-strip",
                 writing,
-                if writing {
-                    parts::running(th, dither::id::HOST, s.appearance.pacer.tick(), "Writing")
-                } else {
-                    parts::thinking(th, dither::id::HOST, s.appearance.pacer.tick(), th.ink2)
-                },
+                text::line(th, if writing { "Writing" } else { "Working" }, text::UI_STRONG).color(th.live),
+            ))
+            .child(parts::thinking(
+                th,
+                dither::id::HOST,
+                s.appearance.pacer.tick(),
+                th.live,
             )),
     )
 }

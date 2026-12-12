@@ -527,7 +527,7 @@ impl State {
 
 /// The composer card: the queue, attachments, the field and its toolbar, with popovers above it.
 pub fn view(s: &State, th: &Theme) -> El {
-    let card = glass::card_at(
+    let card = theme::parts::console(
         th,
         col().key("composer").w_full().max_w(size::MEASURE).on_layout(
             |s: &mut State, [_, _, width, _]: [f32; 4]| {
@@ -536,7 +536,6 @@ pub fn view(s: &State, th: &Theme) -> El {
                 }
             },
         ),
-        radius::FLOAT,
     )
     .children(queue::view(s, th))
     // Usage limits (U6)

@@ -58,6 +58,8 @@ fn list(s: &State, th: &Theme) -> El {
     let head = col()
         .key("issues-list-head")
         .w_full()
+        .mb(space::X2)
+        .border_sides(glass::BOTTOM, th.line)
         .px(space::X4)
         .pt(space::X4)
         .pb(space::X3)
@@ -129,7 +131,7 @@ fn list(s: &State, th: &Theme) -> El {
                 .focusable(true)
                 .hit();
                 let line = if i.number == Some(number) {
-                    line.fill(th.select)
+                    line.fill(th.select).border(1.0, th.line_strong)
                 } else {
                     motion::hover(line, th.hover)
                 };
@@ -238,7 +240,7 @@ fn header(s: &State, th: &Theme) -> El {
                 .grow(1.0)
                 .shrink(),
         )
-        .child(text::line(th, format!("#{}", r.number), text::TITLE).color(th.ink3))
+        .child(text::line(th, format!("#{}", r.number), text::CODE).color(th.ink2))
         .child(
             parts::icon_button(th, &icon::EXTERNAL_LINK, "Open on GitHub")
                 .key("issues-open-github")

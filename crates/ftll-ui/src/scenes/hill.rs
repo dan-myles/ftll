@@ -38,7 +38,7 @@ fn thread(id: &str, project: &str, title: &str, status: ThreadStatus, shelf: She
         project: project.into(),
         title: title.into(),
         backend: "opencode".into(),
-        model: Some("anthropic/claude-sonnet-4-5".into()),
+        model: Some("opencode/big-pickle".into()),
         status,
         created_at: 0,
         updated_at: T0 - at * 60_000,

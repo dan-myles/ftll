@@ -2,7 +2,11 @@
 //! before any of the file's contents leave this device.
 
 use crate::State;
-use crate::theme::{self, Theme, parts::Tone, radius, size, space, text};
+use crate::theme::{
+    self, Theme,
+    parts::{self, Tone},
+    radius, size, space, text,
+};
 use ftll_client::{Update, session_file::Conversation};
 use ftll_protocol::{Command, LogId, ProjectId, Reply, RequestId, ThreadId, transcript::Role};
 use rune::{El, FileDialogOptions, Tx, col, row};
@@ -283,10 +287,7 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
                 .child(switch),
         )
         .child(text::para(th, hint, text::UI).color(th.ink2));
-    let buttons = row()
-        .w_full()
-        .justify_end()
-        .gap(space::X2)
+    let buttons = parts::sheet_actions(th)
         .child(theme::button(th, "import-cancel", "Cancel", Tone::Quiet).on_press(State::close_organize))
         .child(
             theme::button(th, "import-save", "Import", Tone::Primary)

@@ -936,7 +936,11 @@ pub fn view(s: &State, th: &Theme, key: &'static str) -> El {
     // A selected thread the list doesn't hold names no row, which reveals nothing.
     let selected = s.selected.as_ref().map(|id| format!("row-thread-{id}"));
     // The rows' heights move with the drag's drop line and the rows' second lines.
-    let heights = (index.version, format!("{:?}", s.sidebar.drag), s.sidebar.bare);
+    let heights = (
+        index.version,
+        s.sidebar.drag.as_ref().map(threads::Dragging::position),
+        s.sidebar.bare,
+    );
     col()
         .key(key)
         .w_full()
@@ -1002,10 +1006,10 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
                 s.store.shell.seq,
                 selected,
                 renaming.then(|| s.sidebar.rename.clone()),
-                format!("{:?}", s.sidebar.drag),
+                s.sidebar.drag.as_ref().map(threads::Dragging::position),
                 s.sidebar.clock,
                 s.sidebar.bare,
-                theme::key(th),
+                (theme::key(th), s.appearance.selection, s.appearance.look),
                 // Working section and thread groups (N1): their rows say their project.
                 layout::away_from_project(&s.sidebar, thread),
                 // Motion (A1): lifted while it crosses into Working or out of it.

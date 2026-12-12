@@ -478,11 +478,7 @@ fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
             .child(folder)
             .children(dialog.error.clone().map(|e| failed_line(th, "clone-error", e)))
             .child(
-                row()
-                    .w_full()
-                    .pt(space::X2)
-                    .gap(space::X2)
-                    .justify_end()
+                parts::sheet_actions(th)
                     .child(
                         theme::button_keys(th, "clone-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
                             .on_press(State::close_clone),
@@ -552,14 +548,7 @@ fn clone_progress(th: &Theme, id: &str, job: Option<&ftll_protocol::repo::CloneJ
                 .child(title(th, words)),
         )
         .child(body)
-        .child(
-            row()
-                .w_full()
-                .pt(space::X2)
-                .gap(space::X2)
-                .justify_end()
-                .children(buttons),
-        )
+        .child(parts::sheet_actions(th).children(buttons))
 }
 
 fn change_word(change: ftll_protocol::git::FileChange) -> &'static str {
@@ -585,7 +574,7 @@ fn restore_dialog(s: &State, th: &Theme) -> Option<El> {
                 .child(title(th, "Couldn't restore these files"))
                 .child(failed_line(th, "restore-error", error.clone()))
                 .child(
-                    row().w_full().pt(space::X2).justify_end().child(
+                    parts::sheet_actions(th).child(
                         theme::button_keys(th, "restore-close", "Close", Tone::Secondary, Keys::Text("esc"))
                             .on_press(State::close_restore),
                     ),
@@ -612,7 +601,7 @@ fn restore_dialog(s: &State, th: &Theme) -> Option<El> {
                     .color(th.ink2),
                 )
                 .child(
-                    row().w_full().pt(space::X2).justify_end().child(
+                    parts::sheet_actions(th).child(
                         theme::button_keys(th, "restore-close", "Close", Tone::Secondary, Keys::Text("esc"))
                             .on_press(State::close_restore),
                     ),
@@ -694,11 +683,7 @@ fn restore_dialog(s: &State, th: &Theme) -> Option<El> {
             .children(yours)
             .child(lines)
             .child(
-                row()
-                    .w_full()
-                    .pt(space::X2)
-                    .gap(space::X2)
-                    .justify_end()
+                parts::sheet_actions(th)
                     .child(
                         theme::button_keys(th, "restore-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
                             .on_press(State::close_restore),

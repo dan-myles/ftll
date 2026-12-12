@@ -115,11 +115,7 @@ fn custom_snooze(s: &State, th: &Theme) -> Option<El> {
             .child(examples)
             .children(line)
             .child(
-                row()
-                    .w_full()
-                    .pt(space::X2)
-                    .gap(space::X2)
-                    .justify_end()
+                parts::sheet_actions(th)
                     .child(
                         theme::button_keys(th, "snooze-custom-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
                             .on_press(State::close_organize),
@@ -240,11 +236,7 @@ fn group_dialog(s: &State, th: &Theme) -> Option<El> {
             .child(field)
             .children(error)
             .child(
-                row()
-                    .w_full()
-                    .pt(space::X2)
-                    .gap(space::X2)
-                    .justify_end()
+                parts::sheet_actions(th)
                     .child(
                         theme::button_keys(th, "group-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
                             .on_press(State::close_organize),

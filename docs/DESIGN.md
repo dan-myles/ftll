@@ -185,133 +185,108 @@ tasks, by taking the other statuses' labels away), and finds waiting reviews by 
 | A task open | 8.2 ms | 1.9 to 2.3 ms |
 | Posts | 1.0 ms | 0.5 ms |
 
-## Layout during the Lookout rollout
+## 17. Navigation and setup
 
-## 17. The L frame and the rows (v4)
+The window has a 48 pt title bar. Its left side holds the traffic lights, sidebar toggle,
+history and New thread. Over the conversation, the project comes before the title. Agent
+state stays beside the tools at the far end. Tabs take the title's place with the sidebar
+closed. The alternative frames in the scene catalogue remain available for comparison.
 
-The user, on v3.2: "swarms and threads section and thread section is by project! like synara!
-larger threads as well with branch etc and if a PR is going", "sidebar rail extending to the top
-going across under ftll", then "the siderail should then turn and go UNDER the logo! like
-beautiful design like synara!", "status indicators on the top right ... how synara does the
-sidebar thread handling with TIME! but instead of time we are going to be having PROJECTS", and
-"swarms and threads need some better styling". Each choice below won a blind round.
+The sidebar is 304 pt wide. The default landscape has two compositions, a tall one for
+the first and last setup screens and a wide one for the sidebar and setup steps. Both
+depict the same observatory. Switch day and night with the theme. Use light lettering over
+the ridge in both, and the theme's ink over the strip's open sky. The images are embedded
+and decoded once. The landscape stays still. Off hides the sidebar illustration. Choosing
+another picture uses the existing backdrop renderer and its wash.
 
-**The L** (`Frame::L`, `parts::l_frame`). The icon rail runs down the left and turns into the top
-bar across the window: one solid surface (`well`), no seam. Inside it, under a 12 pt rounded
-corner, the sidebar panel (over the frosted backdrop, §16) and the main column share one inset,
-a hairline along its top and left round the corner, another between the two. Four variants were
-judged: this one won, two separate insets came second, the title row inside the content wasted
-48 pt, and frost on the L itself read as "materials backwards: loud chrome, flat sidebar"
-(`window::{Inset, ChromeMaterial, TitlePlace}` keep the losers for the record).
+Inbox shows the count of unanswered requests. Threads, Search, Machines and Settings sit
+beside it. Collapse the sidebar to keep those five destinations on a 44 pt rail. Swarms
+come first in the list, followed by Threads grouped by project. A plain thread fits its
+title and time on one 36 pt line. For a branch, pull request, remote machine or a state
+that needs explaining, use a 48 pt row. Align times on the right and thread names on the
+left. The last 24 pt fade into the footer as you scroll. Dragging uses the list's
+cached row heights. A drop applies only while the section still has the same threads in
+the same order.
 
-**The top bar.** The traffic lights at (15, 17): the close button on the rail's column (centre
-22), the row on the bar's centre line. Then the sidebar toggle (⌘B), Back and Forward (⌘[ and ⌘],
-through the threads opened in this window), and, over the main column, the open thread's title
-row. With the sidebar closed the panel slides away, the rail stays, and the bar carries the open
-threads as tabs; the title row comes down atop the thread without its title.
+Three rising cyan bars mean the agent is running. A filled square marks an online machine.
+The amber target asks for a decision. Use the darker `signal` for words and `signal_mark`
+for the small target and Inbox count. A red cross means failure. Use heavier type for
+unread titles. Preserve the user's choice of fill, outline or lift for the selected row.
 
-**The rail** holds Inbox (an amber capsule counting what waits on you), Threads, Search, and
-Settings at its foot. Settings opens a sheet (`settings`): Texture, the sidebar backdrop, how
-threads group, and About FTLL. The settings unit grows it into the full screen.
+Onboarding opens with a 48 pt heading, a short explanation and one action. The panel
+narrows to the step list when the user starts. Sign completed steps with a check and the
+result, keep the current row lit and leave future steps unmarked. The list and the welcome
+share the same panel so its width can glide as the page changes.
 
-**The sidebar panel.** The wordmark at its top-left, at the rows' text edge, a new-thread button
-at its right (judged clearer than centred). Then two sections, each headed by a quiet glyph, its
-name in `text::SECTION` (13/600, ink), its count and its actions; a hairline closes Swarms before
-Threads (it beat plain labels, a glyph alone and fold chevrons). Under Threads the projects head
-their rows as Synara's time headers do: the name alone, 12 pt, ink3, the rows straight beneath at
-the same left edge.
+## 18. Workspaces
 
-**Rows** (threads and swarms alike). 48 pt, two lines: the title, and its state mark in the
-trailing slot at the top right (the menu takes it under the pointer); then the second line, the
-pull request (`parts::pr_badge`: the number in its state's colour, open green, merged violet,
-draft quiet, closed red, and a 6 pt checks mark), the worktree, the words for what needs you, the
-machine when it isn't home, and the time at its right end. A row with nothing else keeps its two
-lines with the time alone ("5h"): judged calmer than folding to one line, where the time jumped
-between lines. Swarms read "12 agents · 1 waiting on you", or "3 agents · 7 of 9 steps done" while nothing
-waits (plain words, as H1 has them). Pull requests come from
-`Sidebar::prs`, which only scenes fill until the protocol carries them (G2).
+### Home and Inbox
 
-**The backdrop photographs** (`theme::photo`, `backdrop::{DARK_DEFAULT, LIGHT_DEFAULT}`). The
-user, after a drawn temple and photographs printed in grey were rejected: "need it to be beautiful
-like monocode". The sidebar prints a photograph the way Monocode prints its chat backgrounds (its
-algorithm, MIT, ported natively): 2 by 2 blocks (a point each) through a 4 by 4 Bayer matrix,
-each block the source colour pushed to full brightness or the floor (x0.08 on the dark ground,
-x0.6 on paper), so a vivid picture becomes a glowing pixel print of itself; then Monocode's Haze,
-its overlay about 30% lighter so the picture carries down the sidebar, baked into the alpha over
-the panel. The user picked from a contact sheet of six: the Pillars of Creation (JWST, public
-domain) in dark, Sounion's columns at sunset (rumer279, CC BY 2.0) in light. Settings offers
-Theme default, Space (the generated horizon), each photograph and None. It renders once per theme
-and size and is cached.
+Lead with the number of decisions waiting, the number of agents working or “All quiet”.
+Set New thread beside the headline where it fits. Keep failures separate from decisions.
+Home, the dock and Inbox share the waiting count from the sidebar index. Show up to five
+entries in each group on Home and let the reader open a thread from its row.
 
-The list sits on one sheet of the panel colour (`theme::sheet`, `Theme::row_ground`), from the
-wordmark's row down, its top fading in over 28 pt under the wordmark (`theme::sheet_fade`). Rows
-and headers draw nothing of their own; only the selected row fills (in light the selection is laid
-twice, so it holds over the frosted picture). The sheet's opacity is solved against the hardest
-dot the picture can print at any size (`photo::dots`, every pixel lit and unlit at its row's fade:
-the brightest in dark, the darkest in light), so every ink clears 4.6:1 while the picture shows
-as much as that allows; `backdrop::tests` checks every pixel through it. (design-polish: v4 laid a
-feathered wash per row, which over Sounion broke into a frosted pill per row and header; a blind
-judge preferred the one sheet in both themes.)
+Inbox pairs a list of requests with one reading column. Lead with the project or swarm,
+who asked, where the request came from and when. Bracket the active question in amber.
+Keep the command, edit, or choices visible above the answer controls.
 
-**Sections, revised.** The rule between Swarms and Threads is gone at the user's word; the glyph,
-the 13/600 name and the count stay. The gap from a section's header to its first row is one
-token, `size::SECTION_GAP` (4 pt), Swarms to its first swarm as Threads to its first project, and
-`audit::render::section_gaps` holds it to half a point in every scene.
+### Swarms and Board
 
+Name the swarm and its state in the window bar. Start the overview with the dish, Goal,
+the goal in bold, then the number of agents and how many need a decision. Give the
+overview 23% of the window by default, between 280 and 340 pt. The user can adjust it.
+Use two lines for agents and wakes, with the result or machine on the second line.
+Show the agent’s reply in the same column used by threads. An empty swarm offers one
+Start swarm action and no Wake or Stop.
 
+Board keeps the task and post switch next to the sort order. Wrap the compact filters
+and counts before the list. Keep state and time at the right of each row.
 
-## 18. The swarm page (hub-polish)
+### Pull requests and issues
 
-H1's page for a project's swarm: the Overview column, then the orchestrator's chat. The top bar
-already names the swarm and its state, so the Overview doesn't repeat them.
+Give the list its own search field and filters. Use the detail pane for a wrapping title,
+number, state and actions. Pull requests show the counts and ratio of added and removed
+lines in the same order as a turn's file changes.
 
-- **Overview width.** About a fifth of the window (`hub::overview_width`): the sidebar's 280 at
-  1180, 331 at 1440, at most 340, so the chat keeps the transcript's measure.
-- **Head.** "Goal" in `FIGURE` `ink3`, the goal in `READ` `ink` (a prompt in `ink3` when there
-  is none), then one `FIGURE` `ink2` line of where it stands: "3 agents · 1 waiting on you".
-- **An alert** (paused or stopped) is a `glass::waiting` card under the head: why, in `UI`, and
-  Resume or Dismiss.
-- **Sections** head themselves as the sidebar's Swarms and Threads do: a quiet glyph, the name
-  in `text::SECTION`, the count. Agents (`BOT`), Wakes (`CLOCK`), Session (`SERVER`).
-- **Rows** are `parts::two_line_row`, the sidebar's 48 pt anatomy: the title with its state
-  mark at the right, then a quiet meta line with a figure at its right end. An agent: "working ·
-  this-mac". A wake: what became of it ("handled", "with the orchestrator", "didn't reach it"),
-  or for several events the first of them ("… and 1 more", opening to each on a hairline); the
-  queued wake says "wakes it next … queued". Session: "Turn 12 of 40", then "on this-mac ·
-  model". They are their own alignment family (`audit::render::PANE_ROW_TRACE`).
-- **Never started** (`hub-empty`): the chat's side says "Start a swarm" in `TITLE`, what an
-  orchestrator does in `READ` `ink2` at 440 pt, and one primary Start swarm. The Overview has no
-  Wake or Stop until it runs.
+### Machines and Settings
 
-A blind judge, against Synara, picked this over H1's first page at 1440 live, 1440 paused, the
-empty state, and (after the wake meta was made to clip before its time) at 1180.
+Each machine gets one column in a grid of up to three. A short last row keeps the same
+widths as the first. Show route, backend, configuration and approval above the actions.
+Each load sample covers part of the last hour. Height shows peak runs relative to the
+busiest sample or four runs, whichever is larger. Keep the cyan pattern visible at the
+peak. A machine with no samples gets only the baseline.
 
-## 19. The transcript's rhythm and the home (transcript-home)
+Settings groups destinations in a second column with search at the top. Use a rule below
+each section name and lighter rules between settings. Keep the explanation beside the
+control when it fits. Let the control wrap below the explanation when space runs out.
 
-**Rhythm.** A conversation reads as exchanges, not one column: a turn starts 40 pt clear of the
-one before it (`thread::TURN_GAP`, above your message), the answer starts 20 pt under your
-message, and inside an answer its parts keep the 16 pt row gap (tool lines 0, settled requests
-4). The space sits on top of the lower row, as §11.2's anchoring fix needs. "Edit from here"
-under your message is there when the message is under the pointer (`group_opacity`), not on
-every message at rest. The "Worked for 6m 34s ›" fold over a hairline stays as Synara has it.
+### Sheets and dialogs
 
-**Home** (`crate::home`, scene `home`): what the content area shows with no thread open, and
-behind ⌘K. No card and no own bar in the L frame (its top bar holds the window).
+Use `glass::sheet` over a scrim for a modal sheet. Its fill is opaque so fields always
+sit on a uniform ground, even over a patch or image. Put the action in the title, with a
+brief consequence or destination below. Keep the final actions together below a rule
+using `parts::sheet_actions`. Leave Cancel on the left of the commit action. For a
+destructive confirmation, spell out the verb and keep Escape bound to Cancel.
+The palette, menus and pickers can blur. Menus and pickers use the smaller card radius.
 
-- A headline of where things stand in `TITLE`: "2 waiting on you", "2 agents working" or "All
-  quiet"; under it in `READ` `ink2` the rest ("2 agents working · on studio", or "12 threads in
-  3 projects"); then the one primary, New thread (⌘N).
-- Then, as the sidebar heads its sections (`parts::pane_heading`), Waiting on you (`INBOX`),
-  Running (`SERVER`), Failed (`X`) and Recent (`CLOCK`), each up to five `parts::two_line_row`s.
-  Only an approval or an answer, or a swarm with an agent asking or its brake tripped, waits on
-  you; a failed thread has its own group. One number counts it
-  (`sidebar::list::waiting_on_you`, from the list's cached index): the rail's badge, the dock's
-  badge and the home's headline all show it, and Waiting on you lists those swarms and threads.
-  Once H4's decision queue is in the store, that count and the list read its entries, one
-  source. Each row has the title and
-  its mark, then the project and what it needs or where it works, the time at the right. A row
-  opens its thread; past five, "N more in the sidebar".
-- With no project yet: "Start with a project", one sentence, Choose folder….
+## 19. Turns and the composer
+
+A new exchange starts 40 pt below the previous turn. Right-align the user's words on
+a tinted surface with one tight corner. Keep the words selectable and wrap long lines.
+Show Edit from here on hover. Leave 20 pt before the reply and 16 pt between its parts.
+Adjacent tool calls share an edge. The space belongs to the lower row so a growing row
+above the viewport leaves the reader's position alone.
+
+The dish identifies agent activity. At the end of a streaming reply, pair it with the
+current action and the live sweep. A finished turn keeps the dish beside its elapsed time
+and the disclosure for the work. File changes share one list. Lead with the basename and
+give the folder less emphasis. Show exact signed counts beside eight cells showing their
+proportions. Keep at least one cell for each kind of change present.
+
+The message field and its controls share a single outline. Group attachments and dictation
+before the model, effort, host and access controls. Send becomes Queue or Steer during a
+run. A separate Stop control remains available then. On narrow panels the toolbar wraps.
 
 ## 20. The motion language (A1)
 

@@ -1,8 +1,8 @@
 //! A modal question with Cancel and one destructive answer: `Float` glass over the scrim.
 
-use rune::{El, Tx, col, el, row};
+use rune::{El, Tx, col, el};
 
-use crate::theme::parts::{Keys, Tone};
+use crate::theme::parts::{self, Keys, Tone};
 use crate::theme::{self, Theme, glass, size, space, text};
 
 /// The question a [`confirm`] asks, while one is asked.
@@ -27,7 +27,7 @@ pub fn confirm<S: 'static>(
 ) -> El {
     let panel = question.map(|q| {
         let no = q.no;
-        glass::float(
+        glass::sheet(
             th,
             el().key(glass_key.to_owned())
                 .on_mount(move |s: &mut S, _: &mut Tx| mounted(s)),
@@ -44,11 +44,7 @@ pub fn confirm<S: 'static>(
                 .child(text::para(th, q.title, text::TITLE).color(th.ink))
                 .child(text::para(th, q.body, text::READ).color(th.ink2))
                 .child(
-                    row()
-                        .w_full()
-                        .pt(space::X3)
-                        .gap(space::X2)
-                        .justify_end()
+                    parts::sheet_actions(th)
                         .child(
                             theme::button_keys(
                                 th,
@@ -84,7 +80,7 @@ pub fn sheet<S: 'static>(
     mounted: fn(&mut S),
 ) -> El {
     let panel = content.map(|content| {
-        glass::float(
+        glass::sheet(
             th,
             el().key(glass_key.to_owned())
                 .on_mount(move |s: &mut S, _: &mut Tx| mounted(s)),

@@ -61,23 +61,21 @@ pub fn view(s: &State, th: &Theme, view: &ThreadView, index: usize) -> El {
     match &item.body {
         TurnItemBody::UserMessage { text: body, .. } => {
             let current = s.transcript.find.as_ref().and_then(|f| f.current_item()) == Some(&item.id);
-            // Your words on a quiet fill, no edge: the one filled shape in the transcript.
-            let mut bubble = col()
-                .key(format!("bubble-{}", item.id))
-                .max_w(USER_MESSAGE_MAX)
-                .shrink()
-                .px(space::X4)
-                .py(space::X2 + space::X1)
-                .radius(radius::CARD)
-                .fill(th.bubble)
-                .child(
-                    // A pasted hash, URL or log line with no break opportunity breaks anywhere
-                    // rather than running out of the bubble.
-                    text::para(th, body.clone(), text::READ)
-                        .color(th.ink)
-                        .wrap_anywhere()
-                        .selectable(true),
-                );
+            let mut bubble = parts::message(
+                th,
+                col()
+                    .key(format!("bubble-{}", item.id))
+                    .max_w(USER_MESSAGE_MAX)
+                    .shrink(),
+            )
+            .child(
+                // A pasted hash, URL or log line with no break opportunity breaks anywhere
+                // rather than running out of the bubble.
+                text::para(th, body.clone(), text::READ)
+                    .color(th.ink)
+                    .wrap_anywhere()
+                    .selectable(true),
+            );
             if marks(s, item).is_some() {
                 bubble = bubble.border(if current { 2.0 } else { 1.0 }, th.ink);
             }
@@ -439,10 +437,16 @@ pub fn head_label(run: &Run) -> String {
 pub fn turn_head(th: &Theme, run: &Run, open: bool) -> El {
     let key = super::timeline::turn_key(&run.id);
     let label = head_label(run);
-    col()
+    let ink = match run.status {
+        RunStatus::Failed => th.fail,
+        RunStatus::Interrupted => th.ink3,
+        _ => th.action,
+    };
+    row()
         .key(format!("head-{}", run.id))
         .w_full()
-        .gap(space::X2)
+        .center_y()
+        .gap(space::X3)
         .child(
             motion::hover(
                 row()
@@ -455,16 +459,22 @@ pub fn turn_head(th: &Theme, run: &Run, open: bool) -> El {
                     .h(size::TOOL_LINE)
                     .px(space::X1)
                     .ml(-space::X1)
-                    .gap(space::X1)
+                    .gap(space::X2)
                     .center_y()
                     .radius(radius::CHIP),
                 th.hover,
             )
-            .child(text::line(th, label, text::UI).color(th.ink3))
+            .child(parts::dish(ink))
+            .child(text::line(th, label, text::UI_STRONG).color(th.ink2))
             .child(chevron(th, open))
-            .on_press(move |s: &mut State| s.toggle(&key)),
+            .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                // Expanding the work should keep its disclosure under the pointer,
+                // even if the transcript was following the newest reply.
+                tx.keep_on_screen(format!("toggle-{key}"));
+                s.toggle(&key);
+            }),
         )
-        .child(parts::hairline(th))
+        .child(el().grow(1.0).h(1.0).fill(th.line))
 }
 
 /// Under a finished run's reply: Copy, Fork from here when the thread can fork, and the run's

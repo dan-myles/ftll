@@ -208,8 +208,9 @@ fn bars(px: vec2<f32>, size_px: vec2<f32>) -> vec4<f32> {
     let from_bottom = rows - 1.0 - cell.y;
     let b = bayer8(vec2<u32>(cell));
     if from_bottom < floor(v * rows + 0.5) {
-        let dens = 0.30 + 0.70 * v;
-        if b < dens { return out(select(p.c1.rgb, p.c2.rgb, v > 0.85), p.c1.a); }
+        // Keep a visible weave even at full load. Height carries the value.
+        let dens = 0.30 + 0.50 * v;
+        if b < dens { return out(p.c1.rgb, p.c1.a); }
         return vec4<f32>(0.0);
     }
     if from_bottom < 1.0 && b < 0.5 { return out(p.c1.rgb, p.c1.a * 0.35); }

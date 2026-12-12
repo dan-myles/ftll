@@ -57,15 +57,6 @@ fn title(th: &Theme, words: impl Into<String>) -> El {
     text::para(th, words, text::TITLE).color(th.ink)
 }
 
-fn buttons(children: Vec<El>) -> El {
-    row()
-        .w_full()
-        .pt(space::X2)
-        .gap(space::X2)
-        .justify_end()
-        .children(children)
-}
-
 fn pair(s: &State, th: &Theme) -> Option<El> {
     let pair = s.machines.pair.as_ref()?;
     let app = pair.role == Role::Client;
@@ -130,7 +121,7 @@ fn pair(s: &State, th: &Theme) -> Option<El> {
                                 })),
                         ),
                 )
-                .child(buttons(vec![
+                .child(parts::sheet_actions(th).children(vec![
                     theme::button(
                         th,
                         "pair-copy",
@@ -159,7 +150,7 @@ fn pair(s: &State, th: &Theme) -> Option<El> {
                             .shrink(),
                     ),
             )
-            .child(buttons(vec![
+            .child(parts::sheet_actions(th).children(vec![
                 theme::button(th, "pair-done", "Close", Tone::Secondary).on_press(State::close_pair),
             ])),
         (None, None) => col().w_full().child(
@@ -211,7 +202,7 @@ fn approve(s: &State, th: &Theme) -> Option<El> {
                 .color(th.ink2),
             )
             .child(parts::phrase(th, &phrase))
-            .child(buttons(vec![
+            .child(parts::sheet_actions(th).children(vec![
                 theme::button_keys(th, "approve-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
                     .on_press(State::cancel_review),
                 theme::button_keys(th, "approve-yes", "They match, let it in", Tone::Primary, Keys::Return)
@@ -252,7 +243,7 @@ fn revoke(s: &State, th: &Theme) -> Option<El> {
             .gap(space::X3)
             .child(title(th, head))
             .child(text::para(th, body, text::READ).color(th.ink2))
-            .child(buttons(vec![
+            .child(parts::sheet_actions(th).children(vec![
                 theme::button_keys(th, "revoke-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
                     .on_press(State::cancel_revoke),
                 theme::button(th, "revoke-yes", yes, Tone::Secondary).on_press(State::revoke),
@@ -284,7 +275,7 @@ fn remirror(s: &State, th: &Theme) -> Option<El> {
             .gap(space::X3)
             .child(title(th, head))
             .child(text::para(th, body, text::READ).color(th.ink2))
-            .child(buttons(vec![
+            .child(parts::sheet_actions(th).children(vec![
                 theme::button_keys(th, "remirror-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
                     .on_press(State::cancel_remirror),
                 theme::button(th, "remirror-yes", "Mirror again", Tone::Secondary).on_press(State::remirror),
@@ -360,7 +351,7 @@ fn connect(s: &State, th: &Theme) -> Option<El> {
                             .on_press(State::go_local),
                     )
             }))
-            .child(buttons(vec![
+            .child(parts::sheet_actions(th).children(vec![
                 theme::button_keys(th, "connect-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
                     .on_press(State::close_connect),
                 connect_button,

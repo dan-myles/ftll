@@ -1,8 +1,7 @@
 # ftll-design
 
-FTLL's design system, version 3: dither over a clean ground. A flat, hairline product in Geist,
-with one machine layer under it drawn in pixels. Every colour, radius, shadow, blur, type style,
-spring and dither a screen uses comes from here.
+Lookout is FTLL's [design system](../../docs/DESIGN.md). The app and gallery share
+the same colours, type, measurements, controls, motion and native artwork.
 
 ```rust
 use ftll_design::{parts, theme::{self, Theme}, window};
@@ -17,40 +16,30 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 let app = window::apply(App::new(spec), Default::default());
 ```
 
-- `theme`: colour roles (dark and light), `glass::{pane, card, bar, dock, approval, float, menu,
-  toast, well}`, `elevation`, `radius`, `space`, `size`, `text` (with `label`: sentence case by
-  default since v3.1, and the only route to mono capitals when Settings asks for them), `icon`
-  (the thin-stroke icon set, 16 and 14 pt, Lucide paths under ISC), `motion` (springs, `Decode`, `Pacer`), `dither` (the shader, its modes, slots
-  and the `Dither` compositor), `mark` (the pixel FTLL mark), `backdrop` (v3.2: the generated
-  space picture behind the sidebar and its dithered, blurred `Frost`, cached as one texture),
-  `logo`, `syntax`, `field`.
-- `kit`: rune-kit in these tokens. `kit::kit(&th)` for any kit component, `kit::markdown(&th)`
-  for Markdown, `kit::diff_view(&th, ..)` for diffs.
-- `parts`: the components of DESIGN-v3 section 9.3, each with every state: pixel status marks,
-  pill buttons, underline tabs and pill segments, corner `ticks`, `label`, `cursor`, `brand`,
-  load meters, progress, the thinking strip, empty states, cards, the dock, the palette,
-  `icon_button`, and the right panel's shell (`panel`, `panel_tabs`, `panel_section`,
-  `panel_row`).
-- `window`: `FONTS` and `FAMILIES` for `AppSpec`, and `window::apply` for the title bar, the
-  dither compositor and window translucency (`WindowLook`, off by default).
-- `audit`: the source lint, the rendered-tree lint and contrast, for any UI crate.
+- `theme` supplies colour roles, glass, elevation, corners, spacing, size, type, icons,
+  motion, the dither compositor, syntax colours and the FTLL mark.
+- `theme::station` embeds two views of the lake observatory in both appearances. The
+  full-height view opens and closes setup. The wide view sits above the sidebar.
+  The optional `backdrop` renderer handles other sidebar pictures.
+- `kit` applies the same tokens to rune-kit components, Markdown and diff views.
+- `parts` supplies shared controls, tabs, rows, pane headings, sheets, meters, the
+  composer, file ratios, the agent's dish, the activity sweep and the sidebar.
+- `window` installs the fonts, title bar and compositor.
+- `audit` checks source, rendered trees and contrast.
 
-## The two registers
+## Reading and activity
 
-Everything you read and act on is flat: `base` ground, opaque `raised` cards, 1 pt hairlines,
-pill buttons (one ink pill per surface), Geist. Only the palette, menus, dialogs and toasts are
-glass (σ 24, one at a time). Nothing persistent blurs and nothing loops.
+Geist carries the conversation and controls. Use Geist Mono for code, paths and commands.
+Separate regions with a 1 pt rule. Keep the reading column on `base` and put decisions on
+`raised`. Only a transient surface such as a palette, dialog or menu can blur.
 
-The machine layer is pixels, and a pixel always means a machine thing: pixel status marks
-(5 by 5 at 2 pt), load meters, progress, the thinking strip, the FTLL mark and its trail, corner
-ticks where `↵` answers and a block cursor. Mono is for literal data (code, commands, ids); icons
-name kinds and actions, never state. Amber
-(`signal`) means "waiting on you" and nothing else.
+Keep the observatory still. Use a cyan sweep while an agent works. Pair a state mark
+with words when the difference matters. Reserve amber for a request that needs an answer.
 
 ## Dither
 
 `theme::dither` is one WGSL shader painted at `El::effect` slots by the `Dither` compositor
-(`window::apply` attaches it). Modes: `Glyphs` (onboarding landscape), `Mark`, `Bars` (machine
+(`window::apply` attaches it). Its modes include `Glyphs` (gallery), `Mark`, `Bars` (machine
 load), `Progress`, `Thinking`, `Field` (empty states, bands), `Trail` (the mark's wake running on
 in the sidebar). Slots are cut by their clip and rounded corners with Rune's `CLIP_WGSL`.
 

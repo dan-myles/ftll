@@ -16,7 +16,7 @@ use crate::theme::parts::{Look, Tone};
 use crate::theme::{self, Status, Theme, dither, glass, icon, parts, size, space, text};
 
 /// A tile's width: three across a wide main column, two in a narrow one.
-const TILE: f32 = 300.0;
+const TILE: f32 = size::MACHINE;
 /// How many runs fill a meter's column: a busy machine reads full without one spike flattening
 /// the rest.
 const FULL_LOAD: u32 = 4;
@@ -42,11 +42,14 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
 }
 
 /// The screen, filling the main column.
-pub fn view(s: &State, th: &Theme) -> El {
+pub fn view(s: &State, th: &Theme, window: (f32, f32)) -> El {
+    let max_width = 3.0 * TILE + 2.0 * space::X4;
+    let width =
+        (window.0 - s.side_width() - s.git_panel_width(window) - 2.0 * space::X8).clamp(0.0, max_width);
     let body = col()
         .key("machines-body")
         .w_full()
-        .max_w(3.0 * TILE + 2.0 * space::X4)
+        .max_w(max_width)
         .gap(space::X8)
         .child(head(s, th))
         .children(s.machines.error.as_ref().map(|error| {
@@ -64,7 +67,7 @@ pub fn view(s: &State, th: &Theme) -> El {
                 )
         }))
         .children(waiting(s, th))
-        .children(machines(s, th))
+        .children(machines(s, th, width))
         .children(apps(s, th));
     col()
         .key("machines")
@@ -217,7 +220,7 @@ fn waiting(s: &State, th: &Theme) -> Option<El> {
     Some(section(th, "machines-waiting", "Waiting for you", cards))
 }
 
-fn machines(s: &State, th: &Theme) -> Option<El> {
+fn machines(s: &State, th: &Theme, width: f32) -> Option<El> {
     let f = fleet(s)?;
     if f.machines.is_empty() {
         return Some(parts::empty_line(
@@ -227,12 +230,22 @@ fn machines(s: &State, th: &Theme) -> Option<El> {
             el(),
         ));
     }
+    // Size columns from the available width once. A partial row keeps the same tracks.
+    let gap = space::X4;
+    let columns = ((width + gap) / (TILE + gap)).floor().clamp(1.0, 3.0);
+    let tile_width = ((width + gap) / columns - gap).floor().min(TILE + size::BAND);
     let tiles = row()
         .key("machine-tiles")
         .w_full()
         .flex_wrap()
-        .gap(space::X4)
-        .children(f.machines.iter().enumerate().map(|(i, m)| tile(s, th, i, m)));
+        .items_start()
+        .gap(gap)
+        .children(
+            f.machines
+                .iter()
+                .enumerate()
+                .map(|(i, m)| tile(s, th, i, m).w(tile_width)),
+        );
     Some(section(th, "machines-list", "Machines", tiles))
 }
 
@@ -286,7 +299,7 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
             .border(1.0, th.line_strong)
             .on_edit(|s: &mut State| &mut s.machines.rename.as_mut().expect("renaming").1)
             .on_submit(|s: &mut State, _| s.save_machine_rename()),
-        None => text::clipped(th, machine.display_name(), text::UI_STRONG)
+        None => text::clipped(th, machine.display_name(), text::READ_STRONG)
             .key(format!("machine-name-{id}"))
             .color(if online { th.ink } else { th.ink2 })
             .shrink(),
@@ -333,6 +346,8 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
         .children(online.then(|| text::line(th, "last hour", text::FIGURE).color(th.ink3)));
     let mut facts = col().w_full().gap(space::X1);
     if online {
+        // Route, backend, configuration, and (for a paired device) who approved it.
+        facts = facts.min_h(4.0 * th.text(text::UI).line_height + 3.0 * space::X1);
         let route = machine.route.map_or("Linked", route_words);
         facts = facts.child(fact(
             th,
@@ -442,7 +457,7 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
     let mut foot = row().w_full().gap(space::X1).flex_wrap().center_y();
     if admin && renaming.is_none() {
         foot = foot.child(
-            theme::button(th, &format!("rename-{id}"), "Rename", Tone::Quiet).on_press({
+            theme::button(th, &format!("rename-{id}"), "Rename", Tone::Secondary).on_press({
                 let id = id.clone();
                 move |s: &mut State| s.start_machine_rename(id.clone())
             }),
@@ -484,12 +499,18 @@ fn tile(s: &State, th: &Theme, index: usize, m: &FleetMachine) -> El {
         .key(format!("machine-{id}"))
         .role("group")
         .label(machine.display_name().to_owned())
-        .w(TILE)
         .padding(space::X4)
         .gap(space::X3)
         .child(head)
-        .child(meter)
-        .child(figures)
+        .child(
+            col()
+                .w_full()
+                .gap(space::X2)
+                .child(meter)
+                .child(figures)
+                .pb(space::X3)
+                .border_sides(glass::BOTTOM, th.line),
+        )
         .child(facts)
         .child(foot);
     glass::card(th, card)
