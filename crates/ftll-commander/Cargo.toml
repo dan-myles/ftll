@@ -17,7 +17,11 @@ ftll-mcp.workspace = true
 ftll-otlp.workspace = true
 ftll-protocol.workspace = true
 ftll-store.workspace = true
-futures-util.workspace = true
+futures-util = { workspace = true, features = ["sink"] }
+tokio-websockets.workspace = true
+tokio-rustls.workspace = true
+rustls.workspace = true
+webpki-roots.workspace = true
 getrandom.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
@@ -38,6 +42,7 @@ tracing.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+tokio-websockets = { workspace = true, features = ["server"] }
 ftll-backend.workspace = true
 ftll-client.workspace = true
 ftll-satellite.workspace = true

@@ -627,6 +627,72 @@ pub static DEFS: &[Def] = &[
         reach: Reach::Machine,
         words: "storage disk space clean prune delete archive",
     },
+    // Slack (N3)
+    Def {
+        key: "slack.enabled",
+        page: Page::Notifications,
+        section: "Slack",
+        title: "Connect to Slack",
+        about: "Let one person wake a swarm from Slack and answer its notices. FTLL shares notice titles and options in your Slack Home tab. Requires SLACK_APP_TOKEN and SLACK_BOT_TOKEN in the commander vault.",
+        control: Control::Toggle,
+        default: Default::Bool(false),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "slack socket bridge notifications",
+    },
+    Def {
+        key: "slack.project",
+        page: Page::Notifications,
+        section: "Slack",
+        title: "Swarm project ID",
+        about: "The project whose swarm receives mentions and replies.",
+        control: Control::Text { placeholder: "p-…" },
+        default: Default::Str(""),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "slack socket bridge notifications",
+    },
+    Def {
+        key: "slack.team",
+        page: Page::Notifications,
+        section: "Slack",
+        title: "Workspace ID",
+        about: "Only events from this Slack workspace reach FTLL.",
+        control: Control::Text { placeholder: "T…" },
+        default: Default::Str(""),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "slack socket bridge notifications",
+    },
+    Def {
+        key: "slack.channel",
+        page: Page::Notifications,
+        section: "Slack",
+        title: "Channel ID",
+        about: "Mention the app here to bind a conversation. Replies in that thread reach the swarm.",
+        control: Control::Text { placeholder: "C…" },
+        default: Default::Str(""),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "slack socket bridge notifications",
+    },
+    Def {
+        key: "slack.user",
+        page: Page::Notifications,
+        section: "Slack",
+        title: "Member ID",
+        about: "Only this person may send messages or answer notices.",
+        control: Control::Text { placeholder: "U…" },
+        default: Default::Str(""),
+        scope: Scope::Commander,
+        levels: Levels::NONE,
+        reach: Reach::App,
+        words: "slack socket bridge notifications",
+    },
     // Diagnostics (N3/S5): read by the commander, which exports while it is set.
     Def {
         key: "diagnostics.otlp_endpoint",
@@ -1051,6 +1117,27 @@ impl Def {
             return Err(format!("{} is one line of at most {MAX_TEXT} bytes", self.title));
         }
         match self.key {
+            "slack.user" | "slack.channel" | "slack.team" | "slack.project" => {
+                let valid = match self.key {
+                    "slack.project" => text
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_:.".contains(&b)),
+                    _ => {
+                        let prefixes: &[char] = match self.key {
+                            "slack.user" => &['U', 'W'],
+                            "slack.channel" => &['C', 'G'],
+                            _ => &['T'],
+                        };
+                        text.starts_with(prefixes)
+                            && text.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                    }
+                };
+                if text.is_empty() || ((2..=128).contains(&text.len()) && valid) {
+                    Ok(())
+                } else {
+                    Err(format!("Enter the {} without spaces.", self.title.to_lowercase()))
+                }
+            }
             "git.branch_prefix" => {
                 let fine = text
                     .bytes()

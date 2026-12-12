@@ -153,6 +153,7 @@ impl Core {
                 &crate::hub::artifact::ARTIFACT,
                 // Outbox and the decision queue
                 &crate::queue::QUEUE,
+                &crate::slack::SLACK,
                 // BYOK (K1)
                 &crate::credentials::CREDENTIALS,
                 // Board

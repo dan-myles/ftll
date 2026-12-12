@@ -1253,3 +1253,16 @@ fn idle_compaction_delay_reaches_the_satellite_and_zero_turns_it_off() {
         values(&mut rt, id, next);
     }
 }
+
+#[test]
+fn slack_is_off_until_an_admin_turns_it_on() {
+    let (mut rt, recorder, _) = runtime(super::scenes::slack);
+    assert_eq!(super::resolved(&rt.state, "slack.enabled").unwrap().value, false);
+    press(&mut rt, "toggle-slack.enabled");
+    let (_, command) = recorder.last();
+    assert!(matches!(
+        &command,
+        Command::Settings(settings::Command::Set { key, level: Level::Global, value: Some(v), .. })
+            if key == "slack.enabled" && *v == true
+    ));
+}

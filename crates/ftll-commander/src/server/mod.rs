@@ -210,6 +210,8 @@ impl Commander {
         tokio::spawn(crate::scheduler::run(Arc::downgrade(&commander)));
         // Outbox and the decision queue: answers on their way to their machines.
         tokio::spawn(crate::queue::run(Arc::downgrade(&commander)));
+        // Slack (N3): idle until enabled in Notifications.
+        tokio::spawn(crate::slack::run(Arc::downgrade(&commander)));
         // Board: lease expiry and mention notices.
         tokio::spawn(crate::hub::board::run(Arc::downgrade(&commander)));
         // Export, import, backup (P3): the nightly backup.

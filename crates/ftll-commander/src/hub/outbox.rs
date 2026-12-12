@@ -129,7 +129,7 @@ fn internal(error: impl std::fmt::Display) -> RpcError {
     RpcError::new(ErrorCode::Internal, error.to_string())
 }
 
-fn load(conn: &rusqlite::Connection, id: &NoticeId) -> crate::Result<Option<Notice>> {
+pub(crate) fn load(conn: &rusqlite::Connection, id: &NoticeId) -> crate::Result<Option<Notice>> {
     let json: Option<String> = conn
         .query_row(
             "SELECT json FROM queue_notices WHERE id = ?1",

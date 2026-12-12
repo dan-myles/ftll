@@ -842,3 +842,8 @@ pub fn prices(s: &mut State) {
     usage(s);
     s.edit_price("anthropic/claude-sonnet-4-5");
 }
+
+pub fn slack(s: &mut State) {
+    on(s, Page::Notifications);
+    s.settings.query = TextEdit::new("slack".to_owned());
+}

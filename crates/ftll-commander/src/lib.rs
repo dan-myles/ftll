@@ -75,6 +75,7 @@ pub mod setup;
 // Settings and providers
 pub mod settings;
 // SSH bootstrap (P2)
+mod slack;
 pub mod ssh;
 // Batches (H10)
 pub mod swarm;

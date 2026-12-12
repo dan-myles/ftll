@@ -354,6 +354,7 @@ pub const SCENES: &[Scene] = &[
     ),
     ("settings-backups-first", crate::settings::scenes::backups_first),
     // Diagnostics (N3/S5)
+    ("settings-slack", crate::settings::scenes::slack),
     ("settings-diagnostics", crate::settings::scenes::diagnostics),
     ("settings-usage", crate::settings::scenes::usage),
     ("settings-prices", crate::settings::scenes::prices),

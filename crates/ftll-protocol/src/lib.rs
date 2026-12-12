@@ -233,7 +233,8 @@ use serde::{Deserialize, Serialize};
 /// 77: N1, project names and icons via `project.identity` and `ProjectSidebar::icon`.
 /// 78: N3, idle compaction delay in the satellite settings.
 /// 79: N3, revocable artifact.share links.
-pub const PROTOCOL_VERSION: u32 = 79;
+/// 80: N3, the opt-in Slack Socket Mode bridge.
+pub const PROTOCOL_VERSION: u32 = 80;
 
 /// Encodes one message as a single line, newline included.
 pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {

@@ -275,15 +275,15 @@ fn page(s: &State, th: &Theme) -> Vec<El> {
         Page::Usage => out.extend(super::usage::page(s, th)),
         // Palette, keys and notifications: their page, as the keys module draws it.
         Page::Keybindings => out.push(crate::keys::settings::page(s, th)),
-        // Outbox and the decision queue: the attention policy, then do-not-disturb.
+        // Outbox and the decision queue: keep Pause above the policy and integrations.
         Page::Notifications => {
-            out.extend(schema_cards(s, th, page));
             let (about, control) = crate::queue::view::dnd_row(s, th);
             out.push(card(
                 th,
                 "Do not disturb",
                 vec![action_row(th, "Pause notifications", &about, control)],
             ));
+            out.extend(schema_cards(s, th, page));
         }
         _ => out.extend(schema_cards(s, th, page)),
     }

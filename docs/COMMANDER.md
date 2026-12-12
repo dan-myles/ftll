@@ -1868,3 +1868,26 @@ routing with no extra work; the terminal unit uses the lanes from C2.
 4. **big-pickle obeying tool-call briefs**: the e2e scripts depend on a free model calling a named
    tool. Each script retries once and the scripted-backend test is the gate; the real-model script
    is the proof.
+
+### Slack Socket Mode
+
+The bridge is off by default. It connects one workspace, channel and member to one project's
+swarm. The commander opens an outbound Socket Mode connection. It has no public callback URL.
+
+1. Turn on Socket Mode, the Home tab, Interactivity and Event Subscriptions for your Slack app.
+   Give it an app-level token with `connections:write`. Subscribe to `app_mention` and
+   `message.channels` or `message.groups`, with `app_mentions:read` and the matching
+   `channels:history` or `groups:history` bot scope. Install the app and invite it to the channel.
+2. Save the app token and bot token in the commander's vault with `ftll secret set SLACK_APP_TOKEN`
+   and `ftll secret set SLACK_BOT_TOKEN`. Enter the values at the prompts.
+3. Enable the project's swarm. Under Settings › Notifications › Slack enter the project,
+   workspace, channel and member IDs, then turn on Connect to Slack. An administrator can also
+   set `slack.project`, `slack.team`, `slack.channel`, `slack.user` and `slack.enabled` through
+   `ftll_settings`. An incomplete configuration stays disconnected.
+
+Mention the app to wake the swarm. Replies by the same member in that conversation reach the
+swarm too. FTLL keeps the most recent 256 thread bindings. The member's Slack Home tab shows
+the ten newest attention and urgent notices with their choices. Use FTLL to answer choices longer than 75 characters.
+The bridge never posts the notice body, approval requests, secret requests or transcripts to
+Slack. Answering in either app settles the same Inbox entry. Turning the bridge off stops new
+updates. Slack may still display its last Home view until the app is removed or reconnected.

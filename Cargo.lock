@@ -2251,6 +2251,7 @@ dependencies = [
  "png",
  "reqwest",
  "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "serde_norway",
@@ -2258,9 +2259,12 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
+ "tokio-websockets",
  "toml",
  "tracing",
  "tracing-subscriber",
+ "webpki-roots",
  "zeroize",
 ]
 
