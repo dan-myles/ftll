@@ -283,6 +283,87 @@ impl Keep {
         first_row && first_in(&index.snoozed) && first_in(&index.settled) && first_waiting
     }
 
+    /// The list after the event moved a thread in a closed fold (Snoozed, Settled) to the top of
+    /// the shell: it has no row, so no row or key changes. Every place it passed shifts by one and
+    /// it leads its fold, in the list kept, whose version stays: Rune keeps every row's key, and
+    /// nothing is built again (Q2). A long-lived swarm settles thousands of threads, and a PR or an
+    /// unread mark still moves one. `Err` gives the event back when it isn't such a move.
+    fn refolded(self, s: &State) -> Result<(), Keep> {
+        let shell = &s.store.shell;
+        let p = self.at;
+        let fits = shell.threads.first().is_some_and(|t| {
+            t.id == self.thread && shape(s, t) == self.shape && t.updated_at >= self.updated_at
+        }) && p != 0
+            && shell.threads.len() == self.threads
+            && !self.index.waiting.contains(&p)
+            && !self
+                .index
+                .items
+                .iter()
+                .any(|item| matches!(*item, Item::Thread { at, .. } if at == p));
+        // An open fold's threads are in `order` and its own list, by key: those move.
+        let fold = [&self.index.snoozed, &self.index.settled]
+            .into_iter()
+            .position(|places| places.contains(&p))
+            .filter(|&fold| {
+                let fold = if fold == 0 { Fold::Snoozed } else { Fold::Settled };
+                !s.sidebar.open_folds.contains(&fold)
+            });
+        let Some(fold) = fold.filter(|_| fits) else {
+            return Err(self);
+        };
+        // A place before the event, as it is after: the thread went to the top, and every thread
+        // above it went down one.
+        let place = |q: usize| match q.cmp(&p) {
+            std::cmp::Ordering::Less => q + 1,
+            std::cmp::Ordering::Equal => 0,
+            std::cmp::Ordering::Greater => q,
+        };
+        // It is the newest in its fold (the folds are newest first, ties in the shell's order).
+        let t = &shell.threads[0];
+        let places = if fold == 0 {
+            &self.index.snoozed
+        } else {
+            &self.index.settled
+        };
+        let leads = places
+            .iter()
+            .filter(|&&q| q != p)
+            .filter_map(|&q| shell.threads.get(place(q)))
+            .all(|other| other.updated_at <= t.updated_at);
+        if !leads {
+            return Err(self);
+        }
+        // The list is changed in place when nothing else holds it; otherwise it is built again,
+        // with the same rows, when next asked for.
+        let cached = s.sidebar.list.0.borrow_mut().take();
+        drop(cached);
+        let Ok(mut index) = Rc::try_unwrap(self.index) else {
+            return Ok(());
+        };
+        for item in &mut index.items {
+            if let Item::Thread { at, .. } = item {
+                *at = place(*at);
+            }
+        }
+        for places in [&mut index.waiting, &mut index.snoozed, &mut index.settled] {
+            for q in places.iter_mut() {
+                *q = place(*q);
+            }
+        }
+        let places = if fold == 0 {
+            &mut index.snoozed
+        } else {
+            &mut index.settled
+        };
+        if let Some(i) = places.iter().position(|&q| q == 0) {
+            places[..=i].rotate_right(1);
+        }
+        s.sidebar.list.2.set(s.sidebar.list.2.get() + 1);
+        *s.sidebar.list.0.borrow_mut() = Some(Rc::new(index));
+        Ok(())
+    }
+
     /// The list after the event moved the thread to the top of the shell, from the list before:
     /// its row rises to the top of its section (it is the newest there), its place and every
     /// place it passed shift by one, and nothing else moves, so the threads aren't sorted again
@@ -417,7 +498,11 @@ impl Keep {
         }
         let keep = match keep {
             Some(keep) if keep.holds(s) => return,
-            keep => keep,
+            Some(keep) => match keep.refolded(s) {
+                Ok(()) => return,
+                Err(keep) => Some(keep),
+            },
+            None => None,
         };
         let count = &s.sidebar.list.1;
         count.set(count.get() + 1);

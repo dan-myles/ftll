@@ -944,6 +944,7 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
         )
     };
     let (mut kept, mut events, mut moved, mut moves) = (0, 0, 0, 0);
+    let (mut refolded, mut folded) = (0, 0);
     for seed in 0..24u64 {
         let mut rng = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut next = move |n: usize| {
@@ -960,7 +961,20 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
         } else {
             Grouping::Time
         };
-        s.sidebar.open_folds.extend([Fold::Snoozed, Fold::Settled]);
+        // Threads in the folds, open on half the seeds: a thread in a closed fold has no row, and
+        // an event that lifts it keeps the list (Q2).
+        for (i, thread) in s.store.shell.threads.iter_mut().enumerate() {
+            if i % 5 == 3 {
+                thread.sidebar.shelf = Shelf::Settled;
+            } else if i % 11 == 4 {
+                thread.sidebar.shelf = Shelf::Snoozed { until: None };
+            }
+        }
+        // The shelves were set under the list `big_shell` cached: it is built again.
+        s.sidebar.list = Default::default();
+        if (seed / 4) % 2 == 0 {
+            s.sidebar.open_folds.extend([Fold::Snoozed, Fold::Settled]);
+        }
         // One-line rows, where a thread that waits or failed is taller: rows of different heights.
         if seed % 4 >= 2 {
             s.sidebar.bare = crate::sidebar::threads::Bare::Single;
@@ -1007,6 +1021,16 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
             let before = s.sidebar.list.changes();
             let moves_before = s.sidebar.list.moves();
             let top = s.store.shell.threads[0].id == thread;
+            let in_closed_fold = s
+                .store
+                .shell
+                .thread(&thread)
+                .is_some_and(|t| match t.sidebar.shelf {
+                    Shelf::Settled => !s.sidebar.open_folds.contains(&Fold::Settled),
+                    Shelf::Snoozed { .. } => !s.sidebar.open_folds.contains(&Fold::Snoozed),
+                    _ => false,
+                })
+                && s.sidebar.view == View::Threads;
             drop(list::index(&s));
             s.apply(Update::Stream {
                 topic: Topic::Shell,
@@ -1019,6 +1043,9 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
             if top {
                 events += 1;
                 kept += usize::from(s.sidebar.list.changes() == before);
+            } else if in_closed_fold {
+                folded += 1;
+                refolded += usize::from(s.sidebar.list.changes() == before);
             } else {
                 moves += 1;
                 moved += usize::from(s.sidebar.list.moves() > moves_before);
@@ -1033,6 +1060,11 @@ fn a_kept_list_is_the_list_a_rebuild_makes() {
     }
     println!("{kept} of {events} events on the top thread kept the list");
     println!("{moved} of {moves} events on other threads moved a row in the list");
+    println!("{refolded} of {folded} events on threads in a closed fold kept the list");
+    assert!(
+        refolded * 3 > folded,
+        "{refolded} of {folded} events on threads in a closed fold kept the list"
+    );
     assert!(
         moved * 8 > moves,
         "{moved} of {moves} events on other threads moved a row in the list"

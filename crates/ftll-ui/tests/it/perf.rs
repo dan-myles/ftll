@@ -631,16 +631,24 @@ fn swarm(threads: usize, tab: bool, settled: bool) -> Runtime<State> {
 }
 
 /// Frames after a shell event: a thread's status changing, each from its arrival to its frame.
+/// Each event is the shell's next and happens now, after every thread's last activity (an event
+/// from the past moves its thread down the list, and one the shell has seen is dropped).
 fn events(rt: &mut Runtime<State>) -> Vec<Duration> {
+    events_on(rt, |i| 10 + i * 10)
+}
+
+/// [`events`] on thread `thread(i)` for the `i`th.
+fn events_on(rt: &mut Runtime<State>, thread: impl Fn(u64) -> u64) -> Vec<Duration> {
     (0..60u64)
         .map(|i| {
+            let seq = rt.state.store.shell.seq.map_or(0, |s| s.0) + 1;
             let change = Update::Stream {
                 topic: Topic::Shell,
                 item: StreamItem::Event(ftll_protocol::EventRecord {
-                    seq: Seq(100 + i),
-                    at: 0,
+                    seq: Seq(seq),
+                    at: 1_800_000_000_000 + seq as i64,
                     event: ftll_protocol::Event::ThreadStatusChanged {
-                        thread: format!("t{}", 10 + i * 10).as_str().into(),
+                        thread: format!("t{}", thread(i)).as_str().into(),
                         status: if i % 2 == 0 {
                             ThreadStatus::Running
                         } else {
@@ -726,4 +734,31 @@ fn a_swarm_with_thousands_of_settled_threads_shows_them_within_2_ms() {
         .min()
         .unwrap();
     assert!(p99 < Duration::from_millis(2), "best p99 {p99:?}");
+}
+
+/// Threads changing under a long-lived swarm's page, 50,000 threads, most of the swarm's settled:
+/// a thread in the sidebar's closed Settled fold has no row, so the list is kept and no row's key
+/// changes, and the frame costs the page, p99 under one 120 Hz frame (1.0 ms at p50 on a loaded
+/// machine). Each one built the sidebar's list again before, 11 to 12 ms at p50 (main 3ce64cf).
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "wall-clock budget, release only: cargo test --release -p ftll-ui --test it perf::"
+)]
+fn settled_threads_changing_under_a_swarm_page_paint_within_a_frame() {
+    let _alone = budget_alone();
+    let mut rt = swarm(50_000, false, false);
+    let changes = rt.state.sidebar.list.changes();
+    // The swarm's settled threads: `swarm` settles every tenth thread but every hundredth.
+    let settled = |i: u64| 100 * (i / 9) + 10 * (i % 9 + 1);
+    let p99 = (0..3)
+        .map(|_| emit_spread("swarm.settled_event", 50_000, &mut events_on(&mut rt, settled)).1)
+        .min()
+        .unwrap();
+    assert_eq!(
+        rt.state.sidebar.list.changes(),
+        changes,
+        "the list was built again"
+    );
+    assert!(p99 < Duration::from_micros(8_333), "best p99 {p99:?}");
 }
