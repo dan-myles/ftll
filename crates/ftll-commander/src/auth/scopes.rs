@@ -97,6 +97,8 @@ fn command_scope(command: &Command) -> Scope {
         | Command::ThreadFork { .. }
         | Command::ScratchCreate { .. }
         | Command::ProjectPromote { .. }
+        // Project identity (N1)
+        | Command::ProjectIdentity { .. }
         | Command::ProjectPin { .. }
         | Command::ProjectArchive { .. }
         | Command::GitBranchCreate { .. }

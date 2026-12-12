@@ -102,6 +102,8 @@ pub const ROWS: &[Row] = &[
     row("project", "promote", "project.promote"),
     // Session import (N1)
     row("project", "import", "thread.import"),
+    // Project identity (N1)
+    row("project", "identity", "project.identity"),
     row("project", "pin", "project.pin"),
     row("project", "archive", "project.archive"),
     row("project", "trust", "project.trust.set"),

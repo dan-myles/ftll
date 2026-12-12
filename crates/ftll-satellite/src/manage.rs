@@ -510,6 +510,19 @@ impl<B: Backend> Orchestrator<B> {
                 })
                 .await
             }
+            // Project identity (N1)
+            Command::ProjectIdentity { project, name, icon } => {
+                self.with(move |inner, live| {
+                    update_project(inner, live, request, &project, |p| {
+                        p.name = ftll_protocol::sidebar::project_name(&name)
+                            .map_err(bad_request)?
+                            .to_owned();
+                        p.sidebar.icon = icon;
+                        Ok(())
+                    })
+                })
+                .await
+            }
             Command::ProjectPin { project, pinned } => {
                 self.with(move |inner, live| {
                     update_project(inner, live, request, &project, |p| {

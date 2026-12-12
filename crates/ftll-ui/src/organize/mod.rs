@@ -1,6 +1,7 @@
 //! Organizing threads beyond the sidebar's shelves (N1): a snooze until a time the user types,
 //! and what a thread's Copy menu copies (its link, ID, folder and branch).
 
+pub mod identity;
 pub mod import;
 pub mod relocate;
 pub mod scenes;
@@ -28,6 +29,7 @@ pub struct Organize {
     // Thread groups (N1)
     /// The group dialog, while open.
     pub group: Option<GroupDialog>,
+    pub identity: Option<identity::Editor>,
     pub import: import::Import,
     pub relocate: relocate::Relocate,
     /// The dialogs' glass admission into the window's blur.
@@ -66,6 +68,7 @@ impl Organize {
     pub fn dialog(&self) -> bool {
         self.snooze.is_some()
             || self.group.is_some()
+            || self.identity.is_some()
             || self.import.preview.is_some()
             || self.relocate.picker.is_some()
     }
@@ -104,6 +107,7 @@ impl State {
         }
         self.organize.relocate.picker = None;
         self.organize.import.preview = None;
+        self.organize.identity = None;
         self.organize.snooze = None;
         self.organize.group = None;
     }

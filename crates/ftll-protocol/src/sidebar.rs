@@ -201,6 +201,31 @@ pub struct ProjectSidebar {
     /// Scratch until it's turned into a project.
     #[serde(default)]
     pub scratch: bool,
+    // Project identity (N1)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<ProjectIcon>,
+}
+
+/// A project mark from FTLL's icon set, independent of the folder's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectIcon {
+    Branch,
+    Web,
+    Terminal,
+    Server,
+    Docs,
+    Bot,
+    Tools,
+}
+
+/// Keep project names on one line in the sidebar, menus and hub.
+pub fn project_name(name: &str) -> Result<&str, &'static str> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().any(char::is_control) || name.chars().count() > 100 {
+        return Err("Use a single line of 1 to 100 characters.");
+    }
+    Ok(name)
 }
 
 /// One thread that matched a search.

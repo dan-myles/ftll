@@ -146,7 +146,11 @@ pub struct Group<'a> {
 /// What a group's header shows, owned, so the list can keep it past the [`Layout`] it came from.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Head {
-    Project { id: ProjectId, name: String },
+    Project {
+        id: ProjectId,
+        name: String,
+        icon: Option<ftll_protocol::sidebar::ProjectIcon>,
+    },
     Scratch,
     When(When),
     // Working section (N1)
@@ -205,6 +209,7 @@ impl Group<'_> {
                 Of::Project(p) => Head::Project {
                     id: p.id.clone(),
                     name: p.name.clone(),
+                    icon: p.sidebar.icon,
                 },
                 Of::Scratch => Head::Scratch,
                 Of::When(w) => Head::When(w),
@@ -542,6 +547,7 @@ mod tests {
             sidebar: ftll_protocol::ProjectSidebar {
                 pinned,
                 archived: false,
+                icon: None,
                 scratch,
             },
             checkouts: Vec::new(),

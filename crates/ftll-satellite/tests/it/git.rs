@@ -365,6 +365,43 @@ async fn branches_are_listed_made_and_switched_and_a_dirty_tree_refuses_a_switch
     daemon.stop();
 }
 
+// Project identity (N1)
+#[tokio::test]
+async fn two_projects_on_one_repository_keep_their_own_names_icons_and_checkouts() {
+    use ftll_protocol::sidebar::ProjectIcon;
+    let root = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let (work, _) = repo(root.path());
+    sh(&work, &["worktree", "add", "-q", "-b", "docs", "../docs"]);
+    let docs = work.parent().unwrap().join("docs");
+    let daemon = daemon(data.path()).await;
+    let mut client = Client::connect(daemon.addr).await;
+    let app = project(&mut client, &work).await;
+    let site = project(&mut client, &docs).await;
+    assert_ne!(app.id, site.id);
+    let edit = |name: &str| Command::ProjectIdentity {
+        project: site.id.clone(),
+        name: name.into(),
+        icon: Some(ProjectIcon::Web),
+    };
+    assert_eq!(
+        client.command(edit("   ")).await.unwrap_err().code,
+        ErrorCode::BadRequest
+    );
+    client.command(edit(" Handbook ")).await.unwrap();
+    assert_eq!(project(&mut client, &work).await, app);
+    let again = project(&mut client, &docs).await;
+    assert_eq!(again.id, site.id);
+    assert_eq!(again.name, "Handbook");
+    assert_eq!(again.sidebar.icon, Some(ProjectIcon::Web));
+    let thread = thread_in(&mut client, &again, None, WorkspaceChoice::Local).await;
+    watch(&mut client, &thread).await;
+    let status = status_where(&mut client, |_| true).await;
+    assert_eq!(status.branch.as_deref(), Some("docs"));
+    assert_eq!(Path::new(&status.workspace), docs);
+    daemon.stop();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn worktrees_are_made_for_threads_listed_reused_and_removed_only_when_clean_or_forced() {
     let root = tempfile::tempdir().unwrap();

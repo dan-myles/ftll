@@ -136,6 +136,63 @@ fn a_swarm_row_opens_its_page_whose_buttons_send_the_hub_commands() {
 }
 
 #[test]
+fn the_swarm_title_edits_its_project_without_renaming_the_folder() {
+    let (mut rt, recorder) = runtime(crate::organize::identity::scene);
+    press(&mut rt, "hub-edit-identity");
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text("Handbook".into()),
+        mods: Default::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    let elements = rt.elements();
+    for label in [
+        "None", "Branch", "Web", "Terminal", "Server", "Document", "Agent", "Tools",
+    ] {
+        let key = format!("identity-{}", label.to_lowercase());
+        let icon = elements.iter().find(|e| e.key.as_deref() == Some(&key)).unwrap();
+        assert_eq!(icon.label.as_deref(), Some(label));
+        assert_eq!(icon.help.as_deref(), Some(label));
+    }
+    for (key, target) in [
+        (rune::Key::Tab, "identity-branch"),
+        (rune::Key::Left, "identity-none"),
+        (rune::Key::Left, "identity-tools"),
+    ] {
+        rt.key(rune::KeyEvent {
+            key,
+            mods: Default::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some(target) && e.focus_visible && e.item_selected),
+            "{target}"
+        );
+    }
+    press(&mut rt, "identity-branch");
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Right,
+        mods: Default::default(),
+    });
+    rt.frame(1.0 / 60.0);
+    press(&mut rt, "identity-save");
+    assert_eq!(
+        last(&recorder),
+        Command::ProjectIdentity {
+            project: "p-ftll".into(),
+            name: "Handbook".into(),
+            icon: Some(ftll_protocol::sidebar::ProjectIcon::Web)
+        }
+    );
+    assert!(rt.find("project-identity").is_none());
+    assert_eq!(
+        rt.state.store.shell.projects[0].name, "ftll",
+        "wait for the satellite's event"
+    );
+}
+
+#[test]
 fn a_projects_menu_starts_its_swarm_and_opens_the_page() {
     let (mut rt, recorder) = runtime(|s| {
         crate::machines::scenes::screen(s);

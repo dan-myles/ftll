@@ -149,6 +149,14 @@ pub enum Command {
     /// Make a scratch folder a project of its own, in place.
     #[serde(rename = "project.promote")]
     ProjectPromote { project: ProjectId },
+    // Project identity (N1)
+    /// Changes the display name and mark together, leaving every checkout in place.
+    #[serde(rename = "project.identity")]
+    ProjectIdentity {
+        project: ProjectId,
+        name: String,
+        icon: Option<crate::sidebar::ProjectIcon>,
+    },
     #[serde(rename = "project.pin")]
     ProjectPin { project: ProjectId, pinned: bool },
     #[serde(rename = "project.archive")]

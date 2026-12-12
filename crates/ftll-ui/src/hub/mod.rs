@@ -372,13 +372,15 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
     let Some(project) = &s.hub.open else {
         return rune::el();
     };
-    let name = s
+    let name = project_name(s, project);
+    let edit = project.clone();
+    let mark = s
         .store
         .shell
         .projects
         .iter()
         .find(|p| &p.id == project)
-        .map_or_else(|| project.to_string(), |p| p.name.clone());
+        .and_then(|p| p.sidebar.icon);
     let (status, word) = s.hub_of(project).map_or((Status::Idle, "Starting"), display);
     row()
         .key("hub-title")
@@ -387,9 +389,31 @@ pub fn bar_title(s: &State, th: &Theme) -> El {
         .gap(space::X3)
         .center_y()
         .child(
-            text::clipped(th, format!("{name} swarm"), text::UI_STRONG)
-                .color(th.ink)
-                .shrink(),
+            crate::theme::motion::hover(
+                row()
+                    .key("hub-edit-identity")
+                    .role("button")
+                    .label("Edit project name and icon")
+                    .hit()
+                    .focusable(true)
+                    .center_y()
+                    .gap(space::X2)
+                    .shrink()
+                    .h(size::CONTROL)
+                    .radius(crate::theme::radius::CONTROL)
+                    .children(mark.map(|icon| crate::organize::identity::mark(icon, th)))
+                    .child(
+                        text::clipped(th, format!("{name} swarm"), text::UI_STRONG)
+                            .color(th.ink)
+                            .shrink(),
+                    )
+                    .child(crate::theme::icon::small(
+                        &crate::theme::icon::CHEVRON_DOWN,
+                        th.ink3,
+                    )),
+                th.hover,
+            )
+            .on_press(move |s: &mut State| s.edit_identity(edit.clone())),
         )
         .child(
             row()

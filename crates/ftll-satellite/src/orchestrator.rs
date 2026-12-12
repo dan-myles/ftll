@@ -754,6 +754,8 @@ impl<B: Backend> Orchestrator<B> {
             | Command::ThreadSearch { .. }
             | Command::ScratchCreate { .. }
             | Command::ProjectPromote { .. }
+            // Project identity (N1)
+            | Command::ProjectIdentity { .. }
             | Command::ProjectPin { .. }
             | Command::ProjectArchive { .. }) => self.manage(request, command).await,
             // git

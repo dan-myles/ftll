@@ -227,10 +227,7 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
             .child(choices)
             .child(text::para(th, hint, text::UI).color(th.ink2))
             .child(
-                row()
-                    .w_full()
-                    .gap(space::X2)
-                    .justify_end()
+                theme::parts::sheet_actions(th)
                     .child(
                         theme::button(th, "relocate-cancel", "Cancel", Tone::Quiet)
                             .disabled(moving)

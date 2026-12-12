@@ -137,6 +137,10 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
                     .shrink(),
             );
     };
+    let mark = match &group.of {
+        Head::Project { icon: Some(mark), .. } => crate::organize::identity::mark(*mark, th),
+        _ => icon::small(&icon::FOLDER, th.ink3),
+    };
     let collapsed = s.sidebar.collapsed.contains(&id);
     let waiting = group.waiting;
     // Folded away, it says how many it holds; open, the rows say it.
@@ -169,7 +173,7 @@ pub fn header(s: &State, th: &Theme, group: &GroupHead) -> El {
         th.hover,
     )
     .on_press(move |s: &mut State| s.toggle_collapsed(toggle.clone()))
-    .child(icon::small(&icon::FOLDER, th.ink3))
+    .child(mark)
     .child(text::clipped(th, title, text::UI_STRONG).color(th.ink2).shrink())
     .child(rune::el().grow(1.0))
     .child(counts);

@@ -152,6 +152,8 @@ impl MachineCommand {
             C::ThreadCreate { project, .. }
             | C::ThreadImport { project, .. }
             | C::ProjectPromote { project }
+            // Project identity (N1)
+            | C::ProjectIdentity { project, .. }
             | C::ProjectPin { project, .. }
             | C::ProjectArchive { project, .. }
             | C::GitWorktrees { project }

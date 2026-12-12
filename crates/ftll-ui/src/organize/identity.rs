@@ -1,0 +1,183 @@
+//! The project's display name and mark, edited together from its menu or the swarm title.
+
+use ftll_protocol::sidebar::{ProjectIcon, project_name};
+use ftll_protocol::{Command, ProjectId};
+use rune::{El, TextEdit, col, row, text_input};
+
+use crate::State;
+use crate::theme::parts::{Keys, Tone};
+use crate::theme::{self, Theme, icon, motion, radius, size, space, text};
+
+#[derive(Debug)]
+pub struct Editor {
+    project: ProjectId,
+    name: TextEdit,
+    icon: Option<ProjectIcon>,
+}
+
+impl State {
+    pub(crate) fn edit_identity(&mut self, project: ProjectId) {
+        self.sidebar.menu = None;
+        let Some(p) = self.store.shell.projects.iter().find(|p| p.id == project) else {
+            return;
+        };
+        let mut name = TextEdit::new(&p.name);
+        name.set_selection(0, name.text.len());
+        name.focused = true;
+        self.organize.identity = Some(Editor {
+            project,
+            name,
+            icon: p.sidebar.icon,
+        });
+    }
+
+    fn save_identity(&mut self) {
+        let Some(edit) = &self.organize.identity else {
+            return;
+        };
+        let Ok(name) = project_name(&edit.name.text) else {
+            return;
+        };
+        let command = Command::ProjectIdentity {
+            project: edit.project.clone(),
+            name: name.to_owned(),
+            icon: edit.icon,
+        };
+        if self.sidebar_send(command).is_some() {
+            self.close_organize();
+        }
+    }
+}
+
+pub(crate) fn mark(icon: ProjectIcon, th: &Theme) -> El {
+    let glyph = match icon {
+        ProjectIcon::Branch => &icon::GIT_BRANCH,
+        ProjectIcon::Web => &icon::GLOBE,
+        ProjectIcon::Terminal => &icon::TERMINAL,
+        ProjectIcon::Server => &icon::SERVER,
+        ProjectIcon::Docs => &icon::FILE_TEXT,
+        ProjectIcon::Bot => &icon::BOT,
+        ProjectIcon::Tools => &icon::WRENCH,
+    };
+    icon::small(glyph, th.ink2)
+}
+
+pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
+    use ProjectIcon::*;
+    let edit = s.organize.identity.as_ref()?;
+    let field = text_input(&edit.name, th.text(text::UI))
+        .key("identity-name")
+        .label("Name")
+        .placeholder("Project name", th.ink3)
+        .color(th.ink)
+        .w_full()
+        .px(space::X3)
+        .py(space::X2)
+        .radius(radius::CONTROL)
+        .fill(th.well)
+        .border(1.0, th.line_strong)
+        .single_line()
+        .on_edit(|s: &mut State| match &mut s.organize.identity {
+            Some(edit) => &mut edit.name,
+            None => &mut s.git.scratch,
+        })
+        .on_submit(|s: &mut State, _| s.save_identity());
+    let icons = [
+        ("None", None),
+        ("Branch", Some(Branch)),
+        ("Web", Some(Web)),
+        ("Terminal", Some(Terminal)),
+        ("Server", Some(Server)),
+        ("Document", Some(Docs)),
+        ("Agent", Some(Bot)),
+        ("Tools", Some(Tools)),
+    ]
+    .into_iter()
+    .map(|(label, choice)| {
+        let selected = edit.icon == choice;
+        let glyph = choice.map_or_else(|| text::line(th, label, text::UI).color(th.ink2), |i| mark(i, th));
+        let item = row()
+            .key(format!("identity-{}", label.to_lowercase()))
+            .role("radio")
+            .label(label)
+            .help(label)
+            .checked(selected)
+            .focusable(true)
+            .focus_on_press()
+            .focus_selected(selected)
+            .tab_always(true)
+            .hit()
+            .h(size::CONTROL)
+            .min_w(size::CONTROL)
+            .px(space::X2)
+            .center()
+            .radius(radius::CONTROL)
+            .child(glyph)
+            .on_press(move |s: &mut State| {
+                if let Some(edit) = &mut s.organize.identity {
+                    edit.icon = choice;
+                }
+            });
+        if selected {
+            theme::glass::lit(th, item)
+        } else {
+            motion::hover(item, th.hover)
+        }
+    });
+    let error = project_name(&edit.name.text).err();
+    Some(
+        col()
+            .key("project-identity")
+            .role("dialog")
+            .label("Edit project")
+            .w(size::DIALOG)
+            .gap(space::X3)
+            .child(text::line(th, "Edit project", text::TITLE).color(th.ink))
+            .child(
+                col()
+                    .w_full()
+                    .gap(space::X1)
+                    .child(text::line(th, "Name", text::UI_STRONG).color(th.ink))
+                    .child(field)
+                    .children(error.map(|e| text::para(th, e, text::UI).color(th.fail))),
+            )
+            .child(
+                col()
+                    .w_full()
+                    .gap(space::X1)
+                    .child(text::line(th, "Icon", text::UI_STRONG).color(th.ink))
+                    .child(
+                        row()
+                            .role("radiogroup")
+                            .label("Icon")
+                            .focus_group()
+                            .gap(space::X1)
+                            .wrap()
+                            .children(icons),
+                    ),
+            )
+            .child(
+                theme::parts::sheet_actions(th)
+                    .child(
+                        theme::button_keys(th, "identity-cancel", "Cancel", Tone::Quiet, Keys::Text("esc"))
+                            .on_press(State::close_organize),
+                    )
+                    .child(
+                        theme::button_keys(th, "identity-save", "Save", Tone::Primary, Keys::Return)
+                            .disabled(error.is_some())
+                            .on_press(State::save_identity),
+                    ),
+            ),
+    )
+}
+
+pub fn scene(s: &mut State) {
+    crate::hub::scenes::page(s);
+    s.store.shell.projects[0].sidebar.icon = Some(ProjectIcon::Branch);
+    s.sidebar.list = Default::default();
+}
+
+pub fn edit_scene(s: &mut State) {
+    scene(s);
+    s.edit_identity("p-ftll".into());
+}
