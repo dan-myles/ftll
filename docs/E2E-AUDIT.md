@@ -6,11 +6,11 @@ priority. The five unranked rows are included once each.
 
 | Priority | a · Real end to end | b · Component only | c · None found | Total |
 | --- | ---: | ---: | ---: | ---: |
-| CORE | 80 | 32 | 0 | 112 |
+| CORE | 83 | 29 | 0 | 112 |
 | IMP | 29 | 52 | 0 | 81 |
 | NICE | 24 | 33 | 0 | 57 |
 | Unranked | 5 | 0 | 0 | 5 |
-| Total | 138 | 117 | 0 | 255 |
+| Total | 141 | 114 | 0 | 255 |
 
 ## How to read the table
 
@@ -258,13 +258,13 @@ at run time, a stand-in for GitHub writes and local fixtures for Slack.
 | Feature | Priority | Class | Evidence and limits |
 | --- | --- | --- | --- |
 | [Transports: in-memory, TCP, and stdio for `ssh host ftll satellite --stdio`](PARITY.md#L180) | CORE | a | up, satellite and ssh exercise memory, TCP and stdio transports with real binaries. |
-| [Symmetric framing: either side sends requests, replies, notifications; ids correlate; bounded frames; per-request deadlines with cancel](PARITY.md#L181) | CORE | b | link framing and behavior tests cover correlation, bounds and cancellation. Live calls alone do not assert those guarantees. |
+| [Symmetric framing: either side sends requests, replies, notifications; ids correlate; bounded frames; per-request deadlines with cancel](PARITY.md#L181) | CORE | a | `e2e/links.sh` checks frame limits, an expired request, and two replies while an upload is pending. Cancelling that upload clears staging on both daemons. |
 | [`Hello` handshake with role, protocol version and machine name; refusals; `Authenticator` seam for C3](PARITY.md#L182) | CORE | a | satellite checks the handshake name on a child process. trust checks rejection. |
 | [Reconnect with jittered exponential backoff and a resume hook given the last cursor](PARITY.md#L183) | CORE | a | fleet verifies reconnect and resume after a process restart. Jitter is component-tested. |
-| [Lanes: single-use tickets on the control link, binary frames, credit flow control per direction, control frames first](PARITY.md#L184) | CORE | b | link behavior and lane_load check tickets, credits and control priority. |
+| [Lanes: single-use tickets on the control link, binary frames, credit flow control per direction, control frames first](PARITY.md#L184) | CORE | a | `e2e/links.sh` rejects a second ticket use and completes a gateway turn before draining a download larger than the credit window. Exact frame scheduling has component coverage. |
 | [The app and the satellite speak the link: requests, replies and subscriptions as link frames, `Hello.role` checked, `Welcome` names machine and log; an app still on JSON lines is told to update](PARITY.md#L185) | CORE | a | satellite and routing exercise handshakes, commands and subscriptions against child binaries. |
 | [App reconnect on the link: resume shell and threads from cursors, resend unanswered commands under their ids, `Reconnect`'s backoff](PARITY.md#L186) | CORE | a | `fleet::an_app_resumes_after_its_satellite_is_killed_and_restarted` checks resumed state. |
-| [Blobs on lanes between app and satellite: `blob.put` (hash-checked, staged, atomic) and `blob.get`](PARITY.md#L187) | CORE | b | testkit blobs verifies put and get. The live loadout test transfers skills through the commander. |
+| [Blobs on lanes between app and satellite: `blob.put` (hash-checked, staged, atomic) and `blob.get`](PARITY.md#L187) | CORE | a | `e2e/links.sh` checks partial data stays hidden, corrupt and cancelled puts leave no file, and a valid put and get match byte for byte on the commander and a standalone satellite. |
 
 ### Commander
 

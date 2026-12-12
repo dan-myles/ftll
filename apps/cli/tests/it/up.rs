@@ -352,6 +352,8 @@ async fn ftll_up_sends_spans_to_a_receiver_on_this_machine_once_set() {
 
 #[cfg(unix)]
 mod git;
+#[cfg(unix)]
+mod links;
 
 // Loadouts (unit C6): the CLI against a real `ftll up`.
 #[path = "up/loadout.rs"]
