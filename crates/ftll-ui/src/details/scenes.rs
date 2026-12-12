@@ -152,9 +152,9 @@ pub fn image_zoom(s: &mut State) {
     crate::thread::scenes::images(s);
     let part = ftll_protocol::ImagePart {
         mime: "image/png".into(),
-        uri: crate::thread::scenes::LOGO.into(),
+        uri: crate::thread::scenes::header_uri().into(),
         name: None,
-        size: Some([32, 32]),
+        size: Some([128, 128]),
     };
     s.transcript.zoom_part(&part);
     s.transcript.images.wait();

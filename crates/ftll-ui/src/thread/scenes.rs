@@ -582,8 +582,50 @@ pub fn find(s: &mut State) {
     s.transcript.epoch += 1;
 }
 
-/// A 32×32 PNG, as OpenCode's read tool returns an image.
-pub const LOGO: &str = "data:image/png;base64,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";
+/// The same window at two widths. The title stays fixed, forcing the toolbar
+/// onto a second line after the resize. These are image pixels, not UI points.
+pub(crate) fn header_png(narrow: bool) -> Vec<u8> {
+    let th = crate::theme::Theme::new(false);
+    let mut pixels = vec![[0; 4]; 128 * 128];
+    let mut block = |x: usize, y: usize, w: usize, h: usize, color: rune::Color| {
+        let rgba = color.premul_srgb(1.).map(|c| (c * 255.).round() as u8);
+        for row in y..y + h {
+            let start = row * 128 + x;
+            pixels[start..start + w].fill(rgba);
+        }
+    };
+    let (x, w, bar) = if narrow { (23, 82, 45) } else { (6, 116, 26) };
+    block(0, 0, 128, 128, th.bubble);
+    block(x - 1, 12, w + 2, 104, th.ink3);
+    block(x, 13, w, 102, th.base);
+    block(x, 13, w, bar, th.raised);
+    block(x, 13 + bar, w, 1, th.ink3);
+    block(x + 7, 23, 54, 6, th.ink);
+    let (tools, y) = if narrow { (x + 7, 40) } else { (x + w - 43, 21) };
+    block(tools, y, 10, 10, th.ink3);
+    block(tools + 15, y, 21, 10, th.action);
+    for (row, width) in [w - 16, w - 30, w - 21, w / 2].into_iter().enumerate() {
+        block(x + 8, 25 + bar + row * 10, width, 3, th.ink3);
+    }
+    rune::FramePixels {
+        width: 128,
+        height: 128,
+        scale: 1.,
+        rgba: pixels.into_flattened().into(),
+    }
+    .to_png()
+    .expect("a 128×128 PNG")
+}
+
+/// The PNG as returned by OpenCode's read tool. Reuse it across stress-test rows.
+pub fn header_uri() -> &'static str {
+    use base64::Engine;
+    static URI: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let data = base64::engine::general_purpose::STANDARD.encode(header_png(true));
+        format!("data:image/png;base64,{data}")
+    });
+    &URI
+}
 
 /// A tool's image as a thumbnail.
 pub fn images(s: &mut State) {
@@ -595,18 +637,18 @@ pub fn images(s: &mut State) {
         .item(
             "u1",
             ItemStatus::Completed,
-            user("Read logo.png and describe it."),
+            user("What happens to the toolbar in header.png?"),
         )
         .item(
             "i1",
             ItemStatus::Completed,
             TurnItemBody::Tool {
                 name: "read".into(),
-                input: json!({"path": "/work/proj/logo.png"}),
+                input: json!({"path": "/work/proj/header.png"}),
                 output: Some("Image read successfully".into()),
                 images: vec![ImagePart {
                     mime: "image/png".into(),
-                    uri: LOGO.into(),
+                    uri: header_uri().into(),
                     name: None,
                     size: None,
                 }],
@@ -616,11 +658,11 @@ pub fn images(s: &mut State) {
         .item(
             "a1",
             ItemStatus::Completed,
-            reply("It is a 32×32 gradient from blue to magenta."),
+            reply("The toolbar wraps onto a second line below the title."),
         );
     script.apply(s, "Images");
     // A snapshot draws one frame: start the thumbnail and let it finish first.
-    s.transcript.images.thumbnail(LOGO);
+    s.transcript.images.thumbnail(header_uri());
     s.transcript.images.wait();
     s.transcript.images.poll();
 }
@@ -665,15 +707,11 @@ pub fn sent_images(s: &mut State) {
             ),
         );
     script.apply(s, "Images");
-    let bytes: std::sync::Arc<[u8]> = super::images::decode_data_uri(LOGO).unwrap().into();
-    let item: ftll_protocol::TurnItemId = "u1".into();
+    let item = "u1".into();
     for position in [0, 1] {
         s.transcript
             .images
-            .sent_arrived(&item, position, Some(bytes.clone()));
-        s.transcript
-            .images
-            .thumbnail(&super::images::sent_uri(&item, position));
+            .sent_arrived(&item, position, Some(header_png(position == 1).into()));
     }
     s.transcript.images.wait();
     s.transcript.images.poll();

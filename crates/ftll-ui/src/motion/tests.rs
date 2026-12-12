@@ -577,7 +577,8 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
             if s.transcript.zoomed.is_some() {
                 s.transcript.zoom(None);
             } else {
-                s.transcript.zoom(Some(crate::thread::scenes::LOGO.into()));
+                s.transcript
+                    .zoom(Some(crate::thread::scenes::header_uri().into()));
             }
         }),
         // Organize (N1): Snooze until…, opened over a thread and closed.

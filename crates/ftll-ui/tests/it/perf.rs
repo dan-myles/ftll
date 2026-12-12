@@ -521,11 +521,11 @@ fn opened_rich(threads: usize, turns: usize) -> Runtime<State> {
                 image.id = format!("{}-img", item.id).as_str().into();
                 image.body = TurnItemBody::Tool {
                     name: "read".into(),
-                    input: json!({"path": "/work/logo.png"}),
+                    input: json!({"path": "/work/header.png"}),
                     output: Some("Image read successfully".into()),
                     images: vec![ImagePart {
                         mime: "image/png".into(),
-                        uri: ftll_ui::thread::scenes::LOGO.into(),
+                        uri: ftll_ui::thread::scenes::header_uri().into(),
                         name: None,
                         size: None,
                     }],

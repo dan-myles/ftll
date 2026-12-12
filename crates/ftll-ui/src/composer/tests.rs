@@ -859,7 +859,13 @@ fn a_context_chip_goes_with_the_message_and_can_be_removed() {
 /// thumbnail's source, and a press opens it full size. One that can't be read says so.
 #[test]
 fn a_sent_image_is_read_once_when_drawn_and_opens_full_size() {
-    let (mut rt, recorder) = runtime(scenes::idle);
+    let (mut rt, recorder) = runtime(|s| {
+        scenes::idle(s);
+        s.transcript
+            .set_image_cache(rune::ImageCache::new(Arc::new(|| {})));
+    });
+    let png = crate::thread::scenes::header_png(false);
+    let size = png.len();
     rt.poll = Some(crate::app::poll);
     rt.frame(2.0 / 60.0);
     rt.frame(3.0 / 60.0);
@@ -880,7 +886,7 @@ fn a_sent_image_is_read_once_when_drawn_and_opens_full_size() {
         }],
         "only the image, once"
     );
-    assert!(rt.find("thumb-u1-1").is_some());
+    assert!(rt.find("thumb-name-u1-1").is_some());
     let request = reads[0].0.clone();
     rt.update(move |s: &mut State, _| {
         s.apply(Update::Replied {
@@ -889,13 +895,24 @@ fn a_sent_image_is_read_once_when_drawn_and_opens_full_size() {
                 attachment: ftll_protocol::AttachmentBytes {
                     name: "schema.png".into(),
                     mime: "image/png".into(),
-                    data: vec![1, 2, 3].into(),
+                    data: png.into(),
                 },
             },
         });
     });
     rt.frame(4.0 / 60.0);
-    assert_eq!(rt.state.transcript.images.sent_bytes(), 3);
+    assert_eq!(rt.state.transcript.images.sent_bytes(), size);
+    assert_eq!(
+        rt.state.transcript.images.thumbnails(),
+        1,
+        "the reply started decoding"
+    );
+    rt.state.transcript.images.wait();
+    rt.frame(4.5 / 60.0);
+    assert!(
+        rt.find("thumb-name-u1-1").is_none(),
+        "the image replaced the name"
+    );
     rt.click("thumb-u1-1");
     rt.frame(5.0 / 60.0);
     assert_eq!(rt.state.transcript.zoomed.as_deref(), Some("sent:u1:1"));

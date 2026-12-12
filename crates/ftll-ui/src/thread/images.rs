@@ -330,7 +330,10 @@ impl Images {
             return;
         };
         self.sent.bytes.retain(|(u, _)| *u != uri);
-        self.sent.bytes.push_back((uri, bytes));
+        self.sent.bytes.push_back((uri.clone(), bytes));
+        // A memoized row only rebuilds once its thumbnail is ready. Start the
+        // asynchronous decode here, or that row can wait forever for itself.
+        self.thumbnail(&uri);
         let mut used: usize = self.sent.bytes.iter().map(|(_, b)| b.len()).sum();
         while used > SENT_BUDGET && self.sent.bytes.len() > 1 {
             let Some((gone, bytes)) = self.sent.bytes.pop_front() else {
@@ -445,39 +448,43 @@ pub fn sent_strip(
         .flex_wrap();
     for (position, attachment) in images {
         let uri = sent_uri(item, position);
-        let picture = s
-            .transcript
-            .images
-            .thumbnail(&uri)
-            .filter(|i| i.is_ready() && i.error().is_none());
+        let picture = s.transcript.images.thumbnail(&uri);
         if picture.is_none() {
             s.transcript.images.want(item, position);
         }
-        let open = uri.clone();
-        let mut thumb = el()
+        let failed = s.transcript.images.sent_failed(&uri)
+            || picture.as_ref().is_some_and(|image| image.error().is_some());
+        let thumb = el()
             .key(format!("thumb-{item}-{position}"))
-            .role("button")
-            .label(format!("Open {}", attachment.name))
-            .focusable(true)
-            .hit()
             .size(THUMB, THUMB)
             .radius(radius::CONTROL)
             .clip_rounded(radius::CONTROL)
             .border(1.0, th.line)
-            .fill(th.well)
-            .on_press(move |s: &mut State| s.transcript.zoom(Some(open.clone())));
-        thumb = match picture {
-            Some(picture) => thumb.child(
-                el().w_full()
-                    .h_full()
-                    .pixels_fit(picture.pixels(), SurfaceFit::Fill), // design: an attached picture, not texture
-            ),
-            // Still on its way: the empty well, its name in the label; one that can't be read says so.
-            None if s.transcript.images.sent_failed(&uri) => thumb.center().px(space::X2).child(
-                text::clipped(th, format!("{} couldn't be shown", attachment.name), text::FIGURE)
-                    .color(th.ink3),
-            ),
-            None => thumb,
+            .fill(th.well);
+        let thumb = match picture {
+            Some(picture) if picture.is_ready() && picture.error().is_none() => thumb
+                .role("button")
+                .label(format!("Open {}", attachment.name))
+                .focusable(true)
+                .hit()
+                .on_press(move |s: &mut State| s.transcript.zoom(Some(uri.clone())))
+                .child(
+                    el().w_full()
+                        .h_full()
+                        .pixels_fit(picture.pixels(), SurfaceFit::Fill), // design: an attached picture, not texture
+                ),
+            _ => {
+                let label = if failed {
+                    format!("Couldn't show {}", attachment.name)
+                } else {
+                    attachment.name.clone()
+                };
+                thumb.center().px(space::X2).label(label.clone()).child(
+                    text::clipped(th, label, text::FIGURE)
+                        .key(format!("thumb-name-{item}-{position}"))
+                        .color(th.ink3),
+                )
+            }
         };
         strip = strip.child(thumb);
     }
