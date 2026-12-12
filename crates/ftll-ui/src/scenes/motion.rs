@@ -192,6 +192,17 @@ pub fn approval(s: &mut State) {
             Step::update(event(thread(), 20, Event::ItemUpserted { item: answered })),
         ),
         (0.4, status(21, a::THREAD, ThreadStatus::Running)),
+        (
+            0.4,
+            Step::update(event(
+                thread(),
+                21,
+                Event::ThreadStatusChanged {
+                    thread: a::THREAD.into(),
+                    status: ThreadStatus::Running,
+                },
+            )),
+        ),
     ]));
 }
 
@@ -203,14 +214,10 @@ pub fn inbox(s: &mut State) {
         return;
     };
     let mut arrived = queue.clone();
-    if let Some(first) = queue.entries.iter().find(|e| !e.urgent).cloned() {
-        let mut new = first;
-        new.key = "notice:a1:arrived".into();
-        new.title = "Should the dream run before or after the nightly build?".into();
-        new.at += 60_000;
-        arrived.entries.insert(0, new);
-        arrived.total += 1;
-    }
+    // Reusing an approval here also reuses its item. The sidebar then asks
+    // a question while the card and its brackets never change.
+    arrived.entries.insert(0, crate::queue::scenes::dream_question());
+    arrived.total += 1;
     let mut answered = arrived.clone();
     if let Some(open) = s.queue.open.clone() {
         answered.entries.retain(|e| e.key != open);
@@ -419,7 +426,7 @@ fn backup_taken(s: &mut State) {
 /// A stand-in for the connection in a scene: it numbers what the app asks, so a scripted
 /// [`Step::Answer`] replies to the request the app is waiting on. It sends nothing anywhere.
 #[derive(Default)]
-struct Asked(std::sync::atomic::AtomicU64);
+pub(crate) struct Asked(std::sync::atomic::AtomicU64);
 
 impl ftll_client::Outbox for Asked {
     fn send(&self, _: ftll_protocol::Command) -> ftll_protocol::RequestId {

@@ -1,12 +1,12 @@
 //! What the design needs the app to remember between frames: the texture setting, the 12 fps
-//! pace of live dither, the decode of the bar's state label, and the window's one transient blur.
+//! pace of live dither and the window's one transient blur.
 
-use ftll_protocol::{ThreadId, ThreadStatus};
+use ftll_protocol::ThreadStatus;
 use rune::{Cx, Tx};
 
 use crate::app::State;
 use crate::theme::glass::{Admission, BlurSlot};
-use crate::theme::motion::{Decode, Pacer};
+use crate::theme::motion::Pacer;
 use crate::theme::{Status, Texture, Theme};
 
 #[derive(Debug, Default)]
@@ -16,11 +16,6 @@ pub struct Appearance {
     pub texture: Texture,
     /// Steps the thinking strip while a reply streams.
     pub pacer: Pacer,
-    /// The bar's state label as last drawn, the thread it was about, and its decode since it
-    /// changed.
-    pub label: Option<(Status, &'static str)>,
-    pub label_of: Option<ThreadId>,
-    pub decode: Decode,
     /// The window's one transient blur, and what each transient surface drew with.
     pub blur: BlurSlot,
     pub menu: Admission,
@@ -79,15 +74,13 @@ impl State {
 
     /// What the bar's state label says about the selected thread, if anything.
     pub fn state_label(&self) -> Option<(Status, &'static str)> {
-        if self.running() {
-            return Some((Status::Running, "Agent running"));
-        }
         let id = self.selected.as_ref()?;
         let status = self
             .thread()
             .map(|v| v.thread.status)
             .or_else(|| self.store.shell.thread(id).map(|t| t.status))?;
         match status {
+            ThreadStatus::Running => Some((Status::Running, "Agent running")),
             ThreadStatus::NeedsApproval | ThreadStatus::NeedsInput => {
                 Some((Status::Waiting, "Waiting on you"))
             }
@@ -96,7 +89,22 @@ impl State {
         }
     }
 
-    /// Whether live dither is on screen: the thinking strip under a streaming reply.
+    /// Match the visible transcript. The sidebar status can outlive a failed
+    /// load, and an idle thread still shows a moving strip while loading.
+    fn transcript_live(&self) -> bool {
+        match self.thread() {
+            Some(view) => crate::thread::working(view) && !self.transcript.tail_hidden,
+            None => {
+                matches!(self.store.connection, ftll_client::Connection::Connected { .. })
+                    && self
+                        .selected
+                        .as_ref()
+                        .is_some_and(|id| !self.store.unavailable.contains_key(id))
+            }
+        }
+    }
+
+    /// Whether anything on screen needs the live pacer.
     pub fn live(&self) -> bool {
         // Add over SSH can cover either the app or setup.
         if crate::machines::ssh::live(self) {
@@ -104,6 +112,9 @@ impl State {
         }
         if self.onboarding.open {
             return self.onboarding.live();
+        }
+        if self.scripts.clone_live() {
+            return true;
         }
         // The selected thread keeps running behind these pages.
         if self.sidebar.settings
@@ -117,7 +128,7 @@ impl State {
         if self.memory_hides_chat() {
             return crate::hub::dreams::live(self);
         }
-        (self.running() || crate::machines::transfer::live(self))
+        (self.transcript_live() || crate::machines::transfer::live(self))
             && !self.board_hides_chat()
             && !self.artifacts_hide_chat()
             // Hub finish (H11): and so does its Threads tab.
@@ -133,26 +144,8 @@ impl State {
         BlurSlot::poll(self, tx, |s: &mut State| &mut s.appearance.blur);
         // A reduced mark stays visible in its resting pose without waking the window.
         let reduced = self.motion.reduced();
-        let live = !reduced && self.live();
-        let mut changed = self.appearance.pacer.poll(live, now, tx);
-        let label = self.state_label();
-        let same_thread = self.appearance.label_of == self.selected;
-        if label != self.appearance.label || !same_thread {
-            // A thread's state changing decodes its new label; opening another thread, or a
-            // label going away, just draws what is there.
-            if !reduced && same_thread && label.is_some() {
-                self.appearance.decode.start(now);
-            } else {
-                self.appearance.decode = Decode::default();
-            }
-            self.appearance.label = label;
-            self.appearance.label_of.clone_from(&self.selected);
-            changed = true;
-        }
-        if reduced {
-            self.appearance.decode = Decode::default();
-        }
-        changed | self.appearance.decode.poll(now, tx)
+        let live = !reduced && tx.window_visible() && self.live();
+        self.appearance.pacer.poll(live, now, tx)
     }
 
     /// Admits the context menu's glass to the window's blur as it mounts.

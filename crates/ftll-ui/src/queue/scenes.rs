@@ -87,6 +87,23 @@ fn swarm_question() -> Entry {
     }
 }
 
+/// The incoming question in the Inbox motion scene.
+pub(crate) fn dream_question() -> Entry {
+    Entry {
+        swarm: true,
+        thread: Some("t-pm".into()),
+        machine: Some("this-mac".into()),
+        options: vec!["Before the build".into(), "After the build".into()],
+        other: true,
+        ..entry(
+            "notice:a1:arrived",
+            Kind::Notice,
+            0,
+            "Should the dream run before or after the nightly build?",
+        )
+    }
+}
+
 fn entries() -> Vec<Entry> {
     vec![
         Entry {

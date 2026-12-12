@@ -248,6 +248,11 @@ fn source(s: &State, e: &Entry) -> String {
 fn decision(s: &State, th: &Theme, e: &Entry) -> El {
     let key = e.key.clone();
     // A request reads as its card does in its thread: the same card, the same buttons and keys.
+    let request = e.secret_name.is_none()
+        && e.push_hooks.is_none()
+        && s.queue.item.as_ref().is_some_and(|item| {
+            item.status == ftll_protocol::ItemStatus::Running && item.body.request().is_some()
+        });
     let card = if let Some(name) = &e.secret_name {
         super::private::card(s, th, e, name)
     } else if let Some(hooks) = &e.push_hooks {
@@ -279,12 +284,18 @@ fn decision(s: &State, th: &Theme, e: &Entry) -> El {
             None => notice(s, th, e),
         }
     };
-    let detail = (e.kind == Kind::Notice && !e.detail.is_empty())
-        .then(|| crate::thread::markdown::view(th, &e.detail, false, None));
-    // Motion (A1): the next decision replaces the answered one in place, at once: no blink of
-    // the buttons both share, no two cards through each other.
-    let mut column = motion::replace(col())
-        .key(format!("queue-decision-{key}"))
+    let detail = (e.kind == Kind::Notice && !e.detail.is_empty()).then(|| {
+        motion::screen(
+            crate::thread::markdown::view(th, &e.detail, false, None).key(format!("queue-detail-{key}")),
+        )
+    });
+    // Consecutive requests share a frame. The new controls take over at once.
+    let column = if request {
+        col().key("queue-request").motion(motion::SNAP)
+    } else {
+        motion::replace(col()).key(format!("queue-decision-{key}"))
+    };
+    let mut column = column
         .w_full()
         .gap(space::X3)
         .child(
@@ -306,7 +317,9 @@ fn decision(s: &State, th: &Theme, e: &Entry) -> El {
         && e.push_hooks.is_none()
         && let Some(button) = open_thread(s, th, e)
     {
-        column = column.child(row().w_full().child(button));
+        column = column.child(motion::screen(
+            row().key("queue-thread-link").w_full().child(button),
+        ));
     }
     column
 }

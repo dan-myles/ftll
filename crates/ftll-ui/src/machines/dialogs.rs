@@ -364,7 +364,13 @@ fn connect(s: &State, th: &Theme) -> Option<El> {
 pub fn view(s: &State, th: &Theme) -> El {
     let leaving = s.appearance.blur.holder() == Some(MACHINES_GLASS);
     if s.machines.picker.is_some() || (!s.machines_dialog() && !leaving) {
-        return super::picker::layer(s, th);
+        return widgets::solid_sheet(
+            th,
+            "machines-dialog",
+            "picker-panel",
+            |th| super::picker::view(s, th),
+            State::close_picker,
+        );
     }
     let th = glass::admitted(th, s.appearance.machines);
     let th = &th;

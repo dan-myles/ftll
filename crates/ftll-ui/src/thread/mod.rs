@@ -124,7 +124,6 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
             }),
         project,
         label,
-        step: s.appearance.decode.step(),
         mode: s.transcript.timeline.mode(),
         panel: s.git.open,
         theme: theme::key(th),
@@ -150,8 +149,15 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
     memo("thread-header", hash(&bar_of), || bar(th, bar_of))
 }
 
-/// The app's poll: redraws for finished image decodes.
+/// Apply scroll reports and redraw finished images and math.
 pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
+    // Scroll reports have no input transaction. Apply the last edge in a poll
+    // so even a single wheel step can ask Rune to animate the button.
+    let jump = s.transcript.pending_bottom.take();
+    if let Some(at) = jump {
+        s.transcript.at_bottom = at;
+        tx.animated();
+    }
     // N2: a scene's selection, made once its text is drawn.
     if let Some((key, range)) = s.transcript.select_once.take() {
         tx.select_text(key, range);
@@ -160,7 +166,7 @@ pub fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     s.ask_sent_images();
     // N2: math finished rendering, so the rows that drew it build again.
     let math = s.transcript.math.changed();
-    s.transcript.images.poll() || math
+    s.transcript.images.poll() || math || jump.is_some()
 }
 
 /// mod+F finds in the thread; Escape closes the find bar or the zoomed image.
@@ -210,7 +216,6 @@ struct Bar {
     side_parent: Option<(ftll_protocol::ThreadId, String)>,
     project: Option<String>,
     label: Option<(theme::Status, &'static str)>,
-    step: u32,
     mode: ToolVisibility,
     /// Whether the right panel is open.
     panel: bool,
@@ -284,6 +289,8 @@ fn bar(th: &Theme, b: Bar) -> El {
         }))
         .children(b.side_parent.map(|(parent, title)| {
             let label = format!("Side chat from {title}");
+            // Uncover the link from the title. Clear it at once when
+            // opening the parent so the two names never draw together.
             theme::motion::hover(
                 row()
                     .key("side-parent")
@@ -302,6 +309,9 @@ fn bar(th: &Theme, b: Bar) -> El {
                     .child(text::clipped(th, label, text::UI).color(th.ink2).shrink()),
                 th.hover,
             )
+            .motion_intent(rune::MotionIntent::CUT)
+            .transition(rune::Transition::reveal(rune::Edge::Leading))
+            .transition_motion(theme::motion::SNAP, rune::Anim::INSTANT)
             .on_press(move |s: &mut State| {
                 if s.store.shell.thread(&parent).is_none() {
                     s.notice = Some(format!("\"{title}\" is gone."));
@@ -416,6 +426,13 @@ fn focus_anchor() -> El {
         .no_focus_ring()
 }
 
+/// A run held for an answer still accepts Stop, but its agent is waiting.
+pub(crate) fn working(view: &ftll_client::ThreadView) -> bool {
+    view.thread.status == ftll_protocol::ThreadStatus::Running
+}
+
+const LIVE_HEIGHT: f32 = size::TOOL_LINE + space::X6;
+
 fn transcript(s: &State, th: &Theme) -> El {
     let ring = ftll_design::theme::FOCUS_RING;
     let scroller = col()
@@ -429,7 +446,22 @@ fn transcript(s: &State, th: &Theme) -> El {
         .items_center()
         .scroll(ScrollSpec { stick_bottom: true })
         .scroll_anchor()
-        .on_at_bottom(|s: &mut State, at| s.transcript.at_bottom = at)
+        .on_at_bottom_if(|s: &mut State, at| {
+            s.transcript.pending_bottom = (s.transcript.at_bottom != at).then_some(at);
+            if s.transcript.pending_bottom.is_some()
+                && let Some(wake) = &s.motion.waker
+            {
+                wake();
+            }
+            false
+        })
+        // Leave the strip in the layout while the reader is away. Only its
+        // clock stops, so Jump to latest still targets the same bottom.
+        .on_scroll_tail_gap_if(space::X5 + LIVE_HEIGHT, |s: &mut State, hidden| {
+            let changed = s.transcript.tail_hidden != hidden;
+            s.transcript.tail_hidden = hidden;
+            changed && s.thread().is_some_and(working)
+        })
         // N2: a settled selection gets the Quote toolbar.
         .on_selection_change(quote::on_selection)
         // N2: F6 lands on the anchor below, and the transcript draws the ring: inside its edges,
@@ -474,13 +506,18 @@ fn transcript(s: &State, th: &Theme) -> El {
                 ),
         );
     };
+    let running = working(view);
+    let timeline = &s.transcript.timeline;
+    // A filter may hide every tool row before the first words arrive.
+    if running && timeline.rows.is_empty() {
+        return scroller.child(col().w_full().max_w(size::MEASURE).child(live(s, th)));
+    }
     if view.items.is_empty() {
         return scroller.child(placeholder(
             "Nothing here yet",
             "Send a message to start. The agent works in this project's folder on this machine.",
         ));
     }
-    let timeline = &s.transcript.timeline;
     let theme = *th;
     // The virtual rows are the scroll's last child, as a growth stack must be: the live strip
     // rides in the last row instead of after them.
@@ -492,7 +529,11 @@ fn transcript(s: &State, th: &Theme) -> El {
                 .key("transcript-items")
                 .w_full()
                 .max_w(size::MEASURE)
-                .pb(if s.live() { 0.0 } else { space::X4 })
+                .pb(if running || crate::machines::transfer::live(s) {
+                    0.0
+                } else {
+                    space::X4
+                })
                 .growth(GrowthSpec::default())
                 .virtual_rows(
                     timeline.rows.len(),
@@ -501,9 +542,10 @@ fn transcript(s: &State, th: &Theme) -> El {
                     move |s: &State, i| {
                         let row = row_view(s, &theme, i);
                         let last = s.transcript.timeline.rows.len().checked_sub(1) == Some(i);
-                        match live(s, &theme).filter(|_| last) {
-                            Some(strip) => col().w_full().child(row).child(strip),
-                            None => row,
+                        if running && last {
+                            col().w_full().child(row).child(live(s, &theme))
+                        } else {
+                            row
                         }
                     },
                 )
@@ -512,41 +554,42 @@ fn transcript(s: &State, th: &Theme) -> El {
         )
 }
 
-/// Under the last row while the thread works: the bar already says it is working, so the strip
-/// names only what it adds, that words are arriving. Built every frame it animates; the row
-/// above it stays memoised.
-fn live(s: &State, th: &Theme) -> Option<El> {
-    // Thread transfer (H9): the pacer also steps for a move's line; the strip is the agent's.
-    if !s.live() || !s.running() {
-        return None;
-    }
+/// The dish and sweep stay in place as the action changes. Only the sweep
+/// needs rebuilding at the activity clock's cadence.
+fn live(s: &State, th: &Theme) -> El {
     let writing = s
-        .thread()?
-        .items
-        .last()
+        .thread()
+        .and_then(|view| view.items.last())
         .is_some_and(|i| matches!(i.body, TurnItemBody::AssistantMessage { streaming: true, .. }));
-    Some(
-        row()
-            .key("live")
-            .w_full()
-            .pt(space::X3)
-            .pb(space::X3)
-            .h(size::TOOL_LINE + space::X6)
-            .center_y()
-            .gap(space::X2)
-            .child(parts::dish(th.live))
-            .child(theme::motion::swap(
-                "live-strip",
-                writing,
-                text::line(th, if writing { "Writing" } else { "Working" }, text::UI_STRONG).color(th.live),
-            ))
-            .child(parts::thinking(
-                th,
-                dither::id::HOST,
-                s.appearance.pacer.tick(),
-                th.live,
-            )),
-    )
+    row()
+        .key("live")
+        .w_full()
+        .pt(space::X3)
+        .pb(space::X3)
+        .h(LIVE_HEIGHT)
+        .center_y()
+        .gap(space::X2)
+        .child(memo("live-action", (theme::key(th), writing), || {
+            let width = |word| rune::text::measure(word, &[], th.text(text::UI_STRONG), None).0;
+            let label = if writing { "Writing" } else { "Working" };
+            row()
+                .center_y()
+                .gap(space::X2)
+                .child(parts::dish(th.live).key("live-dish"))
+                .child(
+                    text::line(th, label, text::UI_STRONG)
+                        .key("live-verb")
+                        .w(width("Writing").max(width("Working")).ceil())
+                        .color(th.live)
+                        .motion_intent(rune::MotionIntent::CUT),
+                )
+        }))
+        .child(parts::thinking(
+            th,
+            dither::id::HOST,
+            s.appearance.pacer.tick(),
+            th.live,
+        ))
 }
 
 /// One row, rebuilt only when what it shows changed.
@@ -683,21 +726,34 @@ fn footer(s: &State, th: &Theme) -> El {
         .pb(space::X5)
         .gap(space::X2)
         .items_center();
-    let mut notes = row().key("transcript-notes").gap(space::X2).center_y();
-    let mut any = false;
+    // Pin the row itself. A shrinking, centred wrapper would carry the
+    // departing button half its width sideways as it wipes shut.
+    let mut notes = row()
+        .key("transcript-notes")
+        .pin(Some(0.0), Some(-size::CONTROL - space::X2), Some(0.0), None)
+        .gap(space::X2)
+        .center();
     if !s.transcript.at_bottom && s.thread().is_some_and(|v| !v.items.is_empty()) {
-        any = true;
-        notes = notes.child(
-            theme::button(th, "jump-latest", "Jump to latest ↓", Tone::Secondary).on_press_tx(
-                |s: &mut State, tx: &mut Tx| {
-                    s.transcript.at_bottom = true;
-                    tx.scroll_to_bottom("transcript");
-                },
-            ),
+        // A secondary button normally has a transparent fill. The surface
+        // behind it must stay solid even on hover and during a press.
+        let jump = theme::button(th, "jump-latest", "Jump to latest ↓", Tone::Secondary).on_press_tx(
+            |s: &mut State, tx: &mut Tx| {
+                s.transcript.pending_bottom = None;
+                s.transcript.at_bottom = true;
+                tx.scroll_to_bottom("transcript");
+            },
         );
+        let backing = el()
+            .key("jump-backing")
+            .radius(theme::radius::CONTROL)
+            .fill(th.raised)
+            .child(jump);
+        notes = notes.child(crate::widgets::above_composer(
+            th,
+            theme::elevation_lift(th, backing),
+        ));
     }
     if let Some(toast) = &s.transcript.toast {
-        any = true;
         notes = notes.child(
             glass::card(
                 th,
@@ -715,16 +771,9 @@ fn footer(s: &State, th: &Theme) -> El {
             .on_press(|s: &mut State| s.transcript.toast = None),
         );
     }
-    if any {
-        // Showing Jump to latest must not shrink the viewport and move the
-        // line the reader just scrolled to. Float the controls over its foot.
-        footer = footer.child(
-            row()
-                .pin(Some(0.0), Some(-size::CONTROL - space::X2), Some(0.0), None)
-                .center()
-                .child(notes),
-        );
-    }
+    // Keep the host mounted so it never fades the button over the text.
+    // Floating it above the composer leaves the viewport and scroll anchor alone.
+    footer = footer.child(notes);
     // Thread transfer (H9): the thread is moving, moved, or couldn't.
     // Fleet UI: the thread's machine is offline.
     footer

@@ -17,22 +17,53 @@ const WEB_SEND: &str = "webfetch_send";
 /// Lines of a diff shown before the rest is summarised.
 const DIFF_LINES: usize = 16;
 
-/// A waiting card (DESIGN §11.2): `raised` at the float radius, one `line` hairline, rising in
-/// as it arrives. The one the keys answer carries the amber corner ticks.
-fn frame(key: String, th: &Theme, answers_keys: bool) -> El {
-    let body = col()
-        .key(key)
-        .w_full()
-        .gap(space::X3)
-        .px(space::X4 + 2.0)
-        .pt(space::X3 + 2.0)
-        .pb(space::X4);
-    let card = glass::approval(th, body);
-    motion::rise(if answers_keys {
+/// Keep the Inbox frame, its corners and the row of answers together as one
+/// request replaces another. Only the question above the answers wipes open.
+fn frame(key: String, s: &State, th: &Theme, answers_keys: bool, body: El, actions: El) -> El {
+    let inbox = answers_keys && crate::queue::view::showing(s);
+    let panel = if inbox {
+        let action_key = format!("actions-{key}");
+        let content = col()
+            .key("inbox-content")
+            // Choice hit areas extend one inset to the left of the radio
+            // marks. Include them in the wipe without shifting the text.
+            .ml(-space::X2)
+            .pl(space::X2)
+            .motion(motion::SNAP)
+            .pb(space::X3)
+            .clip_fade(0.0, 0.0, 0.0, space::X3)
+            .child(motion::replace(body.w_full().key(key)));
+        let answers = row()
+            .key("inbox-answers")
+            .w_full()
+            .motion(motion::SNAP)
+            .child(motion::screen(actions.key(action_key)));
+        col()
+            .key("inbox-frame")
+            .motion(motion::SNAP)
+            .child(content)
+            .child(answers)
+    } else {
+        body.key(key).child(actions)
+    };
+    let card = waiting_frame(th, panel, answers_keys);
+    if inbox { card } else { motion::rise(card) }
+}
+
+fn waiting_frame(th: &Theme, panel: El, answers_keys: bool) -> El {
+    let card = glass::approval(
+        th,
+        panel
+            .w_full()
+            .px(space::X4 + 2.0)
+            .pt(space::X3 + 2.0)
+            .pb(space::X4),
+    );
+    if answers_keys {
         parts::ticks(card, th.signal, "approval")
     } else {
         card
-    })
+    }
 }
 
 /// The card's head: the waiting mark and "Waiting on you" in amber, and who asked when a
@@ -57,7 +88,8 @@ fn head(th: &Theme, subagent: Option<&str>) -> El {
 
 /// Tool requests in the Inbox share the waiting frame and heading with a question.
 pub(crate) fn waiting_request(th: &Theme, key: String) -> El {
-    frame(key, th, true).child(head(th, None))
+    let body = col().key(key).gap(space::X3).child(head(th, None));
+    motion::rise(waiting_frame(th, body, true))
 }
 
 /// What it asks, in the transcript's own voice: `READ_STRONG`, never a title.
@@ -267,7 +299,8 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
     };
     // Shortcuts answer the oldest waiting request, so only its card shows them.
     let answers_keys = s.pending().next().is_some_and(|oldest| oldest.id == item.id);
-    let mut card = frame(format!("approval-{approval}"), th, answers_keys)
+    let mut card = col()
+        .gap(space::X3)
         .child(head(th, subagent.as_deref()))
         .child(ask(th, ask_words));
     if !target.is_empty() {
@@ -343,14 +376,15 @@ pub fn approval(item: &TurnItem, s: &State, th: &Theme) -> El {
             )),
         );
     }
-    card.child(actions.child(button(
+    let actions = actions.child(button(
         th,
         format!("approve-{approval}"),
         "Allow once",
         answers_keys.then_some(keys::ONCE),
         Tone::Primary,
         on(ApprovalDecision::Once),
-    )))
+    ));
+    frame(format!("approval-{approval}"), s, th, answers_keys, card, actions)
 }
 
 /// A radio or a checkbox, drawn: a 14 pt ring with a dot, or a rounded square with a check.
@@ -550,7 +584,7 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
     }
     // Shortcuts answer the oldest waiting request, so only its card shows them.
     let target = s.pending().next().is_some_and(|oldest| oldest.id == item.id);
-    let mut card = frame(format!("questions-{request}"), th, target).child(head(th, subagent.as_deref()));
+    let mut card = col().gap(space::X3).child(head(th, subagent.as_deref()));
     let draft = s.approvals.drafts.get(request);
     if questions.is_empty() {
         card = card.child(
@@ -605,7 +639,7 @@ pub fn question(item: &TurnItem, s: &State, th: &Theme) -> El {
             None => button,
         });
     }
-    card.child(actions)
+    frame(format!("questions-{request}"), s, th, target, card, actions)
 }
 
 #[cfg(test)]

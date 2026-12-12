@@ -165,7 +165,7 @@ fn the_scripts_menu_runs_a_script_shows_its_port_and_stops_it() {
 /// stopped.
 #[test]
 fn a_clone_is_picked_started_followed_and_stopped() {
-    let (mut rt, sent) = runtime(crate::scenes::streaming);
+    let (mut rt, sent) = runtime(crate::composer::scenes::idle);
     press(&mut rt, "clone-open");
     let (asked, _) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::CloneRepos { .. })));
     let repos = vec![HostRepo {
@@ -218,6 +218,12 @@ fn a_clone_is_picked_started_followed_and_stopped() {
     });
     step(&mut rt);
     assert!(rt.find("clone-progress").is_some());
+    assert!(rt.state.live(), "the open clone moves over an idle thread");
+    press(&mut rt, "clone-hide");
+    assert!(!rt.state.live(), "the background job needs no animation");
+    rt.update(|s, _| s.follow_clone("clone-1".into()));
+    step(&mut rt);
+    assert!(rt.state.live());
     press(&mut rt, "clone-stop");
     let (_, cancel) = sent.last(|c| is_repo(c, |r| matches!(r, repo::Command::CloneCancel { .. })));
     assert_eq!(
@@ -230,6 +236,7 @@ fn a_clone_is_picked_started_followed_and_stopped() {
     job.state = CloneState::Cancelled;
     rt.update(move |s, _| s.scripts.clones = vec![job]);
     step(&mut rt);
+    assert!(!rt.state.live(), "a stopped clone needs no animation");
     press(&mut rt, "clone-close");
     assert!(rt.state.scripts.clone.is_none());
 }

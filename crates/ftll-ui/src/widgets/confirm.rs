@@ -3,7 +3,7 @@
 use rune::{El, Tx, col, el};
 
 use crate::theme::parts::{self, Keys, Tone};
-use crate::theme::{self, Theme, glass, size, space, text};
+use crate::theme::{self, Theme, glass, motion, size, space, text};
 
 /// The question a [`confirm`] asks, while one is asked.
 pub struct Question<'a, S> {
@@ -97,4 +97,63 @@ pub fn sheet<S: 'static>(
         place.absolute(0.0, 0.0).w_full().h_full().center()
     })
     .raise()
+}
+
+/// Keep the backing opaque over transcript text. Wipe back to the edge it
+/// came from, with less than one line of ink beneath the soft edge.
+fn opaque(th: &Theme, panel: El, mut enter: rune::Transition, edge: rune::Edge) -> El {
+    if th.reduced_motion {
+        return panel.transition(rune::Transition::none()).instant_entrances();
+    }
+    enter.insertion.opacity = 1.0;
+    let mut exit = rune::Transition::reveal(edge).fade_last(0.05);
+    if let Some(edge) = &mut exit.removal.reveal {
+        edge.feather = space::X1;
+    }
+    panel
+        .transition(rune::Transition::asymmetric(enter, exit))
+        .transition_motion(motion::FLOAT_IN, motion::EXIT)
+        // An interrupted entrance otherwise resets the exit fade to linear,
+        // bringing the transcript through the panel as the wipe reverses.
+        .transition_opacity_motion(rune::Anim::INSTANT, motion::EXIT)
+}
+
+/// Rise through half the gap above the composer without ever covering it.
+pub fn above_composer(th: &Theme, panel: El) -> El {
+    opaque(
+        th,
+        panel,
+        rune::Transition::offset(0., space::X1),
+        rune::Edge::Bottom,
+    )
+}
+
+/// A sheet of text over another list. Keep the backing solid from its first
+/// frame and wipe it shut on dismissal. Keep this layer mounted when empty
+/// so an entering parent never fades both sets of words together.
+pub fn solid_sheet<S: 'static>(
+    th: &Theme,
+    key: &str,
+    panel_key: &'static str,
+    view: impl FnOnce(&Theme) -> Option<El>,
+    close: fn(&mut S),
+) -> El {
+    let th = &th.solid(true);
+    let panel = view(th).map(|content| {
+        let panel = glass::sheet(th, el().key(panel_key));
+        let panel = opaque(th, panel, motion::float_in(th), rune::Edge::Top);
+        panel.child(col().padding(space::X6).modal(true, close).child(content))
+    });
+    let scrim = panel.is_some().then(|| {
+        el().key(format!("{key}-scrim"))
+            .absolute(0., 0.)
+            .w_full()
+            .h_full()
+            .fill(th.scrim)
+            .transition_motion(motion::FLOAT_IN, motion::EXIT)
+    });
+    // An empty raised layer intercepts the wheel over the entire window.
+    let layer = el().key(format!("{key}-layer")).absolute(0., 0.);
+    let layer = if panel.is_some() { layer.raise() } else { layer };
+    layer.w_full().h_full().center().children(scrim).children(panel)
 }

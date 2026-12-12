@@ -30,6 +30,10 @@ pub struct TranscriptState {
     pub expanded: HashSet<String>,
     pub find: Option<Find>,
     pub at_bottom: bool,
+    /// The last bottom edge reported between polls, before we have a Tx.
+    pub(super) pending_bottom: Option<bool>,
+    /// The activity strip at the very end has scrolled entirely out of view.
+    pub(crate) tail_hidden: bool,
     /// The `data:` URI of the image shown full size.
     pub zoomed: Option<String>,
     /// A short confirmation, such as a copied path.
@@ -59,6 +63,8 @@ impl Default for TranscriptState {
             expanded: HashSet::new(),
             find: None,
             at_bottom: true,
+            pending_bottom: None,
+            tail_hidden: false,
             zoomed: None,
             toast: None,
             intents: Vec::new(),

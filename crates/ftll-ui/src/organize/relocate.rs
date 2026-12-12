@@ -1,7 +1,8 @@
 //! Move a conversation between projects with checkouts on the same machine.
 
 use crate::State;
-use crate::theme::{self, Theme, icon, motion, parts::Tone, radius, size, space, text};
+use crate::theme::parts::{self, Button, Look, Tone};
+use crate::theme::{Theme, icon, motion, radius, size, space, text};
 use ftll_client::Update;
 use ftll_protocol::{Command, LogId, Project, ProjectId, Reply, RequestId, Thread, ThreadId};
 use rune::{El, col, row};
@@ -43,6 +44,10 @@ fn folder<'a>(p: &'a Project, t: &Thread) -> Option<&'a str> {
 }
 
 impl Relocate {
+    pub(crate) fn request(&self) -> Option<&RequestId> {
+        self.pending.as_ref().map(|pending| &pending.id)
+    }
+
     pub(super) fn moving(&self) -> bool {
         self.pending.is_some() && self.picker.is_some()
     }
@@ -197,7 +202,7 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
                     .child(text::clipped(th, project.name.clone(), text::UI_STRONG).color(th.ink))
                     .child(text::clipped(th, path.to_owned(), text::CODE).color(th.ink2)),
             )
-            .children(chosen.then(|| icon::small(&icon::CHECK, th.ink)))
+            .children(chosen.then(|| motion::appear(icon::small(&icon::CHECK, th.ink))))
             .on_press(move |s: &mut State| {
                 if let Some(p) = &mut s.organize.relocate.picker {
                     p.chosen = Some(id.clone());
@@ -227,21 +232,30 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
             .child(choices)
             .child(text::para(th, hint, text::UI).color(th.ink2))
             .child(
-                theme::parts::sheet_actions(th)
+                parts::sheet_actions(th)
                     .child(
-                        theme::button(th, "relocate-cancel", "Cancel", Tone::Quiet)
-                            .disabled(moving)
+                        Button::new("Cancel")
+                            .tone(Tone::Quiet)
+                            .look(if moving { Look::Disabled } else { Look::Rest })
+                            .build(th)
+                            .key("relocate-cancel")
                             .on_press(State::close_organize),
                     )
                     .child(
-                        theme::button(
-                            th,
-                            "relocate-move",
-                            if moving { "Moving…" } else { "Move thread" },
-                            Tone::Primary,
-                        )
-                        .disabled(!ready || moving)
-                        .on_press(State::submit_move_project),
+                        // Busy keeps the label's width, so Cancel stays under the pointer.
+                        Button::new("Move thread")
+                            .tone(Tone::Primary)
+                            .look(if moving {
+                                Look::Busy
+                            } else if ready {
+                                Look::Rest
+                            } else {
+                                Look::Disabled
+                            })
+                            .build(th)
+                            .key("relocate-move")
+                            .disabled(!ready || moving)
+                            .on_press(State::submit_move_project),
                     ),
             ),
     )
@@ -251,4 +265,67 @@ pub fn scene(s: &mut State) {
     crate::composer::scenes::idle(s);
     s.choose_project("t-sqlite".into());
     s.organize.relocate.picker.as_mut().unwrap().chosen = Some("p-site".into());
+}
+
+/// Move a neighbouring thread without leaving the open conversation.
+pub fn motion_scene(s: &mut State) {
+    use crate::motion::{Feed, Step, event};
+    use ftll_client::Topic;
+    use ftll_protocol::{Event, ThreadStatus};
+
+    crate::composer::scenes::idle(s);
+    s.outbox = Some(std::sync::Arc::new(crate::scenes::motion::Asked::default()));
+    fn moved() -> Thread {
+        crate::scenes::thread(
+            "t-moved",
+            "p-site",
+            "Split the protocol into modules",
+            ThreadStatus::Idle,
+        )
+    }
+    s.motion.play(Feed::new(vec![
+        (0.3, Step::Act(|s| s.choose_project("t-proto".into()))),
+        (
+            0.8,
+            Step::Act(|s| {
+                if let Some(picker) = &mut s.organize.relocate.picker {
+                    picker.chosen = Some("p-site".into());
+                }
+            }),
+        ),
+        (1.3, Step::Act(State::submit_move_project)),
+        // A reply can beat the shell batch. The old row leaves in the same
+        // batch as the imported thread, with a fresh id at its destination.
+        (
+            1.8,
+            Step::Answer(|s| {
+                Some(Update::Replied {
+                    request: s.organize.relocate.request()?.clone(),
+                    reply: Reply::Thread { thread: moved() },
+                })
+            }),
+        ),
+        (
+            1.9,
+            Step::update(event(
+                Topic::Shell,
+                10,
+                Event::ThreadDeleted {
+                    thread: "t-proto".into(),
+                },
+            )),
+        ),
+        (
+            1.9,
+            Step::update(event(
+                Topic::Shell,
+                11,
+                Event::ThreadImported {
+                    thread: moved(),
+                    runs: vec![],
+                    items: vec![],
+                },
+            )),
+        ),
+    ]));
 }

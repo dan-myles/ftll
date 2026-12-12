@@ -164,35 +164,198 @@ fn every_motion_scene_comes_to_rest_in_full_and_reduced_motion() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+#[track_caller]
+fn check_clock(moving: bool, rt: &mut Runtime<State>) {
+    let (draws, wake) = play_out(rt);
+    let tick = rt.state.appearance.pacer.tick();
+    for _ in 0..60 {
+        rt.frame(1.0 / 120.0);
+    }
+    let ticks = rt.state.appearance.pacer.tick() - tick;
+    if moving {
+        assert_eq!(ticks, 6, "the visible sweep steps at 12 Hz");
+        assert!(wake.is_some(), "the visible sweep keeps a timer");
+    } else {
+        assert_eq!(ticks, 0, "the clock itself must stop");
+        assert_eq!((draws, wake), (0, None), "a still sweep lets the window sleep");
+    }
+}
+
 /// A streaming agent can keep working behind another screen. Its sweep wakes the
 /// window only while it can be seen moving.
 #[test]
 fn the_activity_clock_stops_and_resumes_with_the_visible_sweep() {
     let mut rt = open(crate::scenes::streaming, false);
-    let check = |moving: bool, rt: &mut Runtime<State>| {
-        let (draws, wake) = play_out(rt);
-        let tick = rt.state.appearance.pacer.tick();
-        for _ in 0..60 {
-            rt.frame(1.0 / 120.0);
-        }
-        let ticks = rt.state.appearance.pacer.tick() - tick;
-        if moving {
-            assert_eq!(ticks, 6, "the visible sweep steps at 12 Hz");
-            assert!(wake.is_some(), "the visible sweep keeps a timer");
-        } else {
-            assert_eq!(ticks, 0, "the clock itself must stop");
-            assert_eq!((draws, wake), (0, None), "a still sweep lets the window sleep");
-        }
-    };
-    check(true, &mut rt);
+    check_clock(true, &mut rt);
     rt.set_system_reduced_motion(true);
-    check(false, &mut rt);
+    check_clock(false, &mut rt);
     rt.set_system_reduced_motion(false);
-    check(true, &mut rt);
+    check_clock(true, &mut rt);
     rt.update(|s, _| s.open_brief());
-    check(false, &mut rt);
+    check_clock(false, &mut rt);
     rt.update(|s, _| s.close_entry());
-    check(true, &mut rt);
+    check_clock(true, &mut rt);
+
+    // Scrolling the sweep out of sight must leave the thread running, but
+    // the window can sleep until the reader jumps back down.
+    rt.update(|s, _| {
+        s.apply(super::event(
+            Topic::Thread("t-stream".into()),
+            10,
+            Event::ItemTextAppended {
+                thread: "t-stream".into(),
+                item: "i4".into(),
+                text: "\n\nMore text to scroll above the activity strip.".repeat(40),
+            },
+        ));
+    });
+    check_clock(true, &mut rt);
+    for _ in 0..4 {
+        rt.wheel(900., 300., 240.);
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.state.running() && !rt.state.transcript.at_bottom);
+    check_clock(false, &mut rt);
+    rt.click("jump-latest");
+    check_clock(true, &mut rt);
+    rt.set_live_visible(false);
+    check_clock(false, &mut rt);
+    rt.set_live_visible(true);
+    check_clock(true, &mut rt);
+
+    // A status label has no clock of its own, even on the first frame
+    // after the sweep stops. Wait out the last scheduled sweep tick.
+    let stopped = super::event(
+        Topic::Thread("t-stream".into()),
+        11,
+        Event::ThreadStatusChanged {
+            thread: "t-stream".into(),
+            status: ThreadStatus::Failed,
+        },
+    );
+    rt.update(move |s, tx| super::apply(s, stopped, tx));
+    rt.frame(1. / 120.);
+    rt.frame(0.1);
+    assert!(!rt.state.running());
+    assert_eq!(rt.next_wake(), None, "a static status scheduled a wake");
+
+    // Even an idle thread shows a live Loading strip until its snapshot arrives.
+    let mut rt = open(crate::scenes::sidebar_statuses, false);
+    assert!(!rt.state.running());
+    check_clock(true, &mut rt);
+    assert!(rt.find("transcript-empty").is_some());
+
+    // The shell can still say Running when the transcript failed to load.
+    let mut rt = open(crate::scenes::streaming, false);
+    rt.update(|s, _| {
+        s.apply(Update::Unavailable {
+            topic: Topic::Thread("t-stream".into()),
+            reason: "Too large".into(),
+        });
+    });
+    check_clock(false, &mut rt);
+    assert!(rt.find("retry-load").is_some());
+
+    let mut rt = open(crate::thread::scenes::starting, false);
+    check_clock(true, &mut rt);
+    assert!(rt.find("live").is_some(), "the first item has yet to arrive");
+}
+
+#[test]
+fn welcome_returns_with_its_action_and_then_sleeps() {
+    for reduced in [false, true] {
+        let mut rt = open(crate::onboarding::scenes::welcome, reduced);
+        rt.frame(0.);
+        rt.update(|s, tx| {
+            s.onboarding_continue();
+            tx.animated();
+        });
+        for _ in 0..40 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.find("welcome").is_none());
+        rt.update(|s, tx| {
+            s.onboarding_back();
+            tx.animated();
+        });
+        for _ in 0..6 {
+            rt.frame(1. / 60.);
+            let panel = rt.presented("onboarding-panel").unwrap().0;
+            let drag = rt.presented("onboarding-panel-drag").unwrap().0;
+            assert!((panel[2] - drag[2]).abs() < 0.5);
+        }
+        assert!(rt.presented("welcome").unwrap().1 > 0.1, "blank Welcome page");
+        check_clock(false, &mut rt);
+    }
+}
+
+#[test]
+fn the_action_changes_without_double_lettering_or_shifting_the_sweep() {
+    for reduced in [false, true] {
+        let mut rt = open(crate::scenes::motion::thread, reduced);
+        rt.frame(0.);
+        let anchors =
+            |rt: &Runtime<State>| ["live-dish", "dither-1000"].map(|key| rt.presented(key).unwrap().0[0]);
+        let start = anchors(&rt);
+        let mut writing = false;
+        let mut working = false;
+        // The last words land at 300 ms, before a tool arrives at 700 ms.
+        for _ in 0..40 {
+            rt.frame(1. / 60.);
+            let elements = rt.elements();
+            let mut labels = elements.iter().filter_map(|e| {
+                e.text
+                    .as_deref()
+                    .filter(|t| matches!(*t, "Writing" | "Working") && e.opacity > 0.)
+            });
+            let label = labels.next().expect("visible action");
+            assert!(labels.next().is_none(), "two actions share one line");
+            writing |= label == "Writing";
+            working |= label == "Working";
+            for (x, origin) in anchors(&rt).into_iter().zip(start) {
+                assert!((x - origin).abs() < 0.5, "action shifted from {origin} to {x}");
+            }
+        }
+        assert!(writing && working);
+    }
+}
+
+#[test]
+fn an_agent_waiting_for_an_answer_can_stop_but_has_no_sweep() {
+    use crate::approvals::scenes;
+    for scene in [scenes::approval_command, scenes::question] {
+        let mut rt = open(scene, false);
+        check_clock(false, &mut rt);
+        assert!(rt.find("stop").is_some() && rt.find("needs-attention").is_some());
+        assert!(rt.find("live").is_none());
+    }
+
+    // The card's answer and the change back to Running reach the transcript.
+    let mut rt = open(crate::scenes::motion::approval, false);
+    check_clock(true, &mut rt);
+    assert!(rt.find("needs-attention").is_none() && rt.find("live").is_some());
+}
+
+#[test]
+fn the_dream_clock_tracks_the_band_and_texture_setting() {
+    // Only the band drifts. Stop as soon as it leaves the reader, even
+    // while the rest of the card remains on screen.
+    let mut rt = open(crate::hub::dreams::scenes::dreaming, false);
+    rt.set_viewport((1180., 520.), 2.0);
+    check_clock(true, &mut rt);
+    rt.click("memory-dreams");
+    check_clock(true, &mut rt);
+    rt.wheel(850., 320., -140.);
+    check_clock(false, &mut rt);
+    let top = rt.presented("memory-reader").unwrap().0[1];
+    let [_, y, _, h] = rt.presented("dream-card-7").unwrap().0;
+    assert!(y + crate::theme::parts::BAND <= top && y + h > top);
+    rt.wheel(850., 320., 140.);
+    check_clock(true, &mut rt);
+    rt.update(|s, _| s.appearance.texture = crate::theme::Texture::Off);
+    check_clock(false, &mut rt);
+    rt.update(|s, _| s.appearance.texture = crate::theme::Texture::Quiet);
+    check_clock(true, &mut rt);
 }
 
 /// The kinds of motion-gate finding that mean something snapped, blinked or went the wrong way.
@@ -244,13 +407,6 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
         "the same virtual-list insertion, carrying a header's rows",
     ),
     (
-        "motion-named-swarm",
-        "flash",
-        "named-swarm-",
-        "a sheet leaving: its frosted glass blurs what is behind it, the fading scrim too, so what \
-         sits under the glass dips about a tenth for three frames; invisible in strips (DESIGN §20.5)",
-    ),
-    (
         "motion-thread",
         "",
         "line-i5",
@@ -263,16 +419,21 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
         "the run's fold: not a beat, so the app lands it at once; the headless runtime animates \
          every commit (DESIGN §20.5)",
     ),
-    (
-        "motion-approval",
-        "jump",
-        "/live",
-        "a transcript row's contents lay out at once inside a growing row (Rune); the strip under \
-         an answered card moves with the row's height",
-    ),
 ];
 
-fn allowed(scene: &str, f: &motion_gate::Finding) -> Option<&'static str> {
+fn allowed(scene: &str, f: &motion_gate::Finding, findings: &[motion_gate::Finding]) -> Option<&'static str> {
+    // Rune attributes the pixels of the moving sidebar to the scrim above
+    // it. Only accept the frame of an actual virtual insertion, never the
+    // form, its backing, or the rest of the dismissal.
+    if scene == "motion-named-swarm"
+        && f.kind == "flash"
+        && f.element.ends_with("/named-swarm-sheet-scrim (pixels)")
+        && findings
+            .iter()
+            .any(|row| row.kind == "jump" && row.frame == f.frame && row.element.starts_with("projects/row-"))
+    {
+        return Some("sidebar rows under the scrim shift as the new swarm arrives");
+    }
     ALLOWED
         .iter()
         .find(|(s, kind, element, _)| {
@@ -295,9 +456,10 @@ fn the_beats_spring_without_snapping() {
         run.play(1.5);
         run.quiet();
         run.play(0.5);
-        for f in run.finish() {
+        let findings = run.finish();
+        for f in &findings {
             let snap = SNAPS.contains(&f.kind);
-            match (snap, allowed(name, &f)) {
+            match (snap, allowed(name, f, &findings)) {
                 (true, None) => wrong.push(format!("{name}: {f}")),
                 (true, Some(why)) => println!("allowed {name}: {} {} ({why})", f.kind, f.element),
                 (false, _) => println!("noted {name}: {f}"),
@@ -530,7 +692,23 @@ type Act = fn(&mut State, &mut rune::Tx);
 
 /// The moments people make most, with the scene each starts from.
 fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
+    let parent: Act = |s, _| {
+        if s.selected.as_ref().is_some_and(|t| t.as_str() == "t-sqlite") {
+            s.go_back();
+        } else {
+            s.open_thread("t-sqlite".into());
+        }
+    };
     vec![
+        ("side-chat", "parent-thread", parent),
+        ("side-nested", "parent-thread", parent),
+        ("ob-welcome", "start-setup", |s, _| {
+            if s.onboarding.step == ftll_protocol::setup::Step::Welcome {
+                s.onboarding_continue()
+            } else {
+                s.onboarding_back()
+            }
+        }),
         ("hill", "palette", |s, tx| s.toggle_palette(tx)),
         ("hill", "panel", |s, _| s.toggle_panel(crate::git::Tab::Diff)),
         ("hill", "sidebar", |s, _| s.toggle_sidebar()),
@@ -576,6 +754,11 @@ fn common_moments() -> Vec<(&'static str, &'static str, Act)> {
             } else {
                 s.open_find()
             }
+        }),
+        ("composer-idle", "slash-menu", |s, _| {
+            let open = s.composer.draft.text.is_empty();
+            s.composer.set_draft(if open { "/" } else { "" });
+            s.draft_changed();
         }),
         ("composer-idle", "attachment", |s, _| {
             if s.composer.attachments.is_empty() {

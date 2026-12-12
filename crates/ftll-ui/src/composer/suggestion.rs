@@ -55,6 +55,11 @@ impl State {
             })
     }
 
+    pub(crate) fn expects_suggestion(&self, id: &RequestId) -> bool {
+        matches!(&self.composer.suggestion, Suggestion::Waiting { request, run }
+            if request == id && self.can_suggest(run))
+    }
+
     pub(crate) fn suggestion_update(&mut self, update: &Update) -> Option<RunId> {
         if !self.composer.prefs.suggestions {
             return None;

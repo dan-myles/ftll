@@ -411,14 +411,7 @@ fn send_buttons(s: &State, th: &Theme) -> El {
     )
 }
 
-fn option_row(
-    th: &Theme,
-    key: String,
-    selected: bool,
-    label: String,
-    detail: Option<String>,
-    at: usize,
-) -> El {
+fn option_row(th: &Theme, key: String, selected: bool, label: String, detail: Option<El>, at: usize) -> El {
     let row = row()
         .key(key)
         .role("option")
@@ -435,7 +428,7 @@ fn option_row(
             }
         })
         .child(text::line(th, label, text::UI).color(th.ink).grow(1.0))
-        .children(detail.map(|d| text::line(th, d, text::UI).color(th.ink3)));
+        .children(detail);
     if selected {
         glass::lit(th, row)
     } else {
@@ -483,8 +476,12 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     );
                 }
                 let detail = match &s.composer.compare {
-                    Some(chosen) => chosen.contains(&model.id).then(|| "Selected".to_owned()),
-                    None => (Some(&model.id) == thread.model.as_ref()).then(|| "current".to_owned()),
+                    Some(chosen) => chosen.contains(&model.id).then(|| {
+                        motion::appear(text::line(th, "Selected", text::UI).color(th.ink3))
+                            .key(format!("chosen-{}", model.id))
+                    }),
+                    None => (Some(&model.id) == thread.model.as_ref())
+                        .then(|| text::line(th, "current", text::UI).color(th.ink3)),
                 };
                 list = list.child(option_row(
                     th,
@@ -521,7 +518,8 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             let options = std::iter::once(("Default".to_owned(), None))
                 .chain(model.variants.iter().map(|v| (effort_label(v), Some(v.clone()))));
             for (at, (label, value)) in options.enumerate() {
-                let detail = (value == thread.variant).then(|| "current".to_owned());
+                let detail =
+                    (value == thread.variant).then(|| text::line(th, "current", text::UI).color(th.ink3));
                 list = list.child(option_row(
                     th,
                     // Keyed by the backend's id, labelled as people say it.
@@ -560,17 +558,20 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     .gap(space::X2)
                     .child(text::line(th, "Each model gets its own worktree", text::UI).color(th.ink2))
                     .child(
-                        theme::button(
-                            th,
-                            "compare-send",
-                            &if ids.len() < 2 {
-                                "Choose at least two models".to_owned()
-                            } else {
-                                format!("Send to {} models", ids.len())
-                            },
-                            Tone::Primary,
-                        )
-                        .disabled(ids.len() < 2)
+                        parts::Button::new(if ids.len() < 2 {
+                            "Choose at least two models".to_owned()
+                        } else {
+                            format!("Send to {} models", ids.len())
+                        })
+                        .tone(Tone::Primary)
+                        .look(if ids.len() < 2 {
+                            parts::Look::Disabled
+                        } else {
+                            parts::Look::Rest
+                        })
+                        .build(th)
+                        .key("compare-send")
+                        .w_full()
                         .on_press(|s: &mut State| s.send_comparison()),
                     )
             })),

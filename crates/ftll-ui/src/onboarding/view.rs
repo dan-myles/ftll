@@ -100,7 +100,16 @@ fn panel(s: &State, th: &Theme, panel_w: f32, (w, h): (f32, f32)) -> El {
                 lake
             }
         }))
-        .child(row().window_drag().w_full().h(size::BAR))
+        // The cover and the step list have different children ahead of the
+        // drag strip. Keep its identity while the panel changes width.
+        .child(
+            row()
+                .key("onboarding-panel-drag")
+                .window_drag()
+                .w_full()
+                .h(size::BAR)
+                .motion(motion::GLIDE),
+        )
         .child(inner)
 }
 
@@ -111,7 +120,7 @@ fn mark_over(th: &Theme, h: f32, settled: bool) -> El {
     let reveal = if settled { 0.0 } else { motion::MARK_REVEAL };
     // Keep the mark level with the foot hint across the window.
     let top = h - FOOT_CENTRE - mh / 2.0 - size::BAR;
-    col().w_full().grow(1.0).child(
+    col().key("onboarding-signature").w_full().grow(1.0).child(
         dither::slot(th, SLOT_MARK, station::signature(th, px, reveal))
             .key("onboarding-mark")
             .role("img")
@@ -203,6 +212,7 @@ fn ledger(s: &State, th: &Theme) -> El {
     theme::sheet(
         th,
         col()
+            .key("onboarding-steps")
             .w_full()
             .grow(1.0)
             .px(space::X3)
@@ -356,7 +366,7 @@ fn welcome(s: &State, th: &Theme, room: f32) -> El {
         .grow(1.0)
         .px(pad)
         .child(el().grow(1.0))
-        .child(motion::stage_in(copy, motion::CARD_DELAY))
+        .child(motion::stage_in(copy, 0.0))
         .child(el().grow(1.2))
         .child(foot_hint(th))
 }

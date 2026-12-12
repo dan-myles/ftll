@@ -135,9 +135,21 @@ pub fn run(config: ClientConfig) {
     run_with(config, Platform::default());
 }
 
+/// AppKit connects to the spelling service on the first nonempty field.
+/// Warm it alongside window setup. Only the constant word goes to the worker.
+#[cfg(target_os = "macos")]
+fn warm_spelling() {
+    let _ = std::thread::Builder::new().name("spell-warmup".into()).spawn(|| {
+        let _ = rune::spell::misspelled("Message", None);
+    });
+}
+
 /// Scene fixtures stay offline unless a rehearsal names an already running test daemon.
 /// Skip saved pairings, window preferences and the connector that can switch commanders.
 pub fn run_scene(port: Option<u16>) {
+    // Rehearsals use the default, spellcheck on, without reading device settings.
+    #[cfg(target_os = "macos")]
+    warm_spelling();
     let app = window_app((1180.0, 760.0));
     let mut config = port.map(|port| ClientConfig {
         addr: ([127, 0, 0, 1], port).into(),
@@ -178,9 +190,6 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
     // Settings and providers: this device's own settings.
     let device =
         ftll_protocol::settings::Values::device(&read(ftll_client::userdata::SETTINGS).unwrap_or_default());
-    // AppKit connects to the spelling service on the first nonempty field.
-    // Warm it alongside window setup so opening a linked draft doesn't pay for
-    // that connection. Only the constant word goes to the worker.
     #[cfg(target_os = "macos")]
     if device
         .resolve("appearance.spellcheck", None, None)
@@ -188,9 +197,7 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
         .as_bool()
         .unwrap_or(true)
     {
-        let _ = std::thread::Builder::new().name("spell-warmup".into()).spawn(|| {
-            let _ = rune::spell::misspelled("Message", None);
-        });
+        warm_spelling();
     }
     let remembered = read(ftll_client::userdata::WINDOW)
         .map(|text| keys::Remembered::parse(&text))
@@ -280,7 +287,7 @@ fn connect(handle: &AppHandle<State>, config: ClientConfig) {
     handle.update(move |s: &mut State, _| s.images = Some(Arc::new(images)));
     let from_device = handle.clone();
     let device = LocalDevice::start(ftll_client::device::prefs_path(), move |event| {
-        from_device.update(move |s: &mut State, _| s.on_device(event));
+        from_device.update(move |s: &mut State, tx| motion::device(s, event, tx));
     });
     handle.update(move |s: &mut State, _| match device {
         Ok(device) => s.device = Some(Arc::new(device)),

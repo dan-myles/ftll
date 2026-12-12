@@ -108,10 +108,25 @@ fn event_beat(event: &Event) -> bool {
     )
 }
 
+/// File reads complete outside the input transaction. Only a result that
+/// actually opens a preview or adds a chip should animate the current draft.
+pub(crate) fn device(s: &mut State, event: ftll_client::DeviceEvent, tx: &mut Tx) {
+    let dialog = s.organize.dialog();
+    let files = s.composer.attachments.len();
+    s.on_device(event);
+    if (!dialog && s.organize.dialog()) || s.composer.attachments.len() > files {
+        tx.animated();
+    }
+}
+
 /// Applies `update` from the commander, asking for motion when it is a [`beat`] (or an approval
 /// arrived, which rises into the dock).
 pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
     let beat = beat(&s.store, &update) || ui_beat(s, &update);
+    // Send and move, model comparisons and imports can all leave the draft
+    // in place if the user kept typing. Let the reply handler decide first.
+    let draft = matches!(update, Update::Replied { .. })
+        .then_some((s.composer.generation, s.machines.picker.is_some()));
     let before = crossing_candidate(s, &update);
     s.apply(update);
     if let Some((id, old)) = before
@@ -122,7 +137,10 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
     }
     // Approvals: a card that came in waiting rises in.
     let arrival = s.approvals.take_arrival();
-    if beat || arrival {
+    let advanced = draft.is_some_and(|(generation, picking)| {
+        generation != s.composer.generation || (!picking && s.machines.picker.is_some())
+    });
+    if beat || arrival || advanced {
         tx.animated();
     }
 }
@@ -152,6 +170,12 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
         Update::Failed { request, .. } => (request, None),
         _ => return false,
     };
+    if matches!(reply, Some(Reply::Suggestion { text: Some(_) })) && s.expects_suggestion(request) {
+        return true;
+    }
+    if s.composer.popover.expects_results(request) {
+        return true;
+    }
     if p.acting.as_ref().is_some_and(|(id, ..)| id == request) {
         return true;
     }
@@ -176,6 +200,7 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
         || s.app_update.waits_on(request)
         || s.onboarding.waits_on(request)
         || s.machines.waits_on(request)
+        || s.organize.relocate.request() == Some(request)
         || s.settings.waits_on(request)
         || s.shows_check(request)
         || s.settings.providers.waits_on(request)
@@ -305,6 +330,8 @@ pub struct Motion {
 pub enum Step {
     /// An update as the commander would send it.
     Update(Box<Update>),
+    /// A file has finished loading on this device.
+    Device(Box<ftll_client::DeviceEvent>),
     /// A change the user would make (a click, a key) at this time: it animates as input does.
     Act(fn(&mut State)),
     /// The commander's answer to what the app asked, made when it is due from the request the
@@ -415,6 +442,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed = true;
         match step {
             Step::Update(update) => apply(s, *update, tx),
+            Step::Device(event) => device(s, *event, tx),
             Step::Act(act) => {
                 act(s);
                 tx.animated();

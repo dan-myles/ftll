@@ -200,20 +200,56 @@ fn a_thumbnail_opens_full_size_and_escape_closes_it() {
 
 #[test]
 fn scrolled_up_offers_jump_to_latest() {
-    let mut rt = runtime(scenes::stress);
+    // The window requires a cause for motion. Runtime::new alone would animate
+    // even an unsolicited scroll observer report.
+    let size = (1180., 760.);
+    let mut rt = crate::window_app(size)
+        .init(|| {
+            let mut state = State::default();
+            scenes::stress(&mut state);
+            state
+        })
+        .headless_runtime(size, Env::default());
+    rt.frame(0.);
+    for _ in 0..20 {
+        step(&mut rt);
+    }
     assert!(
         rt.find("jump-latest").is_none(),
         "a new thread opens at the latest"
     );
-    for _ in 0..20 {
-        rt.wheel(900.0, 300.0, 800.0);
+    let viewport = rt.presented("transcript").unwrap().0;
+    let mut first = None;
+    rt.wheel(900.0, 300.0, 340.0);
+    for frame in 0..40 {
+        // Reverse before the entrance settles, then interrupt the exit too.
+        // Wheel over the pinned row, just outside the button.
+        match frame {
+            6 => rt.wheel(930., 637., -700.),
+            12 => rt.wheel(900., 300., 340.),
+            _ => {}
+        }
         step(&mut rt);
+        if frame == 11 {
+            assert!(rt.state.transcript.at_bottom);
+        }
+        assert_eq!(rt.presented("transcript").unwrap().0, viewport);
+        if let Some((rect, opacity)) = rt.presented("jump-backing") {
+            assert_eq!(opacity, 1.0);
+            first.get_or_insert(rect[1]);
+        }
     }
+    let [x, settled, ..] = rt.presented("jump-backing").unwrap().0;
+    assert!(first.unwrap() > settled, "Jump to latest lifts off the composer");
     assert!(!rt.state.transcript.at_bottom);
-    press(&mut rt, "jump-latest");
+    rt.click("jump-latest");
     for _ in 0..30 {
         step(&mut rt);
+        if let Some((rect, _)) = rt.presented("jump-backing") {
+            assert!((rect[0] - x).abs() < 0.5, "the backing stays centred on exit");
+        }
     }
+    assert!(rt.find("jump-latest").is_none());
     assert!(rt.state.transcript.at_bottom);
 }
 

@@ -180,6 +180,64 @@ pub fn goal(s: &mut State) {
     s.draft_changed();
 }
 
+/// The open # menu grows above the composer, then a pick fills in the number.
+pub fn references_arrive(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    use ftll_protocol::{Reply, RequestId, pulls};
+    idle(s);
+    let prefix = "Check the release notes against ";
+    s.composer.set_draft(format!("{prefix}#9"));
+    let request = RequestId::from("recent-pulls");
+    let mut refs = super::references::References::new(prefix.len(), "9");
+    refs.request = Some(request.clone());
+    s.composer.asked.insert(
+        request.clone(),
+        super::Asked::Pulls("p-ftll".into(), pulls::Filter::Open),
+    );
+    s.composer.popover = Popover::Pulls(refs);
+    s.motion.play(Feed::new(vec![
+        (
+            0.3,
+            Step::update(Update::Replied {
+                request,
+                reply: Reply::Pulls(pulls::Reply::List {
+                    rows: crate::pulls::scenes::rows(),
+                    me: None,
+                }),
+            }),
+        ),
+        (1.1, Step::Act(|s| s.accept_popover(1))),
+    ]));
+}
+
+/// A prediction lands in an empty field. Tab takes it without sending.
+pub fn suggestion_arrives(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    idle(s);
+    s.composer.prefs.suggestions = true;
+    s.composer.suggestion = super::suggestion::Suggestion::Waiting {
+        run: "r1".into(),
+        request: "suggest-r1".into(),
+    };
+    s.motion.play(Feed::new(vec![
+        (
+            0.3,
+            Step::update(Update::Replied {
+                request: "suggest-r1".into(),
+                reply: ftll_protocol::Reply::Suggestion {
+                    text: Some("Show me how the store recovers from a failed write.".into()),
+                },
+            }),
+        ),
+        (
+            1.1,
+            Step::Act(|s| {
+                s.use_suggestion();
+            }),
+        ),
+    ]));
+}
+
 pub fn mention(s: &mut State) {
     open(s, ThreadStatus::Idle);
     s.composer.draft = TextEdit::new("Compare the projections with @proj");
@@ -199,6 +257,29 @@ pub fn mention(s: &mut State) {
         ],
         asked: None,
     };
+}
+
+/// A file search returns while the draft is still being edited.
+pub fn mentions_arrive(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    mention(s);
+    let Popover::Files { results, asked, .. } = &mut s.composer.popover else {
+        return;
+    };
+    let files = std::mem::take(results);
+    let request = ftll_protocol::RequestId::from("find-files");
+    *asked = Some(request.clone());
+    s.composer.asked.insert(request.clone(), super::Asked::Files);
+    s.motion.play(Feed::new(vec![
+        (
+            0.3,
+            Step::update(Update::Replied {
+                request,
+                reply: ftll_protocol::Reply::Files { files },
+            }),
+        ),
+        (1.1, Step::Act(|s| s.accept_popover(1))),
+    ]));
 }
 
 // Usage limits (U6)
@@ -310,6 +391,14 @@ pub fn compare(s: &mut State) {
         "opencode/big-pickle".into(),
         "opencode/deepseek-v4.1-flash-free".into(),
     ]);
+}
+
+/// Deselect and restore the second model without moving the send target.
+pub fn compare_picks(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    compare(s);
+    let toggle = || Step::Act(|s| s.toggle_comparison_model("opencode/deepseek-v4.1-flash-free".into()));
+    s.motion.play(Feed::new(vec![(0.3, toggle()), (1.0, toggle())]));
 }
 
 pub fn models(s: &mut State) {

@@ -18,9 +18,6 @@ use crate::widgets;
 /// The one word for "wherever FTLL places it", for its chat and its agents alike.
 const ANY: &str = "Any machine";
 
-/// The sheet's glass, as the blur slot knows it.
-pub const GLASS: &str = "named-swarm-glass";
-
 /// What the sheet makes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Making {
@@ -107,12 +104,6 @@ impl State {
 
     pub fn close_create(&mut self) {
         self.hub.captains.create = None;
-    }
-
-    pub(crate) fn admit_create(&mut self) {
-        glass::BlurSlot::admit(self, GLASS, |s: &mut State| {
-            (&mut s.appearance.blur, &mut s.hub.captains.admission)
-        });
     }
 
     pub fn create_host(&mut self, host: Option<MachineId>) {
@@ -433,21 +424,15 @@ fn body(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
-/// The sheet over the window, while it shows.
-pub fn overlays(s: &State, th: &Theme) -> Vec<El> {
-    let leaving = s.appearance.blur.holder() == Some(GLASS);
-    if s.hub.captains.create.is_none() && !leaving {
-        return Vec::new();
-    }
-    let th = glass::admitted(th, s.hub.captains.admission);
-    vec![widgets::sheet(
-        &th,
+/// Keep the form opaque as it closes over the new swarm's page.
+pub fn overlay(s: &State, th: &Theme) -> El {
+    widgets::solid_sheet(
+        th,
         "named-swarm-sheet",
-        GLASS,
-        body(s, &th),
+        "named-swarm-glass",
+        |th| body(s, th),
         State::close_create,
-        State::admit_create,
-    )]
+    )
 }
 
 /// Escape closes the sheet.

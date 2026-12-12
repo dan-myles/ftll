@@ -145,6 +145,50 @@ fn a_swarm_question_answered_by_its_recommended_option_gives_way_to_the_next() {
     );
 }
 
+/// Changing requests moves both the top (a note above the card) and the
+/// bottom (the answers). Reverse partway through to check the handover too.
+#[test]
+fn the_inbox_corners_follow_the_card_even_when_another_row_is_picked_mid_flight() {
+    let (mut rt, _, _) = runtime(super::scenes::inbox);
+    let bounds = |rt: &Runtime<State>| {
+        let ([_, top, _, height], _) = rt.presented("inbox-frame").unwrap();
+        let ([_, y, _, _], _) = rt.presented("ticks-approval-tl").unwrap();
+        let ([_, bottom, _, h], _) = rt.presented("ticks-approval-br").unwrap();
+        let ([_, buttons, _, row], _) = rt.presented("inbox-answers").unwrap();
+        let inset = top + height - buttons - row;
+        assert!(
+            (inset - crate::theme::space::X4).abs() <= 0.5,
+            "button inset {inset}"
+        );
+        let out = crate::theme::size::TICK_OUT;
+        assert!((y + out - top).abs() <= 0.5, "top bracket at {y}, card at {top}");
+        assert!(
+            (bottom + h - out - top - height).abs() <= 0.5,
+            "bottom bracket at {}, card at {}",
+            bottom + h,
+            top + height
+        );
+        top + height
+    };
+    let start = bounds(&rt);
+    press(&mut rt, "queue-notice:n:merge");
+    let first = bounds(&rt);
+    for _ in 0..6 {
+        rt.frame(1.0 / 120.0);
+        bounds(&rt);
+    }
+    assert!(
+        start < first && first < bounds(&rt),
+        "the larger card grows over several frames"
+    );
+    press(&mut rt, "queue-approval:t-proto:per_7");
+    for _ in 0..60 {
+        rt.frame(1.0 / 120.0);
+        bounds(&rt);
+    }
+    assert!((bounds(&rt) - start).abs() <= 0.5);
+}
+
 #[test]
 fn an_approval_from_another_machine_is_answered_from_the_inbox_by_click_or_key() {
     let (mut rt, sent, _) = runtime(super::scenes::inbox);

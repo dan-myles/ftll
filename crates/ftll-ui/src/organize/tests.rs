@@ -443,8 +443,22 @@ fn a_thread_joins_a_group_from_its_menu_and_the_groups_menu_renames_and_ungroups
 #[test]
 fn import_waits_for_confirmation_and_attaches_the_export_only_to_the_new_draft() {
     let (mut rt, recorder) = runtime();
-    rt.update(|s, _| super::import::scene(s));
+    let read = super::import::example_read(&mut rt.state);
+    rt.frame(0.);
+    rt.update(move |s, tx| crate::motion::device(s, read, tx));
     rt.frame(1.0 / 60.0);
+    let (entering, opacity) = rt.presented("organize-panel").unwrap();
+    assert_eq!(opacity, 1.0, "the transcript must stay behind the preview");
+    rt.settle_all();
+    rt.frame(0.);
+    assert_ne!(rt.presented("organize-panel").unwrap().0, entering);
+    let well = rt.presented("session-preview").unwrap().0;
+    for (button, page) in [("import-next", 1), ("import-prev", 0)] {
+        press(&mut rt, button);
+        assert_eq!(rt.presented("session-preview").unwrap().0, well);
+        let opacity = rt.presented(&format!("session-preview-{page}")).unwrap().1;
+        assert_eq!(opacity, 1.0);
+    }
     press(&mut rt, "import-cancel");
     assert!(rt.find("import-conversation").is_none());
     rt.update(|s, _| super::import::scene(s));
@@ -503,6 +517,7 @@ fn move_project_waits_for_the_destination_and_preserves_a_draft() {
     press(&mut rt, "thread-menu-t-sqlite");
     press(&mut rt, "menu-move-project");
     assert!(rt.find("relocate-project").is_some());
+    assert_eq!(rt.presented("organize-panel").unwrap().1, 1.0);
     assert!(rt.find("relocate-to-p-ftll").is_none());
     press(&mut rt, "relocate-to-p-site");
     key(&mut rt, Key::Escape);
@@ -512,7 +527,15 @@ fn move_project_waits_for_the_destination_and_preserves_a_draft() {
         rt.update(|s, _| s.choose_project("t-sqlite".into()));
         rt.frame(1.0 / 60.0);
         press(&mut rt, "relocate-to-p-site");
+        rt.settle_all();
+        let cancel = rt.presented("relocate-cancel").unwrap().0;
         press(&mut rt, "relocate-move");
+        if rt.state.organize.relocate.moving() {
+            for _ in 0..20 {
+                rt.frame(1. / 60.);
+                assert_eq!(rt.presented("relocate-cancel").unwrap().0, cancel);
+            }
+        }
         if !rt.state.composer.draft.text.is_empty() {
             assert_eq!(rt.state.composer.draft.text, "Keep this draft");
             rt.state.composer.set_draft("");

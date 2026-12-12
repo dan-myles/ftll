@@ -1466,7 +1466,9 @@ fn mod_b_folds_the_sidebar_into_tabs_and_mod_w_closes_the_open_tab() {
 
 #[test]
 fn the_sidebar_rests_after_it_folds_and_unfolds() {
-    let (mut rt, _) = runtime(scenes::sidebar_statuses);
+    // An unloaded transcript keeps the Loading sweep awake independently
+    // of the sidebar. Fold beside a thread whose snapshot has arrived.
+    let (mut rt, _) = runtime(|s| crate::thread::scenes::Script::default().apply(s, "Ready"));
     let (b, mods) = command('b');
     for _ in 0..2 {
         key(&mut rt, b.clone(), mods);

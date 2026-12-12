@@ -136,6 +136,7 @@ pub const SCENES: &[Scene] = &[
         crate::palette::scenes::keybindings_conflict,
     ),
     // Transcript
+    ("thread-starting", crate::thread::scenes::starting),
     ("markdown", crate::thread::scenes::markdown),
     // N2: a Mermaid diagram and math, drawn natively.
     ("diagrams", crate::thread::scenes::diagrams),
@@ -248,10 +249,16 @@ pub const SCENES: &[Scene] = &[
     ("motion-batch-view", motion::batch_view),
     ("motion-pulls", motion::pulls),
     ("motion-publish", motion::publish),
+    ("motion-suggestion", crate::composer::scenes::suggestion_arrives),
+    ("motion-references", crate::composer::scenes::references_arrive),
+    ("motion-mentions", crate::composer::scenes::mentions_arrive),
+    ("motion-compare", crate::composer::scenes::compare_picks),
     ("motion-working", motion::working),
     ("motion-groups", motion::groups),
     ("motion-diagnostics", motion::diagnostics),
     ("motion-prompt-link", motion::prompt_link),
+    ("motion-import", crate::organize::import::pages),
+    ("motion-relocate", crate::organize::relocate::motion_scene),
     // Dreaming (H8): real runs through A1's parts.
     ("motion-dream", crate::hub::dreams::scenes::motion),
     // Batches (H10): real batches through A1's card.

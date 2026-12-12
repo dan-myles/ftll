@@ -158,7 +158,38 @@ fn arrow_up_recalls_sent_prompts_and_down_comes_back() {
 #[test]
 fn at_opens_file_search_and_return_mentions_the_pick() {
     let (mut rt, recorder) = runtime(scenes::idle);
-    typed(&mut rt, "see @proj");
+    typed(&mut rt, "see @p");
+    let (failed, _) = recorder.last();
+    rt.update(move |s, tx| {
+        crate::motion::apply(
+            s,
+            Update::Failed {
+                request: failed,
+                command: None,
+                error: ftll_protocol::RpcError::new(ftll_protocol::ErrorCode::BadRequest, "Search failed"),
+            },
+            tx,
+        )
+    });
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.composer.popover, Popover::Closed);
+    assert_eq!(rt.state.composer.draft.text, "see @p");
+    typed(&mut rt, "r");
+    let (earlier, _) = recorder.last();
+    typed(&mut rt, "o");
+    let (empty, _) = recorder.last();
+    let no_matches = |request| Update::Replied {
+        request,
+        reply: Reply::Files { files: vec![] },
+    };
+    assert!(!crate::motion::ui_beat(&rt.state, &no_matches(earlier.clone())));
+    rt.update(move |s, tx| crate::motion::apply(s, no_matches(earlier), tx));
+    rt.frame(1.0 / 60.);
+    assert!(rt.find("mention-searching").is_some());
+    rt.update(move |s, tx| crate::motion::apply(s, no_matches(empty), tx));
+    rt.frame(1.0 / 60.);
+    assert!(rt.find("mention-empty").is_some());
+    typed(&mut rt, "j");
     let (request, command) = recorder.last();
     assert_eq!(
         command,
@@ -177,14 +208,15 @@ fn at_opens_file_search_and_return_mentions_the_pick() {
         file("apps/daemon/src/store/projections.rs"),
         file("apps/daemon/src/projects.rs"),
     ];
-    rt.update(move |s: &mut State, _| {
-        s.apply(Update::Replied {
-            request,
-            reply: Reply::Files { files },
-        })
-    });
+    let reply = Update::Replied {
+        request,
+        reply: Reply::Files { files },
+    };
+    assert!(crate::motion::ui_beat(&rt.state, &reply));
+    rt.update(move |s, tx| crate::motion::apply(s, reply, tx));
     rt.frame(1.0 / 60.0);
-    assert!(rt.find("mention-1").is_some(), "the results show");
+    let opacity = rt.presented("mention-1").unwrap().1;
+    assert!(opacity > 0. && opacity < 1., "the results fade in");
     press(&mut rt, Key::Down, Mods::default());
     press(&mut rt, Key::Enter, Mods::default());
     assert_eq!(rt.state.composer.draft.text, "see @apps/daemon/src/projects.rs ");
@@ -205,7 +237,13 @@ fn at_opens_file_search_and_return_mentions_the_pick() {
 #[test]
 fn slash_lists_commands_and_return_runs_one() {
     let (mut rt, recorder) = runtime(scenes::idle);
-    typed(&mut rt, "/cl");
+    typed(&mut rt, "/");
+    let ([_, top, _, height], opacity) = rt.presented("composer-popover").unwrap();
+    let ([_, field, _, _], _) = rt.presented("composer").unwrap();
+    let gap = field - top - height;
+    assert_eq!(opacity, 1.0);
+    assert!(gap > 0. && gap < crate::theme::space::X2, "opening gap {gap}");
+    typed(&mut rt, "cl");
     assert!(rt.find("slash-clear").is_some());
     press(&mut rt, Key::Enter, Mods::default());
     assert_eq!(
@@ -942,6 +980,7 @@ fn an_unavailable_thread_can_be_asked_for_again() {
         "watched again"
     );
     assert!(rt.find("retry-load").is_none(), "loading again, not failed");
+    assert!(rt.state.live(), "Loading moves even for an idle thread");
 }
 
 /// Fifth review of #5: a message the agent was too busy for is back in the queue, saying why,
@@ -1097,14 +1136,18 @@ fn send_and_move_waits_for_acceptance_and_respects_a_new_draft() {
         .unwrap()
         .clone();
     let accepted = |rt: &mut Runtime<State>, request| {
-        rt.update(move |s: &mut State, _| {
-            s.apply(Update::Replied {
-                request,
-                reply: Reply::MessageSent {
-                    run: "r2".into(),
-                    item: "u2".into(),
+        rt.update(move |s: &mut State, tx| {
+            crate::motion::apply(
+                s,
+                Update::Replied {
+                    request,
+                    reply: Reply::MessageSent {
+                        run: "r2".into(),
+                        item: "u2".into(),
+                    },
                 },
-            })
+                tx,
+            )
         })
     };
     typed(&mut rt, "Review");
@@ -1135,6 +1178,23 @@ fn send_and_move_waits_for_acceptance_and_respects_a_new_draft() {
     });
     assert_eq!(rt.state.selected, Some("t-sqlite".into()));
     assert_eq!(rt.state.composer.draft.text, "One more thing");
+
+    // An accepted send can open the placement picker before it creates a thread.
+    let (mut rt, recorder) = runtime(|s| {
+        crate::machines::scenes::host_picker(s);
+        s.machines.host_menu = false;
+    });
+    typed(&mut rt, "Review");
+    rt.update(|s, _| s.send_and_move(true));
+    rt.frame(1. / 60.);
+    assert!(rt.state.machines.picker.is_none());
+    accepted(&mut rt, recorder.last().0);
+    rt.frame(1. / 60.);
+    let (opening, opacity) = rt.presented("picker-panel").unwrap();
+    assert_eq!(opacity, 1.);
+    rt.settle_all();
+    rt.frame(0.);
+    assert_ne!(opening, rt.presented("picker-panel").unwrap().0);
 }
 
 #[test]
@@ -1146,14 +1206,22 @@ fn compare_launches_one_batch_with_the_literal_draft_and_separate_worktrees() {
     typed(&mut rt, "Review {key}");
     rt.update(|s: &mut State, _| s.open_comparison());
     rt.frame(1. / 60.);
+    rt.settle_all();
+    rt.frame(0.);
+    let button = rt.presented("compare-send").unwrap().0;
     for key in [
         "model-opencode/big-pickle",
         "model-opencode/deepseek-v4.1-flash-free",
         "compare-send",
     ] {
+        assert_eq!(rt.presented("compare-send").unwrap().0, button);
         assert!(rt.find(key).is_some(), "{key}");
         rt.click(key);
         rt.frame(1. / 60.);
+        if let Some(id) = key.strip_prefix("model-") {
+            let fade = rt.presented(&format!("chosen-{id}")).unwrap().1;
+            assert!(fade > 0. && fade < 1., "the selection fades in");
+        }
     }
     let Command::Swarm(ftll_protocol::swarm::Command::Launch(launch)) = recorder.last().1 else {
         panic!("batch launch")
@@ -1188,15 +1256,12 @@ fn hash_filters_recent_pulls_without_sending_on_pick() {
     assert!(matches!(command,Command::Pulls(pulls::Command::List { project, .. }) if project.0 == "p-ftll"));
     typed(&mut rt, "hub");
     assert_eq!(recorder.last().0, request);
-    rt.update(move |s: &mut State, _| {
-        s.apply(Update::Replied {
-            request,
-            reply: Reply::Pulls(pulls::Reply::List {
-                rows: Vec::new(),
-                me: None,
-            }),
-        })
-    });
+    let reply = |request, rows| Update::Replied {
+        request,
+        reply: Reply::Pulls(pulls::Reply::List { rows, me: None }),
+    };
+    let open = reply(request, vec![]);
+    rt.update(move |s, tx| crate::motion::apply(s, open, tx));
     let (request, command) = recorder.last();
     assert!(matches!(
         command,
@@ -1205,20 +1270,32 @@ fn hash_filters_recent_pulls_without_sending_on_pick() {
             ..
         })
     ));
-    rt.update(move |s: &mut State, _| {
-        let mut rows = crate::pulls::scenes::rows();
-        for row in &mut rows {
-            row.state = ftll_protocol::git::PrState::Merged;
-        }
-        s.apply(Update::Replied {
-            request,
-            reply: Reply::Pulls(pulls::Reply::List { rows, me: None }),
-        })
-    });
+    let mut rows = crate::pulls::scenes::rows();
+    for row in &mut rows {
+        row.state = ftll_protocol::git::PrState::Merged;
+    }
+    assert!(!crate::motion::ui_beat(
+        &rt.state,
+        &reply("old-list".into(), vec![])
+    ));
+    let recent = reply(request, rows);
+    assert!(crate::motion::ui_beat(&rt.state, &recent));
+    rt.update(move |s, tx| crate::motion::apply(s, recent, tx));
     rt.frame(1. / 60.);
-    assert!(rt.find("reference-96").is_some());
+    let opacity = rt.presented("reference-96").unwrap().1;
+    assert!(opacity > 0. && opacity < 1., "the results fade in");
+    let check_inset = |rt: &Runtime<State>| {
+        let ([_, y, _, h], _) = rt.presented("composer-popover").unwrap();
+        let ([_, top, _, height], _) = rt.presented("reference-list").unwrap();
+        assert!(
+            (y + h - top - height - crate::theme::space::X1).abs() <= 0.5,
+            "the last result stays inside the menu as it grows"
+        );
+    };
+    check_inset(&rt);
     assert!(rt.find("reference-94").is_none());
     press(&mut rt, Key::Down, Mods::default());
+    check_inset(&rt);
     press(&mut rt, Key::Enter, Mods::default());
     assert_eq!(rt.state.composer.draft.text, "Review #95 ");
     assert!(sends(&recorder).is_empty());
@@ -1245,13 +1322,17 @@ fn a_suggestion_waits_for_acceptance_and_cannot_replace_typing() {
             }),
         })
     };
-    let answer = |s: &mut State, _: &mut rune::Tx| {
-        s.apply(Update::Replied {
-            request: "suggest-r1".into(),
-            reply: Reply::Suggestion {
-                text: Some("Add a recovery test.".into()),
+    let answer = |s: &mut State, tx: &mut rune::Tx| {
+        crate::motion::apply(
+            s,
+            Update::Replied {
+                request: "suggest-r1".into(),
+                reply: Reply::Suggestion {
+                    text: Some("Add a recovery test.".into()),
+                },
             },
-        })
+            tx,
+        )
     };
     rt.update(move |s: &mut State, _| finish(s, 10));
     assert!(
@@ -1268,7 +1349,10 @@ fn a_suggestion_waits_for_acceptance_and_cannot_replace_typing() {
     rt.update(answer);
     rt.frame(1. / 60.);
     assert!(rt.state.composer.draft.text.is_empty());
-    assert!(rt.find("use-suggestion").is_some());
+    let hint = rt.presented("use-suggestion").unwrap().1;
+    assert!(hint > 0. && hint < 1., "the hint fades in");
+    assert_eq!(rt.presented("composer-input").unwrap().1, 1.);
+    assert_eq!(rt.presented_focus_key(), Some("composer-input"));
     typed(&mut rt, "x");
     assert_eq!(rt.state.composer.draft.text, "x");
     assert!(rt.find("use-suggestion").is_none());

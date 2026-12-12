@@ -38,6 +38,8 @@ enum Asked {
 /// What the dreams hold between frames.
 #[derive(Debug, Default)]
 pub struct DreamsUi {
+    /// The reader reports scroll offsets at paint time, without rebuilding the view.
+    band_hidden: std::rc::Rc<std::cell::Cell<bool>>,
     /// Per swarm, the ended dream whose card shows on this visit to the Memory tab.
     pub card: HashMap<ProjectId, u64>,
     /// Per swarm, the newest ended dream a visit has shown.
@@ -62,15 +64,37 @@ fn shown<'a>(s: &State, project: &ProjectId, dreams: &'a Dreams) -> Option<&'a R
 
 /// Whether a dream's band drifts on screen: the open swarm's Memory tab shows a live dream.
 pub fn live(s: &State) -> bool {
-    let memory = &s.hub.memory;
-    if !s.memory_hides_chat() {
-        return false;
+    !s.hub.dreams.band_hidden.get() && drifting(s)
+}
+
+fn drifting(s: &State) -> bool {
+    s.memory_hides_chat()
+        && s.appearance.texture != theme::Texture::Off
+        && s.hub
+            .memory
+            .project
+            .as_ref()
+            .and_then(|p| s.hub_of(p))
+            .is_some_and(|hub| hub.dream.live().is_some())
+}
+
+/// Only the band drifts. Its position in the reader is independent of how
+/// many revisions follow it. Wake on re-entry without rebuilding on scroll.
+pub(super) fn watch_band(s: &State, reader: El, top: f32) -> El {
+    if s.motion.reduced() || !drifting(s) {
+        return reader;
     }
-    memory
-        .project
-        .as_ref()
-        .and_then(|p| s.hub_of(p))
-        .is_some_and(|hub| hub.dream.live().is_some())
+    let hidden = s.hub.dreams.band_hidden.clone();
+    let wake = s.motion.waker.clone();
+    reader.on_scroll_offset(move |at| {
+        let outside = at.offset[1] >= top + parts::BAND || at.offset[1] + at.drawn[1] <= top;
+        if hidden.replace(outside)
+            && !outside
+            && let Some(wake) = &wake
+        {
+            wake();
+        }
+    })
 }
 
 impl DreamsUi {

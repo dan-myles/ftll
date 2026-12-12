@@ -47,7 +47,6 @@ pub struct CaptainsUi {
     pub tab: Tab,
     /// The create sheet, while it shows.
     pub create: Option<create::Create>,
-    pub admission: crate::theme::glass::Admission,
     pub drive: drive::DriveUi,
     /// Delete was pressed once on the open page: the next press deletes.
     pub confirm_delete: bool,

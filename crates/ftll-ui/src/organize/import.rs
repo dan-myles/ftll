@@ -3,7 +3,7 @@
 
 use crate::State;
 use crate::theme::{
-    self, Theme,
+    self, Theme, motion,
     parts::{self, Tone},
     radius, size, space, text,
 };
@@ -209,6 +209,15 @@ impl State {
             ));
         }
     }
+
+    fn turn_preview_page(&mut self, step: isize) {
+        if let Some(p) = &mut self.organize.import.preview {
+            p.page = p
+                .page
+                .saturating_add_signed(step)
+                .min(p.starts.len().saturating_sub(2));
+        }
+    }
 }
 
 pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
@@ -223,39 +232,47 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
     let page = preview.page;
     let words = preview.history[preview.starts[page]..preview.starts[page + 1]].to_owned();
     let pages = preview.starts.len() - 1;
-    let change = |step: isize| {
-        move |s: &mut State| {
-            if let Some(p) = &mut s.organize.import.preview {
-                p.page = p.page.saturating_add_signed(step).min(pages.saturating_sub(1));
-            }
-        }
-    };
     let navigation = (pages > 1).then(|| {
+        let turn = |key: &str, label: &str, step, disabled| {
+            use theme::parts::{Button, Look};
+            Button::new(label)
+                .tone(Tone::Quiet)
+                .look(if disabled { Look::Disabled } else { Look::Rest })
+                .build(th)
+                .key(key)
+                .on_press(move |s: &mut State| s.turn_preview_page(step))
+        };
+        // Tabular digits keep both controls fixed even when going from 9 to 10.
+        let width = rune::text::measure(&format!("{pages} of {pages}"), &[], th.text(text::FIGURE), None).0;
         row()
             .gap(space::X2)
             .center_y()
+            .child(turn("import-prev", "Previous", -1, page == 0))
             .child(
-                theme::button(th, "import-prev", "Previous", Tone::Quiet)
-                    .disabled(page == 0)
-                    .on_press(change(-1)),
+                text::line(th, format!("{} of {pages}", page + 1), text::FIGURE)
+                    .min_w(width)
+                    .color(th.ink2),
             )
-            .child(text::line(th, format!("{} of {pages}", page + 1), text::FIGURE).color(th.ink2))
-            .child(
-                theme::button(th, "import-next", "Next", Tone::Quiet)
-                    .disabled(page + 1 >= pages)
-                    .on_press(change(1)),
-            )
+            .child(turn("import-next", "Next", 1, page + 1 >= pages))
     });
+    // Keep the well at full contrast even on a quick reversal.
     let file = col()
-        .key(format!("session-preview-{page}"))
+        .key("session-preview")
         .h(size::MENU)
         .w_full()
         .fill(th.well)
         .radius(radius::CONTROL)
         .px(space::X3)
         .py(space::X3)
-        .scroll(Default::default())
-        .child(text::para(th, words, text::UI).color(th.ink));
+        .child(motion::replace(
+            col()
+                .key(format!("session-preview-{page}"))
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .scroll(Default::default())
+                .child(text::para(th, words, text::UI).color(th.ink)),
+        ));
     let busy = s.has_unsent_draft();
     let hint = if busy {
         "Your current draft will stay open. Finish it before importing if you want to attach this conversation."
@@ -318,11 +335,9 @@ pub(super) fn dialog(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
-pub fn scene(s: &mut State) {
+fn example() -> Conversation {
     use ftll_protocol::transcript::Message;
-    crate::composer::scenes::idle(s);
-    let target = Target::new(s, "p-ftll".into());
-    let conversation = Conversation {
+    Conversation {
         agent: "Claude Code",
         path: "~/.claude/projects/ftll/abc.jsonl".into(),
         shortened: false,
@@ -340,6 +355,40 @@ pub fn scene(s: &mut State) {
                 text: "Let's add a test for two disconnects in a row.".into(),
             },
         ],
-    };
-    s.organize.import.preview = Some(Preview::new(target, conversation));
+    }
+}
+
+pub fn scene(s: &mut State) {
+    crate::composer::scenes::idle(s);
+    let target = Target::new(s, "p-ftll".into());
+    s.organize.import.preview = Some(Preview::new(target, example()));
+}
+
+pub(super) fn example_read(s: &mut State) -> ftll_client::DeviceEvent {
+    crate::composer::scenes::idle(s);
+    let request = RequestId::from("session-file");
+    s.organize.import.reading = Some((request.clone(), Target::new(s, "p-ftll".into())));
+    let mut conversation = example();
+    for i in 1..=24 {
+        conversation.messages.push(ftll_protocol::transcript::Message {
+            role: Role::Assistant,
+            text: format!("Run {i} resumed at the last saved cursor. Both clients saw the reply once."),
+        });
+    }
+    ftll_client::DeviceEvent::SessionFile {
+        request,
+        result: Ok(conversation),
+    }
+}
+
+/// A local read, a second page and a quick turn back before it settles.
+pub fn pages(s: &mut State) {
+    use crate::motion::{Feed, Step};
+    let read = example_read(s);
+    s.motion.play(Feed::new(vec![
+        (0.3, Step::Device(Box::new(read))),
+        (0.95, Step::Act(|s| s.turn_preview_page(1))),
+        (1.08, Step::Act(|s| s.turn_preview_page(-1))),
+        (1.65, Step::Act(State::close_organize)),
+    ]));
 }

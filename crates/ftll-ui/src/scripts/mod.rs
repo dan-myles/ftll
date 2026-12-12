@@ -140,6 +140,12 @@ impl ScriptsUi {
         self.clones.iter().find(|j| &j.id == id)
     }
 
+    /// The progress edge moves only while the open dialog follows a running clone.
+    pub(crate) fn clone_live(&self) -> bool {
+        self.followed()
+            .is_some_and(|job| job.state == CloneState::Running)
+    }
+
     /// A dialog of this module is open.
     pub fn dialog(&self) -> bool {
         self.clone.is_some()

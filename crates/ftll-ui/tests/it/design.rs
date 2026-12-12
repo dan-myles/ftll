@@ -197,7 +197,27 @@ fn scenes_at_rest_draw_nothing_and_live_dither_steps_at_12fps() {
         }
         // A live scene runs 2 s to count its 12 fps steps. A still one runs 1 s: past its settle,
         // anything it would draw later needs a wake, and `next_wake` below shows any.
+        // A clock cannot justify its own wakeups. Check the effects Rune
+        // submitted for this frame, including slots inside virtual rows.
         let live_scene = rt.state.live();
+        let mut drawn = false;
+        for id in rt.instances.iter().filter_map(|i| i.effect_mark()) {
+            if let Some(spec) = ftll_design::theme::dither::registered(id).filter(|spec| spec.live) {
+                drawn = true;
+                let tick = rt.state.appearance.pacer.tick();
+                if spec.tick != tick {
+                    wrong.push(format!(
+                        "{scene}: live slot {id} held tick {} at {tick}",
+                        spec.tick
+                    ));
+                }
+            }
+        }
+        if live_scene != drawn {
+            wrong.push(format!(
+                "{scene}: activity timer {live_scene}, live dither drawn {drawn}"
+            ));
+        }
         let (frames, wake) = count_changes(
             &mut rt,
             if live_scene { 240 } else { 120 },

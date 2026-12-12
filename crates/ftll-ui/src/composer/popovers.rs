@@ -93,6 +93,16 @@ pub enum Popover {
 }
 
 impl Popover {
+    /// Replacing the open menu's results is a beat. Each new search supersedes
+    /// the last one, and an unrelated reply mustn't animate the editor.
+    pub(crate) fn expects_results(&self, request: &RequestId) -> bool {
+        match self {
+            Self::Pulls(refs) => refs.request.as_ref() == Some(request),
+            Self::Files { asked, .. } => asked.as_ref() == Some(request),
+            _ => false,
+        }
+    }
+
     /// Follows the token under the caret. Returns a query to search files for when it changed.
     pub fn update(&mut self, token: Option<Token>) -> Option<String> {
         match token {
@@ -148,13 +158,14 @@ impl Popover {
     /// Search results, kept only when they answer the newest search.
     pub fn found(&mut self, request: &RequestId, files: Vec<FileMatch>) {
         if let Popover::Files {
-            asked: Some(asked),
+            asked,
             results,
             selected,
             ..
         } = self
-            && asked == request
+            && asked.as_ref() == Some(request)
         {
+            *asked = None;
             *results = files;
             *selected = 0;
         }
@@ -397,6 +408,10 @@ fn entry_row(th: &Theme, key: String, selected: bool, title: El, detail: Option<
 /// The open popover, above the composer.
 pub fn view(s: &State, th: &Theme) -> Option<El> {
     let mut list = col().w_full().gap(space::X1);
+    if matches!(&s.composer.popover, Popover::Pulls(_) | Popover::Files { .. }) {
+        // Inherit the menu's own spring so the lower edge never passes the composer.
+        list = list.key("reference-list").clip_soft(space::X1);
+    }
     match &s.composer.popover {
         Popover::Closed => return None,
         Popover::Pulls(refs) => {
@@ -408,7 +423,12 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                 } else {
                     "No matching recent pull requests"
                 };
-                list = list.child(text::line(th, hint, text::UI).color(th.ink3).padding(space::X2));
+                list = list.child(motion::screen(
+                    text::line(th, hint, text::UI)
+                        .key(hint)
+                        .color(th.ink3)
+                        .padding(space::X2),
+                ));
             }
             for (at, &index) in refs.shown.iter().enumerate() {
                 let pr = &refs.recent[index];
@@ -419,7 +439,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     .gap(space::X2)
                     .child(text::line(th, format!("#{}", pr.number), text::UI_STRONG).color(th.ink))
                     .child(text::clipped(th, pr.title.clone(), text::UI).color(th.ink2));
-                list = list.child(entry_row(
+                list = list.child(motion::screen(entry_row(
                     th,
                     format!("reference-{}", pr.number),
                     at == refs.selected,
@@ -430,7 +450,7 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                         _ => pr.author.clone(),
                     },
                     at,
-                ));
+                )));
             }
         }
         Popover::Slash { selected, .. } => {
@@ -482,20 +502,23 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
             results,
             selected,
             query,
+            asked,
             ..
         } => {
             if results.is_empty() {
-                let hint = if query.is_empty() {
-                    "Type to search the workspace".to_owned()
+                let (key, hint) = if query.is_empty() {
+                    ("mention-empty", "Type to search the workspace".to_owned())
+                } else if asked.is_some() {
+                    ("mention-searching", "Searching files…".to_owned())
                 } else {
-                    format!("No files match {query:?}")
+                    ("mention-empty", format!("No files match {query:?}"))
                 };
-                list = list.child(
+                list = list.child(motion::screen(
                     text::line(th, hint, text::UI)
-                        .key("mention-empty")
+                        .key(key)
                         .color(th.ink3)
                         .padding(space::X2),
-                );
+                ));
             }
             for (at, found) in results.iter().enumerate() {
                 let mut title = row().grow(1.0).shrink();
@@ -509,28 +532,27 @@ pub fn view(s: &State, th: &Theme) -> Option<El> {
                     name.to_owned()
                 };
                 title = title.child(text::line(th, name, text::UI).color(th.ink));
-                list = list.child(entry_row(
+                list = list.child(motion::screen(entry_row(
                     th,
                     format!("mention-{at}"),
                     at == *selected,
                     title,
                     folder.map(str::to_owned),
                     at,
-                ));
+                )));
             }
         }
     }
-    Some(
-        glass::submenu(
-            th,
-            col()
-                .key("composer-popover")
-                .w(520.0)
-                .padding(space::X1)
-                .anchored("composer", Side::Top, Align::Start, space::X2),
-        )
-        .child(list),
+    let panel = glass::submenu(
+        th,
+        col()
+            .key("composer-popover")
+            .w(520.0)
+            .padding(space::X1)
+            .anchored("composer", Side::Top, Align::Start, space::X2),
     )
+    .child(list);
+    Some(crate::widgets::above_composer(th, panel))
 }
 
 #[cfg(test)]

@@ -71,7 +71,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // Projects and scripts: the scripts menu, the clone dialog and the restore confirmation.
     overlays.extend(crate::scripts::view::overlays(s, &th));
     // Named swarms (H7): the create sheet.
-    overlays.extend(crate::captains::create::overlays(s, &th));
+    overlays.push(crate::captains::create::overlay(s, &th));
     // Batches (H10): the start sheet.
     overlays.extend(crate::captains::swarm::start::overlays(s, &th));
     // Organize (N1): the custom snooze dialog.
@@ -192,7 +192,7 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let thread = thread::poll(s, now, tx);
     // Motion (A1): a scene's feed, before the pacer reads whether it lives.
     let scripted = crate::motion::poll(s, now, tx);
-    // Restyle: the live dither's 12 fps step, the bar's state label, and the transient blur.
+    // Restyle: the live dither's 12 fps step and the transient blur.
     let motion = s.poll_motion(now, tx);
     // git: a large diff fetched on a lane, and reloads queued by the stream.
     let git = s.git_poll(tx);

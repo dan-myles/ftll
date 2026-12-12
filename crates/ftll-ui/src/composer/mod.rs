@@ -340,6 +340,11 @@ impl State {
                     self.batches_sync();
                 }
             }
+            // The banner shows the failure. Don't leave a pending search or
+            // an older set of selectable results over this draft.
+            (Asked::Files, None) if self.composer.popover.expects_results(request) => {
+                self.composer.popover = Popover::Closed;
+            }
             (Asked::Send(sent), None) => {
                 // The daemon refused it: put it back unless the user has moved on.
                 let here = self.selected.as_ref() == Some(&sent.thread);

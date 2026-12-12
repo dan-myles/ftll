@@ -1164,8 +1164,9 @@ pub fn view(s: &State, th: &Theme) -> El {
         Pick::Dreams => super::dreams::view(s, th),
     };
     // Dreaming (H8): a dream over the memory leads the reader while it runs, and settles there.
+    let band_top = space::X5;
     if let Some(dream) = super::dreams::card(s, th) {
-        reader.insert(0, dream.mt(space::X5).mb(space::X2));
+        reader.insert(0, dream.mt(band_top).mb(space::X2));
     }
     if let Some(error) = &memory.error {
         reader.insert(
@@ -1176,6 +1177,21 @@ pub fn view(s: &State, th: &Theme) -> El {
                 .pb(space::X3),
         );
     }
+    let scroll = col()
+        .key("memory-reader")
+        .grow(1.0)
+        .shrink()
+        .w(0.0)
+        .h_full()
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(
+            col()
+                .w_full()
+                .max_w(MEASURE + 2.0 * space::X6)
+                .px(space::X6)
+                .pb(space::X6)
+                .children(reader),
+        );
     row()
         .key("memory")
         .role("region")
@@ -1183,21 +1199,5 @@ pub fn view(s: &State, th: &Theme) -> El {
         .grow(1.0)
         .w_full()
         .h(0.0)
-        .child(
-            col()
-                .key("memory-reader")
-                .grow(1.0)
-                .shrink()
-                .w(0.0)
-                .h_full()
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(
-                    col()
-                        .w_full()
-                        .max_w(MEASURE + 2.0 * space::X6)
-                        .px(space::X6)
-                        .pb(space::X6)
-                        .children(reader),
-                ),
-        )
+        .child(super::dreams::watch_band(s, scroll, band_top))
 }

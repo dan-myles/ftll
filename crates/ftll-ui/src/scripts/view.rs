@@ -313,8 +313,7 @@ fn failed_line(th: &Theme, key: &str, message: String) -> El {
 fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
     let dialog = s.scripts.clone.as_ref()?;
     if let Some(job_id) = &dialog.job {
-        let job = s.scripts.clones.iter().find(|j| &j.id == job_id);
-        return Some(clone_progress(th, job_id, job));
+        return Some(clone_progress(s, th, job_id));
     }
     let field = text_input(&dialog.url, th.text(text::CODE))
         .key("clone-url")
@@ -488,7 +487,8 @@ fn clone_dialog(s: &State, th: &Theme) -> Option<El> {
     )
 }
 
-fn clone_progress(th: &Theme, id: &str, job: Option<&ftll_protocol::repo::CloneJob>) -> El {
+fn clone_progress(s: &State, th: &Theme, id: &str) -> El {
+    let job = s.scripts.followed();
     let name = job
         .and_then(|j| ftll_protocol::repo::repo_name(&j.url))
         .unwrap_or_else(|| "the repository".into());
@@ -504,13 +504,21 @@ fn clone_progress(th: &Theme, id: &str, job: Option<&ftll_protocol::repo::CloneJ
     let progress = percent.map_or(0.0, |p| f32::from(p) / 100.0);
     let mut body = col().key("clone-progress").w_full().gap(space::X3);
     if running {
-        body = body.child(parts::progress(th, 9101, progress, true, 0)).child(
-            row()
-                .w_full()
-                .gap(space::X2)
-                .child(text::line(th, stage, text::UI).color(th.ink2).grow(1.0))
-                .children(percent.map(|p| text::line(th, format!("{p}%"), text::FIGURE).color(th.ink3))),
-        );
+        body = body
+            .child(parts::progress(
+                th,
+                9101,
+                progress,
+                job.is_some(),
+                s.appearance.pacer.tick(),
+            ))
+            .child(
+                row()
+                    .w_full()
+                    .gap(space::X2)
+                    .child(text::line(th, stage, text::UI).color(th.ink2).grow(1.0))
+                    .children(percent.map(|p| text::line(th, format!("{p}%"), text::FIGURE).color(th.ink3))),
+            );
     }
     if let Some(job) = job {
         body = body.child(

@@ -11,6 +11,13 @@ use crate::app::State;
 
 const THREAD: &str = "t-stream";
 
+/// A run has started, before its first item reaches the transcript.
+pub fn starting(s: &mut State) {
+    Script::default()
+        .run("r1", RunStatus::Running)
+        .apply(s, "Stream replies into the transcript");
+}
+
 /// Builds one thread's items in order.
 #[derive(Default)]
 pub struct Script {

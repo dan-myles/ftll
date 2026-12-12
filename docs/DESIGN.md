@@ -316,12 +316,11 @@ A view says what kind of change it makes and never picks a duration. Helpers liv
 | **Emphasise** | `PRESS` 0.22 s, 0.18 bounce | the one overshoot: a press releasing, a count rolling | `press`, `count` | buttons, the rail's Inbox count, section counts, a dream's and a batch's tally |
 | **Settle** | `SETTLE` 0.32 s | a shape resolving into its rest form | `settle`, `swap` | an approval into its one line, a dream ending, a batch into its summary |
 
-Two compound forms cover most of the app:
+Four patterns cover most of the app.
 
 - **Swap** (`motion::swap(key, form, child)`): one thing changing form in place. The old form
   fades out where it was on `EXIT` while the new one fades in on `ENTER`; neither travels. A
-  thread row's second line as its state changes, send becoming queue or steer, writing becoming
-  thinking, an approval becoming "Allowed once".
+  thread row's second line as its state changes, send becoming queue or steer, an approval becoming "Allowed once".
 - **Screen** (`motion::screen`): one region replacing another wholesale (Settings, a swarm, the
   Inbox, a thread; a swarm's tabs; each Settings page; the Board's list and a task's detail). The
   new one fades in on `ENTER` and the old one goes at once, so two pages of text never show
@@ -338,15 +337,16 @@ Two compound forms cover most of the app:
 1. **Interruptible.** A new target mid-flight springs on from the value drawn now. Rune's springs
    retarget; nothing here uses timed tweens that would restart.
 2. **Reduce Motion.** Entrances become a short crossfade or nothing, travel lands at once, matched
-   shapes fade instead of flying, counts change in place, live dither holds one pose, labels
-   don't decode. `motion::tests` plays every beat in both modes.
-3. **Input is never delayed.** The action happens now and the motion follows. No entrance waits
-   (`enter_delay` only on the onboarding hero's card, under a reveal nobody acts on), and a
-   motion that made the app feel slower was cut (the fold, §20.5).
+   shapes fade instead of flying, counts change in place, live dither holds one pose.
+   Status labels stay readable in both modes. `motion::tests` plays every beat in both modes.
+3. **Input is never delayed.** The action happens now and the motion follows. Even on Welcome,
+   Get started appears with the page while the wordmark finishes its reveal.
 4. **Zero frames at rest.** Live dither steps at 12 fps only while visible work runs.
-   A covered thread and the still pose under Reduce Motion keep no activity timer.
-   `design::scenes_at_rest_draw_nothing...` and `motion::tests::every_motion_scene_comes_to_rest...`
-   hold it.
+   The activity timer stops when the window is hidden, the reader scrolls past the mark,
+   another page covers the thread or Reduce Motion is on. While a run waits for an approval
+   or an answer, Stop remains available and the sweep rests until work resumes.
+   The design audit checks the tick of each live effect Rune draws against the window clock.
+   The motion tests check that still scenes draw nothing and schedule no wake.
 
 ### 20.3 Beats: when the machine changes something
 
@@ -392,8 +392,9 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 
 - A 56 pt band of Bayer landscape (`Mode::Drift`) drifting one whole pixel every two live steps
   (6 pixels a second): weather passing over the memory. The landscape and its Bayer cells travel
-  together, so it never shimmers; its edges hold. When the dream ends the field stops where it is;
-  under Reduce Motion it never moves. GPU only; the view rebuilds at 12 fps like the thinking strip.
+  together so the field holds steady at its edges. The clock stops as the band scrolls out of
+  view or Texture turns off. When the dream ends the field holds its last position. Under Reduce
+  Motion it stays still. The GPU draws the field at the same 12 fps as the thinking strip.
 - Head: the running mark, "Dreaming", the plan bar (one pixel square per file) and a rolling
   "2 of 5". One sentence of what it does.
 - Each file arrives as a line when the dream reaches it (enter): mark, path in mono, what is
@@ -432,10 +433,12 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Screen | What moves now | How |
 | --- | --- | --- |
 | Sidebar rows | a new title (the agent naming a thread, a rename) cross-fades in place; status words cross-fade, new rows rise in, settled and snoozed rows fade as the rest close up, reorders slide, the section counts and the rail's Inbox count roll | `sidebar::list::row` (enter), `threads::row_for` (swap), `motion::count` |
-| Inbox | decisions arrive and leave, the count rolls; the next decision replaces the answered one in place, at once | beats on `Queue`, the same rows, `queue::view::decision` (replace) |
-| Transcript | tool calls and replies arrive (growth rows open), writing and thinking cross-fade | beats on `ItemUpserted`, `thread::live` (swap) |
+| Inbox | The count rolls as decisions arrive and leave. Consecutive requests share a frame. Its brackets and buttons follow the bottom edge while the question opens above them. The new controls take input at once. | `motion-inbox`, `approvals::card::frame`, `queue::view::decision` |
+| Transcript | Tool calls and replies open a row beneath the last message. Writing and Working share the width of the longer word. The verb changes in place while the dish stays still and the sweep continues. | `motion-thread`, `thread::live` |
+| Jump to latest | The button rises above the composer on a solid backing and wipes shut towards it. The transcript keeps its height and scroll anchor. | `thread::footer`, `widgets::above_composer` |
 | Subagent card | When a card keeps its result visible, the result follows the prompt as it unfolds. The prompt clears as its slot closes so the two lines never cross. The space between them folds with the prompt. | `thread::items::subagent`, `fold_glide` on `SNAP` |
-| Approvals | the card rises into place; answered, it fades where it stood as its one line fades in | `motion::rise`, `approvals::card::settled` (swap) |
+| Approvals | The card rises into place while the sweep rests. The settled line replaces it. The sweep returns when the commander reports that the agent has resumed. | `motion-approval`, `approvals::card::settled` |
+| Clone a repository | The progress edge steps with the activity clock. Hide or finish the clone and its animation stops. | `clone-progress`, `scripts::view::clone_progress` |
 | Composer | send, queue and steer cross-fade their glyph; stop arrives beside send with a run and leaves with it | `parts::send_disc`, `composer::pickers` |
 | Main column | Settings, Machines, a swarm, the Inbox and a thread replace each other as screens; each Settings page too. The thread's bar names another thread at once, and cross-fades a new title of the open one | `app::view`, `settings::view`, `thread::bar` |
 | Swarm page | its tabs' lit pill slides between Chat, Memory and Board; the overview and the Memory index replace each other as screens; agents rise in | `parts::panel_tabs`, `hub::view`, `hub::overview` |
@@ -446,6 +449,12 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Backups (P3) | "Back up now" and "Backing up" swap in place; a finished backup's row rises into Kept, as a beat when the commander answers | `settings::backups` (swap, enter), `motion::ui_beat` |
 | Diagnostics | A visible machine's check makes room for its findings as the card opens. Changed sentences fade in, and each verdict has its own mark. A failed check stays in the card so a second banner never pushes the page down. | `settings::diagnostics`, `motion-diagnostics` |
 | Prompt links | The machine picker springs in on an opaque panel, even when the project list arrives late. It wipes shut so the two lists never show through each other. The new row can arrive first. The matching reply opens the thread with its draft focused and unsent. | `motion::ui_beat`, `motion-prompt-link` |
+| Side chats | Opening the parent clears the link at once. Returning uncovers it from the title. The project stays put. | `thread::bar`, `side-chat`, `side-nested` |
+| Composer search | Commands and skills lift into place above the field. Filtering keeps up with typing. Only the answer to the open `#` or `@` search changes the results. Its top edge moves up to reveal matches. The bottom stays just above the field. The arrow keys and Return work on the first frame. | `motion-references`, `motion-mentions` |
+| Model comparison | The selected marks fade in their rows. The send control stays put as the second model makes it available. Send and move waits for acceptance before opening the next thread or machine picker. | `composer::pickers`, `motion-compare` |
+| Next prompt | The editor keeps its place and focus. Only the Tab hint fades in when a suggestion arrives. Typing or accepting clears the hint at once so it cannot cover the draft. | `composer::input`, `motion-suggestion` |
+| Move to project | A solid sheet keeps the destination legible over the transcript. The check appears beside the choice. The Move button keeps its width while the commander replies. | `motion-relocate`, `organize::relocate` |
+| Import conversation | The preview opens on a solid backing when its file finishes loading and wipes shut like the machine picker. Turning the page replaces the text at full contrast. Previous and Next dim at the ends without shifting. | `motion::device`, `motion-import` |
 | Segmented controls | the selection is one pill under the segments that springs to the segment picked on `SNAP` (every one of them: the Board's view and sort, Settings' pickers, the Pull requests filter and merge method). Each segment is as wide as its name in bold, so picking one never resizes the others; one element moving, not a hand-over, so a long slide starts from where the pill was drawn | `parts::segmented_on`, `parts::segmented_with` |
 | Tab strips | the selected tab's rule is one element under the strip that springs to the tab picked; tabs keep their bold width | `parts::tabs`, `parts::tabs_within` |
 | Pull requests (N3) | the filter's pill and the tabs' rule slide; the Conversation, Checks and Files tabs keep one header between them; the merge and close cards unfold; an act on its way holds the page's buttons in place, dimmed, until GitHub answers and the page is read again, so a merged pull request never offers Merge again for a moment; the answer's words cross-fade ("Approving" to "Approved"), the review lands in the conversation, the cards close as the state turns Merged, and a merged pull request leaves the open list, each as a beat (`motion::ui_beat`) | `pulls::view`, `motion::unfold`, `motion::ui_beat` |
@@ -459,8 +468,8 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Quote (N2) | the toolbar over a settled selection floats in as a menu does (`FLOAT_IN`) and out when let go; the chip it leaves joins the composer's | `thread::quote` |
 | Diagrams and math (N2) | A Mermaid diagram draws with its message. While a display formula renders, its TeX and Copy share a row that reserves space for the notation. A sum with limits gets more room than an ordinary equation. If rendering fails, the source stays readable and selectable. | `thread::markdown::code_card`, `math_height` |
 | Right panel | its tabs' pill slides as the swarm's does | `parts::panel_tabs` |
-| Palette, menus, sheets | unchanged: `FLOAT_IN` and `FLOAT_OUT` already speak the language | |
-| Onboarding | a step is a screen: the new one rises 16 pt on `GLIDE`, the old one goes at once (a fade let two pages of text show through each other); the ledger's lit row is one shape that slides down to the next step (`matched`); a step's second line cross-fades from what it is doing to what it found | `motion::stage_in`, `onboarding::view::ledger` |
+| Palette, menus, sheets | Menus float in and out. The new swarm, import and move sheets keep a solid backing as they wipe shut over the page. | `widgets::solid_sheet` |
+| Onboarding | The drag strip follows the panel as the cover gives way to the steps. Going back brings Get started back at once. Each step rises 16 pt on `GLIDE` as the old step clears. The highlight slides to the next ledger row. Its second line cross-fades as the result comes in. | `motion::stage_in`, `onboarding::view::ledger` |
 | Home | a thread new to the home rises in; one that moves between sections (it starts waiting on you, it stops running) is one row flying to its new place: each section keys its own rows (`home-running-thread-…`) and the thread is matched, so the row leaving never shares a key with the row arriving; the headline's count rolls | `home::row_for`, `home::swarm_row`, `motion::count` |
 | Backdrop | unchanged: no life at rest. A drifting backdrop would burn frames for decoration; the dream band is where the machine layer is alive | |
 
@@ -474,11 +483,6 @@ Left as they are, each with its reason (follow-ups):
   holds the folded rows' room while they fade as the fold's head grows open, so the answer dips
   40 pt before it rises. It needs a collapse that fades and closes in one move (Rune, then the
   transcript).
-- **A growing transcript row lays its contents out at once**: the thinking strip under an
-  answered card moves with the row's height instead of gliding. Not Rune's: a child at the foot
-  of a plain growth row glides with it. It is the transcript's own layout; `animate_layout` on
-  that row is the transcript owner's call.
-
 - **A sheet leaving** uses `FLOAT_OUT`. The scrim leaves a little sooner on `EXIT`.
   Modal sheets and confirmations have an opaque fill throughout the transition. The command
   palette can still blur the page behind it.
@@ -507,7 +511,7 @@ largest step). A Rune bump fixes neither of the first two; they need a change in
   pop, jump, reversal, remount or late wake, except the ones listed above and the design's own
   steps (pixel marks, live dither, status verbs), which carry `MotionIntent::STEP`/`CUT` or are
   allowed with their reason.
-- `the_common_moments_spring_without_snapping`: the palette, the right panel, the sidebar folding,
+- `the_common_moments_spring_without_snapping`: starting setup and returning to Welcome, the palette, the right panel, the sidebar folding,
   Settings, the Inbox and Threads views, opening a thread, the model picker, a row's menu,
   the group dialog, tool output, reasoning, subagent cards, Markdown details, Find,
   attachments, switching between Queue and Steer, a
