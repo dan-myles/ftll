@@ -103,6 +103,13 @@ pub fn custom(s: &State) -> Vec<CustomModel> {
         .unwrap_or_default()
 }
 
+impl Providers {
+    /// Motion (A1): whether `request` is a sign-in started or cancelled, not the list read.
+    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
+        matches!(self.asked.get(request), Some(Asked::Flow | Asked::Cancel))
+    }
+}
+
 impl State {
     fn ask_provider(&mut self, command: provider::Command, asked: Asked) -> Option<RequestId> {
         let id = self.send(Command::Provider(command))?;

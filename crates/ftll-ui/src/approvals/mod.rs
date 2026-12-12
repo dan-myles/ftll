@@ -59,6 +59,11 @@ pub struct Ui {
 }
 
 impl Ui {
+    /// Motion (A1): whether `request` is an approval answered or a decision made.
+    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
+        self.answering.contains_key(request) || self.deciding.as_ref().is_some_and(|(id, _)| id == request)
+    }
+
     /// Drops a draft once the daemon took its answer, and keeps it when the answer failed. Returns
     /// a command to send again: the one a project's plugins held up, once the user chose.
     pub fn on_update(&mut self, update: &Update) -> Option<Command> {

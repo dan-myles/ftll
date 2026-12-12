@@ -121,10 +121,19 @@ pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     }
     // An act the user waits on elsewhere: git actions (a commit message written, a commit or push
     // done, a link, a pull request found, a thread made), scripts (a run, a clone started, a
-    // restore), a swarm or a batch made, a sheet's save, the app's update.
+    // restore), a swarm or a batch made, a sheet's save, the app's update, onboarding's steps,
+    // the Machines screen's acts, a setting saved, a sign-in, a drive file saved, an automation,
+    // an approval answered.
     if s.git.actions.waits_on(request)
         || s.scripts.waits_on(request)
         || s.app_update.waits_on(request)
+        || s.onboarding.waits_on(request)
+        || s.machines.waits_on(request)
+        || s.settings.waits_on(request)
+        || s.settings.providers.waits_on(request)
+        || s.hub.captains.drive.waits_on(request)
+        || s.hub.automations.asked.contains_key(request)
+        || s.approvals.waits_on(request)
         || saves_on(s, request)
     {
         return true;

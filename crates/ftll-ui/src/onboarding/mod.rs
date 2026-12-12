@@ -113,6 +113,25 @@ pub struct Onboarding {
 }
 
 impl Onboarding {
+    /// Motion (A1): whether `request` is one the step on screen waits on: the doctor's check, a
+    /// fix, a scan, an apply, an install, an agent added, a pairing link, the machines that
+    /// joined. Not `setup.state`, the first value the steps are built from.
+    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
+        [
+            &self.doctor,
+            &self.fixing,
+            &self.scanning,
+            &self.applying,
+            &self.executor_ask,
+            &self.installing,
+            &self.adding,
+            &self.pairing_ask,
+            &self.machines_ask,
+        ]
+        .into_iter()
+        .any(|ask| ask.is(request))
+    }
+
     /// Dogfood follow-ups (F3): the commander's FTLL folder, as the commander named it; the
     /// default until it answered.
     pub fn folder(&self) -> &str {

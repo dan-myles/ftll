@@ -75,6 +75,11 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// Motion (A1): whether `request` is a setting saved, not one read.
+    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
+        matches!(self.asked.get(request), Some(Asked::Set { .. }))
+    }
+
     /// Whether the Accounts page is the page Settings shows.
     pub fn accounts_page(&self) -> bool {
         self.page == Page::Accounts

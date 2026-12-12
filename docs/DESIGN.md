@@ -1303,8 +1303,11 @@ motion for them (`Tx::animated`):
 - the answer to an act the user waits on (`motion::ui_beat`): git actions (a commit message
   written, a commit or push done, a link, a pull request found, a thread made), scripts (a run,
   a clone started, a restore), a named swarm or a batch made, a sheet's save (an account, a tool,
-  an automation), the app's update, New project and Publish, Pull requests and Issues acts and
-  the page and list read again after them. Each module says which of its requests those are
+  an automation), the app's update, onboarding's steps (the doctor's check, a fix, a scan, an
+  install, a machine joining), the Machines screen's acts (pairing, a device approved or
+  revoked, a rename, an SSH add, an update), a setting saved, a sign-in started, a drive file
+  saved, an approval answered, New project and Publish, Pull requests and Issues acts and the
+  page and list read again after them. Each module says which of its requests those are
   (`waits_on`); a list or page read fresh is a first value and lands at once.
 
 Not beats: streamed text (it has its own word reveal), usage, settings, snapshots, a first value,

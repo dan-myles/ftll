@@ -174,6 +174,14 @@ pub fn ago(now: i64, then: i64) -> String {
     }
 }
 
+impl Machines {
+    /// Motion (A1): whether `request` is an act the Machines screen waits on. Every one it asks
+    /// is: pairing, approving or revoking a device, a rename, an SSH add, a remirror, an update.
+    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
+        self.asked.contains_key(request)
+    }
+}
+
 impl State {
     // The screen
 

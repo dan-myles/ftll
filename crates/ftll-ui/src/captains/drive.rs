@@ -42,6 +42,13 @@ enum Asked {
     Save(CaptainId, String),
 }
 
+impl DriveUi {
+    /// Motion (A1): whether `request` is a file saved, not a list or a read.
+    pub(crate) fn waits_on(&self, request: &RequestId) -> bool {
+        matches!(self.asked.get(request), Some(Asked::Save(..)))
+    }
+}
+
 impl State {
     fn drive_ask(&mut self, command: wire::Command, asked: Asked) {
         if let Some(id) = self.send(Command::Captain(command)) {
