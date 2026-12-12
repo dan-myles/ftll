@@ -3773,8 +3773,9 @@ impl Session {
                     });
                     into_dead |= unfinished;
                     // Past its own part, what a later period did: not the replay's run's.
+                    let first = if into_dead { newer.len() - own.count() } else { 0 };
                     if into_dead {
-                        let later = &newer[..newer.len() - own.clone().count()];
+                        let later = &newer[..first];
                         if later
                             .iter()
                             .any(|m| matches!(kind(m).as_deref(), Some("user" | "synthetic" | "assistant")))
@@ -3782,14 +3783,10 @@ impl Session {
                             rest.insert(id.clone(), later.to_vec());
                         }
                     }
-                    let mut recovered = if unfinished {
-                        let mut slice: Vec<Value> = own.cloned().collect();
-                        slice.reverse();
-                        slice.extend(period.get(from.wrapping_sub(1)).cloned());
-                        recover(&slice, &[], false)
-                    } else {
-                        recover(&period[..from], &[], false)
-                    };
+                    // Match closed requests to exactly the messages restored here.
+                    // A later period may follow an unfinished reply without an idle marker.
+                    let messages = &period[if unfinished { first } else { 0 }..from];
+                    let mut recovered = recover(messages, &[], false);
                     if into_dead && !unfinished {
                         recovered.items.clear();
                     }
@@ -3827,6 +3824,11 @@ impl Session {
                         recovered.outcome = Some(RunOutcome::Failed {
                             message: "OpenCode stopped before this run finished.".into(),
                         });
+                    }
+                    if !recovered.items.is_empty() {
+                        for key in self.mapper.requests_ref().closed_for(messages) {
+                            self.emit_for(&run, BackendEventKind::RequestRecovered { key });
+                        }
                     }
                     // Later live updates for the items build on what was read back.
                     let outcome = recovered.outcome.take();

@@ -1929,3 +1929,10 @@ fn discard_prevents_readmission_after_a_server_restart() {
 fn a_steer_taken_after_server_death_keeps_its_run() {
     clean(crate::simulation::random(17981));
 }
+
+/// A later replay claims work reported under a recovered run. Its answered
+/// permission cards belong with the tools that asked for them.
+#[test]
+fn a_replay_keeps_answered_approvals_with_their_tools() {
+    clean(crate::simulation::random(17749));
+}

@@ -47,6 +47,11 @@ pub enum BackendEventKind {
         /// The key of the subagent item this one belongs to, for work done in a child session.
         parent: Option<String>,
     },
+    /// A replay recovered the tool that asked this request. Move the existing
+    /// card to the named run without asking again or changing its decision.
+    RequestRecovered {
+        key: String,
+    },
     /// Streamed text for the message or reasoning item `key`, already reported with [`Self::Item`].
     TextDelta {
         key: String,

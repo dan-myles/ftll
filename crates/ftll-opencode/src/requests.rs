@@ -199,7 +199,8 @@ pub struct Requests {
     /// Requests closed here, oldest first: a live ask arriving after its close (its period ended
     /// by a read-back before the stream caught up) is late, not new. Only a read-back reopens one.
     closed: VecDeque<String>,
-    closed_set: HashSet<String>,
+    /// Closed request to the root tool message that asked it, if any.
+    closed_messages: HashMap<String, Option<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -214,6 +215,7 @@ struct Open {
     root: SessionId,
     /// The work it was asked in, whose end ends it.
     owner: Owner,
+    message: Option<String>,
 }
 
 /// The work a request was asked in. OpenCode drops a request asked in a busy period (its
@@ -487,7 +489,7 @@ impl Requests {
                 Some(self.work_ended(session, Owner::Subagent))
             }
             "permission.asked" => match approval(data) {
-                Some((key, _)) if self.closed_set.contains(&key) => Some(Vec::new()),
+                Some((key, _)) if self.closed_messages.contains_key(&key) => Some(Vec::new()),
                 _ => self.asked_permission(data),
             },
             "permission.replied" => {
@@ -504,7 +506,9 @@ impl Requests {
             "form.created" => {
                 let form = data.get("form")?;
                 match str_at(form, "id") {
-                    Some(id) if self.closed_set.contains(&format!("question:{id}")) => Some(Vec::new()),
+                    Some(id) if self.closed_messages.contains_key(&format!("question:{id}")) => {
+                        Some(Vec::new())
+                    }
                     _ => self.asked_form(form),
                 }
             }
@@ -637,6 +641,22 @@ impl Requests {
         if self.period.is_some() {
             self.period_messages.insert(message.to_owned());
         }
+    }
+
+    /// Answered permissions aren't in stored messages. Match their source
+    /// message IDs against the work recovered for a replay, in close order.
+    pub fn closed_for(&self, messages: &[Value]) -> Vec<String> {
+        let ids: HashSet<_> = messages.iter().filter_map(|m| m["id"].as_str()).collect();
+        self.closed
+            .iter()
+            .filter(|key| {
+                self.closed_messages
+                    .get(*key)
+                    .and_then(Option::as_deref)
+                    .is_some_and(|id| ids.contains(id))
+            })
+            .cloned()
+            .collect()
     }
 
     /// Whether request `key` was asked by no work FTLL knows of, so its end is checked with
@@ -843,8 +863,9 @@ impl Requests {
             asker: asker.to_owned(),
             root: root.clone(),
             owner,
+            message: tool.filter(|_| asker == root.0).map(str::to_owned),
         };
-        if self.closed_set.remove(&key) {
+        if self.closed_messages.remove(&key).is_some() {
             self.closed.retain(|closed| *closed != key);
         }
         self.open.insert(key.clone(), open);
@@ -882,17 +903,18 @@ impl Requests {
             root,
             owner,
             shown,
+            message,
             ..
         }) = self.open.remove(key)
         else {
             return Vec::new();
         };
-        if self.closed_set.insert(key.to_owned()) {
+        if self.closed_messages.insert(key.to_owned(), message).is_none() {
             self.closed.push_back(key.to_owned());
             if self.closed.len() > CLOSED_KEPT
                 && let Some(oldest) = self.closed.pop_front()
             {
-                self.closed_set.remove(&oldest);
+                self.closed_messages.remove(&oldest);
             }
         }
         if owner == Owner::Unplaced {

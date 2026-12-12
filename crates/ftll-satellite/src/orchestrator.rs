@@ -1336,6 +1336,29 @@ fn apply_backend(
                 inner.own.insert(run.id.clone());
                 inner.active.insert(thread, run.id);
             }
+            BackendEventKind::RequestRecovered { key } => {
+                let Some(run) =
+                    named.filter(|run| inner.active.get(&thread) == Some(run) && !inner.own.contains(run))
+                else {
+                    continue;
+                };
+                // Preserve the decision actually shown, including Always. A
+                // policy grant may have answered without ever showing a card.
+                commit_backend(inner, live, std::mem::take(&mut events), &mut new_keys)?;
+                let slot_key = (thread, key);
+                if let Some(mut slot) = find_slot(inner, &new_keys, &slot_key)?
+                    && !slot.open
+                    && slot.run.is_some()
+                    && slot.run.as_ref() != Some(&run)
+                    && let Some(mut item) = inner.store.item(&slot.id).map_err(internal)?
+                    && item.body.request().is_some()
+                {
+                    slot.run = Some(run);
+                    item.run = slot.run.clone();
+                    new_keys.push((slot_key, slot));
+                    events.push(Event::ItemUpserted { item });
+                }
+            }
             BackendEventKind::Renamed { title } => {
                 // The backend names a thread only while its title isn't the user's. Once it is,
                 // a different backend title, however it got there, is set back to the user's.
