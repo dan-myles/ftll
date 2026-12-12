@@ -1702,3 +1702,23 @@ fn a_long_unbroken_line_stays_inside_its_bubble() {
     );
     assert!(text[3] > 100.0, "it wrapped onto many lines: {text:?}");
 }
+
+// N2: diagrams and math
+#[test]
+fn a_mermaid_fence_draws_as_a_diagram_and_math_replaces_its_source_once_rendered() {
+    let mut rt = runtime(scenes::diagrams);
+    let says = |rt: &Runtime<State>, s: &str| rt.elements().iter().any(|e| e.text.as_deref() == Some(s));
+    assert!(says(&rt, "Resume from cursor"), "the flowchart's nodes are drawn");
+    assert!(!says(&rt, "flowchart LR"), "the diagram's source is not shown");
+    // Math renders off the UI thread; until then its source shows. A real hang alone reaches the
+    // limit.
+    let source = r"\text{folds} = \left\lceil \frac{T}{t_c} \right\rceil \ll n";
+    let limit = Instant::now() + std::time::Duration::from_secs(60);
+    assert!(says(&rt, source), "the formula's source shows while it renders");
+    while says(&rt, source) {
+        assert!(Instant::now() < limit, "display math rendered within 60 s");
+        std::thread::yield_now();
+        step(&mut rt);
+    }
+    assert!(rt.find("math").is_some(), "the rendered formula took its place");
+}

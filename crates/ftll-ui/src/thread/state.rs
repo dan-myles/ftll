@@ -43,6 +43,8 @@ pub struct TranscriptState {
     pub epoch: u64,
     /// How many rows have been built rather than reused, to prove what a change costs.
     pub row_builds: std::cell::Cell<u64>,
+    /// N2: this window's part in math rendering, which wakes it when a formula is drawn.
+    pub math: rune_kit::math::Client,
 }
 
 impl Default for TranscriptState {
@@ -59,6 +61,7 @@ impl Default for TranscriptState {
             outputs: super::output::Outputs::default(),
             epoch: 0,
             row_builds: std::cell::Cell::new(0),
+            math: rune_kit::math::Client::default(),
         }
     }
 }
@@ -93,9 +96,11 @@ impl TranscriptState {
     pub fn reset(&mut self) {
         let images = self.images.take_cache();
         let mode = self.timeline.mode();
+        let math = std::mem::take(&mut self.math);
         *self = TranscriptState::default();
         self.timeline.set_mode(mode);
         self.images.set_cache(images);
+        self.math = math;
     }
 
     pub fn set_image_cache(&mut self, cache: ImageCache) {

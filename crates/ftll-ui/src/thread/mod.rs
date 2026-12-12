@@ -137,7 +137,9 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
 pub fn poll(s: &mut State, _: f64, _: &mut Tx) -> bool {
     // Images in messages (U6): sent images rows drew are asked for here, outside the view.
     s.ask_sent_images();
-    s.transcript.images.poll()
+    // N2: math finished rendering, so the rows that drew it build again.
+    let math = s.transcript.math.changed();
+    s.transcript.images.poll() || math
 }
 
 /// mod+F finds in the thread; Escape closes the find bar or the zoomed image.
@@ -496,29 +498,33 @@ fn row_view(s: &State, th: &Theme, i: usize) -> El {
         footer,
         visual,
         workspace,
+        // N2: display math the row drew while it was still rendering, once it has.
+        rune_kit::math::version(key),
     );
     memo(key.clone(), version, || {
-        s.transcript.row_builds.set(s.transcript.row_builds.get() + 1);
-        let (content, depth) = match *row_ {
-            Row::Item { index, depth } => (items::view(s, th, view, index), depth),
-            Row::Tool { index, depth, .. } => (tools::call(s, th, &view.items[index]), depth),
-            Row::Fold { first, hidden, depth } => (tools::fold(th, &view.items[first].id, hidden), depth),
-            Row::TurnEnd(run) => (items::turn_end(s, th, view, &view.runs[run]), 0),
-            Row::TurnHead { run, open } => (items::turn_head(th, &view.runs[run], open), 0),
-            Row::Changes(run) => (diff::changes(s, th, view, run), 0),
-        };
-        match depth {
-            0 => col().w_full().pt(lead).child(content),
-            // A subagent's work hangs under its card on a hairline, one step in per level.
-            depth => col().w_full().pl(space::X4).child(
-                col()
-                    .w_full()
-                    .pl(space::X4 + f32::from(depth - 1) * NEST_INDENT)
-                    .pt(lead)
-                    .border_sides(glass::LEFT, th.line)
-                    .child(content),
-            ),
-        }
+        rune_kit::math::collect(key, || {
+            s.transcript.row_builds.set(s.transcript.row_builds.get() + 1);
+            let (content, depth) = match *row_ {
+                Row::Item { index, depth } => (items::view(s, th, view, index), depth),
+                Row::Tool { index, depth, .. } => (tools::call(s, th, &view.items[index]), depth),
+                Row::Fold { first, hidden, depth } => (tools::fold(th, &view.items[first].id, hidden), depth),
+                Row::TurnEnd(run) => (items::turn_end(s, th, view, &view.runs[run]), 0),
+                Row::TurnHead { run, open } => (items::turn_head(th, &view.runs[run], open), 0),
+                Row::Changes(run) => (diff::changes(s, th, view, run), 0),
+            };
+            match depth {
+                0 => col().w_full().pt(lead).child(content),
+                // A subagent's work hangs under its card on a hairline, one step in per level.
+                depth => col().w_full().pl(space::X4).child(
+                    col()
+                        .w_full()
+                        .pl(space::X4 + f32::from(depth - 1) * NEST_INDENT)
+                        .pt(lead)
+                        .border_sides(glass::LEFT, th.line)
+                        .child(content),
+                ),
+            }
+        })
     })
 }
 

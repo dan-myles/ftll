@@ -211,6 +211,8 @@ pub fn view(th: &Theme, src: &str, streaming: bool, marks: Option<Marks<'_>>) ->
         .selectable(true)
         .code_frame(move |card, frame| code_card(&theme, card, frame, &originals))
         .code_frame_key(frames_key)
+        // N2: a diagram's card on the radius scale, as a code block's is.
+        .diagram_frame(|card, _| card.radius(radius::CONTROL))
         .code_link(th.ink, |code| links::file_ref(code).map(|file| file.url()))
         .on_link_tx(|s: &mut State, url: &str, tx: &mut Tx| s.open_link(url, tx));
     if let Some(marks) = marks.filter(|m| !m.query.trim().is_empty()) {
@@ -244,6 +246,7 @@ pub fn view_lit(th: &Theme, src: &str, ranges: &[std::ops::Range<usize>], focus:
         .selectable(true)
         .code_frame(move |card, frame| code_card(&theme, card, frame, &originals))
         .code_frame_key(frames_key)
+        .diagram_frame(|card, _| card.radius(radius::CONTROL))
         .code_link(th.ink, |code| links::file_ref(code).map(|file| file.url()))
         .on_link_tx(|s: &mut State, url: &str, tx: &mut Tx| s.open_link(url, tx));
     if whole {

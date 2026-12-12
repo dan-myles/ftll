@@ -17,7 +17,8 @@ ftll-protocol.workspace = true
 # Organize (N1): a snooze's wake time, read on the device's wall clock.
 jiff.workspace = true
 rune = { workspace = true, features = ["native-file-dialog"] }
-rune-kit = { workspace = true, features = ["markdown"] }
+# Transcript: native ```mermaid diagrams, and LaTeX math in a sandboxed interpreter loaded on first use.
+rune-kit = { workspace = true, features = ["markdown", "mermaid", "math"] }
 serde.workspace = true
 # Files panel
 rune-highlights.workspace = true

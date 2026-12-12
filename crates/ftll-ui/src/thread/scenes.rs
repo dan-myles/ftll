@@ -214,6 +214,41 @@ pub fn markdown(s: &mut State) {
     s.toggle("details-a1-1");
 }
 
+// N2: diagrams and math
+const DIAGRAMS: &str = r#"The reconnect path, as the spine runs it:
+
+```mermaid
+flowchart LR
+  A[SSE drops] --> B{Cursor saved?}
+  B -->|yes| C[Resume from cursor]
+  B -->|no| D[Full reconcile]
+  C --> E[Fold events]
+  D --> E
+```
+
+Coalescing waits at most $t_c = 33\,\text{ms}$, two frames at 60 Hz, so a burst of $n$ deltas costs
+
+$$
+\text{folds} = \left\lceil \frac{T}{t_c} \right\rceil \ll n
+$$
+
+instead of one fold per delta.
+"#;
+
+/// N2: a Mermaid flowchart and math, drawn natively.
+pub fn diagrams(s: &mut State) {
+    let mut script = Script::default();
+    script
+        .run("r1", RunStatus::Completed)
+        .item(
+            "u1",
+            ItemStatus::Completed,
+            user("Sketch how a dropped stream recovers, and what coalescing saves."),
+        )
+        .item("a1", ItemStatus::Completed, reply(DIAGRAMS));
+    script.apply(s, "Diagrams and math");
+}
+
 /// S3: a pasted line with no break opportunity breaks anywhere inside the user's bubble.
 pub fn long_line(s: &mut State) {
     let mut script = Script::default();

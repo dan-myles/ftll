@@ -442,7 +442,12 @@ pub fn layout(elements: &[ElementInfo], viewport: (f32, f32)) -> Vec<Problem> {
             continue;
         }
         let room = e.rect[2] - e.inset[0] - e.inset[2];
-        let drawn = e.text_size.filter(|_| has_text).map_or(0.0, |t| t[0]);
+        // N2: a scaled subtree (a diagram fitted to the column) lays its text out at full size and
+        // draws it at its scale, inside a box already in scaled points.
+        let drawn = e
+            .text_size
+            .filter(|_| has_text)
+            .map_or(0.0, |t| t[0] * e.scale.min(1.0));
         let cut = e.text_cut || drawn > room + 0.5 || vw < e.rect[2] - 0.5;
         if has_text
             && cut

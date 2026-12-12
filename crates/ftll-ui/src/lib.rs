@@ -154,6 +154,8 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
         // Transcript
         setup: Some(|s: &mut State, waker| {
             s.transcript.set_image_cache(rune::ImageCache::new(waker.clone()));
+            // N2: a formula finished rendering off the UI thread.
+            s.transcript.math.set_waker(waker.clone());
             // Agents' visuals (V1): rendered visuals decode off the UI thread and wake it.
             s.visuals
                 .set_cache(rune::ImageCache::new(waker.clone()), waker.clone());
