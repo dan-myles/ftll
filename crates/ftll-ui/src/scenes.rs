@@ -136,6 +136,10 @@ pub const SCENES: &[Scene] = &[
     ("diagrams", crate::thread::scenes::diagrams),
     // N2: the Quote toolbar over a selected passage.
     ("quote", crate::thread::scenes::quote),
+    ("side-slash", crate::windows::slash_scene),
+    ("side-nested", crate::windows::nested_scene),
+    ("side-chat", crate::windows::side_scene),
+    ("thread-window", crate::windows::window_scene),
     ("quote-chip", crate::thread::scenes::quote_chip),
     // N2: a reply read aloud, and Dictate in the composer.
     ("read-aloud", crate::speech::scene_reading),

@@ -290,4 +290,29 @@ async fn clear_forgets_and_a_fork_from_after_it_remembers_on_a_real_model() {
     println!("the fork from after the clear: {remembered:?}");
     assert!(remembered.to_lowercase().contains("heron"), "{remembered:?}");
     assert!(!remembered.to_lowercase().contains("pelican"), "{remembered:?}");
+
+    // A side chat takes the whole current session and sends its question only there.
+    let Ok(Reply::Thread { thread: side }) = client
+        .command(Command::ThreadSideChat {
+            thread: thread.id.clone(),
+        })
+        .await
+    else {
+        panic!("side chat")
+    };
+    assert!(
+        side.forked_from
+            .as_ref()
+            .is_some_and(|o| o.side_chat && o.thread == thread.id)
+    );
+    let side_answer = converse(
+        addr,
+        &auth,
+        &side.id,
+        "Repeat our latest code word. One word only.",
+    )
+    .await;
+    println!("side chat: {side_answer:?}");
+    assert!(side_answer.to_lowercase().contains("heron"), "{side_answer:?}");
+    assert_eq!(items(addr, &auth, &thread.id).await.len(), after.len());
 }

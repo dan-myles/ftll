@@ -124,7 +124,7 @@ pub struct Composer {
     /// The room the reads on their way share; see [`Budget`]. Fresh whenever none are.
     budget: Option<Budget>,
     /// Counts drafts: a new thread or a sent message starts the next one.
-    generation: u64,
+    pub(crate) generation: u64,
     next_id: u64,
 }
 

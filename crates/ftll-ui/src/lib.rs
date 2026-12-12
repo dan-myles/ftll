@@ -85,6 +85,8 @@ pub mod thread;
 // Agents' visuals (V1)
 pub mod visual;
 pub mod widgets;
+// Thread windows (N1)
+mod windows;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -162,34 +164,7 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
     let scheme = remembered.scheme;
     let mut notifier = platform.notifier;
     let mut speech = platform.speech;
-    let app = App::new(AppSpec {
-        scenes: scenes::SCENES,
-        fonts: ftll_design::window::FONTS,
-        families: ftll_design::window::FAMILIES,
-        // Transcript
-        setup: Some(|s: &mut State, waker| {
-            s.transcript.set_image_cache(rune::ImageCache::new(waker.clone()));
-            // N2: a formula finished rendering off the UI thread.
-            s.transcript.math.set_waker(waker.clone());
-            // Agents' visuals (V1): rendered visuals decode off the UI thread and wake it.
-            s.visuals
-                .set_cache(rune::ImageCache::new(waker.clone()), waker.clone());
-            // Artifacts (H5): images and HTML previews decode off the UI thread too.
-            s.hub
-                .artifacts
-                .set_cache(rune::ImageCache::new(waker.clone()), waker.clone());
-            // terminal: wakes the app when a terminal has something new to draw.
-            s.terminal.set_waker(waker.clone());
-            // Files panel: wakes the app when a highlight or an image decode finishes.
-            s.files.set_waker(waker.clone());
-            // git: wakes the app when a large diff arrives.
-            s.git.set_waker(waker);
-        }),
-        on_key: Some(app::on_key),
-        poll: Some(app::poll),
-        ..AppSpec::new(APP_NAME, (1180.0, 760.0), initial, view)
-    });
-    let mut app = ftll_design::window::apply(app, APP_LOOK)
+    let mut app = window_app((1180.0, 760.0))
         // Palette, keys and notifications: Edit's and Window's standard items, quit-hold, and
         // the window's place kept between launches.
         .standard_menus()
@@ -225,30 +200,66 @@ pub fn run_with(config: ClientConfig, platform: Platform) {
             });
         }
         let Some(config) = config.take() else { return };
-        // Composer: attachment previews, and the app's own machine (files to attach, prefs).
-        let wake = handle.clone();
-        let images = rune::ImageCache::new(Arc::new(move || wake.update(|_: &mut State, _| {})));
-        handle.update(move |s: &mut State, _| s.images = Some(Arc::new(images)));
-        let from_device = handle.clone();
-        let device = LocalDevice::start(ftll_client::device::prefs_path(), move |event| {
-            from_device.update(move |s: &mut State, _| s.on_device(event));
-        });
-        handle.update(move |s: &mut State, _| match device {
-            Ok(device) => s.device = Some(Arc::new(device)),
-            Err(error) => s.notice = Some(format!("Could not start the file reader: {error}")),
-        });
-        // Fleet UI: the connection can move to another commander, so it is the host's to restart.
-        let host = Host(Arc::new(Inner {
-            handle: handle.clone(),
-            name: config.name.clone(),
-            generation: Arc::new(AtomicU64::new(0)),
-            remote: Mutex::new(config.remote.as_ref().map(|r| r.commander.clone())),
-        }));
-        host.0.start(config);
-        let connector: Arc<dyn machines::Connector + Send + Sync> = Arc::new(host);
-        handle.update(move |s: &mut State, _| s.machines.connector = Some(connector));
+        connect(&handle, config);
     })
     .run();
+}
+
+// Thread windows (N1): each gets its own runtime, image caches, device callbacks and link.
+fn window_app(size: (f32, f32)) -> App<State> {
+    let app = App::new(AppSpec {
+        scenes: scenes::SCENES,
+        fonts: ftll_design::window::FONTS,
+        families: ftll_design::window::FAMILIES,
+        // Transcript
+        setup: Some(|s: &mut State, waker| {
+            s.transcript.set_image_cache(rune::ImageCache::new(waker.clone()));
+            // N2: a formula finished rendering off the UI thread.
+            s.transcript.math.set_waker(waker.clone());
+            // Agents' visuals (V1): rendered visuals decode off the UI thread and wake it.
+            s.visuals
+                .set_cache(rune::ImageCache::new(waker.clone()), waker.clone());
+            // Artifacts (H5): images and HTML previews decode off the UI thread too.
+            s.hub
+                .artifacts
+                .set_cache(rune::ImageCache::new(waker.clone()), waker.clone());
+            // terminal: wakes the app when a terminal has something new to draw.
+            s.terminal.set_waker(waker.clone());
+            // Files panel: wakes the app when a highlight or an image decode finishes.
+            s.files.set_waker(waker.clone());
+            // git: wakes the app when a large diff arrives.
+            s.git.set_waker(waker);
+        }),
+        on_key: Some(app::on_key),
+        poll: Some(app::poll),
+        ..AppSpec::new(APP_NAME, size, initial, view)
+    });
+    ftll_design::window::apply(app, APP_LOOK)
+}
+
+fn connect(handle: &AppHandle<State>, config: ClientConfig) {
+    // Composer: attachment previews, and the app's own machine (files to attach, prefs).
+    let wake = handle.clone();
+    let images = rune::ImageCache::new(Arc::new(move || wake.update(|_: &mut State, _| {})));
+    handle.update(move |s: &mut State, _| s.images = Some(Arc::new(images)));
+    let from_device = handle.clone();
+    let device = LocalDevice::start(ftll_client::device::prefs_path(), move |event| {
+        from_device.update(move |s: &mut State, _| s.on_device(event));
+    });
+    handle.update(move |s: &mut State, _| match device {
+        Ok(device) => s.device = Some(Arc::new(device)),
+        Err(error) => s.notice = Some(format!("Could not start the file reader: {error}")),
+    });
+    // Fleet UI: the connection can move to another commander, so it is the host's to restart.
+    let host = Host(Arc::new(Inner {
+        handle: handle.clone(),
+        name: config.name.clone(),
+        generation: Arc::new(AtomicU64::new(0)),
+        remote: Mutex::new(config.remote.as_ref().map(|r| r.commander.clone())),
+    }));
+    host.0.start(config);
+    let connector: Arc<dyn machines::Connector + Send + Sync> = Arc::new(host);
+    handle.update(move |s: &mut State, _| s.machines.connector = Some(connector));
 }
 
 // Fleet UI
@@ -276,6 +287,7 @@ impl Inner {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let current = self.generation.clone();
         let updates = self.handle.clone();
+        let window_config = config.clone();
         let started = Client::start(config, move |update| {
             if current.load(Ordering::SeqCst) != generation {
                 return;
@@ -291,6 +303,7 @@ impl Inner {
                 s.store = ftll_client::Store::default();
                 s.sidebar.tabs.clear();
             }
+            s.windows.connect(window_config);
             match started {
                 Ok(client) => s.outbox = Some(Arc::new(client)),
                 Err(error) => s.notice = Some(format!("Could not connect: {error}")),

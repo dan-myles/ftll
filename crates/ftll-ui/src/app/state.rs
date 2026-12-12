@@ -16,6 +16,8 @@ pub struct State {
     /// `None` until connected (and always in headless scenes).
     pub outbox: Option<Arc<dyn Outbox>>,
     pub selected: Option<ThreadId>,
+    // Thread windows (N1)
+    pub(crate) windows: crate::windows::Windows,
     /// The folder path typed into the sidebar's add-project field.
     pub project_path: TextEdit,
     pub composer: Composer,
@@ -97,6 +99,7 @@ impl State {
         self.files_update(&update);
         // Sidebar & thread management
         self.sidebar_update(&update);
+        self.side_chat_update(&update);
         // Commander: a message its machine couldn't take now.
         self.offline_update(&update);
         // Fleet UI: answers to pairing, approval, revocation and renames.

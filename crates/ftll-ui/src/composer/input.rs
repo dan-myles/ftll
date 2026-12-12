@@ -327,6 +327,10 @@ impl State {
                 self.open_model_picker();
                 true
             }
+            Slash::Side(question) => {
+                self.ask_side_chat(crate::windows::First::Question(question));
+                return;
+            }
             Slash::Compact => self.send(Command::ThreadCompact { thread }).is_some(),
             Slash::Clear => self.send(Command::ThreadClear { thread }).is_some(),
             Slash::Backend { name, arguments } => self

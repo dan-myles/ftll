@@ -254,6 +254,14 @@ pub fn diagrams(s: &mut State) {
 /// N2: a passage of the reply selected, with the Quote toolbar over it.
 pub fn quote(s: &mut State) {
     diagrams(s);
+    s.store
+        .threads
+        .get_mut(&"t-stream".into())
+        .unwrap()
+        .thread
+        .sidebar
+        .can
+        .fork = true;
     s.transcript.select_once = Some(("item-a1/b0".into(), 4.."The reconnect path".len()));
 }
 

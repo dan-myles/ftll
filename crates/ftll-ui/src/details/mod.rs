@@ -385,6 +385,10 @@ pub fn body(s: &State, th: &Theme) -> El {
 /// The transcript's first line in a fork: where it came from, as a link.
 pub fn fork_link(s: &State, th: &Theme) -> Option<El> {
     let origin = *s.thread()?.thread.forked_from.clone()?;
+    if origin.side_chat {
+        // Its parent link is always in the bar, even away from the start.
+        return None;
+    }
     let label = format!("Forked from {}", origin.title);
     Some(
         row()

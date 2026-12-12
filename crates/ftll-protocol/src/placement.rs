@@ -178,6 +178,7 @@ impl MachineCommand {
             // Resume at reset (U6)
             | C::ThreadResumeAt { thread, .. }
             | C::ThreadDelete { thread }
+            | C::ThreadSideChat { thread, .. }
             | C::ThreadFork { thread, .. }
             | C::GitRefresh { thread }
             | C::GitRefs { thread, .. }

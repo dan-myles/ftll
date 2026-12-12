@@ -480,7 +480,8 @@ impl<B: Backend> Orchestrator<B> {
                 .await
             }
             Command::ThreadDelete { thread } => self.delete(request, thread).await,
-            Command::ThreadFork { thread, item } => self.fork(request, thread, item).await,
+            Command::ThreadFork { thread, item } => self.fork(request, thread, item, false).await,
+            Command::ThreadSideChat { thread } => self.fork(request, thread, None, true).await,
             Command::ThreadSearch {
                 query,
                 limit,
@@ -703,6 +704,7 @@ impl<B: Backend> Orchestrator<B> {
         request: RequestId,
         source: ThreadId,
         item: Option<TurnItemId>,
+        side_chat: bool,
     ) -> Result<Reply, RpcError> {
         let id = source.clone();
         let (snapshot, recorded, active) = self
@@ -752,7 +754,11 @@ impl<B: Backend> Orchestrator<B> {
             original.project.clone(),
             backend.id(),
             original.model.clone(),
-            Some(format!("{} (fork)", original.title)),
+            Some(if side_chat {
+                "Side chat".into()
+            } else {
+                format!("{} (fork)", original.title)
+            }),
             now(),
         );
         thread.sidebar.can = original.sidebar.can;
@@ -768,6 +774,7 @@ impl<B: Backend> Orchestrator<B> {
         thread.variant.clone_from(&original.variant);
         // Thread extras (U4): the fork links back to where it came from.
         thread.forked_from = Some(Box::new(ftll_protocol::ForkOrigin {
+            side_chat,
             thread: source.clone(),
             item: item.clone(),
             title: original.title.clone(),

@@ -229,6 +229,15 @@ fn meta_items(s: &State, th: &Theme, thread: &Thread) -> Vec<El> {
                 .test_id(format!("working-project-{}", thread.id)),
         );
     }
+    // Side chats (N1) stay under their parent. Keep the title aligned with the
+    // other rows and name the conversation the chat branched from on its second line.
+    if let Some(origin) = thread.forked_from.as_deref().filter(|o| o.side_chat) {
+        items.push(item(
+            &icon::GIT_FORK,
+            origin.title.clone(),
+            format!("Side chat from {}", origin.title),
+        ));
+    }
     if let Some(pr) = pr_of(thread) {
         items.push(parts::pr_badge(th, &pr));
     }
@@ -314,6 +323,7 @@ fn working_project(s: &State, thread: &Thread) -> Option<String> {
 
 fn has_meta(s: &State, thread: &Thread) -> bool {
     super::layout::away_from_project(&s.sidebar, thread)
+        || super::layout::side_parent(thread).is_some()
         || thread.pr.is_some()
         || thread.workspace.as_ref().is_some_and(|w| w.worktree)
         || Glance::of(thread).is_some_and(|g| g.words().is_some())
@@ -538,7 +548,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
                 motion::screen(col().key(key).w_full().h(META)).child(line)
             })),
     );
-    if !section.is_empty() {
+    if !section.is_empty() && super::layout::side_parent(thread).is_none() {
         line = line.on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| drag(s, &section, index, d));
     }
     line.children(crossing)

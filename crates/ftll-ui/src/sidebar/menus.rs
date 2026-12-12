@@ -123,6 +123,12 @@ fn thread_entries(s: &State, id: &ftll_protocol::ThreadId, page: MenuPage) -> Ve
             move |s: &mut State, _: &mut Tx| s.fork_thread(id.clone(), None)
         }));
     }
+    // Thread windows (N1)
+    entries.push(Entry::item(
+        "menu-popout",
+        "Open in new window",
+        with(State::pop_out),
+    ));
     // Thread transfer (H9): to another machine holding the project.
     if !crate::machines::transfer::destinations(s, &id).is_empty() {
         entries.push(keys(

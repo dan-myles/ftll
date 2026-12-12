@@ -167,6 +167,7 @@ pub enum Slash {
     Model,
     Compact,
     Clear,
+    Side(String),
     Backend { name: String, arguments: String },
 }
 
@@ -175,6 +176,8 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ("model", "Pick the model for this thread"),
     ("compact", "Summarize the conversation to free the context window"),
     ("clear", "Start a fresh session in this thread"),
+    ("side", "Ask a question in a separate fork"),
+    ("btw", "Open a side chat, like /side"),
 ];
 
 /// Reads a typed command: `/compact`, or a backend's `/review main`.
@@ -185,6 +188,7 @@ pub fn parse_slash(text: &str, backend: &[SlashCommand]) -> Option<Slash> {
         "model" => Some(Slash::Model),
         "compact" => Some(Slash::Compact),
         "clear" => Some(Slash::Clear),
+        "side" | "btw" => Some(Slash::Side(arguments.trim().to_owned())),
         _ if backend.iter().any(|c| c.name == name && c.skill.is_none()) => Some(Slash::Backend {
             name: name.to_owned(),
             arguments: arguments.trim().to_owned(),
@@ -210,11 +214,14 @@ pub fn slash_entries(query: &str, backend: &[SlashCommand]) -> Vec<SlashEntry> {
         built_in: true,
     });
     // `$` skills (U6): skills are the `$` menu's.
-    let theirs = backend.iter().filter(|c| c.skill.is_none()).map(|c| SlashEntry {
-        name: c.name.clone(),
-        description: c.description.clone().unwrap_or_default(),
-        built_in: false,
-    });
+    let theirs = backend
+        .iter()
+        .filter(|c| c.skill.is_none() && !BUILT_IN.iter().any(|(name, _)| *name == c.name))
+        .map(|c| SlashEntry {
+            name: c.name.clone(),
+            description: c.description.clone().unwrap_or_default(),
+            built_in: false,
+        });
     built_in
         .chain(theirs)
         .filter(|e| e.name.to_lowercase().starts_with(&query))
@@ -262,7 +269,13 @@ impl State {
 
     fn slash_menu(&self) -> Vec<SlashEntry> {
         match &self.composer.popover {
-            Popover::Slash { query, .. } => slash_entries(query, self.composer_commands()),
+            Popover::Slash { query, .. } => {
+                let mut entries = slash_entries(query, self.composer_commands());
+                if !self.can_side_chat() {
+                    entries.retain(|e| !matches!(e.name.as_str(), "side" | "btw"));
+                }
+                entries
+            }
             _ => Vec::new(),
         }
     }
@@ -588,6 +601,6 @@ mod tests {
         assert_eq!(parse_slash("not a command", &backend), None);
         let names: Vec<String> = slash_entries("c", &backend).into_iter().map(|e| e.name).collect();
         assert_eq!(names, ["compact", "clear"]);
-        assert_eq!(slash_entries("", &backend).len(), 4);
+        assert_eq!(slash_entries("", &backend).len(), BUILT_IN.len() + 1);
     }
 }

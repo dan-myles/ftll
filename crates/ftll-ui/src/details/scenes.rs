@@ -38,6 +38,7 @@ fn with_thread(s: &mut State, change: impl Fn(&mut ftll_protocol::Thread)) {
 
 fn origin() -> ForkOrigin {
     ForkOrigin {
+        side_chat: false,
         thread: "t-unread".into(),
         item: Some("a1".into()),
         title: "Explain the event log".into(),

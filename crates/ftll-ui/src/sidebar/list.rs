@@ -68,6 +68,8 @@ pub struct Index {
     /// Each draggable section's thread ids, in order.
     pub sections: Vec<Rc<[ThreadId]>>,
     pub heads: Vec<layout::GroupHead>,
+    /// A parent and its side chats move as a unit, never as a single sorted row.
+    families: std::collections::HashSet<ThreadId>,
     /// Every listed thread in order, for keyboard steps and jump-to-N.
     pub order: Vec<ThreadId>,
     /// The threads waiting on you (an approval or an answer; not a failure), newest first, by place
@@ -447,7 +449,7 @@ impl Keep {
             std::cmp::Ordering::Greater => q,
         };
         let by_project = s.sidebar.view != View::Inbox && s.sidebar.grouping == Grouping::Project;
-        if by_project && t.sidebar.rank.is_some() {
+        if by_project && (t.sidebar.rank.is_some() || self.index.families.contains(&t.id)) {
             return None;
         }
         // The thread's row and the first row of its section (or, in the Inbox, of its project's
@@ -839,6 +841,14 @@ fn build(s: &State, version: u64, previous: Option<&Index>) -> Index {
             continue;
         }
         for threads in [&group.pinned, &group.threads] {
+            if s.sidebar.grouping == Grouping::Project {
+                for t in threads {
+                    if let Some(parent) = layout::side_parent(t) {
+                        index.families.insert(parent.clone());
+                        index.families.insert(t.id.clone());
+                    }
+                }
+            }
             let section = index.sections.len();
             // A section that didn't change keeps its ids: an event moves one thread, in one.
             let kept = previous.and_then(|p| p.sections.get(section)).filter(|ids| {

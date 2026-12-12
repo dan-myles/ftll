@@ -138,6 +138,9 @@ pub struct ResumeAt {
 /// Where a fork came from, kept on the fork so it can link back, also once the source is gone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForkOrigin {
+    // Side chats (N1)
+    #[serde(default)]
+    pub side_chat: bool,
     pub thread: ThreadId,
     /// The response it was forked at; `None` for the whole thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]

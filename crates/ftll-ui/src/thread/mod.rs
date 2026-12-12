@@ -108,6 +108,19 @@ pub fn header(s: &State, th: &Theme, window: (f32, f32), bare: bool) -> El {
     let bar_of = Bar {
         title: if s.sidebar.closed { String::new() } else { title },
         thread: s.selected.clone(),
+        side_parent: shell_thread
+            .and_then(|t| t.forked_from.as_deref())
+            .filter(|o| o.side_chat)
+            .map(|o| {
+                (
+                    o.thread.clone(),
+                    s.store
+                        .shell
+                        .thread(&o.thread)
+                        .map_or(&o.title, |t| &t.title)
+                        .clone(),
+                )
+            }),
         project,
         label,
         step: s.appearance.decode.step(),
@@ -193,6 +206,7 @@ struct Bar {
     title: String,
     /// The open thread, so a title of another thread cuts and a new title of this one fades.
     thread: Option<ftll_protocol::ThreadId>,
+    side_parent: Option<(ftll_protocol::ThreadId, String)>,
     project: Option<String>,
     label: Option<(theme::Status, &'static str)>,
     step: u32,
@@ -255,6 +269,34 @@ fn bar(th: &Theme, b: Bar) -> El {
                             )),
                     ),
             )
+        }))
+        .children(b.side_parent.map(|(parent, title)| {
+            let label = format!("Side chat from {title}");
+            theme::motion::hover(
+                row()
+                    .key("side-parent")
+                    .role("link")
+                    .label(label.clone())
+                    .focusable(true)
+                    .hit()
+                    .shrink()
+                    .min_w(0.0)
+                    .h(size::CONTROL)
+                    .center_y()
+                    .px(space::X2)
+                    .gap(space::X1)
+                    .radius(theme::radius::CONTROL)
+                    .child(icon::small(&icon::GIT_FORK, th.ink3))
+                    .child(text::clipped(th, label, text::UI).color(th.ink2).shrink()),
+                th.hover,
+            )
+            .on_press(move |s: &mut State| {
+                if s.store.shell.thread(&parent).is_none() {
+                    s.notice = Some(format!("\"{title}\" is gone."));
+                } else {
+                    s.open_thread(parent.clone());
+                }
+            })
         }))
         .children(b.project.map(|name| {
             row()

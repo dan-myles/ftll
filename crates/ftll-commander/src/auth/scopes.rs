@@ -91,6 +91,7 @@ fn command_scope(command: &Command) -> Scope {
         // Resume at reset (U6)
         | Command::ThreadResumeAt { .. }
         | Command::ThreadDelete { .. }
+        | Command::ThreadSideChat { .. }
         | Command::ThreadFork { .. }
         | Command::ScratchCreate { .. }
         | Command::ProjectPromote { .. }

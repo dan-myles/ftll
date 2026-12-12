@@ -109,6 +109,10 @@ pub enum Command {
         thread: ThreadId,
         item: Option<TurnItemId>,
     },
+    // Side chats (N1)
+    /// Fork an idle thread and keep the result under its parent in the sidebar.
+    #[serde(rename = "thread.side_chat")]
+    ThreadSideChat { thread: ThreadId },
     /// Threads whose title or messages match `query`, best first. Archived threads are left out.
     /// A search on a `channel` stops any earlier one on it that's still going.
     #[serde(rename = "thread.search")]

@@ -56,28 +56,49 @@ pub fn overlay(s: &State, th: &Theme, cx: &mut Cx<State>) -> Option<El> {
     } else {
         y + boxes[0][3] + space::X1
     };
-    // One piece of glass that is the button: nothing nested inside it.
-    Some(
+    let side = s.can_side_chat();
+    let button = |key: &'static str, label: &'static str| {
         motion::press(motion::hover(
-            glass::menu(
-                th,
-                row()
-                    .key("quote-selection")
-                    .role("button")
-                    .label("Quote the selection in your reply")
-                    .hit()
-                    .absolute(x.max(0.0), top)
-                    .h(size::CONTROL)
-                    .px(space::X3)
-                    .center_y()
-                    .keeps_text_selection(),
-            ),
+            row()
+                .key(key)
+                .role("button")
+                .label(label)
+                .hit()
+                .keeps_text_selection()
+                .h(size::CONTROL)
+                .px(space::X3)
+                .center_y()
+                .child(text::line(th, label, text::UI_STRONG).color(th.ink)),
             th.hover,
         ))
-        // Motion (A1): it floats in over the selection as a menu does, and out when let go.
+    };
+    let quote =
+        button("quote-selection", "Quote").on_press_tx(|s: &mut State, tx: &mut Tx| s.quote_selection(tx));
+    let ask = side.then(|| {
+        button("ask-side-chat", "Ask in side chat").on_press_tx(|s: &mut State, tx: &mut Tx| {
+            if let Some(selection) = tx.text_selection() {
+                let text = selection.text().chars().take(MAX_QUOTE).collect();
+                s.ask_side_chat(crate::windows::First::Quote(text));
+                tx.clear_text_selection();
+                s.transcript.quoting = false;
+            }
+        })
+    });
+    let width = if side { space::X10 * 6.0 } else { space::X10 * 2.0 };
+    let left = x.min(cx.window_size().0 - width).max(0.0);
+    Some(
+        glass::menu(
+            th,
+            row()
+                .key("selection-actions")
+                .keeps_text_selection()
+                .absolute(left, top)
+                .h(size::CONTROL)
+                .center_y(),
+        )
         .transition(motion::float_in(th))
         .transition_motion(motion::FLOAT_IN, motion::FLOAT_OUT)
-        .child(text::line(th, "Quote", text::UI_STRONG).color(th.ink))
-        .on_press_tx(|s: &mut State, tx: &mut Tx| s.quote_selection(tx)),
+        .child(quote)
+        .children(ask),
     )
 }

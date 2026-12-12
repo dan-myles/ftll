@@ -738,6 +738,7 @@ impl<B: Backend> Orchestrator<B> {
             // Thread groups (N1)
             | Command::ThreadGroupSet { .. }
             | Command::ThreadDelete { .. }
+            | Command::ThreadSideChat { .. }
             | Command::ThreadFork { .. }
             | Command::ThreadSearch { .. }
             | Command::ScratchCreate { .. }

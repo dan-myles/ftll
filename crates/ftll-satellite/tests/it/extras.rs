@@ -34,7 +34,21 @@ async fn a_fork_is_exactly_its_prefix_links_back_and_one_from_before_a_clear_is_
         "exactly the prefix"
     );
     let origin = forked.forked_from.expect("the fork links back");
+    assert!(!origin.side_chat);
     assert_eq!(origin.thread, thread.id);
+    let Reply::Thread { thread: side } = client
+        .command(Command::ThreadSideChat {
+            thread: thread.id.clone(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("side chat")
+    };
+    let side = transcript(&daemon, &side.id).await;
+    let from = side.thread.forked_from.unwrap();
+    assert!(from.side_chat && from.thread == thread.id);
+    assert_eq!(side.items.len(), snapshot.items.len());
     assert_eq!(origin.title, thread.title);
     assert_eq!(origin.item, Some(reply_saying(&snapshot, "first answer")));
 

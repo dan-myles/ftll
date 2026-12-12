@@ -498,6 +498,23 @@ impl State {
         let mut threads = section.to_vec();
         let moved = threads.remove(from);
         threads.insert(to.min(threads.len()), moved);
-        self.sidebar_send(Command::ThreadReorder { threads });
+        // Nested chats travel with the parent. In particular, a pinned parent's side chat
+        // can be active, and a reorder may only contain ids from one shelf.
+        let nested: std::collections::HashSet<_> = self
+            .store
+            .shell
+            .threads
+            .iter()
+            .filter(|t| {
+                t.sidebar.shelf == Shelf::Active
+                    && t.group.is_none()
+                    && super::layout::side_parent(t).is_some()
+            })
+            .map(|t| &t.id)
+            .collect();
+        threads.retain(|id| !nested.contains(id));
+        if threads.len() > 1 {
+            self.sidebar_send(Command::ThreadReorder { threads });
+        }
     }
 }

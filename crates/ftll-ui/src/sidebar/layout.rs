@@ -14,6 +14,15 @@ use ftll_protocol::{Project, ProjectId, Shelf, Thread, ThreadId, ThreadStatus};
 use super::threads::Glance;
 use super::{Sidebar, View};
 
+// Side chats (N1)
+pub(super) fn side_parent(thread: &Thread) -> Option<&ThreadId> {
+    thread
+        .forked_from
+        .as_deref()
+        .filter(|o| o.side_chat)
+        .map(|o| &o.thread)
+}
+
 // Working section (N1)
 /// The Working section's title.
 pub const WORKING: &str = "Working";
@@ -307,6 +316,24 @@ impl<'a> Layout<'a> {
                 _ => listed.push(thread),
             }
         }
+        // Side chats (N1): keep unplaced children next to their parent, even if the parent
+        // moves to Working or a named group. An archived, hidden or missing parent leaves
+        // its children accessible in their own right. The Inbox still counts each one.
+        let mut children: HashMap<&ThreadId, Vec<&Thread>> = HashMap::new();
+        if sidebar.grouping == Grouping::Project && listed.iter().any(|t| side_parent(t).is_some()) {
+            let visible: std::collections::HashSet<_> = listed.iter().map(|t| &t.id).collect();
+            listed.retain(|t| {
+                if let Some(parent) = side_parent(t)
+                    && t.sidebar.shelf == Shelf::Active
+                    && t.group.is_none()
+                    && visible.contains(parent)
+                {
+                    children.entry(parent).or_default().push(t);
+                    return false;
+                }
+                true
+            });
+        }
         // The Inbox groups by project, in the sidebar's project order (scratch folders last),
         // newest first within each.
         let place = |t: &Thread| places.get(&t.project).copied().unwrap_or(projects.len());
@@ -429,6 +456,23 @@ impl<'a> Layout<'a> {
                             pinned: Vec::new(),
                             threads,
                         });
+                    }
+                }
+            }
+        }
+
+        // Iterative, so a chain of side chats costs no call stack.
+        if !children.is_empty() {
+            for group in &mut groups {
+                for rows in [&mut group.pinned, &mut group.threads] {
+                    let mut stack = std::mem::take(rows);
+                    stack.reverse();
+                    while let Some(t) = stack.pop() {
+                        rows.push(t);
+                        if let Some(mut chats) = children.remove(&t.id) {
+                            chats.sort_by(newest);
+                            stack.extend(chats.into_iter().rev());
+                        }
                     }
                 }
             }
