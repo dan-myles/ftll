@@ -164,6 +164,19 @@ fn the_rendered_lint_catches_foreign_colours() {
 fn text_is_legible_on_every_ground() {
     let mut fails = Vec::new();
     for dark in [true, false] {
+        let th = theme(dark);
+        for (role, fg, bg) in [
+            ("primary button", th.on_action, th.action),
+            ("Inbox count", th.on_signal, th.signal),
+            ("message", th.ink, th.bubble),
+            ("selection", th.ink, ftll_design::theme::over(th.select, th.panel)),
+            ("active label", th.live, th.raised),
+        ] {
+            let ratio = contrast::ratio(fg, bg);
+            if ratio < contrast::WCAG_TEXT {
+                fails.push(format!("{role} (dark={dark}): {ratio:.2}"));
+            }
+        }
         for m in contrast::table(&theme(dark)) {
             println!(
                 "{} on {:?}: {} {:.2} (floor {})",

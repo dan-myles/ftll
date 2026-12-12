@@ -34,8 +34,9 @@ use crate::theme::parts::Tone;
 use crate::theme::{self, Theme, dither, glass, icon, parts, size, space, text};
 use timeline::Row;
 
-/// A row's height before it is measured.
-const ESTIMATED_ROW: f32 = 64.0;
+/// Estimate a short reply as one line of prose and its leading space. This
+/// keeps virtual scroll anchors close as Rune replaces estimates with measurements.
+const ESTIMATED_ROW: f32 = space::X10;
 /// How far a subagent's work sits in from the card above it.
 const NEST_INDENT: f32 = space::X5;
 /// Below this main column width the bar shows the workspace control compact.
@@ -709,7 +710,14 @@ fn footer(s: &State, th: &Theme) -> El {
         );
     }
     if any {
-        footer = footer.child(notes);
+        // Showing Jump to latest must not shrink the viewport and move the
+        // line the reader just scrolled to. Float the controls over its foot.
+        footer = footer.child(
+            row()
+                .pin(Some(0.0), Some(-size::CONTROL - space::X2), Some(0.0), None)
+                .center()
+                .child(notes),
+        );
     }
     // Thread transfer (H9): the thread is moving, moved, or couldn't.
     // Fleet UI: the thread's machine is offline.

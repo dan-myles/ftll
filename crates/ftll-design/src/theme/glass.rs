@@ -155,18 +155,11 @@ fn floating(th: &Theme, e: El, s: Surface, r: f32) -> El {
     } else {
         *th
     };
-    // The specular edge: light catching the top and the left, as on the sidebar's glass.
-    let spec = if th.dark {
-        rune::Color::WHITE.alpha(0.10)
-    } else {
-        rune::Color::WHITE.alpha(0.70)
-    };
     let e = e
         .trace_name(s.name())
         .radius(r)
         .fill(th.float)
-        // Lit at the top, the float's edge below.
-        .border_gradient(1.0, spec, th.line_strong);
+        .border(1.0, th.line_strong);
     let e = if th.blur { e.backdrop_blur(blur::FLOAT) } else { e };
     elevation::lift(&th, e, Lift::Three)
 }

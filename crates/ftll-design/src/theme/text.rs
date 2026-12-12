@@ -12,21 +12,21 @@ use super::Theme;
 const TNUM: &str = "'tnum' 1";
 
 /// Rows, meta, controls.
-pub const UI: TextStyle = TextStyle::new(13.0, 400.0).lh(20.0).features(TNUM);
+pub const UI: TextStyle = TextStyle::new(13.0, 430.0).lh(20.0).features(TNUM);
 /// Names, the selected row, buttons.
-pub const UI_STRONG: TextStyle = TextStyle::new(13.0, 500.0).lh(20.0).features(TNUM);
+pub const UI_STRONG: TextStyle = TextStyle::new(13.0, 560.0).lh(20.0).features(TNUM);
 /// A sidebar section's name (Swarms, Threads): a step over its rows.
 pub const SECTION: TextStyle = TextStyle::new(13.0, 600.0).lh(20.0).features(TNUM);
 /// Prose, decisions, the composer.
-pub const READ: TextStyle = TextStyle::new(14.0, 400.0).lh(22.0);
+pub const READ: TextStyle = TextStyle::new(15.0, 400.0).lh(24.0);
 /// Option titles, plan steps that need you, markdown bold and h3.
-pub const READ_STRONG: TextStyle = TextStyle::new(14.0, 550.0).lh(22.0).tracking(-0.1);
+pub const READ_STRONG: TextStyle = TextStyle::new(15.0, 560.0).lh(24.0).tracking(-0.1);
 /// The approval question, markdown h1 and h2.
-pub const TITLE: TextStyle = TextStyle::new(18.0, 550.0).lh(26.0).tracking(-0.4);
+pub const TITLE: TextStyle = TextStyle::new(20.0, 610.0).lh(28.0).tracking(-0.55);
 /// One per screen.
-pub const DISPLAY: TextStyle = TextStyle::new(32.0, 550.0).lh(38.0).tracking(-1.2).features(TNUM);
+pub const DISPLAY: TextStyle = TextStyle::new(32.0, 610.0).lh(38.0).tracking(-1.2).features(TNUM);
 /// Onboarding titles only.
-pub const HERO: TextStyle = TextStyle::new(46.0, 500.0).lh(50.0).tracking(-2.0).features(TNUM);
+pub const HERO: TextStyle = TextStyle::new(48.0, 610.0).lh(52.0).tracking(-2.2).features(TNUM);
 /// Code, diff, terminal, paths, refs, commands, model ids.
 pub const CODE: TextStyle = TextStyle::new(12.5, 400.0).mono().lh(20.0);
 /// The label voice: Geist Mono, tracked +0.1 em, set in capitals by [`label`].
@@ -36,7 +36,16 @@ pub const LABEL: TextStyle = TextStyle::new(11.0, 500.0).mono().lh(16.0).trackin
 pub const FIGURE: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0).features(TNUM);
 
 /// Every size the type scale allows, before the system text scale.
-pub const SIZES: [f32; 8] = [13.0, 14.0, 18.0, 32.0, 46.0, 12.5, 11.0, 12.0];
+pub const SIZES: [f32; 8] = [
+    UI.size,
+    READ.size,
+    TITLE.size,
+    DISPLAY.size,
+    HERO.size,
+    CODE.size,
+    LABEL.size,
+    FIGURE.size,
+];
 
 /// One line that never wraps, at the system text size.
 pub fn line(th: &Theme, s: impl Into<String>, style: TextStyle) -> El {

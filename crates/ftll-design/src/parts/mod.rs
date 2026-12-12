@@ -1,8 +1,8 @@
-//! The components of DESIGN-v3 section 9.3, built only from [`crate::theme`]. Each takes the
+//! Lookout components built from [`crate::theme`]. Each takes the
 //! [`Theme`] and, where a state can't be reached without a pointer or keyboard, a [`Look`] that
 //! forces it, so the gallery can show every state in a still.
 //!
-//! Two registers: the clean one (pills, cards, hairlines, Geist) for everything you read and act
+//! Two registers: the clean one (controls, cards, hairlines, Geist) for everything you read and act
 //! on, and the pixel one ([`mark`], [`ticks`], [`label`], [`cursor`], [`brand`], the dither
 //! parts in [`machine`]) for machine things.
 

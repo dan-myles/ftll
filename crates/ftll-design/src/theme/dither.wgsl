@@ -237,18 +237,18 @@ fn thinking(px: vec2<f32>, size_px: vec2<f32>) -> vec4<f32> {
     let scale = p.view.z;
     let ps = max(1.0, floor(p.params.x * scale));
     let cell = floor(px / ps);
-    // Reduced motion: a still three-pixel ellipsis on the middle row.
-    if p.params.w > 0.5 {
-        if cell.y == 1.0 && (cell.x == 0.0 || cell.x == 2.0 || cell.x == 4.0) { return out(p.c1.rgb, p.c1.a); }
-        return vec4<f32>(0.0);
-    }
-    let step = floor(p.view.w * 12.0);
+    // A sweep over a row of short ticks. It says the agent is busy, never how far along it is.
+    let mid = floor(size_px.y / ps * 0.5);
+    let lane = abs(cell.y - mid);
     let cols = floor(size_px.x / ps);
-    let head = (step % (cols + 8.0)) - 4.0;
-    let d = abs(cell.x - head);
-    let dens = 0.10 + 0.85 * exp(-d * d / 6.0);
-    if hash(cell + step * 0.37) < dens { return out(p.c1.rgb, p.c1.a); }
-    return vec4<f32>(0.0);
+    if cell.x % 2.0 != 0.0 { return vec4<f32>(0.0); }
+    // Reduced motion holds the same silhouette at the centre.
+    let phase = floor(p.view.w * 12.0);
+    let head = select((phase % (cols + 6.0)) - 3.0, floor(cols * 0.5), p.params.w > 0.5);
+    let delta = abs(cell.x - head);
+    let height = max(0.0, 2.5 - delta * 0.5);
+    if lane > height { return vec4<f32>(0.0); }
+    return out(p.c1.rgb, p.c1.a * (0.32 + 0.68 * min(height, 1.0)));
 }
 
 fn field(px: vec2<f32>, size_px: vec2<f32>) -> vec4<f32> {

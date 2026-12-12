@@ -36,14 +36,14 @@ pub fn top_bar(th: &Theme, title: &str, detail: Vec<El>) -> El {
     )
 }
 
-/// A section's name in the label voice and a mono note.
+/// A section heading and its optional count.
 pub fn heading(th: &Theme, name: &str, note: &str) -> El {
     row()
         .w_full()
         .center_y()
         .gap(space::X3)
         .pb(space::X3)
-        .child(label(th, name, th.ink2))
+        .child(line(th, name, text::SECTION).color(th.ink))
         .child(line(th, note, text::FIGURE).color(th.ink3))
 }
 
@@ -187,7 +187,7 @@ pub fn approval_card(
 }
 
 /// "Allow once", "Always in this thread" and "Deny". On the focused card the first is the
-/// primary pill and all three carry their keys; attach handlers with `El::on_press`.
+/// primary button and all three carry their keys; attach handlers with `El::on_press`.
 pub fn approval_actions(th: &Theme, focused: bool) -> Vec<El> {
     let allow = Button::new("Allow once").tone(if focused { Tone::Primary } else { Tone::Secondary });
     let always = Button::new("Always in this thread");
@@ -874,7 +874,7 @@ pub fn submenu(th: &Theme, key: &str, rows: Vec<El>) -> El {
 }
 
 /// A dialog: `Float` glass, 480 pt, at `FLOAT` radius, on the scrim. Title in `TITLE`, body in
-/// `READ`, large pill actions bottom right.
+/// `READ`, large actions bottom right.
 pub fn dialog(th: &Theme, title: &str, body: &str, actions: Vec<El>) -> El {
     let panel = glass::float(
         th,

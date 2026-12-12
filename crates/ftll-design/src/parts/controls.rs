@@ -7,12 +7,12 @@ use crate::theme::{
     tint,
 };
 
-/// What a button does on its surface. Buttons are pills; amber never fills one.
+/// What a button does on its surface. Amber never fills a button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tone {
-    /// The one filled action on a surface: an ink pill.
+    /// The one filled action on a surface: mint on dark and deep teal on light.
     Primary,
-    /// A hairline pill.
+    /// A hairline around the label.
     Secondary,
     /// Text only, `ink2`.
     Quiet,
@@ -45,7 +45,7 @@ fn keys_row(th: &Theme, k: Keys, c: Color) -> El {
     }
 }
 
-/// A pill button: `UI_STRONG`, its key drawn inside it at 60% of the label colour. 30 pt, or 38 pt
+/// A button: `UI_STRONG`, its key drawn inside it at 60% of the label colour. 30 pt, or 38 pt
 /// [`Button::large`] for onboarding and dialogs.
 #[derive(Clone, Debug)]
 pub struct Button {
@@ -120,7 +120,7 @@ impl Button {
             .px(if self.large { space::X5 } else { space::X3 + 2.0 })
             .gap(space::X2)
             .center()
-            .radius(radius::pill(h))
+            .radius(radius::CONTROL)
             .fill(fill);
         if self.tone == Tone::Secondary {
             b = b.border(1.0, th.line_strong);
@@ -311,8 +311,7 @@ fn tab(th: &Theme, key: &str, _i: usize, n: &str, selected: bool, hover: bool, f
         .child(el().w_full().h(2.0))
 }
 
-/// Pill segments for a setting's choices: a hairline pill with the chosen segment filled
-/// `select`.
+/// A recessed track with a raised tile sliding under the current choice.
 pub fn segmented(th: &Theme, key: &str, names: &[&str], on: usize) -> El {
     segments(th, key, names, on, |_, seg| seg)
 }
@@ -353,15 +352,16 @@ fn segments(th: &Theme, key: &str, names: &[&str], on: usize, decorate: impl Fn(
         .iter()
         .map(|n| rune::text::measure(n, &[], th.text(text::UI_STRONG), None).0 + 2.0 * space::X3)
         .collect();
-    // Motion (A1): the selection is one pill under the segments that slides to the one you pick:
+    // Motion (A1): the selection is one tile under the segments that slides to the one you pick:
     // one element moving on SNAP, not a hand-over between segments.
     let lit = widths.get(on).map(|w| {
         let x = 2.0 + widths[..on].iter().map(|w| w + 2.0).sum::<f32>();
         el().key(format!("{key}-lit"))
             .absolute(x, 2.0)
             .size(*w, inner)
-            .radius(radius::pill(inner))
-            .fill(th.select)
+            .radius(radius::CHIP)
+            .fill(th.raised)
+            .border(1.0, th.line_strong)
             .motion(motion::SNAP)
     });
     row()
@@ -370,8 +370,8 @@ fn segments(th: &Theme, key: &str, names: &[&str], on: usize, decorate: impl Fn(
         .h(h)
         .padding(2.0)
         .gap(2.0)
-        .radius(radius::pill(h))
-        .border(1.0, th.line)
+        .radius(radius::CONTROL)
+        .fill(th.well)
         .children(lit)
         .children(names.iter().enumerate().map(|(i, n)| {
             let sel = i == on;
@@ -385,7 +385,7 @@ fn segments(th: &Theme, key: &str, names: &[&str], on: usize, decorate: impl Fn(
                 .w(widths[i])
                 .h_full()
                 .center()
-                .radius(radius::pill(inner));
+                .radius(radius::CHIP);
             let s = if sel { s } else { motion::hover(s, th.hover) };
             decorate(
                 i,
@@ -400,7 +400,7 @@ fn segments(th: &Theme, key: &str, names: &[&str], on: usize, decorate: impl Fn(
         }))
 }
 
-/// An on and off switch: an ink track when on.
+/// An on and off switch: an action-coloured track when on.
 pub fn switch(th: &Theme, key: &str, on: bool) -> El {
     let (w, h, k) = (34.0, 20.0, 16.0);
     el().key(key.to_string())
@@ -635,7 +635,7 @@ pub fn send_disc(th: &Theme, glyph: &'static rune::Icon, label: &str, disabled: 
         .hit()
         .size(size::SEND, size::SEND)
         .center()
-        .radius(radius::pill(size::SEND))
+        .radius(radius::CONTROL)
         .fill(if quiet || disabled { th.select } else { th.action })
         // Motion (A1): send becoming queue or steer cross-fades its glyph; the fill springs.
         .child(motion::swap(

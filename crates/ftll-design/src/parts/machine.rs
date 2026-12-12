@@ -50,8 +50,8 @@ pub fn running(th: &Theme, id: u32, tick: u64, what: &str) -> El {
         .h(20.0)
         .gap(space::X3)
         .center_y()
-        .child(thinking(th, id, tick, th.ink2))
-        .child(line(th, what, text::UI).color(th.ink3))
+        .child(thinking(th, id, tick, th.live))
+        .child(line(th, what, text::UI).color(th.live))
 }
 
 /// A captain's plan as pixels: one square per step, 2 pt apart.

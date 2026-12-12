@@ -1,5 +1,4 @@
-//! FTLL's tokens, version 3: a clean, flat, hairline ground with one machine layer under it, drawn
-//! in pixels. Every colour, radius, shadow, blur, type style, spring and dither parameter the UI
+//! Lookout, the FTLL theme. Every colour, radius, shadow, blur, type style, spring and dither parameter the UI
 //! uses comes from this module; the source lint (`audit::source`) fails any other file that names
 //! one.
 
@@ -68,9 +67,9 @@ pub mod size {
     /// A tab in the titlebar while the sidebar is closed.
     pub const TAB: f32 = 30.0;
     /// Transcript and composer.
-    pub const MEASURE: f32 = 680.0;
+    pub const MEASURE: f32 = 704.0;
     /// Running prose: the whole measure, so prose, cards and your messages share one right edge.
-    /// About 95 characters at 14 pt Geist.
+    /// About 90 characters at 15 pt Geist.
     pub const PROSE: f32 = MEASURE;
     pub const PANEL: f32 = 460.0;
     /// The right panel shrinks to this before it stops docking.
@@ -101,7 +100,7 @@ pub mod size {
     pub const DIALOG: f32 = 480.0;
     pub const TOAST: f32 = 360.0;
     pub const MENU: f32 = 200.0;
-    /// The send button, round.
+    /// The send button.
     pub const SEND: f32 = 28.0;
     /// An icon-only button in a bar or a toolbar.
     pub const ICON_BUTTON: f32 = 28.0;
@@ -113,16 +112,15 @@ pub mod size {
     pub const TICK_OUT: f32 = 5.0;
     /// A machine's load history.
     pub const METER: f32 = 44.0;
-    /// The thinking strip: 28 by 3 pixels.
-    pub const THINKING: (f32, f32) = (28.0 * PIXEL, 3.0 * PIXEL);
+    /// The signal sweep: 23 by 5 pixels.
+    pub const THINKING: (f32, f32) = (23.0 * PIXEL, 5.0 * PIXEL);
     /// A dither band across the top of a card.
     pub const BAND: f32 = 120.0;
     /// A plan step as a pixel square.
     pub const PLAN_PIXEL: f32 = 3.0 * PIXEL;
 }
 
-/// Soft corners for surfaces, round ends for actions, square for anything made of pixels. Plain
-/// circular corners: a hairline card reads cleaner with them than with continuous ones.
+/// Controls have tighter corners than cards. Pixel marks keep square corners.
 pub mod radius {
     /// Pixels: marks, meters, dither, the cursor, ticks.
     pub const PIXEL: f32 = 0.0;
@@ -139,7 +137,7 @@ pub mod radius {
     /// The onboarding card.
     pub const STAGE: f32 = 20.0;
     pub const SCALE: [f32; 7] = [PIXEL, CHIP, CONTROL, BOARD, CARD, FLOAT, STAGE];
-    /// Half the height: buttons, segmented controls, the send button. Pills mean "this acts".
+    /// Round ends on switches, counters and other compact indicators.
     pub const fn pill(height: f32) -> f32 {
         height / 2.0
     }
@@ -245,7 +243,7 @@ pub struct Theme {
     pub merged: Color,
     /// Added lines, passing checks. Not "done".
     pub ok: Color,
-    /// The one filled button per surface: ink.
+    /// The primary action and its foreground.
     pub action: Color,
     pub on_action: Color,
     pub hover: Color,
@@ -275,9 +273,16 @@ pub struct Theme {
     pub dither_hi: Color,
 }
 
+fn swatch(rgb: &str) -> Color {
+    rune::color::hex(rgb).expect("a six-digit sRGB theme colour")
+}
+
 impl Theme {
     pub fn new(dark: bool) -> Theme {
-        if dark { Self::dark() } else { Self::light() }
+        // Resolve the two palettes once. Text size, texture and system preferences apply to a copy.
+        static DARK: std::sync::LazyLock<Theme> = std::sync::LazyLock::new(Theme::dark);
+        static LIGHT: std::sync::LazyLock<Theme> = std::sync::LazyLock::new(Theme::light);
+        if dark { *DARK } else { *LIGHT }
     }
 
     /// The theme for the window building this view, with the system's appearance, motion and
@@ -363,10 +368,11 @@ impl Theme {
     }
 
     fn dark() -> Theme {
-        let ink = oklch(0.94, 0.0, 0.0);
+        let ink = swatch("#ecf5f6");
         let ok = oklch(0.78, 0.13, 152.0);
         let fail = oklch(0.69, 0.17, 25.0);
         let signal = oklch(0.81, 0.135, 70.0);
+        let action = swatch("#84ead8");
         Theme {
             dark: true,
             reduced_motion: false,
@@ -375,36 +381,36 @@ impl Theme {
             text_scale: 1.0,
             texture: Texture::Full,
             capitals: false,
-            base: oklch(0.205, 0.0, 0.0),
-            raised: oklch(0.222, 0.0, 0.0),
-            well: oklch(0.185, 0.0, 0.0),
-            bubble: oklch(0.245, 0.0, 0.0),
-            panel: oklch(0.222, 0.0, 0.0),
+            base: swatch("#10191f"),
+            raised: swatch("#19262e"),
+            well: swatch("#0c141a"),
+            bubble: swatch("#1b3640"),
+            panel: swatch("#121f26"),
             line: Color::WHITE.alpha(0.085),
             line_strong: Color::WHITE.alpha(0.15),
             ink,
-            ink2: oklch(0.72, 0.0, 0.0),
-            ink3: oklch(0.64, 0.0, 0.0),
+            ink2: swatch("#b7c9cf"),
+            ink3: swatch("#94acb5"),
             signal,
             signal_mark: signal,
             on_signal: oklch(0.21, 0.03, 70.0),
             signal_wash: signal.alpha(0.07),
-            live: oklch(0.80, 0.075, 228.0),
+            live: swatch("#80d9e7"),
             fail,
             merged: oklch(0.74, 0.14, 300.0),
             ok,
-            action: ink,
-            on_action: oklch(0.205, 0.0, 0.0),
+            action,
+            on_action: swatch("#0b2827"),
             hover: Color::WHITE.alpha(0.045),
             row_ground: Color::TRANSPARENT,
             press: Color::WHITE.alpha(0.08),
-            select: Color::WHITE.alpha(0.065),
+            select: action.alpha(0.105),
             text_select: ink.alpha(0.2),
             add_bg: ok.alpha(0.12),
             del_bg: fail.alpha(0.12),
             scrim: oklcha(0.10, 0.0, 0.0, 0.50),
             rail: oklcha(0.0, 0.0, 0.0, 0.16),
-            float: oklcha(0.235, 0.0, 0.0, 0.86),
+            float: swatch("#1a2932").alpha(0.96),
             shadow: Color::BLACK,
             dither_lo: oklcha(0.56, 0.025, 75.0, 0.55),
             dither_hi: oklcha(0.82, 0.07, 72.0, 0.85),
@@ -412,10 +418,11 @@ impl Theme {
     }
 
     fn light() -> Theme {
-        let ink = oklch(0.20, 0.004, 90.0);
-        let ok = oklch(0.52, 0.13, 152.0);
-        let fail = oklch(0.54, 0.19, 27.0);
-        let signal = oklch(0.54, 0.14, 52.0);
+        let ink = swatch("#102531");
+        let ok = oklch(0.47, 0.12, 152.0);
+        let fail = oklch(0.51, 0.18, 27.0);
+        let signal = oklch(0.51, 0.135, 52.0);
+        let action = swatch("#00685e");
         Theme {
             dark: false,
             reduced_motion: false,
@@ -424,36 +431,36 @@ impl Theme {
             text_scale: 1.0,
             texture: Texture::Full,
             capitals: false,
-            base: oklch(0.972, 0.003, 85.0),
-            raised: oklch(0.995, 0.001, 85.0),
-            well: oklch(0.945, 0.004, 85.0),
-            bubble: oklch(0.935, 0.004, 85.0),
-            panel: oklch(0.986, 0.003, 85.0),
+            base: swatch("#fafdfe"),
+            raised: swatch("#ffffff"),
+            well: swatch("#eaf1f4"),
+            bubble: swatch("#e0f1f0"),
+            panel: swatch("#edf4f6"),
             line: ink.alpha(0.095),
             line_strong: ink.alpha(0.17),
             ink,
-            ink2: oklch(0.44, 0.008, 85.0),
-            ink3: oklch(0.52, 0.008, 85.0),
+            ink2: swatch("#3c525b"),
+            ink3: swatch("#536972"),
             signal,
             signal_mark: signal,
             on_signal: oklch(0.99, 0.0, 0.0),
             signal_wash: signal.alpha(0.07),
-            live: oklch(0.52, 0.10, 240.0),
+            live: swatch("#00677e"),
             fail,
             merged: oklch(0.52, 0.17, 300.0),
             ok,
-            action: ink,
-            on_action: oklch(0.975, 0.003, 85.0),
+            action,
+            on_action: swatch("#ffffff"),
             hover: ink.alpha(0.04),
             row_ground: Color::TRANSPARENT,
             press: ink.alpha(0.075),
-            select: ink.alpha(0.06),
+            select: action.alpha(0.085),
             text_select: ink.alpha(0.2),
             add_bg: ok.alpha(0.11),
             del_bg: fail.alpha(0.10),
             scrim: oklcha(0.30, 0.01, 85.0, 0.20),
             rail: oklcha(0.30, 0.01, 85.0, 0.035),
-            float: oklcha(0.995, 0.001, 85.0, 0.90),
+            float: swatch("#ffffff").alpha(0.96),
             shadow: oklch(0.30, 0.02, 85.0),
             dither_lo: oklcha(0.60, 0.03, 75.0, 0.50),
             dither_hi: oklcha(0.55, 0.10, 55.0, 0.75),
@@ -538,9 +545,9 @@ impl Theme {
 pub enum Status {
     /// Waiting on you: a ring with a centre, amber.
     Waiting,
-    /// A thread working: a block, blue.
+    /// A thread working: a block, cyan.
     Running,
-    /// A machine that is up: a block, blue.
+    /// A machine that is up: a block, cyan.
     Online,
     /// An X, red.
     Failed,

@@ -1,7 +1,7 @@
 //! The rune-kit bridge: rune-kit's components, drawn in FTLL's tokens.
 //!
 //! [`kit`] maps every `Kit` token onto a [`Theme`] role: radii onto the scale, elevations onto
-//! `lift`, overlay surfaces onto the `Float` glass with its blur, buttons onto pills, type onto
+//! `lift`, overlay surfaces onto the `Float` glass with its blur, buttons onto the control radius, type onto
 //! Geist, springs onto the motion classes. [`markdown`] does the same for Markdown, code fences
 //! and diffs. Views take both from here and never start from `Kit::neutral`.
 //!
@@ -140,7 +140,7 @@ pub fn kit(th: &Theme) -> Kit {
     let button = |height: f32, padding_x: f32| ButtonMetrics {
         height,
         padding_x,
-        radius: radius::pill(height),
+        radius: radius::CONTROL,
         icon: size::GLYPH,
     };
     let icon_button = |size: f32| IconButtonMetrics {

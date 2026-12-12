@@ -646,7 +646,8 @@ fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
         col()
             .key("pulls-merge-card")
             .w_full()
-            .padding(space::X4)
+            .px(space::X3)
+            .py(space::X4)
             .gap(space::X3),
     )
     .child(

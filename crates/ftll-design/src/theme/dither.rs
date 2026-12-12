@@ -375,7 +375,7 @@ fn immediates(spec: &Spec, site: &Site, time: f32, progress: f32) -> [f32; FLOAT
     ]);
     imm[12..16].copy_from_slice(&srgb(spec.lo));
     imm[16..20].copy_from_slice(&srgb(spec.hi));
-    // A thinking strip that isn't live holds a still ellipsis.
+    // A resting sweep holds its centre pose.
     let still = if spec.mode == Mode::Thinking && !spec.live {
         1.0
     } else {
