@@ -6,6 +6,8 @@
 //! before its window opens; [`Writer`] saves on a thread of its own, so a frame never waits on a
 //! disk.
 
+pub mod print;
+
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;

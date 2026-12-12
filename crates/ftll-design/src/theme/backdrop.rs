@@ -57,11 +57,23 @@ impl Picture {
         }
     }
 
-    fn png(self) -> &'static [u8] {
+    /// Encoded artwork, also used to invalidate saved sidebar prints.
+    pub fn png(self) -> &'static [u8] {
         match self {
             Picture::Pillars => include_bytes!("../../assets/backdrop/pillars.png"),
             Picture::SounionSunset => include_bytes!("../../assets/backdrop/sounion-sunset.png"),
         }
+    }
+
+    /// A print hangs from the top at its original aspect ratio. The embedded
+    /// PNG's IHDR gives us its size without a decode on a disk cache hit.
+    pub fn print_size(self, width: f32) -> (u32, u32) {
+        let png = self.png();
+        let source_w = u32::from_be_bytes(png[16..20].try_into().unwrap());
+        let source_h = u32::from_be_bytes(png[20..24].try_into().unwrap());
+        let w = (width / 0.5).ceil().max(1.0) as u32;
+        let h = (source_h as f32 * (w as f32 / 2.0) / source_w as f32).ceil() as u32 * 2;
+        (w, h)
     }
 
     /// The hardest ground the picture can print over `ground`, of every dot at any size
@@ -269,16 +281,7 @@ thread_local! {
 pub fn pixels(b: Backdrop, frost: Frost, th: &Theme, width: f32, height: f32) -> Pixels {
     let (w, h) = match b {
         // A photograph is as tall as it is drawn across the width, its Haze fading it out.
-        Backdrop::Photo(p) => {
-            let ph = p.photo();
-            let w = (width / 0.5).ceil().max(1.0) as u32;
-            let h = if ph.w == 0 {
-                2
-            } else {
-                (ph.h as f32 * (w as f32 / 2.0) / ph.w as f32).ceil() as u32 * 2
-            };
-            (w, h)
-        }
+        Backdrop::Photo(p) => p.print_size(width),
         _ => grid(width, height, px_of(b)),
     };
     CACHE.with(|cache| {
@@ -300,8 +303,13 @@ fn grid(width: f32, height: f32, px: f32) -> (u32, u32) {
 /// foot: what a sidebar puts under its content.
 pub fn view(b: Backdrop, frost: Frost, th: &Theme, width: f32, height: f32) -> El {
     let b = b.resolve(th.dark);
-    let px = px_of(b);
     let p = pixels(b, frost, th, width, height);
+    view_pixels(b, th, height, &p)
+}
+
+/// Mount an already prepared print with the same key and placement as a snapshot.
+pub fn view_pixels(b: Backdrop, th: &Theme, height: f32, p: &Pixels) -> El {
+    let px = px_of(b);
     let (w, h) = p.size();
     // A photograph hangs from the top, as Monocode's Haze does; a generated sky stands on the
     // foot.
@@ -314,8 +322,8 @@ pub fn view(b: Backdrop, frost: Frost, th: &Theme, width: f32, height: f32) -> E
         .role("presentation")
         .absolute(0.0, top)
         .size(w as f32 * px, h as f32 * px)
-        .mark(super::frost::print_mark(&p))
-        .pixels(&p)
+        .mark(super::frost::print_mark(p))
+        .pixels(p)
         .opacity(if th.texture == super::Texture::Quiet {
             0.45
         } else {

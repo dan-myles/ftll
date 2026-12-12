@@ -491,6 +491,7 @@ fn version(s: &State, th: &Theme) -> u64 {
         shell.threads.len(),
         &s.selected,
         theme::key(th),
+        th.row_ground.a.to_bits(),
         format!("{:?}", s.store.connection),
     )
         .hash(&mut h);
@@ -583,7 +584,7 @@ pub fn see_through(look: ftll_design::window::WindowLook) -> bool {
 
 /// The L frame's sidebar panel, or nothing while the sidebar is closed: the wordmark at its top,
 /// under the bar, then the rail's view.
-pub fn panel(s: &State, th: &Theme) -> Option<El> {
+pub fn panel(s: &State, th: &Theme, wash: Option<rune::Color>) -> Option<El> {
     if s.sidebar.closed {
         return None;
     }
@@ -592,7 +593,7 @@ pub fn panel(s: &State, th: &Theme) -> Option<El> {
     let glass_th = if picture.is_some() { th.on_glass() } else { *th };
     // Over a photograph the list sits on one sheet of the panel's colour, so the picture can run
     // strong above it.
-    let glass_th = match picture.and_then(|b| ftll_design::theme::backdrop::row_wash(b, th)) {
+    let glass_th = match wash {
         Some(wash) => glass_th.with_row_ground(wash),
         None => glass_th,
     };

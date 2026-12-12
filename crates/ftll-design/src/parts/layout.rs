@@ -168,6 +168,8 @@ pub fn window_with(
 pub struct LFrame {
     pub bar: El,
     pub rail: El,
+    /// The panel print, absent until the photo and row wash are ready.
+    pub backdrop: Option<El>,
     pub side: Option<El>,
     pub main: El,
     pub overlays: Vec<El>,
@@ -222,13 +224,7 @@ pub fn l_frame(th: &Theme, look: WindowLook, window_size: (f32, f32), f: LFrame)
             .clip_rounded(0.0);
         let panel = match (picture, frost) {
             // A photograph fades into the panel, so the panel lies under it.
-            (Some(b), false) => panel.fill(th.panel).child(backdrop::view(
-                b,
-                look.frost,
-                th,
-                size::SIDEBAR,
-                window_size.1 - L_BAR,
-            )),
+            (Some(_), false) => panel.fill(th.panel).children(f.backdrop),
             (Some(_), true) => panel.fill(th.rail),
             (None, _) => panel.fill(th.panel),
         };

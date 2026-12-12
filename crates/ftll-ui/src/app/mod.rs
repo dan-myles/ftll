@@ -93,6 +93,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         } else {
             th
         };
+        let (backdrop, wash) = s.sidebar_print(&th, window.1);
         return parts::l_frame(
             &th,
             s.appearance.look,
@@ -100,7 +101,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             parts::LFrame {
                 bar: crate::chrome::bar(s, &th, window),
                 rail: sidebar::rail_chrome(s, &rail_th),
-                side: sidebar::panel(s, &th),
+                backdrop,
+                side: sidebar::panel(s, &th, wash),
                 main,
                 overlays,
             },

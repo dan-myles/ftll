@@ -1,6 +1,8 @@
 //! What the design needs the app to remember between frames: the texture setting, the 12 fps
 //! pace of live dither and the window's one transient blur.
 
+mod print;
+
 use crate::i18n::Translate;
 use ftll_protocol::ThreadStatus;
 use rune::{Cx, Tx};
@@ -12,6 +14,7 @@ use crate::theme::{Status, Texture, Theme};
 
 #[derive(Debug, Default)]
 pub struct Appearance {
+    prints: print::Prints,
     /// How much dither the app draws. There is no Settings screen yet, so it stays `Full` unless
     /// a scene sets it.
     pub texture: Texture,
@@ -148,7 +151,7 @@ impl State {
         // A reduced mark stays visible in its resting pose without waking the window.
         let reduced = self.motion.reduced();
         let live = !reduced && tx.window_visible() && self.live();
-        self.appearance.pacer.poll(live, now, tx)
+        self.appearance.pacer.poll(live, now, tx) | self.appearance.prints.poll()
     }
 
     /// Admits the context menu's glass to the window's blur as it mounts.
