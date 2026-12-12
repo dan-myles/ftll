@@ -14,7 +14,7 @@
 //!
 //! | Intent | Spring | What moves | Helper |
 //! | --- | --- | --- | --- |
-//! | Enter | [`ENTER`], floats [`FLOAT_IN`], cards [`SETTLE`] | opacity, and a short rise | [`enter`], [`appear`], [`arrive`], [`rise`], [`float_in`] |
+//! | Enter | [`ENTER`], floats [`FLOAT_IN`], cards [`SETTLE`] | opacity, and a short rise; a card opening in the flow wipes open | [`enter`], [`appear`], [`arrive`], [`rise`], [`float_in`], [`unfold`] |
 //! | Exit | [`EXIT`] | opacity only, faster than any entrance | [`enter`], [`swap`], [`screen`] |
 //! | Move | [`SNAP`] in a list or control, [`GLIDE`] for panes | place: from where it was drawn | [`moves`] |
 //! | Emphasise | [`PRESS`] | the one overshoot: a release, a count rolling | [`press`], [`count`] |
@@ -189,6 +189,19 @@ pub fn moves(e: El) -> El {
 /// a run's rollup into its summary). Layout and colour change on [`SETTLE`].
 pub fn settle(e: El) -> El {
     e.motion(SETTLE)
+}
+
+/// Unfold: a card that opens in the flow and pushes what's under it down (a merge card, a
+/// confirmation). It wipes open from its top edge as the content below makes room, so it never
+/// draws over what hasn't moved yet, and wipes shut from the bottom as it closes while its slot
+/// collapses to the seam. In on [`ENTER`], out on [`EXIT`].
+pub fn unfold(e: El) -> El {
+    e.transition(
+        Transition::reveal(rune::Edge::Top)
+            .combined(Transition::opacity())
+            .hold_layout(),
+    )
+    .transition_motion(ENTER, EXIT)
 }
 
 /// Enter without travel: opacity in on [`ENTER`], out on [`EXIT`]. For what arrives where

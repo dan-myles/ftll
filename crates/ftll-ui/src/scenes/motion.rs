@@ -400,3 +400,109 @@ fn backup_taken(s: &mut State) {
     status.backups.truncate(status.keep as usize);
     s.settings.backups.status = Some(status);
 }
+
+/// A stand-in for the connection in a scene: it numbers what the app asks, so a scripted
+/// [`Step::Answer`] replies to the request the app is waiting on. It sends nothing anywhere.
+#[derive(Default)]
+struct Asked(std::sync::atomic::AtomicU64);
+
+impl ftll_client::Outbox for Asked {
+    fn send(&self, _: ftll_protocol::Command) -> ftll_protocol::RequestId {
+        let n = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        ftll_protocol::RequestId(format!("scene-{n}"))
+    }
+
+    fn watch(&self, _: ftll_protocol::ThreadId) {}
+
+    fn unwatch(&self, _: ftll_protocol::ThreadId) {}
+}
+
+/// Pull requests (N3): a review approved, then the pull request merged, each through GitHub's
+/// answer and the page and list read again after it. "Approving" gives way to "Approved", the
+/// review lands in the conversation, the merge card opens and closes, and the merged pull
+/// request leaves the open list.
+pub fn pulls(s: &mut State) {
+    crate::pulls::scenes::list(s);
+    s.outbox = Some(std::sync::Arc::new(Asked::default()));
+    s.pulls.reply = rune::TextEdit::new("The totals row reads well. Ship it.");
+    s.motion.play(Feed::new(vec![
+        (
+            0.3,
+            Step::Act(|s| s.pulls_say(Some(ftll_protocol::pulls::Verdict::Approve))),
+        ),
+        (1.2, Step::Answer(pulls_accepted)),
+        (1.7, Step::Answer(|s| pulls_page(s, pulls_approved))),
+        (1.8, Step::Answer(|s| pulls_list(s, pulls_approved))),
+        (2.6, Step::Act(|s| s.pulls_ask_merge(true))),
+        (3.4, Step::Act(crate::app::State::pulls_merge)),
+        (4.3, Step::Answer(pulls_accepted)),
+        (4.8, Step::Answer(|s| pulls_page(s, pulls_merged))),
+        (4.9, Step::Answer(|s| pulls_list(s, pulls_merged))),
+    ]));
+}
+
+/// GitHub's answer to the act on its way.
+fn pulls_accepted(s: &State) -> Option<Update> {
+    let (request, ..) = s.pulls.acting.clone()?;
+    Some(Update::Replied {
+        request,
+        reply: ftll_protocol::Reply::Accepted,
+    })
+}
+
+/// The page read again, as `change` leaves it.
+fn pulls_page(s: &State, change: fn(&mut ftll_protocol::pulls::View)) -> Option<Update> {
+    let request = s.pulls.viewing.clone()?;
+    let mut view = s.pulls.page.clone()?;
+    change(&mut view);
+    Some(Update::Replied {
+        request,
+        reply: ftll_protocol::Reply::Pulls(ftll_protocol::pulls::Reply::View { view }),
+    })
+}
+
+/// The list read again: the open pull request's row as `change` leaves it, and gone from the
+/// open list once it isn't open.
+fn pulls_list(s: &State, change: fn(&mut ftll_protocol::pulls::View)) -> Option<Update> {
+    let request = s.pulls.listing.clone()?;
+    let number = s.pulls.number?;
+    let mut rows = s.pulls.rows.clone();
+    if let Some(at) = rows.iter().position(|r| r.number == number)
+        && let Some(page) = s.pulls.page.as_ref()
+    {
+        let mut view = page.clone();
+        change(&mut view);
+        if view.row.state.is_open() {
+            rows[at] = view.row;
+        } else {
+            rows.remove(at);
+        }
+    }
+    Some(Update::Replied {
+        request,
+        reply: ftll_protocol::Reply::Pulls(ftll_protocol::pulls::Reply::List {
+            rows,
+            me: s.pulls.me.clone(),
+        }),
+    })
+}
+
+fn pulls_approved(view: &mut ftll_protocol::pulls::View) {
+    use ftll_protocol::pulls::{Remark, Verdict};
+    if view.remarks.iter().any(|r| r.id == "R-you") {
+        return;
+    }
+    view.row.review = ftll_protocol::git::PrReview::Approved;
+    view.mergeable = ftll_protocol::pulls::Mergeable::Clean;
+    view.remarks.push(Remark {
+        id: "R-you".into(),
+        author: Some("you".into()),
+        body: "The totals row reads well. Ship it.".into(),
+        verdict: Some(Verdict::Approve),
+        at: crate::pulls::scenes::NOW,
+    });
+}
+
+fn pulls_merged(view: &mut ftll_protocol::pulls::View) {
+    view.row.state = ftll_protocol::git::PrState::Merged;
+}

@@ -1263,6 +1263,9 @@ Two compound forms cover most of the app:
   Inbox, a thread; a swarm's tabs; each Settings page; the Board's list and a task's detail). The
   new one fades in on `ENTER` and the old one goes at once, so two pages of text never show
   through each other.
+- **Unfold** (`motion::unfold`): a card that opens in the flow and pushes the page down (the Pull
+  requests merge and close cards). It wipes open from its top edge as the content below makes
+  room, so it never draws over what hasn't moved yet, and wipes shut as its slot closes.
 - **Replace** (`motion::replace`): the next of a kind in the same place (the Inbox's next decision
   after the one you answered). It lands at once, children too: a fade would blink what both share
   (a button where a button was), a cross-fade would show two cards through each other.
@@ -1296,7 +1299,8 @@ motion for them (`Tx::animated`):
 
 Not beats: streamed text (it has its own word reveal), usage, settings, snapshots, a first value,
 and a run finishing (§20.5). Scenes play beats from a scripted `motion::Feed` (`motion-sidebar`,
-`motion-inbox`, `motion-thread`, `motion-approval`), through the same path.
+`motion-inbox`, `motion-thread`, `motion-approval`, `motion-pulls`), through the same path; a
+`Step::Answer` replies to the request the app is waiting on, as its machine would.
 
 ### 20.4 Dreaming and batches (for H8 and H10)
 
@@ -1359,7 +1363,10 @@ the fake runs with their state and keep calling the parts (scenes `motion-dream`
 | Batch view (H10) | an open batch is a place: a "Batch" crumb at the end of the swarm's tabs the lit pill moves to, and any other tab leaves it; while it runs the landed count rolls and items' words cross-fade; settled, the summary takes the standing line's place at once and the report rises in | `captains::swarm::view`, `hub::memory::tabs`, `captains::view::tabs` |
 | Thread move (H9) | the move card rises in above the composer; its progress steps as the fleet reports; moving, moved and couldn't are its forms, each its own screen (the new rises in, the old goes at once) | `machines::transfer::line` |
 | Backups (P3) | "Back up now" and "Backing up" swap in place; a finished backup's row rises into Kept, as a beat when the commander answers | `settings::backups` (swap, enter), `motion::ui_beat` |
-| Segmented controls | the selection is one pill that slides to the segment picked (every one of them: the Board's view and sort, Settings' pickers) | `parts::segmented_on`, `parts::segmented_with` |
+| Segmented controls | the selection is one pill under the segments that springs to the segment picked on `SNAP` (every one of them: the Board's view and sort, Settings' pickers, the Pull requests filter and merge method). Each segment is as wide as its name in bold, so picking one never resizes the others; one element moving, not a hand-over, so a long slide starts from where the pill was drawn | `parts::segmented_on`, `parts::segmented_with` |
+| Tab strips | the selected tab's rule is one element under the strip that springs to the tab picked; tabs keep their bold width | `parts::tabs`, `parts::tabs_within` |
+| Pull requests (N3) | the filter's pill and the tabs' rule slide; the Conversation, Checks and Files tabs keep one header between them; the merge and close cards unfold; an act on its way holds the page's buttons in place, dimmed, until GitHub answers and the page is read again, so a merged pull request never offers Merge again for a moment; the answer's words cross-fade ("Approving" to "Approved"), the review lands in the conversation, the cards close as the state turns Merged, and a merged pull request leaves the open list, each as a beat (`motion::ui_beat`) | `pulls::view`, `motion::unfold`, `motion::ui_beat` |
+| Diagrams and math (N2) | a Mermaid diagram draws with its message, in place. Display math lands at once when its off-thread render finishes (a follow-up, below) | |
 | Right panel | its tabs' pill slides as the swarm's does | `parts::panel_tabs` |
 | Palette, menus, sheets | unchanged: `FLOAT_IN` and `FLOAT_OUT` already speak the language | |
 | Onboarding | a step is a screen: the new one rises 16 pt on `GLIDE`, the old one goes at once (a fade let two pages of text show through each other); the ledger's lit row is one shape that slides down to the next step (`matched`); a step's second line cross-fades from what it is doing to what it found | `motion::stage_in`, `onboarding::view::ledger` |
@@ -1392,6 +1399,12 @@ outside the workspace, both revs alike: an inserted virtual row moves the rows u
 one frame; a fold (a 20 pt head arriving above the answer as three 40 pt rows leave) sends the
 answer 13.5 pt the wrong way first; a child pinned to a shrinking growth row's foot glides (7.5 pt
 largest step). A Rune bump fixes neither of the first two; they need a change in Rune.
+- **Display math arrives as its source first** (rune-kit): until its off-thread render finishes,
+  a `$$` block draws as a TeX code card, then the formula takes its place and the paragraph under
+  it moves up about 20 pt in one frame (cold, the render can take several frames). Asking for
+  motion doesn't help: the reflow is inside the markdown's own layout, and it would animate a
+  thread opening. It needs rune-kit to hold the formula's room while it renders (an estimate from
+  the source, or the cached size), or to grow the block from the card to the formula.
 - **Board lanes.** The Board lists tasks (H3); a task changing status slides within the list. A
   lane view, when it comes, should move a card between lanes with `matched` (move).
 
@@ -1409,8 +1422,11 @@ largest step). A Rune bump fixes neither of the first two; they need a change in
   allowed with their reason.
 - `the_common_moments_spring_without_snapping`: the palette, the right panel, the sidebar folding,
   Settings, the Inbox and Threads views, opening a thread, the model picker, a row's menu, a
-  swarm's Threads tab, For me against All activity, an image zoomed, and Snooze until…, each done
-  and undone under the gate: no snap, blink or pop.
+  swarm's Threads tab, For me against All activity, an image zoomed, Snooze until…, and the
+  Pull requests tabs, filter, merge method, merge and close cards and another pull request, each
+  done and undone under the gate: no snap, blink or pop.
+- `a_pill_and_a_tab_rule_sit_exactly_under_what_they_mark`: a segmented control's pill and a tab
+  strip's rule land on what they mark, at rest and after a pick.
 - `motion_holds_the_frame_budget` (release): CPU per frame at 120 Hz over each script, three
   runs each, the median run's p99 under 8 ms (§8's budget). Wall clock on a shared machine: one
   run the scheduler stalls shows the stall, not the frame.

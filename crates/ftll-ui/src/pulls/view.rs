@@ -268,6 +268,8 @@ fn page(s: &State, th: &Theme) -> El {
                 Tab::Files => el(),
             }),
     };
+    // Motion (A1): the page and the Files page share the path to the header and the tabs, so
+    // the tab rule slides between them and the header stays put.
     col()
         .key("pulls-page")
         .grow(1.0)
@@ -277,6 +279,7 @@ fn page(s: &State, th: &Theme) -> El {
         .scroll(ScrollSpec { stick_bottom: false })
         .child(
             col()
+                .key("pulls-page-pad")
                 .w_full()
                 .px(space::X8)
                 .pt(space::X6)
@@ -333,14 +336,15 @@ fn files_page(s: &State, th: &Theme) -> El {
         .h_full()
         .child(
             col()
+                .key("pulls-page-pad")
                 .w_full()
                 .px(space::X8)
                 .pt(space::X6)
                 .pb(space::X3)
-                .gap(space::X5)
                 .items_center()
                 .child(
                     col()
+                        .key("pulls-page-body")
                         .w_full()
                         .max_w(PAGE)
                         .gap(space::X5)
@@ -350,6 +354,7 @@ fn files_page(s: &State, th: &Theme) -> El {
         )
         .child(
             col()
+                .key("pulls-files")
                 .w_full()
                 .grow(1.0)
                 .h(0.0)
@@ -393,7 +398,8 @@ fn header(s: &State, th: &Theme) -> El {
         )
         .child(text::line(th, format!("+{}", r.additions), text::FIGURE).color(th.ok))
         .child(text::line(th, format!("−{}", r.deletions), text::FIGURE).color(th.fail))
-        .child(actions(s, th).grow(1.0).w(0.0));
+        // At its own width, so it wraps under the words when they don't leave it room.
+        .child(actions(s, th).grow(1.0));
     let url = view.url.clone();
     let title = row()
         .key("pulls-heading")
@@ -428,11 +434,12 @@ fn header(s: &State, th: &Theme) -> El {
         .child(title)
         .child(summary)
         .child(labels(s, th));
+    // Motion (A1): the merge and close cards open in place, pushing the page down.
     if let Some(ask) = p.merge {
-        out = out.child(merge_card(s, th, ask));
+        out = out.child(motion::unfold(merge_card(s, th, ask)));
     }
     if p.confirm_close {
-        out = out.child(close_card(s, th));
+        out = out.child(motion::unfold(close_card(s, th)));
     }
     out.children(said(s, th))
 }
@@ -512,42 +519,76 @@ fn labels(s: &State, th: &Theme) -> El {
     out
 }
 
+/// One of the page's actions. Held while an act is on its way or the page is read again after
+/// one: it stays where it is, dimmed and not pressable, so a second click can't send it twice and
+/// the header keeps its shape (Motion, A1).
+fn action(
+    th: &Theme,
+    key: &str,
+    label: &str,
+    tone: Tone,
+    held: bool,
+    press: impl Fn(&mut State) + 'static,
+) -> El {
+    if held {
+        parts::Button::new(label)
+            .tone(tone)
+            .look(parts::Look::Disabled)
+            .build(th)
+            .key(key)
+    } else {
+        theme::button(th, key, label, tone).on_press(press)
+    }
+}
+
 fn actions(s: &State, th: &Theme) -> El {
     let p = &s.pulls;
     let Some(view) = &p.page else { return el() };
     let state = view.row.state;
-    let mut out = row()
-        .key("pulls-actions")
-        .gap(space::X2)
-        .center_y()
-        .justify_end()
-        .min_w(0.0);
-    if p.busy() {
-        return out;
-    }
+    let held = p.busy();
+    let mut out = row().key("pulls-actions").gap(space::X2).center_y().justify_end();
     if state == PrState::Draft {
-        out = out.child(
-            theme::button(th, "pulls-ready", "Ready for review", Tone::Secondary)
-                .on_press(|s: &mut State| s.pulls_act(ftll_protocol::pulls::Act::Ready)),
-        );
+        out = out.child(action(
+            th,
+            "pulls-ready",
+            "Ready for review",
+            Tone::Secondary,
+            held,
+            |s: &mut State| s.pulls_act(ftll_protocol::pulls::Act::Ready),
+        ));
     }
     if state.is_open() {
         out = out
-            .child(
-                theme::button(th, "pulls-close-pr", "Close", Tone::Quiet).on_press(|s: &mut State| {
+            .child(action(
+                th,
+                "pulls-close-pr",
+                "Close",
+                Tone::Quiet,
+                held,
+                |s: &mut State| {
                     s.pulls.confirm_close = true;
                     s.pulls.merge = None;
-                }),
-            )
+                },
+            ))
             .children(p.merge.is_none().then(|| {
-                theme::button(th, "pulls-merge", "Merge…", Tone::Primary)
-                    .on_press(|s: &mut State| s.pulls_ask_merge(true))
+                action(
+                    th,
+                    "pulls-merge",
+                    "Merge…",
+                    Tone::Primary,
+                    held,
+                    |s: &mut State| s.pulls_ask_merge(true),
+                )
             }));
     } else if state == PrState::Closed {
-        out = out.child(
-            theme::button(th, "pulls-reopen", "Reopen", Tone::Secondary)
-                .on_press(|s: &mut State| s.pulls_act(ftll_protocol::pulls::Act::Reopen)),
-        );
+        out = out.child(action(
+            th,
+            "pulls-reopen",
+            "Reopen",
+            Tone::Secondary,
+            held,
+            |s: &mut State| s.pulls_act(ftll_protocol::pulls::Act::Reopen),
+        ));
     }
     out
 }
@@ -581,6 +622,7 @@ fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
         Mergeable::Clean | Mergeable::Unknown => None,
     };
     let conflicting = view.mergeable == Mergeable::Conflicting;
+    let held = p.busy();
     let delete = ask.delete_branch;
     glass::card(
         th,
@@ -653,19 +695,30 @@ fn merge_card(s: &State, th: &Theme, ask: super::MergeAsk) -> El {
             .gap(space::X2)
             .center_y()
             .child(el().grow(1.0))
-            .child(
-                theme::button(th, "pulls-merge-cancel", "Cancel", Tone::Quiet)
-                    .on_press(|s: &mut State| s.pulls_ask_merge(false)),
-            )
+            .child(action(
+                th,
+                "pulls-merge-cancel",
+                "Cancel",
+                Tone::Quiet,
+                held,
+                |s: &mut State| s.pulls_ask_merge(false),
+            ))
             .children((!conflicting).then(|| {
-                theme::button(th, "pulls-merge-go", ask.method.name(), Tone::Primary)
-                    .on_press(State::pulls_merge)
+                action(
+                    th,
+                    "pulls-merge-go",
+                    ask.method.name(),
+                    Tone::Primary,
+                    held,
+                    State::pulls_merge,
+                )
             })),
     )
 }
 
 fn close_card(s: &State, th: &Theme) -> El {
     let number = s.pulls.number.unwrap_or_default();
+    let held = s.pulls.busy();
     glass::card(
         th,
         row()
@@ -681,14 +734,22 @@ fn close_card(s: &State, th: &Theme) -> El {
             .grow(1.0)
             .shrink(),
     )
-    .child(
-        theme::button(th, "pulls-close-keep", "Keep open", Tone::Quiet)
-            .on_press(|s: &mut State| s.pulls.confirm_close = false),
-    )
-    .child(
-        theme::button(th, "pulls-close-go", "Close it", Tone::Primary)
-            .on_press(|s: &mut State| s.pulls_act(ftll_protocol::pulls::Act::Close)),
-    )
+    .child(action(
+        th,
+        "pulls-close-keep",
+        "Keep open",
+        Tone::Quiet,
+        held,
+        |s: &mut State| s.pulls.confirm_close = false,
+    ))
+    .child(action(
+        th,
+        "pulls-close-go",
+        "Close it",
+        Tone::Primary,
+        held,
+        |s: &mut State| s.pulls_act(ftll_protocol::pulls::Act::Close),
+    ))
 }
 
 fn tabs(s: &State, th: &Theme) -> El {
@@ -849,23 +910,34 @@ fn composer(s: &State, th: &Theme) -> El {
         .gap(space::X2)
         .center_y()
         .child(el().grow(1.0));
-    if !p.busy() {
-        buttons = buttons
-            .child(
-                theme::button(th, "pulls-comment", "Comment", Tone::Secondary)
-                    .on_press(|s: &mut State| s.pulls_say(None)),
-            )
-            .child(
-                theme::button(th, "pulls-request-changes", "Request changes", Tone::Secondary)
-                    .on_press(|s: &mut State| s.pulls_say(Some(Verdict::RequestChanges))),
-            );
-        // GitHub won't let anyone approve their own pull request.
-        if !mine {
-            buttons = buttons.child(
-                theme::button(th, "pulls-approve", "Approve", Tone::Primary)
-                    .on_press(|s: &mut State| s.pulls_say(Some(Verdict::Approve))),
-            );
-        }
+    let held = p.busy();
+    buttons = buttons
+        .child(action(
+            th,
+            "pulls-comment",
+            "Comment",
+            Tone::Secondary,
+            held,
+            |s: &mut State| s.pulls_say(None),
+        ))
+        .child(action(
+            th,
+            "pulls-request-changes",
+            "Request changes",
+            Tone::Secondary,
+            held,
+            |s: &mut State| s.pulls_say(Some(Verdict::RequestChanges)),
+        ));
+    // GitHub won't let anyone approve their own pull request.
+    if !mine {
+        buttons = buttons.child(action(
+            th,
+            "pulls-approve",
+            "Approve",
+            Tone::Primary,
+            held,
+            |s: &mut State| s.pulls_say(Some(Verdict::Approve)),
+        ));
     }
     col()
         .key("pulls-composer")

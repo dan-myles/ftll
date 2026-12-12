@@ -90,13 +90,35 @@ pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
 /// already shows them (an agent published, a comment came in), and the commander's backups
 /// listed again while Settings shows them (a backup taken: its row rises in, "Backing up" gives
 /// the button back). The first listing lands at once.
+///
+/// Pull requests (N3): an act answered, done or refused ("Approving" gives way to "Approved",
+/// the buttons come back), and the page and list read again after it (the review lands in the
+/// conversation, a merged pull request leaves the open list). A page or list read fresh, for
+/// another pull request or filter, lands at once.
 pub(crate) fn ui_beat(s: &State, update: &Update) -> bool {
     use ftll_protocol::Reply;
     use ftll_protocol::hub::artifact::Reply as Artifacts;
-    let Update::Replied { reply, .. } = update else {
+    use ftll_protocol::pulls::Reply as Pulls;
+    let p = &s.pulls;
+    let (request, reply) = match update {
+        Update::Replied { request, reply } => (request, Some(reply)),
+        Update::Failed { request, .. } => (request, None),
+        _ => return false,
+    };
+    if p.acting.as_ref().is_some_and(|(id, ..)| id == request) {
+        return true;
+    }
+    let Some(reply) = reply else {
         return false;
     };
     match reply {
+        Reply::Pulls(Pulls::List { .. }) => p.listed && p.listing.as_ref() == Some(request),
+        Reply::Pulls(Pulls::View { view }) => {
+            p.viewing.as_ref() == Some(request)
+                && p.page
+                    .as_ref()
+                    .is_some_and(|page| page.row.number == view.row.number)
+        }
         Reply::Artifact(Artifacts::Listing { .. } | Artifacts::Artifact { .. }) => {
             s.hub.artifacts.listing.is_some()
         }
@@ -118,6 +140,9 @@ pub enum Step {
     Update(Box<Update>),
     /// A change the user would make (a click, a key) at this time: it animates as input does.
     Act(fn(&mut State)),
+    /// The commander's answer to what the app asked, made when it is due from the request the
+    /// app is waiting on; `None` when it isn't waiting.
+    Answer(fn(&State) -> Option<Update>),
 }
 
 impl Step {
@@ -181,6 +206,11 @@ pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
             Step::Act(act) => {
                 act(s);
                 tx.animated();
+            }
+            Step::Answer(answer) => {
+                if let Some(update) = answer(s) {
+                    apply(s, update, tx);
+                }
             }
         }
     }

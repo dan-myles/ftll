@@ -143,9 +143,11 @@ pub struct Pulls {
 }
 
 impl Pulls {
-    /// Whether a page's actions are held: one act at a time.
+    /// Whether a page's actions are held: one act at a time, and none on a page being read again
+    /// after one. Until the new page comes the shown one is stale: a merged pull request would
+    /// offer Merge and Close again for a moment before they went (Motion, A1).
     pub fn busy(&self) -> bool {
-        self.acting.is_some()
+        self.acting.is_some() || (self.viewing.is_some() && self.page.is_some())
     }
 }
 
@@ -414,6 +416,10 @@ impl State {
                     if let Some(row) = p.rows.iter_mut().find(|r| r.number == view.row.number) {
                         *row = view.row.clone();
                     }
+                    if !view.row.state.is_open() {
+                        p.merge = None;
+                        p.confirm_close = false;
+                    }
                     p.page = Some(view.clone());
                     p.page_error = None;
                     if p.tab == Tab::Files {
@@ -461,12 +467,17 @@ impl State {
                         Acting::Comment | Acting::Review(_) => p.reply = TextEdit::default(),
                         Acting::Labels => p.label = TextEdit::default(),
                         Acting::Reviewers => p.reviewer = TextEdit::default(),
-                        Acting::Merge => p.merge = None,
-                        Acting::Close => p.confirm_close = false,
-                        Acting::Reopen | Acting::Ready => {}
+                        // The merge and close cards stay, held, until the page is read again:
+                        // then they go as the pull request shows merged or closed, in one beat
+                        // (Motion, A1).
+                        Acting::Merge | Acting::Close | Acting::Reopen | Acting::Ready => {}
                     }
                     if p.number == Some(number) {
                         self.pulls_read();
+                    }
+                    if self.pulls.viewing.is_none() {
+                        self.pulls.merge = None;
+                        self.pulls.confirm_close = false;
                     }
                     self.pulls_list();
                 }

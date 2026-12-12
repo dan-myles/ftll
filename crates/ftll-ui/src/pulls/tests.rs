@@ -1,6 +1,6 @@
 //! The Pull requests screen driven like a user on a headless runtime: filters and search, picking
 //! one while an older reply is still out, the Files tab's diff, a review, and a merge that names
-//! the head it was reviewed at and holds the page while it's on its way.
+//! the head it was reviewed at and holds the page while it's on its way and until it's read again.
 
 use std::sync::{Arc, Mutex};
 
@@ -75,6 +75,13 @@ fn type_into(rt: &mut Runtime<State>, key: &str, text: &str) {
     rt.click(key);
     rt.paste(text);
     rt.frame(1.0 / 60.0);
+}
+
+/// Whether the action `key` is on screen but held: dimmed, not focusable or pressable.
+fn held(rt: &Runtime<State>, key: &str) -> bool {
+    rt.elements()
+        .iter()
+        .any(|e| e.key.as_deref() == Some(key) && !e.exiting && !e.focusable)
 }
 
 fn answer(rt: &mut Runtime<State>, id: &RequestId, outcome: Result<Reply, RpcError>) {
@@ -188,9 +195,15 @@ fn a_review_and_a_merge_hold_the_page_until_github_answers() {
             ..
         }
     ));
-    // While it's on its way the page's actions are gone, so a second click can't send it twice.
-    assert!(rt.find("pulls-approve").is_none());
-    assert!(rt.find("pulls-merge").is_none());
+    // While it's on its way the page's actions are held, so a second click can't send it twice.
+    assert!(held(&rt, "pulls-approve") && held(&rt, "pulls-merge"));
+    let sent = recorder.pulls().len();
+    rt.state.pulls_say(Some(Verdict::Approve));
+    assert_eq!(
+        recorder.pulls().len(),
+        sent,
+        "nothing more goes while it's on its way"
+    );
     answer(&mut rt, &review, Ok(Reply::Accepted));
     assert_eq!(
         rt.state.pulls.reply.text, "",
@@ -199,6 +212,15 @@ fn a_review_and_a_merge_hold_the_page_until_github_answers() {
     let reread = recorder.pulls();
     assert!(matches!(reread[reread.len() - 2].1, Pr::View { number: 96, .. }));
     assert!(matches!(reread[reread.len() - 1].1, Pr::List { .. }));
+    // Until the page is read again it may be stale (merged, say), so its actions stay held.
+    assert!(held(&rt, "pulls-merge"));
+    answer(
+        &mut rt,
+        &reread[reread.len() - 2].0,
+        Ok(Reply::Pulls(pulls::Reply::View {
+            view: Box::new(scenes::page()),
+        })),
+    );
 
     // The merge card: a method, and the head the page was read at.
     press(&mut rt, "pulls-merge");

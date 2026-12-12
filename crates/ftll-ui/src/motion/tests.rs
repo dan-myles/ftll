@@ -526,6 +526,72 @@ fn the_common_moments_spring_without_snapping() {
             let id = s.store.shell.threads[0].id.clone();
             s.open_thread(id)
         }),
+        // Pull requests (N3): its tabs, the merge and close cards, another pull request, a filter.
+        ("pulls", "checks-tab", |s, _| {
+            use crate::pulls::Tab;
+            let tab = if s.pulls.tab == Tab::Checks {
+                Tab::Conversation
+            } else {
+                Tab::Checks
+            };
+            s.pulls_tab(tab)
+        }),
+        ("pulls", "files-tab", |s, _| {
+            use crate::pulls::Tab;
+            let tab = if s.pulls.tab == Tab::Files {
+                Tab::Conversation
+            } else {
+                Tab::Files
+            };
+            s.pulls_tab(tab);
+            // Headless has no machine to ask: its "not connected" banner isn't the moment.
+            s.notice = None;
+        }),
+        ("pulls", "merge-card", |s, _| {
+            let open = s.pulls.merge.is_none();
+            s.pulls_ask_merge(open)
+        }),
+        ("pulls", "close-card", |s, _| {
+            s.pulls.confirm_close = !s.pulls.confirm_close;
+            s.pulls.merge = None;
+        }),
+        ("pulls", "select", |s, _| {
+            let other = s
+                .pulls
+                .rows
+                .iter()
+                .map(|r| r.number)
+                .find(|n| Some(*n) != s.pulls.number);
+            if let Some(n) = other {
+                s.pulls_select(n);
+                s.notice = None;
+            }
+        }),
+        ("pulls", "filter", |s, _| {
+            use ftll_protocol::pulls::Filter;
+            let f = if s.pulls.filter == Filter::Open {
+                Filter::Mine
+            } else {
+                Filter::Open
+            };
+            s.pulls_filter(f);
+            s.notice = None;
+        }),
+        ("pulls-merge", "method", |s, _| {
+            use ftll_protocol::pulls::Method;
+            if let Some(ask) = &mut s.pulls.merge {
+                ask.method = if ask.method == Method::Squash {
+                    Method::Rebase
+                } else {
+                    Method::Squash
+                };
+            }
+        }),
+        ("pulls-merge", "delete-branch", |s, _| {
+            if let Some(ask) = &mut s.pulls.merge {
+                ask.delete_branch = !ask.delete_branch;
+            }
+        }),
     ];
     let mut wrong = Vec::new();
     for (scene, what, act) in acts {
@@ -561,4 +627,68 @@ fn the_common_moments_spring_without_snapping() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A segmented control's pill and a tab strip's rule are one element each, drawn under the strip
+/// and placed by the strip: they must land exactly on the segment and the tab they mark, at rest
+/// and after a pick has slid them over.
+#[test]
+fn a_pill_and_a_tab_rule_sit_exactly_under_what_they_mark() {
+    let mut rt = open(crate::pulls::scenes::merge, false);
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(1.0 / 60.0);
+    let rect = |rt: &Runtime<State>, key: &str| -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
+            .map(|e| e.rect)
+            .unwrap_or_else(|| panic!("no {key}"))
+    };
+    let check = |rt: &Runtime<State>| {
+        let s = &rt.state.pulls;
+        let method = s.merge.map(|m| m.method.name()).unwrap_or_default();
+        let marks = [
+            (
+                "pulls-filter-lit",
+                format!("pulls-filter-{}", s.filter.name()),
+                false,
+            ),
+            ("pulls-method-lit", format!("pulls-method-{method}"), false),
+            ("pulls-tab-rule", format!("pulls-tab-{}", s.tab.name()), true),
+        ];
+        for (mark, under, rule) in marks {
+            let (m, u) = (rect(rt, mark), rect(rt, &under));
+            let close = |a: f32, b: f32| (a - b).abs() < 0.5;
+            assert!(
+                close(m[0], u[0]) && close(m[2], u[2]),
+                "{mark} {m:?} isn't under {under} {u:?}"
+            );
+            if rule {
+                assert!(
+                    close(m[1] + m[3], u[1] + u[3]),
+                    "{mark} {m:?} isn't at the foot of {under} {u:?}"
+                );
+            } else {
+                assert!(
+                    close(m[1], u[1]) && close(m[3], u[3]),
+                    "{mark} {m:?} isn't on {under} {u:?}"
+                );
+            }
+        }
+    };
+    check(&rt);
+    rt.update(|s, tx| {
+        use ftll_protocol::pulls::{Filter, Method};
+        s.pulls.filter = Filter::Closed;
+        if let Some(ask) = &mut s.pulls.merge {
+            ask.method = Method::Rebase;
+        }
+        s.pulls.tab = crate::pulls::Tab::Checks;
+        tx.animated();
+    });
+    rt.frame(2.0 / 60.0);
+    rt.settle_all();
+    rt.frame(3.0 / 60.0);
+    check(&rt);
 }

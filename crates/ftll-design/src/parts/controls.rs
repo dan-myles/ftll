@@ -249,11 +249,13 @@ pub fn tabs(
     hover: Option<usize>,
     focus: Option<usize>,
 ) -> El {
+    let shown: Vec<usize> = (0..names.len()).collect();
     row()
         .key(key.to_string())
         .h(size::BAR)
         .gap(space::X5)
         .role("tablist")
+        .children(tab_rule(th, key, names, &shown, on))
         .children(
             names
                 .iter()
@@ -262,33 +264,51 @@ pub fn tabs(
         )
 }
 
+/// A tab's width: its name in bold, whether or not it's selected, so picking a tab doesn't move
+/// its neighbours.
+fn tab_name_width(th: &Theme, name: &str) -> f32 {
+    rune::text::measure(name, &[], th.text(text::UI_STRONG), None).0
+}
+
+/// Motion (A1): the selected tab's rule, one element under the strip that springs to the tab you
+/// pick on `SNAP` (not a hand-over between tabs). `shown` are the tabs drawn, in order.
+fn tab_rule(th: &Theme, key: &str, names: &[&str], shown: &[usize], on: usize) -> Option<El> {
+    let at = shown.iter().position(|&i| i == on)?;
+    let x: f32 = shown[..at]
+        .iter()
+        .map(|&i| tab_name_width(th, names[i]) + space::X5)
+        .sum();
+    Some(
+        el().key(format!("{key}-rule"))
+            .absolute(x, size::BAR - 2.0)
+            .size(tab_name_width(th, names[on]), 2.0)
+            .fill(th.ink)
+            .motion(motion::SNAP),
+    )
+}
+
 fn tab(th: &Theme, key: &str, _i: usize, n: &str, selected: bool, hover: bool, focus: bool) -> El {
     let ink = if selected || hover { th.ink } else { th.ink2 };
     let name = row()
         .radius(radius::CHIP)
+        .w_full()
+        .justify_center()
         .child(line(th, n, if selected { text::UI_STRONG } else { text::UI }).color(ink));
     // The forced focus look rings the name, not the whole column with its rule.
     let name = if focus { theme::focus_ring(th, name) } else { name };
-    let t = rune::col()
+    rune::col()
         .key(format!("{key}-{n}"))
         .role("tab")
         .label(n.to_string())
         .focusable(true)
         .hit()
+        .w(tab_name_width(th, n))
         .h_full()
         .justify_end()
         .gap(space::X3 - 1.0)
-        .child(name);
-    let rule = el().w_full().h(2.0);
-    t.child(if selected {
-        rule.key(format!("{key}-rule"))
-            .matched(format!("{key}-rule"))
-            .matched_in_place()
-            .motion(motion::SNAP)
-            .fill(th.ink)
-    } else {
-        rule
-    })
+        .child(name)
+        // Room for the rule, which the strip draws (`tab_rule`).
+        .child(el().w_full().h(2.0))
 }
 
 /// Pill segments for a setting's choices: a hairline pill with the chosen segment filled
@@ -328,6 +348,22 @@ pub fn segmented_with<S: 'static>(
 fn segments(th: &Theme, key: &str, names: &[&str], on: usize, decorate: impl Fn(usize, El) -> El) -> El {
     let h = size::CONTROL;
     let inner = h - 4.0;
+    // Each segment is as wide as its name in bold, so picking one never resizes the others.
+    let widths: Vec<f32> = names
+        .iter()
+        .map(|n| rune::text::measure(n, &[], th.text(text::UI_STRONG), None).0 + 2.0 * space::X3)
+        .collect();
+    // Motion (A1): the selection is one pill under the segments that slides to the one you pick:
+    // one element moving on SNAP, not a hand-over between segments.
+    let lit = widths.get(on).map(|w| {
+        let x = 2.0 + widths[..on].iter().map(|w| w + 2.0).sum::<f32>();
+        el().key(format!("{key}-lit"))
+            .absolute(x, 2.0)
+            .size(*w, inner)
+            .radius(radius::pill(inner))
+            .fill(th.select)
+            .motion(motion::SNAP)
+    });
     row()
         .key(key.to_string())
         .role("radiogroup")
@@ -336,6 +372,7 @@ fn segments(th: &Theme, key: &str, names: &[&str], on: usize, decorate: impl Fn(
         .gap(2.0)
         .radius(radius::pill(h))
         .border(1.0, th.line)
+        .children(lit)
         .children(names.iter().enumerate().map(|(i, n)| {
             let sel = i == on;
             let s = row()
@@ -345,26 +382,11 @@ fn segments(th: &Theme, key: &str, names: &[&str], on: usize, decorate: impl Fn(
                 .checked(sel)
                 .focusable(true)
                 .hit()
+                .w(widths[i])
                 .h_full()
-                .px(space::X3)
                 .center()
                 .radius(radius::pill(inner));
-            // Motion (A1): the selection is one pill that slides to the segment you pick.
-            let s = if sel {
-                s.child(
-                    el().key(format!("{key}-lit"))
-                        .absolute(0.0, 0.0)
-                        .w_full()
-                        .h_full()
-                        .radius(radius::pill(inner))
-                        .fill(th.select)
-                        .matched(format!("{key}-lit"))
-                        .matched_in_place()
-                        .matched_motion(motion::SNAP),
-                )
-            } else {
-                motion::hover(s, th.hover)
-            };
+            let s = if sel { s } else { motion::hover(s, th.hover) };
             decorate(
                 i,
                 s.child(
@@ -490,6 +512,7 @@ pub fn tabs_within(
         .h(size::BAR)
         .gap(space::X5)
         .role("tablist")
+        .children(tab_rule(th, key, names, &fit.shown, on))
         .children(
             fit.shown
                 .iter()
