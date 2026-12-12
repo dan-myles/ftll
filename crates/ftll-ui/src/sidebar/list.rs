@@ -1020,6 +1020,8 @@ fn content(s: &State, th: &Theme, i: usize) -> El {
                 theme::key(th),
                 // Working section (N1): its rows say their project.
                 layout::working(&s.sidebar, thread),
+                // Motion (A1): lifted while it crosses into Working or out of it.
+                s.motion.crossing(&thread.id),
             );
             let last = *n + 1 == ids.len();
             memo(key, version, || {

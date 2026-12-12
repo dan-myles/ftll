@@ -78,7 +78,15 @@ fn event_beat(event: &Event) -> bool {
 /// arrived, which rises into the dock).
 pub fn apply(s: &mut State, update: Update, tx: &mut Tx) {
     let beat = beat(&s.store, &update) || ui_beat(s, &update);
+    // Working section (N1): which threads were in it, to see who crosses.
+    let was_working = beat.then(|| working(s));
     s.apply(update);
+    if let Some(before) = was_working {
+        let after = working(s);
+        for id in before.symmetric_difference(&after) {
+            s.motion.crossing.insert(id.clone(), None);
+        }
+    }
     // Approvals: a card that came in waiting rises in.
     let arrival = s.approvals.take_arrival();
     if beat || arrival {
@@ -204,10 +212,30 @@ fn create_waits_on(s: &State, request: &ftll_protocol::RequestId) -> bool {
         || publish.is_some_and(|d| d.owners == crate::create::Owners::Asking(Some(request.clone())))
 }
 
-/// What the app keeps for motion: a scene's scripted feed.
+/// The threads the sidebar lists in its Working section.
+fn working(s: &State) -> std::collections::HashSet<ftll_protocol::ThreadId> {
+    if !s.sidebar.working {
+        return Default::default();
+    }
+    s.store
+        .shell
+        .threads
+        .iter()
+        .filter(|t| crate::sidebar::layout::working(&s.sidebar, t))
+        .map(|t| t.id.clone())
+        .collect()
+}
+
+/// How long a row crossing into Working or out of it stays lifted: its travel on `SNAP`, then
+/// it sets down.
+const CROSSING: f64 = 0.3;
+
+/// What the app keeps for motion: a scene's scripted feed, and the sidebar rows crossing into
+/// the Working section or out of it, until when (set on the first poll after they start).
 #[derive(Default)]
 pub struct Motion {
     feed: Option<Feed>,
+    crossing: std::collections::HashMap<ftll_protocol::ThreadId, Option<f64>>,
 }
 
 /// One step of a scripted feed.
@@ -250,6 +278,12 @@ impl Motion {
         self.feed = Some(feed);
     }
 
+    /// Whether the thread's row is crossing into the Working section or out of it: lifted off
+    /// the list as it travels over the rows between, set down when it lands.
+    pub fn crossing(&self, thread: &ftll_protocol::ThreadId) -> bool {
+        self.crossing.contains_key(thread)
+    }
+
     /// Whether anything scripted is still to come.
     pub fn scripted(&self) -> bool {
         self.feed.as_ref().is_some_and(|f| !f.steps.is_empty())
@@ -260,6 +294,23 @@ impl Motion {
 /// none once the script has run out, so the window rests.
 pub fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
+    // Rows crossing into Working or out of it: set down once they have landed, as motion.
+    if !s.motion.crossing.is_empty() {
+        for until in s.motion.crossing.values_mut() {
+            until.get_or_insert(now + CROSSING);
+        }
+        let before = s.motion.crossing.len();
+        s.motion
+            .crossing
+            .retain(|_, until| until.is_some_and(|t| t > now));
+        if s.motion.crossing.len() != before {
+            changed = true;
+            tx.animated();
+        }
+        if let Some(next) = s.motion.crossing.values().flatten().copied().reduce(f64::min) {
+            tx.wake_at(next);
+        }
+    }
     let Some(feed) = s.motion.feed.as_mut() else {
         return changed;
     };

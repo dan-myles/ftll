@@ -163,6 +163,14 @@ const SNAPS: &[&str] = &[
 /// Snaps that are the design, or Rune's, each with why: (scene, kind, element, reason).
 const ALLOWED: &[(&str, &str, &str, &str)] = &[
     (
+        "motion-working",
+        "appear-then-jump",
+        "/crossing-",
+        "the surface a row crossing into Working or out of it carries under its words: there at \
+         once as the row sets off, so the rows it passes never show through, and it travels with \
+         the row; it fades when the row lands",
+    ),
+    (
         "",
         "jump",
         "/row-",
@@ -827,6 +835,12 @@ fn a_thread_crossing_into_working_paints_over_the_rows_it_passes() {
         !index.crossed.contains(&stream),
         "a thread already working stays put"
     );
+    // It carries the raised surface while it flies, and sets it down once it has landed.
+    assert!(rt.state.motion.crossing(&sqlite) && !rt.state.motion.crossing(&stream));
+    for k in 2..60 {
+        rt.frame(f64::from(k) / 60.0);
+    }
+    assert!(!rt.state.motion.crossing(&sqlite), "set down after its travel");
 }
 
 /// What still travels in `rec`: an element whose box or scale changes on two frames in a row

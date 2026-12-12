@@ -462,6 +462,23 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
         } else {
             (size::THREAD - LINE) / 2.0
         });
+    // Motion (A1): a row crossing into the Working section or out of it carries the raised
+    // surface under its words as it flies over the rows between, so theirs don't show through.
+    // It is there at once as the row sets off and fades when the row lands.
+    let crossing = s.motion.crossing(&thread.id).then(|| {
+        rune::el()
+            .key(format!("crossing-{}", thread.id))
+            .absolute(0.0, 0.0)
+            .w_full()
+            .h_full()
+            .radius(radius::CONTROL)
+            .fill(th.raised)
+            // Last among the row's children, so theirs keep their places; painted under them.
+            .paint_order(-1)
+            .transition(rune::Transition::opacity())
+            .transition_motion(rune::Anim::INSTANT, motion::EXIT)
+            .motion_intent(rune::MotionIntent::CUT)
+    });
     let mut line = if dragging {
         glass::lit(th, base)
     } else if selected {
@@ -515,7 +532,7 @@ pub fn row_for(s: &State, th: &Theme, thread: &Thread, section: &Rc<[ThreadId]>,
     if !section.is_empty() {
         line = line.on_drag(move |s: &mut State, d: &mut Drag, _: &mut Tx| drag(s, &section, index, d));
     }
-    line
+    line.children(crossing)
 }
 
 /// The line a dragged row would land on, drawn before the row at `index`.
