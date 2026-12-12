@@ -112,6 +112,10 @@ const RECHECK: Duration = Duration::from_secs(15);
 pub struct Waiting(BTreeMap<ThreadId, LogId>);
 
 impl Waiting {
+    pub(crate) fn insert(&mut self, thread: ThreadId, log: LogId) {
+        self.0.insert(thread, log);
+    }
+
     /// Indexes `log`'s mirror from scratch: once per mirror, when the commander opens or a
     /// mirror starts over.
     pub fn index(&mut self, log: &LogId, store: &ftll_store::Store) -> crate::Result<()> {
@@ -398,11 +402,12 @@ fn entries(core: &Core, now: Millis) -> crate::Result<(Vec<Entry>, Option<Millis
         let Some(mirror) = core.mirrors.get(log) else {
             continue;
         };
-        let Some(held) = mirror.store.thread(thread)? else {
+        let store = mirror.store()?;
+        let Some(held) = store.thread(thread)? else {
             continue;
         };
         let swarm = crate::hub::pm_project(conn, thread)?.is_some();
-        for item in mirror.store.pending_requests(thread)? {
+        for item in store.pending_requests(thread)? {
             if let Some(entry) = item_entry(&item, &mirror.machine, &held.project, swarm) {
                 found.push(entry);
             }
@@ -706,12 +711,9 @@ pub fn answer(core: &mut Core, key: &str, answer: Answer, now: Millis) -> Result
         "approval" | "input" => {
             let (thread, request) = rest.split_once(':').ok_or_else(|| bad("no such entry"))?;
             let (thread, request) = (ThreadId(thread.to_owned()), ApprovalId(request.to_owned()));
-            let log = core
-                .thread_log(&thread)
-                .cloned()
-                .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "no such thread"))?;
             let store = core
-                .mirror_store(&log)
+                .thread_store(&thread)
+                .map_err(internal)?
                 .ok_or_else(|| RpcError::new(ErrorCode::NotFound, "no such thread"))?;
             let item = store
                 .request_item(&thread, &request)
@@ -995,7 +997,8 @@ pub fn make_brief(core: &Core, from: Millis, to: Millis, dnd: bool) -> crate::Re
     };
     let cap = queue::MAX_BRIEF;
     for mirror in core.mirrors.values() {
-        let conn = mirror.store.conn();
+        let store = mirror.store()?;
+        let conn = store.conn();
         let mut statement = conn.prepare(
             "SELECT r.thread, r.status, count(*) FROM runs r
               WHERE r.status IN ('completed', 'failed')
@@ -1007,7 +1010,7 @@ pub fn make_brief(core: &Core, from: Millis, to: Millis, dnd: bool) -> crate::Re
         })?;
         for row in rows {
             let (thread, status, runs) = row?;
-            let Some(held) = mirror.store.thread(&thread)? else {
+            let Some(held) = store.thread(&thread)? else {
                 continue;
             };
             let turns = if runs > 1 {
@@ -1052,10 +1055,8 @@ pub fn make_brief(core: &Core, from: Millis, to: Millis, dnd: bool) -> crate::Re
         if brief.blocked.len() >= cap {
             break;
         }
-        if let Some(held) = core
-            .mirrors
-            .get(log)
-            .and_then(|m| m.store.thread(thread).ok().flatten())
+        if let Some(mirror) = core.mirrors.get(log)
+            && let Some(held) = mirror.store()?.thread(thread)?
         {
             brief.blocked.push(Line {
                 text: format!("{} waits for you", title_of(&held.title)),

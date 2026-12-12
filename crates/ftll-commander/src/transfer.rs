@@ -226,11 +226,10 @@ fn check(
     let Some(holder) = core.thread_log(thread).cloned() else {
         return Ok(Err(no_thread()));
     };
-    let project = core
-        .mirror_store(&holder)
-        .and_then(|store| store.thread(thread).ok().flatten())
-        .map(|t| t.project);
-    let Some(project) = project else {
+    let Some(store) = core.thread_store(thread)? else {
+        return Ok(Err(no_thread()));
+    };
+    let Some(project) = store.thread(thread)?.map(|t| t.project) else {
         return Ok(Err(no_thread()));
     };
     if !core.checkouts(&project)?.iter().any(|held| &held.machine == to) {
@@ -336,10 +335,10 @@ fn switch(core: &mut Core, thread: &ThreadId, to: &MachineId) -> crate::Result<O
     let Some(log) = core.registry.get(to).map(|known| known.log.clone()) else {
         return Ok(None);
     };
-    let Some(mut arrived) = core
-        .mirror_store(&log)
-        .and_then(|store| store.thread(thread).ok().flatten())
-    else {
+    let Some(mirror) = core.mirrors.get(&log) else {
+        return Ok(None);
+    };
+    let Some(mut arrived) = mirror.store()?.thread(thread)? else {
         return Ok(None);
     };
     core.decorate_thread(&log, &mut arrived);

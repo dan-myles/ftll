@@ -423,7 +423,7 @@ const BEHIND: char = '|';
 
 /// The thread's newest run, as the mirror has it.
 fn newest_run(core: &Core, thread: &ThreadId) -> crate::Result<Option<RunId>> {
-    let Some(store) = core.thread_log(thread).and_then(|log| core.mirror_store(log)) else {
+    let Some(store) = core.thread_store(thread)? else {
         return Ok(None);
     };
     Ok(store
@@ -646,8 +646,7 @@ fn summary(core: &Core, waiter: &str, thread: &Thread, machine: &MachineId) -> c
         (None, None) => (None, None, None),
     };
     let schema = schema.and_then(|schema| serde_json::from_str(&schema).ok());
-    let log = core.thread_log(&thread.id).cloned();
-    let store = log.as_ref().and_then(|log| core.mirror_store(log));
+    let store = core.thread_store(&thread.id)?;
     // The message that will start the run waited for, as the outbox or the thread's own queue has
     // it now: still waiting, or delivered (its run is the one to wait for), or never to start one.
     let mut queued = false;
@@ -1301,7 +1300,7 @@ async fn stopped(commander: &Arc<Commander>, thread: &ThreadId) {
 
 /// The thread's running run, as the mirror has it.
 fn running_run(core: &Core, thread: &ThreadId) -> crate::Result<Option<RunId>> {
-    let Some(store) = core.thread_log(thread).and_then(|log| core.mirror_store(log)) else {
+    let Some(store) = core.thread_store(thread)? else {
         return Ok(None);
     };
     Ok(store

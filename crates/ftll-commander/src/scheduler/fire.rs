@@ -256,13 +256,14 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
             return Ok(false);
         }
     };
-    let records = mirror.store.events_after(from, None)?;
+    let store = mirror.store()?;
+    let records = store.events_after(from, None)?;
     let mut found = Vec::new();
     let mut cancels: Vec<String> = Vec::new();
     for record in &records {
         match &record.event {
             Event::RunFinished { thread, outcome, .. } => {
-                let Some(t) = mirror.store.thread(thread)? else {
+                let Some(t) = store.thread(thread)? else {
                     continue;
                 };
                 let failed = !matches!(outcome, RunOutcome::Completed);
@@ -290,7 +291,7 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
                     RunOutcome::Failed { .. } => "failed",
                     RunOutcome::Interrupted { .. } => "was stopped",
                 };
-                let said = crate::tools::thread::last_message(&mirror.store, thread)?;
+                let said = crate::tools::thread::last_message(store, thread)?;
                 for row in listening(conn, &t.project, "thread_finished")? {
                     let Trigger::ThreadFinished { ending, thread: only } = &row.trigger else {
                         continue;
@@ -328,7 +329,7 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
                 }
             }
             Event::ThreadPrLinked { thread, pr } | Event::ThreadPrUpdated { thread, pr } => {
-                let Some(t) = mirror.store.thread(thread)? else {
+                let Some(t) = store.thread(thread)? else {
                     continue;
                 };
                 cancels.push(format!("pr_changed:{thread}"));

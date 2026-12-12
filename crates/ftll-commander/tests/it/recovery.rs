@@ -185,3 +185,71 @@ fn an_older_link_of_a_machine_can_neither_feed_its_mirror_nor_take_it_offline() 
     core.ingest(&log, new.generation, all[1..].to_vec()).unwrap();
     assert_eq!(core.mirror_events(&log).unwrap(), all);
 }
+
+/// An offline feed can route from the commander's index alone. The next feed
+/// invalidates that index before the first write, even if the relay then dies.
+#[test]
+fn an_offline_mirror_opens_on_demand_and_a_crash_invalidates_its_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut sat = origin(1);
+    let log = sat.log().clone();
+    let thread = ftll_protocol::ThreadId::from("t0");
+    sat.append_events(vec![Event::ThreadStatusChanged {
+        thread: thread.clone(),
+        status: ThreadStatus::NeedsInput,
+    }])
+    .unwrap();
+    let mut core = Core::open(dir.path()).unwrap();
+    let link = core.register(registration(&log), "sat".into(), 5).unwrap();
+    core.ingest(&log, link.generation, sat.log_after(Seq(0), 100).unwrap())
+        .unwrap();
+    core.disconnect(&"sat".into(), &log, link.generation, 6).unwrap();
+    let path = core.mirror_paths().pop().unwrap();
+    drop(core);
+
+    // A temporary outage must neither replace the mirror with an empty database
+    // nor lose the pending decision. A failed first read can be retried.
+    let held = dir.path().join("held.sqlite");
+    std::fs::rename(&path, &held).unwrap();
+    let mut core = Core::open(dir.path()).unwrap();
+    assert_eq!(core.thread_log(&thread), Some(&log));
+    assert_eq!(core.mirror_cursor(&log), Some(sat.last_seq().unwrap()));
+    assert!(ftll_commander::queue::snapshot(&core, 7).is_err());
+    let error = ftll_commander::queue::answer(
+        &mut core,
+        "input:t0:question",
+        ftll_protocol::queue::Answer::Dismiss,
+        7,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ftll_protocol::ErrorCode::Internal);
+    let backup = tempfile::tempdir().unwrap();
+    assert!(ftll_commander::backup::snapshot::databases(dir.path(), backup.path()).is_err());
+    assert!(!path.exists());
+    std::fs::rename(&held, &path).unwrap();
+    assert!(core.thread_start(&thread, None, None).unwrap().is_some());
+
+    // Backups copy each mirror after the commander. Simulate an event landing
+    // in that gap by replacing the backup's mirror with the later copy below.
+    ftll_commander::backup::snapshot::databases(dir.path(), backup.path()).unwrap();
+    let link = core.register(registration(&log), "sat".into(), 8).unwrap();
+    let batch = sat
+        .append_events(vec![Event::ThreadDeleted {
+            thread: thread.clone(),
+        }])
+        .unwrap();
+    core.crash_after_next_mirror();
+    assert!(matches!(
+        core.ingest(&log, link.generation, batch),
+        Err(ftll_commander::Error::Crashed)
+    ));
+    drop(core);
+    let copy = backup.path().join(path.strip_prefix(dir.path()).unwrap());
+    ftll_commander::backup::snapshot::online_copy(&path, &copy).unwrap();
+    for root in [dir.path(), backup.path()] {
+        let core = Core::open(root).unwrap();
+        assert_eq!(core.thread_log(&thread), None);
+        assert_eq!(core.mirror_cursor(&log), Some(sat.last_seq().unwrap()));
+        assert!(matches!(relayed(&core).last(), Some(Event::ThreadDeleted { .. })));
+    }
+}

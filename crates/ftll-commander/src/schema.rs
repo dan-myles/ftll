@@ -39,6 +39,11 @@ pub const COMMANDER: Subject = Subject {
         "
     ALTER TABLE mirrors ADD COLUMN floor INTEGER NOT NULL DEFAULT 0;
     ",
+        // 4: a disconnected mirror's cursor, thread ids and waiting flags. A live
+        // feed invalidates this before its first write, so a crash always gets a full read.
+        "
+    ALTER TABLE mirrors ADD COLUMN resume TEXT;
+    ",
     ],
     legacy: &[],
 };

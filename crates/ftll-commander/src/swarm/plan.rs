@@ -284,7 +284,7 @@ fn pick(core: &Core, batch: &Row, fleet: &Fleet) -> crate::Result<Option<Machine
 
 /// `thread`'s running turn, if it has one.
 fn running_turn(core: &Core, thread: &ThreadId) -> crate::Result<Option<RunId>> {
-    let Some(store) = core.thread_log(thread).and_then(|log| core.mirror_store(log)) else {
+    let Some(store) = core.thread_store(thread)? else {
         return Ok(None);
     };
     Ok(store
@@ -299,7 +299,7 @@ fn running_turn(core: &Core, thread: &ThreadId) -> crate::Result<Option<RunId>> 
 
 /// The status of `thread`'s last turn.
 fn last_turn(core: &Core, thread: &ThreadId) -> crate::Result<Option<String>> {
-    let Some(store) = core.thread_log(thread).and_then(|log| core.mirror_store(log)) else {
+    let Some(store) = core.thread_store(thread)? else {
         return Ok(None);
     };
     Ok(store
@@ -452,7 +452,7 @@ fn give_up(
 
 /// Ends an item done, with its agent's final answer.
 fn done(core: &mut Core, item: &ItemRow, thread: &ThreadId, now: Millis) -> crate::Result<()> {
-    let answer = match core.thread_log(thread).and_then(|log| core.mirror_store(log)) {
+    let answer = match core.thread_store(thread)? {
         Some(store) => crate::tools::thread::last_message(store, thread)?,
         None => None,
     };

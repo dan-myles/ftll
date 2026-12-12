@@ -44,8 +44,12 @@ const TABLES: &[&str] = &[
 ];
 
 fn rows(conn: &rusqlite::Connection, table: &str) -> Vec<Vec<String>> {
+    rows_of(conn, table, "*")
+}
+
+fn rows_of(conn: &rusqlite::Connection, table: &str, columns: &str) -> Vec<Vec<String>> {
     let mut statement = conn
-        .prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))
+        .prepare(&format!("SELECT {columns} FROM {table} ORDER BY rowid"))
         .unwrap();
     let columns = statement.column_count();
     statement
@@ -73,14 +77,38 @@ fn database(dir: &Path) -> rusqlite::Connection {
 }
 
 async fn dump(commander: &Commander) -> Vec<(String, Vec<Vec<String>>)> {
-    let (dir, mut projects) = commander
-        .read(|core| (core.dir().to_path_buf(), core.projects().unwrap()))
+    let (dir, mut projects, routes) = commander
+        .read(|core| {
+            let shell = core.shell_snapshot().unwrap();
+            let mut routes: Vec<_> = shell
+                .threads
+                .iter()
+                .map(|thread| {
+                    let log = core
+                        .thread_log(&thread.id)
+                        .expect("every imported thread has a route");
+                    vec![thread.id.to_string(), log.to_string()]
+                })
+                .collect();
+            routes.sort();
+            (core.dir().to_path_buf(), shell.projects, routes)
+        })
         .await;
     let conn = database(&dir);
     let mut out: Vec<_> = TABLES
         .iter()
-        .map(|table| (table.to_string(), rows(&conn, table)))
+        .map(|&table| {
+            // A live feed clears its resume index. Import rebuilds it from the
+            // mirror, so compare the resulting routes and the durable columns.
+            let data = if table == "mirrors" {
+                rows_of(&conn, table, "log, machine, relayed, floor")
+            } else {
+                rows(&conn, table)
+            };
+            (table.to_owned(), data)
+        })
         .collect();
+    out.push(("thread routes".into(), routes));
     projects.sort_by(|a, b| a.id.cmp(&b.id));
     out.push(("projects".into(), vec![vec![format!("{projects:?}")]]));
     out

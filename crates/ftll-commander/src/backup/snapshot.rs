@@ -56,14 +56,24 @@ pub fn databases(dir: &Path, into: &Path) -> io::Result<Snapshot> {
     let mut bytes = online_copy(&source, &into.join(DATABASE))?;
     let (log, mirrors) = {
         let copy = Connection::open(into.join(DATABASE)).map_err(io::Error::other)?;
+        // Each mirror is copied later and can already contain another batch.
+        // The restored commander must inspect it for unrelayed events. Backups
+        // can also run before the first migration that added this column.
+        if copy
+            .column_exists(None, "mirrors", "resume")
+            .map_err(io::Error::other)?
+        {
+            copy.execute("UPDATE mirrors SET resume = NULL WHERE resume IS NOT NULL", [])
+                .map_err(io::Error::other)?;
+        }
         let log: String = copy
             .query_row("SELECT value FROM meta WHERE key = 'log'", [], |row| row.get(0))
             .map_err(|error| io::Error::other(format!("the commander's database has no log id: {error}")))?;
         let mut statement = copy
-            .prepare("SELECT log FROM mirrors ORDER BY log")
+            .prepare("SELECT log, relayed FROM mirrors ORDER BY log")
             .map_err(io::Error::other)?;
         let mirrors = statement
-            .query_map([], |row| row.get::<_, String>(0))
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?)))
             .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
             .map_err(io::Error::other)?;
         (LogId(log), mirrors)
@@ -71,11 +81,12 @@ pub fn databases(dir: &Path, into: &Path) -> io::Result<Snapshot> {
     if !mirrors.is_empty() {
         std::fs::create_dir_all(into.join(MIRRORS))?;
     }
-    for mirror in mirrors {
+    for (mirror, relayed) in mirrors {
         let log = LogId(mirror);
         let from = crate::mirror::path(&dir.join(MIRRORS), &log).map_err(io::Error::other)?;
-        // A mirror the commander lists but never wrote is made empty when it opens.
-        if !from.is_file() {
+        // An empty mirror can be recreated. Once the commander has relayed a batch,
+        // a missing file would leave the restored commander ahead of its mirror.
+        if relayed == 0 && !from.try_exists()? {
             continue;
         }
         let relative = Path::new(MIRRORS).join(from.file_name().expect("a mirror file has a name"));

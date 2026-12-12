@@ -371,7 +371,7 @@ pub fn mirrored(core: &Core, thread: &ThreadId) -> Option<Thread> {
 
 /// Runs `thread` has had, in its mirror.
 pub fn turns(core: &Core, thread: &ThreadId) -> crate::Result<u32> {
-    let Some(store) = core.thread_log(thread).and_then(|log| core.mirror_store(log)) else {
+    let Some(store) = core.thread_store(thread)? else {
         return Ok(0);
     };
     let n: i64 = store.conn().query_row(
@@ -384,7 +384,7 @@ pub fn turns(core: &Core, thread: &ThreadId) -> crate::Result<u32> {
 
 /// Whether `thread`'s agent is working, or waiting on the user mid-turn.
 pub fn busy(core: &Core, thread: &ThreadId) -> crate::Result<bool> {
-    let Some(store) = core.thread_log(thread).and_then(|log| core.mirror_store(log)) else {
+    let Some(store) = core.thread_store(thread)? else {
         return Ok(false);
     };
     let running: Option<i64> = store
@@ -405,7 +405,7 @@ pub fn busy(core: &Core, thread: &ThreadId) -> crate::Result<bool> {
 
 /// The status of `run` in `thread`'s mirror: `None` while it runs or isn't mirrored yet.
 pub fn run_outcome(core: &Core, thread: &ThreadId, run: &str) -> crate::Result<Option<String>> {
-    let Some(store) = core.thread_log(thread).and_then(|log| core.mirror_store(log)) else {
+    let Some(store) = core.thread_store(thread)? else {
         return Ok(None);
     };
     let status: Option<String> = store

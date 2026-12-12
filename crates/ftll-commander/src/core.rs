@@ -20,7 +20,7 @@ use ftll_store::{Append, RawThread};
 use rusqlite::{OptionalExtension, params};
 use tokio::sync::broadcast;
 
-use crate::mirror::{LIVE_BUFFER, Mirror};
+use crate::mirror::{Index, LIVE_BUFFER, Mirror};
 use crate::registry::Registry;
 use crate::schema::COMMANDER;
 use crate::{Error, Result};
@@ -170,37 +170,50 @@ impl Core {
             ],
         )?;
         let registry = Registry::load(store.conn())?;
-        let rows: Vec<(String, String, i64, i64)> = {
-            let mut statement = store
-                .conn()
-                .prepare("SELECT log, machine, relayed, floor FROM mirrors ORDER BY log")?;
-            let rows =
-                statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
+        let pins = crate::transfer::pins(store.conn())?;
         let mut mirrors = BTreeMap::new();
         let mut directory = HashMap::new();
-        for (log, machine, relayed, floor) in rows {
-            let log = LogId(log);
-            let relayed = Seq(u64::try_from(relayed).unwrap_or_default());
-            let floor = Seq(u64::try_from(floor).unwrap_or_default());
-            let mirror = Mirror::open(&dir.join(MIRRORS), &log, MachineId(machine), relayed, floor)?;
-            for thread in mirror.store.threads()? {
-                directory.insert(thread.id, log.clone());
-            }
-            mirrors.insert(log, mirror);
-        }
-        // Thread transfer (H9): a moved thread is wherever its move says, also while two logs hold
-        // a copy (between an import and the source's release).
-        let pins = crate::transfer::pins(store.conn())?;
-        for (thread, log) in &pins {
-            let held = mirrors
-                .get(log)
-                .is_some_and(|mirror| mirror.store.thread(thread).ok().flatten().is_some());
-            if held {
-                directory.insert(thread.clone(), log.clone());
-            } else if directory.get(thread).is_some_and(|other| other != log) {
-                directory.remove(thread);
+        let mut waiting = crate::queue::Waiting::default();
+        let mut recovered = Vec::new();
+        {
+            let mut statement = store
+                .conn()
+                .prepare("SELECT log, machine, relayed, floor, resume FROM mirrors ORDER BY log")?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let log = LogId(row.get(0)?);
+                let machine = MachineId(row.get(1)?);
+                let relayed = Seq(row.get(2)?);
+                let floor = Seq(row.get(3)?);
+                let cached = row
+                    .get::<_, Option<String>>(4)?
+                    .and_then(|json| serde_json::from_str::<Index>(&json).ok())
+                    .filter(|index| index.schema == ftll_store::LOG.steps.len());
+                let dir = dir.join(MIRRORS);
+                let (mirror, index) = match cached {
+                    Some(index) => {
+                        let mirror = Mirror::resume(&dir, &log, machine, relayed, floor, index.last)?;
+                        (mirror, index)
+                    }
+                    None => {
+                        // A live link, a backup or an older database: inspect the mirror
+                        // itself and finish any outstanding relay before caching it.
+                        let mirror = Mirror::open(&dir, &log, machine, relayed, floor)?;
+                        let index = mirror.index()?;
+                        recovered.push((log.clone(), serde_json::to_string(&index)?));
+                        (mirror, index)
+                    }
+                };
+                for (thread, pending) in index.threads {
+                    // An imported copy can exist on both sides of a move.
+                    if pins.get(&thread).is_none_or(|holder| holder == &log) {
+                        if pending {
+                            waiting.insert(thread.clone(), log.clone());
+                        }
+                        directory.insert(thread, log.clone());
+                    }
+                }
+                mirrors.insert(log, mirror);
             }
         }
         let mut core = Self {
@@ -220,16 +233,22 @@ impl Core {
             clock: None,
             // Automations
             scheduler: crate::hub::Signal::default(),
-            waiting: crate::queue::Waiting::default(),
+            waiting,
             queue: crate::hub::Signal::default(),
             // Board
             board: crate::hub::Signal::default(),
         };
-        // Outbox and the decision queue: who waits on the user, from every mirror.
-        for (log, mirror) in &core.mirrors {
-            core.waiting.index(log, &mirror.store)?;
-        }
         core.recover()?;
+        if !recovered.is_empty() {
+            let tx = core.conn().unchecked_transaction()?;
+            for (log, index) in recovered {
+                tx.execute(
+                    "UPDATE mirrors SET resume = ?2 WHERE log = ?1",
+                    params![log.as_str(), index],
+                )?;
+            }
+            tx.commit()?;
+        }
         // Memory (H2): the disk back to the committed revisions.
         if let Err(error) = crate::hub::memory::reconcile(&core) {
             tracing::warn!(%error, "could not check the memory files against their revisions");
@@ -251,7 +270,7 @@ impl Core {
         for log in behind {
             let mirror = &self.mirrors[&log];
             let (from, through) = (mirror.relayed, mirror.last);
-            let shell = mirror.store.events_after(from, None)?;
+            let shell = mirror.store()?.events_after(from, None)?;
             tracing::info!(%log, from = from.0, through = through.0, "relaying shell events a restart left behind");
             self.relay(&log, shell, through)?;
         }
@@ -394,7 +413,10 @@ impl Core {
         let log = registration.log.clone();
         let event = self.registry.register(registration, name, now);
         let opened = match self.mirrors.get(&log) {
-            Some(_) => None,
+            Some(mirror) => {
+                mirror.store()?;
+                None
+            }
             None => {
                 // A mirror started over keeps its row, with where the old one ended.
                 let (relayed, floor): (i64, i64) = self
@@ -422,14 +444,14 @@ impl Core {
             // A new mirror, or a log that changed hands (the machine was renamed).
             tx.execute(
                 "INSERT INTO mirrors (log, machine) VALUES (?1, ?2)
-                 ON CONFLICT (log) DO UPDATE SET machine = excluded.machine",
+                 ON CONFLICT (log) DO UPDATE SET machine = excluded.machine, resume = NULL",
                 params![row_log.as_str(), row_machine.as_str()],
             )?;
             Ok(())
         })?;
         if let Some(mirror) = opened {
             // Outbox and the decision queue: a mirror started over holds no one waiting yet.
-            self.waiting.index(&log, &mirror.store)?;
+            self.waiting.index(&log, mirror.store()?)?;
             self.mirrors.insert(log.clone(), mirror);
         }
         let mirror = self.mirrors.get_mut(&log).expect("registered above");
@@ -437,7 +459,7 @@ impl Core {
         let cursor = mirror.last;
         let at = match cursor.0.checked_sub(1) {
             Some(before) => mirror
-                .store
+                .store()?
                 .log_after(Seq(before), 1)?
                 .into_iter()
                 .next()
@@ -506,7 +528,7 @@ impl Core {
             return Ok(false);
         };
         let (floor, threads) = match self.mirrors.get(&log) {
-            Some(mirror) => (mirror.last.max(mirror.floor), mirror.store.threads()?),
+            Some(mirror) => (mirror.last.max(mirror.floor), mirror.store()?.threads()?),
             None => (Seq(0), Vec::new()),
         };
         // One transaction: the registry entry, the floor, and the old mirror's threads leaving
@@ -524,7 +546,7 @@ impl Core {
             append.relay(Event::ThreadDeleted { thread: thread.id }, now)?;
         }
         append.tx().execute(
-            "UPDATE mirrors SET relayed = 0, floor = ?2 WHERE log = ?1",
+            "UPDATE mirrors SET relayed = 0, floor = ?2, resume = NULL WHERE log = ?1",
             params![log.as_str(), i64::try_from(floor.0).unwrap_or(i64::MAX)],
         )?;
         // Hub core: the hubs read the new mirror from its start. What it repeats of the old one
@@ -565,6 +587,13 @@ impl Core {
     ) -> Result<bool> {
         if self.feeds.get(log) == Some(&generation) {
             self.feeds.remove(log);
+            // A failed cache write must not leave the machine online. The next open
+            // will rebuild from the mirror, as it does after a crash.
+            if let Some(mirror) = self.mirrors.get(log).filter(|m| !m.unrelayed)
+                && let Err(error) = mirror.checkpoint(self.conn())
+            {
+                tracing::warn!(%log, %error, "could not cache the disconnected mirror");
+            }
         }
         if self.links.get(machine) != Some(&generation) {
             return Ok(false);
@@ -663,7 +692,7 @@ impl Core {
         }
         let relayed = if mirror.unrelayed {
             let (from, through) = (mirror.relayed, mirror.last);
-            let shell = mirror.store.events_after(from, None)?;
+            let shell = mirror.store()?.events_after(from, None)?;
             self.relay(log, shell, through)?
         } else {
             Vec::new()
@@ -735,7 +764,7 @@ impl Core {
     fn threads(&self) -> Result<Vec<Thread>> {
         let mut threads = Vec::new();
         for (log, mirror) in &self.mirrors {
-            let mut held = mirror.store.threads()?;
+            let mut held = mirror.store()?.threads()?;
             // Thread transfer (H9): one copy of a thread two logs hold, the directory's.
             held.retain(|thread| self.directory.get(&thread.id).is_none_or(|holder| holder == log));
             for thread in &mut held {
@@ -818,8 +847,8 @@ impl Core {
         // Recovery: a cursor from a mirror that was started over is no place in this one.
         let floor = mirror.floor;
         let start = match after.filter(|after| *after <= last && *after > floor) {
-            Some(after) => ThreadStart::Events(mirror.store.events_after(after, Some(thread))?),
-            None => match mirror.store.thread_snapshot_raw(thread)? {
+            Some(after) => ThreadStart::Events(mirror.store()?.events_after(after, Some(thread))?),
+            None => match mirror.store()?.thread_snapshot_raw(thread)? {
                 Some(raw) => ThreadStart::Raw(Box::new(raw)),
                 None => return Ok(None),
             },
@@ -839,7 +868,7 @@ impl Core {
             .mirrors
             .get(log)
             .ok_or_else(|| Error::NoMirror(log.clone()))?;
-        Ok(mirror.store.events_after(after, Some(thread))?)
+        Ok(mirror.store()?.events_after(after, Some(thread))?)
     }
 
     /// Where `log`'s replication feed resumes.
@@ -853,7 +882,7 @@ impl Core {
             .mirrors
             .get(log)
             .ok_or_else(|| Error::NoMirror(log.clone()))?;
-        Ok(mirror.store.log_after(Seq(0), usize::MAX)?)
+        Ok(mirror.store()?.log_after(Seq(0), usize::MAX)?)
     }
 
     /// Every mirror's database file, for reads on connections of their own.
@@ -882,7 +911,20 @@ impl Core {
 
     /// The mirror of `log`, for reads.
     pub fn mirror_store(&self, log: &LogId) -> Option<&ftll_store::Store> {
-        self.mirrors.get(log).map(|mirror| &mirror.store)
+        self.mirrors
+            .get(log)?
+            .store()
+            .inspect_err(|error| {
+                tracing::error!(%log, %error, "could not open mirror");
+            })
+            .ok()
+    }
+
+    pub(crate) fn thread_store(&self, thread: &ThreadId) -> Result<Option<&ftll_store::Store>> {
+        self.thread_log(thread)
+            .and_then(|log| self.mirrors.get(log))
+            .map(Mirror::store)
+            .transpose()
     }
 
     /// Every event in the commander's own log, in order, for checks.

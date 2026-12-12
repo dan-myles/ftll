@@ -108,7 +108,7 @@ pub fn hop_of(core: &Core, caller: &Caller) -> crate::Result<u32> {
 
 /// [`hop_of`] for thread `thread`: what the Board reads for a post's notices (N3/S5).
 pub fn hop_of_thread(core: &Core, thread: &ThreadId) -> crate::Result<u32> {
-    let Some(store) = core.thread_log(thread).and_then(|log| core.mirror_store(log)) else {
+    let Some(store) = core.thread_store(thread)? else {
         return Ok(0);
     };
     let latest: Option<(String, i64)> = store

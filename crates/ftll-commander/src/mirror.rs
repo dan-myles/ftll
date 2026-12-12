@@ -8,9 +8,10 @@
 //! it trails `last` only after a crash between the two commits, and opening the commander closes
 //! that gap before anything is served.
 
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
-use ftll_protocol::{EventRecord, LogId, MachineId, Seq};
+use ftll_protocol::{EventRecord, LogId, MachineId, Seq, ThreadId};
 use tokio::sync::broadcast;
 
 use crate::{Error, Result};
@@ -18,8 +19,19 @@ use crate::{Error, Result};
 /// Live events a subscriber may fall behind by before it catches up from the store.
 pub const LIVE_BUFFER: usize = 4096;
 
+/// Enough of an offline mirror to route a thread and find decisions without
+/// opening the database. Transfer pins are always read from the commander.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Index {
+    pub schema: usize,
+    pub last: Seq,
+    pub threads: Vec<(ThreadId, bool)>,
+}
+
 pub struct Mirror {
-    pub store: ftll_store::Store,
+    store: OnceCell<ftll_store::Store>,
+    path: PathBuf,
+    log: LogId,
     /// The machine that last registered with this log.
     pub machine: MachineId,
     pub last: Seq,
@@ -36,12 +48,19 @@ pub struct Mirror {
 
 impl Mirror {
     pub fn open(dir: &Path, log: &LogId, machine: MachineId, relayed: Seq, floor: Seq) -> Result<Self> {
-        let store = ftll_store::Store::open_mirror(&path(dir, log)?, log)?;
+        let path = path(dir, log)?;
+        let store = if relayed == Seq(0) {
+            ftll_store::Store::open_mirror(&path, log)?
+        } else {
+            ftll_store::Store::reopen_mirror(&path, log)?
+        };
         let last = store.last_seq()?;
         // Shell events after `relayed`, if any, were mirrored and never relayed: a crash.
         let unrelayed = relayed < last && !store.events_after(relayed, None)?.is_empty();
         Ok(Self {
-            store,
+            store: OnceCell::from(store),
+            path,
+            log: log.clone(),
             machine,
             last,
             relayed,
@@ -51,11 +70,70 @@ impl Mirror {
         })
     }
 
+    pub(crate) fn resume(
+        dir: &Path,
+        log: &LogId,
+        machine: MachineId,
+        relayed: Seq,
+        floor: Seq,
+        last: Seq,
+    ) -> Result<Self> {
+        Ok(Self {
+            store: OnceCell::new(),
+            path: path(dir, log)?,
+            log: log.clone(),
+            machine,
+            last,
+            relayed,
+            floor,
+            unrelayed: false,
+            live: broadcast::channel(LIVE_BUFFER).0,
+        })
+    }
+
+    /// Open once, under the same core lock as an ingest. A failed open can be retried.
+    pub fn store(&self) -> Result<&ftll_store::Store> {
+        if let Some(store) = self.store.get() {
+            return Ok(store);
+        }
+        let store = ftll_store::Store::reopen_mirror(&self.path, &self.log)?;
+        if store.last_seq()? != self.last {
+            return Err(std::io::Error::other(format!("mirror {} changed while offline", self.log)).into());
+        }
+        Ok(self.store.get_or_init(|| store))
+    }
+
+    pub(crate) fn index(&self) -> Result<Index> {
+        let mut statement = self.store()?.conn().prepare(
+            "SELECT id, json_extract(json, '$.status') IN ('needs_approval', 'needs_input') FROM threads",
+        )?;
+        let threads = statement
+            .query_map([], |r| Ok((ThreadId(r.get(0)?), r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Index {
+            schema: ftll_store::LOG.steps.len(),
+            last: self.last,
+            threads,
+        })
+    }
+
+    /// Only once the feed has stopped. Register invalidates the checkpoint
+    /// in the transaction that admits the next feed, before it can write.
+    pub(crate) fn checkpoint(&self, conn: &rusqlite::Connection) -> Result<()> {
+        let json = serde_json::to_string(&self.index()?)?;
+        conn.execute(
+            "UPDATE mirrors SET resume = ?2 WHERE log = ?1",
+            rusqlite::params![self.log.as_str(), json],
+        )?;
+        Ok(())
+    }
+
     /// Appends the records after `last`, in one transaction, and returns them. Records at or
     /// before it are repeats from a resumed feed and skipped.
     pub fn append(&mut self, records: Vec<EventRecord>) -> Result<Vec<EventRecord>> {
         let mut last = self.last;
-        let mut append = self.store.begin()?;
+        self.store()?;
+        let mut append = self.store.get_mut().expect("opened above").begin()?;
         for record in records {
             if record.seq <= last {
                 continue;

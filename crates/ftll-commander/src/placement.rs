@@ -90,7 +90,7 @@ impl Core {
         let mut merged: Vec<Project> = Vec::new();
         let mut at: HashMap<ProjectId, usize> = HashMap::new();
         for mirror in self.mirrors.values() {
-            for project in mirror.store.projects()? {
+            for project in mirror.store()?.projects()? {
                 match at.get(&project.id) {
                     Some(&index) => merge(&mut merged[index], project, mirror.machine.clone()),
                     None => {
@@ -107,7 +107,7 @@ impl Core {
     pub fn project(&self, id: &ProjectId) -> Result<Option<Project>> {
         let mut merged: Option<Project> = None;
         for mirror in self.mirrors.values() {
-            if let Some(project) = mirror.store.project(id)? {
+            if let Some(project) = mirror.store()?.project(id)? {
                 match &mut merged {
                     Some(merged) => merge(merged, project, mirror.machine.clone()),
                     None => merged = Some(first(project, mirror.machine.clone())),
@@ -124,7 +124,7 @@ impl Core {
             if !self.is_current_log(log) {
                 continue;
             }
-            if let Some(found) = mirror.store.project(project)? {
+            if let Some(found) = mirror.store()?.project(project)? {
                 let known = self.registry.get(&mirror.machine);
                 held.push(Held {
                     machine: mirror.machine.clone(),

@@ -114,7 +114,8 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
             return Ok(false);
         }
     };
-    let records = mirror.store.events_after(from, None)?;
+    let store = mirror.store()?;
+    let records = store.events_after(from, None)?;
     // A batch of transcript detail alone (no shell events) leaves the cursor where it is, unless
     // it has fallen far behind: no write on the streaming path.
     if records.is_empty() && last.0.saturating_sub(from.0) < 512 {
@@ -126,8 +127,8 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
         let thread = match &record.event {
             Event::RunFinished { thread, run, outcome } => {
                 // Hub finish (H11): its spending, by the thread's role in its swarm.
-                if let Some((project, role)) = super::usage::role_of(conn, &mirror.store, thread)?
-                    && let Some(usage) = super::usage::of_run(&mirror.store, thread, run.as_str())?
+                if let Some((project, role)) = super::usage::role_of(conn, store, thread)?
+                    && let Some(usage) = super::usage::of_run(store, thread, run.as_str())?
                 {
                     found.push(Found::Spent(super::usage::Spent {
                         run: run.as_str().to_owned(),
@@ -143,9 +144,9 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
                         outcome: outcome.clone(),
                     });
                 } else if let Some(project) = worker_project(conn, thread)? {
-                    let worker = mirror.store.thread(thread)?;
+                    let worker = store.thread(thread)?;
                     let title = worker.as_ref().map(|t| t.title.clone()).unwrap_or_default();
-                    let said = crate::tools::thread::last_message(&mirror.store, thread)?;
+                    let said = crate::tools::thread::last_message(store, thread)?;
                     // What a person reads ("Split the protocol finished on studio"), and what only
                     // the model needs: which thread, why it stopped, what it said.
                     let title = if title.trim().is_empty() {

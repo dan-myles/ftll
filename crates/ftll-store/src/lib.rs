@@ -236,6 +236,12 @@ impl Store {
         Self::init(Connection::open(path)?, &[], Some(log))
     }
 
+    /// Opens an existing mirror without creating an empty replacement if it is unavailable.
+    pub fn reopen_mirror(path: &Path, log: &LogId) -> Result<Self> {
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        Self::init(Connection::open_with_flags(path, flags)?, &[], Some(log))
+    }
+
     pub fn open_mirror_in_memory(log: &LogId) -> Result<Self> {
         Self::init(Connection::open_in_memory()?, &[], Some(log))
     }

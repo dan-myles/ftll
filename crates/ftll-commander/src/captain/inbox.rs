@@ -138,7 +138,8 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
             return Ok(false);
         }
     };
-    let records = mirror.store.events_after(from, None)?;
+    let store = mirror.store()?;
+    let records = store.events_after(from, None)?;
     if records.is_empty() && last.0.saturating_sub(from.0) < 512 {
         return Ok(false);
     }
@@ -157,8 +158,8 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
                     // Batches (H10): a batch's threads reach their swarm once, when it settles.
                     .filter(|_| !crate::swarm::is_item(conn, thread).unwrap_or(false))
                 {
-                    let title = title(&mirror.store, thread)?;
-                    let said = crate::tools::thread::last_message(&mirror.store, thread)?;
+                    let title = title(store, thread)?;
+                    let said = crate::tools::thread::last_message(store, thread)?;
                     let mut detail = format!("thread {thread}");
                     let (kind, how) = match outcome {
                         RunOutcome::Completed => (InboxKind::ThreadCompleted, "finished"),
@@ -193,7 +194,7 @@ pub fn feed(core: &mut Core, log: &LogId, now: Millis) -> crate::Result<bool> {
                     // Batches (H10): the batch's card says it waits; the user's Inbox has it.
                     .filter(|_| !crate::swarm::is_item(conn, thread).unwrap_or(false))
                 {
-                    let title = title(&mirror.store, thread)?;
+                    let title = title(store, thread)?;
                     let what = if *status == ThreadStatus::NeedsApproval {
                         "an approval"
                     } else {

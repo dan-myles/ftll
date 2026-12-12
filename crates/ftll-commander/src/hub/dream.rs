@@ -827,7 +827,7 @@ You have {cap} minutes; at the cap the dream ends and keeps what you wrote. Neve
 
 /// The worker's running turn, if it has one.
 fn running_turn(core: &Core, thread: &ThreadId) -> crate::Result<Option<RunId>> {
-    let Some(store) = core.thread_log(thread).and_then(|log| core.mirror_store(log)) else {
+    let Some(store) = core.thread_store(thread)? else {
         return Ok(None);
     };
     Ok(store
@@ -842,7 +842,7 @@ fn running_turn(core: &Core, thread: &ThreadId) -> crate::Result<Option<RunId>> 
 
 /// The status of the worker's last turn, once it ended.
 fn last_turn(core: &Core, thread: &ThreadId) -> crate::Result<Option<String>> {
-    let Some(store) = core.thread_log(thread).and_then(|log| core.mirror_store(log)) else {
+    let Some(store) = core.thread_store(thread)? else {
         return Ok(None);
     };
     Ok(store
@@ -857,7 +857,7 @@ fn last_turn(core: &Core, thread: &ThreadId) -> crate::Result<Option<String>> {
 
 /// What the worker's waiting approval asks to do, if one waits.
 fn asked(core: &Core, thread: &ThreadId) -> crate::Result<Option<String>> {
-    let Some(store) = core.thread_log(thread).and_then(|log| core.mirror_store(log)) else {
+    let Some(store) = core.thread_store(thread)? else {
         return Ok(None);
     };
     let Some(snapshot) = store.thread_snapshot(thread)? else {
