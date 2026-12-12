@@ -66,27 +66,45 @@ impl Inputs {
         }
         let [x, y, w, h] = blur.rect;
         let reach = 3.0 * blur.params[0] + 2.0;
+        let outside = |[l, t, r, b]: [f32; 4]| {
+            l >= x + w + reach || t >= y + h + reach || r <= x - reach || b <= y - reach
+        };
         self.records.clear();
         self.prints.clear();
         self.effects.clear();
         self.records.push(words(blur));
         let mut depth = 0u32;
+        let mut clipped = false;
         for (index, i) in instances[..at].iter().enumerate() {
             let kind = i.kind()?;
             match kind {
                 Kind::BackdropBlur => return None,
-                // Compare complete layer scopes. Custom shaders and retained
-                // layer placeholders have inputs outside the draw list.
-                Kind::Layer if i.params[3] == 0.0 => depth += 1,
-                Kind::Layer => return None,
-                Kind::LayerEnd => depth = depth.checked_sub(1)?,
-                _ if depth == 0 => {
-                    let [l, t, r, b] = i.layer_bounds();
-                    if l >= x + w + reach || t >= y + h + reach || r <= x - reach || b <= y - reach {
+                Kind::Layer => {
+                    // Only a root clip is in target coordinates. It bounds the
+                    // composite even if its children extend past the sidebar.
+                    // Keep a pixel of leeway for fractional clip coverage.
+                    if depth == 0 {
+                        let [l, t, r, b] = i.clip;
+                        clipped = outside([l - 1., t - 1., r + 1., b + 1.]);
+                    }
+                    depth += 1;
+                    if !clipped && i.params[3] != 0.0 {
+                        // A shader or retained layer can change off-list.
+                        return None;
+                    }
+                }
+                Kind::LayerEnd => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 && clipped {
+                        clipped = false;
                         continue;
                     }
                 }
+                _ if depth == 0 && outside(i.layer_bounds()) => continue,
                 _ => {}
+            }
+            if clipped {
+                continue;
             }
             match kind {
                 Kind::Image => {
@@ -319,10 +337,21 @@ mod tests {
         let mut rt = Runtime::new(
             (false, false),
             |&(behind, above), _| {
+                let print = rune::Pixels::from_rgba(1, 1, vec![20, 80, 160, 255]);
                 let th = Theme::new(true);
                 el().w_full()
                     .h_full()
                     .fill(th.base)
+                    // Like the app's sidebar, an unrelated image sits inside
+                    // a clipped layer. A standalone Runtime has no image marks.
+                    .child(
+                        el().absolute(0., 0.)
+                            .size(18., 160.)
+                            .clip_rounded(2.)
+                            .fill(th.panel)
+                            .opacity(0.9)
+                            .child(el().size(180., 160.).pixels(&print)),
+                    )
                     .child(el().absolute(100., 36.).size(34., 87.).fill(if behind {
                         th.live
                     } else {
@@ -344,6 +373,7 @@ mod tests {
             rt.frame(0.);
             rt.settle_all();
             rt.frame(0.);
+            ui.upload_images(device, queue, &mut rt.images);
             ui.prepare(device, queue, &mut rt.text.atlas, &rt.instances, (256, 160));
             let mut encoder = device.create_command_encoder(&Default::default());
             let hit = if cached {
@@ -381,5 +411,15 @@ mod tests {
         assert!(changed == draw(true, true, false).1);
         let (hit, repeated) = draw(true, true, true);
         assert!(hit && repeated == changed);
+
+        // With the same untracked image inside the sampling region, Rune
+        // must filter it again. The layer's layout bounds are insufficient.
+        let layer = rt
+            .instances
+            .iter_mut()
+            .find(|i| i.kind() == Some(Kind::Layer))
+            .unwrap();
+        layer.clip[2] = 100.;
+        assert!(Inputs::default().collect(&rt.instances, &[]).is_none());
     }
 }

@@ -298,7 +298,10 @@ under Reduce Transparency use a solid fill.
 Rune downsamples the area under the panel. Keep a single GPU copy of the filtered
 rectangle, up to four megapixels. Reuse it when the controls above it change. Refresh
 it when the print, text, marks, clip or geometry underneath change. Live images and
-untracked effects use Rune's own blur each time. Dismissal releases the copy.
+untracked effects inside the sampled area use Rune's own blur each time. Ignore a
+layer only when its final clip misses the whole area, including the blur's reach.
+Enable Rune's image marks before the first frame in compositor benchmarks, as the
+desktop host does. Dismissal releases the copy.
 
 Put the action in the title, with a brief consequence or destination below.
 Keep the final actions together below a rule
